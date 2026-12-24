@@ -1,6 +1,7 @@
 name: oracle-release-linux
 
 on:
+  workflow_call:
   push:
     tags: ['oracle-v*']
 
@@ -20,7 +21,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=${GITHUB_REF_NAME#oracle-v}
+          version=$(awk -F'"' '/^version *=/ {print $2; exit}' nova-cli/Cargo.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_REF_NAME" = "oracle-v$version"
+          fi
+          echo "ORACLE_VERSION=$version" >> "$GITHUB_ENV"
           git rev-parse HEAD
           mkdir -p dist/oracle
           docker build -f docker/release/Dockerfile -t "nova-oracle:$version" .
@@ -32,7 +38,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          name="nova-oracle-${GITHUB_REF_NAME#oracle-v}-src"
+          name="nova-oracle-$ORACLE_VERSION-src"
           archive="$RUNNER_TEMP/$name.tar"
           git archive --format=tar --prefix="$name/" -o "$archive" HEAD
           git submodule foreach --recursive '

@@ -1,34 +1,26 @@
-// Plan 103.9 (D174) — Positive: V1 and V2 API coexistence.
-//
-// Old-style bare lock/unlock still works (backward compat, M-D174-3).
-// New-style `consume g = mu.lock(); g.unlock()` also works.
-// Both styles can be used in the same file/test.
-
 module spec_tests.conformance
-test "V1 bare lock/unlock still works after V2 upgrade" {
+import std.runtime.sync.{AtomicInt, Mutex, Once, RwLock, Semaphore}
+test "Mutex: explicit guard protects one update" {
     mut mu = Mutex.new()
     mut count = AtomicInt.new(0)
 
-    // V1 style (unchanged bare API):
-    mu.lock()
+    consume next_guard = mu.lock()
     count.fetch_add(1)
-    mu.unlock()
+    next_guard.unlock()
     assert(count.load() == 1)
 }
 
-test "V2 guard-based lock works alongside V1 bare lock" {
+test "Mutex: sequential guard acquisitions are independent" {
     mut mu = Mutex.new()
     mut count = AtomicInt.new(0)
 
-    // V2 style with explicit guard:
     consume g = mu.lock()
     count.fetch_add(1)
     g.unlock()
 
-    // V1 style after V2:
-    mu.lock()
+    consume next_guard = mu.lock()
     count.fetch_add(1)
-    mu.unlock()
+    next_guard.unlock()
 
     assert(count.load() == 2)
 }

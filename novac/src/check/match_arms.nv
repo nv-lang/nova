@@ -20,7 +20,7 @@ module novac.check
 import ../lex.{Token, TokenKind}
 import ../tree.{Node, NodeKind, bin_op_of, un_op_of, raw_node}
 import ../diag.{ice_at}
-import ../builtins.{ENTRY_FN, is_bool_literal, is_true_literal}
+import ../builtins.{is_bool_literal, is_true_literal}
 import ../names.{NameTable, NamespaceId}
 import ../sem.{decl_of_ty, decl_fn_row, arm_body_at, Ctx, CheckOut, param_name_at, param_type_at}
 import ../sem.{ty_source_name, is_never_ty}
@@ -502,7 +502,8 @@ fn Checker mut @bind_variant_pattern(pat Node, ty TyId, ak []Node, dmode ParamMo
     // `ty_source_name` of `Option[int]` answers "Option[int]", which no
     // source qualifier ever writes (wave P3, if-let on `Option.Some`).
     ro wrong_qualifier = pattern_qualifier(pat) != "" && is_ty(ty) &&
-                         pattern_qualifier(pat) != decl_of_ty(@ctx, ty).name
+                         pattern_qualifier(pat) != decl_of_ty(@ctx, ty).name &&
+                         (@ctx.ty_of_name(pattern_qualifier(pat)) ?? no_ty()) != ty
     if !is_ty(ty) {
         // SILENT-OK: a POISONED scrutinee -- the same cascade as a bare
         // variant name above; its refusal stands where it was typed.
@@ -794,7 +795,7 @@ fn Checker mut @type_arm_in_scope(arm Node, scr_t TyId) -> Option[TyId] {
     }
     @value_expect = body_expect
     ro body = ak[arm_body_at(ak) ?? ice_at(
-        "novac/src/check/match_arms.nv:796",
+        "novac/src/check/match_arms.nv:797",
         "check: a match arm with no body reached the checker")]
     // A BLOCK BODY IN VALUE POSITION (274.5 wave B9): `0 => { return 1 }` is
     // statements that leave through `return`, so the arm yields NO value to

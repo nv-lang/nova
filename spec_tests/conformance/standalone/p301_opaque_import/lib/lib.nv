@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: Library for the cross-module D515 result test.
+module p301_opaque_import.lib
+
+export type View protocol { @read() -> int }
+type Label { n int }
+fn Label @read() -> int => @n
+export fn make(n int) -> gen[View] => Label { n }
+
+export type PublicLabel { n int }
+export fn PublicLabel @read() -> int => @n
+export fn public_view(n int) -> gen[View] => PublicLabel { n }
+
+export type Readable[T] protocol { @read() -> T }
+type Holder[T] { content T }
+fn Holder[T].new(content T) -> Holder[T] => { content }
+fn Holder[T] @read() -> T => @content
+export fn hold[T](v T) -> gen[Readable[T]] => Holder[T].new(v)
+
+export type Maker { n int }
+export fn Maker @build() -> gen[View] => Label { @n }

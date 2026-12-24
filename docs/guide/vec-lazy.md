@@ -126,7 +126,7 @@ assert(pair_sums == [3, 5, 7, 9])
 |---|---|---|
 | `collect` | `mut @collect() -> Vec[T]` | drain into a fresh `Vec` (default collect-target) |
 | `collect_set` | `[T Hash] mut @collect_set() -> Set[T]` | drain into a `Set` (dedup) |
-| `fold` | `mut @fold[Acc](init Acc, f fn(Acc, T) -> Acc) -> Acc` | left fold |
+| `fold` | `mut @fold[A](mut init A, f fn(A, T) -> A) -> A` | left fold |
 | `reduce` | `mut @reduce(f fn(T, T) -> T) -> Option[T]` | fold from first; `None` if empty |
 | `count` | `mut @count() -> int` | number of remaining elements |
 | `sum` | `mut @sum(zero T) -> T` | sum starting from the additive identity |

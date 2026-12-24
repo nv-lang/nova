@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_RETRACTED_RECEIVER_PREFIX
+// Required hint: fn (gen[T], gen[U])
+module neg.p301_receiver_oracle_retracted_tuple
+
+// D514: each element of a tuple receiver declares its own parameter. The
+// other parameters of the prefix are not removed by the message.
+// nova:expect E_RETRACTED_RECEIVER_PREFIX -- declare the receiver parameters in the receiver type
+fn[T, U] (T, U) @swap() -> (U, T) => (@1, @0)
+fn main() {}

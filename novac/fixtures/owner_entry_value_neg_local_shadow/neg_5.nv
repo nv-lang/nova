@@ -1,0 +1,21 @@
+// NOVAC_PROGRAM
+// D441: a dedicated entry is callable only through its joining wrapper. Its
+// VALUE is refused wherever the name comes from. neg_1..neg_5 of this family
+// (one package directory each, as multi_module) differ in the import form
+// only; the Oracle gives the same code on the same line. Each `leaf` is a
+// module of the program, not a fixture of its own.
+// The same name on both sides: a LOCAL plain `run` beside the imported entry
+// `run` under a module alias. The local value is an ordinary function value and
+// stays accepted; the imported one is refused on its own line.
+// NOVAC_EXPECT direct calls only for an #os_thread entry
+
+module owner_entry_value_neg_local_shadow.neg_5
+
+import ./leaf as other
+
+fn run(x int) -> int => x + 3
+
+fn main() {
+    ro _local = run
+    ro _v = other.run
+}

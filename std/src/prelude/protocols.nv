@@ -456,7 +456,7 @@ export type MutIndex[K, V] protocol {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// AsSlice[T] protocol
+// Contiguous[T] protocol
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Raw contiguous-buffer protocol: a type that exposes a pointer + length
@@ -470,11 +470,11 @@ export type MutIndex[K, V] protocol {
 /// ```nova
 /// mut a = []int.of(1, 2, 3)
 /// ro b = []int.of(4, 5)
-/// a.append(b)           // []T implements AsSlice[T]
+/// a.append(b)           // []T implements Contiguous[T]
 /// assert(a == [1, 2, 3, 4, 5])
 /// ```
 #stable(since = "0.1")
-export type AsSlice[T consume] protocol {
+export type Contiguous[T consume] protocol {
     @ptr() -> *T
     @len() -> int
 }
@@ -490,28 +490,28 @@ export type AsSlice[T consume] protocol {
 // Debug численных примитивов идентичен Display (числа не экранируются).
 // `char`/`str` Debug добавляют кавычки и эскейпы.
 #impl(Display)
-fn int @display(mut f Fmt) -> () {
+export fn int @display(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     int_display_spec(sb, @, 0, 10, false, false, false, false, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Debug)
-fn int @debug(mut f Fmt) -> () {
+export fn int @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     int_display_spec(sb, @, 0, 10, false, false, false, false, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Display)
-fn f64 @display(mut f Fmt) -> () {
+export fn f64 @display(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     f64_display_spec(sb, @, 0, false, -1, false, false, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Debug)
-fn f64 @debug(mut f Fmt) -> () {
+export fn f64 @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     f64_display_spec(sb, @, 0, false, -1, false, false, Align.Left, ' ')
     f.write(sb.into_str().bytes())
@@ -522,52 +522,52 @@ fn f64 @debug(mut f Fmt) -> () {
 // the f32→f64 mantissa tail, `0.1f` → `"0.10000000149011612"`); mirrors the
 // bare `${f32val}` interp path. Numeric debug == display (no escaping).
 #impl(Display)
-fn f32 @display(mut f Fmt) -> () {
+export fn f32 @display(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     f32_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Debug)
-fn f32 @debug(mut f Fmt) -> () {
+export fn f32 @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     f32_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Display)
-fn bool @display(mut f Fmt) -> () {
+export fn bool @display(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     bool_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Debug)
-fn bool @debug(mut f Fmt) -> () {
+export fn bool @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     bool_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Display)
-fn char @display(mut f Fmt) -> () {
+export fn char @display(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     char_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Debug)
-fn char @debug(mut f Fmt) -> () {
+export fn char @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     char_debug_display_spec(sb, @, 0, Align.Left, ' ')
     f.write(sb.into_str().bytes())
 }
 
 #impl(Display)
-fn str @display(mut f Fmt) -> () { f.write(@bytes()) }
+export fn str @display(mut f Fmt) -> () { f.write(@bytes()) }
 
 #impl(Debug)
-fn str @debug(mut f Fmt) -> () {
+export fn str @debug(mut f Fmt) -> () {
     consume sb = StringBuilder.new()
     str_debug_display_spec(sb, @, 0, false, -1, Align.Left, ' ')
     f.write(sb.into_str().bytes())
@@ -593,7 +593,7 @@ fn str @debug(mut f Fmt) -> () {
 /// assert("${Some("hi"):?}" == "Some(\"hi\")")
 /// ```
 #impl(Debug)
-fn Option[T consume Debug] @debug(mut f Fmt) -> () {
+export fn Option[T consume Debug] @debug(mut f Fmt) -> () {
     match @ {
         Some(v) => {
             f.write("Some(")
@@ -614,7 +614,7 @@ fn Option[T consume Debug] @debug(mut f Fmt) -> () {
 /// assert("${Err("oops"):?}" == "Err(\"oops\")")
 /// ```
 #impl(Debug)
-fn Result[T consume Debug, E consume Debug] @debug(mut f Fmt) -> () {
+export fn Result[T consume Debug, E consume Debug] @debug(mut f Fmt) -> () {
     match @ {
         Ok(v) => {
             f.write("Ok(")
@@ -644,7 +644,7 @@ fn Result[T consume Debug, E consume Debug] @debug(mut f Fmt) -> () {
 /// assert("${Some("hi")}" == "Some(hi)")
 /// ```
 #impl(Display)
-fn Option[T consume Display] @display(mut f Fmt) -> () {
+export fn Option[T consume Display] @display(mut f Fmt) -> () {
     match @ {
         Some(v) => {
             f.write("Some(")
@@ -665,7 +665,7 @@ fn Option[T consume Display] @display(mut f Fmt) -> () {
 /// assert("${Err("oops")}" == "Err(oops)")
 /// ```
 #impl(Display)
-fn Result[T consume Display, E consume Display] @display(mut f Fmt) -> () {
+export fn Result[T consume Display, E consume Display] @display(mut f Fmt) -> () {
     match @ {
         Ok(v) => {
             f.write("Ok(")
@@ -695,7 +695,7 @@ type Ints set i8 | i16 | i32 | i64 | int | u8 | u16 | u32 | u64 | uint
 
 /// All floating-point widths. Named plural like `Ints`/`SignedInts`/`UnsignedInts`
 /// (D310 amendment 2026-08-17); defined 2026-09-04 (owner decision) — until then the
-/// name existed only in the spec prose. Blanket target for `fn[T Floats] T @...`.
+/// name existed only in the spec prose. Blanket target for `fn gen[Floats] @...`.
 type Floats set f32 | f64
 
 // Three blanket methods over compiler intrinsic `@overflowing_add/_sub/_mul`:
@@ -704,42 +704,42 @@ type Floats set f32 | f64
 
 /// `checked_add` — `None` on overflow, else `Some(a + b)`.
 #stable(since = "0.1")
-export fn[T Ints] T @checked_add(rhs T) -> Option[T] {
+export fn gen[T Ints] @checked_add(rhs T) -> Option[T] {
     ro (wrapped, overflowed) = @overflowing_add(rhs)
     if overflowed { None } else { Some(wrapped) }
 }
 
 /// `checked_sub` — `None` on overflow, else `Some(a - b)`.
 #stable(since = "0.1")
-export fn[T Ints] T @checked_sub(rhs T) -> Option[T] {
+export fn gen[T Ints] @checked_sub(rhs T) -> Option[T] {
     ro (wrapped, overflowed) = @overflowing_sub(rhs)
     if overflowed { None } else { Some(wrapped) }
 }
 
 /// `checked_mul` — `None` on overflow, else `Some(a * b)`.
 #stable(since = "0.1")
-export fn[T Ints] T @checked_mul(rhs T) -> Option[T] {
+export fn gen[T Ints] @checked_mul(rhs T) -> Option[T] {
     ro (wrapped, overflowed) = @overflowing_mul(rhs)
     if overflowed { None } else { Some(wrapped) }
 }
 
 /// `wrapping_add` — modular arithmetic (2^n wraparound); the overflow flag is ignored.
 #stable(since = "0.1")
-export fn[T Ints] T @wrapping_add(rhs T) -> T {
+export fn gen[T Ints] @wrapping_add(rhs T) -> T {
     ro (wrapped, _overflowed) = @overflowing_add(rhs)
     wrapped
 }
 
 /// `wrapping_sub` — modular arithmetic (2^n wraparound); the overflow flag is ignored.
 #stable(since = "0.1")
-export fn[T Ints] T @wrapping_sub(rhs T) -> T {
+export fn gen[T Ints] @wrapping_sub(rhs T) -> T {
     ro (wrapped, _overflowed) = @overflowing_sub(rhs)
     wrapped
 }
 
 /// `wrapping_mul` — modular arithmetic (2^n wraparound); the overflow flag is ignored.
 #stable(since = "0.1")
-export fn[T Ints] T @wrapping_mul(rhs T) -> T {
+export fn gen[T Ints] @wrapping_mul(rhs T) -> T {
     ro (wrapped, _overflowed) = @overflowing_mul(rhs)
     wrapped
 }
@@ -747,7 +747,7 @@ export fn[T Ints] T @wrapping_mul(rhs T) -> T {
 /// `saturating_add` — on overflow clamps to `T.MAX`/`T.MIN` (direction
 /// by the sign of `rhs`: added a positive -> overflowed up -> `MAX`).
 #stable(since = "0.1")
-export fn[T Ints] T @saturating_add(rhs T) -> T {
+export fn gen[T Ints] @saturating_add(rhs T) -> T {
     ro (wrapped, overflowed) = @overflowing_add(rhs)
     if overflowed {
         if rhs > 0 { T.MAX } else { T.MIN }
@@ -760,7 +760,7 @@ export fn[T Ints] T @saturating_add(rhs T) -> T {
 /// the sign of `rhs`: subtracted a negative -> overflowed up -> `MAX`;
 /// unsigned underflow -> `MIN` = 0).
 #stable(since = "0.1")
-export fn[T Ints] T @saturating_sub(rhs T) -> T {
+export fn gen[T Ints] @saturating_sub(rhs T) -> T {
     ro (wrapped, overflowed) = @overflowing_sub(rhs)
     if overflowed {
         if rhs < 0 { T.MAX } else { T.MIN }
@@ -773,7 +773,7 @@ export fn[T Ints] T @saturating_sub(rhs T) -> T {
 /// the operands' sign: same sign -> positive product -> overflowed up ->
 /// `MAX`; different sign -> down -> `MIN`).
 #stable(since = "0.1")
-export fn[T Ints] T @saturating_mul(rhs T) -> T {
+export fn gen[T Ints] @saturating_mul(rhs T) -> T {
     ro (wrapped, overflowed) = @overflowing_mul(rhs)
     if overflowed {
         if (@ < 0) == (rhs < 0) { T.MAX } else { T.MIN }
@@ -794,7 +794,7 @@ export fn[T Ints] T @saturating_mul(rhs T) -> T {
 /// quotient-overflow case), else `Some(@ / rhs)`. Unsigned `T` only ever
 /// hits the `rhs == 0` arm — division can never overflow for unsigned.
 #stable(since = "0.1")
-export fn[T Ints] T @checked_div(rhs T) -> Option[T] {
+export fn gen[T Ints] @checked_div(rhs T) -> Option[T] {
     if rhs == 0 { return None }
     if @ == T.MIN {
         ro zero = 0 as T
@@ -809,7 +809,7 @@ export fn[T Ints] T @checked_div(rhs T) -> Option[T] {
 /// faults on quotient overflow regardless, so `%` needs the same guard as
 /// `/` even though the true mathematical remainder for `MIN % -1` is 0.
 #stable(since = "0.1")
-export fn[T Ints] T @checked_rem(rhs T) -> Option[T] {
+export fn gen[T Ints] @checked_rem(rhs T) -> Option[T] {
     if rhs == 0 { return None }
     if @ == T.MIN {
         ro zero = 0 as T
@@ -823,7 +823,7 @@ export fn[T Ints] T @checked_rem(rhs T) -> Option[T] {
 /// semantics); the one overflow case (`T.MIN / -1`) wraps to `T.MIN` instead
 /// of trapping.
 #stable(since = "0.1")
-export fn[T Ints] T @wrapping_div(rhs T) -> T {
+export fn gen[T Ints] @wrapping_div(rhs T) -> T {
     if @ == T.MIN {
         ro zero = 0 as T
         ro (negated, ovf) = zero.overflowing_sub(rhs)
@@ -835,7 +835,7 @@ export fn[T Ints] T @wrapping_div(rhs T) -> T {
 /// `wrapping_rem` — **panics on `rhs == 0`**; `T.MIN % -1` wraps to `0`
 /// (the true mathematical remainder, short-circuited).
 #stable(since = "0.1")
-export fn[T Ints] T @wrapping_rem(rhs T) -> T {
+export fn gen[T Ints] @wrapping_rem(rhs T) -> T {
     if @ == T.MIN {
         ro zero = 0 as T
         ro (negated, ovf) = zero.overflowing_sub(rhs)
@@ -848,7 +848,7 @@ export fn[T Ints] T @wrapping_rem(rhs T) -> T {
 /// asymmetry). Unsigned: `None` unless `@ == 0`. One body sound for both
 /// signednesses via `@overflowing_sub`.
 #stable(since = "0.1")
-export fn[T Ints] T @checked_neg() -> Option[T] {
+export fn gen[T Ints] @checked_neg() -> Option[T] {
     ro zero = 0 as T
     ro (wrapped, overflowed) = zero.overflowing_sub(@)
     if overflowed { None } else { Some(wrapped) }
@@ -858,7 +858,7 @@ export fn[T Ints] T @checked_neg() -> Option[T] {
 /// Signed `T.MIN` maps to itself; unsigned negation is `(2ⁿ − x) mod 2ⁿ`
 /// wraparound. Same `0 - @` computation as `checked_neg`, flag ignored.
 #stable(since = "0.1")
-export fn[T Ints] T @wrapping_neg() -> T {
+export fn gen[T Ints] @wrapping_neg() -> T {
     ro zero = 0 as T
     ro (wrapped, _overflowed) = zero.overflowing_sub(@)
     wrapped
@@ -874,7 +874,7 @@ export fn[T Ints] T @wrapping_neg() -> T {
 /// `lo > hi` → the result is always `lo` (if `@ < lo`) or `hi` (otherwise);
 /// `@` itself is never returned for an inverted range (empirics 2026-07-17).
 #stable(since = "0.1")
-export fn[T Ints] T @clamp(lo T, hi T) -> T =>
+export fn gen[T Ints] @clamp(lo T, hi T) -> T =>
     if @ < lo { lo } else if @ > hi { hi } else { @ }
 
 // `signum`/`is_negative`/`is_positive` над `SignedInts` — replaces per-type
@@ -882,21 +882,21 @@ export fn[T Ints] T @clamp(lo T, hi T) -> T =>
 
 /// `signum` — the value's sign: `-1` if `@ < 0`; `1` if `@ > 0`; else `0`.
 #stable(since = "0.1")
-export fn[T SignedInts] T @signum() -> T =>
+export fn gen[T SignedInts] @signum() -> T =>
     if @ < 0 { -1 } else if @ > 0 { 1 } else { 0 }
 
 /// `is_negative` — strict sign check: `true` iff `@ < 0`.
 #stable(since = "0.1")
-export fn[T SignedInts] T @is_negative() -> bool => @ < 0
+export fn gen[SignedInts] @is_negative() -> bool => @ < 0
 
 /// `is_positive` — strict sign check: `true` iff `@ > 0`.
 #stable(since = "0.1")
-export fn[T SignedInts] T @is_positive() -> bool => @ > 0
+export fn gen[SignedInts] @is_positive() -> bool => @ > 0
 
 // `saturating_neg` над `SignedInts` — clamp `T.MIN` to `T.MAX`.
 /// `saturating_neg` — clamps `T.MIN` to `T.MAX`, otherwise `-@`.
 #stable(since = "0.1")
-export fn[T SignedInts] T @saturating_neg() -> T =>
+export fn gen[T SignedInts] @saturating_neg() -> T =>
     if @ == T.MIN { T.MAX } else { -@ }
 
 // `abs`/`checked_abs`/`wrapping_abs`/`saturating_abs` над `SignedInts` —
@@ -905,26 +905,26 @@ export fn[T SignedInts] T @saturating_neg() -> T =>
 /// `abs` — absolute value; traps on `T.MIN` ("negation overflow" — the
 /// same trap as bare unary `-@`, NOT a new policy).
 #stable(since = "0.1")
-export fn[T SignedInts] T @abs() -> T =>
+export fn gen[T SignedInts] @abs() -> T =>
     if @ < 0 { -@ } else { @ }
 
 /// `checked_abs` — `None` iff `@ == T.MIN` (the only unrepresentable case —
 /// `|T.MIN|` does not fit in `T`), else `Some(|@|)`.
 #stable(since = "0.1")
-export fn[T SignedInts] T @checked_abs() -> Option[T] {
+export fn gen[T SignedInts] @checked_abs() -> Option[T] {
     if @ == T.MIN { return None }
     Some(if @ < 0 { -@ } else { @ })
 }
 
 /// `saturating_abs` — clamps `T.MIN` to `T.MAX`, otherwise `|@|`.
 #stable(since = "0.1")
-export fn[T SignedInts] T @saturating_abs() -> T =>
+export fn gen[T SignedInts] @saturating_abs() -> T =>
     if @ == T.MIN { T.MAX } else if @ < 0 { -@ } else { @ }
 
 /// `wrapping_abs` — modular: `T.MIN` maps to itself (the same
 /// two's-complement effect as `wrapping_neg(T.MIN) == T.MIN`), else `|@|`.
 #stable(since = "0.1")
-export fn[T SignedInts] T @wrapping_abs() -> T =>
+export fn gen[T SignedInts] @wrapping_abs() -> T =>
     if @ == T.MIN { T.MIN } else if @ < 0 { -@ } else { @ }
 
 // `pow`/`checked_pow`/`saturating_pow`/`wrapping_pow` над `Ints` —
@@ -937,7 +937,7 @@ export fn[T SignedInts] T @wrapping_abs() -> T =>
 /// no negative powers for integers). `pow(0) == 1` (including
 /// `0.pow(0) == 1`, the mathematical convention).
 #stable(since = "0.1")
-export fn[T Ints] T @pow(exp u32) -> T {
+export fn gen[T Ints] @pow(exp u32) -> T {
     if exp == 0 { return 1 as T }
     mut base = @
     mut e = exp
@@ -956,7 +956,7 @@ export fn[T Ints] T @pow(exp u32) -> T {
 /// `checked_pow` — `None` if overflow on any squaring step, otherwise
 /// `Some(result)`.
 #stable(since = "0.1")
-export fn[T Ints] T @checked_pow(exp u32) -> Option[T] {
+export fn gen[T Ints] @checked_pow(exp u32) -> Option[T] {
     if exp == 0 { return Some(1 as T) }
     mut base = @
     mut e = exp
@@ -981,7 +981,7 @@ export fn[T Ints] T @checked_pow(exp u32) -> Option[T] {
 /// `T.MIN`, else `T.MAX` (Rust parity of the formula). For unsigned,
 /// `@ < 0` is constantly `false` -> always `T.MAX`, correct.
 #stable(since = "0.1")
-export fn[T Ints] T @saturating_pow(exp u32) -> T {
+export fn gen[T Ints] @saturating_pow(exp u32) -> T {
     if exp == 0 { return 1 as T }
     mut base = @
     mut e = exp
@@ -1008,7 +1008,7 @@ export fn[T Ints] T @saturating_pow(exp u32) -> T {
 /// `wrapping_pow` — modular arithmetic on each squaring step, the
 /// overflow flag is ignored; never panics.
 #stable(since = "0.1")
-export fn[T Ints] T @wrapping_pow(exp u32) -> T {
+export fn gen[T Ints] @wrapping_pow(exp u32) -> T {
     if exp == 0 { return 1 as T }
     mut base = @
     mut e = exp
@@ -1039,7 +1039,7 @@ export fn[T Ints] T @wrapping_pow(exp u32) -> T {
 /// `[-128, 127]`). `Err(AboveMax)`/`Err(BelowMin)` if `@` does not fit; `Ok(@ as i8)`
 /// otherwise.
 #stable(since = "0.1")
-export fn[S Ints] S @to_i8() -> Result[i8, RangeError] {
+export fn gen[Ints] @to_i8() -> Result[i8, RangeError] {
     if @ < 0 {
         ro w = @ as i64
         if w < (i8.MIN as i64) { Err(BelowMin) } else { Ok(@ as i8) }
@@ -1053,7 +1053,7 @@ export fn[S Ints] S @to_i8() -> Result[i8, RangeError] {
 /// `[-32768, 32767]`). `Err(AboveMax)`/`Err(BelowMin)` if `@` does not fit; `Ok(@ as
 /// i16)` otherwise.
 #stable(since = "0.1")
-export fn[S Ints] S @to_i16() -> Result[i16, RangeError] {
+export fn gen[Ints] @to_i16() -> Result[i16, RangeError] {
     if @ < 0 {
         ro w = @ as i64
         if w < (i16.MIN as i64) { Err(BelowMin) } else { Ok(@ as i16) }
@@ -1066,7 +1066,7 @@ export fn[S Ints] S @to_i16() -> Result[i16, RangeError] {
 /// `to_i32` — checked narrowing conversion into `i32`. `Err
 /// (RangeError)` if `@` does not fit; `Ok(@ as i32)` otherwise.
 #stable(since = "0.1")
-export fn[S Ints] S @to_i32() -> Result[i32, RangeError] {
+export fn gen[Ints] @to_i32() -> Result[i32, RangeError] {
     if @ < 0 {
         ro w = @ as i64
         if w < (i32.MIN as i64) { Err(BelowMin) } else { Ok(@ as i32) }
@@ -1082,7 +1082,7 @@ export fn[S Ints] S @to_i32() -> Result[i32, RangeError] {
 /// signed type. `Err(AboveMax)`/`Err(BelowMin)` if `@` does not fit; `Ok(@ as i64)`
 /// otherwise.
 #stable(since = "0.1")
-export fn[S Ints] S @to_i64() -> Result[i64, RangeError] {
+export fn gen[Ints] @to_i64() -> Result[i64, RangeError] {
     if @ < 0 {
         ro w = @ as i64
         if w < (i64.MIN as i64) { Err(BelowMin) } else { Ok(@ as i64) }
@@ -1096,7 +1096,7 @@ export fn[S Ints] S @to_i64() -> Result[i64, RangeError] {
 /// `i64` on this platform). Same contract as `@to_i64`, distinct
 /// C type. `Err(AboveMax)`/`Err(BelowMin)` if `@` does not fit; `Ok(@ as int)` otherwise.
 #stable(since = "0.1")
-export fn[S Ints] S @to_int() -> Result[int, RangeError] {
+export fn gen[Ints] @to_int() -> Result[int, RangeError] {
     if @ < 0 {
         ro w = @ as i64
         if w < (int.MIN as i64) { Err(BelowMin) } else { Ok(@ as int) }
@@ -1110,7 +1110,7 @@ export fn[S Ints] S @to_int() -> Result[int, RangeError] {
 /// `[0, 255]`). Negative sources always `Err(AboveMax)`/`Err(BelowMin)`; otherwise `Err`
 /// if `@ > 255`, else `Ok(@ as u8)`.
 #stable(since = "0.1")
-export fn[S Ints] S @to_u8() -> Result[u8, RangeError] {
+export fn gen[Ints] @to_u8() -> Result[u8, RangeError] {
     if @ < 0 {
         Err(BelowMin)
     } else {
@@ -1123,7 +1123,7 @@ export fn[S Ints] S @to_u8() -> Result[u8, RangeError] {
 /// `[0, 65535]`). Negative sources always `Err(AboveMax)`/`Err(BelowMin)`; otherwise
 /// `Err` if `@ > 65535`, else `Ok(@ as u16)`.
 #stable(since = "0.1")
-export fn[S Ints] S @to_u16() -> Result[u16, RangeError] {
+export fn gen[Ints] @to_u16() -> Result[u16, RangeError] {
     if @ < 0 {
         Err(BelowMin)
     } else {
@@ -1136,7 +1136,7 @@ export fn[S Ints] S @to_u16() -> Result[u16, RangeError] {
 /// sources always `Err(AboveMax)`/`Err(BelowMin)`; otherwise `Err` if `@ > u32.MAX`,
 /// else `Ok(@ as u32)`.
 #stable(since = "0.1")
-export fn[S Ints] S @to_u32() -> Result[u32, RangeError] {
+export fn gen[Ints] @to_u32() -> Result[u32, RangeError] {
     if @ < 0 {
         Err(BelowMin)
     } else {
@@ -1150,7 +1150,7 @@ export fn[S Ints] S @to_u32() -> Result[u32, RangeError] {
 /// type, so no non-negative source can overflow it. `Err(AboveMax)`/`Err(BelowMin)` if
 /// `@ < 0`; `Ok(@ as u64)` otherwise.
 #stable(since = "0.1")
-export fn[S Ints] S @to_u64() -> Result[u64, RangeError] {
+export fn gen[Ints] @to_u64() -> Result[u64, RangeError] {
     if @ < 0 {
         Err(BelowMin)
     } else {
@@ -1163,7 +1163,7 @@ export fn[S Ints] S @to_u64() -> Result[u64, RangeError] {
 /// `u64` on this platform). Same contract as `@to_u64`, distinct C
 /// type. `Err(AboveMax)`/`Err(BelowMin)` if `@ < 0`; `Ok(@ as uint)` otherwise.
 #stable(since = "0.1")
-export fn[S Ints] S @to_uint() -> Result[uint, RangeError] {
+export fn gen[Ints] @to_uint() -> Result[uint, RangeError] {
     if @ < 0 {
         Err(BelowMin)
     } else {

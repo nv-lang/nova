@@ -112,7 +112,7 @@ fn subst_stmt(s: &mut Stmt, subst: &HashMap<String, ConstValue>) {
             subst_expr(target, subst);
             subst_expr(value, subst);
         }
-        Stmt::Return { value: Some(v), .. } => subst_expr(v, subst),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => subst_expr(v, subst),
         Stmt::Throw { value, .. } => subst_expr(value, subst),
         Stmt::Defer { body, .. } => {
             subst_expr(body, subst);
@@ -285,7 +285,7 @@ fn rewrite_in_stmt(
             rewrite_in_expr(target, mixed_decls, specs, spec_counter, errors);
             rewrite_in_expr(value, mixed_decls, specs, spec_counter, errors);
         }
-        Stmt::Return { value: Some(v), .. } => rewrite_in_expr(v, mixed_decls, specs, spec_counter, errors),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => rewrite_in_expr(v, mixed_decls, specs, spec_counter, errors),
         Stmt::Throw { value, .. } => rewrite_in_expr(value, mixed_decls, specs, spec_counter, errors),
         Stmt::Defer { body, .. } => {
             rewrite_in_expr(body, mixed_decls, specs, spec_counter, errors);

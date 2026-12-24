@@ -1,0 +1,47 @@
+// EXPECT_COMPILE_ERROR E_IMPLICIT_NARROWING
+module neg.d485_const_narrow_neg
+fn wide() -> int => 300
+fn variable(n int) -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING
+    loop { break n - 45 }
+}
+fn call() -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING
+    loop { break wide() }
+}
+fn local() -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING
+    loop {
+        ro k = 300 - 45
+        break k
+    }
+}
+fn shadowed(n u8) -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING
+    loop {
+        ro n int = 300 - 45
+        break n
+    }
+}
+fn beside_int_first(b bool, m int) -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING
+    loop {
+        if b { break 300 - 45 }
+        break m
+    }
+}
+fn beside_int_last(b bool, m int) -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING
+    loop {
+        if b { break m }
+        break 300 - 45
+    }
+}
+fn shift_out() -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING
+    loop { break 1 << 64 }
+}
+fn divide() -> u8 {
+    // nova:expect E_IMPLICIT_NARROWING
+    loop { break 1 / 0 }
+}

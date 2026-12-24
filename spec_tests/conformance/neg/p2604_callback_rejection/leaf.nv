@@ -1,0 +1,8 @@
+// no-marker: Imported by the callback compatibility test.
+module p2604_callback_rejection.leaf
+
+export fn zero() -> int => 0
+export fn seven() -> fn() -> int => || 7
+export fn add(n int) -> fn(int) -> int => |x| n + x
+export fn make(task fn() -> int = zero) -> fn() -> int => || task()
+export fn need(task fn() -> int) -> int => task()

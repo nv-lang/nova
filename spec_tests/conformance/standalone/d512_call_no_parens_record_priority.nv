@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT d512 record ok
+// D512 condition 1: a record reading wins over the call without parentheses.
+module standalone.d512_call_no_parens_record_priority
+
+type Rec { a int; b int }
+type Wrap { inner Rec }
+
+fn Rec @sum() -> int => @a + @b
+fn Takes(r Rec) -> int => r.a * 10 + r.b
+
+fn main() Io -> () {
+    // A full field.
+    ro full = Rec { a: 1, b: 2 }
+    assert(full.sum() == 3)
+
+    // A shorthand field.
+    ro x = 4
+    ro short = Rec { a: x, b: 2 }
+    assert(short.a == 4)
+
+    // A list of shorthand fields.
+    ro y = 5
+    ro list = Rec { a: x, b: y }
+    assert(list.b == 5)
+
+    // A spread.
+    ro spread = Rec { ...full }
+    assert(spread.b == 2)
+
+    // A record in call arguments stays a record.
+    assert(Takes(Rec { a: 1, b: 7 }) == 17)
+    assert(Rec { a: 2, b: 3 }.sum() == 5)
+
+    // A record nested in a record.
+    ro outer = Wrap { inner: Rec { a: 8, b: 9 } }
+    assert(outer.inner.sum() == 17)
+    println("d512 record ok")
+}

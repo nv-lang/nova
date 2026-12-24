@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECV_METHOD_MISMATCH
+module neg.p2527_foreign_mut
+
+type Settings { mut key Option[str] }
+type Widget { settings Settings }
+fn Widget mut @key(v str) -> @ { @settings.key = Some(v) }
+fn settings() -> Settings => { key: None }
+
+test "a mut record cannot borrow an unrelated receiver's setter" {
+    mut m = settings()
+    // nova:expect E_RECV_METHOD_MISMATCH -- only Widget declares this method
+    m.key("a")
+}

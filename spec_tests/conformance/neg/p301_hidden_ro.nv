@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_READONLY_COERCE
+module neg.p301_hidden_ro
+
+type View protocol { @size() -> int }
+type Readable[T] protocol { @read() -> T }
+
+// D515 preserves the D246 read-only binding across the hidden result.
+// nova:expect E_READONLY_COERCE -- hiding a concrete type cannot remove its read-only qualifier
+fn wrap(x gen[View]) -> gen[View] => x
+// nova:expect E_READONLY_COERCE -- hiding a concrete type cannot remove its read-only qualifier
+fn applied(x gen[Readable[int]]) -> gen[Readable[int]] => x
+
+fn main() -> () {}

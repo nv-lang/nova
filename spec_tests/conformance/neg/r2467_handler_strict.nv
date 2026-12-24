@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.r2467_handler_strict
+
+type Ticket consume { tag int }
+fn Ticket consume @close() -> () { consume @ }
+type Sink effect { fn take(consume input Ticket) -> int }
+
+fn main() -> () {
+    ro a = effect Sink {
+        // nova:expect D133-not-consumed -- the operation receives a strict resource
+        take(t Ticket) -> int { t.tag }
+    }
+    ro b = effect Sink {
+        // nova:expect D133-not-consumed -- omitting the annotation cannot erase ownership
+        take(t) -> int { 7 }
+    }
+}

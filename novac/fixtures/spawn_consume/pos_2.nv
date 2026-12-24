@@ -14,6 +14,7 @@ fn ScDoor.new(id int) -> ScDoor => { id }
 fn ScDoor consume @cleanup(_outcome ScopeOutcome) -> () => ()
 fn ScDoor consume @close() -> () {
     println("close ${@id}")
+    consume @
 }
 
 fn pump2(consume x ScDoor, consume y ScDoor) -> () {

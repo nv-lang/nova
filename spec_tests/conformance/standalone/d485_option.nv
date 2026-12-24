@@ -1,0 +1,14 @@
+// EXPECT_STDOUT option
+module standalone.d485_option
+fn empty() -> Option[str] { loop { break None } }
+fn get(flag bool) -> Option[str] {
+    loop {
+        if flag { break Some("option") }
+        break None
+    }
+}
+fn main() Io -> () {
+    assert((empty() ?? "empty") == "empty")
+    assert((get(false) ?? "empty") == "empty")
+    println(get(true) ?? "wrong")
+}

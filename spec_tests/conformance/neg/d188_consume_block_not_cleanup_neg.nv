@@ -4,7 +4,7 @@
 module neg.d188_consume_block_not_cleanup_neg
 
 type NcRes consume { id int }
-fn NcRes consume @dispose() -> () { }
+fn NcRes consume @dispose() -> () { consume @ }
 
 test "re-consume типа без Cleanup — E_D188_NOT_CLEANUP" {
     consume r = NcRes { id: 1 }

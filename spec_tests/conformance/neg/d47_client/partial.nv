@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module d47_client.partial
+import d47_store.items.{Session}
+
+// nova:expect [D133-not-consumed] `Session` from package 'd47_store' v4.5.6. Consume via close. -- partial consumption uses the same visibility filter
+fn dispose(consume s Session, flag bool) Io -> () {
+    if flag { println(s.close()) }
+}
+fn main() -> () => ()

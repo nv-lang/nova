@@ -1,0 +1,4 @@
+// no-marker: helper imported and exercised by rc6_callback_scope.nv
+module standalone.rc6_provider
+
+export fn via(run fn() -> str) -> str => run()

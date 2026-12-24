@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module p2500_default_reflect_call.leaf
+
+export fn pinned2500() SameThread -> () {}
+export fn factory2500() -> fn() -> () { return pinned2500 }

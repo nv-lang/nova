@@ -50,6 +50,7 @@ extern "C" {
 
 /* Blocking uv_fs_* hooks (park the fiber). */
 nova_int fs_open(const uint8_t* path, nova_int flags, nova_int mode);
+nova_int fs_open_checked(const uint8_t* path, nova_bool regular, nova_bool no_follow_final);
 nova_int fs_close(nova_int fd);
 nova_int fs_read(nova_int fd, uint8_t* buf, nova_int len);
 nova_int fs_write(nova_int fd, const uint8_t* buf, nova_int len);

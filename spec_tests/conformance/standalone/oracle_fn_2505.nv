@@ -1,0 +1,12 @@
+// EXPECT_STDOUT ok
+module standalone.oracle_fn_2505
+
+type Box[T] { ro item T }
+fn inc(x int) -> int => x + 1
+
+fn main() Io -> () {
+    ro a = Box { item: inc }
+    ro f = a.item
+    assert(f(41) == 42)
+    print("ok")
+}

@@ -3,7 +3,8 @@ module consume_method_exit.pos_5
 // A `consume` FIELD CONSUMED BEFORE `?` OVER A `Result` (registry 221.1 #1745; D133, D85):
 // the record is closed on the `Err` path the `?` leaves by and on the path that goes on --
 // the twin of neg_10. Both paths are taken at run time. Byte for byte with the oracle
-// (novac-e1-smoke).
+// (novac-e1-smoke). The receiver's own ownership ends with an explicit `consume @`
+// before the `?` (D432, registry 221.1 No.672).
 
 type Pad consume {
     n int
@@ -15,7 +16,9 @@ fn get(n int) -> Result[int, int] => if n > 0 { Ok(n) } else { Err(-n) }
 fn Pad consume @take() -> Result[int, int] {
     @body.append("abc")
     ro s = @body.into_str()
-    ro v = get(@n)?
+    ro n = @n
+    consume @
+    ro v = get(n)?
     Ok(v + s.byte_len())
 }
 

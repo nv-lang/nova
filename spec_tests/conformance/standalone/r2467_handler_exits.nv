@@ -1,0 +1,47 @@
+// EXPECT_STDOUT exits ok
+module standalone.r2467_handler_exits
+
+import std.runtime.sync.{AtomicIntCell}
+type Ticket consume { tag int, hits AtomicIntCell }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1); consume @ }
+type Sink effect { fn take(consume t Ticket) -> int }
+fn drive(hits AtomicIntCell, n int) Io -> () {
+    consume r = Ticket { tag: n, hits }
+    ro h = effect Sink {
+        take(t Ticket) -> int {
+            if t.tag == 8 { return 8 }
+            if t.tag == 9 { interrupt 9 }
+            t.tag
+        }
+    }
+    ro v = with Sink = h { Sink.take(r) }
+    assert(v == n)
+    assert(hits.load() == 10)
+}
+
+fn alternate(hits AtomicIntCell, n int) Io -> () {
+    consume r = Ticket { tag: n, hits }
+    ro h = effect Sink {
+        take(t) -> int {
+            if t.tag == 8 { return 8 }
+            if t.tag == 9 { interrupt 9 }
+            t.tag
+        }
+    }
+    ro v = with Sink = h { Sink.take(r) }
+    assert(v == n)
+    assert(hits.load() == 10)
+}
+
+fn main() Io -> () {
+    for n in 7..10 {
+        ro hits = AtomicIntCell.new(0)
+        drive(hits, n)
+        ro other = AtomicIntCell.new(0)
+        alternate(other, n)
+        assert(other.load() == 10)
+        assert(hits.load() == 10)
+    }
+    println("exits ok")
+}

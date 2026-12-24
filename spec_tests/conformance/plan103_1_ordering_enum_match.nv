@@ -5,6 +5,7 @@
 // если все 5 покрыты).
 
 module spec_tests.conformance
+import std.runtime.sync.{MemOrdering}
 fn ordering_to_int(ord MemOrdering) -> int =>
     match ord {
         Relaxed => 0

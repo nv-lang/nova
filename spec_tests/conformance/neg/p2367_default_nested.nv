@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_GENERIC_DEFAULT_FORWARD
+module neg.p2367_default_nested
+
+// nova:expect E_GENERIC_DEFAULT_FORWARD
+fn take2367[T = []U, U = int](x T, y U) {}
+fn main() {}

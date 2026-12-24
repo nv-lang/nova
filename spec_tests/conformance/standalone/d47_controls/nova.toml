@@ -1,0 +1,10 @@
+[package]
+name = "d47_controls"
+version = "1.2.3"
+license = "MIT OR Apache-2.0"
+
+[lib]
+src = "."
+
+[dependencies]
+d47_store = { path = "../../neg/d47_client/fixtures/d47_store" }

@@ -1,0 +1,7 @@
+// no-marker: The parent module calls read_amount without importing Count.
+module a_b.c
+export type Count { n int }
+export fn read_amount() -> int {
+    ro x = Count { n: 15 }
+    x.n
+}

@@ -19,6 +19,7 @@
 // a child fiber), no `std/src/net/**` dependency.
 
 module concurrency.supervised_timeout_nested_spawn_test
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 

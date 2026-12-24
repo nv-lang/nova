@@ -1,0 +1,57 @@
+// Registry 221.1 №2586 — positive boundary of neg/p2586_ptr_unknown_method_neg.nv:
+// everything a raw pointer DOES answer stays legal under the unknown-method gate.
+// (1) the null test of D216 is `==` against a null pointer; (2) every operation of
+// D216 keeps its name on a `*u8` / `*mut u8` receiver; (3) a pointee's own methods
+// are reached through the one-level auto-deref (D216 §5, the №387 family).
+module spec_tests.conformance
+
+type P2586Counter { n int }
+
+fn P2586Counter @get() -> int => @n
+
+fn P2586Counter mut @bump() -> () { @n += 1 }
+
+fn null_test(p *()) -> str {
+    if p == (0 as *()) { "null" } else { "nonnull" }
+}
+
+fn d216_operations(p *u8, mut d *mut u8, q *u8) {
+    unsafe {
+        ro byte = p.read()
+        d.write(byte)
+        ro at = p.read_at(1)
+        d.write_at(1, at)
+        ro unaligned = p.read_unaligned()
+        d.write_unaligned(unaligned)
+        ro volatile = p.read_volatile()
+        d.write_volatile(volatile)
+        ro moved = p.offset(2)
+        ro count = moved.offset_from(p)
+        d.copy_from(q, 2)
+        d.copy_from_nonoverlapping(q, 2)
+        p.copy_to(d, 2)
+        p.copy_to_nonoverlapping(d, 2)
+        d.zero_elements(0)
+        d.fill_bytes(1, 0)
+        ro cmp = p.compare_bytes(q, 2)
+        assert(count == 2 && cmp == 0)
+    }
+}
+
+test "a null test is the `==` operator on a pointer to unit" {
+    assert(null_test(0 as *()) == "null")
+    ro v []u8 = [7, 8]
+    assert(null_test(v.ptr() as *()) == "nonnull")
+}
+
+test "the D216 operations and the pointee's methods stay legal on a pointer receiver" {
+    mut buf []u8 = [1, 2, 3, 4]
+    d216_operations(buf.ptr(), buf.ptr(), buf.ptr())
+    assert(buf[0] == 1 && buf[3] == 4)
+    mut c = P2586Counter { n: 1 }
+    ro p *P2586Counter = &c
+    mut q *mut P2586Counter = &c
+    q.bump()
+    assert(p.get() == 2)
+    assert(c.n == 2)
+}

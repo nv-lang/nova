@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ARRAY_ELEMENT_PATH
+module neg.d38_qualified_array_neg
+
+import std.encoding.json as widgets
+
+type JsonObject { children []widgets.JsonObject }
+
+fn JsonObject.new(cap int = 0) -> Self => {
+    // nova:expect E_ARRAY_ELEMENT_PATH -- D38 requires a bare element name
+    children: []widgets.JsonObject.new(cap)
+}

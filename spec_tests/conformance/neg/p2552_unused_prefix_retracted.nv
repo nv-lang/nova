@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_RETRACTED_RECEIVER_PREFIX
+// Required hint: fn gen[E]
+module neg.p2552_unused_prefix_retracted
+
+// Former neg/p2552_unused_prefix.nv. D514 retracts the prefix before a bare
+// typevar receiver before the unused-parameter rule can apply: the message
+// names the in-place replacement and keeps the other parameter, `[U]`, for
+// the method's own list. The unused-prefix rule itself is pinned on the
+// carrier receiver in neg/p2552_unused_prefix.nv.
+// nova:expect E_RETRACTED_RECEIVER_PREFIX -- declare the receiver parameters in the receiver type
+fn[E, U] E @answer() -> int => 42
+
+fn main() -> () {}

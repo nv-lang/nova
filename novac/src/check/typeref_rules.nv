@@ -37,11 +37,11 @@ module novac.check
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{SELF_TYPE, SUM_MARKER, ALIAS_MARKER, VALUE_MARKER, PROTOCOL_MARKER}
-import ../builtins.{HANDLER_CTOR}
-import ../sem.{FnRow, raw_row}
+import ../builtins.{HANDLER_CTOR, FORBID, is_safety_effect}
+import ../sem.{FnRow, raw_row, inline_head, recv_inline_walk}
 import ../sem.{branch_children, leaf_kind, leaf_text, generic_names, tparam_slot, param_type_at, field_type_at}
-import ../sem.{param_name_at}
-import ../sem.{expr_leaf_name}
+import ../sem.{param_name_at, names_of_generics}
+import ../sem.{expr_leaf_name, type_path_end, qualified_type_decl}
 import ../sem.{repr_is_one_name}
 import ../types.{is_ty}
 
@@ -116,11 +116,36 @@ fn Checker @type_seen(name str) -> bool {
 /// declaration rule refuses, the parameter binder only asks whether the
 /// declaration rule already spoke (and stays silent if so -- the cascade class).
 fn Checker @undeclared_in_type_ref(kids []Node, at int, tps []str) -> Option[Node] {
+    mut row_end = at
     for i in at..kids.len() {
         ro c = kids[i]
+        if i < row_end { continue }
+        if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.RParen {
+            for j in i + 1..kids.len() {
+                ro next = kids[j]
+                if next.is_ident() { continue }
+                if next.kind_of() == NodeKind.LeafNode && leaf_kind(next) == TokenKind.Arrow {
+                    row_end = j
+                } else {
+                    // The identifiers are not followed by a result arrow.
+                }
+                break
+            }
+        } else {
+            // Only a closed parameter list can introduce an effect row.
+        }
         match c {
             Leaf(t) => {
                 if t.kind == TokenKind.Assign { return None }
+                if t.kind == TokenKind.Ident {
+                    if @hidden_type_spelling(c) { return Some(c) }
+                    ro last = type_path_end(kids, i)
+                    if last > i {
+                        if qualified_type_decl(kids, i, last, @ctx.types, @ctx.defs).is_none() { return Some(c) }
+                        row_end = last + 1
+                        continue
+                    }
+                }
                 if t.kind == TokenKind.Ident && !@type_name_is_declared(t.text, tps) {
                     return Some(c)
                 } else {
@@ -255,6 +280,7 @@ fn param_shape_is_plain(pk []Node) -> bool {
         match c {
             Leaf(t) => match t.kind {
                 Assign => { return idents <= 2 }
+                KwFn => { return idents == 1 }
                 LParen => { depth += 1 }
                 RParen => { depth -= 1 }
                 Ident => {
@@ -318,7 +344,16 @@ fn decl_type_params(fk []Node) -> []str {
     mut out = generic_names(fk)
     for c in fk {
         if c.kind_of() != NodeKind.Recv { continue }
-        out.append(generic_names(branch_children(c)))
+        ro rk = branch_children(c)
+        out.append(generic_names(rk))
+        // A gen inside a receiver type (`fn gen[T] @id()`, `(gen[T], gen[U])`)
+        // has no Generics branch of its own when it sits in a paren run: its
+        // name is read here (D514), in the order the harvest binds the slots.
+        ro (items, _) = recv_inline_walk(rk)
+        for item in items {
+            if tparam_slot(item.name, out).is_some() { continue }
+            out.push(item.name)
+        }
     }
     out
 }
@@ -352,6 +387,14 @@ fn Checker mut @report_if_decl_types_undeclared(kids []Node) -> () {
             Leaf(_) => {}
             Branch { kind, .. } => {
                 ro ck = branch_children(c)
+                if kind == NodeKind.Generics || kind == NodeKind.Param || kind == NodeKind.RetType {
+                    @check_forbid_names(ck, kids)
+                } else {
+                    // Other declaration parts have no negative effect rows.
+                }
+                // The receiver's gen bracket is a declaration, not a use of a
+                // type named `gen` (D514); the names it binds are in `tps`.
+                if kind == NodeKind.Recv && inline_head(c) >= 0 { continue }
                 if kind == NodeKind.Recv {
                     // The receiver's type stands first in the group; its
                     // generics are the declaration's own parameters, read above.
@@ -461,5 +504,32 @@ fn Checker mut @report_if_type_body_undeclared(kids []Node) -> () {
             }
         }
         i += 1
+    }
+}
+
+/// Resolve every negative row entry, including a bound on a row variable.
+/// An unknown prohibition cannot serve as a proof of absence.
+fn Checker mut @check_forbid_names(kids []Node, decl []Node) -> () {
+    mut negative = false
+    for c in kids {
+        if !c.is_ident() {
+            negative = false
+            continue
+        }
+        ro name = leaf_text(c)
+        if name == FORBID {
+            negative = true
+            continue
+        }
+        if !negative || is_safety_effect(name) || @ctx.effects.def_of(name).is_some() { continue }
+        mut params = []str.new()
+        for g in decl {
+            if g.kind_of() != NodeKind.Generics { continue }
+            // Keep row parameters here. generic_names filters them for runtime type arguments.
+            params.append(names_of_generics(branch_children(g)))
+        }
+        if tparam_slot(name, params).is_some() { continue }
+        @report_first_leaf_kind([]Node.of(c), "unknown effect in `forbid`: `${name}` (D493)",
+            DiagKind.UnknownForbid)
     }
 }

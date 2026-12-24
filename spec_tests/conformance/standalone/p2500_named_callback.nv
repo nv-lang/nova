@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// Only the second slot forbids SameThread. Its position in the call is irrelevant.
+module standalone.p2500_named_callback
+
+fn pinned2500() SameThread -> int => 7
+fn clean2500() -> int => 42
+
+fn invoke2500(first fn() -> int = clean2500,
+              second fn() forbid SameThread -> int = clean2500) -> int {
+    second()
+}
+
+fn main() Io {
+    print(invoke2500(second: clean2500, first: pinned2500))
+}

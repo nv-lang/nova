@@ -16,6 +16,7 @@
 // tok уже привязан.
 
 module standalone.supervised_cancel_double_bind
+import std.runtime.sync.{AtomicInt}
 fn main() {
     ro tok = CancelToken.new()
     // Plan 173.3 (D415 §2): Atomic* вместо mut-захвата (E_CONCURRENT_MUT_CAPTURE).

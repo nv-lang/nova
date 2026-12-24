@@ -24,10 +24,12 @@
 
 module novac.check
 
+import ../diag.{ice_at}
 import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind}
 import ../sem.{is_arg_node, arg_expr_of, identity_slots, generic_names, CalleeTarget}
-import ../types.{no_ty}
+import ../types.{no_ty, is_ty, TyId}
+import ../sem.{type_admits, call_arg_at}
 
 /// The LOCAL step of the free-call door: `true` when the name is a bound
 /// local and this door answered for the call (a decision or a refusal by
@@ -41,11 +43,20 @@ fn Checker mut @type_local_call(e Node, kids []Node, cname str) -> bool {
     // SILENT-OK: not a local -- the registry step of the free-call door owns this name.
     if !@scope.is_bound(cname) { return false }
     ro t = @scope.type_of_name(cname)
+    // The failed initializer already reported the cause. A poisoned binding
+    // shadows outer functions but has no signature to inspect.
+    if !is_ty(t) { return true }
     if @ctx.tys.kind_of(t) != TypeKind.TkFn {
         @reject_first_leaf_of(kids,
             "this value is not a function -- `${cname}` is bound to a non-function type, and only a function value is callable")
         return true
     }
+    return @type_callable_value(e, kids, t, cname)
+}
+
+/// A field call has the same positional ABI. Its receiver has already
+/// been typed. The caller drops receiver and dot before passing the kids.
+fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str) -> bool {
     // The signature must be CONCRETE: a slot still naming a type parameter
     // has no instance to call through. The declaration door BINDS a generic
     // fn-typed parameter (door A); this names the boundary at the call, for
@@ -106,10 +117,30 @@ fn Checker mut @type_local_call(e Node, kids []Node, cname str) -> bool {
     // prints by, and the capture note a closure body's read needs. The read
     // rides the CALL node -- the parser leaves the callee a bare Ident LEAF
     // (parse/expr.nv:852), which carries no node identity of its own.
-    @chan.record_binding_read(e.id_of(), @scope.owner, @scope.row_of(cname))
-    @note_if_capture(e, cname)
+    if e.kind_of() == NodeKind.MethodCall {
+        for j in 0..arity {
+            ro arg = call_arg_at(kids, 1, j)
+            if !type_admits(@ctx.tys, @ctx.tys.arg(t, j), @tail_type_of(arg, TypeRead.Expression)) {
+                @reject_first_leaf_of(kids, "this argument does not match the callable field's signature")
+                return true
+            }
+        }
+        @chan.field_calls.push(t)
+    } else if e.kind_of() == NodeKind.Call {
+        @chan.record_binding_read(e.id_of(), @scope.owner, @scope.row_of(cname))
+        @note_if_capture(e, cname)
+    } else {
+        ice_at("novac/src/check/local_call.nv:133", "check: expected a local or field call")
+    }
     @chan.record_callee(e.id_of(), CalleeTarget.CalleeLocal(t), []TyId.new(), identity_slots(arity))
     @record(e, @ctx.tys.arg(t, arity))
     // SILENT-OK: the decision and the binding read are recorded above; this only answers the door.
     return true
+}
+
+/// A refused initializer still binds the name. Its local shadows functions
+/// and variants, but has no call signature to record or return type to read.
+/// The initializer already owns the diagnostic (see type_local_call).
+fn refused_local_call(scope Scope, cname str) -> bool {
+    scope.is_bound(cname) && !is_ty(scope.type_of_name(cname))
 }

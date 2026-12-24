@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7 11 8
+module standalone.p301_slice_receiver_depth
+
+type Number { n int }
+type Other { value int }
+type Countable protocol { @count_it() -> int }
+fn Number @count_it() -> int => @n
+fn Other @count_it() -> int => @value
+
+// The same receiver must work on a named grid and on a temporary.
+// The element binding belongs to the inner type, including in the body.
+fn [][]gen[U Countable] @first_count() -> int {
+    ro item U = @[0][0]
+    item.count_it()
+}
+
+fn []gen[U] @project[T](convert fn(U) -> T) -> T => convert(@[0])
+
+fn main() Io -> () {
+    ro grid = [[Number { n: 7 }]]
+    ro cells = [Number { n: 4 }]
+    ro v = cells.project[int](fn(x Number) -> int => x.n * 2)
+    println("${grid.first_count()} ${[[Other { value: 11 }]].first_count()} ${v}")
+}

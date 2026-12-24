@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 17 42
+// Only the factories cross the import boundary. Each len call needs the
+// element identity from its own return annotation, even in the same caller.
+module p2344_origin.p2344_origin
+
+import ./left.{left_items}
+import ./right.{right_items}
+
+fn main() Io -> () {
+    ro a = left_items(17)
+    ro b = right_items(42)
+    assert(a.len() == 1 && b.len() == 1)
+    println("${a[0].value} ${b[0].value}")
+}

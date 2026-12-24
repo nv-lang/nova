@@ -7,7 +7,7 @@ import std.runtime.gc
 
 type P172LinearResource consume { id int }
 fn P172LinearResource consume @cleanup(_outcome ScopeOutcome) -> () => ()
-fn P172LinearResource consume @into_close() -> int => @id
+fn P172LinearResource consume @into_close() -> int { ro result = @id; consume @; result }
 
 type P172LinearTicket consume enum
     | P172LinearEmpty

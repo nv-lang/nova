@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR D133-receiver-scope
+module neg.t672_view
+type Ticket consume { id int }
+fn Ticket consume @close() -> () { consume @ }
+// nova:expect D133-receiver-scope
+fn Ticket @borrow() -> () { consume @ }
+fn main() {}

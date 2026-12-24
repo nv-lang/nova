@@ -11,7 +11,7 @@ type Transaction consume {
     id int,
 }
 
-fn Transaction consume @commit() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
 
 // ❌ Field-тип consume, но без `consume` маркера на поле.
 // ОШИБКА D133-field-marker-missing.
@@ -21,6 +21,7 @@ type TxState consume {
 
 fn TxState consume @commit() -> () {
     @tx.commit()
+    consume @
 }
 
 test "field consume-типа без consume-маркера — error на type-decl" {

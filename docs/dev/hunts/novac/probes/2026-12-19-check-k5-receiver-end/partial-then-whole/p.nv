@@ -1,0 +1,9 @@
+// A field moves out, then the whole receiver is handed on. Expected: refused (D131/D133).
+module hunt.p13
+type Leaf consume { id int }
+fn Leaf consume @drop() -> () { consume @ }
+type Box consume { consume leaf Leaf }
+fn sink(consume b Box) -> () { b.drop() }
+fn Box consume @drop() -> () { @leaf.drop(); consume @ }
+fn Box consume @relay() -> () { @leaf.drop(); sink(@) }
+fn main() -> () { consume b = Box { leaf: Leaf { id: 1 } }; b.relay() }

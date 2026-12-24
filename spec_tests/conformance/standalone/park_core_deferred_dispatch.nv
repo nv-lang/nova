@@ -40,7 +40,7 @@
 
 module standalone.park_core_deferred_dispatch
 
-import std.runtime.sync.{AtomicBoolCell, AtomicIntCell, park_door_arm, park_door_release, park_door_peek}
+import std.runtime.sync.{AtomicBoolCell, AtomicIntCell, Mutex, WakeToken, park_door_arm, park_door_peek, park_door_release}
 import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
 import std.time.duration
 
@@ -62,8 +62,8 @@ fn main() {
             handed.store(true)
             fiber_park_until(|| go.load(), None)
             attempted.store(true)
-            m.lock()
-            m.unlock()
+            consume waiter = m.lock()
+            waiter.unlock()
             done.store(true)
         }
         // Event: the waiter has handed out its token.
@@ -71,7 +71,7 @@ fn main() {
         while spins < 100000000 && handed.load() == false {
             spins += 1
         }
-        m.lock()
+        consume waker = m.lock()
         park_door_arm(6)
         // The waiter may still be between handing out its token and
         // parking: a wake that finds nobody is a no-op, so ask again
@@ -84,7 +84,7 @@ fn main() {
             asks += 1
         }
         if asks >= 500 {
-            m.unlock()
+            waker.unlock()
             park_door_release()
             println("VIOLATION: the waiter was never woken under the lock")
             return
@@ -98,7 +98,7 @@ fn main() {
         if attempted.load() {
             violated = true
         }
-        m.unlock()
+        waker.unlock()
         // The waker's step right after its unlock: the dispatch completes.
         park_door_release()
         mut waits = 0

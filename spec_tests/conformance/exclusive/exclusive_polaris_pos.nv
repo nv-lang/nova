@@ -8,9 +8,9 @@
 // E3 (industry model): a boundary requires a PROVEN slot, so
 // the carriers carry the proof — the target view of Polaris (plan 279):
 //   - spawn_direct: unchanged, E3 does not alter the direct boundary;
-//   - detach, post_counter: `handler fn() forbid Exclusive -> ()`;
-//   - queue: `tasks []fn() forbid Exclusive -> ()`;
-//   - slot: `task fn() forbid Exclusive -> ()`.
+//   - detach, post_counter: `handler fn() forbid Exclusive SameThread -> ()`;
+//   - queue: `tasks []fn() forbid Exclusive SameThread -> ()`;
+//   - slot: `task fn() forbid Exclusive SameThread -> ()`.
 // The same code with a slot that has no prohibition is `Undecided` even with a
 // clean closure: neg/exclusive_polaris_neg_queue_clean_unproven.nv,
 // _slot_clean_unproven.nv, _detach_clean_unbounded.nv,
@@ -19,12 +19,12 @@
 module conformance.exclusive
 
 type ExclTasks value priv {
-    tasks []fn() forbid Exclusive -> ()
+    tasks []fn() forbid Exclusive SameThread -> ()
 }
 
 fn ExclTasks.new() -> ExclTasks => { tasks: [] }
 
-fn ExclTasks mut @add(task fn() forbid Exclusive -> ()) -> @ {
+fn ExclTasks mut @add(task fn() forbid Exclusive SameThread -> ()) -> @ {
     @tasks.push(task)
 }
 
@@ -40,7 +40,7 @@ fn ExclTasks mut @drain() {
 }
 
 type ExclSlot value {
-    task fn() forbid Exclusive -> ()
+    task fn() forbid Exclusive SameThread -> ()
 }
 
 fn excl_drain(bg ExclSlot) {
@@ -54,13 +54,13 @@ fn excl_drain(bg ExclSlot) {
 
 fn excl_noop() -> () {}
 
-fn excl_serve(handler fn() forbid Exclusive -> ()) Detach -> () {
+fn excl_serve(handler fn() forbid Exclusive SameThread -> ()) Detach -> () {
     detach {
         handler()
     }
 }
 
-fn excl_serve_counter(handler fn([]u8) forbid Exclusive -> int) Detach -> () {
+fn excl_serve_counter(handler fn([]u8) forbid Exclusive SameThread -> int) Detach -> () {
     detach {
         ro _ = handler([])
     }

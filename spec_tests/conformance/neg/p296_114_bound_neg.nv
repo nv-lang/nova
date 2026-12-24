@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR [E_PROTOCOL_RENAMED] protocol `Hashable` was renamed to `Hash`
+module neg.p296_114_bound_neg
+
+// nova:expect E_PROTOCOL_RENAMED
+fn digest[T Hashable](x T) -> u64 => x.hash()
+fn main() Io -> () { println(digest(3) == digest(3)) }

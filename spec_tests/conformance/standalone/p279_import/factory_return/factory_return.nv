@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// The result of an imported factory is called at once. Before the fix the
+// call site found no signature for the returned fn: outside a fiber boundary
+// codegen stopped with `Path call return type unknown (no parts)`, inside it
+// the C compiler refused the call (`called object type 'void *'`). `nova
+// check` passed. The first field counts the runs of `bump`: a factory runs
+// once per call site.
+
+// EXPECT_STDOUT runs=1;7;5;7;8;s7;0;0;0;7
+module factory_return.factory_return
+
+import ./leaf
+
+fn main() Io -> () {
+    mut runs = [0]
+    ro first = leaf.bump(runs)()
+    assert(first == 7)
+    print("runs=${runs[0]}")
+    print(";${leaf.seven()()}")
+    print(";${leaf.add(2)(3)}")
+    print(";${leaf.outer()()()}")
+    print(";${leaf.pair(3)(2, 2)}")
+    print(";${leaf.tag("s")(7)}")
+    print(";${leaf.unit()()}")
+    // The callee has a default and takes the argument by name. A factory's
+    // own result is a legal value for it (`seven()` is `fn() -> int`).
+    print(";${leaf.make()()}")
+    print(";${leaf.make(task: leaf.zero)()}")
+    print(";${leaf.make(task: leaf.seven())()}")
+    print("\n")
+}

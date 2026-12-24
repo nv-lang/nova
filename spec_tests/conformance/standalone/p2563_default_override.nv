@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3
+
+module standalone.p2563_default_override
+
+type Content[T] protocol {
+    @content(x T) -> T { x }
+}
+#impl(Content[int])
+type Part { id int }
+
+fn Part @content(x int) -> int => x + 1
+fn main() Io -> () {
+    ro p = Part { id: 2 }
+    println(p.content(2))
+}

@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// Registry 221.1 №2613 (m2500 case T11, the refused twin of d102_trailing_default/qualified):
+// the trailing block IS the second, forbidden slot. D102 «Взаимодействие» + D493 §4:
+// the same call written as an explicit argument is refused on the same line, so the
+// trailing form is too. The first slot takes its clean default and adds nothing.
+module d102_trailing_default.refused
+
+import ./leaf
+
+fn main() -> () {
+    // nova:expect E_FIBER_UNSAFE_CALL -- the trailing block carries SameThread into a slot that forbids it
+    supervised { spawn { leaf.invoke() { leaf.pinned() } } }
+}

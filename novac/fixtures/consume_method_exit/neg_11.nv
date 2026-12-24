@@ -15,13 +15,21 @@ type Inner consume {
     consume b StringBuilder
 }
 
-fn Inner consume @finish() -> str => @b.into_str()
+fn Inner consume @finish() -> str {
+    ro text = @b.into_str()
+    consume @
+    text
+}
 
 type Outer consume {
     consume inner Inner
 }
 
-fn Outer consume @close() -> str => @inner.b.into_str()
+fn Outer consume @close() -> str {
+    ro text = @inner.b.into_str()
+    consume @
+    text
+}
 
 fn main() {
     consume o = Outer { inner: Inner { k: 1, b: StringBuilder.new(cap: 8) } }

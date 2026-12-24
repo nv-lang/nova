@@ -1,0 +1,20 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module p279_origin.handler_mut
+type Counter effect {
+    fn read() -> int
+}
+
+#thread(new)
+fn work() Counter -> int => Counter.read()
+
+fn relay() Counter -> int => work()
+
+fn main() -> () {
+    mut count = 0
+    // nova:expect E_FIBER_UNSAFE_CALL -- a shared writer cannot cross an owner boundary
+    with Counter = effect Counter {
+        read() -> int => { count += 1; count }
+    } {
+        ro _value = relay()
+    }
+}

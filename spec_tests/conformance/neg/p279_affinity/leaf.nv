@@ -1,0 +1,5 @@
+module p279_affinity.leaf
+
+export extern "C" fn abs(x i32) SameThread -> i32
+
+export fn wrapped(x i32) SameThread -> i32 => abs(x)

@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p264_write_bound_neg
+
+import std.io.{write_all, IoError}
+
+type Sink { count int }
+fn Sink mut @write(bytes []u8) -> () {}
+fn Sink mut @flush() -> Result[(), IoError] => Ok(())
+
+fn main() -> () {
+    mut sink = Sink { count: 0 }
+    // nova:expect E_BOUND_NOT_SATISFIED -- std.io.Write requires a Result even when prelude.Write is visible
+    ro result = write_all(sink, "bad".bytes())
+}

@@ -8,7 +8,7 @@ type M672W2Ok consume { tag int }
 
 fn M672W2Ok consume @cleanup(_outcome ScopeOutcome) -> () { @close() }
 
-fn M672W2Ok consume @close() -> () { () }
+fn M672W2Ok consume @close() -> () { consume @ }
 
 fn m672_next_ok(n int) -> Option[M672W2Ok] {
     if n > 0 { Some(M672W2Ok { tag: n }) } else { None }

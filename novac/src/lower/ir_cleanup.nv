@@ -51,9 +51,26 @@ export type CleanupCall value {
 /// remembered, so an exit below can name it (the same linear table `hoisted_at` is --
 /// a body binds few such values).
 fn FnBuilder mut @remember_binding(bind NodeId, l Local, gone Local) -> () {
-    @bound_at.push(raw_node(bind))
+    @remember_raw_binding(raw_node(bind), l, gone)
+}
+
+/// Keep the three columns aligned for both local and inherited bindings.
+fn FnBuilder mut @remember_raw_binding(bind int, l Local, gone Local) -> () {
+    @bound_at.push(bind)
     @bound_to.push(l)
     @bound_gone.push(gone)
+}
+
+/// Inline supervised bodies have a separate local table, but moves must
+/// update the enclosing cleanup's flag. Carry the C name across each level.
+fn FnBuilder mut @inherit_drop_flags(from FnBuilder) -> () {
+    for i in 0..from.bound_at.len() {
+        ro flag = from.bound_gone[i]
+        if flag == no_local() { continue }
+        ro d = from.decl_of(flag)
+        ro inherited = @local(d.ty, d.kind, d.name)
+        @remember_raw_binding(from.bound_at[i], no_local(), inherited)
+    }
 }
 
 /// The drop flag of the binding statement whose raw NodeId is `bind` (D432 s5),

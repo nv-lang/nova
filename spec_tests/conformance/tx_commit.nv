@@ -13,8 +13,8 @@ type Transaction3_2 consume {
 }
 
 // Infallible commit/rollback for clarity — avoids ? in defer body.
-fn Transaction3_2 consume @commit() -> () { () }
-fn Transaction3_2 consume @rollback() -> () { () }
+fn Transaction3_2 consume @commit() -> () { consume @ }
+fn Transaction3_2 consume @rollback() -> () { consume @ }
 
 fn Db2 @begin() -> Transaction3_2 => { id: 1 }
 

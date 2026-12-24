@@ -33,6 +33,7 @@
 // + 4 ones = 10) plus the parent's counter after the loop.
 
 module spec_tests.conformance.standalone.detach_consume_binding_moves_outer_mut_value
+import std.runtime.sync.{AtomicInt}
 
 // Shape 1 — the exact carrier: the loop counter itself is the moved value,
 // incremented AFTER the detach (pre-fix: runaway, never returns).

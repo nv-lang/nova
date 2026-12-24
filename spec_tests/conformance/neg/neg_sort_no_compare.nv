@@ -1,6 +1,6 @@
 // Plan 153.3.1 — negative: sort_unstable called on Vec[T] where T has no Compare.
 //
-// EXPECT_CC_ERROR
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
 //
 // `sort_unstable()` requires `[T Compare]`.
 // `Point` is a plain record without any Compare implementation
@@ -13,5 +13,6 @@ test "sort_unstable on Vec[T] without Compare should not compile" {
     mut pts = Vec[Point].new()
     pts.push(Point { x: 1, y: 2 })
     pts.push(Point { x: 3, y: 1 })
+    // nova:expect E_BOUND_NOT_SATISFIED -- Point has no Compare implementation
     pts.sort_unstable()
 }

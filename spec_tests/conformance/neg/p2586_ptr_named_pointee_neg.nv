@@ -1,0 +1,55 @@
+// Registry 221.1 №2586, named pointee — the pointer half of the rule a record
+// receiver already has: a member pass refuses `c.nope()` with E7320 but skipped a
+// pointer receiver, so `p.nope()` with `p *Counter` passed `nova check` and died in
+// the emitter. A pointer to a declared named type is now judged as that type's own
+// receiver is: declared methods (both modes of an overload pair), a blanket, a field,
+// `into`/`try_into`, a satisfiable protocol default body answer; the rest is E7320,
+// the same text the direct call gets. An alias pointee is judged on the aliased type.
+// So is a direct receiver of an alias type (`a.nope()` with `a Alias`): one identity
+// for a method on an alias, through a pointer and on the value.
+// Positive half: p2586_ptr_named_pointee_pos.nv.
+// EXPECT_COMPILE_ERROR E7320
+
+module neg.p2586_ptr_named_pointee_neg
+
+type P2586NCounter { n int }
+
+fn P2586NCounter @get() -> int => @n
+
+type P2586NAlias alias P2586NCounter
+
+fn through_pointer(p *P2586NCounter, mut q *mut P2586NCounter) {
+    // nova:expect E7320 -- the same refusal as `c.nope()`
+    print(p.nope())
+    // nova:expect E7320 -- a null test is `p == (0 as *T)`
+    if q.is_null() { print("null") }
+}
+
+fn through_alias(p *P2586NAlias) {
+    // nova:expect E7320 -- looked up on the aliased type
+    ro zzz = p.nope()
+    print(zzz)
+}
+
+fn in_a_condition(p *P2586NCounter) {
+    // nova:expect E7320 -- negated in a condition
+    if !p.is_null() { print("nonnull") }
+}
+
+fn direct_alias(a P2586NAlias) {
+    // nova:expect E7320 -- the value of an alias type: the call on the aliased type
+    print(a.nope())
+}
+
+fn alias_chain(p *P2586NChain) {
+    // nova:expect E7320 -- two links down, still the aliased type's verdict
+    print(p.nope())
+}
+
+type P2586NChain alias P2586NAlias
+
+test "unreachable — file must not compile" {
+    mut c = P2586NCounter { n: 1 }
+    through_pointer(&c, &c)
+    assert(c.n == 1)
+}

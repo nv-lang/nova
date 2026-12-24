@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// A clean default that is never invoked crosses freely.
+module standalone.p2500_default_unused
+
+fn clean2500() -> () {}
+fn after2500(task fn() -> () = clean2500, fire bool = false) -> () {
+    if fire { task() }
+}
+
+fn main() Io {
+    supervised {
+        spawn { after2500() }
+    }
+    print("ok")
+}

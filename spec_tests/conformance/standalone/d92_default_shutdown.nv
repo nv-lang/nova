@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT default shutdown unavailable
+module standalone.d92_default_shutdown
+
+import std.os.{AppEvents}
+
+fn main() Io AppEvents -> () {
+    match AppEvents.shutdown_reason() {
+        Some(_) => panic("unexpected process signal")
+        None => ()
+    }
+    match AppEvents.wait_shutdown_request() {
+        Ok(_) => panic("shutdown wait unexpectedly enabled")
+        Err(e) => assert(e.kind == ErrorKind.Unsupported)
+    }
+    check_subscription()
+    println("default shutdown unavailable")
+}
+
+#cfg(os.linux)
+fn check_subscription() AppEvents -> () {
+    match AppEvents.shutdown_token() {
+        Ok(token) => {
+            assert(!token.is_cancelled())
+            token.cancel()
+            token.wait()
+        }
+        Err(_) => panic("lazy Linux registration failed")
+    }
+}
+
+#cfg(!os.linux)
+fn check_subscription() AppEvents -> () {
+    match AppEvents.shutdown_token() {
+        Ok(_) => panic("shutdown subscription unexpectedly enabled")
+        Err(e) => assert(e.kind == ErrorKind.Unsupported)
+    }
+}

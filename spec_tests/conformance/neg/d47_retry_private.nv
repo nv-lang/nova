@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+module neg.d47_retry_private
+import std.concurrency.retry.{RetryPolicy}
+
+fn main() Random -> () {
+    ro policy = RetryPolicy.exponential(3)
+    // nova:expect E_UNKNOWN_METHOD -- delay calculation is internal to the retry module
+    ro delay = policy.compute_delay(1)
+}

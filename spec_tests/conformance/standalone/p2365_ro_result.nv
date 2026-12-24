@@ -1,0 +1,12 @@
+// EXPECT_STDOUT 14
+module standalone.p2365_ro_result
+
+type Measured2365 protocol { @size() -> int }
+type Box2365 { width int }
+fn Box2365 @size() -> int => @width
+fn produce2365() -> ro Measured2365 => Box2365 { width: 7 }
+fn main() Io -> () {
+    ro b = Box2365 { width: 7 }
+    ro m = produce2365()
+    println(b.size() + m.size())
+}

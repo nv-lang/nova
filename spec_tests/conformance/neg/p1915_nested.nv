@@ -1,0 +1,24 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p1915_nested
+
+type Measured protocol { @size() -> int }
+type Detailed protocol { @size() -> int; @extra() -> int }
+
+fn accept(f fn(fn(Detailed) -> int) -> int) -> () {}
+fn callee(x fn(Measured) -> int) -> int => 7
+fn deep(f fn(fn(fn(Measured) -> int) -> int) -> int) -> () {}
+fn demand(x fn(fn(Detailed) -> int) -> int) -> int => 8
+fn factory(f fn() -> fn() -> ro Detailed) -> () {}
+fn make() -> fn() -> ro Measured => get
+fn get() -> ro Measured => Box { width: 7 }
+type Box { width int }
+fn Box @size() -> int => @width
+
+fn main() {
+    // nova:expect E7301 -- two parameter positions reverse direction twice
+    accept(callee)
+    // nova:expect E7301 -- three parameter positions reverse direction three times
+    deep(demand)
+    // nova:expect E7301 -- nested results preserve direction
+    factory(make)
+}

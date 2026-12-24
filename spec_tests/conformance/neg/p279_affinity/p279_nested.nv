@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR [E_FIBER_UNSAFE_CALL] call to `wrapped`
+module p279_affinity.p279_nested
+
+import ./leaf
+
+fn probe() {
+    supervised {
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the boundary has no owner guarantee
+            ro _r = "${leaf.wrapped(-1)}"
+        }
+    }
+}

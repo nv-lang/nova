@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR D131
+module neg.d485_double
+type Resource consume { id int }
+fn Resource consume @close() -> () { consume @ }
+fn bad() {
+    consume owner = loop {
+        consume local = Resource { id: 1 }
+        break local
+    }
+    owner.close()
+    // nova:expect D131 -- the first close consumed the owner returned by the loop
+    owner.close()
+}

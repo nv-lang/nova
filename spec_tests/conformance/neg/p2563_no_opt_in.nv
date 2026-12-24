@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7320
+
+module neg.p2563_no_opt_in
+
+type Content[T] protocol {
+    @content(x T) -> T { x }
+}
+
+type Part { id int }
+
+fn main() Io -> () {
+    ro p = Part { id: 2 }
+    // nova:expect E7320
+    println(p.content(2))
+}

@@ -1,0 +1,8 @@
+// EXPECT_STDOUT 1
+module p279_parallel.order
+fn main() Io -> () {
+    ro values = parallel for i in 0..2 { i }
+    mut total = 0
+    for v in values { total += v }
+    print("${total}")
+}

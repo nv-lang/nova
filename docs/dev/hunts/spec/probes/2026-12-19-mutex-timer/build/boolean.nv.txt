@@ -1,0 +1,10 @@
+module probe.attempt
+
+import std.runtime.sync.{Mutex}
+import std.time.duration
+
+fn attempt(lock Mutex) -> bool {
+    lock.lock_for(1.to_millis())
+}
+
+fn main() Io -> () { println(attempt(Mutex.new())) }

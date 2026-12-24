@@ -8,6 +8,7 @@ name: windows-oracle-package
 # This creates an Actions artifact only: it makes no release and no tag, and
 # publishes nothing by itself.
 on:
+  workflow_call:
   push:
     tags: ['oracle-v*']
   workflow_dispatch:

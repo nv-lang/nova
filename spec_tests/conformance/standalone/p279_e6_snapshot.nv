@@ -1,0 +1,13 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_snapshot
+import std.concurrency.nvchan.{Chan}
+
+#thread(same)
+type OwnedNumber { ro number int }
+
+fn main() Io -> () {
+    ro channel = Chan[int].new(1)
+    ro item = OwnedNumber { number: 42 }
+    assert(channel.tx.send(item.number))
+    print("${channel.rx.recv().unwrap()}")
+}

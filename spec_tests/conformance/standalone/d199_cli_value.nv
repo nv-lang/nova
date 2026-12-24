@@ -1,0 +1,12 @@
+// EXPECT_STDOUT 84
+module standalone.d199_cli_value
+
+fn scale(const x int) -> const int => x * 3
+const TRIPLE = scale
+fn apply_i(f fn(int) -> int, x int) -> int => f(x)
+fn main() Io -> () {
+    ro f = scale
+    ro via_alias fn(int) -> int = TRIPLE
+    ro g fn(int) -> int = scale
+    println(via_alias(7) + f(7) + g(7) + apply_i(scale, 7))
+}

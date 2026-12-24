@@ -1,0 +1,31 @@
+// EXPECT_COMPILE_ERROR D157-consume-via-view
+module neg.r2467_handler_borrow
+
+type Ticket consume { tag int }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () {}
+fn Ticket consume @close() -> () { consume @ }
+type Sink effect { fn take(t Ticket) -> int }
+
+fn inferred() -> () {
+    consume r = Ticket { tag: 7 }
+    ro v = with Sink = effect Sink {
+        take(x) -> int {
+            // nova:expect D157-consume-via-view -- a borrowed operation cannot close the ticket
+            x.close()
+            7
+        }
+    } { Sink.take(r) }
+}
+
+fn annotated() -> () {
+    consume r = Ticket { tag: 7 }
+    ro v = with Sink = effect Sink {
+        take(x Ticket) -> int {
+            // nova:expect D157-consume-via-view -- a borrowed operation cannot close the ticket
+            x.close()
+            7
+        }
+    } { Sink.take(r) }
+}
+
+fn main() -> () { inferred(); annotated() }

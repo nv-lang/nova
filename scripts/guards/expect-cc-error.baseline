@@ -32,4 +32,6 @@
 #   `EXPECT_COMPILE_ERROR E_VARIANT_CTOR_ARITY`: число значений payload варианта
 #   теперь судит чекер, и `MemOrdering.Acquire(42)` отказывает в `check`.
 #   Перевод — починкой компилятора, не правкой маркера.
-cc_error_fixtures=7
+# 2026-12-20: the current corpus had six C-only negatives. No. 2614
+# moves f3_negative_into_wrong_return to line-pinned E7301.
+cc_error_fixtures=5

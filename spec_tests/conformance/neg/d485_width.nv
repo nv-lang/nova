@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_LIT_OUT_OF_RANGE
+module neg.d485_width
+fn bad() {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the exit literal exceeds the expected u8 range
+    ro small u8 = loop { break 256 }
+}

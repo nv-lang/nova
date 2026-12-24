@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CONSUME_TEMPORARY_DISCARDED
+module neg.p2536_discard
+
+type Leaf consume { label str }
+fn Leaf consume @cleanup(_o ScopeOutcome) -> () => ()
+fn mk(s str) -> Leaf => { label: s }
+type Factory { label str }
+fn Factory @make() -> Leaf => mk(@label)
+
+fn tail() -> () {
+    // nova:expect E_CONSUME_TEMPORARY_DISCARDED -- a unit block drops its tail
+    mk("tail")
+}
+
+fn main() Io -> () {
+    // nova:expect E_CONSUME_TEMPORARY_DISCARDED -- no binding for automatic cleanup
+    mk("lost")
+    ro f = Factory { label: "lost" }
+    // nova:expect E_CONSUME_TEMPORARY_DISCARDED -- method returns an owner too
+    f.make()
+    if true {
+        // nova:expect E_CONSUME_TEMPORARY_DISCARDED -- discarded branch result
+        mk("branch")
+    }
+    // nova:expect E_CONSUME_TEMPORARY_DISCARDED -- literal has no binding either
+    Leaf { label: "literal" }
+    println("end")
+}

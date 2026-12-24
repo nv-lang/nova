@@ -1,0 +1,5 @@
+module d47_store.sealed
+
+export type Permit consume { id int }
+fn Permit consume @destroy() -> () { consume @ }
+export fn release(consume p Permit) -> () => p.destroy()

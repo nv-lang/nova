@@ -285,6 +285,58 @@ impl<'a> TypeCheckCtx<'a> {
         self.infer_expr_type(t, &self.scope_with_block_lets(body, scope))
     }
 
+    /// D523 §2: the handler value of a `with` binding that is neither a D31
+    /// lambda nor a handler literal must be a value of type `Effect[..]`.
+    /// Anything else is one refusal, before code generation: a value of
+    /// another type, a function (one bound before the block, a fn-typed
+    /// parameter, a type parameter -- D523 does not admit a function as a
+    /// handler) and a value whose type was erased.
+    pub(super) fn check_handler_value(
+        &self,
+        binding: &crate::ast::WithBinding,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        // A lambda and a literal keep their own D31/D87 diagnostics. The
+        // typed `fn(p) body` written here is a lambda too: code generation
+        // desugars a ClosureFull on this spot into a handler literal, as it
+        // does a ClosureLight.
+        match &binding.handler.kind {
+            ExprKind::ClosureLight { .. }
+            | ExprKind::ClosureFull(_)
+            | ExprKind::Lambda { .. }
+            | ExprKind::HandlerLit { .. }
+            | ExprKind::ProtocolLit { .. } => return,
+            _ => {}
+        }
+        // `ro h = effect E { ... }` behind a name: judged by the literal's
+        // own sites in `check_with_interrupt` (D87).
+        if let ExprKind::Ident(name) = &binding.handler.kind {
+            if self.handler_lit_bindings.borrow().iter().any(|(n, _)| n == name) {
+                return;
+            }
+        }
+        let hty = self.infer_expr_type(&binding.handler, scope);
+        // A value typed `Effect[E]` / `Effect[E, IRT]` is used as is (D87, R1).
+        if hty.as_ref().is_some_and(|t| declared_irt(t).is_some()) {
+            return;
+        }
+        errors.push(Diagnostic::new(
+            format!(
+                "[E_HANDLER_VALUE_TYPE] the handler value has type `{}`, which is neither a \
+                 lambda, nor a handler literal, nor `Effect[..]` (D523). A `with` handler is \
+                 one of: `|p| body` (D31), `effect E {{ .. }}`, a value of type `Effect[E]` / \
+                 `Effect[E, IRT]` (D87). A function is not a handler: write a handler literal \
+                 and pass it as `Effect[E]`.",
+                hty.as_ref().map(typeref_display).unwrap_or_else(|| "<unknown>".into())
+            ),
+            binding.handler.span,
+        ));
+    }
+
+
+
+
     /// A handler literal in the return position of a factory: the declared
     /// `Effect[E]` / `Effect[E, IRT]` must cover what the literal interrupts with.
     pub(super) fn check_handler_factory(
@@ -350,7 +402,7 @@ impl<'a> TypeCheckCtx<'a> {
             let lit = self.handler_lit_bindings.borrow().iter().rev()
                 .find(|(n, _)| n == from).map(|(_, id)| *id);
             if let Some(lit) = lit {
-                self.handler_lit_bindings.borrow_mut().push((name, lit));
+                self.handler_lit_bindings.borrow_mut().push((name.clone(), lit));
             }
             return;
         }
@@ -401,7 +453,7 @@ impl<'a> TypeCheckCtx<'a> {
                 Stmt::Expr(e) => Some(e.span),
                 Stmt::Let(d) => Some(d.value.span),
                 Stmt::Return { span, .. } | Stmt::Throw { span, .. } => Some(*span),
-                Stmt::Break(span) | Stmt::Continue(span) => Some(*span),
+                Stmt::Break { span, .. } | Stmt::Continue(span) => Some(*span),
                 _ => None,
             }
         }

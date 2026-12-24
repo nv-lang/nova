@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN
+module neg.p2545_ambiguous_unit
+
+// nova:expect E_MISSING_RETURN
+fn ambiguous2545() -> Result[(), ()] => ()

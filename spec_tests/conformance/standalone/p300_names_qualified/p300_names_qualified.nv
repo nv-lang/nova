@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module p300_names_qualified.p300_names_qualified
+
+import ./shapes as lib
+
+fn Pair(child fn() -> int) -> int => lib.total(lib.pair(child(), 10))
+fn Point(x int) -> int => lib.total(lib.point(x)) + 1
+
+fn main() Io -> () {
+    ro result = Pair() { Point(31) }
+    println(result)
+}

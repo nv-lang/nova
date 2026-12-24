@@ -1,0 +1,23 @@
+// EXPECT_STDOUT strict ok
+module standalone.r2467_handler_strict_close
+
+import std.runtime.sync.{AtomicIntCell}
+
+type Ticket consume { hits AtomicIntCell }
+fn Ticket consume @close() -> () { @hits.fetch_add(1); consume @ }
+type Sink effect { fn take(consume input Ticket) -> int }
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    ro a = with Sink = effect Sink {
+        take(t Ticket) -> int { t.close(); 7 }
+    } { Sink.take(Ticket { hits }) }
+    assert(a == 7)
+    assert(hits.load() == 1)
+    ro b = with Sink = effect Sink {
+        take(t) -> int { t.close(); 8 }
+    } { Sink.take(Ticket { hits }) }
+    assert(b == 8)
+    assert(hits.load() == 2)
+    println("strict ok")
+}

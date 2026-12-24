@@ -1,3 +1,17 @@
+# Plan 279, D441/D493. The imported names and call sites are in the consumers below.
+# builtins -> parse and sem: DETACH_WORD, PARALLEL_WORD identify task introducers.
+# sem reads EFFECTS_WORD and FORBID to separate row parameters from runtime types,
+# EXCLUSIVE_EFFECT and SAME_THREAD_EFFECT to build marker sets. check reads FORBID,
+# DETACH_EFFECT and is_safety_effect to validate detach and negative effect rows.
+# resolve -> check: FieldIndex.field_ban reads field constraints by resolved owner,
+# FnIndex.lookup_in confines a qualified call to its defining module.
+# sem -> pipeline: RelativeModule associates the qualifier with its home.
+# sem -> check and emit_c: detached, parallel_scope, parallel_child and iteration_of
+# identify task boundaries and the iteration body from the same syntax tree.
+# sem -> resolve and check: SafetyMarks and no_marks represent a set and its identity.
+# sem -> check: SafetyContract carries function summaries, SafetyMarks.join_marks,
+# possible and conflicts propagate and test them, slot_forbids and result_forbids
+# read the respective bounds. FnTable.resolve_result completes an inferred signature.
 # Two interop ABI operations expose prototype ingestion and read-only receiver lookup across sem/emit_c.
 # scripts/guards/novac-surface.baseline — публичная поверхность каждого модуля novac
 # (план 274 §10.4; страж check-novac-surface.sh). Формат: <модуль> <число export-строк>.
@@ -405,7 +419,12 @@
 #   and the self-build compiles it with Carina, so the name must live in the one
 #   builtins table. dist stays until Carina's own retraction cycle.
 # D31 / #2332: parse and check share INTERRUPT_WORD for explicit Fail exits.
-builtins 124
+# builtins 135 -> 136 (Oracle 0.1.19, D381). emit_c/emit_interp.nv uses
+# STRING_BUILDER_APPEND_C for literal fragments and full-width unsigned
+# values. The shell supplies this symbol even in units with no StringBuilder
+# declaration, so the emitter cannot derive it from a local type ID.
+# D517: sem reads THREAD_NEW_PLACEMENT from builtins. check shares dedicated_entry_attr with sem.
+builtins 137
 # 2026-10-07, task #29 (221.1 #1787, integrator decision on check-novac-atomics-door): new module `atomics` 0 -> 1,
 #   `c_tls_keyword` -- the one word (`thread_local`) the C-name door's keyword table cannot carry (`builtins` is a
 #   leaf and may not import `atomics`), asked here instead of a literal in `builtins`.
@@ -532,7 +551,7 @@ lex 11
 #   -- the door a supervised value/eager body builder asks its enclosing body for the
 #   identity->C-name decisions it can read: the nested body prints into the SAME C block
 #   (emit_c/emit_supervised.nv calls it), and `InheritedBinding` itself stays module-private.
-lower 112
+lower 118
 main 0
 # mono -- НОВЫЙ модуль (2026-08-18, Э2-б2): коллектор достижимого.
 # Наружу три имени: тип Reach, вопрос @has (эмиттер спрашивает про каждую
@@ -557,7 +576,8 @@ main 0
 # 2026-10-01, Carina window (274.11 E.10 step 4c): mono 7 -> 8: `Reach @grow` -- the pipeline grows the reachable set by the callees of a std body the unit instantiates, typed only after the walk found it.
 # 2026-10-06, task #23 (274.11 E.10 step 2b): mono 8 -> 9: `reachable_in_program` -- a module without
 #   `main` is reached from the other units; the pipeline hands it the C names they call.
-mono 9
+# Task 2559: pipeline calls Reach.close_local after each specialization batch.
+mono 10
 # names 6 -> 10 (2026-08-22, волна В8): здесь ЖИВЁТ пространство `DeclId` —
 # «какое объявление», плюс его двери `raw_decl`/`no_decl`/`is_decl`. Пятой была
 # `same_decl` — обход дефекта ro-launder по образцу `types.same_ty`, — и она
@@ -636,7 +656,7 @@ parse 1
 # `pipeline/pipeline.nv` and `pipeline/program.nv` to remove inactive items before
 # collection/checking; `cfg_file_active` and `target_peer_active` are used by
 # `main.nv` while discovering declaration files and OS-suffixed peers.
-pipeline 21
+pipeline 22
 # 2026-08-28 (274.4 step 3): the field root gets the same cut. sem 171 -> 169:
 # has_field and field_type moved OUT to resolve (FieldIndex); resolve 11 -> 15:
 # FieldIndex, build, has_field, field_type.
@@ -658,7 +678,7 @@ pipeline 21
 # 2026-10-05, task #2 (D133, registry 1719): resolve 26 -> 27: `FieldIndex @field_is_owned` -- is a
 #   field declared `consume`; asked by check/type_of.nv (the P14 class door), through the name chain
 #   like `@field_is_ro` and not by a scan of the rows (resolve-discipline).
-resolve 27
+resolve 29
 # sem 54 -> 56 (2026-08-18): наружу вышли ДВЕ двери параметра,
 # param_name_at и param_type_at. Имя и тип параметра больше не берутся
 # индексом pk[0]/pk[1]: индекс сдвигается, как только у параметра
@@ -1344,7 +1364,10 @@ resolve 27
 #   (`@has` answers the other one, callable-or-not). The keys, the roles and the assignment
 #   itself (`c_name`) are the module's own and are not exported.
 # D455: the checker and emitter share the shell Outcome ABI predicate.
-sem 414
+# Program ownership of nominal Fail ids: c_name_of_program_type is read by emit_c/emit_flow.
+# Consume receivers: receiver_in_defining_module is read by check/consume_receiver for D432.
+# D514: check reads receiver parameters and slot locations, and checks set membership via sem.
+sem 451
 source 7
 # tree 19 -> 21 (2026-08-20): `Node @is_ident` and `Node @ident_str`.
 # Предложение владельца: двухчастный тест «это лист И это идентификатор» стоял в

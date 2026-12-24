@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42 21
+module standalone.p2528_property
+
+type First { mut number int }
+fn First @key() -> int => @number
+fn First mut @key(n int) -> @ { @number = n }
+
+type Second { mut number int }
+fn Second mut @key(n int) -> @ { @number = n }
+fn Second @key() -> int => @number
+
+fn main() Io -> () {
+    mut first = First { number: 0 }
+    first.key(42)
+    ro second = Second { number: 0 }.key(21)
+    assert(first.key() == 42)
+    print("${first.key()} ${second.key()}")
+}

@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: imported by d43_import.nv.
+module d43_import.widgets
+
+export fn text(label str) -> str => label

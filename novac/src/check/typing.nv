@@ -28,7 +28,7 @@ import ../lex.{Token, TokenKind}
 import ../source.{Span}
 import ../tree.{Node, NodeKind, BinOp, bin_op_of, un_op_of, raw_node}
 import ../diag.{ice_at}
-import ../builtins.{ENTRY_FN, TypeKind, is_bool_literal, RECV_BINDING, LITERAL_CTOR, LITERAL_PUSH, SLICE_HEAD}
+import ../builtins.{TypeKind, is_bool_literal, RECV_BINDING, LITERAL_CTOR, LITERAL_PUSH, SLICE_HEAD}
 import ../builtins.{EQUAL_METHOD, is_print_fn}
 import ../sem.{LitArg, field_range_of, decl_of_ty, no_frow}
 import ../resolve.{FnLookup}
@@ -39,7 +39,8 @@ import ../sem.{Ctx, CheckOut, param_name_at, param_type_at, branch_children, cal
 import ../sem.{is_value_tail_kind}
 import ../sem.{leaf_kind, expr_leaf_name, subst_type, decl_name_at, coerce_row, param_mode_at, bind_mode_at, carrier_of}
 import ../sem.{representation_of, raw_row, FnRow, ArgSpec, ArgClass, ParamMode, raw_vrow, no_vrow, is_vrow, is_arg_node}
-import ../sem.{arg_expr_of, arg_name_of, bind_slots, identity_slots, arg_count, no_row, file_decls, generic_head_cnt}
+import ../sem.{arg_expr_of, arg_name_of, bind_slots, identity_slots, arg_count, no_row}
+import ../sem.{file_decls, file_exported_fns, generic_head_cnt}
 import ../sem.{literal_elems, literal_head_name, literal_ctor_name, slice_term_of, c_instance_ctor}
 import ../sem.{ty_source_name, is_value_record}
 import ../types.{TyId, no_ty, is_ty}
@@ -114,16 +115,45 @@ fn Checker mut @type_file(file Node) -> () {
                     // Not a module value; functions are typed below.
                 }
             }
+            // D45: schedule expression bodies before callers. A name is a
+            // scheduling hint only. The ordinary call door resolves a row.
+            ro exported = file_exported_fns(file)
+            mut pending = []Node.new()
+            mut rest = []Node.new()
             for c in file_decls(file) {
-                if c.kind_of() != NodeKind.FnDecl { continue }
-                if @is_inactive_fn_node(c.id_of()) { continue }
+                if c.kind_of() != NodeKind.FnDecl || @is_inactive_fn_node(c.id_of()) { continue }
                 if Some(row) = decl_fn_row(c, @ctx) {
                     if !@has_selected_fn(row) { continue }
                 } else {
-                    // No FnRow (the subset did not collect this signature):
-                    // selection cannot be judged, the fn is typed below.
+                    // Let the body checker diagnose a declaration without a row.
                 }
-                @type_fn(c)
+                if inferred_result(branch_children(c)) { pending.push(c) } else { rest.push(c) }
+            }
+            while pending.len() > 0 {
+                mut wait = []Node.new()
+                mut names = NameTable.new(NamespaceId.NsDefs)
+                for d in pending {
+                    if Some(row) = decl_fn_row(d, @ctx) {
+                        names.put(@ctx.fns.rows[raw_row(row)].name, raw_row(row))
+                    } else {
+                        // A declaration without a registry row cannot delay a caller.
+                    }
+                }
+                for c in pending {
+                    if @awaits_result(c, names) { wait.push(c) } else { @type_fn(c, node_among(exported, c)) }
+                }
+                if wait.len() == pending.len() {
+                    // A cycle or ambiguous spellings. Type once, reporting
+                    // unresolved results through the normal inference door.
+                    for c in wait { @type_fn(c, node_among(exported, c)) }
+                    break
+                }
+                pending = wait
+            }
+            for c in rest { @type_fn(c, node_among(exported, c)) }
+            for c in file_decls(file) {
+                if c.kind_of() != NodeKind.TestDecl { continue }
+                @type_qualified_test(branch_children(c))
             }
         }
     }
@@ -198,7 +228,7 @@ fn Checker mut @judge_contract_msg(rk []Node) -> () {
 }
 
 /// One function: fresh scope, parameters bound, then the body.
-fn Checker mut @type_fn(f Node) -> () {
+fn Checker mut @type_fn(f Node, exported bool) -> () {
     @tail_value_body = value_body_of(branch_children(f))
     ro kids = branch_children(f)
     if kids.len() < 2 {
@@ -295,6 +325,14 @@ fn Checker mut @type_fn(f Node) -> () {
     } else {
         no_ty()
     }
+    @push_throw_keys(kids)
+    if !exported && @scope.fail_keys.len() == 0 {
+        // D28 permits private inference. A callable boundary hides this
+        // marker exactly as it hides an explicitly declared Fail.
+        @scope.fail_keys.push(no_ty())
+    } else {
+        // Public signatures and explicit Fail lists are closed.
+    }
     // The ROW decides, not the spelling: an overload of `main` binds its
     // parameters like any other callable. Until 2026-08-22 this read
     // `name != ENTRY_FN`, so the overload's parameters were never bound and its
@@ -366,7 +404,27 @@ fn Checker mut @type_fn(f Node) -> () {
                 // A recovery shape: the parser's gap already named it.
             }
         } else if ck == NodeKind.Block {
+            ro before = @out.len()
             @type_block(c)
+            if @out.len() == before && !written_result(kids) && !@ctx.fns.is_entry_row(row) {
+                ro bk = branch_children(c)
+                ro at = last_branch_of(bk)
+                if at >= 0 {
+                    ro last = bk[at]
+                    ro k = last.kind_of()
+                    if is_value_tail_kind(k) && k != NodeKind.Call && k != NodeKind.MethodCall &&
+                        k != NodeKind.UnitLit {
+                        @reject_first_leaf_of([]Node.of(last),
+                            "a block ending in a value needs an explicit result type (D45)")
+                    } else {
+                        // Calls and unit may end a block for their effects.
+                    }
+                } else {
+                    // An empty body produces no implicit result.
+                }
+            } else {
+                // Refused, annotated and entry bodies have separate result rules.
+            }
         } else if ck == NodeKind.FnExprBody {
             ro ek = branch_children(c)
             ro e = ek[ek.len() - 1]
@@ -400,8 +458,15 @@ fn Checker mut @type_fn(f Node) -> () {
             }
             // THE RETURN DOOR, after the tail is typed and only if nothing was
             // refused on the way (asking the lattice after a refusal is #902).
-            if @out.len() == rmark && (is_value_tail_kind(e.kind_of()) || if_body) {
-                @judge_return(e, @tail_type_of(e))
+            if @out.len() == rmark && inferred_result(kids) {
+                ro result = @tail_type_of(e, TypeRead.Tail)
+                if is_ty(result) {
+                    @ctx.fns.resolve_result(row, result)
+                } else {
+                    @reject_first_leaf_of(ek, "cannot infer this expression result; write its type (D45)")
+                }
+            } else if @out.len() == rmark && (is_value_tail_kind(e.kind_of()) || if_body) {
+                @judge_return(e, @tail_type_of(e, TypeRead.Tail))
             } else {
                 // A refused or non-expression tail: the walk already spoke.
             }
@@ -602,7 +667,7 @@ fn Checker mut @type_block(b Node) -> () {
                     ro emark = @out.len()
                     @type_tail_value(c)
                     if @out.len() == emark {
-                        ro tt = @tail_type_of(c)
+                        ro tt = @tail_type_of(c, TypeRead.Tail)
                         // RECORDED, not merely judged: a BOUND NAME's tail type
                         // lives in the block's scope, and a reader that runs
                         // AFTER `@scope.release` -- the supervised value's own
@@ -809,3 +874,38 @@ fn Checker mut @type_call_stmt(call Node) -> () {
 
 /// A fn declaration with no name -- one refusal, asked at two doors.
 const FN_NAME_MSG = "outside the subset: a fn declaration needs a name"
+
+/// Does the declaration specify its result explicitly?
+fn written_result(kids []Node) -> bool {
+    for k in kids {
+        if k.kind_of() == NodeKind.RetType { return true }
+    }
+    false
+}
+
+/// Only expression bodies can infer an omitted result type.
+fn inferred_result(kids []Node) -> bool {
+    if written_result(kids) { return false }
+    for k in kids {
+        if k.kind_of() == NodeKind.FnExprBody { return true }
+    }
+    false
+}
+
+/// Delay a caller while a matching name still awaits result inference.
+#realtime nogc
+fn Checker @awaits_result(n Node, pending NameTable) -> bool {
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    ro kids = branch_children(n)
+    if n.kind_of() == NodeKind.Call || n.kind_of() == NodeKind.MethodCall {
+        ro name = if n.kind_of() == NodeKind.Call { call_callee_text(kids) }
+            else if kids.len() > 2 && kids[2].is_ident() { leaf_text(kids[2]) } else { "" }
+        if pending.find(name) >= 0 { return true }
+    } else {
+        // Only a call head introduces a dependency. Its children are checked below.
+    }
+    for child in kids {
+        if @awaits_result(child, pending) { return true }
+    }
+    false
+}

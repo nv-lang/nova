@@ -81,6 +81,7 @@
 // → `secure()` будущая фабрика для CSPRNG.
 
 module testing.handlers
+import std.runtime.sync.{AtomicInt}
 
 // ──────────────────────────────────────────────────────────────────────────
 // Self-tests

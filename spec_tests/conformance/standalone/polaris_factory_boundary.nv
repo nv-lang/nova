@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+module standalone.polaris_factory_boundary
+
+type Handler[E forbid Exclusive SameThread] fn(int) E -> int
+type Layer[E forbid Exclusive SameThread] fn(Handler[E]) -> Handler[E]
+
+fn Layer.new(f fn(Handler) forbid Exclusive SameThread -> Handler) -> ro Layer => f
+fn Layer @apply(next Handler) -> Handler => @(next)
+fn Layer @chain(inner Layer) -> Layer {
+    ro outer = @
+    Layer.new(fn(next Handler) -> Handler => outer.apply(inner.apply(next)))
+}
+fn identity(h Handler) -> ro Handler => h
+fn main() Io {
+    ro layer = Layer.new(fn(next Handler) -> Handler => identity(next))
+    ro both = layer.chain(layer)
+    ro h = both.apply(fn(x int) -> int => x + 1)
+    println("${h(6)}")
+}

@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.t672_strict_field
+type Leaf672 consume { id int }
+fn Leaf672 consume @done() -> () { consume @ }
+type Envelope672 consume { consume leaf Leaf672 }
+fn Envelope672 consume @cleanup(_outcome ScopeOutcome) -> () {
+    // nova:expect D133-not-consumed
+    consume @
+}
+fn main() {}

@@ -1,0 +1,12 @@
+// EXPECT_STDOUT ok
+module standalone.p279_fn_instances
+
+type Tasks {
+    plain []fn() -> ()
+    counts []fn(int) -> int
+    flags []fn(bool) -> bool
+    checks []fn(int) -> bool
+    numbers []int
+}
+fn count(x Tasks) -> int => x.plain.len()
+fn main() Io -> () { print("ok") }

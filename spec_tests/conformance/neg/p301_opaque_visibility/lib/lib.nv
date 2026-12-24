@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: A private witness is not a public extension on Label.
+module p301_opaque_visibility.lib
+
+export type View protocol { @read() -> int }
+export type Label { n int }
+fn Label @read() -> int => @n
+export fn Label @extra() -> int => @n + 1
+export fn make(n int) -> gen[View] => Label { n }
+export fn other(n int) -> gen[View] => Label { n }

@@ -30,6 +30,32 @@ module std.fs
 
 import std.io.{IoError, ErrorKind, SeekFrom}
 
+fn real_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, IoError] {
+    ro cp = c_path(path)?
+    ro fd = unsafe { fs_open_checked(cp.ptr(), regular, no_follow_final) }
+    if fd == -95 { return Err(IoError.new(ErrorKind.Unsupported, "checked open")) }
+    if fd < 0 { return Err(IoError.from_os(0 - fd, "open_checked")) }
+    Ok(File { fd, readable: true, writable: false, pos: 0, native_checked: true, stdin_ready: regular && no_follow_final })
+}
+
+/// Only the process adapter may transfer the descriptor after validation.
+export unsafe fn File consume @into_input_fd() -> int {
+    ro result = @fd
+    consume @
+    result
+}
+
+/// Validate the provider before positioning the same open file.
+export unsafe fn File @prepare_stdin() -> Result[(), IoError] {
+    if !@stdin_ready || !@readable || @writable {
+        return Err(IoError.new(ErrorKind.InvalidInput, "stdin requires a protected read-only regular file"))
+    }
+    ro rc = fs_seek(@fd, @pos as i64, 0)
+    if rc < 0 { return Err(IoError.from_os(0 - (rc as int), "stdin seek")) }
+    if rc != (@pos as i64) { return Err(IoError.new(ErrorKind.InvalidInput, "stdin offset")) }
+    Ok(())
+}
+
 // EINVAL — returned by the real_fs handler when a path is rejected before the FFI
 // (interior NUL), mapping to ErrorKind.InvalidInput in the wrapper.
 const E_INVAL = 22
@@ -108,6 +134,8 @@ export type OpenOptions value {
     mut tr bool
     mut cr bool
     mut cn bool
+    mut regular_flag bool
+    mut no_follow bool
     mut md int
 }
 
@@ -115,7 +143,13 @@ export type OpenOptions value {
 /// the OS).
 #stable(since = "0.1")
 export fn OpenOptions.new() -> OpenOptions =>
-    { rd: false, wr: false, ap: false, tr: false, cr: false, cn: false, md: 0o666 }
+    { rd: false, wr: false, ap: false, tr: false, cr: false, cn: false, regular_flag: false, no_follow: false, md: 0o666 }
+
+/// Require a regular file. Final symlinks are followed unless disabled separately.
+export fn OpenOptions mut @regular(v bool) -> @ { @regular_flag = v }
+
+/// Reject a final symlink. Parent directories must be trusted.
+export fn OpenOptions mut @no_follow_final(v bool) -> @ { @no_follow = v }
 
 /// Open for reading.
 #stable(since = "0.1")
@@ -151,6 +185,12 @@ export fn OpenOptions mut @mode(v int) -> @ { @md = v }
 ///   - `create`/`create_new` without any write access → `InvalidInput`.
 #stable(since = "0.1")
 export fn OpenOptions @open(path Path) Fs -> Result[File, IoError] {
+    if @regular_flag || @no_follow {
+        if !@rd || @wr || @ap || @tr || @cr || @cn {
+            return Err(IoError.new(ErrorKind.InvalidInput, "checked open requires read-only access"))
+        }
+        return Fs.open_checked(path.os_bytes(), @regular_flag, @no_follow)
+    }
     if @ap && @tr {
         return Err(IoError.new(ErrorKind.InvalidInput, "open: append conflicts with truncate"))
     }
@@ -207,10 +247,12 @@ export type File consume {
     priv readable bool
     priv writable bool
     priv pos int
+    priv native_checked bool
+    priv stdin_ready bool
 }
 
 // Package-private constructor from a raw fd + initial cursor position.
-fn File._of(fd int, readable bool, writable bool, pos int) -> File => { fd, readable, writable, pos }
+fn File._of(fd int, readable bool, writable bool, pos int) -> File => { fd, readable, writable, pos, native_checked: false, stdin_ready: false }
 
 /// Open `path` read-only.
 #stable(since = "0.1")
@@ -236,17 +278,24 @@ export fn File.append(path Path) Fs -> Result[File, IoError] =>
 #stable(since = "0.1")
 export fn File.options() -> OpenOptions => OpenOptions.new()
 
+fn File @file_read_at(mut buf []u8, offset int) Fs -> int {
+    if !@native_checked { return Fs.read_at(@fd, buf, offset) }
+    if buf.len() == 0 { return 0 }
+    unsafe { fs_read_at(@fd, buf.ptr(), buf.len(), offset) }
+}
+
 /// io.Read: read into `buf` at the file's tracked position, advancing it. Uses
 /// positioned reads (portable — no reliance on the OS "current offset" mode).
 #stable(since = "0.1")
 export fn File mut @read(mut buf []u8) Fs -> Result[int, IoError] {
-    ro rc = Fs.read_at(@fd, buf, @pos)
+    ro rc = @file_read_at(buf, @pos)
     if rc < 0 { Err(IoError.from_os(0 - rc, "read")) } else { @pos += rc; Ok(rc) }
 }
 
 /// io.Write: write `data` at the file's tracked position, advancing it.
 #stable(since = "0.1")
 export fn File mut @write(data []u8) Fs -> Result[int, IoError] {
+    if @native_checked { return Err(IoError.new(ErrorKind.InvalidInput, "read-only file")) }
     ro rc = Fs.write_at(@fd, data, @pos)
     if rc < 0 { Err(IoError.from_os(0 - rc, "write")) } else { @pos += rc; Ok(rc) }
 }
@@ -266,7 +315,7 @@ export fn File mut @seek(pos SeekFrom) Fs -> Result[int, IoError] {
         SeekFrom.Current(n) => @pos + n
         SeekFrom.End(n)     => {
             mut img = stat_image()
-            ro rc = Fs.fstat(@fd, img)
+            ro rc = if @native_checked { unsafe { fs_fstat_into(@fd, img.ptr()) } } else { Fs.fstat(@fd, img) }
             if rc < 0 { return Err(IoError.from_os(0 - rc, "seek")) }
             img_size(img) + n
         }
@@ -279,26 +328,26 @@ export fn File mut @seek(pos SeekFrom) Fs -> Result[int, IoError] {
 /// POSIX `pread`).
 #stable(since = "0.1")
 export fn File @read_at(mut buf []u8, offset int) Fs -> Result[int, IoError] =>
-    wrap_int(Fs.read_at(@fd, buf, offset), "read_at")
+    wrap_int(@file_read_at(buf, offset), "read_at")
 
 /// Positioned write at `offset` — does NOT move the file cursor (`pwrite`).
 #stable(since = "0.1")
 export fn File @write_at(data []u8, offset int) Fs -> Result[int, IoError] =>
-    wrap_int(Fs.write_at(@fd, data, offset), "write_at")
+    if @native_checked { Err(IoError.new(ErrorKind.InvalidInput, "read-only file")) } else { wrap_int(Fs.write_at(@fd, data, offset), "write_at") }
 
 /// Flush all data AND metadata to disk (`fsync`) — the durability primitive.
 #stable(since = "0.1")
-export fn File @sync_all() Fs -> Result[(), IoError] => wrap_unit(Fs.sync_all(@fd), "sync_all")
+export fn File @sync_all() Fs -> Result[(), IoError] => wrap_unit(if @native_checked { fs_fsync(@fd) } else { Fs.sync_all(@fd) }, "sync_all")
 
 /// Flush file data (not necessarily metadata) to disk (`fdatasync`).
 #stable(since = "0.1")
-export fn File @sync_data() Fs -> Result[(), IoError] => wrap_unit(Fs.sync_data(@fd), "sync_data")
+export fn File @sync_data() Fs -> Result[(), IoError] => wrap_unit(if @native_checked { fs_fdatasync(@fd) } else { Fs.sync_data(@fd) }, "sync_data")
 
 /// Metadata for the open file (`fstat`).
 #stable(since = "0.1")
 export fn File @metadata() Fs -> Result[Metadata, IoError] {
     mut img = stat_image()
-    ro rc = Fs.fstat(@fd, img)
+    ro rc = if @native_checked { unsafe { fs_fstat_into(@fd, img.ptr()) } } else { Fs.fstat(@fd, img) }
     if rc < 0 { Err(IoError.from_os(0 - rc, "fstat")) } else { Ok(read_meta(img)) }
 }
 
@@ -308,7 +357,11 @@ export fn File @metadata() Fs -> Result[Metadata, IoError] {
 /// close error is returned (never swallowed). Double-close is a compile
 /// error.
 #stable(since = "0.1")
-export fn File consume @close() Fs -> Result[(), IoError] => wrap_unit(Fs.close(@fd), "close")
+export fn File consume @close() Fs -> Result[(), IoError] {
+    ro result = wrap_unit(if @native_checked { fs_close(@fd) } else { Fs.close(@fd) }, "close")
+    consume @
+    result
+}
 
 /// D432 §1 amendment (2026-08-04, №315 fix) `Cleanup[IoError]`
 /// implementation: cleanup = `@close()`, propagated via `?` — makes `File`
@@ -343,6 +396,7 @@ export fn File consume @cleanup(_outcome ScopeOutcome) Fs Fail[IoError] -> () {
 #default_handler
 export fn real_fs() -> Effect[Fs] {
     effect Fs {
+        open_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, IoError] => real_checked(path, regular, no_follow_final)
         open(path []u8, flags int, mode int) -> int {
             match c_path(path) { Ok(cp) => unsafe { fs_open(cp.ptr(), flags, mode) }, Err(_) => 0 - 22 }
         }
@@ -681,7 +735,7 @@ fn temp_name(path Path) -> str {
 #stable(since = "0.1")
 export fn write_atomic(path Path, data []u8) Fs -> Result[(), IoError] {
     ro tmp = temp_sibling(path)
-    mut f = OpenOptions.new().write(true).create_new(true).open(tmp)?
+    consume f = OpenOptions.new().write(true).create_new(true).open(tmp)?
     // (2) write all + (3) fsync — bail (removing temp) on any error.
     mut err Option[IoError] = None
     ro total = data.len()

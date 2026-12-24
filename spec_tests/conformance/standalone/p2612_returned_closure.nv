@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 1 2 3 4 done 6 7 8
+module standalone.p2612_returned_closure
+
+type Value2612 { n int }
+fn take(task fn() -> int) -> int => task()
+fn make(x int) -> fn() -> int { || { return x } }
+
+fn main() Io -> () {
+    ro code = || { return 1 }
+    ro count = || { if code() == 1 { return 2 } else { return 0 } }
+    ro text = || { return "done" }
+    ro side = || { assert(code() == 1) }
+    side()
+    ro a = code()
+    ro b = count()
+    ro c = take(|| { return 3 })
+    ro d = make(4)()
+    ro record = || { return Value2612 { n: 6 } }
+    ro nested = || {
+        ro local = || { return "inner" }
+        assert(local() == "inner")
+        if code() == 1 {
+            ro x = 7
+            return x
+        }
+        return 0
+    }
+    ro eight = || {
+        ro y = 7
+        if code() != 1 { return 0 }
+        y + 1
+    }
+    println("${a} ${b} ${c} ${d} ${text()} ${record().n} ${nested()} ${eight()}")
+}

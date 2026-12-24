@@ -25,7 +25,7 @@ type M672S4 consume { tag int, hits AtomicIntCell }
 
 fn M672S4 consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
 
-fn M672S4 consume @close() -> () { @hits.fetch_add(1) }
+fn M672S4 consume @close() -> () { @hits.fetch_add(1); consume @ }
 
 fn M672S4 @share() -> M672S4 => { tag: @tag * 10, @hits }
 

@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_import.slotted
+
+import ./leaf
+
+fn take(g fn() forbid SameThread -> ()) {}
+fn main() -> () {
+    ro task = leaf.relay
+    // nova:expect E_FIBER_UNSAFE_ARG -- the function value itself carries SameThread
+    take(task)
+}

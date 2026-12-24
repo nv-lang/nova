@@ -1,0 +1,14 @@
+module d47_store.items
+
+export type Session consume { token int }
+fn Session consume @finish() -> int { ro result = @token; consume @; result }
+export fn Session consume @close() -> int { ro result = @token; consume @; result }
+export fn open_session() -> Session => { token: 7 }
+
+export type Ticket { token int }
+fn Ticket @read_private() -> int => @token
+export fn Ticket @read_public() -> int => @read_private()
+fn Ticket @pick(n int) -> int => n
+export fn Ticket @pick(s str) -> int => @token
+fn Ticket.secret() -> int => 77
+export fn ticket() -> Ticket => { token: 7 }

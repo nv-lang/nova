@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module neg.p301_factory_seed_neg
+
+type Counter { mut count int }
+type Wrapper { c Counter }
+fn Wrapper.create(c Counter) -> Wrapper => { c }
+fn Wrapper mut @touch() { @c.count += 1 }
+
+type Sink { ptr *mut int }
+fn Sink @overwrite() { unsafe { @ptr.write_at(0, 3) } }
+fn poke(s Sink) { s.overwrite() }
+
+// The same target also has an unrelated receiver in this function.
+fn mixed(s str, other []u8) -> Option[u8] {
+    ro _ = s.bytes().get(0)
+    other.get(1)
+}
+
+fn unproven(other []u8) -> ro []u8 => other
+
+fn Counter mut @set(n int) -> @ { @count = n }
+fn existing(mut c Counter) -> Counter => c
+
+fn reject_alias(mut c Counter) {
+    supervised {
+        // nova:expect E_CONCURRENT_MUT_CAPTURE -- a mutable binding belongs to the enclosing scope
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the factory returns the same object
+            ro _ = existing(c).set(1)
+        }
+    }
+}
+
+fn reject(c Counter, sink Sink, input []u8) {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the fresh wrapper contains an existing object
+        spawn { Wrapper.create(c).touch() }
+        // nova:expect E_FIBER_UNSAFE_CALL -- writes through a pointer are still observable
+        spawn { poke(sink) }
+        // nova:expect E_FIBER_UNSAFE_CALL -- one of two reads of the same kind has unproven storage
+        spawn { ro _ = mixed("abc", input) }
+        // nova:expect E_FIBER_UNSAFE_CALL -- a readonly result alone cannot prove immutable storage
+        spawn { ro _ = unproven(input).get(1) }
+    }
+}
+
+type Borrow { data []u8 }
+#coerce
+fn Borrow @bytes() -> ro []u8 => @data
+fn indirect(c Counter) { Wrapper.create(c).touch() }
+
+fn reject_helpers(c Counter, b Borrow) {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- a wrapper can also expose another object in a helper
+        spawn { indirect(c) }
+        // nova:expect E_FIBER_UNSAFE_CALL -- a user conversion can borrow a mutable buffer
+        spawn { ro _ = b.bytes().get(1) }
+    }
+}
+
+type Buffer { ptr *mut u8 }
+fn overwrite(b Buffer) -> []u8 => unsafe { []u8.new(b.ptr, 0, 1).resize(1, 0 as u8) }
+fn read_alias(b Buffer) -> Option[u8] => unsafe { []u8.new(b.ptr, 1).get(0) }
+
+fn reject_buffer(b Buffer) {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the three-argument constructor wraps another buffer
+        spawn { ro _ = overwrite(b) }
+        // nova:expect E_FIBER_UNSAFE_CALL -- the pointer view has no string storage proof
+        spawn { ro _ = read_alias(b) }
+    }
+}

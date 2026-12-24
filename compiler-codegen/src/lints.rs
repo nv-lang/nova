@@ -356,7 +356,7 @@ fn walk_stmt_for_cancel_unsafe(
             walk_expr_for_cancel_unsafe(target, external_fns, warnings);
             walk_expr_for_cancel_unsafe(value, external_fns, warnings);
         }
-        Stmt::Return { value: Some(v), .. } => walk_expr_for_cancel_unsafe(v, external_fns, warnings),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => walk_expr_for_cancel_unsafe(v, external_fns, warnings),
         Stmt::Throw { value, .. } => walk_expr_for_cancel_unsafe(value, external_fns, warnings),
         Stmt::Defer { body, .. } => walk_expr_for_cancel_unsafe(body, external_fns, warnings),
         Stmt::ConsumeScope { init, body, .. } => {
@@ -1085,6 +1085,8 @@ fn collect_stmt(s: &Stmt, out: &mut HashSet<String>) {
             // over-prune: firing still requires the receiver TYPE reachable).
             if d.consume {
                 out.insert("cleanup".to_string());
+                // D188 R4: cleanup also invokes the timeout and its callees implicitly.
+                out.insert("exit_timeout_ms".to_string());
             }
         }
         Stmt::Const(d) => {
@@ -1097,13 +1099,13 @@ fn collect_stmt(s: &Stmt, out: &mut HashSet<String>) {
             collect_expr(target, out);
             collect_expr(value, out);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value {
                 collect_expr(v, out);
             }
         }
         Stmt::Throw { value, .. } => collect_expr(value, out),
-        Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         Stmt::Defer { body, .. } => {
             collect_expr(body, out)
         }
@@ -1130,6 +1132,8 @@ fn collect_stmt(s: &Stmt, out: &mut HashSet<String>) {
             // the receiver TYPE reachable, so this only keeps `cleanup` methods
             // of consume-types actually reached (over-keep, never over-prune).
             out.insert("cleanup".to_string());
+            // D188 R4: cleanup also invokes the timeout and its callees implicitly.
+            out.insert("exit_timeout_ms".to_string());
             for stmt in &body.stmts {
                 collect_stmt(stmt, out);
             }
@@ -1981,11 +1985,11 @@ fn walk_stmt_lints(s: &Stmt, out: &mut Vec<LintWarning>) {
             walk_expr_lints(target, out);
             walk_expr_lints(value, out);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value { walk_expr_lints(v, out); }
         }
         Stmt::Throw { value, .. } => walk_expr_lints(value, out),
-        Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
         Stmt::Defer { body, .. } => walk_expr_lints(body, out),
         // Plan 110 D188: lint walk through init + body block.
         Stmt::ConsumeScope { init, body, .. } => {
@@ -2114,7 +2118,7 @@ fn mhpr_stmt(s: &Stmt, names: &mut std::collections::HashSet<String>, out: &mut 
             }
             mhpr_expr(value, names, out);
         }
-        Stmt::Return { value: Some(v), .. } => mhpr_expr(v, names, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => mhpr_expr(v, names, out),
         _ => {}
     }
 }
@@ -2192,7 +2196,7 @@ fn walk_view_push_stmt(
             walk_view_push_expr(target, slice_views, out);
             walk_view_push_expr(value, slice_views, out);
         }
-        Stmt::Return { value: Some(v), .. } => walk_view_push_expr(v, slice_views, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => walk_view_push_expr(v, slice_views, out),
         Stmt::Throw { value, .. } => walk_view_push_expr(value, slice_views, out),
         Stmt::Defer { body, .. } => {
             walk_view_push_expr(body, slice_views, out);
@@ -2325,7 +2329,7 @@ fn walk_view_extend_stmt(
             walk_view_extend_expr(target, view_parents, out);
             walk_view_extend_expr(value, view_parents, out);
         }
-        Stmt::Return { value: Some(v), .. } => walk_view_extend_expr(v, view_parents, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => walk_view_extend_expr(v, view_parents, out),
         Stmt::Throw { value, .. } => walk_view_extend_expr(value, view_parents, out),
         Stmt::Defer { body, .. } => {
             walk_view_extend_expr(body, view_parents, out);
@@ -2548,7 +2552,7 @@ fn walk_new_then_cap_stmt(s: &Stmt, out: &mut Vec<LintWarning>) {
             walk_new_then_cap_expr(target, out);
             walk_new_then_cap_expr(value, out);
         }
-        Stmt::Return { value: Some(v), .. } => walk_new_then_cap_expr(v, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => walk_new_then_cap_expr(v, out),
         Stmt::Throw { value, .. } => walk_new_then_cap_expr(value, out),
         Stmt::Defer { body, .. } => walk_new_then_cap_expr(body, out),
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
@@ -3181,7 +3185,7 @@ fn collect_marked_spans_stmt(
     match s {
         Stmt::Expr(e) => collect_marked_spans_expr(e, matcher, out),
         Stmt::Let(ld) => collect_marked_spans_expr(&ld.value, matcher, out),
-        Stmt::Return { value: Some(v), .. } => collect_marked_spans_expr(v, matcher, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => collect_marked_spans_expr(v, matcher, out),
         Stmt::Throw { value, .. } => collect_marked_spans_expr(value, matcher, out),
         Stmt::Defer { body, .. } => {
             collect_marked_spans_expr(body, matcher, out)
@@ -3706,6 +3710,27 @@ fn conv_line_start_offset(src: &str, line: usize) -> usize {
     src.match_indices('\n').nth(line - 2).map(|(i, _)| i + 1).unwrap_or(0)
 }
 
+/// A parser style warning printed separately by the CLI follows the same
+/// next-line and mandatory-reason rule as the convention lints.
+pub fn parser_style_allowed(src: &str, line: usize, message: &str) -> bool {
+    let Some(("[W_GEN_UNUSED_NAME", _)) = message.split_once(']') else {
+        return false;
+    };
+    parse_nova_allow_comments(src).iter().any(|a| {
+        a.has_reason && a.line + 1 == line && a.rule_ids.contains("W_GEN_UNUSED_NAME")
+    })
+}
+
+#[test]
+fn generic_style_allow_is_local_and_reasoned() {
+    let src = "// nova:allow W_GEN_UNUSED_NAME -- explicit type argument at caller\nfn f() {}";
+    let msg = "[W_GEN_UNUSED_NAME] generic name";
+    assert!(parser_style_allowed(src, 2, msg));
+    assert!(!parser_style_allowed(src, 3, msg));
+    assert!(!parser_style_allowed(src, 2, "[E_GENERIC_NAME] invalid"));
+    assert!(!parser_style_allowed("// nova:allow W_GEN_UNUSED_NAME\nfn f() {}", 2, msg));
+}
+
 /// Применяет `nova:allow`-суппрессию к `out` (in-place) + добавляет
 /// `E_LINT_ALLOW_NO_REASON` для комментариев без причины.
 fn apply_nova_allow_suppressions(src: &str, out: &mut Vec<LintWarning>) {
@@ -4030,7 +4055,7 @@ fn conv_walk_stmt(
                 conv_walk_expr(e, in_loop, on_stmt, on_expr);
             }
         }
-        Stmt::Return { value: Some(v), .. } => conv_walk_expr(v, in_loop, on_stmt, on_expr),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => conv_walk_expr(v, in_loop, on_stmt, on_expr),
         Stmt::Throw { value, .. } => conv_walk_expr(value, in_loop, on_stmt, on_expr),
         Stmt::Defer { body, .. } => conv_walk_expr(body, in_loop, on_stmt, on_expr),
         Stmt::ConsumeScope { init, body, .. } => {
@@ -5550,7 +5575,7 @@ fn conv_walk_stmt_for_while_counter(s: &Stmt, out: &mut Vec<LintWarning>) {
                 conv_walk_expr_for_while_counter(e, out);
             }
         }
-        Stmt::Return { value: Some(v), .. } => conv_walk_expr_for_while_counter(v, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => conv_walk_expr_for_while_counter(v, out),
         Stmt::Throw { value, .. } => conv_walk_expr_for_while_counter(value, out),
         Stmt::Defer { body, .. } => conv_walk_expr_for_while_counter(body, out),
         Stmt::ConsumeScope { init, body, .. } => {
@@ -7433,7 +7458,7 @@ fn conv_coerce_explicit_redundant(m: &Module, _o: &ConvLintOptions, out: &mut Ve
                         check_value(&d.value, ty, &shape_of, &mut local.borrow_mut());
                     }
                 }
-                Stmt::Return { value: Some(v), .. } => {
+                Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => {
                     if let Some(ret) = &f.return_type {
                         check_value(v, ret, &shape_of, &mut local.borrow_mut());
                     }
@@ -8183,7 +8208,7 @@ fn conv_walk_stmt_for_destructure(s: &Stmt, out: &mut Vec<LintWarning>) {
                 conv_walk_expr_for_destructure(e, out);
             }
         }
-        Stmt::Return { value: Some(v), .. } => conv_walk_expr_for_destructure(v, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => conv_walk_expr_for_destructure(v, out),
         Stmt::Throw { value, .. } => conv_walk_expr_for_destructure(value, out),
         Stmt::Defer { body, .. } => conv_walk_expr_for_destructure(body, out),
         Stmt::ConsumeScope { init, body, .. } => {
@@ -8914,6 +8939,7 @@ fn conv_is_redundant_atom(kind: &crate::lexer::TokenKind) -> bool {
             | TokenKind::Str(_)
             | TokenKind::Char(_)
             | TokenKind::HexBlob(_)
+            | TokenKind::JsBlock(_)
             | TokenKind::KwTrue
             | TokenKind::KwFalse
             | TokenKind::Ident(_)

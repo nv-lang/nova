@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D29, D493 and the program's relative import graph.
+// Role: bind qualified relative calls to handed trees and their checked summaries.
+// Used by: context_with_embeds before checking the importing module.
+// Guarded by: acceptance tests in spec_tests/conformance/standalone/p279_import.
+module novac.pipeline
+
+import ../tree.{Node, NodeKind, raw_node}
+import ../sem.{Ctx, file_decls, branch_children, leaf_text, module_dotted, file_exported_fns}
+import ../sem.{ImportIssue, RelativeModule, embed_join, embed_dir_of, embed_normalize, EmbedTable, collect_imports}
+import ../sem.{decl_fn_row, FnRow, raw_row}
+import ../source.{SourceText}
+import ../check.{check}
+import ../types.{is_ty}
+import ../sem.{exported_member}
+
+/// Keep the entire module name. A brace list contributes the final dot.
+fn module_path_of(imp Node) -> str {
+    ro path = import_path_text(imp)
+    if path.ends_with(".") { return path[..path.byte_len() - 1] }
+    path
+}
+
+/// After a D29 relative prefix the remaining segments name directories.
+fn relative_owner_dir(home str, path str) -> str {
+    mut rest = path
+    mut base = home
+    if rest.starts_with("./") {
+        rest = rest[2..]
+    } else {
+        while rest.starts_with("../") {
+            base = embed_join(base, "..")
+            rest = rest[3..]
+        }
+    }
+    for part in rest.split(".") {
+        if part == "" { return "" }
+        base = embed_join(base, part)
+    }
+    base
+}
+
+/// With a manifest, a plain module import introduces its default qualifier.
+/// Explicit relative paths are resolved only against their own base.
+fn absolute_alias(imp Node, local bool) -> str {
+    ro parts = branch_children(imp)
+    if !has_alias(parts) {
+        if !local || import_path_text(imp).ends_with(".") || module_path_of(imp).starts_with("std.") { return "" }
+    } else {
+        // Explicit aliases are also supported without a package manifest.
+    }
+    ro path = module_path_of(imp)
+    if path.starts_with(".") { return "" }
+    path
+}
+
+/// Register a whole import once, after all of its owner's peers have
+/// contributed their checked exports. Reject a path with competing owners.
+fn link_relative(tree Node, decls []Node, mut ctx Ctx, mut stack []int) -> () {
+    for imp in file_decls(tree) {
+        if imp.kind_of() != NodeKind.ImportDecl { continue }
+        ro parts = branch_children(imp)
+        if parts.len() < 2 { continue }
+        ro path = module_path_of(imp)
+        ro rel = path.starts_with("./") || path.starts_with("../")
+        if !rel && absolute_alias(imp, ctx.interop.package_name != "") == "" { continue }
+        ro selective = import_path_text(imp).ends_with(".")
+        if !selective && !parts[parts.len() - 1].is_ident() { continue }
+        ro full = if rel { relative_owner_dir(ctx.embeds.home, path) } else { "" }
+        if rel && full == "" { continue }
+        ro site = raw_node(imp.id_of())
+        if rel && has_alias(parts) && !relative_allowed(ctx.embeds.home, full, ctx.interop) {
+            ctx.fns.import_errors.push(ImportIssue { site_id: site,
+                message: "import outside package or internal owner `${path}` (D29)" })
+            continue
+        }
+        ro library = path.starts_with("std.")
+        ro standard = if library { standard_owner(path, decls, ctx.interop) } else { "" }
+        if library && standard == "" {
+            if ctx.interop.std_cnt > 0 {
+                ctx.fns.missing_exports.push(RelativeModule { site_id: site, home: path, original: "", qualifier: "" })
+                continue
+            }
+            continue
+        }
+        mut resolved = path
+        if !library && !rel {
+            ro (picked, issue) = program_owner(path, ctx.embeds.home, decls, ctx.interop)
+            if issue != "" {
+                if !has_alias(parts) { continue }
+                ctx.fns.import_errors.push(ImportIssue { site_id: site, message: "${issue} `${path}` (D29)" })
+                continue
+            }
+            resolved = picked
+        } else {
+            // Standard and relative paths already have a source identity.
+        }
+        mut home = ""
+        mut origin = ""
+        mut conflict = false
+        mut owners = []int.new()
+        for t in 0..decls.len() {
+            ro src = ctx.interop.decl_name(t)
+            if src == "" { continue }
+            ro dir = embed_normalize(embed_dir_of(src))
+            if rel && embed_normalize(src) != "${full}.nv" && dir != full { continue }
+            ro owner = module_dotted(decls[t])
+            if library {
+                if t >= ctx.interop.std_cnt || owner != standard { continue }
+            } else {
+                if t < ctx.interop.std_cnt || (!rel && owner != resolved) { continue }
+                if owner == "" || !ctx.interop.has_module(owner) { continue }
+            }
+            if home != "" && (home != owner || origin != dir) {
+                conflict = true
+                break
+            }
+            home = owner
+            origin = dir
+            owners.push(t)
+        }
+        if conflict || home == "" { continue }
+        // An ordinary import never imports its dependency's own aliases.
+        // Remember their local spellings only to diagnose failed lookups.
+        for t in owners {
+            for d in branch_children(decls[t]) {
+                if d.kind_of() != NodeKind.ImportDecl { continue }
+                ro dk = branch_children(d)
+                for i in 1..dk.len() {
+                    if dk[i - 1].kind_of() != NodeKind.LeafNode || !dk[i].is_ident() { continue }
+                    if leaf_text(dk[i - 1]) != "as" { continue }
+                    ctx.fns.private_aliases.put(leaf_text(dk[i]), t)
+                }
+            }
+        }
+        mut facade = false
+        for t in owners {
+            if !selective { break }
+            if forwards_names(decls[t]) {
+                facade = true
+                break
+            }
+        }
+        if selective && !facade && !has_selection_alias(parts) {
+            link_plain_types(parts, home, site, ctx)
+            continue
+        }
+        for t in owners {
+            if library {
+                expose_standard_rows(t, decls[t], ctx)
+                continue
+            }
+            mut active = false
+            for ancestor in stack {
+                if ancestor == t {
+                    active = true
+                    break
+                }
+            }
+            // D291: a back edge is legal. Never manufacture a checked body
+            // for an ancestor whose effects are still being inferred.
+            if active { continue }
+            if module_dotted(tree) == home && embed_normalize(ctx.embeds.home) == origin {
+                if rel {
+                    ctx.fns.import_errors.push(ImportIssue { site_id: site,
+                        message: "relative import of own module `${path}` (D29)" })
+                    break
+                }
+                continue
+            }
+            stack.push(t)
+            check_owner(t, decls, ctx, stack)
+            ro _ = stack.pop()
+        }
+        if selective {
+            link_selection(parts, site, home, decls, ctx, stack)
+        } else {
+            ro qualifier = leaf_text(parts[parts.len() - 1])
+            ctx.fns.relative.push(RelativeModule { qualifier, home, original: "", site_id: site })
+            ctx.fns.selection_prev.push(-1)
+            ctx.fns.original_prev.push(-1)
+        }
+    }
+}
+
+/// Whole-module aliases and renamed selective imports share the same graph.
+fn has_alias(parts []Node) -> bool {
+    for p in parts {
+        if p.kind_of() == NodeKind.LeafNode && leaf_text(p) == "as" { return true }
+    }
+    false
+}
+
+/// Avoid checking the whole dependency graph for ordinary import lists.
+fn has_selection_alias(parts []Node) -> bool {
+    mut opened = false
+    mut renamed = false
+    for p in parts {
+        if p.kind_of() != NodeKind.LeafNode { return false }
+        ro text = leaf_text(p)
+        opened = opened || text == "{"
+        renamed = renamed || (opened && text == "as")
+    }
+    renamed
+}
+
+/// Locate the previous spelling before publishing a new import row.
+#realtime nogc
+fn previous_selection(ctx Ctx, spelling str) -> int => ctx.fns.selections.find(spelling)
+
+/// Link all aliases or none. Only checked free exports can introduce names.
+fn link_selection(parts []Node, site int, owner str, decls []Node, mut ctx Ctx, mut stack []int) -> () {
+    mut i = 0
+    while i < parts.len() && leaf_text(parts[i]) != "{" { i += 1 }
+    i += 1
+    mut entries = []RelativeModule.new()
+    while i < parts.len() {
+        if !parts[i].is_ident() { return }
+        ro remote = leaf_text(parts[i])
+        mut qualifier = remote
+        i += 1
+        ro renamed = i < parts.len() && leaf_text(parts[i]) == "as"
+        if renamed {
+            i += 1
+            if i >= parts.len() || !parts[i].is_ident() { return }
+            qualifier = leaf_text(parts[i])
+            i += 1
+        } else {
+            // The public spelling is unchanged.
+        }
+        ro (home, original) = selected_export(owner, remote, decls, ctx.interop, 0)
+        if renamed || (home != "" && home != owner) {
+            if home != "" && home != owner {
+                for t in 0..decls.len() {
+                    if module_dotted(decls[t]) != home { continue }
+                    mut active = false
+                    for ancestor in stack {
+                        if ancestor == t {
+                            active = true
+                            break
+                        }
+                    }
+                    if active { continue }
+                    stack.push(t)
+                    check_owner(t, decls, ctx, stack)
+                    ro _ = stack.pop()
+                }
+            } else {
+                // link_relative in this file already visited direct owners.
+            }
+            mut found = ctx.defs.exported_type(home, original).is_some() || ctx.defs.const_in(home, original).is_some()
+            for r in ctx.fns.own_cnt..ctx.fns.rows.len() {
+                ro fd = ctx.fns.rows[r]
+                if fd.handed_from != home || fd.name != original { continue }
+                if !fd.has_recv && !is_ty(fd.owner) && ctx.fns.safety[r].exported {
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                if home != "" {
+                    // The owner exported the name, but no checked callable or
+                    // supported representation exists. Do not call it missing.
+                    ctx.fns.unavailable_exports.push(site)
+                    return
+                }
+                ctx.fns.missing_exports.push(RelativeModule { site_id: site, home: owner, original: remote, qualifier })
+                return
+            }
+            entries.push(RelativeModule { qualifier, home, original, site_id: site })
+        }
+        if i >= parts.len() { return }
+        if leaf_text(parts[i]) == "}" { break }
+        if leaf_text(parts[i]) != "," { return }
+        i += 1
+        if i < parts.len() && leaf_text(parts[i]) == "}" { break }
+    }
+    if i + 1 != parts.len() { return }
+    register_selections(entries, ctx)
+}
+
+/// Plain selections can collide with an alias or another public type.
+/// Keep them out of callable lookup and retain their import site for D29.
+fn link_plain_types(parts []Node, home str, site int, mut ctx Ctx) -> () {
+    mut opened = false
+    for part in parts {
+        if part.kind_of() != NodeKind.LeafNode { return }
+        ro spelling = leaf_text(part)
+        if spelling == "{" {
+            opened = true
+            continue
+        }
+        if !opened || !part.is_ident() { continue }
+        if !is_program_type(ctx, spelling) { continue }
+        if !ctx.interop.has_public(home, spelling) { continue }
+        ctx.fns.plain_types.push(RelativeModule { qualifier: spelling, home, original: spelling, site_id: site })
+    }
+}
+
+/// Find the previous binding with the same original spelling.
+#realtime nogc
+fn previous_original(ctx Ctx, name str) -> int => ctx.fns.originals.find(name)
+
+/// Distinguish type names from other plain selections.
+#realtime nogc
+fn is_program_type(ctx Ctx, name str) -> bool => ctx.interop.type_owners.find(name) >= 0
+
+/// Index local and original spellings in parallel with the relative rows.
+fn register_selections(entries []RelativeModule, mut ctx Ctx) -> () {
+    for entry in entries {
+        ro prior = previous_selection(ctx, entry.qualifier)
+        ctx.fns.selections.put(entry.qualifier, ctx.fns.relative.len())
+        ctx.fns.selection_prev.push(prior)
+        ro prev = previous_original(ctx, entry.original)
+        ctx.fns.originals.put(entry.original, ctx.fns.relative.len())
+        ctx.fns.original_prev.push(prev)
+        ctx.fns.relative.push(entry)
+    }
+}
+
+/// Node ids are local to the defining tree. Join on that tree and declaration,
+/// never on the spelling of a function in a different module.
+fn check_owner(t int, decls []Node, mut ctx Ctx, mut stack []int) -> () {
+    ro tree = decls[t]
+    mut embeds = EmbedTable.new()
+    embeds.home = embed_dir_of(ctx.interop.decl_name(t))
+    ro bindings = selections(tree, embeds.home, decls, ctx.interop)
+    mut owner = collect_imports(tree, decls, ctx.interop, bindings, ctx.target_os)
+    owner.embeds = embeds
+    link_relative(tree, decls, owner, stack)
+    ro text = ctx.interop.decl_text(t) ?? ""
+    ro (errors, facts) = check(tree, SourceText { text }, owner)
+    if errors.len() > 0 { return }
+    for f in file_exported_fns(tree) {
+        ro index = match decl_fn_row(f, owner) {
+            None => continue
+            Some(local) => raw_row(local)
+        }
+        if index < 0 || index >= facts.inferred.len() { continue }
+        for i in ctx.fns.own_cnt..ctx.fns.rows.len() {
+            if ctx.handed.tree_of(FnRow(i)) != t { continue }
+            ro decl_id = match ctx.handed.decl_of(FnRow(i)) {
+                None => continue
+                Some(decl) => decl.id_of()
+            }
+            if decl_id != f.id_of() { continue }
+            ctx.fns.safety[i].exported = true
+            ctx.fns.safety[i].declared = facts.inferred[index].declared
+            ctx.fns.safety[i].invoked = facts.inferred[index].invoked
+            ctx.fns.safety[i].reached = facts.inferred[index].reached
+            ctx.fns.safety[i].reached_sources = facts.inferred[index].reached_sources
+        }
+    }
+}

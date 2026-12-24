@@ -1,0 +1,39 @@
+// EXPECT_STDOUT result 7 7 7 7 7 7 7
+// EXPECT_STDOUT argument 7 7 7 7
+// EXPECT_STDOUT nested 12 12 12 12 12
+module standalone.p1915_paths_first
+
+type Measured protocol { @size() -> int }
+type Detailed protocol { @size() -> int; @extra() -> int }
+type Box { width int }
+fn Box @size() -> int => @width
+fn Box @extra() -> int => 5
+
+fn produce(x Detailed) -> ro Detailed => x
+fn read(f fn(Detailed) -> ro Measured, x Detailed) -> int => f(x).size()
+fn relay(f fn(Detailed) -> ro Detailed, x Detailed) -> int => read(f, x)
+fn factory() -> fn(Detailed) -> ro Detailed => produce
+fn narrow() -> fn(Detailed) -> ro Measured => produce
+
+fn size(x Measured) -> int => x.size()
+fn apply(f fn(Detailed) -> int, x Detailed) -> int => f(x)
+fn forward(f fn(Measured) -> int, x Detailed) -> int => apply(f, x)
+fn getter() -> fn(Measured) -> int => size
+
+fn invoke(f fn(Detailed) -> int, x Detailed) -> int => f(x) + x.extra()
+fn outer(f fn(fn(Measured) -> int, Detailed) -> int, x Detailed) -> int => f(size, x)
+fn bridge(f fn(fn(Detailed) -> int, Detailed) -> int, x Detailed) -> int => outer(f, x)
+fn nested() -> fn(fn(Detailed) -> int, Detailed) -> int => invoke
+
+fn main() Io -> () {
+    ro b = Box { width: 7 }
+    ro local = produce
+    ro typed fn(Detailed) -> ro Measured = produce
+    ro arg = size
+    ro higher = invoke
+    ro returned = factory()
+    ro returnedNested = nested()
+    println("result ${read(produce, b)} ${read(local, b)} ${read(typed, b)} ${relay(produce, b)} ${read(factory(), b)} ${read(narrow(), b)} ${read(returned, b)}")
+    println("argument ${apply(size, b)} ${apply(arg, b)} ${forward(size, b)} ${apply(getter(), b)}")
+    println("nested ${outer(invoke, b)} ${outer(higher, b)} ${bridge(invoke, b)} ${outer(nested(), b)} ${outer(returnedNested, b)}")
+}

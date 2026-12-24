@@ -19,6 +19,7 @@
 // EXPECT_TIMEOUT_MS 20000
 
 module standalone.m666_variant_ctor_moves_consume
+import std.runtime.sync.{AtomicInt}
 
 import std.time.duration
 
@@ -26,7 +27,7 @@ type M666Res consume { tag int }
 
 fn M666Res consume @cleanup(_outcome ScopeOutcome) -> () { () }
 
-fn M666Res consume @close() -> () { () }
+fn M666Res consume @close() -> () { consume @ }
 
 fn m666_make(tag int) -> M666Res => { tag }
 

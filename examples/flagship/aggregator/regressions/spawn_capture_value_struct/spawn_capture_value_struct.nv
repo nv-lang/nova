@@ -4,6 +4,7 @@
 // value-поля ctx и by-pointer-ABI параметра, а также отсутствия capture-macro
 // подстановки для структ-типизированного захвата.
 module regressions.spawn_capture_value_struct
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 

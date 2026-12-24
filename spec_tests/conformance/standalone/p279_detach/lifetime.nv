@@ -1,0 +1,6 @@
+// EXPECT_STDOUT 42
+module p279_detach.lifetime
+fn launch(answer int) Detach Io -> () {
+    detach { print("${answer}") }
+}
+fn main() Detach Io -> () { launch(42) }

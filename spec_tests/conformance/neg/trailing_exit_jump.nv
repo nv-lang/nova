@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BREAK_OUTSIDE_LOOP
+module neg.trailing_exit_jump
+
+fn run(task fn() -> ()) -> () { task() }
+
+fn bad() -> () {
+    loop {
+        run() {
+            // nova:expect E_BREAK_OUTSIDE_LOOP -- a callback cannot stop its caller's loop
+            break
+        }
+        run() {
+            // nova:expect E_BREAK_OUTSIDE_LOOP -- a callback cannot resume its caller's loop
+            continue
+        }
+        break
+    }
+}

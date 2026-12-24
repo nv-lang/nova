@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module neg.p2548_split_leaf
+
+type Store effect {
+    read(h int) -> int
+}
+extern "C" fn touch(x int) Exclusive -> int
+fn install(body fn() Store forbid Exclusive SameThread -> ()) Exclusive -> () {
+    with Store = effect Store {
+        read(x) -> int {
+            touch(x)
+        }
+    } {
+        body()
+    }
+}
+fn main() {
+    install(fn() Store -> () {
+        supervised {
+            // nova:expect E_FIBER_UNSAFE_CALL
+            spawn { ro n = Store.read(0) }
+            ro m = Store.read(0)
+        }
+    })
+}

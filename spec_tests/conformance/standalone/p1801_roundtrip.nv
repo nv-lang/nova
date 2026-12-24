@@ -1,0 +1,20 @@
+// no-marker: check both the wire representation and decoded contents
+module standalone.p1801_roundtrip
+
+import std.encoding.serde.{json_encode, json_decode}
+
+#impl(Serialize + Deserialize)
+type Report value { ro checks [][]str }
+
+test "roundtrip nested checks" {
+    ro checks [][]str = [["a", "b"], ["c"]]
+    ro wire = json_encode(Report{ checks })!!
+    assert(wire == "{\"checks\":[[\"a\",\"b\"],[\"c\"]]}")
+    ro back = json_decode[Report](wire)!!
+    assert(back.checks.len() == 2)
+    assert(back.checks[0].len() == 2)
+    assert(back.checks[0][0] == "a")
+    assert(back.checks[0][1] == "b")
+    assert(back.checks[1].len() == 1)
+    assert(back.checks[1][0] == "c")
+}

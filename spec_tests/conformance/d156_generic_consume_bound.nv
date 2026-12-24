@@ -16,8 +16,8 @@ type D156Tx consume {
     id int,
 }
 
-fn D156Tx consume @commit() -> () { () }
-fn D156Tx consume @rollback() -> () { () }
+fn D156Tx consume @commit() -> () { consume @ }
+fn D156Tx consume @rollback() -> () { consume @ }
 
 fn d156_begin(n int) -> D156Tx => { id: n }
 

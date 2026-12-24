@@ -35,6 +35,7 @@
 // its own nested bindings too).
 
 module standalone.m2217_22_defer_captured_var_in_detach_undeclared
+import std.runtime.sync.{AtomicInt}
 
 type Ctr {
     n AtomicInt

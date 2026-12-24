@@ -32,6 +32,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let Some(target_ty) = self.infer_expr_type(target, scope) else { return };
+        check_contextual_closure(value, &target_ty, errors);
         self.check_addrof_mut_from_ro_source(value, &target_ty, scope, errors);
         let what = match &target.kind {
             ExprKind::Ident(n) => format!("`{n}`"),
@@ -94,6 +95,7 @@ impl<'a> TypeCheckCtx<'a> {
                             ElseBranch::If(x) => of_expr(x, out),
                         }
                 }
+                ExprKind::Loop { body, .. } => !body.any_loop_break(|v| !v.is_some_and(|v| of_expr(v, out))),
                 ExprKind::Match { arms, .. } => arms.iter().all(|a| match &a.body {
                     MatchArmBody::Expr(x) => of_expr(x, out),
                     MatchArmBody::Block(b) => of_block(b, out),
@@ -101,7 +103,7 @@ impl<'a> TypeCheckCtx<'a> {
                 _ => false,
             }
         }
-        if !matches!(e.kind, ExprKind::If { .. } | ExprKind::Match { .. }) {
+        if !matches!(e.kind, ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Loop { .. }) {
             return None;
         }
         let mut out = Vec::new();
@@ -193,5 +195,28 @@ impl<'a> TypeCheckCtx<'a> {
             }
             FnBody::External => {}
         }
+    }
+}
+
+// Bindings and calls are checked by BoundCtx. A returned or reassigned
+// closure also has an expected signature, even without a call site.
+pub(super) fn check_contextual_closure(value: &Expr, expected: &TypeRef, errors: &mut Vec<Diagnostic>) {
+    let TypeRef::Func { return_type: Some(ret), .. } = expected else { return };
+    if matches!(ret.as_ref(), TypeRef::Unit(_)) { return; }
+    let unit_ok = super::accepts_unit_ok(Some(ret));
+    let missing = match &value.kind {
+        ExprKind::ClosureFull(sb) if sb.return_type.is_none() =>
+            super::missing_fn_result(&sb.body, unit_ok),
+        ExprKind::ClosureLight { body: ClosureBody::Block(b), .. } =>
+            super::missing_block_result(b, unit_ok),
+        ExprKind::ClosureLight { body: ClosureBody::Expr(e), .. } =>
+            super::missing_expr_result(e, unit_ok),
+        _ => None,
+    };
+    if let Some(span) = missing {
+        errors.push(Diagnostic::new(format!(
+            "[E_MISSING_RETURN] callback must return `{}`, but its body yields `()`",
+            super::render_type_ref(ret)
+        ), span));
     }
 }

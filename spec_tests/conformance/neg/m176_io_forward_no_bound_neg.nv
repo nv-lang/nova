@@ -1,15 +1,15 @@
-// EXPECT_COMPILE_ERROR type `M176S` does not satisfy `M176Src` bound
+// EXPECT_COMPILE_ERROR [E_BOUND_NOT_SATISFIED] type `T` does not satisfy `M176Src` bound
 // [M-176-io-forward-bounded-generic] (Plan 176 Ф.2, checker) — negative guard:
 // forwarding an UNBOUNDED generic parameter into a bounded-generic function
 // (same shape as the pos fixture in `../m176_io_forward_a`/
-// `../m176_io_forward_test.nv`, but the caller's OWN type-param `M176S`
+// `../m176_io_forward_test.nv`, but the caller's OWN type-param `T`
 // carries NO bound at all) must remain an honest compile error. Guards that
 // the Ф.1 fix (widening the passthrough-typevar skip to check the caller's
 // OWN declared bound via Plan 196 gs) did not OVER-widen into skipping
 // unconditionally again by name — the exact regression this fix found and
 // closed (`nova check` on this shape passed clean pre-fix: the [M-property-
-// testing-rot] skip matched `M176S` by NAME only, ignoring that it has no
-// bound whatsoever).
+// testing-rot] skip matched the caller's type parameter by name alone,
+// ignoring the missing bound).
 module neg.m176_io_forward_no_bound_neg
 
 type M176Src protocol {
@@ -26,8 +26,8 @@ fn m176_drain[S M176Src](mut src S) -> []int {
     }
 }
 
-// M176S has NO bound — forwarding it into `m176_drain[S M176Src]` must fail.
-fn m176_forward_no_bound[M176S](mut m176_src M176S) -> []int {
+// T has NO bound — forwarding it into `m176_drain[S M176Src]` must fail.
+fn m176_forward_no_bound[T](mut m176_src T) -> []int {
     m176_drain(m176_src)
 }
 

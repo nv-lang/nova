@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 2
+// EXPECT_STDOUT 20
+
+module standalone.spec_pointer_bulk_example
+
+fn main() Io -> () {
+    mut values []int = [10, 20, 30]
+    unsafe {
+        ro start = values.ptr()
+        println(start.offset(2).offset_from(start))
+        start.copy_from(start.offset(1), 2)
+    }
+    println(values[0])
+}

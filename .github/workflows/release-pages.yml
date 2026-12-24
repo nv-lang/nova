@@ -1,0 +1,33 @@
+name: release-pages
+on:
+  push:
+    branches: ['integrate/oracle-*', 'integrate/carina-*']
+    tags: ['oracle-v*', 'carina-v*']
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    if: github.event_name != 'release' || startsWith(github.ref_name, 'oracle-v') || startsWith(github.ref_name, 'carina-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check reviewed files and GitHub About
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            [[ "$tag" =~ ^integrate/(oracle|carina)-([0-9]+\.[0-9]+\.[0-9]+)$ ]] || exit 0
+            tag="${BASH_REMATCH[1]}-v${BASH_REMATCH[2]}"
+          fi
+          mode=--about
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then mode=--live; fi
+          python3 scripts/release/oracle_release.py pages --tag "$tag" "$mode" "$GITHUB_REPOSITORY"

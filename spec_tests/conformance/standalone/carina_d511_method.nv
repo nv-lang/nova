@@ -1,0 +1,17 @@
+// EXPECT_STDOUT 222 14
+module standalone.carina_d511_method
+
+#from_items
+type Digits { n int }
+fn Digits.new(cap int = 0, offset int = 0) -> Self => { n: cap + offset }
+fn Digits mut @push(x int) -> () { @n = @n * 10 + x }
+fn Digits @finish() -> int => 77
+fn Digits @more() -> Digits { @n }
+fn make() -> Digits {
+    ro a Digits = { 1; 2 }
+    a.n
+}
+fn main() Io -> () {
+    ro d = Digits { n: 4 }
+    println("${make().n} ${d.more().n}")
+}

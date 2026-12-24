@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module p279_blocking.annotated
+
+// nova:expect E_FIBER_UNSAFE_CALL -- contradictory execution requirements
+#thread(pool) fn offload() SameThread -> () {}

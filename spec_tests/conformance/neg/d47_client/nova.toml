@@ -1,0 +1,10 @@
+[package]
+name = "d47_client"
+version = "1.2.3"
+license = "MIT OR Apache-2.0"
+
+[lib]
+src = "."
+
+[dependencies]
+d47_store = { path = "fixtures/d47_store" }

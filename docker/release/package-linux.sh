@@ -23,7 +23,7 @@ name="nova-oracle-$version-linux-x86_64"
 package="$scratch/$name"
 mkdir -p "$package" "$output"
 install /usr/local/bin/nova "$package/nova"
-cp -a /opt/nova/{std,nova_rt,gc} "$package/"
+cp -a /opt/nova/{std,nova_rt,gc,LICENSE,LICENSE-APACHE,LICENSE-MIT,THIRD_PARTY} "$package/"
 find "$package" -type f -name .git -delete
 
 cat > "$package/setup-env.sh" <<'SETUP'

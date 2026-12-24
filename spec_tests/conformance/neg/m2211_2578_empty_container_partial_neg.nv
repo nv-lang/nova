@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_COMPILE_ERROR D133-not-consumed
+//
+// A NESTED `consume` FIELD ONLY PARTLY EMPTIED (registry 221.1 №2578; D133
+// "Nested field paths", D432 №672: before `consume @` every consume field
+// must be consumed or transferred). Emptying a record by its leaves closes it
+// only when EVERY leaf is gone, at every depth. One of two leaves, one leaf of
+// a nested record, a leaf closed on one arm only, and a consuming method that
+// never says `consume @` each leave the receiver owned.
+module neg.m2211_2578_empty_container_partial_neg
+
+type Pad consume {
+    n int
+    consume body StringBuilder
+}
+
+fn Pad consume @finish() -> str {
+    ro s = @body.into_str()
+    consume @
+    s
+}
+
+type Pair consume {
+    n int
+    consume a StringBuilder
+    consume b StringBuilder
+}
+
+type Mid consume {
+    m int
+    consume inner Pad
+    consume side StringBuilder
+}
+
+type Outer consume {
+    consume inner Pad
+    consume pr Pair
+    consume mid Mid
+    consume tag StringBuilder
+}
+
+// One of two leaves: `@pr` still owns `@pr.b`.
+fn Outer consume @one_of_two() -> () {
+    @pr.a.into_str()
+    @inner.finish()
+    @mid.inner.finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    // nova:expect D133-not-consumed -- `@pr.b` is still owned
+    consume @
+}
+
+// `@mid.inner` is empty, `@mid.side` is not: `@mid` is not closed.
+fn Outer consume @depth_three() -> () {
+    @mid.inner.body.into_str()
+    @inner.finish()
+    @pr.a.into_str()
+    @pr.b.into_str()
+    @tag.into_str()
+    // nova:expect D133-not-consumed -- `@mid.side` is still owned
+    consume @
+}
+
+// The else arm leaves `@pr.b` owned.
+fn Outer consume @one_arm(c bool) -> () {
+    if c {
+        @pr.a.into_str()
+        @pr.b.into_str()
+    } else {
+        @pr.a.into_str()
+    }
+    @inner.finish()
+    @mid.inner.finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    // nova:expect D133-not-consumed -- the else arm leaves `@pr.b` owned
+    consume @
+}
+
+// The receiver itself is not released by its leaves: no `consume @`, no exit.
+// nova:expect D133-not-consumed -- every leaf is gone, the receiver is still owned
+fn Outer consume @no_consume_at() -> () {
+    @inner.body.into_str()
+    @pr.a.into_str()
+    @pr.b.into_str()
+    @mid.inner.finish()
+    @mid.side.into_str()
+    @tag.into_str()
+}
+
+fn main() {}

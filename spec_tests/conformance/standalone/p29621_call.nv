@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 8
+// EXPECT_STDOUT 9
+module standalone.p29621_call
+
+type Measured protocol { @size(v int) -> int }
+type Box { width int }
+fn Box @size(v int) -> int => @width + v
+fn plain(x Measured) -> int => x.size(1)
+fn bound[T Measured](x T) -> int => x.size(2)
+
+fn main() Io -> () {
+    ro box = Box { width: 7 }
+    println(plain(box))
+    println(bound(box))
+}

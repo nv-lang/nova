@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_JS_OPENER_TRAILING
+//
+// D513 (R1). Негативная фикстура: за открывающей `{` до конца строки стоит что-то, кроме пробел.
+module neg.d513_js_opener_trailing_neg
+
+fn wrap(a str, b int) -> str => ""
+
+fn f() -> str {
+    // nova:expect E_JS_OPENER_TRAILING -- only spaces may follow the opening brace
+    ro s = js! { const t = 1
+    }
+    s
+}

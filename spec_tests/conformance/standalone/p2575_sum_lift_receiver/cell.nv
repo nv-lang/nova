@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: imported by p2575_sum_lift_receiver.nv.
+//
+// Registry 221.1 №2575: the generic receiver whose methods take the type
+// variable. Declared in its own module so the client resolves it the way a
+// std container is resolved.
+module p2575_sum_lift_receiver.cell
+
+/// An effect a lifting method may perform: the receiver's type must still be
+/// known when the call sits under a handler.
+export type Loud effect { fn shout(n int) -> () }
+
+export type Cell[T] { value T }
+
+export fn Cell[T].new(v T) -> Self => { value: v }
+
+export fn Cell[T] mut @set(v T) -> () { @value = v }
+
+/// The same name with another arity: the client's `set(s, 1)` must read THIS
+/// declaration's parameters, not the one-argument overload's.
+export fn Cell[T] mut @set(v T, tag int) -> () { @value = v }
+
+/// Only `v` is the type variable: `k` stays a plain `str` on every receiver.
+export fn Cell[T] mut @put(k str, v T) -> () { @value = v }
+
+export fn Cell[T] mut @set_loud(v T) Loud -> () { @value = v }
+
+export fn Cell[T] @get() -> T => @value

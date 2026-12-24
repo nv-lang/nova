@@ -44,9 +44,9 @@ fn timed_writer(rw RwLock, held ChanRx[int], waiting ChanTx[int], timed_out Atom
         None => ()
     }
     waiting.send(1)
-    ro got = rw.write_for(300.to_millis())
-    if !got {
-        timed_out.store(true)
+    match rw.write_for(300.to_millis()) {
+        Some(consume acquired) => acquired.unlock()
+        None => timed_out.store(true)
     }
 }
 

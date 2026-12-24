@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT d512 chain ok
+// D512: a method chain continues after the closing brace of a call without
+// parentheses, on the same line and with the dot starting the next line.
+module standalone.d512_call_no_parens_chain
+
+type Text { label str }
+type Box { kids []Text }
+type Sized { box Box; w int; h int }
+
+fn Text(s str) -> Text => { label: s }
+fn Btn(body fn() -> Text) -> Box => { kids: [body()] }
+fn Box @width(n int) -> Sized => { box: @, w: n, h: 0 }
+// nova:allow W_IMMUTABLE_REBUILD_SETTER -- D512 exercises chaining on returned values
+fn Sized @height(n int) -> Sized => { @box, @w, h: n }
+
+fn main() Io -> () {
+    ro same = Btn { Text("a") }.width(3).height(2)
+    ro same2 = Btn() { Text("a") }.width(3).height(2)
+    assert(same.w == 3)
+    assert(same.h == 2)
+    assert(same2.w == 3)
+    assert(same2.h == 2)
+
+    ro next = Btn { Text("a") }
+        .width(3)
+        .height(2)
+    assert(next.w == 3)
+    assert(next.h == 2)
+
+    ro multi = Btn {
+        Text("a")
+        Text("b")
+    }
+        .width(5)
+        .height(7)
+    assert((multi.box.kids.get(0) ?? Text { label: "none" }).label == "b")
+    assert(multi.w == 5)
+    assert(multi.h == 7)
+
+    ro bound = Btn { Text("a") }
+    assert(bound.width(1).h == 0)
+    println("d512 chain ok")
+}

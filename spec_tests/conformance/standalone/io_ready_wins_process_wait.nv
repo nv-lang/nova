@@ -21,10 +21,10 @@ import std.runtime.sync.{AtomicIntCell, park_door_arm, park_door_release, park_d
 import std.concurrency.nvchan.{Chan}
 import std.time.duration
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn exiter() -> Command => Command.new("cmd").arg("/c").arg("ping -n 3 127.0.0.1 > NUL & exit 3")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn exiter() -> Command => Command.new("sh").arg("-c").arg("sleep 0.25; exit 3")
 
 // A cancel shield: its cleanup runs one blocking wait under the cancel mask.
@@ -33,14 +33,16 @@ type Probe consume {
     got   AtomicIntCell,
 }
 
-fn Probe consume @cleanup(_outcome ScopeOutcome) -> () => {
-    match self.child.wait() {
-        Ok(st) => self.got.store(st.code())
-        Err(_) => self.got.store(-1)
+fn Probe consume @cleanup(_outcome ScopeOutcome) Proc -> () {
+    consume child = @child
+    match child.wait() {
+        Ok(st) => @got.store(st.code())
+        Err(_) => @got.store(-1)
     }
+    consume @
 }
 
-fn waiter(got AtomicIntCell) Os -> () {
+fn waiter(got AtomicIntCell) Os Proc -> () {
     match exiter().start() {
         Err(_) => { got.store(-2) }
         Ok(consume child) => {

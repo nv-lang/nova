@@ -51,7 +51,7 @@ const U64_MAX_TEXT = "18446744073709551615"
 
 /// An untyped integer constant expression that does not fold (part 9 of
 /// p274-carina-k1, sem/constexpr.nv): its position would need its exact value.
-const CONST_NO_FOLD_MSG = "outside the subset: this constant expression does not fold -- a division by zero, or a magnitude past 2^62 somewhere inside it (D489 takes the type of the position by the exact value; a 128-bit fold arrives with E3)"
+const CONST_NO_FOLD_MSG = "outside the subset: this constant expression does not fold -- a division by zero, or a value outside the signed int range (D489 takes the type of the position by the exact value; a 128-bit fold arrives with E3)"
 
 const INT_TOO_LARGE_MSG = "this integer literal does not fit any integer type novac knows -- the language makes that a hard compile error (E_LIT_OUT_OF_RANGE, 03-syntax.md), not a silent truncation; the oracle wraps it in the emitted C (#810)"
 
@@ -68,14 +68,7 @@ const NESTING_TOO_DEEP_MSG = "outside the subset: nesting is deeper than 512 lev
 /// reg 1089; the 118-corpus sweep's consume_tour).
 const DEFER_MSG = "outside the subset: `defer` is not compiled yet -- running the body at scope exit, LIFO, on every way out (D90) is the effects/consume horizon's debt (E2)"
 
-/// The fn-typed FIELD of an own record (task 134 hunt, finding
-/// fn-field-no-door). The type reads since that day -- and an own record's
-/// every field is printed through `c_type` (emit_decls.nv), which has no
-/// layout for a function type: without this door the declaration ices in
-/// mangling, no fn VALUE needed. Alias/newtype over a fn type is refused
-/// earlier by the composite-representation door (reg 1514). Same class and
-/// stage as the parameter above.
-const FN_FIELD_MSG = "outside the subset: a field of function type `fn(...) -> ...` is not compiled yet -- closure values arrive with the handler-value wave (E4; the type form is D43's)"
+
 
 const DUP_DECL_MSG = "this top-level name is declared twice in one file -- one namespace, so the second declaration collides (E_DUP_DEFINITION, D29); the oracle drops the second body in silence (#811)"
 
@@ -131,13 +124,6 @@ const IMPL_NO_PROTOCOLS_MSG = "`#impl` names at least one protocol: `#impl(Displ
 const IMPL_REPEATED_MSG = "`#impl` is written once: several protocols go in ONE annotation, separated by `+` -- `#impl(A + B)`, not two lines (D186)"
 
 const INTERP_TYPE_MSG = "outside the subset: an interpolation slot of a non-primitive type without its own `@display(mut f Fmt)` (`Option[T]`, a record that relies on `#impl(Display)`, a generic instance) is not compiled yet (274.7 B1b) -- every primitive family and every plain type with `@display` is"
-
-/// The one primitive the runtime cannot display: `std.runtime.string_builder`
-/// has no unsigned 64-bit `display_spec`, and the oracle prints `u64`/`uint`
-/// through the int one, truncating -- the oracle's deviation from the spec,
-/// not a rule. novac refuses by name until std gains the function (274.7 B1,
-/// open question to the owner), rather than truncate in silence.
-const INTERP_U64_MSG = "outside the subset: an unsigned 64-bit interpolation slot is not compiled yet (274.7 B1c) -- the runtime has no uint_display_spec, and truncating through the int one is what the spec forbids"
 
 /// The constant-initializer boundary of I1: substitution happens at the use
 /// site, and the hoist never ran there.

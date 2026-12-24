@@ -58,6 +58,7 @@ A separate rule.
 
     def commit(self, day):
         paths = [self.source, *self.chapters, *self.extra_paths, *map(str, guard.CONTENTS.values()), str(guard.INDEX), str(guard.REVIEWS)]
+        paths = [Path(name).as_posix() for name in paths]
         self.run_git("add", "--", *paths)
         env = dict(os.environ, GIT_AUTHOR_DATE=f"{day}T12:00:00+00:00",
                    GIT_COMMITTER_DATE=f"{day}T12:00:00+00:00",
@@ -76,6 +77,35 @@ A separate rule.
         else:
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(error, result.stderr)
+
+    def test_syntax_group_checks_each_citing_pair(self):
+        self.write(self.source, self.rule.replace("feature: concurrency", "feature: syntax"))
+        for lang, contents in guard.CONTENTS.items():
+            links = []
+            for name in sorted(guard.SYNTAX_PAGES):
+                path = guard.chapter_path(name, lang)
+                self.extra_paths.append(str(path))
+                self.write(path, self.citation if name == "types" else "# Title")
+                links.append(f"[{name}]({path.name})")
+            self.write(contents, "\n".join(links))
+        self.write(guard.REVIEWS, "{}")
+        self.check("--write-index")
+        for name in sorted(guard.SYNTAX_PAGES):
+            self.check("--record-review", name)
+        self.check()
+        self.commit("2020-01-02")
+        base = self.run_git("rev-parse", "HEAD").strip()
+        self.write("spec/types.ru.md", "# Missing sources")
+        self.check(error="source citations differ")
+        self.write("spec/types.md", "# Missing sources")
+        self.check(error="missing sources")
+        for lang in guard.CONTENTS:
+            self.write(guard.chapter_path("types", lang), self.citation + "\nUpdated.")
+        self.write(self.source, self.rule.replace("feature: concurrency", "feature: syntax")
+                   .replace("Revised rule.", "Updated rule."))
+        self.check("--record-review", "types")
+        self.commit("2020-01-03")
+        self.check("--base", base)
 
     def test_same_file_amendment_affects_review_hash(self):
         before = (self.root / guard.REVIEWS).read_text(encoding="utf-8")
@@ -156,6 +186,14 @@ A separate rule.
                 self.write(page, hidden + "\n")
                 self.check(error="missing link to concurrency.ru.md")
 
+    def test_example_must_belong_to_the_construct_it_illustrates(self):
+        marker = "<!-- nova-example: ../spec_tests/conformance/standalone/template.nv -->"
+        for level in ("##", "###"):
+            with self.assertRaisesRegex(ValueError, "missing example under Templates"):
+                guard.syntax_example_groups(f"{level} Templates\n\n## Bytes\n{marker}\n")
+        text = f"## Templates\n{marker}\n```nova\n## Inside code\n```\n## Topics moved to other chapters\n"
+        self.assertEqual(guard.syntax_example_groups(text), [[marker.split()[2]]])
+
     def test_tracked_example_requires_fixture(self):
         for chapter in self.chapters:
             self.write(chapter, self.citation + "\n\n```nova\nfn main() => println(42)\n```\n")
@@ -165,17 +203,26 @@ A separate rule.
         code = "module standalone.example\nfn main() => println(42)\n"
         for index, chapter in enumerate(self.chapters):
             target = f"spec_tests/conformance/standalone/example_{index}.nv"
-            self.write(target, code)
+            self.write(target, "// EXPECT_STDOUT 42\n" + code)
             markup = f"<!-- nova-example: ../{target} -->\n\n```nova\n{code}```\n"
-            self.write(chapter, self.citation + "\n\n" + markup)
+            self.write(chapter, self.citation + "\n\n" + markup + "\n```text\n42\n```\n")
         self.check(error="example fixtures differ between languages")
 
     def test_example_must_match_fixture(self):
         target = "../spec_tests/conformance/standalone/example.nv"
         fixture = "spec_tests/conformance/standalone/example.nv"
         source = "module standalone.example\nfn main() => println(42)\n"
-        self.write(fixture, "// EXPECT_STDOUT 42\n\n" + source)
         markup = f"<!-- nova-example: {target} -->\n\n```nova\n{source}```\n"
+        self.write(fixture, source)
+        for chapter in self.chapters:
+            self.write(chapter, self.citation + "\n\n" + markup)
+        self.check(error="declare EXPECT_STDOUT")
+        self.write(fixture, "// EXPECT_STDOUT 42\n\n" + source)
+        for suffix in ("", "\n```text\n43\n```\n", "\nExplanation.\n\nLater.\n\n```text\n42\n```\n"):
+            for chapter in self.chapters:
+                self.write(chapter, self.citation + "\n\n" + markup + suffix)
+            self.check(error="show exact output immediately")
+        markup += "\nOutput follows.\n\n```text\n42\n```\n"
         for chapter in self.chapters:
             self.write(chapter, self.citation + "\n\n" + markup)
         self.check()

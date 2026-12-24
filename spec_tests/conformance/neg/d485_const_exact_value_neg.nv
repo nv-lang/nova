@@ -1,0 +1,31 @@
+// EXPECT_COMPILE_ERROR E_LIT_OUT_OF_RANGE
+module neg.d485_const_exact_value_neg
+// A computed constant is its exact value at every position (D489), not only
+// as a `loop` exit: a value the position cannot hold is a compile error, as
+// the same number written as a bare literal is.
+fn argument() -> int {
+    // nova:expect E_LIT_OUT_OF_RANGE -- i64::MAX + 1 is 2^63, above int.MAX, as a call argument
+    take(9223372036854775807 + 1)
+}
+fn tail() -> int {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the same value as a function's tail
+    9223372036854775807 + 1
+}
+fn payload() -> Option[int] {
+    // nova:expect E_LIT_OUT_OF_RANGE -- and inside Some
+    Some(9223372036854775807 + 1)
+}
+fn below_minimum() -> i64 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- i64::MIN - 1 is below i64.MIN
+    0 - 9223372036854775807 - 2
+}
+fn sized_argument() -> i64 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the parameter is i64: the same value, the same refusal
+    sized(9223372036854775807 + 1)
+}
+fn local() -> () {
+    // nova:expect E_LIT_OUT_OF_RANGE -- and as the value of a binding
+    ro x i64 = 18446744073709551615 - 1
+}
+fn take(v int) -> int => v
+fn sized(v i64) -> i64 => v

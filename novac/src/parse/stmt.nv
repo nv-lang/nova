@@ -14,8 +14,9 @@
 
 module novac.parse
 
+import ../builtins.{THROW_WORD}
 import ../lex.{TokenKind}
-import ../builtins.{WITH_WORD, SUPERVISED_WORD, SPAWN_WORD, FAIL_EFFECT, INTERRUPT_WORD}
+import ../builtins.{WITH_WORD, PARALLEL_WORD, SUPERVISED_WORD, SPAWN_WORD, DETACH_WORD, FAIL_EFFECT, INTERRUPT_WORD}
 import ../tree.{Node, NodeKind, branch, leaf, is_assign_op}
 /// Parse `{ stmt* }`.
 fn Cursor mut @block(fail_arm bool = false) -> Node {
@@ -257,6 +258,14 @@ fn Cursor mut @stmt() -> Node {
         // value is outside the language). The keyword is the node's one child.
         return @node(NodeKind.LoopCtl, []Node.of(@take()))
     }
+    if @peek_ident(THROW_WORD) {
+        mut kids = []Node.of(@take())
+        if @at_eof() || @peek() == TokenKind.RBrace || @peek() == TokenKind.Semicolon || !@peek_same_line() {
+            return @node(NodeKind.Err, kids)
+        }
+        kids.push(@expr())
+        return @node(NodeKind.ThrowStmt, kids)
+    }
     if @peek() == TokenKind.KwReturn {
         mut kids = []Node.of(@take())
         if @peek() != TokenKind.RBrace && @peek_same_line() {
@@ -277,6 +286,12 @@ fn Cursor mut @stmt() -> Node {
             // line is exactly the bare form, same as before `}`.
         }
         return @node(NodeKind.RetStmt, kids)
+    }
+    if @peek() == TokenKind.KwConsume && @peek(skip: 1) == TokenKind.At && @peek_same_line(skip: 1) &&
+        (!@peek_same_line(skip: 2) || @peek(skip: 2) == TokenKind.Semicolon ||
+         @peek(skip: 2) == TokenKind.RBrace || @peek(skip: 2) == TokenKind.Eof) {
+        ro kw = @take()
+        return @node(NodeKind.ConsumeReceiver, []Node.of(kw, @take()))
     }
     // `consume x = …` is a BINDING too, and its keyword is a contextual word
     // rather than a token kind -- so the head is asked BY MECHANISM, exactly as
@@ -320,7 +335,7 @@ fn Cursor mut @stmt() -> Node {
         // A DECLARED type: `ro x int = 1`. It stands between the name and the
         // `=`, and reading it here is what keeps `=` from looking absent.
         if @peek() != TokenKind.Assign {
-            kids.append(@type_ref())
+            kids.append(@type_ref(qualified: true))
         } else {
             // No declared type: the initializer carries it.
         }
@@ -405,24 +420,7 @@ fn Cursor mut @stmt() -> Node {
         }
         return @node(NodeKind.WhileStmt, kids)
     }
-    if @peek() == TokenKind.KwFor {
-        mut kids = []Node.of(@take())
-        // The header reads its pattern through the ONE door (wave P5, D486
-        // s1/s4: the for-header is a binding position, and no binding
-        // position has its own grammar) -- `for x`, `for (k, v)`, `for
-        // { a, .. }`, `for mut x` are the same tree the match arm reads.
-        kids.push(@pattern())
-        @push_expected(kids, TokenKind.KwIn)
-        kids.push(@head_expr())
-        if @peek() == TokenKind.LBrace {
-            kids.push(@block())
-        } else {
-            // `for x in r` with no body: the marker is the only thing that
-            // stops a bodyless loop from reaching the emitter unrefused.
-            kids.push(@error_node(TokenKind.ErrorTok))
-        }
-        return @node(NodeKind.ForStmt, kids)
-    }
+    if @peek() == TokenKind.KwFor { return @for_form(false) }
     // WITH (wave 274.11 Э.4): `with Fs = real_fs(), Os = real_os() { ... }`.
     // `with` is a CONTEXTUAL word, not a lexer keyword (D61; the keyword
     // table stays closed), so the door is spelling + shape: an ordinary
@@ -536,6 +534,7 @@ fn Cursor mut @stmt() -> Node {
     // identifier, got `supervised`"), so no call loses its callee. ONE
     // reader (@supervised_form, parse/closure.nv) for this door and @atom's
     // value door: the node shape is one, position decides value-ness.
+    if @peek_ident(PARALLEL_WORD) && @peek(skip: 1) == TokenKind.KwFor { return @for_form(true) }
     if @peek_ident(SUPERVISED_WORD) &&
         (@peek(skip: 1) == TokenKind.LBrace || @peek(skip: 1) == TokenKind.LParen) {
         return @supervised_form()
@@ -551,9 +550,9 @@ fn Cursor mut @stmt() -> Node {
     // body Block last, exactly where every existing reader looks for it.
     // The MIXED spelling `a, b = expr` parses too (No379 makes it an
     // ERROR, and the checker's door names it: the parser's job is the
-    // truth, the refusal's home is check). `detach consume` stays a named
-    // refusal elsewhere.
-    if @peek_ident(SPAWN_WORD) &&
+    // truth, the refusal's home is check). The keyword leaf distinguishes
+    // an orphan from a supervised child all the way to the hand-off.
+    if (@peek_ident(SPAWN_WORD) || @peek_ident(DETACH_WORD)) &&
         (@peek(skip: 1) == TokenKind.LBrace || @peek(skip: 1) == TokenKind.KwConsume) {
         // Same guarantee and the same bare-word semantics as `supervised`
         // one arm up: the door sees the brace or the consume list, so what
@@ -650,4 +649,37 @@ fn Cursor mut @stmt() -> Node {
         return @node(NodeKind.AssignStmt, kids)
     }
     e
+}
+
+/// D71 expands to a private supervised queue and one launch per iteration.
+/// The header stays on the ordinary pattern, range and iterator paths.
+fn Cursor mut @for_form(concurrent bool) -> Node {
+    mut wrapper = if concurrent { []Node.of(@take()) } else { []Node.new() }
+    mut kids = []Node.of(@take())
+    // The header reads its pattern through the ONE door (wave P5, D486
+    // s1/s4: the for-header is a binding position, and no binding
+    // position has its own grammar) -- `for x`, `for (k, v)`, `for
+    // { a, .. }`, `for mut x` are the same tree the match arm reads.
+    kids.push(@pattern())
+    @push_expected(kids, TokenKind.KwIn)
+    kids.push(@head_expr())
+    if @peek() == TokenKind.LBrace {
+        ro body = @block()
+        if concurrent {
+            // A one-child spawn has no keyword of its own. Its only child
+            // owns the original braces. No token is duplicated.
+            ro launch = @node(NodeKind.SpawnStmt, []Node.of(body))
+            kids.push(@node(NodeKind.Block, []Node.of(launch)))
+        } else {
+            kids.push(body)
+        }
+    } else {
+        // `for x in r` with no body: the marker is the only thing that
+        // stops a bodyless loop from reaching the emitter unrefused.
+        kids.push(@error_node(TokenKind.ErrorTok))
+    }
+    ro loop_node = @node(NodeKind.ForStmt, kids)
+    if !concurrent { return loop_node }
+    wrapper.push(@node(NodeKind.Block, []Node.of(loop_node)))
+    @node(NodeKind.SupervisedStmt, wrapper)
 }

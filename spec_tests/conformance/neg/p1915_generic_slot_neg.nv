@@ -1,0 +1,89 @@
+// Registry 221.1 №1915 NEGATIVE: a generic fn-type slot `fn(T)` is judged by the
+// FULLY RESOLVED `T` of the call (D497 items 1, 2, 3, 4, 9). `T` is read from
+// the value argument, so the refusal lands on the fn argument in BOTH argument
+// orders (the fn parameter declared first and last) and under an explicit type
+// argument. An UNRESOLVED `T` (the caller is itself generic) stays permissive --
+// that control lives in standalone/p1915_generic_slot_pos.nv.
+// EXPECT_COMPILE_ERROR E7301
+
+module neg.p1915_generic_slot_neg
+
+type Measured protocol { @size() -> int }
+type Detailed protocol { @extra() -> int; @size() -> int }
+type Box { width int }
+fn Box @size() -> int => @width
+fn Box @extra() -> int => 5
+
+fn demand(x Detailed) -> int => x.extra()
+fn measured() -> ro Measured => Box { width: 7 }
+
+// The fn parameter declared first.
+fn runF[T](f fn(T) -> int, x T) -> int => f(x)
+// The fn parameter declared last.
+fn runX[T](x T, f fn(T) -> int) -> int => f(x)
+
+// Item 1: a method is name + arity.
+type Small protocol { @get() -> int }
+type Wide protocol { @get(n int) -> int }
+fn Box @get() -> int => @width
+fn wideGet(x Wide) -> int => x.get(10)
+fn small() -> ro Small => Box { width: 7 }
+// Item 9: the same pair one fn-type deeper.
+type Deep protocol { @get(n int) -> int }
+fn Deep @get(n int) -> int => n
+fn deepInvoke(g fn(Deep) -> int, x Deep) -> int => g(x) + 5
+fn nest[T](g fn(fn(T) -> int, T) -> int, x T) -> int => 5
+// Item 9: the direction FLIPS one fn-type deeper -- a pair that is legal at the
+// top level (`size` into `fn(Detailed)`) is unsound when the callback receives it.
+fn invoke(f fn(Measured) -> int, x Measured) -> int => f(x) + 5
+fn detailed() -> ro Detailed => Box { width: 7 }
+
+// Item 2: the method parameter type and the method return type.
+type Text protocol { @get(s str) -> int }
+type Shown protocol { @show() -> int }
+type Named protocol { @show() -> str }
+type Key { k int }
+fn Key @get(n int) -> int => n + @k
+fn Key @get(s str) -> int => 1
+fn Key @show() -> int => @k
+type Keyed protocol { @get(n int) -> int }
+fn textGet(x Text) -> int => x.get("k")
+fn keyed() -> ro Keyed => Key { k: 3 }
+fn name(x Named) -> str => x.show()
+fn shown() -> ro Shown => Key { k: 4 }
+
+// Item 3: the method receiver mode.
+type Tally protocol { @bump() -> int }
+type MutTally protocol { mut @bump() -> int }
+fn Tally @bump() -> int => 1
+fn tally() -> ro Tally => 1
+fn bumpIt(mut x MutTally) -> int => x.bump()
+
+// Item 4: `T` resolved to a concrete record that lacks a required method.
+type Plain { width int }
+fn Plain @size() -> int => @width
+
+fn main() Io -> () {
+    // nova:expect E7301 -- T is Measured (from `x`); the callee demands `extra`
+    println("first ${runF(demand, measured())}")
+    // nova:expect E7301 -- the same pair, the fn parameter declared last
+    println("last ${runX(measured(), demand)}")
+    // nova:expect E7301 -- the explicit type argument is ground truth: T is Measured
+    println("fish ${runF[Measured](demand, measured())}")
+    // nova:expect E7301 -- T is Small; `get` of arity 1 is not provided
+    println("arity ${runF(wideGet, small())}")
+    // nova:expect E7301 -- the same pair, the fn parameter declared last
+    println("arity last ${runX(small(), wideGet)}")
+    // nova:expect E7301 -- one fn-type deeper: the inner `get` of arity 1 is not provided
+    println("nested ${nest(deepInvoke, small())}")
+    // nova:expect E_FN_PROTO_METHOD_PARAM_MISMATCH -- T is Keyed; `get` takes int, not str
+    println("param ${runX(keyed(), textGet)}")
+    // nova:expect E_FN_PROTO_METHOD_RETURN_MISMATCH -- T is Shown; `show` returns int, not str
+    println("return ${runF(name, shown())}")
+    // nova:expect E7301 -- T is Tally; `bump` is `mut` in the callee (item 3)
+    println("mut ${runF(bumpIt, tally())}")
+    // nova:expect E7301 -- T is Detailed: `invoke` may hand its callback any Measured
+    println("flip ${runF(invoke, detailed())}")
+    // nova:expect E7301 -- T is Plain; it has no `extra` for the callee
+    println("concrete ${runF(demand, Plain { width: 7 })}")
+}

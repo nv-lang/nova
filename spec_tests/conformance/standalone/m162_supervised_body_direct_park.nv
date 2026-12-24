@@ -30,6 +30,7 @@
 // deadline/cancel enforcement only runs from within the join loop, which
 // starts strictly AFTER the body's inline statements finish.
 module standalone.m162_supervised_body_direct_park
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 

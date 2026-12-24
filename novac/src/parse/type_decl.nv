@@ -25,6 +25,9 @@ import ../builtins.{ALIAS_MARKER, PROTOCOL_MARKER, VALUE_MARKER, PRIV_MARKER, SU
 import ../builtins.{is_field_visibility_word}
 import ../tree.{Node, NodeKind}
 
+/// The `set` marker of a type set (`type Ints set i8 | ..`), read by its spelling.
+const SET_MARKER = "set"
+
 /// `type Name { field type ... }` — fields are pairs of idents, separated by
 /// a newline, a comma, or both (registry #1227: the comma used to be
 /// refused, contradicting the spec and the oracle). `type Name` followed by
@@ -64,6 +67,22 @@ fn Cursor mut @type_decl() -> Node {
     // wave (dispatch is wave 3b). `sem` sees the marker and refuses BY NAME,
     // which is the whole point -- a named subset refusal instead of calling a
     // legal form a non-language.
+    // A TYPE SET -- `type Ints set i8 | i16 | ..` (D72). The word is a marker
+    // like `protocol`, and the member run belongs to the declaration: read as
+    // type references separated by `|` and kept here, so a bound naming the
+    // set can be judged against its members. Until this the run fell out of
+    // the declaration as top-level junk and the set had no members to ask.
+    if @peek_ident(SET_MARKER) {
+        kids.push(@take())
+        kids.append(@type_ref(qualified: true))
+        while @peek() == TokenKind.Pipe {
+            kids.push(@take())
+            kids.append(@type_ref(qualified: true))
+        }
+        return @node(NodeKind.TypeDecl, kids)
+    } else {
+        // Not a type set: a protocol, an effect or a record follow.
+    }
     if @peek_ident(PROTOCOL_MARKER) {
         kids.push(@take())
         if @peek() == TokenKind.LBrace {
@@ -267,7 +286,7 @@ fn Cursor mut @type_decl() -> Node {
             // and in a return type since step B2 -- one form, two answers,
             // which is the shape this compiler exists to stop repeating.
             // Measured 2026-08-29: seven of novac's own files stop here.
-            fk.append(@type_ref())
+            fk.append(@type_ref(qualified: true))
             kids.push(@node(NodeKind.Field, fk))
             // A COMMA BETWEEN FIELDS (registry #1227): the newline-separated
             // form this loop was written for is not the only one the spec and
@@ -302,7 +321,7 @@ fn Cursor mut @type_decl() -> Node {
                 // No mode: read-only by default (D176), exactly as the brace form.
             }
             @push_name(fk) // field name -- a reserved word is refused (D83)
-            fk.append(@type_ref())              // same door parameters and brace fields use
+            fk.append(@type_ref(qualified: true))              // same door parameters and brace fields use
             // A DEFAULT: `type Complex(re f64 = 0.0)`. The constructor is an
             // ordinary function, so its default is read exactly as a
             // parameter's is (parse.nv param loop): the `=` leaf then an
@@ -339,7 +358,7 @@ fn Cursor mut @type_decl() -> Node {
         } else {
             // No `alias` word: the tail is the representation of a NEWTYPE.
         }
-        kids.append(@type_ref())
+        kids.append(@type_ref(qualified: true))
     } else {
         // Nothing follows, or the next token starts another declaration: the
         // top loop recovers it into its own Err branch, so the mistake keeps
@@ -362,7 +381,7 @@ fn Cursor mut @variant_record_fields(mut vk []Node) -> () {
     while @peek() == TokenKind.Ident {
         mut fk = []Node.new()
         @push_name(fk) // field name -- a reserved word is refused (D83)
-        fk.append(@type_ref())
+        fk.append(@type_ref(qualified: true))
         vk.push(@node(NodeKind.Field, fk))
         // The comma between fields is trivia, as in the record body (#1227).
         @push_if(vk, TokenKind.Comma)
@@ -415,7 +434,7 @@ fn Cursor mut @proto_method() -> Node {
                 // No mode: the name is first.
             }
             pk.push(@take()) // parameter name
-            pk.append(@type_ref())
+            pk.append(@type_ref(qualified: true))
             @push_if(pk, TokenKind.Comma)
             kids.push(@node(NodeKind.Param, pk))
         }
@@ -426,7 +445,7 @@ fn Cursor mut @proto_method() -> Node {
     }
     if @peek() == TokenKind.Arrow {
         mut rt = []Node.of(@take())
-        rt.append(@type_ref())
+        rt.append(@type_ref(qualified: true))
         kids.push(@node(NodeKind.RetType, rt))
     } else {
         // A protocol method without a declared return type: the absence is
@@ -466,7 +485,7 @@ fn Cursor mut @effect_op() -> Node {
                 // No mode: read-only by default (D176), as every parameter.
             }
             pk.push(@take_name()) // parameter name -- a reserved word is refused (1652)
-            pk.append(@type_ref())
+            pk.append(@type_ref(qualified: true))
             @push_if(pk, TokenKind.Comma)
             kids.push(@node(NodeKind.Param, pk))
         }
@@ -477,7 +496,7 @@ fn Cursor mut @effect_op() -> Node {
     }
     if @peek() == TokenKind.Arrow {
         mut rt = []Node.of(@take())
-        rt.append(@type_ref())
+        rt.append(@type_ref(qualified: true))
         kids.push(@node(NodeKind.RetType, rt))
     } else {
         // An effect operation without a declared return type: the absence

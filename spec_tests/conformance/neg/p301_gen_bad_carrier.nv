@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_GENERIC_NAME
+module neg.p301_gen_bad_carrier
+
+type View protocol { @size() -> int }
+type Left { n int }
+type Right { m int, x int }
+#impl(View)
+fn Left @size() -> int => @n
+#impl(View)
+fn Right @size() -> int => @m
+
+type Box[T] { n T }
+// nova:expect E_GENERIC_NAME -- D30 requires a single uppercase Latin letter for a type parameter
+fn Box[Value] @take() -> int => 1
+fn main() {}

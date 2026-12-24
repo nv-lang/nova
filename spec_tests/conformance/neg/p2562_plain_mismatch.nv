@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_THROW_TYPE_MISMATCH
+module neg.p2562_plain_mismatch
+
+fn fail_here() Fail[str] -> int {
+    ro code int = 17
+    // nova:expect E_THROW_TYPE_MISMATCH -- int is not the declared str payload
+    throw code
+}
+
+fn main() -> () {}

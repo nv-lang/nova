@@ -15,7 +15,7 @@
 # скачивает SHA256SUMS черновика и реально судит ассеты. Скрипт реально
 # кладёт байты во временный каталог, реально считает sha256 и реально
 # отправляет их в подставной API, где они и хранятся. Проверяются свойства:
-#   СБОРКА ЧЕРНОВИКА: оба архива и исходники в одном черновике; SHA256SUMS
+#   СБОРКА ЧЕРНОВИКА: четыре архива и исходники в одном черновике; SHA256SUMS
 #     посчитан по байтам, которые ЛЕЖАТ на сервере; prerelease сохранён;
 #     черновик с устаревшими ассетами переиспользуется, ассеты заменяются.
 #   ПУБЛИКАЦИЯ: только по зелёному стражу; красный страж -- публикация не
@@ -110,6 +110,8 @@ VER = "0.1.99"
 TAG = "oracle-v" + VER
 FILES = {"nova-oracle-%s-linux-x86_64.tar.gz" % VER: b"linux archive bytes\x00\x01",
          "nova-oracle-%s-windows-x86_64.zip" % VER: b"windows archive bytes\x00\x02",
+         "nova-oracle-%s-macos-arm64.tar.gz" % VER: b"macos archive bytes\x00\x04",
+         "nova-oracle-%s-macos-x86_64.tar.gz" % VER: b"macos intel archive bytes",
          "nova-oracle-%s-src.tar.gz" % VER: b"sources bytes\x00\x03"}
 NOTES = ("# Nova Oracle %s (alpha)\n\nThis alpha fixes interrupted operations.\n\n## Fixed\n\n" % VER +
          "- An interrupted operation now completes its cleanup before the scope exits.\n\n" +
@@ -117,7 +119,14 @@ NOTES = ("# Nova Oracle %s (alpha)\n\nThis alpha fixes interrupted operations.\n
          "[Full changelog](https://github.com/%s/compare/oracle-v0.1.98...%s)\n" % (REPO, TAG))
 
 
-def notes_root(content=NOTES, present=True):
+ABOUT = "A language with algebraic effects"
+PAGE = ("[Oracle %s](https://github.com/nv-lang/nova/releases/tag/%s) `nova %s`\n"
+        % (VER, TAG, VER)).encode()
+PAGE_IDS = {name: hashlib.sha1(b"blob %d\0" % len(PAGE) + PAGE).hexdigest()
+            for name in chain.PAGES}
+
+
+def notes_root(content=NOTES, present=True, mutation=None):
     root = pathlib.Path(tempfile.mkdtemp(prefix="test-oracle-release-notes."))
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     relative = pathlib.Path("docs/dev/oracle-release-notes-v%s.md" % VER)
@@ -129,6 +138,22 @@ def notes_root(content=NOTES, present=True):
     else:
         (root / "README.md").write_text("no notes\n", encoding="utf-8")
         files = ["README.md"]
+    review = dict(tag=TAG, about=ABOUT, reviewed_by="test", decision="unchanged", pages=PAGE_IDS)
+    if mutation == "stale":
+        review["pages"] = PAGE_IDS.copy()
+        old = PAGE + b"Download Oracle 0.1.98\n"
+        review["pages"]["README.md"] = hashlib.sha1(b"blob %d\0" % len(old) + old).hexdigest()
+    for name in chain.PAGES:
+        page = old if mutation == "stale" and name == "README.md" else PAGE
+        (root / name).write_bytes(page if mutation != name else b"changed\n")
+        files.append(name)
+    if mutation != "missing":
+        record = root / ("docs/dev/github-pages-%s.json" % TAG)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        if mutation == "tag":
+            review["tag"] = "oracle-v0.1.98"
+        record.write_text(json.dumps(review), encoding="utf-8")
+        files.append(str(record.relative_to(root)))
     subprocess.run(["git", "-C", str(root), "add", "--", *files], check=True)
     env = os.environ.copy()
     env.update(GIT_AUTHOR_NAME="release-test", GIT_AUTHOR_EMAIL="release-test@example.invalid",
@@ -144,12 +169,14 @@ SOURCE_SHA = subprocess.check_output(["git", "-C", str(NOTES_ROOT), "rev-parse",
 
 
 class GitHub:
+    description = ABOUT
+    pages = PAGE_IDS
     """The part of the GitHub API the chain and the guard use, with a memory."""
 
     def __init__(self):
         self.releases = []
         self.next_id = 100
-        self.runs = {chain.LINUX_WORKFLOW: [], chain.WINDOWS_WORKFLOW: []}
+        self.runs = {chain.LINUX_WORKFLOW: [], chain.WINDOWS_WORKFLOW: [], chain.MACOS_WORKFLOW: []}
         self.log = []
         self.refuse = {}          # (method, url substring) -> (code, body)
         self.drop_upload = None   # an upload of this name succeeds but stores nothing
@@ -177,6 +204,10 @@ class GitHub:
         body = request.data
         log = lambda note="": self.log.append("%s %s%s" % (method, parsed.path, note))  # noqa: E731
 
+        if method == "GET" and parsed.path == "/repos/" + REPO:
+            return Reply(json.dumps({"description": self.description}))
+        if method == "GET" and parsed.path.endswith("/contents/"):
+            return Reply(json.dumps([dict(name=k, sha=v, type="file") for k, v in self.pages.items()]))
         if method == "GET" and parsed.path.endswith("/git/ref/tags/" + TAG):
             return Reply(json.dumps({"ref": "refs/tags/" + TAG,
                                      "object": {"type": self.tag_type, "sha": "a" * 40}}))
@@ -286,12 +317,16 @@ def stage(tmp):
     directory.mkdir(exist_ok=True)
     for name, data in FILES.items():
         (directory / name).write_bytes(data)
+        if "-macos-" in name:
+            (directory / (name + ".sha256")).write_bytes(
+                ("%s  %s\n" % (hashlib.sha256(data).hexdigest(), name)).encode("ascii"))
     return directory
 
 
 def fresh_runs(gh):
     gh.run(chain.LINUX_WORKFLOW, "completed", "success")
     gh.run(chain.WINDOWS_WORKFLOW, "completed", "success")
+    gh.run(chain.MACOS_WORKFLOW, "completed", "success")
 
 
 ATTACH = ["attach", "--repo", REPO, "--tag", TAG,
@@ -300,7 +335,7 @@ WAIT = ["wait", "--repo", REPO, "--sha", SHA]
 
 
 def case(title, argv, expect_rc, needle, gh, tmp=None, in_text=None, staged=True, **overrides):
-    """One run of the chain. `tmp` is staged with the three archives unless told not to."""
+    """One run of the chain. `tmp` is staged with the five archives unless told not to."""
     saved = with_stubs(gh, **overrides)
     try:
         if tmp is None:
@@ -319,6 +354,27 @@ def case(title, argv, expect_rc, needle, gh, tmp=None, in_text=None, staged=True
     else:
         bad("%s: ожидался код %d и %r, получен код %s; вывод: %s" % (title, expect_rc, needle, rc, text.strip()[:600]))
     return rc, out, err
+
+
+for mutation, needle in [("missing", "missing or empty"), ("tag", "incomplete GitHub"),
+                         ("stale", "README.md must document"),
+                         ("README.md", "review README.md"), ("CONTRIBUTING.md", "review CONTRIBUTING.md")]:
+    gh = GitHub()
+    root = notes_root(mutation=mutation)
+    gh.tag_target = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+    case("review " + mutation, ATTACH[:5] + ["--source-sha", gh.tag_target, "--root", str(root)],
+         1, needle, gh, tempfile.mkdtemp())
+    if gh.releases:
+        bad("invalid page review created a draft")
+
+gh = GitHub()
+gh.description = "changed"
+case("About drift", ATTACH, 1, "GitHub About", gh, tempfile.mkdtemp())
+gh = GitHub()
+gh.pages = dict(PAGE_IDS, **{"SECURITY.md": "0" * 40})
+case("default branch drift", ATTACH + ["--publish"], 1, "reviewed SECURITY.md", gh, tempfile.mkdtemp())
+if not gh.releases or not gh.releases[0]["draft"]:
+    bad("page drift must leave the release in draft")
 
 
 def release_of(gh):
@@ -345,16 +401,16 @@ def expect_still_draft(title, gh, gh_ok=True):
 print("== сборка черновика ==")
 gh = GitHub(); fresh_runs(gh)
 tmp = tempfile.mkdtemp(prefix="test-oracle-release.")
-rc, out, err = case("полная цепочка с публикацией", ATTACH + ["--publish"], 0, "published with both archives", gh, tmp)
+rc, out, err = case("полная цепочка с публикацией", ATTACH + ["--publish"], 0, "published with all 5 archives", gh, tmp)
 rel = release_of(gh)
 if rc == 0 and rel and rel["draft"] is False and rel["prerelease"] is True and \
         rel["name"] == "Nova Oracle %s (alpha)" % VER and rel["body"] == NOTES.split("\n", 1)[1].strip() and \
         names(gh) == sorted(list(FILES) + ["SHA256SUMS"]):
-    ok("опубликован один релиз: prerelease сохранён, три архива и SHA256SUMS")
+    ok("опубликован один релиз: prerelease сохранён, три платформы + исходники и SHA256SUMS")
 else:
     bad("релиз не таков, как ожидалось: %s %s" % (rel and (rel["draft"], rel["prerelease"]), names(gh)))
-want = sorted("%s  %s" % (hashlib.sha256(data).hexdigest(), name) for name, data in FILES.items())
-if sorted(sums_lines(gh)) == want:
+want = ["%s  %s" % (hashlib.sha256(data).hexdigest(), name) for name, data in FILES.items()]
+if sums_lines(gh) == want:
     ok("SHA256SUMS посчитан по байтам, которые лежат на сервере")
 else:
     bad("SHA256SUMS расходится с байтами на сервере: %s" % sums_lines(gh))
@@ -409,6 +465,18 @@ else:
     bad("workflow может выполнить старый helper из тега")
 
 
+downloads = [step for step in workflow.split("      - name: ")
+             if "uses: actions/download-artifact@" in step]
+for arch in ("arm64", "x86_64"):
+    required = {"name: macos-%s-${{ github.event.workflow_run.head_sha }}" % arch,
+                "run-id: ${{ steps.runs.outputs.macos }}",
+                "path: dist/macos-" + arch}
+    if sum(required <= {line.strip() for line in step.splitlines()} for step in downloads) == 1:
+        ok("macOS %s скачивается по SHA из общего прогона" % arch)
+    else:
+        bad("неверный источник артефакта macOS %s" % arch)
+
+
 gh = GitHub(); fresh_runs(gh)
 case("без --publish черновик не публикуется", ATTACH, 0, "publication not requested", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
 if release_of(gh) and release_of(gh)["draft"]:
@@ -423,7 +491,7 @@ stale = [{"id": 7, "name": name, "state": "uploaded"} for name in list(FILES) + 
 gh.releases.append({"id": gh.next_id, "tag_name": TAG, "draft": True, "prerelease": True, "assets": stale,
                     "upload_url": "https://uploads.github.com/repos/%s/releases/%d/assets{?name,label}" % (REPO, gh.next_id)})
 case("черновик с устаревшими ассетами переиспользуется", ATTACH + ["--publish"], 0, "reusing draft release", gh, str(tmp))
-if sorted(names(gh)) == sorted(list(FILES) + ["SHA256SUMS"]) and len(release_of(gh)["assets"]) == 4 and len(gh.releases) == 1:
+if sorted(names(gh)) == sorted(list(FILES) + ["SHA256SUMS"]) and len(release_of(gh)["assets"]) == 6 and len(gh.releases) == 1:
     ok("устаревшие ассеты заменены, второго черновика нет")
 else:
     bad("устаревшие ассеты не заменены: %s; черновиков %d" % (names(gh), len(gh.releases)))
@@ -565,14 +633,24 @@ else:
     bad("wrong HEAD: draft was created")
 
 gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "completed", "success"); gh.run(chain.WINDOWS_WORKFLOW, "completed", "failure")
+gh.run(chain.MACOS_WORKFLOW, "completed", "success")   # a third run that never started would be waited for, as in life
 case("соседний прогон упал", WAIT, 1, "ended with 'failure', not 'success'", gh)
 if not any(l.startswith("POST") for l in gh.log):
     ok("после упавшего соседа черновик не создаётся")
 else:
     bad("после упавшего соседа были запросы: %s" % gh.log)
 
+# Третья платформа (macOS ARM64 и x86_64, с Oracle 0.1.19): её упавший прогон -- стоп цепочки.
+gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "completed", "success"); gh.run(chain.WINDOWS_WORKFLOW, "completed", "success")
+gh.run(chain.MACOS_WORKFLOW, "completed", "failure")
+case("упал macOS-прогон", WAIT, 1, "oracle-release-macos.yml run", gh)
+if not any(l.startswith("POST") for l in gh.log):
+    ok("после упавшего macOS-прогона черновик не создаётся")
+else:
+    bad("после упавшего macOS-прогона были запросы: %s" % gh.log)
+
 gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "completed", "success")
-case("соседний прогон не завершился в срок", WAIT, 1, "gave up waiting", gh, wait_minutes=0)
+case("соседный прогон не завершился в срок", WAIT, 1, "gave up waiting", gh, wait_minutes=0)
 
 gh = GitHub(); gh.run(chain.LINUX_WORKFLOW, "in_progress")
 # Сосед должен ЗАВЕРШИТЬСЯ во время ожидания: подставка завершает его на
@@ -588,7 +666,8 @@ class Late(GitHub):
         return GitHub.__call__(self, request, timeout)
 
 gh = Late(); gh.run(chain.LINUX_WORKFLOW, "completed", "success"); gh.run(chain.WINDOWS_WORKFLOW, "in_progress")
-rc, out, err = case("соседний прогон ещё идёт: ждёт и продолжает", WAIT, 0, "both packaging runs", gh, wait_minutes=5)
+gh.run(chain.MACOS_WORKFLOW, "completed", "success")
+rc, out, err = case("соседный прогон ещё идёт: ждёт и продолжает", WAIT, 0, "all 3 packaging runs", gh, wait_minutes=5)
 if not (rc == 0 and gh.polls >= 3):
     bad("соседний прогон не ждался: опросов %d" % gh.polls)
 
@@ -602,6 +681,40 @@ if not gh.releases:
     ok("без архива черновик не создаётся")
 else:
     bad("без архива создан черновик")
+
+for arch, other in (("arm64", "x86_64"), ("x86_64", "arm64")):
+    name = "nova-oracle-%s-macos-%s.tar.gz" % (VER, arch)
+    peer = name.replace(arch, other)
+    for fault in ("missing archive", "missing checksum", "wrong filename", "corrupt archive",
+                  "corrupt checksum", "duplicate architecture"):
+        gh = GitHub()
+        tmp = tempfile.mkdtemp(prefix="test-oracle-release.")
+        directory = stage(tmp)
+        archive = directory / name
+        checksum = directory / (name + ".sha256")
+        error = "missing or invalid macOS checksum"
+        if fault == "missing archive":
+            archive.unlink()
+            error = "archive(s) missing or empty"
+        elif fault == "missing checksum":
+            checksum.unlink()
+        elif fault == "wrong filename":
+            checksum.write_bytes(checksum.read_bytes().replace(name.encode(), peer.encode()))
+        elif fault == "corrupt archive":
+            archive.write_bytes(b"damaged")
+        elif fault == "corrupt checksum":
+            checksum.write_bytes(b"0" * 64 + checksum.read_bytes()[64:])
+        else:
+            archive.write_bytes(FILES[peer])
+            checksum.write_bytes((directory / (peer + ".sha256")).read_bytes().replace(
+                peer.encode(), name.encode()))
+            error = "identical macOS archives"
+        title = "macOS %s: %s" % (arch, fault)
+        case(title, ATTACH + ["--publish"], 1, error, gh, tmp, staged=False)
+        if gh.log or gh.releases:
+            bad("%s: были запросы до проверки архивов" % title)
+        else:
+            ok("%s: остановка до обращения к GitHub" % title)
 
 gh = GitHub(); fresh_runs(gh)
 gh.refuse[("POST", "/releases")] = (403, '{"message":"Resource not accessible by integration"}')

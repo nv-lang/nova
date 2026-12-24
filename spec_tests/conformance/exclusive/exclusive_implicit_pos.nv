@@ -20,6 +20,7 @@
 // neg/exclusive_implicit_neg_two.nv.
 
 module conformance.exclusive
+import std.runtime.sync.{AtomicInt}
 
 test "exclusive_implicit: bump() — one holder, empty row" {
     mut excl_acc = 0

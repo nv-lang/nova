@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E_LOCAL_NOT_MUT
+module neg.p301_receiver_tuple_builtin_mut_neg
+
+// D514: a method of a builtin in-place name declared on a tuple receiver
+// exempts the tuple call alone. At a collection the name keeps its builtin
+// meaning, whatever is declared for tuples in the same module.
+fn (gen[T], gen[U]) @swap() -> (U, T) => ((@).1, (@).0)
+fn (gen[T], gen[U]) @sort() -> (T, U) => ((@).0, (@).1)
+
+fn main() Io -> () {
+    ro xs = [3, 1, 2]
+    // nova:expect E_LOCAL_NOT_MUT -- `sort` is the builtin in-place operation of a slice; the tuple declaration does not reach a slice
+    xs.sort()
+    // nova:expect E_LOCAL_NOT_MUT -- `swap(i, j)` is the builtin in-place operation of a slice, not the tuple method of arity zero
+    xs.swap(0, 1)
+}

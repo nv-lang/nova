@@ -10,6 +10,8 @@
 //! - [D44](../../../spec/decisions/03-syntax.md#d44): числовые литералы
 //! - [D49](../../../spec/decisions/03-syntax.md#d49): newlines как
 //!   разделители statement'ов внутри `{}`
+//! - [D513](../../../spec/decisions/03-syntax.md#current-d513): `js! { … }` —
+//!   буквальный JS-текст, один токен `TokenKind::JsBlock`
 
 mod token;
 
@@ -21,6 +23,8 @@ pub struct Lexer<'a> {
     src: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    // A fragment starting mid-line inherits the physical line's indentation.
+    first_indent: Option<usize>,
     /// Plan 42 Sub-plan 42.4 шаг 2 (2026-05-14): FileId присваивается
     /// каждому Span создаваемому лексером. Default = MAIN_FILE_ID для
     /// entry/single-file (backward compat). imports.rs передаёт unique
@@ -54,8 +58,13 @@ impl<'a> Lexer<'a> {
             src,
             bytes: src.as_bytes(),
             pos,
+            first_indent: None,
             file_id,
         }
+    }
+
+    pub(crate) fn fragment(src: &'a str, first_indent: Option<usize>) -> Self {
+        Self { first_indent, ..Self::new(src) }
     }
 
     /// Helper — construct Span с lexer's file_id.
@@ -429,6 +438,11 @@ impl<'a> Lexer<'a> {
     /// trailing `\n`).
     fn lex_doc_comment(&mut self, kind: DocCommentKind) -> Result<Token, Diagnostic> {
         let block_start = self.pos;
+        // A trailing field/variant doc ends on this line. Any following
+        // outer block has its own owner, even without a blank separator.
+        let trailing = self.bytes[..block_start].iter().rev()
+            .take_while(|&&b| b != b'\n')
+            .any(|b| !b.is_ascii_whitespace());
         let prefix_bytes: &[u8] = match kind {
             DocCommentKind::Outer => b"///",
             DocCommentKind::Inner => b"//!",
@@ -504,7 +518,7 @@ impl<'a> Lexer<'a> {
                 // Для Inner `//!` коллизии с `////` нет; `//!` уникальный.
                 DocCommentKind::Inner => false,
             };
-            if has_prefix && !is_overrun {
+            if !trailing && has_prefix && !is_overrun {
                 self.pos = peek_pos;
                 continue;
             }
@@ -778,7 +792,145 @@ impl<'a> Lexer<'a> {
             // 2026-07-16, до generic AtomicPtr[T] Plan 103.7).
             _ => TokenKind::Ident(text.to_string()),
         };
+        // D513: `js` + `!` (no space) opens the `js! { … }` block. The block
+        // is one token; the scanner runs before D452 sees the `!`. A second
+        // `!` (the operator `!!` of D85) is not a `{`, so it opens nothing.
+        if let TokenKind::Ident(name) = &kind {
+            if name == "js" && self.peek_at(0) == Some(b'!') {
+                if let Some(body) = self.scan_js_block(start)? {
+                    let value = self.src[body].replace("\r\n", "\n");
+                    return Ok(Token::new(TokenKind::JsBlock(value), self.span(start, self.pos)));
+                }
+            }
+        }
         Ok(Token::new(kind, span))
+    }
+
+    /// D513 (spec/decisions/03-syntax.md#current-d513): `js! { … }` — a
+    /// multi-line `str` literal whose body the compiler does not parse.
+    /// Called with `self.pos` on the `!` that follows the identifier `js`.
+    /// Returns `None` when no `{` follows: then `js` stays an identifier and
+    /// the `!` is lexed as usual.
+    ///
+    /// Indentation decides where the block ends, not brace counting:
+    ///   * the block indentation is the leading whitespace of the line that
+    ///     holds `js! {`;
+    ///   * a line whose first non-space is `}` at the block indentation
+    ///     closes the block; lexing of Nova resumes right after that `}`;
+    ///   * a body line must be indented deeper.
+    /// The value is the text as written: no dedent, no interpolation, no
+    /// escapes; only `\r\n` becomes `\n`.
+    fn scan_js_block(&mut self, start: usize) -> Result<Option<std::ops::Range<usize>>, Diagnostic> {
+        let bang = self.pos;
+        self.pos += 1; // `!`
+        while matches!(self.peek_at(0), Some(b' ') | Some(b'\t')) {
+            self.pos += 1;
+        }
+        if self.peek_at(0) != Some(b'{') {
+            self.pos = bang; // not a block: `js` stays an identifier, `!` is lexed as usual
+            return Ok(None);
+        }
+        self.pos += 1; // `{`
+        // R1: only spaces up to the end of the opening line.
+        let line_end = self.line_end(self.pos);
+        if let Some(off) = self.bytes[self.pos..line_end].iter().position(|&b| b != b' ') {
+            let at = self.pos + off;
+            return Err(Diagnostic::new(
+                "[E_JS_OPENER_TRAILING] only spaces may follow the opening `{` of a `js! {` \
+                 block; move the body to the next line",
+                self.span(at, at + 1),
+            ));
+        }
+        // R2/R4: the block indentation is the indentation of the opening line.
+        // The opening line's terminator is not part of the value.
+        self.pos = self.line_next(line_end);
+        let line_start = self.src[..start].rfind('\n').map_or(0, |i| i + 1);
+        let indent = match (line_start, self.first_indent) {
+            (0, Some(indent)) => indent,
+            _ => self.js_line_indent(line_start)?,
+        };
+        let body_start = self.pos;
+        loop {
+            if self.pos >= self.bytes.len() {
+                return Err(Diagnostic::new(
+                    "[E_JS_UNTERMINATED] the `js! {` block is not closed; close it with `}` at \
+                     the indentation of the `js! {` line",
+                    self.span(start, self.pos),
+                ));
+            }
+            let end = self.line_end(self.pos);
+            let ws = self.js_line_indent(self.pos)?;
+            let first = self.pos + ws;
+            let closed = if first < end {
+                self.bytes[first] == b'}' && ws <= indent
+            } else {
+                false
+            };
+            if closed {
+                if ws < indent {
+                    return Err(Diagnostic::new(
+                        "[E_JS_CLOSE_INDENT] the closing `}` of a `js! {` block stands at the \
+                         indentation of the `js! {` line",
+                        self.span(first, first + 1),
+                    ));
+                }
+                let body = body_start..self.pos;
+                self.pos = first + 1;
+                return Ok(Some(body));
+            }
+            if first < end && ws <= indent {
+                return Err(Diagnostic::new(
+                    "[E_JS_CONTENT_INDENT] a line of a `js! {` block must be indented deeper \
+                     than the `js! {` line",
+                    self.span(first, end),
+                ));
+            }
+            self.pos = self.line_next(end);
+        }
+    }
+
+    /// Index just past the last content byte of the line that contains `at`.
+    /// The `\r` of a `\r\n` terminator belongs to the terminator; a `\r`
+    /// that is not followed by `\n` is content (D513 §7).
+    fn line_end(&self, at: usize) -> usize {
+        let stop = self
+            .bytes[at..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(self.bytes.len(), |i| at + i);
+        if stop < self.bytes.len() && stop > at && self.bytes[stop - 1] == b'\r' {
+            stop - 1
+        } else {
+            stop
+        }
+    }
+
+    /// Index just past the terminator of the line whose content ends at
+    /// `end` (as `line_end` returned it): past `\r\n`, past `\n`, or the
+    /// end of the source when the last line has no terminator.
+    fn line_next(&self, end: usize) -> usize {
+        match (self.bytes.get(end), self.bytes.get(end + 1)) {
+            (Some(b'\r'), Some(b'\n')) => end + 2,
+            (Some(b'\n'), _) => end + 1,
+            _ => end,
+        }
+    }
+
+    /// Number of leading space/tab bytes of the line that starts at `at`.
+    /// D513 R4: a tab in the indentation of a block line is an error.
+    fn js_line_indent(&self, at: usize) -> Result<usize, Diagnostic> {
+        let mut i = at;
+        while matches!(self.bytes.get(i), Some(b' ') | Some(b'\t')) {
+            if self.bytes[i] == b'\t' {
+                return Err(Diagnostic::new(
+                    "[E_JS_TAB_INDENT] a tab in the indentation of a `js! {` block line is not \
+                     allowed; use spaces",
+                    self.span(i, i + 1),
+                ));
+            }
+            i += 1;
+        }
+        Ok(i - at)
     }
 
     fn lex_string(&mut self, start: usize) -> Result<Token, Diagnostic> {
@@ -959,7 +1111,7 @@ impl<'a> Lexer<'a> {
                     // попадает — здесь только настоящий triggers.
                     let interp_start = self.pos;
                     let brace_pos = self.pos + 1;
-                    match scan_interpolation_body(self.bytes, brace_pos) {
+                    match self.scan_interpolation_body(brace_pos)? {
                         Some(close_pos) => {
                             // Сырая копия ВКЛЮЧИТЕЛЬНО `${` .. `}` — без
                             // escape-декодирования: это Nova-исходник,
@@ -1298,80 +1450,103 @@ fn utf8_char_len(first_byte: u8) -> usize {
     }
 }
 
-/// Plan 102 (D258-амендмент): единственный string/brace-aware сканер тела
-/// `${...}`-интерполяции — используется И лексером (`lex_string`, чтобы
-/// корректно найти истинный конец строкового литерала, содержащего
-/// вложенные строки/скобки внутри интерполяции), И парсером
-/// (`desugar_string_interpolation` в `parser/mod.rs`, чтобы разбить уже
-/// вырезанную строку на литерал/expr-части). Один алгоритм, одно место —
-/// не два независимо поддерживаемых дубля (196-консолидация).
-///
-/// `bytes[brace_pos]` ДОЛЖЕН быть байтом `{` из `${`-триггера. Скан вперёд
-/// с небольшим стеком режимов (`false` = expr-режим, `true` = string-режим):
-///
-/// - **expr-режим**: `{`/`}` считаются как обычная вложенность (record-
-///   литералы/блоки — включая вложенную интерполяцию: её `${` не
-///   спец-обрабатывается ЗДЕСЬ на уровне `{`, спец-обработка — при входе В
-///   string-режим ниже, а закрывающая `}` вложенной интерполяции просто
-///   балансируется как обычная закрывающая скобка); `"` открывает вложенную
-///   строку (push string-режим).
-/// - **string-режим**: `\` целиком пропускает следующий байт (чтобы `\"` не
-///   закрыл вложенную строку раньше времени); `"` закрывает вложенную
-///   строку (pop); неэкранированный `${` внутри вложенной строки — ещё одна
-///   (рекурсивная) интерполяция — push нового expr-режим-фрейма; тот же
-///   стек унифицированно обрабатывает произвольную глубину вложенности.
-///
-/// Возвращает `Some(idx)` — индекс закрывающей `}`, парной исходному `${` —
-/// или `None`, если вход кончился раньше, чем интерполяция закрылась
-/// (незакрытая интерполяция).
-pub(crate) fn scan_interpolation_body(bytes: &[u8], brace_pos: usize) -> Option<usize> {
-    // `false` = expr-mode фрейм (стартуем в нём — `brace_pos` это `{`
-    // самого `${`, который мы уже "вошли"), `true` = string-mode фрейм.
-    let mut stack: Vec<bool> = vec![false];
-    let mut i = brace_pos + 1;
-    loop {
-        let b = *bytes.get(i)?;
-        let in_string = *stack.last().expect("стек не пустеет без return");
-        if in_string {
-            match b {
-                // Registry 832: the escaped character can be MULTI-BYTE, and a
-                // fixed `+2` lands inside it -- the same shape `lex_backtick`
-                // abandoned after registry 853 (`byte index is not a char
-                // boundary`). `i` sits on the ASCII backslash, so `i + 1` is a
-                // character boundary and `utf8_char_len` is safe to ask.
-                b'\\' => {
-                    let n = bytes.get(i + 1).map_or(1, |&nb| utf8_char_len(nb));
-                    i += 1 + n;
-                }
-                b'"' => {
-                    stack.pop();
-                    i += 1;
-                }
-                b'$' if bytes.get(i + 1) == Some(&b'{') => {
-                    // Вложенная интерполяция внутри вложенной строки.
-                    stack.push(false);
-                    i += 2;
-                }
-                _ => i += 1,
-            }
-        } else {
-            match b {
-                b'"' => {
-                    stack.push(true);
-                    i += 1;
-                }
-                b'{' => {
-                    stack.push(false);
-                    i += 1;
-                }
-                b'}' => {
-                    stack.pop();
-                    if stack.is_empty() {
-                        return Some(i);
+impl Lexer<'_> {
+    /// Plan 102 (D258-амендмент): единственный string/brace-aware сканер тела
+    /// `${...}`-интерполяции — используется И лексером (`lex_string`, чтобы
+    /// корректно найти истинный конец строкового литерала, содержащего
+    /// вложенные строки/скобки внутри интерполяции), И парсером
+    /// (`desugar_string_interpolation` в `parser/mod.rs`, чтобы разбить уже
+    /// вырезанную строку на литерал/expr-части). Один алгоритм, одно место —
+    /// не два независимо поддерживаемых дубля (196-консолидация).
+    ///
+    /// `bytes[brace_pos]` ДОЛЖЕН быть байтом `{` из `${`-триггера. Скан вперёд
+    /// с небольшим стеком режимов (`false` = expr-режим, `true` = string-режим):
+    ///
+    /// - **expr-режим**: `{`/`}` считаются как обычная вложенность (record-
+    ///   литералы/блоки — включая вложенную интерполяцию: её `${` не
+    ///   спец-обрабатывается ЗДЕСЬ на уровне `{`, спец-обработка — при входе В
+    ///   string-режим ниже, а закрывающая `}` вложенной интерполяции просто
+    ///   балансируется как обычная закрывающая скобка); `"` открывает вложенную
+    ///   строку (push string-режим).
+    /// - **string-режим**: `\` целиком пропускает следующий байт (чтобы `\"` не
+    ///   закрыл вложенную строку раньше времени); `"` закрывает вложенную
+    ///   строку (pop); неэкранированный `${` внутри вложенной строки — ещё одна
+    ///   (рекурсивная) интерполяция — push нового expr-режим-фрейма; тот же
+    ///   стек унифицированно обрабатывает произвольную глубину вложенности.
+    ///
+    /// Возвращает `Some(idx)` — индекс закрывающей `}`, парной исходному `${` —
+    /// или `None`, если вход кончился раньше, чем интерполяция закрылась
+    /// (незакрытая интерполяция).
+    pub(crate) fn scan_interpolation_body(&self, brace_pos: usize) -> Result<Option<usize>, Diagnostic> {
+        let bytes = self.bytes;
+        // `false` = expr-mode фрейм (стартуем в нём — `brace_pos` это `{`
+        // самого `${`, который мы уже "вошли"), `true` = string-mode фрейм.
+        let mut stack: Vec<bool> = vec![false];
+        let mut i = brace_pos + 1;
+        loop {
+            let Some(&b) = bytes.get(i) else { return Ok(None) };
+            let in_string = *stack.last().expect("стек не пустеет без return");
+            if in_string {
+                match b {
+                    // Registry 832: the escaped character can be MULTI-BYTE, and a
+                    // fixed `+2` lands inside it -- the same shape `lex_backtick`
+                    // abandoned after registry 853 (`byte index is not a char
+                    // boundary`). `i` sits on the ASCII backslash, so `i + 1` is a
+                    // character boundary and `utf8_char_len` is safe to ask.
+                    b'\\' => {
+                        let n = bytes.get(i + 1).map_or(1, |&nb| utf8_char_len(nb));
+                        i += 1 + n;
                     }
-                    i += 1;
+                    b'"' => {
+                        stack.pop();
+                        i += 1;
+                    }
+                    b'$' if bytes.get(i + 1) == Some(&b'{') => {
+                        // Вложенная интерполяция внутри вложенной строки.
+                        stack.push(false);
+                        i += 2;
+                    }
+                    _ => i += 1,
                 }
-                _ => i += 1,
+            } else {
+                match b {
+                    // D513: only the block scanner may interpret the body.
+                    b'j' if bytes[i..].starts_with(b"js!") && !is_ident_continue(bytes[i - 1]) => {
+                        let mut cursor = Lexer { pos: i + 2, ..*self };
+                        cursor.scan_js_block(i)?;
+                        i = cursor.pos;
+                    }
+                    b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                        let mut cursor = Lexer { pos: i, ..*self };
+                        cursor.skip_line_comment();
+                        i = cursor.pos;
+                    }
+                    b'`' | b'\'' => {
+                        let quote = b;
+                        i += 1;
+                        while let Some(&c) = bytes.get(i) {
+                            i += 1;
+                            if c == quote { break; }
+                            if c == b'\\' { i += 1; }
+                        }
+                    }
+                    b'"' => {
+                        stack.push(true);
+                        i += 1;
+                    }
+                    b'{' => {
+                        stack.push(false);
+                        i += 1;
+                    }
+                    b'}' => {
+                        stack.pop();
+                        if stack.is_empty() {
+                            return Ok(Some(i));
+                        }
+                        i += 1;
+                    }
+                    _ => i += 1,
+                }
             }
         }
     }
@@ -1708,18 +1883,50 @@ mod interp_nested_string_tests {
     }
 
     #[test]
+    fn js_slot_errors_point_into_the_original_source() {
+        for (src, code, at) in [
+            ("  \"${js! { x\n", "E_JS_OPENER_TRAILING", "x"),
+            ("  \"${js! {\n  x\n", "E_JS_CONTENT_INDENT", "x"),
+            ("  \"${js! {\n } }\"", "E_JS_CLOSE_INDENT", "}"),
+            ("\t\"${js! {\n  x\n}}\"", "E_JS_TAB_INDENT", "\t"),
+            ("  \"${js! {\n   x\n", "E_JS_UNTERMINATED", "js!"),
+        ] {
+            let err = lex_with_file_id(src, 7).unwrap_err();
+            assert!(err.message.contains(code), "{err:?}");
+            assert_eq!(err.span.file_id, 7);
+            assert_eq!(err.span.start, src.find(at).unwrap());
+        }
+    }
+
+    #[test]
+    fn js_block_close_does_not_close_the_slot() {
+        let src = "  \"${js! {\r\n    }\r\n  }";
+        let err = lex(src).unwrap_err();
+        assert!(err.message.contains("unterminated interpolation"));
+        assert_eq!(err.span.start, src.find("${").unwrap());
+    }
+
+    #[test]
+    fn js_opener_requires_an_expression_token() {
+        for src in [r#""${"js! {"}""#, r#""${`js! {`}""#, r#""${myjs! {}}""#] {
+            assert!(lex(src).is_ok(), "{src}");
+        }
+    }
+
+    #[test]
     fn scan_interpolation_body_finds_matching_brace_directly() {
         // `${m["key"]}` — brace_pos is the index of `{` (1).
-        let bytes = b"${m[\"key\"]}";
-        let close = scan_interpolation_body(bytes, 1).expect("must find matching }");
+        let src = "${m[\"key\"]}";
+        let bytes = src.as_bytes();
+        let close = Lexer::new(src).scan_interpolation_body(1).unwrap().expect("must find matching }");
         assert_eq!(bytes[close], b'}');
         assert_eq!(close, bytes.len() - 1);
     }
 
     #[test]
     fn scan_interpolation_body_none_when_unterminated() {
-        let bytes = b"${x";
-        assert_eq!(scan_interpolation_body(bytes, 1), None);
+        let src = "${x";
+        assert_eq!(Lexer::new(src).scan_interpolation_body(1).unwrap(), None);
     }
 }
 

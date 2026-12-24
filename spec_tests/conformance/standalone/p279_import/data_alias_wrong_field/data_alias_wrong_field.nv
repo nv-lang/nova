@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR record `Packet` has no field `count`
+module p279_import.data_alias_wrong_field
+
+import ../data_alias.right.{Packet as Reply, LIMIT as MAX_REPLY}
+import ../data_alias.left.{Packet as Request, LIMIT as MAX_REQUEST}
+
+fn main() Io -> () {
+    ro a Request = { count: MAX_REPLY }
+    println("${a.count}")
+}

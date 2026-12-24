@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module conformance.p2627_same_file
+
+fn main() {
+    panic("main must not bypass the tests")
+}
+
+test "the runner selects tests in a mixed file" {
+    assert(true)
+}

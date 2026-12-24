@@ -1,0 +1,17 @@
+// EXPECT_STDOUT 12 34 5 3 7
+// D484 orders calls, snapshots and nested arguments. Each tick runs once.
+module standalone.p685_argument_sequence
+
+import std.runtime.sync.{AtomicIntCell}
+
+fn tick(cell AtomicIntCell) -> int => cell.fetch_add(1)
+fn digits(a int, b int, c int) -> int => a * 100 + b * 10 + c
+fn subtract(a int, b int) -> int => a - b
+fn main() Io -> () {
+    ro cell = AtomicIntCell.new(0)
+    ro first = digits(tick(cell), tick(cell), tick(cell))
+    ro second = digits(0, cell.fetch_add(1), tick(cell))
+    ro earlier = cell.load()
+    ro third = subtract(tick(cell) * 10 + tick(cell), 53)
+    println("${first} ${second} ${earlier} ${third} ${cell.load()}")
+}

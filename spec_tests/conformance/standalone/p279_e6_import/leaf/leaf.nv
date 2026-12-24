@@ -1,0 +1,5 @@
+// no-marker: Imported by p279_e6_import.
+module p279_e6_import.leaf
+
+#thread(main)
+export type E6Imported { ro number int }

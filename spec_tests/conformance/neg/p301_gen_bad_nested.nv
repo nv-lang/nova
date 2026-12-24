@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_GENERIC_NAME
+module neg.p301_gen_bad_nested
+
+type Box[T] { n T }
+// nova:expect E_GENERIC_NAME -- D30 requires a single uppercase Latin letter for a type parameter
+fn Box[Box[Value]] @take() -> int => 1
+fn main() {}

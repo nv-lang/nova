@@ -1,0 +1,21 @@
+// Probe: spec/effects.md, "Outside either wrapper, ordinary propagation with
+// `?` is an error (E_TRY_IN_FAIL_FN)". Body copied from the corpus fixture
+// d85_try_in_fail_fn_neg.nv.
+module probe_try_in_fail_fn
+
+type ParseErr { msg str }
+
+fn parse(s str) -> Result[int, ParseErr] {
+    if s == "" { Err(ParseErr { msg: "empty" }) } else { Ok(1) }
+}
+
+fn bad_use(s str) Fail[ParseErr] -> int {
+    ro n = parse(s)?
+    n
+}
+
+fn main() Io -> () {
+    with Fail[ParseErr] = |_e| { interrupt 0 } {
+        ro _ = bad_use("x")
+    }
+}

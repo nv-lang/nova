@@ -1,0 +1,29 @@
+// EXPECT_STDOUT SUMMARY outer=arm-failure after
+//
+// Registry 221.1 #680, the outer-catch half of the class, the string
+// `Fail` form (the slot `Nova_Fail_fail` dispatches through -- a separate
+// site from the typed one, see p680_arm_throw_escapes_string.nv).
+//
+// The arm's string throw must reach the outer catch-all handler with its
+// own text ("arm-failure", not the body's "body-failure"), and the outer
+// `with` must land on its own fail-frame: the inner `with`'s frame between
+// them is shielded and its epilogue is jumped over.
+module standalone.p680_arm_throw_outer_catch_string
+
+fn db() Fail Io -> () {
+    throw "body-failure"
+}
+
+fn main() Io -> () {
+    mut outer = "none"
+    with Fail = effect Fail { fail(m) -> () {
+        outer = m
+        interrupt ()
+    } } {
+        with Fail = effect Fail { fail(_m) -> never { throw "arm-failure" } } {
+            db()
+        }
+        println("INNER-AFTER")
+    }
+    println("SUMMARY outer=${outer} after")
+}

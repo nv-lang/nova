@@ -1,0 +1,6 @@
+// The receiver moves only on the right operand of `&&`. Expected: refused (D133-not-consumed or D131).
+module hunt.p03
+type Flag consume { id int }
+fn Flag consume @take() -> bool { consume @; true }
+fn Flag consume @cond(flag bool) -> bool => flag && @take()
+fn main() -> () { consume f = Flag { id: 1 }; ro _ = f.cond(true) }

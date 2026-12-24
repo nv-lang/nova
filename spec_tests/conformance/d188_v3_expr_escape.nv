@@ -14,7 +14,7 @@ type D188V3Boom consume { id int }
 fn D188V3Boom consume @cleanup(_outcome ScopeOutcome) -> () {
     panic("D188V3Boom.cleanup must be disarmed on expr-escape (v3)")
 }
-fn D188V3Boom consume @defuse() -> () { }
+fn D188V3Boom consume @defuse() -> () { consume @ }
 
 fn d188v3_boom(v int) -> D188V3Boom => { id: v }
 
@@ -46,7 +46,7 @@ test "D188-v3 (а): return Ctor(x, other) выносит и дизармит cle
 type D188V3Res consume { id int }
 
 fn D188V3Res consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn D188V3Res consume @dispose() -> () { }
+fn D188V3Res consume @dispose() -> () { consume @ }
 
 fn d188v3_make(v int) -> D188V3Res => { id: v }
 
@@ -95,11 +95,11 @@ type D188V3BoomB consume { id int }
 fn D188V3BoomA consume @cleanup(_outcome ScopeOutcome) -> () {
     panic("D188V3BoomA.cleanup must be disarmed on multi-var expr-escape (v3)")
 }
-fn D188V3BoomA consume @defuse() -> () { }
+fn D188V3BoomA consume @defuse() -> () { consume @ }
 fn D188V3BoomB consume @cleanup(_outcome ScopeOutcome) -> () {
     panic("D188V3BoomB.cleanup must be disarmed on multi-var expr-escape (v3)")
 }
-fn D188V3BoomB consume @defuse() -> () { }
+fn D188V3BoomB consume @defuse() -> () { consume @ }
 
 fn d188v3_boom_a(v int) -> D188V3BoomA => { id: v }
 fn d188v3_boom_b(v int) -> D188V3BoomB => { id: v }

@@ -1,0 +1,14 @@
+// EXPECT_STDOUT twin=705 t12=705 named=305
+// Registry 221.1 №2613 (m2500 case T12), the same carrier as qualified.nv: the
+// callee's module is imported under another name. D102: the default is written
+// at the call; the import's name only names the module.
+module d102_trailing_default.renamed
+
+import ./leaf as lf
+
+fn main() Io -> () {
+    ro twin = lf.box(tag: lf.seven(), body: fn() -> int { 5 })
+    ro t12 = lf.box() { 5 }
+    ro named = lf.box(tag: 3) { 5 }
+    print("twin=${twin} t12=${t12} named=${named}")
+}

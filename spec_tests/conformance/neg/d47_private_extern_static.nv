@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_STATIC_METHOD
+module neg.d47_private_extern_static
+
+fn main() Io -> () {
+    // nova:expect E_UNKNOWN_STATIC_METHOD -- D54 removed this export even for valid inputs
+    println(str.from_codepoint(65))
+}

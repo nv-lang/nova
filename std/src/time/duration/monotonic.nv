@@ -87,7 +87,7 @@ export fn Monotonic @nanos() -> i64 => @nanos
 /// assert(m.nanos() == 0)
 /// ```
 #stable(since = "0.6")
-export fn[T Ints] T @to_monotonic_nanos() -> Monotonic => { nanos: @ as i64 }
+export fn gen[Ints] @to_monotonic_nanos() -> Monotonic => { nanos: @ as i64 }
 
 // ── Monotonic arithmetic (NO cross-type ops with Timestamp) ──
 

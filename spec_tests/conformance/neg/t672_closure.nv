@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR D133-receiver-scope
+module neg.t672_closure
+type Ticket consume { id int }
+fn Ticket consume @close() -> () { consume @ }
+// nova:expect D133-receiver-scope
+fn Ticket consume @nested() -> () { ro f = fn() -> () { consume @ }; f(); consume @ }
+fn main() {}

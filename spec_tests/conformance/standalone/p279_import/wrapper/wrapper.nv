@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// №2577, D493, third amendment of 2026-12-08: a named function that only
+// calls a marked value sequentially declares no marker,
+// and a sequential call of it is not refused. The leaf is the one of
+// `sequence`; here the wrapper stays outside any fiber boundary, and its
+// value passes a slot that forbids `Exclusive` (the row carries no marker).
+//
+// EXPECT_STDOUT ok
+module p279_import.wrapper
+
+import ./leaf
+
+fn take(g fn() forbid Exclusive -> ()) {}
+
+fn main() Io -> () {
+    leaf.relay()
+    take(leaf.relay)
+    print("ok")
+}

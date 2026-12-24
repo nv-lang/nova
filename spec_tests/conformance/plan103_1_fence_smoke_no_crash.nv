@@ -5,6 +5,7 @@
 // не падает при многократном вызове с разными orderings.
 
 module spec_tests.conformance
+import std.runtime.sync.{MemOrdering, fence}
 /// 5 fence-вызовов — один полный цикл по всем вариантам ordering.
 fn fence_cycle() {
     fence(Relaxed)

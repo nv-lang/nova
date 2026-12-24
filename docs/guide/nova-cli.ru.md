@@ -106,6 +106,20 @@ cargo build --release --manifest-path nova-cli/Cargo.toml --features z3-backend
 
 ## Глобальные флаги
 
+Для перехода на Oracle 0.1.19 обновите условия в своих исходниках и зависимостях. Сначала просмотрите изменения, затем примените их и проверьте результат. Команды выполняются из репозитория Nova. Замените `path/to/src` путём к исходникам.
+
+| Прежняя запись | Замена |
+|---|---|
+| `#cfg(target_os = "linux")` | `#cfg(os.linux)` |
+| `#cfg(!feature = "tls")` | `#cfg(!feature.tls)` |
+| `#cfg(feature = "http-2")` | `#cfg(feature."http-2")` |
+
+```sh
+python scripts/tools/migrate-cfg-dotted.py -r path/to/src
+python scripts/tools/migrate-cfg-dotted.py --write -r path/to/src
+python scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
+```
+
 Применяются ко всем подкомандам:
 
 | Флаг | Значения | Описание |
@@ -499,7 +513,7 @@ nova test [PATH]... [--filter SUBSTR] [--jobs N] [--format text|json|tap|junit]
 | `--panic` | off | Выбрать тесты `EXPECT_RUNTIME_PANIC`. |
 | `--timeout-type` | off | Выбрать тесты `EXPECT_TIMEOUT`. |
 | `--exit` | off | Выбрать тесты `EXPECT_EXIT_CODE`. |
-| `--slow` | off | Дополнительно включить `*_slow.nv` (любого типа). Алиас: `--include-slow`. |
+| `--slow` | off | Включить медленные файлы выбранных категорий. |
 | `--full` | off | Все типы + slow (`--positive --compile-error --panic --timeout-type --exit --slow`). |
 
 **Флаги категорий** (Plan 169.1.1, D304) аддитивны — несколько флагов объединяют

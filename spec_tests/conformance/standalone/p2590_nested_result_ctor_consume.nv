@@ -1,0 +1,50 @@
+// EXPECT_STDOUT res=9 absent=gone err=late
+//
+// Registry 221.1 №2590, consume half (the sdl.tray carrier): a must-consume
+// type is the Ok payload of a Result whose Err payload is itself a Result.
+// The inner `Ok` used to be built with the OUTER instance's name; the consume
+// pass was not involved (`p2590_nested_result_ctor_value.nv` fails the same
+// way on plain types). The Ok arm hands the resource out and it is closed
+// by the receiver. The separate #2592 fixture measures cleanup timing.
+module standalone.p2590_nested_result_ctor_consume
+
+type P2590Tray consume { id int }
+
+fn P2590Tray consume @into_id() -> int { ro result = @id; consume @; result }
+
+type P2590TrayAbsent value { why str }
+type P2590Fault value { message str }
+
+fn p2590_create(late bool) -> Result[P2590Tray, Result[P2590TrayAbsent, P2590Fault]] {
+    if late { Err(Ok(P2590TrayAbsent { why: "gone" })) }
+    else { Ok(P2590Tray { id: 9 }) }
+}
+
+fn p2590_broken() -> Result[P2590Tray, Result[P2590TrayAbsent, P2590Fault]] {
+    Err(Err(P2590Fault { message: "late" }))
+}
+
+fn main() Io -> () {
+    consume t = p2590_create(false)
+    match consume t {
+        Ok(consume r) => print("res=${r.into_id()}")
+        Err(consume e) => print("res=${p2590_absent(e)}")
+    }
+    consume g = p2590_create(true)
+    match consume g {
+        Ok(consume r) => print(" gone=${r.into_id()}")
+        Err(consume e) => print(" absent=${p2590_absent(e)}")
+    }
+    match p2590_broken() {
+        Err(Err(e)) => print(" err=${e.message}")
+        _ => print(" err=?")
+    }
+}
+
+// The Err arm of the Ok-bearing sum hands its nested sum out as a value.
+fn p2590_absent(e Result[P2590TrayAbsent, P2590Fault]) -> str {
+    match e {
+        Ok(a) => a.why
+        Err(f) => f.message
+    }
+}

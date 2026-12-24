@@ -13,6 +13,7 @@
 // ENV NOVA_MAXPROCS=1
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 
 priv(file) fn rec_sum(n int) -> int {
     if n <= 0 {

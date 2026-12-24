@@ -18,7 +18,7 @@
 // The graph is built over `resolved_callees` (`ExprId` → callee `FnDecl`
 // declaration `Span`) — the SAME channel §0/196 already threads through the
 // checker for method mangling. This is deliberately NOT
-// `own_fiber_call_names_of_fn` (the `#thread_affine` closure's adjacency
+// `own_fiber_call_names_of_fn` (the legacy name-based adjacency
 // builder, `types/mod.rs`): that walker matches bare `ExprKind::Ident` call
 // targets ONLY and never reads `resolved_callees`, so a method call
 // (`table.bump()`) is invisible to it (D446 П.4, measured in
@@ -91,6 +91,11 @@
 // across that boundary. This is a REAL, measured, reportable cost — not a
 // silent gap — see the PROGRESS doc's numbers.
 
+mod callbacks;
+mod receiver;
+mod resources;
+mod owner;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
@@ -143,26 +148,8 @@ fn build_fn_index(module: &Module) -> HashMap<FnId, &FnDecl> {
             idx.insert(fd.span, fd);
         }
     }
-    // Ф.2: mirrors `build_type_decls`'s registry merge below (same file,
-    // same established pattern) — registry-only builtin modules
-    // (`sync.nv`'s Atomic*/Mutex/RwLock/Semaphore/... among them) are NOT
-    // literally `import`ed into `module.items` the way a regular `.nv`
-    // file's own declarations are: `external_registry::builtin_sig_
-    // modules()` is a SEPARATE resolution channel that `resolved_callees`
-    // itself already consults (a call to `AtomicInt.fetch_add` resolves
-    // and type-checks fine), but a plain `module.items` walk never sees
-    // these declarations. Without this merge, EVERY method on an
-    // `Atomic*`/`Mutex`/`CancelToken`/... type is invisible to `fn_index`
-    // — measured live gap: `AtomicInt.fetch_add` inside a `spawn` body
-    // reported "belongs to a DIFFERENT compile unit" even checking
-    // `std/src` itself, where nothing is actually cross-package. Registry
-    // entries are keyed by their OWN stable declaration `Span` (the
-    // registry's content is loaded once, not re-parsed per compile unit),
-    // so this merge is safe to repeat on every `run()`/`check_seed_
-    // points()` call — `or_insert` leaves a real, module-declared `fn` of
-    // the same span untouched (can't happen in practice, spans are
-    // per-file-unique, but matches `build_type_decls`'s own precedence
-    // convention for consistency).
+    // Mirror build_type_decls for registry-only signatures. Imported sync
+    // methods already entered through module.items above (#2506).
     for ext_mod in crate::codegen::external_registry::builtin_sig_modules() {
         for item in &ext_mod.items {
             if let Item::Fn(fd) = item {
@@ -175,8 +162,7 @@ fn build_fn_index(module: &Module) -> HashMap<FnId, &FnDecl> {
 
 fn build_type_decls(module: &Module) -> HashMap<String, &TypeDecl> {
     // Mirrors `CapabilityCtx::build`'s merge exactly (types/mod.rs): module-
-    // declared types first, registry-only builtin modules (sync.nv's
-    // Mutex/RwLock/Semaphore/... among them) fill in via `or_insert` so a
+    // declared types first, registry-only builtin modules fill in via `or_insert` so a
     // module-declared type of the same name wins.
     let mut type_decls: HashMap<String, &TypeDecl> = HashMap::new();
     for item in &module.items {
@@ -251,8 +237,7 @@ fn signature_undecided_reason(fd: &FnDecl) -> Option<&'static str> {
 //
 // Per fn, which of ITS OWN function-typed parameters (by index) are
 // invoked, directly by name, while one of its OWN consume-guards is live.
-// Purely intra-procedural — computed once for every fn BEFORE Pass B
-// (mirrors `thread_affine_closure`'s "pre-pass, computed once" timing).
+// Purely intra-procedural — computed once for every fn BEFORE Pass B.
 //
 // Documented coverage limit: only the literal single-hop shape — `consume
 // g = <expr>.<method>(); ...; <param>()` (a bare `Ident` call of the exact
@@ -336,7 +321,7 @@ fn gp_walk_stmt(
                 gp_walk_expr(e, params, guards, found);
             }
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value {
                 gp_walk_expr(v, params, guards, found);
             }
@@ -348,8 +333,7 @@ fn gp_walk_stmt(
             gp_walk_block(body, params, guards, found);
         }
         Stmt::Const(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -579,7 +563,8 @@ struct FnFacts {
     /// INCLUDING nested closure-literal bodies it constructs (a deliberate
     /// OVER-approximation — see module doc "touches inside nested closures
     /// count toward the enclosing fn").
-    local_callees: HashSet<Span>,
+    local_callees: HashSet<receiver::Edge>,
+    receiver_results: receiver::Results,
     /// A touch (write or `mut @method` call) rooted at `@`/a `mut` param.
     touches: Vec<Touch>,
     /// At least one resolved call whose target is outside THIS module's
@@ -607,6 +592,7 @@ struct FnFacts {
 }
 
 struct Touch {
+    view_load: bool,
     guarded: bool,
     share_ok: bool,
     /// Приёмка интегратора 2026-08-06 (третий раунд) — distinguishes the
@@ -632,7 +618,24 @@ fn place_root_is_self(root: &PlaceRoot) -> bool {
     matches!(root, PlaceRoot::SelfBare | PlaceRoot::SelfField(_))
 }
 
+// D423 R2: these operations lower to pure integer intrinsics. Require a
+// proven integer receiver, including blanket methods on integer type sets.
+fn integer_receiver(fd: &FnDecl, checker: &super::TypeCheckCtx) -> bool {
+    let Some(r) = &fd.receiver else { return false };
+    if let Some(g) = fd.generics.iter().find(|g| g.name == r.type_name) {
+        return g.bounds.iter().any(|b| {
+            let TypeRef::Named { path, generics, span, .. } = b else { return false };
+            path.len() == 1 && generics.is_empty()
+                && checker.typeset_all_scalar(&path[0], span.file_id, &mut HashSet::new())
+        });
+    }
+    super::ResolvedType::scalar_from_int_name(&r.type_name).is_some() || r.type_name == "byte"
+}
+
 struct PassBCtx<'a> {
+    library: &'a receiver::Library<'a>,
+    vector_reader: bool,
+    integer_receiver: bool,
     resolved_callees: &'a HashMap<ExprId, Span>,
     fn_index: &'a HashMap<Span, &'a FnDecl>,
     guarded_params: &'a HashMap<Span, HashSet<usize>>,
@@ -788,10 +791,16 @@ fn field_call_is_func_type(root: &PlaceRoot, name: &str, ctx: &PassBCtx) -> bool
     field_type_of(td, name).map(|ft| is_func_type(&ft)).unwrap_or(false)
 }
 
-fn record_call_edge(e: &Expr, ctx: &PassBCtx, facts: &mut FnFacts) {
+fn record_call_edge(
+    e: &Expr,
+    producer: Option<receiver::Producer>,
+    ctx: &PassBCtx,
+    facts: &mut FnFacts,
+) {
     if let Some(span) = ctx.resolved_callees.get(&e.id).copied() {
-        if ctx.fn_index.contains_key(&span) {
-            facts.local_callees.insert(span);
+        if let Some(fd) = ctx.fn_index.get(&span) {
+            let edge = facts.receiver_results.record(e.id, producer, fd, ctx.library);
+            facts.local_callees.insert(edge);
         } else {
             facts.cross_module_callee = true;
         }
@@ -837,6 +846,7 @@ fn pb_walk_stmt(s: &Stmt, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
             pb_walk_expr(value, ctx, guards, facts);
             if let Some(root) = place_root(target, ctx.mut_params) {
                 facts.touches.push(Touch {
+                    view_load: false,
                     guarded: !guards.is_empty(),
                     share_ok: touch_share_ok(&root, ctx),
                     is_self: place_root_is_self(&root),
@@ -852,6 +862,7 @@ fn pb_walk_stmt(s: &Stmt, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
             for e in lhs {
                 if let Some(root) = place_root(e, ctx.mut_params) {
                     facts.touches.push(Touch {
+                        view_load: false,
                         guarded: !guards.is_empty(),
                         share_ok: touch_share_ok(&root, ctx),
                         is_self: place_root_is_self(&root),
@@ -861,7 +872,7 @@ fn pb_walk_stmt(s: &Stmt, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                 }
             }
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value {
                 pb_walk_expr(v, ctx, guards, facts);
             }
@@ -873,8 +884,7 @@ fn pb_walk_stmt(s: &Stmt, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
             pb_walk_block(body, ctx, guards, facts);
         }
         Stmt::Const(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -1029,6 +1039,8 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                         // through ordinary functions -- was refused. A pure
                         // intrinsic is not a mutation, whatever its name;
                         // each new pure one belongs HERE, next to the others.
+                        None if ctx.integer_receiver && matches!(obj.kind, ExprKind::SelfAccess)
+                            && matches!(name.as_str(), "overflowing_add" | "overflowing_sub" | "overflowing_mul") => false,
                         _ if name == "offset" || name == "offset_from" || name == "compare_bytes" => false,
                         // Cross-module OR genuinely unresolved (indirect)
                         // target reached FROM a self/mut-param place:
@@ -1038,6 +1050,7 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                     };
                     if mutates {
                         facts.touches.push(Touch {
+                            view_load: resolved.is_none() && receiver::view_load(obj, name, ctx),
                             guarded: !guards.is_empty(),
                             share_ok: if guards.is_empty() { touch_share_ok(&root, ctx) } else { false },
                             is_self: place_root_is_self(&root),
@@ -1139,10 +1152,13 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                     }
                 }
             }
-            if !skip_edge {
-                record_call_edge(e, ctx, facts);
-            }
+            // The receiver's result must be known before judging this use.
+            // A factory may return an existing alias, unlike a local place.
             pb_walk_expr(func, ctx, guards, facts);
+            let producer = receiver::producer(func);
+            if !skip_edge || producer.is_some() {
+                record_call_edge(e, producer, ctx, facts);
+            }
             pb_walk_call_args(e, args, trailing, ctx, guards, facts);
             // Consume-the-guard bookkeeping (mirrors Pass A exactly).
             if let ExprKind::Member { obj, .. } = &func.kind {
@@ -1284,7 +1300,7 @@ fn facts_to_intra(facts: &FnFacts) -> Intra {
     if facts.touches.iter().any(|t| !t.guarded && !t.share_ok && t.is_self) {
         return Intra::Fixed(FnSafety {
             tag: Tag::Unsafe,
-            reason: "unguarded_mutation",
+            reason: receiver::unguarded_reason(facts),
             detail_span: None,
         });
     }
@@ -1325,16 +1341,18 @@ fn facts_to_intra(facts: &FnFacts) -> Intra {
 /// in `module` and, iff `NOVA_DEBUG_FIBER_SAFETY=1`, prints the counters
 /// dump this phase's acceptance invariant reads (§4 of the p238-f1 brief:
 /// "число бирок == число функций+методов").
-pub fn run(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> HashMap<Span, FnSafety> {
+pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> HashMap<Span, FnSafety> {
+    let resolved_callees = &*checker.resolved_callees.borrow();
     let fn_index = build_fn_index(module);
     if fn_index.is_empty() {
         return HashMap::new();
     }
     let guarded_params = compute_guarded_params(module);
     let type_decls = build_type_decls(module);
+    let library = receiver::Library::new(module, &fn_index, resolved_callees);
 
     let mut candidates: HashMap<Span, &'static str> = HashMap::new();
-    let mut local_callees_of: HashMap<Span, HashSet<Span>> = HashMap::new();
+    let mut local_callees_of: HashMap<Span, HashSet<receiver::Edge>> = HashMap::new();
     let mut final_tag: HashMap<Span, FnSafety> = HashMap::new();
 
     for (&span, fd) in &fn_index {
@@ -1344,6 +1362,9 @@ pub fn run(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> HashMap
         let param_types: HashMap<String, TypeRef> =
             fd.params.iter().map(|p: &Param| (p.name.clone(), p.ty.clone())).collect();
         let ctx = PassBCtx {
+            library: &library,
+            vector_reader: receiver::vector_reader(fd, module),
+            integer_receiver: integer_receiver(fd, checker),
             resolved_callees,
             fn_index: &fn_index,
             guarded_params: &guarded_params,
@@ -1562,7 +1583,7 @@ pub fn run(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> HashMap
         }
     }
 
-    // Standard iterative dataflow (mirrors `thread_affine_closure`): a
+    // Standard iterative dataflow: a
     // candidate settles once every LOCAL callee has settled; Fixed fns
     // settle immediately above and never wait on anything (Unsafe/
     // Undecided cannot become "better" by inspecting callees).
@@ -1574,11 +1595,13 @@ pub fn run(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> HashMap
                 continue;
             }
             let callees = local_callees_of.get(&span).cloned().unwrap_or_default();
-            if callees.iter().all(|c| final_tag.contains_key(c)) {
+            if callees.iter().all(|c| final_tag.contains_key(&c.target)) {
                 let mut worst = Tag::Safe;
                 let mut worst_detail: Option<(&'static str, Span)> = None;
-                for c in &callees {
+                for edge in &callees {
+                    let c = &edge.target;
                     if let Some(cfs) = final_tag.get(c) {
+                        if edge.proves_use(cfs) { continue; }
                         if cfs.tag.rank() > worst.rank() {
                             worst = cfs.tag;
                             let r = if cfs.tag == Tag::Unsafe { "calls_unsafe" } else { "calls_undecided" };
@@ -1602,7 +1625,7 @@ pub fn run(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> HashMap
     // recursion where neither side reaches a settled base case). Resolve
     // using ONLY their own intra-procedural reason — same "cycle with no
     // path to unsafe never gets marked unsafe" reasoning
-    // `thread_affine_closure` already relies on.
+    // used for transitive SameThread.
     for (&span, &reason) in &candidates {
         final_tag.entry(span).or_insert(FnSafety { tag: Tag::Safe, reason, detail_span: None });
     }
@@ -1734,6 +1757,7 @@ fn pct(n: usize, total: usize) -> f64 {
 /// is not itself a soundness hole).
 struct SeedCall {
     id: ExprId,
+    receiver_call: Option<receiver::Producer>,
     site: Span,
     name: Option<String>,
     /// `(type_name, method_name)` for the generic-static-receiver call
@@ -1843,11 +1867,14 @@ pub fn check_seed_points(
     // shapes `static_receiver_type_method` recognises — see [`SeedCall`]'s
     // doc: `[]u8.new()`'s bare name "new" collides with every OTHER type's
     // constructor in `name_index`, this index disambiguates by receiver too.
-    let mut type_method_index: HashMap<(String, String), Vec<Span>> = HashMap::new();
+    let mut type_method_index = SeedMethods {
+        by_type: HashMap::new(),
+        library: receiver::Library::new(module, &fn_index, resolved_callees),
+    };
     for (&span, fd) in &fn_index {
         name_index.entry(fd.name.clone()).or_default().push(span);
         if let Some(r) = &fd.receiver {
-            type_method_index
+            type_method_index.by_type
                 .entry((r.type_name.clone(), fd.name.clone()))
                 .or_default()
                 .push(span);
@@ -1902,7 +1929,7 @@ fn find_seeds_block(
     tags: &HashMap<Span, FnSafety>,
     fn_index: &HashMap<Span, &FnDecl>,
     name_index: &HashMap<String, Vec<Span>>,
-    type_method_index: &HashMap<(String, String), Vec<Span>>,
+    type_method_index: &SeedMethods<'_>,
     own_param_names: &HashSet<String>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
@@ -1920,7 +1947,7 @@ fn find_seeds_stmt(
     tags: &HashMap<Span, FnSafety>,
     fn_index: &HashMap<Span, &FnDecl>,
     name_index: &HashMap<String, Vec<Span>>,
-    type_method_index: &HashMap<(String, String), Vec<Span>>,
+    type_method_index: &SeedMethods<'_>,
     own_param_names: &HashSet<String>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
@@ -1939,7 +1966,7 @@ fn find_seeds_stmt(
                 find_seeds_expr(e, rc, tags, fn_index, name_index, type_method_index, own_param_names, errors);
             }
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value {
                 find_seeds_expr(v, rc, tags, fn_index, name_index, type_method_index, own_param_names, errors);
             }
@@ -1951,8 +1978,7 @@ fn find_seeds_stmt(
             find_seeds_block(body, rc, tags, fn_index, name_index, type_method_index, own_param_names, errors);
         }
         Stmt::Const(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -1967,7 +1993,7 @@ fn find_seeds_expr(
     tags: &HashMap<Span, FnSafety>,
     fn_index: &HashMap<Span, &FnDecl>,
     name_index: &HashMap<String, Vec<Span>>,
-    type_method_index: &HashMap<(String, String), Vec<Span>>,
+    type_method_index: &SeedMethods<'_>,
     own_param_names: &HashSet<String>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
@@ -2172,6 +2198,7 @@ fn collect_seed_calls_expr(e: &Expr, out: &mut Vec<SeedCall>, locals: &mut HashS
             };
             out.push(SeedCall {
                 id: e.id,
+                receiver_call: receiver::producer(func),
                 site: e.span,
                 name: callee_bare_name(func),
                 static_key: static_receiver_type_method(func),
@@ -2361,7 +2388,7 @@ fn collect_seed_calls_stmt(s: &Stmt, out: &mut Vec<SeedCall>, locals: &mut HashS
                 collect_seed_calls_expr(e, out, locals);
             }
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value {
                 collect_seed_calls_expr(v, out, locals);
             }
@@ -2384,8 +2411,7 @@ fn collect_seed_calls_stmt(s: &Stmt, out: &mut Vec<SeedCall>, locals: &mut HashS
             collect_seed_calls_block(body, out, locals);
         }
         Stmt::Const(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -2394,6 +2420,11 @@ fn collect_seed_calls_stmt(s: &Stmt, out: &mut Vec<SeedCall>, locals: &mut HashS
     }
 }
 
+
+struct SeedMethods<'a> {
+    by_type: HashMap<(String, String), Vec<Span>>,
+    library: receiver::Library<'a>,
+}
 
 /// П.2 (Ф.8-НОВАЯ): for every call reached in ONE seed body, resolve its
 /// target and gate it.
@@ -2427,10 +2458,11 @@ fn check_one_seed(
     tags: &HashMap<Span, FnSafety>,
     fn_index: &HashMap<Span, &FnDecl>,
     name_index: &HashMap<String, Vec<Span>>,
-    type_method_index: &HashMap<(String, String), Vec<Span>>,
+    type_method_index: &SeedMethods<'_>,
     _own_param_names: &HashSet<String>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
+    let proven = receiver::proven_uses(calls, rc, tags, fn_index, &type_method_index.library);
     for call in calls {
         let direct = rc.get(&call.id).copied();
         // Fallback 1 — `(type, method)` generic-static-receiver shape
@@ -2443,7 +2475,7 @@ fn check_one_seed(
         // strict since here "ambiguous" only bites when the VERDICT, not
         // merely the identity, is actually in question).
         let via_static_key = call.static_key.as_ref().and_then(|key| {
-            let candidates = type_method_index.get(key)?;
+            let candidates = type_method_index.by_type.get(key)?;
             let first = *candidates.first()?;
             let first_tag = tags.get(&first).map(|fs| fs.tag);
             if candidates.iter().all(|c| tags.get(c).map(|fs| fs.tag) == first_tag) {
@@ -2463,9 +2495,10 @@ fn check_one_seed(
             }
         });
         match resolved {
-            Some(target) => check_resolved_target(
-                boundary, call.site, target, call.local_receiver, tags, fn_index, errors,
-            ),
+            Some(target) => {
+                let local = call.local_receiver || proven.contains(&call.id);
+                check_resolved_target(boundary, call.site, target, local, tags, fn_index, errors);
+            }
             // Plan 279 П29: a target this pass cannot resolve — a builtin
             // channel/timer op, a call of another compile unit, a genuinely
             // indirect callee (D446 §4) — is not judged here. The old
@@ -2648,6 +2681,7 @@ fn chain_terminal_reason(start: Span, tags: &HashMap<Span, FnSafety>) -> &'stati
 fn terminal_reason_text(reason: &str) -> &'static str {
     match reason {
         "unguarded_mutation" => "mutates reachable state with no live lock and no `#share`-verified type",
+        receiver::VIEW_READ => "reads reachable storage without proof of immutability or a live lock",
         "unguarded_mut_param" => "mutates a `mut` PARAMETER (not `@`) with no live lock and no `#share`/`consume`-verified type — whether this specific argument is exclusively-owned isn't decidable from the signature alone",
         "no_body" => "bottoms out in an external (no-body) fn — nothing to prove from",
         "generic" => "bottoms out in a generic fn with no safety bound on its type parameter",
@@ -2886,7 +2920,7 @@ fn rp_walk_stmt(s: &Stmt, ctx: &ReqCtx, in_fiber: bool, out: &mut ReqFacts) {
                 rp_walk_expr(e, ctx, in_fiber, out);
             }
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value {
                 rp_walk_expr(v, ctx, in_fiber, out);
             }
@@ -2898,8 +2932,7 @@ fn rp_walk_stmt(s: &Stmt, ctx: &ReqCtx, in_fiber: bool, out: &mut ReqFacts) {
             rp_walk_block(body, ctx, in_fiber, out);
         }
         Stmt::Const(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -3147,7 +3180,9 @@ fn tag_from_facts_and_callees(
         Intra::CandidateSafe(reason) => {
             let mut worst = Tag::Safe;
             let mut worst_detail: Option<(&'static str, Span)> = None;
-            for c in &facts.local_callees {
+            for edge in &facts.local_callees {
+                let c = &edge.target;
+                if tags.get(c).is_some_and(|fs| edge.proves_use(fs)) { continue; }
                 // A callee this compile unit never tagged at all (should
                 // not normally happen for a LOCAL `fn_index` member — `run`
                 // tags every one — defensive only) is treated the same
@@ -3486,20 +3521,22 @@ enum ClosureRef<'e> {
 /// parameter position. Mirrors [`check_seed_points`]'s per-`Item::Fn`/
 /// `Item::Test` outer loop and full-tree inner walk shape, adapted: no
 /// seed-specific collection step, every `Call` anywhere is a candidate.
-pub fn check_param_passing(
+pub(super) fn check_param_passing(
     module: &Module,
-    resolved_callees: &HashMap<ExprId, Span>,
+    checker: &super::TypeCheckCtx,
     resolved_types: &HashMap<ExprId, super::ResolvedType>,
     tags: &HashMap<Span, FnSafety>,
     required: &RequiredParams,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
+    let resolved_callees = &*checker.resolved_callees.borrow();
     if required.reasons.is_empty() {
         return;
     }
     let fn_index = build_fn_index(module);
     let type_decls = build_type_decls(module);
     let guarded_params = compute_guarded_params(module);
+    let library = receiver::Library::new(module, &fn_index, resolved_callees);
 
     let check_fn_body = |fd: &FnDecl, errors: &mut Vec<crate::diag::Diagnostic>| {
         let receiver_type = fd.receiver.as_ref().map(|r| r.type_name.as_str());
@@ -3507,6 +3544,9 @@ pub fn check_param_passing(
         let mut closure_lets: HashMap<String, &Expr> = HashMap::new();
         collect_closure_lets(fd, &mut closure_lets);
         let ctx = PassBCtx {
+            library: &library,
+            vector_reader: receiver::vector_reader(fd, module),
+            integer_receiver: integer_receiver(fd, checker),
             resolved_callees,
             fn_index: &fn_index,
             guarded_params: &guarded_params,
@@ -3537,6 +3577,9 @@ pub fn check_param_passing(
                 let mut closure_lets: HashMap<String, &Expr> = HashMap::new();
                 ccl_walk_block(&td.body, &mut closure_lets);
                 let ctx = PassBCtx {
+                    library: &library,
+                    vector_reader: false,
+                    integer_receiver: false,
                     resolved_callees,
                     fn_index: &fn_index,
                     guarded_params: &guarded_params,
@@ -3593,7 +3636,7 @@ fn cpp_walk_stmt(
                 cpp_walk_expr(e, ctx, closure_lets, tags, required, fn_index, errors);
             }
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value {
                 cpp_walk_expr(v, ctx, closure_lets, tags, required, fn_index, errors);
             }
@@ -3605,8 +3648,7 @@ fn cpp_walk_stmt(
             cpp_walk_block(body, ctx, closure_lets, tags, required, fn_index, errors);
         }
         Stmt::Const(_)
-        | Stmt::Break(_)
-        | Stmt::Continue(_)
+        | Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::AssertStatic { .. }
         | Stmt::Assume { .. }
         | Stmt::Apply { .. }
@@ -3928,14 +3970,47 @@ fn markers() -> &'static [&'static str] {
     crate::strict_effects::MARKER_EFFECTS
 }
 
+/// D493: a partial contract tests only the markers it forbids. Keep both
+/// facts through closure capture and joins of function-valued returns.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Marks {
+    exclusive: bool,
+    same_thread: bool,
+    main_thread: bool,
+}
+
+impl Marks {
+    fn union(self, other: Self) -> Self {
+        Self {
+            exclusive: self.exclusive || other.exclusive,
+            same_thread: self.same_thread || other.same_thread,
+            main_thread: self.main_thread || other.main_thread,
+        }
+    }
+
+    fn from_names(names: &[&str]) -> Self {
+        Self {
+            exclusive: names.contains(&"Exclusive"),
+            same_thread: names.contains(&"SameThread") || names.contains(&"MainThread"),
+            main_thread: names.contains(&"MainThread"),
+        }
+    }
+
+    fn violates(self, allowed: &[&str]) -> bool {
+        (self.exclusive && !allowed.contains(&"Exclusive"))
+            || (self.same_thread && !allowed.contains(&"SameThread"))
+            || (self.main_thread && !allowed.contains(&"MainThread"))
+    }
+}
+
 /// The row of a fn value as seen at one point of the module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Row {
     /// A closure literal or a named fn: the row IS the value's row.
-    Exact { marked: bool },
+    Exact { marked: Marks },
     /// A value read from a slot (a parameter, a field, a channel, a local
     /// with a fn-type annotation): the row is a LOWER bound (D448 §2). It
-    /// proves the marker absent only by an explicit `forbid Exclusive`.
+    /// proves each marker absent only by an explicit prohibition.
     Slot {
         proven: bool,
         /// The marker effects the slot does NOT forbid (empty when proven).
@@ -3966,6 +4041,7 @@ enum Role {
 }
 
 struct Use {
+    boundary: Option<&'static str>,
     name: String,
     span: Span,
     role: Role,
@@ -4051,23 +4127,38 @@ enum ValueKind {
 /// closure literal written in it, every use of a name. Lookups are positional
 /// — a use resolves to the latest declaration of that name before it.
 struct Frame<'a> {
+    same_owner_edges: HashSet<Span>,
+    thread_sites: Vec<(&'a Expr, Option<&'static str>)>,
     decls: Vec<Decl<'a>>,
     closures: Vec<ClosureInfo>,
+    boundaries: Vec<Span>,
+    groups: Vec<Span>,
+    loops: Vec<Span>,
     uses: Vec<Use>,
     generics: Vec<GenericParam>,
     receiver_type: Option<TypeRef>,
     /// The values of the frame's own `return`s (and of its trailing
     /// expressions), for what the fn returns.
     returns: Vec<&'a Expr>,
+    scopes: Vec<Span>,
+    values: Vec<&'a Expr>,
+    sends: Vec<&'a Expr>,
+    throws: Vec<&'a Expr>,
+    fail_handlers: Vec<owner::Catch<'a>>,
+    receiver_uses: Vec<(Span, bool)>,
 }
 
 // ── Sites: what the collector hands the judge, in source order ────────────
 
-/// A `with` block open around a site, identified by its handler's span start.
-type WithId = usize;
+/// A `with` block open around a site, identified by the full handler span across files.
+type WithId = Span;
 
 enum Site<'a> {
+    LocalAssign { target: &'a Expr, value: &'a Expr },
     Call {
+        id: ExprId,
+        call: &'a Expr,
+        withs: Vec<WithId>,
         func: &'a Expr,
         args: Vec<&'a Expr>,
         /// The row of a trailing `fn(..) { .. }` closure, by its span.
@@ -4306,6 +4397,10 @@ fn render_fn_row(ty: &TypeRef) -> String {
 /// The marker effects that no entry of `names` forbids — neither as the
 /// marker's own name, nor through the bound of the row variable it names.
 /// Empty: every marker is forbidden.
+fn forbids_marker(name: &str, marker: &str) -> bool {
+    name == marker || (name == "SameThread" && marker == "MainThread")
+}
+
 fn unforbidden_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[&'static str]) -> Vec<&'static str> {
     markers
         .iter()
@@ -4313,11 +4408,11 @@ fn unforbidden_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[
             let m = **m;
             !names.iter().any(|f| {
                 let Some(n) = effect_name(f) else { return false };
-                n == m
+                forbids_marker(n, m)
                     || generics
                         .iter()
                         .find(|g| g.name == n)
-                        .map(|g| g.forbid.iter().any(|x| effect_name(x).as_deref() == Some(m)))
+                        .map(|g| g.forbid.iter().any(|x| effect_name(x).is_some_and(|name| forbids_marker(name, m))))
                         .unwrap_or(false)
             })
         })
@@ -4338,7 +4433,7 @@ fn unbound_markers(names: &[TypeRef], generics: &[GenericParam], markers: &[&'st
             !generics
                 .iter()
                 .filter(|g| names.iter().any(|f| effect_name(f).as_deref() == Some(g.name.as_str())))
-                .any(|g| g.forbid.iter().any(|x| effect_name(x).as_deref() == Some(m)))
+                .any(|g| g.forbid.iter().any(|x| effect_name(x).is_some_and(|name| forbids_marker(name, m))))
         })
         .copied()
         .collect()
@@ -4432,6 +4527,7 @@ fn carrier_fn_type_inner(
 /// Does a (chain of) carrier(s) declare a row variable that forbids the
 /// marker? `Handler[E forbid Exclusive] fn(int) E -> int` — yes; the bound
 /// travels to every instantiation of the name.
+#[cfg(test)]
 fn carrier_row_variable_forbids(
     ty: &TypeRef,
     type_decls: &HashMap<String, &TypeDecl>,
@@ -4451,7 +4547,7 @@ fn carrier_unforbidden(
     markers: &[&'static str],
 ) -> Vec<&'static str> {
     let forbidden = carrier_forbidden_names(ty, type_decls, depth);
-    markers.iter().filter(|m| !forbidden.contains(**m)).copied().collect()
+    markers.iter().filter(|m| !forbidden.iter().any(|n| forbids_marker(n, m))).copied().collect()
 }
 
 fn carrier_forbidden_names(
@@ -4512,7 +4608,7 @@ fn fn_row_of_type_in(
     // `Handler[E forbid Exclusive] fn(int) E -> int` is proven for EVERY
     // instantiation, and a written argument (`Handler[Io]`) says nothing
     // about the bound — it is read off the declaration, not the expansion.
-    let carrier_bound = expanded.is_some() && carrier_row_variable_forbids(ty, type_decls, 0, markers);
+    let carrier_missing = expanded.as_ref().map(|_| carrier_unforbidden(ty, type_decls, 0, markers));
     // A written argument (`Open[E]`, `E` being the frame's row variable) is
     // the frame's name; an unwritten one is the carrier's own parameter.
     let unwritten = matches!(peel_ty(ty), TypeRef::Named { generics: args, .. } if args.is_empty());
@@ -4538,8 +4634,8 @@ fn fn_row_of_type_in(
     let by_effects = unbound_markers(effects, &vars, markers);
     let mut missing: Vec<&'static str> =
         by_forbid.iter().filter(|m| by_effects.contains(m)).copied().collect();
-    if carrier_bound {
-        missing.clear();
+    if let Some(open) = carrier_missing {
+        missing.retain(|m| open.contains(m));
     }
     Some(Row::Slot { proven: missing.is_empty(), missing, what, param })
 }
@@ -4728,15 +4824,27 @@ impl<'a> Collector<'a> {
         };
         Collector {
             frame: Frame {
+                same_owner_edges: HashSet::new(),
+                thread_sites: Vec::new(),
                 decls,
                 closures: Vec::new(),
+                boundaries: Vec::new(),
+                groups: Vec::new(),
+                loops: Vec::new(),
                 uses: Vec::new(),
                 generics,
                 receiver_type,
                 returns: Vec::new(),
+                scopes: Vec::new(),
+                values: Vec::new(),
+                sends: Vec::new(),
+                throws: Vec::new(),
+                fail_handlers: Vec::new(),
+                receiver_uses: Vec::new(),
             },
             sites: Vec::new(),
-            bd: None,
+            // D172 offloads the entire function body to the blocking pool.
+            bd: fd.filter(|f| f.blocking_attr).map(|_| "#thread(pool)"),
             withs_stack: Vec::new(),
             forbids,
             fd,
@@ -4810,12 +4918,19 @@ impl<'a> Collector<'a> {
     }
 
     fn note_closure_expr(&mut self, e: &'a Expr, bound: Option<Span>, bound_name: Option<String>, role: Role) {
+        // A let-binding records its closure before visiting the initializer.
+        // Walking the same expression must retain the declaration and name,
+        // rather than registering an anonymous twin at the same span.
+        if self.frame.closures.last().is_some_and(|c| c.bound.is_some() && c.span == e.span) {
+            return;
+        }
         let mut free = HashSet::new();
         super::capture_scan_expr(e, &mut HashSet::new(), &mut free);
         self.note_closure(e.span, free, bound, bound_name, role == Role::Call, role == Role::Return);
     }
 
     fn block(&mut self, b: &'a Block, ic: usize) {
+        self.frame.scopes.push(b.span);
         for s in &b.stmts {
             self.stmt(s, ic);
         }
@@ -4830,6 +4945,11 @@ impl<'a> Collector<'a> {
             }
             self.expr(t, role, ic);
         }
+    }
+
+    fn throw_value(&mut self, value: &'a Expr, ic: usize) {
+        self.frame.throws.push(value);
+        self.expr(value, Role::Read, ic);
     }
 
     fn stmt(&mut self, s: &'a Stmt, ic: usize) {
@@ -4851,11 +4971,16 @@ impl<'a> Collector<'a> {
             Stmt::Assign { target, value, .. } => {
                 if let ExprKind::Member { obj, name } = &target.kind {
                     self.sites.push(Site::FieldAssign { obj, field: name, value });
+                } else {
+                    self.sites.push(Site::LocalAssign { target, value });
                 }
                 self.expr(target, Role::Mut, ic);
                 self.expr(value, Role::Read, ic);
             }
             Stmt::TupleAssign { lhs, rhs, .. } => {
+                for (target, value) in lhs.iter().zip(rhs) {
+                    self.sites.push(Site::LocalAssign { target, value });
+                }
                 for e in lhs {
                     self.expr(e, Role::Mut, ic);
                 }
@@ -4863,7 +4988,7 @@ impl<'a> Collector<'a> {
                     self.expr(e, Role::Read, ic);
                 }
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value {
                     // A `return` of the frame itself hands its value over;
                     // one written in a nested body does not.
@@ -4874,12 +4999,14 @@ impl<'a> Collector<'a> {
                     self.expr(v, role, ic);
                 }
             }
-            Stmt::Throw { value, .. } => self.expr(value, Role::Read, ic),
+            Stmt::Throw { value, .. } => self.throw_value(value, ic),
             Stmt::Defer { body, .. } => self.expr(body, Role::Read, ic + 1),
-            Stmt::ConsumeScope { binding, init, body, span, .. } => {
+            Stmt::ConsumeScope { binding, init, body, .. } => {
+                // The binding becomes visible at the opening brace, not
+                // after the full statement. Keep its extent in this block.
                 self.frame.decls.push(Decl {
                     name: binding.clone(),
-                    span: *span,
+                    span: Span { end: body.span.start, ..body.span },
                     mutable: true,
                     is_param: false,
                     ty: None,
@@ -4894,7 +5021,7 @@ impl<'a> Collector<'a> {
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => self.expr(expr, Role::Read, ic),
             // Constants, control transfer and proof steps carry no fn value
             // that crosses anything.
-            Stmt::Const(_) | Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Const(_) | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         }
     }
@@ -4940,18 +5067,59 @@ impl<'a> Collector<'a> {
 
     /// A fiber boundary is entered: the handlers of every `with` block open
     /// around it are judged, once each.
-    fn enter_boundary(&mut self) {
+    fn task_boundary(&self, mode: Option<crate::ast::TaskPlacement>, plain: &'static str) -> &'static str {
+        use crate::ast::TaskPlacement::*;
+        match mode {
+            None => plain,
+            Some(Main) => "#thread(main)",
+            Some(Same) if self.bd == Some("#thread(main)") || (self.bd.is_none()
+                && self.fd.is_some_and(|fd| owner::main_thread(fd)
+                    || (fd.name == "main" && fd.receiver.is_none()))) => "#thread(main)",
+            Some(Same) => "#thread(same)",
+            Some(New) => "#thread(new)",
+            Some(Pool) => "#thread(pool)",
+        }
+    }
+
+    fn placed_boundary(&mut self, span: Span, mode: Option<crate::ast::TaskPlacement>,
+                       plain: &'static str) -> &'static str {
+        use crate::ast::TaskPlacement::*;
+        let target = self.task_boundary(mode, plain);
+        if mode == Some(Same) || (mode == Some(Main)
+            && self.task_boundary(Some(Same), plain) == "#thread(main)") {
+            self.frame.same_owner_edges.insert(span);
+        }
+        target
+    }
+
+    fn enter_boundary(&mut self, span: Span) {
+        self.frame.boundaries.push(span);
         self.sites.push(Site::Boundary { withs: self.withs_stack.clone() });
     }
 
     fn expr(&mut self, e: &'a Expr, role: Role, ic: usize) {
+        if matches!(e.kind, ExprKind::RecordLit { .. } | ExprKind::Call { .. } | ExprKind::Ident(_)
+            | ExprKind::Unary { op: crate::ast::UnOp::AddrOf | crate::ast::UnOp::RawAddrOf, .. }
+            | ExprKind::RefArg(_)) {
+            self.frame.thread_sites.push((e, self.bd));
+        }
+        match &e.kind {
+            ExprKind::For { .. } | ExprKind::Loop { .. } | ExprKind::While { .. }
+            | ExprKind::WhileLet { .. } => self.frame.loops.push(e.span),
+            ExprKind::Supervised { body, .. } => self.frame.groups.push(body.span),
+            _ => {}
+        }
         // `Role::Return` is the frame's own: a `return` written in a nested
         // body hands its value to that body, not out of the frame.
         let role = if role == Role::Return && ic != 0 { Role::Read } else { role };
+        if role != Role::Call && matches!(e.kind, ExprKind::Ident(_) | ExprKind::Path(_) | ExprKind::Member { .. }) {
+            self.frame.values.push(e);
+        }
         match &e.kind {
             ExprKind::Ident(name) => {
-                self.frame.uses.push(Use { name: name.clone(), span: e.span, role, depth: ic });
+                self.frame.uses.push(Use { name: name.clone(), span: e.span, role, depth: ic, boundary: self.bd });
             }
+            ExprKind::SelfAccess => self.frame.receiver_uses.push((e.span, self.bd.is_some())),
             ExprKind::ClosureLight { body, .. } => {
                 self.note_closure_expr(e, None, None, role);
                 match body {
@@ -5007,6 +5175,9 @@ impl<'a> Collector<'a> {
                     _ => None,
                 };
                 self.sites.push(Site::Call {
+                    id: e.id,
+                    call: e,
+                    withs: self.withs_stack.clone(),
                     func,
                     args: args.iter().map(|a| a.expr()).collect(),
                     trailing_fn,
@@ -5069,6 +5240,7 @@ impl<'a> Collector<'a> {
                 self.else_(else_, role, ic);
             }
             ExprKind::IfLet { pattern, scrutinee, guard, then, else_ } => {
+                self.frame.scopes.push(Span { end: then.span.end, ..e.span });
                 self.note_decls(pattern, None, Some(Src::Recv(scrutinee)), false, ic);
                 self.expr(scrutinee, Role::Read, ic);
                 if let Some(g) = guard {
@@ -5081,6 +5253,7 @@ impl<'a> Collector<'a> {
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee, Role::Read, ic);
                 for arm in arms {
+                    self.frame.scopes.push(arm.span);
                     self.note_decls(&arm.pattern, None, Some(Src::Recv(scrutinee)), false, ic);
                     if let Some(g) = &arm.guard {
                         self.expr(g, Role::Read, ic);
@@ -5099,7 +5272,7 @@ impl<'a> Collector<'a> {
             ExprKind::ParallelFor { pattern, iter, body, .. } => {
                 self.note_decls(pattern, None, Some(Src::Iter(iter)), false, ic);
                 self.expr(iter, Role::Read, ic);
-                self.enter_boundary();
+                self.enter_boundary(e.span);
                 let saved = self.bd;
                 self.bd = Some("parallel for");
                 self.block(body, ic + 1);
@@ -5110,6 +5283,7 @@ impl<'a> Collector<'a> {
                 self.block(body, ic);
             }
             ExprKind::WhileLet { pattern, scrutinee, guard, body, .. } => {
+                self.frame.scopes.push(Span { end: body.span.end, ..e.span });
                 self.note_decls(pattern, None, Some(Src::Recv(scrutinee)), false, ic);
                 self.expr(scrutinee, Role::Read, ic);
                 if let Some(g) = guard {
@@ -5138,6 +5312,7 @@ impl<'a> Collector<'a> {
                             self.expr(chan, Role::Read, ic);
                         }
                         SelectOp::Send { chan, value } => {
+                            self.frame.sends.push(value);
                             self.expr(chan, Role::Read, ic);
                             self.expr(value, Role::Read, ic);
                         }
@@ -5152,7 +5327,10 @@ impl<'a> Collector<'a> {
             ExprKind::With { bindings, body } => {
                 let open = self.withs_stack.len();
                 for b in bindings {
-                    let id = b.handler.span.start;
+                    if effect_name(&b.effect) == Some("Fail") {
+                        owner::note_catch(&mut self.frame, b, body.span, ic);
+                    }
+                    let id = b.handler.span;
                     self.withs_stack.push(id);
                     self.sites.push(Site::Handler { handler: &b.handler, with: id });
                     self.expr(&b.handler, Role::Read, ic);
@@ -5161,16 +5339,20 @@ impl<'a> Collector<'a> {
                 self.withs_stack.truncate(open);
             }
             ExprKind::Spawn(inner) => {
-                self.enter_boundary();
+                self.enter_boundary(e.span);
                 let saved = self.bd;
-                self.bd = Some("spawn");
+                let mode = match &inner.kind {
+                    ExprKind::Block(b) => b.placement,
+                    _ => None,
+                };
+                self.bd = Some(self.placed_boundary(e.span, mode, "spawn"));
                 self.expr(inner, Role::Read, ic + 1);
                 self.bd = saved;
             }
             ExprKind::Detach(b) => {
-                self.enter_boundary();
+                self.enter_boundary(e.span);
                 let saved = self.bd;
-                self.bd = Some("detach");
+                self.bd = Some(self.placed_boundary(e.span, b.placement, "detach"));
                 self.block(b, ic + 1);
                 self.bd = saved;
             }
@@ -5188,7 +5370,7 @@ impl<'a> Collector<'a> {
                 }
                 self.block(body, ic);
             }
-            ExprKind::Block(b) => self.block(b, ic),
+            ExprKind::Block(b) => self.branch(b, role, ic, true),
             ExprKind::ArrayLit(elems) => {
                 for el in elems {
                     match el {
@@ -5233,7 +5415,7 @@ impl<'a> Collector<'a> {
                     }
                 }
             }
-            ExprKind::Throw(x) => self.expr(x, Role::Read, ic),
+            ExprKind::Throw(x) => self.throw_value(x, ic),
             ExprKind::Interrupt(v) => {
                 if let Some(x) = v {
                     self.expr(x, Role::Read, ic);
@@ -5269,8 +5451,7 @@ impl<'a> Collector<'a> {
 /// closure it returns is known, or it is not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RetVerdict {
-    Clean,
-    Marked,
+    Known(Marks),
     Unknown,
 }
 
@@ -5286,6 +5467,19 @@ struct JudgeCtx<'a> {
     type_decls: &'a HashMap<String, &'a TypeDecl>,
     fn_decls: &'a HashMap<String, Vec<&'a FnDecl>>,
     resolved_types: &'a HashMap<ExprId, super::ResolvedType>,
+    targets: HashMap<ExprId, &'a FnDecl>,
+    resolved: &'a HashMap<ExprId, Span>,
+    by_span: HashMap<Span, &'a FnDecl>,
+    affine: HashSet<Span>,
+    /// Calls whose resolved target requires `SameThread` with THESE actuals
+    /// (D493 §3: «для вызываемого параметра требование зависит от
+    /// фактического значения»). The callee's declaration alone is not marked.
+    same_thread_calls: owner::CallMarks,
+    /// The named fns requiring `SameThread` with NO actual written — every
+    /// call of them is in `same_thread_calls`, and so is their value.
+    same_thread_decls: HashSet<Span>,
+    isolated: HashSet<ExprId>,
+    launches: HashSet<ExprId>,
     all: &'a [Collected<'a>],
     /// A named fn's declaration, by address, to its collected frame.
     frame_of: HashMap<usize, usize>,
@@ -5294,20 +5488,24 @@ struct JudgeCtx<'a> {
 }
 
 struct Judge<'a> {
+    /// Actual callable arguments indexed by declaration, local to this invocation.
+    actuals: HashMap<usize, Row>,
+    instance: owner::Instance,
     f: &'a Frame<'a>,
     cx: &'a JudgeCtx<'a>,
-    marked: std::cell::RefCell<HashMap<Span, bool>>,
+    marked: std::cell::RefCell<HashMap<Span, Marks>>,
     marking: std::cell::RefCell<Vec<Span>>,
     judged_handlers: HashSet<WithId>,
+    // Sites refused because the value's row carries `Exclusive`.
+    row_exclusive: HashSet<Span>,
     errors: Vec<crate::diag::Diagnostic>,
 }
 
-/// `Unknown` over `Marked` over `Clean`.
+/// Any unknown return keeps the result unknown.
 fn worst_of(vs: impl IntoIterator<Item = RetVerdict>) -> RetVerdict {
-    vs.into_iter().fold(RetVerdict::Clean, |worst, v| match (worst, v) {
-        (RetVerdict::Unknown, _) | (_, RetVerdict::Unknown) => RetVerdict::Unknown,
-        (RetVerdict::Marked, _) | (_, RetVerdict::Marked) => RetVerdict::Marked,
-        _ => RetVerdict::Clean,
+    vs.into_iter().fold(RetVerdict::Known(Marks::default()), |a, b| match (a, b) {
+        (RetVerdict::Known(x), RetVerdict::Known(y)) => RetVerdict::Known(x.union(y)),
+        _ => RetVerdict::Unknown,
     })
 }
 
@@ -5612,6 +5810,9 @@ impl<'a> Judge<'a> {
 
     /// The named fn a call resolves to by name and arity.
     fn callee_decl(&self, func: &Expr, argc: Option<usize>) -> Option<&'a FnDecl> {
+        if let Some(fd) = self.cx.targets.get(&func.id) {
+            return Some(*fd);
+        }
         let (name, recv): (&str, Option<String>) = match &func.kind {
             ExprKind::TurboFish { base, .. } => return self.callee_decl(base, argc),
             ExprKind::Ident(n) => {
@@ -5661,17 +5862,38 @@ impl<'a> Judge<'a> {
         };
         let candidates = self.cx.fn_decls.get(name)?;
         let recv = recv.as_deref();
-        candidates.iter().copied().find(|fd| {
-            let arity = |fd: &FnDecl| argc.map(|n| fd.params.len() == n).unwrap_or(true);
-            match recv {
-                Some(t) => fd.receiver.as_ref().map(|r| r.type_name == t).unwrap_or(false) && arity(fd),
-                None => fd.receiver.is_none() && arity(fd),
-            }
-        })
+        let mut matching = candidates.iter().copied().filter(|fd| match recv {
+            Some(t) => fd.receiver.as_ref().is_some_and(|r| r.type_name == t),
+            None => fd.receiver.is_none(),
+        });
+        let Some(n) = argc else { return matching.next() };
+        // Without a resolved target, preserve the exact-arity lookup. Only
+        // infer a shorter call when defaults identify a unique declaration.
+        if let Some(fd) = matching.clone().find(|fd| fd.params.len() == n) {
+            return Some(fd);
+        }
+        let mut optional = matching.filter(|fd| {
+            n < fd.params.len() && fd.params[n..].iter().all(|p| p.default.is_some())
+        });
+        let fd = optional.next()?;
+        optional.next().is_none().then_some(fd)
     }
 
     fn row_of_decl(&self, di: usize, depth: u32) -> Option<Row> {
+        if let Some(row) = self.actuals.get(&di) {
+            return Some(row.clone());
+        }
         let d = &self.f.decls[di];
+        // An initializer is no longer an exact description after a write.
+        // Fall back to the slot contract, checked on every assignment.
+        if d.mutable && self.cx.all[self.instance.frame].sites.iter().any(|site| {
+            let Site::LocalAssign { target, .. } = site else { return false };
+            matches!(&target.kind, ExprKind::Ident(name) if self.decl_at(name, target.span.start) == Some(di))
+        }) {
+            return d.ty.as_ref().and_then(|ty| {
+                slot_of_type(ty, self.cx.type_decls, &self.f.generics, "a reassigned binding")
+            }).or_else(|| d.init.and_then(|e| self.resolved_fn_slot(e, "a reassigned binding")));
+        }
         if let Some(ty) = &d.ty {
             let what = if d.is_param {
                 format!("parameter `{}`", d.name)
@@ -5848,10 +6070,18 @@ impl<'a> Judge<'a> {
         if depth > 16 {
             return None;
         }
+        if matches!(e.kind, ExprKind::Member { .. } | ExprKind::Ident(_)) {
+            if let Some(fd) = self.cx.resolved.get(&e.id).and_then(|span| self.cx.by_span.get(span)) {
+                return Some(Row::Exact { marked: self.decl_marked(fd) });
+            }
+        }
         match &e.kind {
             ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) | ExprKind::Lambda { .. } => {
                 Some(Row::Exact { marked: self.closure_marked(e.span) })
             }
+            ExprKind::SelfAccess => slot_of_type(
+                self.f.receiver_type.as_ref()?, self.cx.type_decls, &self.f.generics, "the receiver",
+            ),
             ExprKind::HandlerLit { .. } => Some(Row::Exact { marked: self.closure_marked(e.span) }),
             // Plan 279 П29 (the old `NOVA_FIBER_INDIRECT` path is gone): a
             // binding this pass reads no row for — a name bound by a
@@ -5862,14 +6092,14 @@ impl<'a> Judge<'a> {
             ExprKind::Ident(name) => match self.decl_at(name, e.span.start) {
                 Some(di) => self.row_of_decl(di, depth)
                     .or_else(|| self.resolved_fn_slot(e, &format!("the local `{name}`"))),
-                None => self.cx.fn_decls.get(name).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
+                None => self.cx.fn_decls.get(name).map(|c| Row::Exact { marked: self.decl_marked(c[0]) }),
             },
             ExprKind::Path(p) => {
                 let n = p.last()?;
                 match self.decl_at(n, e.span.start) {
                     Some(di) => self.row_of_decl(di, depth)
                         .or_else(|| self.resolved_fn_slot(e, &format!("the local `{n}`"))),
-                    None => self.cx.fn_decls.get(n).map(|c| Row::Exact { marked: Self::decl_marked(c[0]) }),
+                    None => self.cx.fn_decls.get(n).map(|c| Row::Exact { marked: self.decl_marked(c[0]) }),
                 }
             }
             ExprKind::Member { obj, name } => {
@@ -5881,15 +6111,33 @@ impl<'a> Judge<'a> {
             }
             ExprKind::TurboFish { base, .. } => self.row_of_expr(base, depth + 1),
             ExprKind::Try(inner) | ExprKind::RefArg(inner) => self.row_of_expr(inner, depth + 1),
-            ExprKind::Call { func, .. } => {
+            ExprKind::Call { func, args, trailing } => {
+                if let Some(fd) = self.cx.targets.get(&func.id) {
+                    if let Some(verdict) = self.instantiated_return(fd, args, trailing.is_some(), depth) {
+                        if let RetVerdict::Known(marked) = verdict {
+                            return Some(Row::Exact { marked });
+                        }
+                        return fd.return_type.as_ref().and_then(|ret| {
+                            slot_of_type(ret, self.cx.type_decls, &fd.generics, "a factory result")
+                        }).or_else(|| self.resolved_fn_slot(e, "an unknown factory result"));
+                    }
+                }
                 // A closure that left its frame through a return of a named
                 // fn of this module: the row it was created with (plan 279
                 // P12, holders counted at creation).
                 let picked = self.callee_decl(func, None);
                 match self.verdict_of_call(func, picked) {
-                    RetVerdict::Clean => return Some(Row::Exact { marked: false }),
-                    RetVerdict::Marked => return Some(Row::Exact { marked: true }),
+                    RetVerdict::Known(marked) => return Some(Row::Exact { marked }),
                     RetVerdict::Unknown => {}
+                }
+                // A callable parameter or field is opaque. Only the result
+                // row constrains what comes out, never the factory's own row.
+                if picked.is_none() {
+                    if let Some(ty) = self.expr_type(func, depth + 1) {
+                        if let Some(row) = self.factory_result(&ty, &self.f.generics) {
+                            return Some(row);
+                        }
+                    }
                 }
                 // A factory of this frame — a closure whose body evaluates
                 // to a closure (`ro inner = mk()` with `ro mk = || { || { .. } }`):
@@ -5905,7 +6153,9 @@ impl<'a> Judge<'a> {
                     });
                 }
                 // Any other return: the declared return row is a slot.
-                let fd = picked?;
+                let Some(fd) = picked else {
+                    return self.resolved_fn_slot(e, "an indirect call result");
+                };
                 let ret = fd.return_type.as_ref()?;
                 slot_of_type(ret, self.cx.type_decls, &fd.generics, &format!("the return of `{}`", fd.name))
                     // No declared return row: the checker's type of the call.
@@ -5931,19 +6181,26 @@ impl<'a> Judge<'a> {
         }
     }
 
-    fn decl_marked(fd: &FnDecl) -> bool {
-        fd.effects.iter().any(|x| effect_name(x).as_deref().is_some_and(|n| markers().contains(&n)))
+    fn decl_marked(&self, fd: &FnDecl) -> Marks {
+        Marks {
+            exclusive: fd.effects.iter().any(|e| effect_name(e).as_deref() == Some("Exclusive")),
+            main_thread: owner::main_thread(fd),
+            same_thread: !owner::dedicated(fd)
+                && (self.cx.affine.contains(&fd.span)
+                    || self.cx.same_thread_decls.contains(&fd.span)),
+        }
     }
+
 
     // ── Э3.б: the marker of a closure literal ──────────────────────────
 
-    fn closure_marked(&self, span: Span) -> bool {
+    fn closure_marked(&self, span: Span) -> Marks {
         if let Some(m) = self.marked.borrow().get(&span) {
             return *m;
         }
-        let Some(idx) = self.f.closures.iter().position(|c| c.span == span) else { return false };
+        let Some(idx) = self.f.closures.iter().position(|c| c.span == span) else { return Marks::default() };
         if self.marking.borrow().contains(&span) {
-            return false;
+            return Marks::default();
         }
         // A closure created earlier cannot capture one created later, so a
         // closure never waits on its own verdict here.
@@ -5954,23 +6211,41 @@ impl<'a> Judge<'a> {
         m
     }
 
-    fn infer_closure(&self, idx: usize) -> bool {
+    fn infer_closure(&self, idx: usize) -> Marks {
         let c = &self.f.closures[idx];
+        let mut marks = Marks::default();
+        marks.main_thread = self.cx.all[self.instance.frame].sites.iter().any(|site| {
+            let Site::Call { func, .. } = site else { return false };
+            c.span.start <= func.span.start && func.span.end <= c.span.end
+                && self.cx.targets.get(&func.id).is_some_and(|fd| owner::main_thread(fd))
+        });
+        marks.same_thread = !self.cx.affine.is_empty()
+            && self.cx.all[self.instance.frame].sites.iter().any(|site| {
+                let Site::Call { id, func, .. } = site else { return false };
+                c.span.start <= func.span.start && func.span.end <= c.span.end
+                    && (self.cx.targets.get(&func.id).is_some_and(|fd| self.cx.affine.contains(&fd.span))
+                        // D493 §3: the call hands `SameThread` to an invoked parameter
+                        || self.cx.same_thread_calls.requires_owner(id, &self.instance))
+            });
         for name in &c.free {
             let Some(di) = self.decl_at(name, c.span.start) else { continue };
             // A captured fn value: the marker travels with it (D493 §4).
-            if matches!(self.row_of_decl(di, 0), Some(Row::Exact { marked: true })) {
-                return true;
+            if let Some(row) = self.row_of_decl(di, 0) {
+                match row {
+                    Row::Exact { marked } => marks = marks.union(marked),
+                    Row::Slot { missing, .. } => marks = marks.union(Marks::from_names(&missing)),
+                }
+                continue;
             }
             let mutable = self.f.decls[di].mutable;
             match self.value_kind(self.decl_ty(di, 0), mutable) {
                 ValueKind::Managed => {}
                 // A binding of a type this pass cannot see, `ro` too.
-                ValueKind::Undecided | ValueKind::UndecidedRo => return true,
+                ValueKind::Undecided | ValueKind::UndecidedRo => { marks.exclusive = true; continue; }
                 _ => continue,
             };
             if self.touched_after(di, c.span) || self.other_closure_captures(idx, di) || self.escapes(idx) {
-                return true;
+                marks.exclusive = true;
             }
             // A returned closure leaves its frame — a `mut` parameter of
             // that frame does not: the caller's own binding holds it still,
@@ -5980,10 +6255,10 @@ impl<'a> Judge<'a> {
             // touch is marked above): two readers are the table's single
             // holder (plan 279 P15, the boundary of the P12 rule).
             if c.returned && self.f.decls[di].is_param && mutable {
-                return true;
+                marks.exclusive = true;
             }
         }
-        false
+        marks
     }
 
     /// The frame uses the name again after the closure is created, in a way
@@ -6038,6 +6313,64 @@ impl<'a> Judge<'a> {
 
 // ── what a named fn returns ─────────────────────────────────────────
 
+/// for_frame owns fresh actuals and closure marks. Only
+/// verdict_of writes the shared cache, from a frame with empty actuals.
+/// Regression: spec_tests/conformance/neg/p279_relay/sequence.nv.
+/// Substitute only for the resolved declaration. A summary containing actuals
+/// must never enter the declaration-only cache, including its closure marks. [INV-PROPERTY]
+fn call_frame(&self, fd: &'a FnDecl, args: &'a [crate::ast::CallArg], trailing: bool, depth: u32) -> Option<Judge<'a>> {
+    let key = std::ptr::from_ref(fd) as usize;
+    let frame = *self.cx.frame_of.get(&key)?;
+    let mut callee = self.for_frame(frame);
+    callee.instance = self.instance.for_call(self.cx, frame, fd, args, trailing);
+    for (pos, arg) in args.iter().enumerate() {
+        if arg.is_spread() { break; }
+        let Some(index) = Self::parameter_index(fd, pos, arg) else { continue };
+        let Some(p) = fd.params.get(index) else { continue };
+        if p.is_mut || !matches!(peel_ty(&p.ty), TypeRef::Func { .. }) { continue; }
+        if let Some(row) = self.row_of_expr(arg.expr(), depth + 1) {
+            callee.actuals.insert(index, row);
+        }
+    }
+    Some(callee)
+}
+
+/// D102 permits a default to refer to an earlier parameter. Resolve each
+/// omitted value in declaration order, using the actuals of this call only.
+/// A mutable parameter cannot be treated as an immutable substitution.
+fn bind_default(
+    &self, callee: &mut Option<Judge<'a>>, index: usize, p: &Param, value: &'a Expr, depth: u32,
+) -> Option<Row> {
+    let row = self.default_row(callee.as_ref(), p, value, depth)?;
+    if !p.is_mut && matches!(peel_ty(&p.ty), TypeRef::Func { .. }) {
+        if let Some(frame) = callee {
+            frame.actuals.insert(index, row.clone());
+        }
+    }
+    Some(row)
+}
+
+fn instantiated_return(
+    &self, fd: &'a FnDecl, args: &'a [crate::ast::CallArg], trailing_fn: bool, depth: u32,
+) -> Option<RetVerdict> {
+    if !fd.params.iter().any(|p| matches!(peel_ty(&p.ty), TypeRef::Func { .. })) {
+        return None;
+    }
+    let key = std::ptr::from_ref(fd) as usize;
+    let mut frame = self.call_frame(fd, args, trailing_fn, depth);
+    for (index, p, value) in Self::default_args(fd, args, trailing_fn) {
+        if p.is_mut || !matches!(peel_ty(&p.ty), TypeRef::Func { .. }) { continue; }
+        self.bind_default(&mut frame, index, p, value, depth + 1);
+    }
+    let callee = frame?;
+    if callee.actuals.is_empty() { return None; }
+    if self.cx.judging.borrow().contains(&key) { return Some(RetVerdict::Unknown); }
+    self.cx.judging.borrow_mut().push(key);
+    let verdict = callee.returned_row();
+    self.cx.judging.borrow_mut().pop();
+    Some(verdict)
+}
+
 fn verdict_of(&self, fd: &'a FnDecl) -> RetVerdict {
     let key = std::ptr::from_ref(fd) as usize;
     if let Some(v) = self.cx.verdicts.borrow().get(&key) {
@@ -6057,6 +6390,9 @@ fn verdict_of(&self, fd: &'a FnDecl) -> RetVerdict {
 
 /// Every named fn a call resolves to must answer the same.
 fn verdict_of_call(&self, func: &Expr, picked: Option<&'a FnDecl>) -> RetVerdict {
+    if let Some(fd) = self.cx.targets.get(&func.id) {
+        return self.verdict_of(fd);
+    }
     let Some(fd) = picked else { return RetVerdict::Unknown };
     let name = match &func.kind {
         ExprKind::TurboFish { base, .. } => return self.verdict_of_call(base, picked),
@@ -6075,11 +6411,14 @@ fn verdict_of_call(&self, func: &Expr, picked: Option<&'a FnDecl>) -> RetVerdict
 
 fn for_frame(&self, ci: usize) -> Judge<'a> {
     Judge {
+        actuals: HashMap::new(),
+        instance: owner::Instance::unbound(ci),
         f: &self.cx.all[ci].frame,
         cx: self.cx,
         marked: std::cell::RefCell::new(HashMap::new()),
         marking: std::cell::RefCell::new(Vec::new()),
         judged_handlers: HashSet::new(),
+        row_exclusive: HashSet::new(),
         errors: Vec::new(),
     }
 }
@@ -6094,8 +6433,7 @@ fn returned_row(&self) -> RetVerdict {
     // A block, an `if`, a `match` is not a value of its own: its branches
     // are.
     worst_of(self.f.returns.iter().filter(|e| !is_branching(e)).map(|e| match self.row_of_expr(e, 0) {
-        Some(Row::Exact { marked: false }) => RetVerdict::Clean,
-        Some(Row::Exact { marked: true }) => RetVerdict::Marked,
+        Some(Row::Exact { marked }) => RetVerdict::Known(marked),
         _ => RetVerdict::Unknown,
     }))
 }
@@ -6103,24 +6441,37 @@ fn returned_row(&self) -> RetVerdict {
     // ── Э3.в: refusals ─────────────────────────────────────────────────
 
     fn refuse_boundary(&mut self, row: &Row, site: Span, bd: &str, callee: &str) {
-        let msg = match row {
-            Row::Exact { marked: false } | Row::Slot { proven: true, .. } => return,
-            Row::Exact { marked: true } => format!(
-                "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value's row \
-                 carries the marker effect `Exclusive` (D493 §4, amendment of 2026-12-08): \
-                 it holds an alias that needs exclusive access, and under M:N \
-                 scheduling this fiber may run concurrently with the frame that owns it. The author \
-                 does not write the marker: it is inferred where a closure is created over such an \
-                 alias (D4). Fix: {CURE}, or compute the result BEFORE `{bd}` and capture it `ro`."
+        // The second element says which cause the text reports: only the
+        // `Exclusive` one repeats the resource refusal of the same site.
+        let (msg, reports_exclusive) = match row {
+            Row::Slot { proven: true, .. } => return,
+            Row::Exact { marked } if *marked == Marks::default() => return,
+            Row::Exact { marked } if marked.same_thread => (
+                format!(
+                    "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body requires `SameThread` (D493). The boundary does not guarantee the owner thread."
+                ),
+                false,
             ),
-            Row::Slot { proven: false, param: Some(p), .. } => format!(
-                "[E_FIBER_UNSAFE_CALL] call to parameter `{p}` inside a `{bd}` body — the parameter \
-                 may carry `Exclusive`: its row does not forbid the marker, and it has no row \
-                 variable with the bound `[E forbid Exclusive]` (D493 §4, D446). \
-                 Fix: declare the parameter as `fn() forbid Exclusive -> ()`, or give the function \
-                 a row variable with that bound, so a marked argument is refused where it is passed."
+            Row::Exact { .. } => (
+                format!(
+                    "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value's row \
+                     carries the marker effect `Exclusive` (D493 §4, amendment of 2026-12-08): \
+                     it holds an alias that needs exclusive access, and under M:N \
+                     scheduling this fiber may run concurrently with the frame that owns it. The author \
+                     does not write the marker: it is inferred where a closure is created over such an \
+                     alias (D4). Fix: {CURE}, or compute the result BEFORE `{bd}` and capture it `ro`."
+                ),
+                true,
             ),
-            Row::Slot { proven: false, missing, what, param: None } => format!(
+            Row::Slot { proven: false, param: Some(p), missing, .. } => (
+                format!(
+                    "[E_FIBER_UNSAFE_CALL] call to parameter `{p}` inside a `{bd}` body is `Undecided`: the row lacks `forbid {}` (D493). The boundary requires every marker to be forbidden.",
+                    forbid_text(missing)
+                ),
+                false,
+            ),
+            Row::Slot { proven: false, missing, what, param: None } => (
+                format!(
                 "[E_FIBER_UNSAFE_CALL] call to `{callee}` inside a `{bd}` body — the value is read \
                  from {what}, and that row has no `forbid {}` (D493 §2, amendment of \
                  2026-12-08): for a marker effect a slot proves the marker absent \
@@ -6132,23 +6483,22 @@ fn returned_row(&self) -> RetVerdict {
                 if missing.len() > 1 { " — every marker effect of the table, not one of them" } else { "" },
                 missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", "),
                 forbid_text(missing)
+                ),
+                false,
             ),
         };
+        // `SameThread` and an unproven slot are other causes: their site
+        // keeps the resource refusal of the same call (No. 2577).
+        if reports_exclusive {
+            self.row_exclusive.insert(site);
+        }
         // Plan 279 Э3.г, Д4–Д5: the cure is a proposal, not an edit — it
         // changes a foreign signature (the choice between `forbid Exclusive`
         // and a row variable is the author's).
         let advice = match row {
-            Row::Exact { marked: true } => CURE,
-            Row::Slot { param: Some(_), .. } => {
-                "declare the parameter `fn(..) forbid Exclusive -> ..`, or give its function a row \
-                 variable whose bound contains `forbid Exclusive` (`[E forbid Exclusive]`); \
-                 `[E effects]` carries the effects of the actual value and none of its \
-                 prohibitions, so it does not prove the slot"
-            }
-            _ => {
-                "add `forbid Exclusive` to the row of the slot the value is read from, or \
-                 `[E forbid Exclusive]` to the function that declares it"
-            }
+            Row::Exact { marked } if marked.same_thread => "keep the call on its owner thread",
+            Row::Exact { .. } => CURE,
+            _ => "use `forbid Exclusive SameThread` on the slot or its row variable",
         };
         self.errors.push(
             crate::diag::Diagnostic::new(msg, site).with_suggestion(
@@ -6160,21 +6510,29 @@ fn returned_row(&self) -> RetVerdict {
     /// Д3: a value stored into a slot whose row forbids the marker. `code` is
     /// `E_FIBER_UNSAFE_ARG` at a contract and `E_FIBER_UNSAFE_CALL` where the
     /// store is itself a boundary (`send`).
-    fn refuse_unfit(&mut self, row: &Option<Row>, site: Span, value: &str, target: &str, code: &str) {
-        let msg = match row {
-            Some(Row::Exact { marked: true }) => format!(
-                "[{code}] {value} passed to {target} carries the marker effect \
-                 `Exclusive`, which that row forbids (`forbid Exclusive`; D493 §3–§4). \
-                 Fix: {CURE}."
-            ),
-            Some(Row::Slot { proven: false, missing, what, .. }) => unfit_undecided_msg(code, value, target, what, missing),
+    fn refuse_unfit(&mut self, row: &Option<Row>, allowed: &[&str], site: Span, value: &str, target: &str, code: &str) {
+        // The target may forbid a strict subset. Compare just that subset,
+        // even when a value comes from another partially bounded slot.
+        let (msg, advice) = match row {
+            Some(Row::Exact { marked }) if marked.violates(allowed) => {
+                let (name, advice) = if marked.main_thread && !allowed.contains(&"MainThread") {
+                    ("MainThread", "keep the value on the main thread")
+                } else if marked.same_thread && !allowed.contains(&"SameThread") {
+                    ("SameThread", "keep the value on its owner thread")
+                } else {
+                    ("Exclusive", CURE)
+                };
+                (format!(
+                    "[{code}] {value} passed to {target} carries the marker effect `{name}`, which that row forbids (`forbid {name}`; D493 §3–§4). Fix: {advice}."
+                ), advice.to_string())
+            }
+            Some(Row::Slot { missing, what, .. }) => {
+                let absent: Vec<_> = missing.iter().copied().filter(|m| !allowed.contains(m)).collect();
+                if absent.is_empty() { return; }
+                (unfit_undecided_msg(code, value, target, what, &absent),
+                 format!("add `forbid {}` to the source slot", forbid_text(&absent)))
+            }
             _ => return,
-        };
-        // Plan 279 Э3.г, Д3: no edit — the cure is `#share`, `consume` or
-        // an honest marker somewhere else (plan 279 «Диагностика и fixit»).
-        let advice = match row {
-            Some(Row::Exact { marked: true }) => CURE,
-            _ => "add `forbid Exclusive` to the row of the slot the value is read from",
         };
         self.errors.push(
             crate::diag::Diagnostic::new(msg, site).with_suggestion(
@@ -6208,15 +6566,128 @@ fn returned_row(&self) -> RetVerdict {
         }
     }
 
-    /// Д3 at a call: every parameter whose row is a `forbid Exclusive`
-    /// contract judges the argument written against it.
-    fn check_contract(&mut self, func: &Expr, args: &[&Expr], trailing_fn: Option<Span>) {
+    fn factory_result(&self, ty: &TypeRef, generics: &[GenericParam]) -> Option<Row> {
+        let TypeRef::Func { return_type: Some(ret), .. } = peel_ty(ty) else { return None };
+        slot_of_type(ret, self.cx.type_decls, generics, "the result of a callable slot")
+    }
+
+    // A closure's inferred function type can lose the result carrier. Use
+    // the checked return contract of its resolved tail call. The literal's
+    // own annotation alone cannot prove what it actually returns.
+    fn forwarded_factory_result(&self, value: &Expr) -> Option<Row> {
+        let tail = match &value.kind {
+            ExprKind::ClosureFull(sb) => match &sb.body {
+                FnBody::Expr(e) => e,
+                FnBody::Block(b) if b.stmts.is_empty() => b.trailing.as_deref()?,
+                _ => return None,
+            },
+            ExprKind::ClosureLight { body: ClosureBody::Expr(e), .. }
+            | ExprKind::Lambda { body: e, .. } => e,
+            _ => return None,
+        };
+        let ExprKind::Call { func, .. } = &tail.kind else { return None };
+        let fd = self.cx.targets.get(&func.id)?;
+        slot_of_type(fd.return_type.as_ref()?, self.cx.type_decls, &fd.generics, "the forwarded factory result")
+    }
+
+    /// Check the guarantee when writing a factory, before using it on a read.
+    fn check_factory_store(&mut self, slot: &TypeRef, generics: &[GenericParam], value: &Expr, code: &str) {
+        let Some(Row::Slot { missing, .. }) = self.factory_result(slot, generics) else { return };
+        if missing.len() == markers().len() { return; }
+        let row = self.expr_type(value, 0)
+            .and_then(|ty| self.factory_result(&ty, &self.f.generics))
+            .or_else(|| self.forwarded_factory_result(value))
+            .unwrap_or_else(|| Row::Slot {
+                proven: false, missing: markers().to_vec(),
+                what: "an unknown factory result".to_string(), param: None,
+            });
+        self.refuse_unfit(&Some(row), &missing, value.span, "this result", "the factory result slot", code);
+    }
+
+    /// D102: labels select formal parameters independently of argument order.
+    /// Both return-row instantiation and the D493 contract use this mapping.
+    fn parameter_index(fd: &FnDecl, pos: usize, arg: &crate::ast::CallArg) -> Option<usize> {
+        match arg.arg_name() {
+            Some(name) => fd.params.iter().position(|p| p.name == name),
+            None => Some(pos),
+        }
+    }
+
+    /// D102: what a call hands its callee beyond what is written —
+    /// `(parameter, default expression)` for every formal parameter left to
+    /// its default, in the parameters' order. The set of covered parameters
+    /// is collected through `parameter_index`, so a reordered labelled
+    /// argument covers its own parameter. A spread argument hides how many
+    /// positions it fills: past it nothing is inferred.
+    fn default_args(
+        fd: &'a FnDecl,
+        args: &[crate::ast::CallArg],
+        trailing_fn: bool,
+    ) -> Vec<(usize, &'a Param, &'a Expr)> {
+        let mut covered = Vec::new();
+        for (pos, arg) in args.iter().enumerate() {
+            if arg.is_spread() {
+                return Vec::new();
+            }
+            if let Some(index) = Self::parameter_index(fd, pos, arg) {
+                covered.push(index);
+            }
+        }
+        if trailing_fn {
+            covered.push(fd.params.len().saturating_sub(1));
+        }
+        fd.params
+            .iter()
+            .enumerate()
+            .filter_map(|(index, p)| {
+                let value = p.default.as_ref()?;
+                (!covered.contains(&index)).then_some((index, p, value))
+            })
+            .collect()
+    }
+
+    /// The row of a default expression, read where it is declared (D493 §3:
+    /// the requirement follows the value): names in it belong to the frame
+    /// of the declaration, never to a binding of the caller that happens to
+    /// carry the same name. The expression is not evaluated here.
+    fn default_row(&self, callee: Option<&Judge<'a>>, p: &Param, value: &'a Expr, depth: u32) -> Option<Row> {
+        // A default written as a name the checker resolved — `leaf.pinned`,
+        // a path of another module — is the declaration it resolved to, read
+        // by the expression's own id. A call is not a name: its row is the
+        // row of what it returns, judged below.
+        if !matches!(value.kind, ExprKind::Call { .. }) && value.id.is_set() {
+            if let Some(decl) = self.cx.resolved.get(&value.id).and_then(|span| self.cx.by_span.get(span)) {
+                return Some(Row::Exact { marked: self.decl_marked(decl) });
+            }
+        }
+        match callee {
+            Some(frame) => frame.row_of_expr(value, depth),
+            // No frame of its own: the expression cannot be read where it
+            // was declared, and reading it here would answer with the
+            // caller's names. A fn-typed default is then an unproven slot.
+            None if matches!(peel_ty(&p.ty), TypeRef::Func { .. }) => Some(Row::Slot {
+                proven: false,
+                missing: markers().to_vec(),
+                what: "a default read outside its declaration".to_string(),
+                param: None,
+            }),
+            None => None,
+        }
+    }
+
+    /// Check each written argument against its parameter's marker contract.
+    fn check_contract(&mut self, func: &Expr, args: &[crate::ast::CallArg], trailing_fn: Option<Span>) {
         let argc = args.len() + usize::from(trailing_fn.is_some());
         let Some(fd) = self.callee_decl(func, Some(argc)) else { return };
-        for (p, a) in fd.params.iter().zip(args.iter()) {
-            if let Some(Row::Slot { proven: true, .. }) =
+        for (pos, arg) in args.iter().enumerate() {
+            let Some(index) = Self::parameter_index(fd, pos, arg) else { continue };
+            let Some(p) = fd.params.get(index) else { continue };
+            let a = arg.expr();
+            self.check_factory_store(&p.ty, &fd.generics, a, "E_FIBER_UNSAFE_ARG");
+            if let Some(Row::Slot { missing, .. }) =
                 fn_row_of_type(&p.ty, self.cx.type_decls, &fd.generics, String::new(), None)
             {
+                if missing.len() == markers().len() { continue; }
                 let row = self.row_of_expr(a, 0);
                 let target = format!(
                     "`{}`'s parameter `{}` (row `{}`)",
@@ -6225,17 +6696,48 @@ fn returned_row(&self) -> RetVerdict {
                     render_fn_row(&carrier_fn_type(&p.ty, self.cx.type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| p.ty.clone()))
                 );
                 let value = Self::describe_value(a);
-                self.refuse_unfit(&row, a.span, &value, &target, "E_FIBER_UNSAFE_ARG");
+                self.refuse_unfit(&row, &missing, a.span, &value, &target, "E_FIBER_UNSAFE_ARG");
             }
         }
         if let (Some(span), Some(p)) = (trailing_fn, fd.params.last()) {
-            if let Some(Row::Slot { proven: true, .. }) =
+            if let Some(Row::Slot { missing, .. }) =
                 fn_row_of_type(&p.ty, self.cx.type_decls, &fd.generics, String::new(), None)
             {
                 let row = Some(Row::Exact { marked: self.closure_marked(span) });
                 let target = format!("`{}`'s parameter `{}`", fd.name, p.name);
-                self.refuse_unfit(&row, span, "this closure", &target, "E_FIBER_UNSAFE_ARG");
+                self.refuse_unfit(&row, &missing, span, "this closure", &target, "E_FIBER_UNSAFE_ARG");
             }
+        }
+    }
+
+    /// Д3 at a declaration: a default is stored into its parameter's slot
+    /// by every call that omits the argument (D493 §4), so it meets that
+    /// slot's forbidden markers where it is declared — once, for every
+    /// caller, including the ones in other modules.
+    fn check_default_contracts(&mut self, fd: &'a FnDecl) {
+        for p in fd.params.iter() {
+            let Some(value) = p.default.as_ref() else { continue };
+            if p.is_mut || p.is_variadic {
+                continue;
+            }
+            self.check_factory_store(&p.ty, &fd.generics, value, "E_FIBER_UNSAFE_ARG");
+            let Some(Row::Slot { missing, .. }) =
+                fn_row_of_type(&p.ty, self.cx.type_decls, &fd.generics, String::new(), None)
+            else {
+                continue;
+            };
+            if missing.len() == markers().len() {
+                continue;
+            }
+            let row = self.default_row(Some(self), p, value, 0);
+            let target = format!(
+                "`{}`'s parameter `{}` (row `{}`)",
+                fd.name,
+                p.name,
+                render_fn_row(&carrier_fn_type(&p.ty, self.cx.type_decls, 0).map(|(t, _)| t).unwrap_or_else(|| p.ty.clone()))
+            );
+            let what = format!("the default of parameter `{}`", p.name);
+            self.refuse_unfit(&row, &missing, value.span, &what, &target, "E_FIBER_UNSAFE_ARG");
         }
     }
 
@@ -6252,12 +6754,14 @@ fn returned_row(&self) -> RetVerdict {
         target: &str,
         code: &str,
     ) {
-        let Some(Row::Slot { proven: true, .. }) = fn_row_of_type(slot, self.cx.type_decls, generics, String::new(), None) else {
+        self.check_factory_store(slot, generics, value, code);
+        let Some(Row::Slot { missing, .. }) = fn_row_of_type(slot, self.cx.type_decls, generics, String::new(), None) else {
             return;
         };
+        if missing.len() == markers().len() { return; }
         let row = self.row_of_expr(value, 0);
         let what = Self::describe_value(value);
-        self.refuse_unfit(&row, value.span, &what, target, code);
+        self.refuse_unfit(&row, &missing, value.span, &what, target, code);
     }
 
     /// Entry point (b): `tx.send(g)` — the channel's element row must forbid
@@ -6312,19 +6816,138 @@ fn returned_row(&self) -> RetVerdict {
         }
     }
 
-    fn run(&mut self, sites: &[Site<'a>]) {
+    /// D441 §5 №168, with D523: a handler is passed to a function as an
+    /// `Effect[..]` parameter, and the callee installs that parameter around
+    /// a fiber boundary. The parameter has no row of its own, so the install
+    /// is judged at every call: a written argument with the row of its
+    /// actual, judged here; a parameter left to its default with the row of
+    /// the default's expression, the callee's own. A handler literal that
+    /// holds a `mut` capture without `#share` is marked `Exclusive`, exactly
+    /// as at a direct install (`judge_handler`). A callee without a frame
+    /// here (another module) and an actual without a known row are not
+    /// judged -- the same under-approximation as a direct install. Only the
+    /// callee's own `with` sites are judged, never its calls: no recursion.
+    fn check_handler_arguments(&mut self, func: &Expr, call: &Expr) {
+        let Some(fd) = self.cx.targets.get(&func.id).copied() else { return };
+        let ExprKind::Call { args, trailing, .. } = &call.kind else { return };
+        let key = std::ptr::from_ref(fd) as usize;
+        let Some(frame) = self.cx.frame_of.get(&key).copied() else { return };
+        let sites = &self.cx.all[frame].sites;
+        let mut callee = self.for_frame(frame);
+        // The `Effect[..]` parameters the callee installs around a boundary.
+        let mut installs: Vec<(usize, &'a Expr, WithId)> = Vec::new();
         for site in sites {
-            match site {
-                Site::Boundary { withs } => {
-                    for w in withs {
-                        if let Some(Site::Handler { handler, with }) =
-                            sites.iter().find(|s| matches!(s, Site::Handler { with, .. } if with == w))
-                        {
-                            self.judge_handler(handler, *with);
-                        }
+            let Site::Handler { handler, with } = site else { continue };
+            let ExprKind::Ident(name) = &handler.kind else { continue };
+            let Some(di) = callee.decl_at(name, handler.span.start) else { continue };
+            let Some(param) = fd.params.get(di) else { continue };
+            if effect_name(&param.ty) != Some("Effect") { continue; }
+            if !sites.iter().any(|s| matches!(s, Site::Boundary { withs } if withs.contains(with))) {
+                continue;
+            }
+            installs.push((di, handler, *with));
+        }
+        if installs.is_empty() {
+            return;
+        }
+        let is_install = |index: usize| installs.iter().any(|(di, _, _)| *di == index);
+        // Where each written handler argument stands: the refusal is
+        // reported at the callee's install, the argument is its note.
+        let mut written: HashMap<usize, Span> = HashMap::new();
+        for (pos, arg) in args.iter().enumerate() {
+            if arg.is_spread() {
+                break;
+            }
+            let Some(index) = Self::parameter_index(fd, pos, arg) else { continue };
+            if !is_install(index) { continue; }
+            let Some(row) = self.row_of_expr(arg.expr(), 1) else { continue };
+            callee.actuals.insert(index, row);
+            written.insert(index, arg.expr().span);
+        }
+        for (index, _, value) in Self::default_args(fd, args, trailing.is_some()) {
+            if !is_install(index) { continue; }
+            if let Some(row) = callee.row_of_expr(value, 1) {
+                callee.actuals.insert(index, row);
+            }
+        }
+        for (index, handler, with) in installs {
+            if !callee.actuals.contains_key(&index) {
+                continue;
+            }
+            callee.judge_handler(handler, with);
+            for mut d in std::mem::take(&mut callee.errors) {
+                if let Some(at) = written.get(&index) {
+                    let name = fd.params.get(index).map(|p| p.name.as_str()).unwrap_or("?");
+                    d = d.with_note_at(format!("the handler this call passes as `{name}`"), *at);
+                }
+                // Two calls of one install with the same argument text are
+                // one finding, reported once.
+                let same = |e: &crate::diag::Diagnostic, d: &crate::diag::Diagnostic| {
+                    e.span == d.span
+                        && e.message == d.message
+                        && e.notes.iter().map(|n| (n.span, n.message.as_str()))
+                            .eq(d.notes.iter().map(|n| (n.span, n.message.as_str())))
+                };
+                if self.errors.iter().any(|e| same(e, &d)) {
+                    continue;
+                }
+                self.errors.push(d);
+            }
+        }
+    }
+
+    fn check_installed(&mut self, sites: &[Site<'a>], withs: &[WithId]) {
+        for w in withs {
+            if let Some(Site::Handler { handler, with }) =
+                sites.iter().find(|s| matches!(s, Site::Handler { with, .. } if with == w))
+            {
+                self.judge_handler(handler, *with);
+            }
+        }
+    }
+
+    fn run(&mut self, sites: &[Site<'a>]) {
+        // A local annotation and a return type are contracts too. The
+        // incoming value must be checked before its visible row changes.
+        let frame = self.f;
+        for value in &frame.values {
+            let target = self.cx.resolved.get(&value.id).and_then(|k| self.cx.by_span.get(k)).copied()
+                .or_else(|| self.callee_decl(value, None));
+            if target.is_some_and(owner::dedicated) {
+                self.errors.push(crate::diag::Diagnostic::new(
+                    "[E_OWNER_PROOF] direct calls only for a `#thread(new)` entry (D441)", value.span));
+            }
+        }
+        for decl in &frame.decls {
+            if let (Some(ty), Some(init)) = (&decl.ty, decl.init) {
+                self.check_slot_store(ty, &frame.generics, init, "the local slot");
+            }
+        }
+        if let Some(fd) = self.cx.all[self.instance.frame].fd {
+            self.check_default_contracts(fd);
+            if fd.blocking_attr && owner::marked(fd) {
+                self.errors.push(crate::diag::Diagnostic::new(
+                    "[E_FIBER_UNSAFE_CALL] a `#thread(pool)` function cannot require `SameThread` (D441). The blocking pool does not guarantee its owner thread.",
+                    fd.span,
+                ));
+            }
+            if let Some(ret) = &fd.return_type {
+                for value in &frame.returns {
+                    if !is_branching(value) {
+                        self.check_slot_store(ret, &fd.generics, value, "the return slot");
                     }
                 }
+            }
+        }
+        for site in sites {
+            match site {
+                Site::Boundary { withs } => self.check_installed(sites, withs),
                 Site::Handler { .. } => {}
+                Site::LocalAssign { target, value } => {
+                    if let Some(ty) = self.expr_type(target, 0) {
+                        self.check_slot_store(&ty, &frame.generics, value, "the assignment target");
+                    }
+                }
                 Site::RecordField { type_name, field, value } => {
                     let Some(td) = self.cx.type_decls.get(*type_name).copied() else { continue };
                     let Some(fty) = td_field_ty(td, field) else { continue };
@@ -6339,7 +6962,10 @@ fn returned_row(&self) -> RetVerdict {
                     let target = format!("field `{field}` of `{base}`");
                     self.check_slot_store(&fty, &self.f.generics, value, &target);
                 }
-                Site::Call { func, args, trailing_fn, bd, member } => {
+                Site::Call { id, call, withs, func, args, trailing_fn, bd, member } => {
+                    if self.cx.launches.contains(id) {
+                        self.check_installed(sites, withs);
+                    }
                     if let Some((obj, name)) = member {
                         if *name == "send" {
                             if let Some(v) = args.first() {
@@ -6350,13 +6976,43 @@ fn returned_row(&self) -> RetVerdict {
                         }
                     }
                     if let Some(bd) = bd {
-                        if let Some(row) = self.row_of_expr(func, 0) {
-                            let callee = match &func.kind {
-                                ExprKind::Ident(n) => n.clone(),
-                                _ => "a fn value".to_string(),
-                            };
+                        let row = self.cx.targets.get(&func.id)
+                            // The declaration includes transitively invoked callbacks.
+                            // Arguments of this call (also omitted ones) are checked
+                            // at their own sites below, once per crossing.
+                            .map(|fd| Row::Exact { marked: self.decl_marked(fd) })
+                            .or_else(|| self.row_of_expr(func, 0));
+                        if let Some(row) = row {
+                            let callee = self.cx.targets.get(&func.id)
+                                .map(|fd| fd.name.clone())
+                                .unwrap_or_else(|| Self::render_value(func));
+                            let mut row = row;
+                            // Resource isolation discharges only the exact Exclusive marker.
+                            if self.cx.isolated.contains(id) {
+                                if let Row::Exact { marked } = &mut row {
+                                    marked.exclusive = false;
+                                }
+                            }
+                            if let Row::Exact { marked } = &mut row {
+                                if !marked.main_thread && (matches!(*bd, "#thread(new)" | "#thread(same)")
+                                    || self.cx.same_thread_calls.pinned(*id, &self.instance)) {
+                                    marked.same_thread = false;
+                                }
+                                if *bd == "#thread(main)" {
+                                    marked.same_thread = false;
+                                    marked.main_thread = false;
+                                }
+                            }
                             self.refuse_boundary(&row, func.span, bd, &callee);
                         }
+                    }
+                    // Arguments cross into the pool even when the caller
+                    // itself runs on main. The body is judged at definition.
+                    let offload = self.cx.targets.get(&func.id).and_then(|fd| {
+                        if owner::dedicated(fd) { Some("#thread(new)") }
+                        else { fd.blocking_attr.then_some("#thread(pool)") }
+                    });
+                    if let Some(bd) = bd.or(offload) {
                         // Plan 279 П29 (the old S1a field-sink check is gone,
                         // D493 amendment item 4): the row of a slot is judged
                         // where it is READ in the body of a boundary, whatever
@@ -6367,13 +7023,30 @@ fn returned_row(&self) -> RetVerdict {
                         // parameter, in the fiber of the body.
                         for a in args {
                             let Some(row) = self.row_of_expr(a, 0) else { continue };
-                            if matches!(row, Row::Exact { marked: false } | Row::Slot { proven: true, .. }) {
-                                continue;
-                            }
                             self.refuse_boundary(&row, a.span, bd, &Self::render_value(a));
                         }
+                        // A formal parameter left to its default receives
+                        // the declaration's value in this body, by the same
+                        // road as a written argument. Only a resolved
+                        // target has a declaration to read the default from.
+                        if let (Some(fd), ExprKind::Call { args: written, trailing, .. }) =
+                            (self.cx.targets.get(&func.id), &call.kind)
+                        {
+                            let defaults = Self::default_args(fd, written, trailing.is_some());
+                            if !defaults.is_empty() {
+                                let mut frame = self.call_frame(fd, written, trailing.is_some(), 0);
+                                for (index, p, value) in defaults {
+                                    let Some(row) = self.bind_default(&mut frame, index, p, value, 1) else { continue };
+                                    let callee = format!("the default of `{}`'s parameter `{}`", fd.name, p.name);
+                                    self.refuse_boundary(&row, func.span, bd, &callee);
+                                }
+                            }
+                        }
                     }
-                    self.check_contract(func, args, *trailing_fn);
+                    if let ExprKind::Call { args, .. } = &call.kind {
+                        self.check_contract(func, args, *trailing_fn);
+                    }
+                    self.check_handler_arguments(func, call);
                 }
             }
         }
@@ -6428,10 +7101,83 @@ fn check_forbid_names(
     }
 }
 
-/// Plan 279 Э3: the `Exclusive` marker of one module. Unconditional
+fn thread_type(td: &TypeDecl) -> Option<bool> {
+    use crate::ast::TypeAttr;
+    if td.attrs.contains(&TypeAttr::ThreadMain) { Some(true) }
+    else if td.attrs.contains(&TypeAttr::ThreadSame) { Some(false) }
+    else { None }
+}
+
+fn thread_policy(ty: &TypeRef, types: &HashMap<String, &TypeDecl>) -> Option<bool> {
+    thread_type(types.get(named_base(ty)?)?)
+}
+
+// A D326 in-out argument implicitly takes the address of its place.
+// Follow resolved callees rather than spellings (overloads and imports).
+fn slot_borrow_conflicts(cx: &JudgeCtx<'_>, fd: &FnDecl, slot: &str,
+                         visiting: &mut HashSet<Span>) -> bool {
+    if !visiting.insert(fd.span) { return false; }
+    if fd.is_external || owner::dedicated(fd) || fd.blocking_attr
+        || super::direct_suspend_call_in_fn(fd).is_some() { return true; }
+    let Some(&index) = cx.frame_of.get(&(std::ptr::from_ref(fd) as usize)) else {
+        return true;
+    };
+    let body = &cx.all[index];
+    let frame = &body.frame;
+    if !frame.boundaries.is_empty() || frame.uses.iter().any(|u|
+        u.name == slot && owner::binding(frame, slot, u.span.start).is_none()) {
+        return true;
+    }
+    for &(expr, _) in &frame.thread_sites {
+        if let ExprKind::Unary { op: crate::ast::UnOp::AddrOf | crate::ast::UnOp::RawAddrOf, operand } = &expr.kind {
+            if let ExprKind::Ident(name) = &operand.kind {
+                if fd.params.iter().any(|p| p.is_mut && p.name == *name) { return true; }
+            }
+        }
+    }
+    body.sites.iter().any(|site| {
+        let Site::Call { func, .. } = site else { return false };
+        cx.targets.get(&func.id).is_none_or(|callee|
+            slot_borrow_conflicts(cx, callee, slot, visiting))
+    })
+}
+
+fn check_slot_arguments(cx: &JudgeCtx<'_>, slots: &HashSet<&str>,
+                        errors: &mut Vec<crate::diag::Diagnostic>) {
+    if slots.is_empty() { return; }
+    for body in cx.all {
+        for site in &body.sites {
+            let Site::Call { func, call, .. } = site else { continue };
+            let Some(fd) = cx.targets.get(&func.id) else { continue };
+            let ExprKind::Call { args, .. } = &call.kind else { continue };
+            let mut borrowed = HashSet::new();
+            for (i, arg) in args.iter().enumerate() {
+                let Some(param) = Judge::parameter_index(fd, i, arg).and_then(|i| fd.params.get(i))
+                    else { continue };
+                if !param.is_mut { continue; }
+                let mut root = arg.expr();
+                while let ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } = &root.kind {
+                    root = obj;
+                }
+                let ExprKind::Ident(name) = &root.kind else { continue };
+                if !slots.contains(name.as_str()) ||
+                    owner::binding(&body.frame, name, root.span.start).is_some() { continue; }
+                if !borrowed.insert(name) ||
+                    slot_borrow_conflicts(cx, fd, name, &mut HashSet::new()) {
+                    errors.push(crate::diag::Diagnostic::new(
+                        "[E_THREAD_STORAGE] mutable thread slot borrow may overlap re-entry, escape or suspension (D518)",
+                        arg.expr().span));
+                }
+            }
+        }
+    }
+}
+
+/// Plan 279: the independent D493 markers of one module. Unconditional
 /// (plan 279 П29: the rollout switch is gone).
 pub fn check_exclusive(
     module: &Module,
+    resolved: &HashMap<ExprId, Span>,
     resolved_types: &HashMap<ExprId, super::ResolvedType>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
@@ -6443,12 +7189,62 @@ pub fn check_exclusive(
 
     let mut collected: Vec<Collected<'_>> = Vec::new();
     let mut forbids_of: Vec<(Option<&FnDecl>, Vec<(&TypeRef, &TypeRef)>)> = Vec::new();
+    let has_thread_types = type_decls.values().any(|td| thread_type(td).is_some());
+    let mut main_slots = HashSet::new();
+    let mut thread_slots = HashSet::new();
+    for item in &module.items {
+        let Item::Let(binding) = item else { continue };
+        let Some(storage) = &binding.thread_storage else { continue };
+        let inferred = resolved_type_named_ref(resolved_types.get(&binding.value.id));
+        let policy = binding.ty.as_ref().or(inferred.as_ref())
+            .and_then(|ty| thread_policy(ty, &type_decls))
+            .or_else(|| match &binding.value.kind {
+                ExprKind::RecordLit { type_name: Some(path), .. } =>
+                    thread_type(type_decls.get(path.last()?)?),
+                _ => None,
+            });
+        if !matches!(binding.pattern, Pattern::Ident { .. }) ||
+            (matches!(storage, crate::ast::ThreadStorage::FromType) && policy != Some(true)) {
+            errors.push(crate::diag::Diagnostic::new(
+                    "[E_MUT_AT_MODULE_LEVEL] `mut X = expr` is not allowed at \
+                     module level — module-level mutable globals are an \
+                     anti-pattern. Use `ro X = …` for runtime constants, \
+                     `const X = …` for compile-time, or wrap mutable state in \
+                     a record type (Plan 114 D184).".to_string(),
+                    binding.span,
+            ));
+            continue;
+        }
+        let Pattern::Ident { name, .. } = &binding.pattern else { unreachable!() };
+        thread_slots.insert(name.as_str());
+        match storage {
+            crate::ast::ThreadStorage::Main | crate::ast::ThreadStorage::FromType => {
+                main_slots.insert(name.as_str());
+            }
+            crate::ast::ThreadStorage::Local => {
+                if policy == Some(true) {
+                    errors.push(crate::diag::Diagnostic::new(
+                        "[E_THREAD_STORAGE] a main-thread resource cannot be replicated in thread-local storage (D518)",
+                        binding.span));
+                }
+            }
+        }
+    }
     // The values the row refused in this module, by the site of the refusal.
     let mut refused_sites: HashSet<Span> = HashSet::new();
+    let mut row_exclusive_sites: HashSet<Span> = HashSet::new();
     for item in &module.items {
         let mut col = match item {
             Item::Fn(fd) => {
                 let mut col = Collector::new(Some(fd));
+                // A default is part of its declaration: its closures and
+                // calls are collected here, so the row of a default read at
+                // a call (`default_row`) is judged where it is written.
+                for p in &fd.params {
+                    if let Some(value) = &p.default {
+                        col.expr(value, Role::Read, 0);
+                    }
+                }
                 match &fd.body {
                     FnBody::Block(b) => col.block(b, 0),
                     // `fn f(..) => expr`
@@ -6456,6 +7252,7 @@ pub fn check_exclusive(
                         col.frame.returns.push(e);
                         col.expr(e, Role::Return, 0);
                     }
+                    FnBody::External if owner::marked(fd) => {}
                     FnBody::External => continue,
                 }
                 col
@@ -6472,6 +7269,79 @@ pub fn check_exclusive(
             }
             _ => continue,
         };
+        if has_thread_types {
+            let fd = col.fd;
+            let main = fd.is_some_and(|f| !owner::dedicated(f) && !f.blocking_attr &&
+                (owner::main_thread(f) || (f.name == "main" && f.receiver.is_none())));
+            let stable = main || fd.is_some_and(|f| owner::dedicated(f) || owner::marked(f));
+            let check = |requires_main: bool, bd: Option<&str>, span, errors: &mut Vec<crate::diag::Diagnostic>| {
+                let valid = match bd {
+                    Some("#thread(main)") => true,
+                    Some("#thread(same)" | "#thread(new)" | "spawn" | "detach") => !requires_main,
+                    Some(_) => false,
+                    None => if requires_main { main } else { stable },
+                };
+                if !valid {
+                    errors.push(crate::diag::Diagnostic::new(if requires_main {
+                        "[E_MAIN_THREAD_REQUIRED] this resource type requires MainThread (D517)"
+                    } else {
+                        "[E_OWNER_PROOF] this resource type requires SameThread or a stable placement (D517)"
+                    }, span));
+                }
+            };
+            if let Some(fd) = fd {
+                for ty in fd.params.iter().map(|p| &p.ty).chain(fd.return_type.iter()) {
+                    if let Some(policy) = thread_policy(ty, &type_decls) {
+                        check(policy, None, fd.span, errors);
+                    }
+                }
+            }
+            for &(e, bd) in &col.frame.thread_sites {
+                let ty = resolved_type_named_ref(resolved_types.get(&e.id));
+                let policy = ty.as_ref().and_then(|ty| thread_policy(ty, &type_decls))
+                    .or_else(|| match &e.kind {
+                        ExprKind::RecordLit { type_name: Some(path), .. } =>
+                            thread_type(type_decls.get(path.last()?)?),
+                        _ => None,
+                    });
+                if let Some(policy) = policy {
+                    check(policy, bd, e.span, errors);
+                }
+            }
+        }
+        if !thread_slots.is_empty() {
+            for &(e, _) in &col.frame.thread_sites {
+                let mut place = match &e.kind {
+                    ExprKind::Unary { operand, .. } | ExprKind::RefArg(operand) => operand.as_ref(),
+                    _ => continue,
+                };
+                while let ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } = &place.kind {
+                    place = obj;
+                }
+                if let ExprKind::Ident(name) = &place.kind {
+                    if thread_slots.contains(name.as_str())
+                        && owner::binding(&col.frame, name, place.span.start).is_none() {
+                        errors.push(crate::diag::Diagnostic::new(
+                            "[E_THREAD_STORAGE] cannot export the address of a thread slot (D518)", e.span));
+                    }
+                }
+            }
+        }
+        if !main_slots.is_empty() {
+            let main = col.fd.is_some_and(|fd| !owner::dedicated(fd) &&
+                (owner::main_thread(fd) || (fd.name == "main" && fd.receiver.is_none())));
+            for u in &col.frame.uses {
+                if !main_slots.contains(u.name.as_str()) { continue; }
+                if owner::binding(&col.frame, &u.name, u.span.start).is_some() { continue; }
+                if (u.boundary == Some("#thread(main)") || (main && u.boundary.is_none())) && !col.frame.closures.iter().any(|c|
+                    c.span.start <= u.span.start && u.span.end <= c.span.end) {
+                    continue;
+                }
+                errors.push(crate::diag::Diagnostic::new(
+                    format!("[E_MAIN_THREAD_REQUIRED] module slot `{}` requires MainThread (D518)", u.name),
+                    u.span));
+            }
+        }
         forbids_of.push((col.fd, std::mem::take(&mut col.forbids)));
         collected.push(Collected { fd: col.fd, frame: col.frame, sites: col.sites });
     }
@@ -6481,7 +7351,50 @@ pub fn check_exclusive(
             frame_of.insert(std::ptr::from_ref(fd) as usize, ci);
         }
     }
-    let cx = JudgeCtx {
+    // Resolve the callee expression through its parent Call node. The
+    // declaration span identifies the overload even across module aliases.
+    let by_span: HashMap<_, _> = fn_decls.values().flatten().map(|fd| (fd.span, *fd)).collect();
+    let mut targets = HashMap::new();
+    for frame in &collected {
+        for site in &frame.sites {
+            if let Site::Call { id, func, .. } = site {
+                if !func.id.is_set() { continue; }
+                if let Some(fd) = resolved.get(id).and_then(|key| by_span.get(key)) {
+                    targets.insert(func.id, *fd);
+                }
+            }
+        }
+    }
+    let mut affine: HashSet<_> = by_span.values()
+        .filter(|fd| owner::marked(fd))
+        .map(|fd| fd.span).collect();
+    if !affine.is_empty() {
+        let mut callers = HashMap::<Span, Vec<Span>>::new();
+        for fd in by_span.values() {
+            super::own_fiber_calls(fd, &mut |e| {
+                if let Some(&callee) = resolved.get(&e.id) {
+                    if !by_span.get(&callee).is_some_and(|fd| owner::dedicated(fd)) {
+                        callers.entry(callee).or_default().push(fd.span);
+                    }
+                }
+            });
+        }
+        let mut pending: Vec<_> = affine.iter().copied().collect();
+        while let Some(next) = pending.pop() {
+            for &caller in callers.get(&next).into_iter().flatten() {
+                if affine.insert(caller) { pending.push(caller); }
+            }
+        }
+    }
+    let mut cx = JudgeCtx {
+        isolated: HashSet::new(),
+        launches: HashSet::new(),
+        same_thread_calls: owner::CallMarks::default(),
+        same_thread_decls: HashSet::new(),
+        resolved,
+        by_span,
+        targets,
+        affine,
         type_decls: &type_decls,
         fn_decls: &fn_decls,
         resolved_types,
@@ -6490,18 +7403,39 @@ pub fn check_exclusive(
         verdicts: std::cell::RefCell::new(HashMap::new()),
         judging: std::cell::RefCell::new(Vec::new()),
     };
+    check_slot_arguments(&cx, &thread_slots, errors);
+    (cx.launches, cx.same_thread_calls, cx.same_thread_decls) = owner::check(&cx, errors);
+    let mut contexts = HashMap::new();
+    let inherited = callbacks::inherited(&cx, &mut contexts);
+    let (isolated, pending) = resources::check(&cx, &contexts);
+    cx.isolated = isolated;
     // Type fields are module-level: their `forbid` is checked once below.
     for (ci, (fd, forbids)) in forbids_of.iter().enumerate() {
         check_forbid_names(*fd, forbids, &known, errors);
         let mut judge = Judge {
+            actuals: HashMap::new(),
+            instance: owner::Instance::unbound(ci),
             f: &collected[ci].frame,
             cx: &cx,
             marked: std::cell::RefCell::new(HashMap::new()),
             marking: std::cell::RefCell::new(Vec::new()),
             judged_handlers: HashSet::new(),
+            row_exclusive: HashSet::new(),
             errors: Vec::new(),
         };
         judge.run(&collected[ci].sites);
+        row_exclusive_sites.extend(judge.row_exclusive.iter().copied());
+        // D441 §3(c): the invoked callback can share an installed handler
+        // even when the callback's own captures satisfy every forbid.
+        for site in &collected[ci].sites {
+            let Site::Handler { handler, with } = site else { continue };
+            if inherited.contains(with) && !judge.judged_handlers.contains(with)
+                && matches!(judge.row_of_expr(handler, 0), Some(Row::Exact { marked }) if marked.exclusive)
+            {
+                let row = Row::Exact { marked: Marks::from_names(&["Exclusive"]) };
+                judge.refuse_boundary(&row, handler.span, "with", "the handler installed by `with`");
+            }
+        }
         refused_sites.extend(judge.errors.iter().map(|d| d.span));
         errors.extend(judge.errors);
     }
@@ -6526,15 +7460,21 @@ pub fn check_exclusive(
     // the only report (a direct capture of data in a boundary body, a
     // closure passed where no contract forbids the marker), and
     // `E_LINEAR_CAPTURE_IN_FIBER` is linearity, not a marker — both stay.
+    // D493 (#2577): a resource refusal of a site the row judge has refused
+    // for the same cause (the value's row carries `Exclusive`) is that cause
+    // reported twice; the row's exact one stays. A refusal for another cause
+    // (`SameThread`, an unproven slot) is independent and keeps its neighbour.
     if !refused_sites.is_empty() {
         errors.retain(|d| {
             !(matches!(
                 d.message.as_str(),
                 m if m.starts_with("[E_CONCURRENT_MUT_CAPTURE]")
                     || m.starts_with("[E_HANDLER_MUT_CAPTURE_IN_FIBER]")
+                    || m.starts_with("[E_OWNER_PROOF] transfer across owners")
             ) && refused_sites.contains(&d.span))
         });
     }
+    errors.extend(pending.into_iter().filter(|d| !row_exclusive_sites.contains(&d.span)));
 }
 
 #[cfg(test)]
@@ -6596,7 +7536,7 @@ mod exclusive_tests {
     #[test]
     fn named_carrier_is_the_fn_type_it_stands_for() {
         let none: Vec<GenericParam> = Vec::new();
-        let own = handler_decls(&["Exclusive"]);
+        let own = handler_decls(markers());
         let row = |t: &TypeRef, g: &[GenericParam]| {
             fn_row_of_type(t, &own, g, String::new(), None).map(|r| (r.clone(), matches!(r, Row::Slot { proven: true, .. })))
         };
@@ -6611,7 +7551,7 @@ mod exclusive_tests {
             fn_row_of_type(&carrier(&[named("E")]), &open, g, String::new(), None)
                 .map(|r| matches!(r, Row::Slot { proven: true, .. }))
         };
-        assert_eq!(open_row(&[row_var("E", &["Exclusive"], false)]), Some(true));
+        assert_eq!(open_row(&[row_var("E", markers(), false)]), Some(true));
         assert_eq!(open_row(&[row_var("E", &[], true)]), Some(false));
         assert_eq!(open_row(&none), Some(false));
         // The carrier's bound does not forbid the marker: `Undecided`.
@@ -6648,8 +7588,9 @@ mod exclusive_tests {
         assert_eq!(proven(&func(&["Io"], &[]), &none), Some(false));
         // `forbid Db` forbids a capability, not the marker.
         assert_eq!(proven(&func(&["Io"], &["Db"]), &none), Some(false));
-        assert_eq!(proven(&func(&[], &["Exclusive"]), &none), Some(true));
-        assert_eq!(proven(&func(&["Io"], &["Exclusive", "Db"]), &none), Some(true));
+        assert_eq!(proven(&func(&[], &["Exclusive"]), &none), Some(false));
+        assert_eq!(proven(&func(&[], markers()), &none), Some(true));
+        assert_eq!(proven(&func(&["Io"], &["Exclusive", "SameThread", "Db"]), &none), Some(true));
         // A marker NAMED in the effects half is no prohibition (D493,
         // amendment of 2026-12-08 item 5: a plain slot takes a marked value).
         assert_eq!(proven(&func(&["Exclusive"], &[]), &none), Some(false));
@@ -6657,7 +7598,7 @@ mod exclusive_tests {
         // A row variable is proven by its bound only.
         assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &[], true)]), Some(false));
         assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &["Db"], false)]), Some(false));
-        assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", &["Exclusive"], false)]), Some(true));
+        assert_eq!(proven(&func(&["E"], &[]), &[row_var("E", markers(), false)]), Some(true));
         // A name that is not a row variable of this fn is an ordinary effect.
         assert_eq!(proven(&func(&["E"], &[]), &none), Some(false));
         // Not a fn type: nothing to judge.
@@ -6666,7 +7607,7 @@ mod exclusive_tests {
 
     // Owner's decision 2026-12-08, «Правило полного запрета»: a slot passes a
     // value only when it forbids EVERY marker of the table. Proven on a table
-    // of two markers; the one-marker table of today is the same rule.
+    // of two markers; also test a synthetic second name.
     #[test]
     fn slot_must_forbid_every_marker_of_the_table() {
         let two: &[&'static str] = &["Exclusive", "Second"];
@@ -6745,12 +7686,31 @@ mod exclusive_tests {
     // stays an unproven slot).
     #[test]
     fn returned_verdict_is_the_worst_row() {
-        assert_eq!(worst_of([]), RetVerdict::Clean);
-        assert_eq!(worst_of([RetVerdict::Clean, RetVerdict::Clean]), RetVerdict::Clean);
-        assert_eq!(worst_of([RetVerdict::Clean, RetVerdict::Marked]), RetVerdict::Marked);
-        assert_eq!(worst_of([RetVerdict::Marked, RetVerdict::Clean]), RetVerdict::Marked);
-        assert_eq!(worst_of([RetVerdict::Clean, RetVerdict::Unknown]), RetVerdict::Unknown);
-        assert_eq!(worst_of([RetVerdict::Unknown, RetVerdict::Marked]), RetVerdict::Unknown);
+        let clean = RetVerdict::Known(Marks::default());
+        let exclusive = RetVerdict::Known(Marks::from_names(&["Exclusive"]));
+        let owner = RetVerdict::Known(Marks::from_names(&["SameThread"]));
+        let both = RetVerdict::Known(Marks::from_names(&["Exclusive", "SameThread"]));
+        assert_eq!(worst_of([]), clean);
+        assert_eq!(worst_of([clean, clean]), clean);
+        assert_eq!(worst_of([clean, exclusive]), exclusive);
+        assert_eq!(worst_of([exclusive, clean]), exclusive);
+        assert_eq!(worst_of([clean, RetVerdict::Unknown]), RetVerdict::Unknown);
+        assert_eq!(worst_of([RetVerdict::Unknown, exclusive]), RetVerdict::Unknown);
+        assert_eq!(worst_of([owner, exclusive]), both);
+        assert_eq!(worst_of([exclusive, owner]), both);
+    }
+
+    #[test]
+    fn partial_contracts_check_only_the_prohibited_markers() {
+        assert!(Marks::from_names(&["MainThread"]).violates(&["SameThread"]));
+        assert!(!Marks::from_names(&["SameThread"]).violates(&["SameThread"]));
+        let cases: &[&[&str]] = &[&[], &["Exclusive"], &["SameThread"], &["Exclusive", "SameThread"]];
+        for (value, names) in cases.iter().enumerate() {
+            for (allowed, open) in cases.iter().enumerate() {
+                assert_eq!(Marks::from_names(names).violates(open), value & !allowed != 0,
+                           "value={names:?}, permitted={open:?}");
+            }
+        }
     }
 
     #[test]
@@ -6793,5 +7753,84 @@ mod exclusive_tests {
         forbid_refs(&ty, &mut out);
         let names: Vec<&str> = out.iter().filter_map(|(_, f)| effect_name(f)).collect();
         assert_eq!(names, vec!["Exclusive", "Db"]);
+    }
+}
+/// #2577, D493: the resource pass and the row judge refuse one call site.
+/// Only a row that carries `Exclusive` repeats the resource cause; the row
+/// that answers `SameThread` (or is an unproven slot) is another cause, and
+/// the resource refusal of the same site stays.
+#[cfg(test)]
+mod boundary_cause_tests {
+    use super::*;
+    use crate::lexer::lex;
+    use crate::parser::Parser;
+
+    const STACK: usize = 16 * 1024 * 1024;
+
+    // The judge walks a module without the resolution maps the type checker
+    // fills in (an empty map answers "unknown", and the walk goes deep); a
+    // test thread's default stack is too small for it.
+    fn refusals(src: &'static str) -> (usize, usize, usize) {
+        std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || {
+                let mut p = Parser::new(lex(src).unwrap());
+                let module = p.parse_module().unwrap();
+                let mut errors = Vec::new();
+                check_exclusive(&module, &HashMap::new(), &HashMap::new(), &mut errors);
+                let fiber: Vec<_> = errors
+                    .iter()
+                    .filter(|d| d.message.starts_with("[E_FIBER_UNSAFE_CALL]"))
+                    .map(|d| d.message.as_str())
+                    .collect();
+                let count = |needle: &str| fiber.iter().filter(|m| m.contains(needle)).count();
+                (
+                    count("requires `SameThread`"),
+                    count("carries the marker effect `Exclusive`"),
+                    count("cannot prove exclusive access"),
+                )
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    // `SameThread` + `Exclusive`: the judge says `SameThread`, the resource
+    // refusal of the same site is kept.
+    #[test]
+    fn same_thread_and_exclusive_keeps_the_resource_refusal() {
+        let (same, exclusive, resource) = refusals(
+            "
+            fn both() SameThread Exclusive -> () {}
+            fn main() {
+                ro task2 = both
+                supervised { spawn { task2() } }
+            }
+            ",
+        );
+        assert_eq!(
+            (same, exclusive, resource),
+            (1, 0, 1),
+            "one refusal per cause"
+        );
+    }
+
+    // One `Exclusive`: the row's exact refusal is the one, no double.
+    #[test]
+    fn exclusive_alone_is_reported_once() {
+        let (same, exclusive, resource) = refusals(
+            "
+            fn task() Exclusive -> () {}
+            fn main() {
+                ro f = task
+                supervised { spawn { f() } }
+            }
+            ",
+        );
+        assert_eq!(
+            (same, exclusive, resource),
+            (0, 1, 0),
+            "no double of one cause"
+        );
     }
 }

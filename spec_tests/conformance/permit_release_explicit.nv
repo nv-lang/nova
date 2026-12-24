@@ -4,6 +4,7 @@
 // Permit.release() consumes the permit.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, Semaphore, WaitGroup}
 test "Permit explicit release" {
     mut sem = Semaphore.new(2)
     consume p = sem.acquire()

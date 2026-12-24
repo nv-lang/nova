@@ -1,0 +1,52 @@
+// D441 §5 №168 with D523: a handler is passed to a function as an `Effect[Fail[int]]`
+// parameter, and that function installs it. The install is judged at every call with
+// the row of the actual (D493 §4), so the cases the direct install legalizes
+// (`handler_mut_capture_precomputed_pos.nv`) stay legal here: an `Atomic*` capture,
+// a `mut` capture under an install with no fiber boundary, a handler with no state.
+// Each handler is invoked by its own install.
+module spec_tests.conformance
+
+import std.runtime.sync.{AtomicInt}
+
+fn run_children(h Effect[Fail[int]], n int) -> int {
+    supervised {
+        with Fail[int] = h {
+            for _ in 0..n {
+                spawn {
+                    println("child")
+                }
+            }
+            throw 41
+            0
+        }
+    }
+}
+
+fn run_plain(h Effect[Fail[int]]) -> int {
+    with Fail[int] = h {
+        throw 5
+        0
+    }
+}
+
+test "handler argument, Atomic-захват, установлен вокруг spawn — легально" {
+    mut counter = AtomicInt.new(0)
+    ro handler = effect Fail[int] { fail(e) -> never { counter.fetch_add(1); interrupt 7 } }
+    ro got = run_children(handler, 3)
+    assert(got == 7)
+    assert(counter.load() == 1)
+}
+
+test "handler argument, mut-захват, установлен БЕЗ fiber-границы — легально" {
+    mut count = 0
+    ro handler = effect Fail[int] { fail(_e) -> never { count = count + 1; interrupt 5 } }
+    ro got = run_plain(handler)
+    assert(got == 5)
+    assert(count == 1)
+}
+
+test "handler argument без состояния — легально" {
+    ro handler = effect Fail[int] { fail(_e) -> never { interrupt 42 } }
+    ro got = run_children(handler, 2)
+    assert(got == 42)
+}

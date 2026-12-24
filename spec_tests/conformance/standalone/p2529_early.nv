@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+module standalone.p2529_early
+
+type Modifiers { mut key Option[str] }
+type View enum
+    | Button(Modifiers, str)
+fn View @mods() -> Modifiers => match @ { Button(m, _) => m }
+
+fn View mut @key(k str) -> @ {
+    @mods().key = Some(k)
+}
+fn View @key() -> Option[str] => @mods().key
+
+fn main() Io -> () {
+    ro m = Modifiers { key: None }
+    mut b = Button(m, "ok")
+    b.key("btn-ok")
+    assert(b.key() == Some("btn-ok"))
+    print("ok")
+}

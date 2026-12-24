@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_relay.replaced
+
+fn clean() -> () {}
+fn marked() SameThread -> () {}
+fn relay(task fn() -> ()) -> fn() -> () { return || { task() } }
+fn take(f fn() forbid SameThread -> ()) -> () { f() }
+fn main() -> () {
+    mut task fn() -> () = clean
+    task = marked
+    // nova:expect E_FIBER_UNSAFE_ARG -- the initializer no longer proves the actual argument clean
+    take(relay(task))
+}

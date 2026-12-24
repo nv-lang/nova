@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_TUPLE_RECEIVER_MISMATCH
+module neg.p301_tuple_static_mixed_neg
+
+type Source[K] protocol { @read() -> K }
+type Counter { x int }
+#impl(Source[int])
+fn Counter @read() -> int => @x
+fn (gen[T Source[K]], K).left[K](x T) -> K => x.read()
+
+fn main() Io -> () {
+    // nova:expect E_TUPLE_RECEIVER_MISMATCH -- a type in the first position and a value in the second cannot form a receiver
+    ro n = (Counter, 1).left[int](Counter { x: 17 })
+    println(n)
+}

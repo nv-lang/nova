@@ -1,0 +1,22 @@
+// EXPECT_COMPILE_ERROR E7320
+module neg.r2501_removed_sync_neg
+import std.runtime.sync.{Mutex, RwLock, Once, Semaphore}
+
+fn main() {
+    ro mu = Mutex.new()
+    ro rw = RwLock.new()
+    mut once = Once.new()
+    mut sem = Semaphore.new(0)
+    // nova:expect E7320 -- MutexGuard owns the unlock
+    mu.unlock()
+    // nova:expect E7320 -- ReadGuard owns the unlock
+    rw.read_unlock()
+    // nova:expect E7320 -- WriteGuard owns the unlock
+    rw.write_unlock()
+    // nova:expect E7320 -- start returns the OnceGuard
+    once.run()
+    // nova:expect E7320 -- commit consumes the OnceGuard
+    once.done()
+    // nova:expect E7320 -- release belongs to Permit
+    sem.release()
+}

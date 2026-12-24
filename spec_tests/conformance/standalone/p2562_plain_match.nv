@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_EXIT 0
+module standalone.p2562_plain_match
+
+fn fail_here() Fail[int] -> int {
+    ro code int = 17
+    throw code
+}
+
+fn main() -> () {}
+
+fn message(text str) Fail[str] -> int => throw text
+fn literal() Fail[str] -> int => throw "message"
+fn small() Fail[u8] -> int => throw 17
+fn signed() Fail[i8] -> int => throw -7
+fn exact(code i32) Fail[i32] -> int => throw code
+fn catch_all() Fail -> int => throw 17

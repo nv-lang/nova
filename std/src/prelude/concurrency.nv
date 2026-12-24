@@ -80,6 +80,11 @@ export extern "nova" fn CancelToken @cancel(reason any)
 #stable(since = "0.1")
 export extern "nova" fn CancelToken @is_cancelled() -> bool
 
+extern "C" fn nova_request_wait(token CancelToken) -> ()
+
+/// Wait for a cancellation request without binding a scope.
+export fn CancelToken @wait() -> () => nova_request_wait(@)
+
 /// Cancellation reason: `Some(reason)` after `cancel(reason)`, `None` otherwise.
 ///
 /// Default form is T=str; for tracked `CancelToken[T]` codegen emits a

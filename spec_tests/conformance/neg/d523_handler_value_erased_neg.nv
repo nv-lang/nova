@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// D523 §2: a value of a generic parameter type reaches the checker without
+// a concrete type (its codegen lowering is erased `void*`). There is no
+// general conversion of an arbitrary value into a handler, so the checker
+// refuses it before codegen.
+//
+// EXPECT_COMPILE_ERROR E_HANDLER_VALUE_TYPE
+
+module neg.d523_handler_value_erased_neg
+
+fn install[H](h H) {
+    // nova:expect E_HANDLER_VALUE_TYPE -- a generic value has no concrete type here: not a lambda, a literal or `Effect[..]` (D523 §1)
+    with Fail[int] = h {
+        throw 1
+    }
+}
+
+fn main() Io -> () {}

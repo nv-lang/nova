@@ -1,0 +1,22 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] owner
+module p279_origin.p2547_result_raw
+
+#thread(create, same)
+extern "C" fn make() SameThread -> i32
+#thread(use, h)
+extern "C" fn touch(h i32) SameThread -> ()
+extern "C" fn raw() -> i32
+type Boxed value { ro h i32 }
+
+fn open(x bool) SameThread -> Result[i32, i32] {
+    if x { Ok(raw()) } else { Err(make()) }
+}
+fn main() -> () {
+    match open(true) {
+        Ok(h) => {
+            // nova:expect E_OWNER_PROOF -- Err cannot certify Ok
+            touch(h)
+        }
+        Err(_) => {}
+    }
+}

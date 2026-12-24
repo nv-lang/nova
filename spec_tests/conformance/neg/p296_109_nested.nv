@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_ARRAY_PATTERN_DUPLICATE_REST
+module neg.p296_109_nested
+
+fn select_num(xs [][]int) -> int {
+    match xs {
+        // nova:expect E_ARRAY_PATTERN_DUPLICATE_REST
+        [[.., x, ..tail], ..] => x
+        _ => 0
+    }
+}
+
+fn main() {}

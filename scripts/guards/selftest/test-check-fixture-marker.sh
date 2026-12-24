@@ -51,6 +51,21 @@ run green "здоровый макет (два без маркера при ба
 out="$(NOVA_FIXTURE_DIR="$M/std" NOVA_FIXTURE_MARKER_BASELINE="$M/base" sh "$GUARD" "$M" 2>&1 | tail -1)"
 case "$out" in *"без маркера 2 (база 2), потеряно против HEAD 0"*) ;; *) echo "FAIL: здоровый макет не назвал своих чисел: $out" >&2; rc=1 ;; esac
 
+# №2623. Потерянная мишень, пустой файл и CR без текста причины.
+roster="$M"
+M="$T/scan"
+mkdir -p "$M/std"
+printf 'markerless=0\n' > "$M/base"
+run red "дерево без файлов Nova принято за проверку"
+printf '// EXPECT_STDOUT ok\nfn main() Io => print("ok")\n' > "$M/std/control.nv"
+: > "$M/std/empty.nv"
+run red "файл нулевой длины пропал при чтении"
+printf '// no-marker:  \r\nfn helper() -> int => 1\r\n' > "$M/std/empty.nv"
+run red "перевод строки принят за причину"
+printf '// no-marker: imported helper\r\nfn helper() -> int => 1\r\n' > "$M/std/empty.nv"
+run green "разрешение с причиной в CRLF-файле отвергнуто"
+M="$roster"
+
 # ── подделка 1 (CX2b): новый файл без маркера и без разрешения ─────────────
 printf 'fn main() Io -> () => print("x")\n' > "$M/std/new.nv"
 run red "подделка 1: новый файл без маркера прошёл — храповик не держит"

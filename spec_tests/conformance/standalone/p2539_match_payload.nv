@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42 ready
+module standalone.p2539_match_payload
+
+type Envelope[T] enum
+    | Packed(T)
+    | Empty
+
+fn wrap[T](x T) -> ro Envelope[T] => Packed(x)
+fn prior(v bool) -> bool => v
+
+fn main() Io -> () {
+    assert(prior(true))
+    ro n = match wrap(42) { Packed(v) => v, _ => 0 }
+    ro s = match wrap("ready") { Packed(v) => v, _ => "missing" }
+    print("${n} ${s}")
+}

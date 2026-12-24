@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR old #cfg notation `feature = "http-2"`, write feature."http-2"
+module neg.cfg4218_old_feature_neg
+
+// nova:expect write feature."http-2" -- a name outside the identifier grammar keeps its literal
+#cfg(!feature = "http-2")
+fn gated() -> int => 1
+
+fn main() Io -> () { println(gated()) }

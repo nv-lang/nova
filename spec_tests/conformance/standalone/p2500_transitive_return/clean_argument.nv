@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: the requirement follows the VALUE — a clean explicit argument keeps the returned closure clean
+module p2500_transitive_return.clean_argument
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn wrap() -> fn() -> () {
+    return || { relay(clean) }
+}
+fn take(f fn() forbid SameThread -> ()) -> () { f() }
+fn main() Io -> () {
+    supervised { spawn { wrap()() } }
+    take(wrap())
+    print("ok")
+}

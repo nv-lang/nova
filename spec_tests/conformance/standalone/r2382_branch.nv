@@ -4,7 +4,7 @@ module standalone.r2382_branch
 import std.runtime.sync.{AtomicIntCell}
 type Ticket consume { hits AtomicIntCell }
 fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
-fn Ticket consume @close() -> () { @hits.fetch_add(1) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1); consume @ }
 
 fn choose(consume t Ticket, first bool) -> Ticket {
     if first { t } else { t }

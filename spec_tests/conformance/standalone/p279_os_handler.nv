@@ -1,0 +1,19 @@
+// EXPECT_STDOUT 42
+module standalone.p279_os_handler
+type Counter effect {
+    fn read() -> int
+}
+
+#thread(new)
+fn work() Counter -> int => Counter.read()
+
+fn relay() Counter -> int => work()
+
+fn main() Io -> () {
+    ro value = 42
+    with Counter = effect Counter {
+        read() -> int => value
+    } {
+        println("${relay()}")
+    }
+}

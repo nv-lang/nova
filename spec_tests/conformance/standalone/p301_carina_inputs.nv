@@ -1,0 +1,32 @@
+// EXPECT_STDOUT 12
+module standalone.p301_carina_inputs
+
+type View protocol {
+    @size() -> int
+}
+
+type Label {
+    n int
+}
+
+type Panel {
+    n int
+}
+
+fn Label @size() -> int => @n
+fn Panel @size() -> int => @n
+fn both(x gen[View], y gen[View]) -> int => x.size() + y.size()
+fn twice(x gen[T View], y T) -> int => x.size() + y.size()
+fn gen[View] @pair(other Self) -> int => @size() + other.size()
+fn pick[U](x gen[View], y gen[T], z U) -> ro T {
+    assert(x.size() > 0)
+    ro _ = z
+    y
+}
+
+fn main() {
+    ro a = Label { n: 2 }
+    ro b = Panel { n: 3 }
+    assert(pick[int, str](a, "ok", 1) == "ok")
+    println(both(a, b) + twice(a, a) + a.pair(a) - 1)
+}

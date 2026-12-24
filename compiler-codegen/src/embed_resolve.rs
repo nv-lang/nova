@@ -952,7 +952,7 @@ impl EmbedCtx {
                 ))
             })
             .collect();
-        let array_expr = Expr::new(ExprKind::ArrayLit(array_items), span);
+        let array_expr = Expr::new(ExprKind::ArrayLit(array_items.into()), span);
         let ctor_path = Expr::new(
             ExprKind::Path(vec!["EmbeddedDir".to_string(), "new".to_string()]),
             span,
@@ -1007,13 +1007,13 @@ impl EmbedCtx {
                 self.walk_expr(target);
                 self.walk_expr(value);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value {
                     self.walk_expr(v);
                 }
             }
             Stmt::Throw { value, .. } => self.walk_expr(value),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => self.walk_expr(body),
             Stmt::ConsumeScope { init, body, .. } => {
                 self.walk_expr(init);

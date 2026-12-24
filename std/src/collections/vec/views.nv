@@ -44,7 +44,7 @@ module collections.vec
 ///
 /// The recv-mut companion `mut @slice() -> Self` (below) yields a
 /// write-through view when called on a `mut`-bound receiver (recv-mut
-/// overload dispatch — same shape as `@as_ptr` / `mut @as_ptr` in access.nv).
+/// overload dispatch — same shape as `@ptr` / `mut @ptr` in access.nv).
 ///
 /// ```nova
 /// ro v = Vec[int].of(1, 2, 3)
@@ -59,7 +59,7 @@ export fn Vec[T] @slice() -> Self =>
 /// (`s[i] = x`, `for mut x in s`) go *through* to the parent buffer until a
 /// reallocating mutation detaches the view (Go-model, see file header). Named
 /// `mut @as_slice` (receiver-mut overload), NOT `as_mut_slice` (accessor
-/// convention, mirroring `mut @as_ptr`).
+/// convention, mirroring `mut @ptr`).
 ///
 /// ```nova
 /// mut v = Vec[int].of(1, 2, 3)

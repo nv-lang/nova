@@ -19,7 +19,7 @@
 module standalone.exclusive_channel_forbid_pos
 
 fn main() {
-    ro { tx, rx } = Channel[fn() forbid Exclusive -> ()].new(4)
+    ro { tx, rx } = Channel[fn() forbid Exclusive SameThread -> ()].new(4)
     tx.send(|| { println("channel:clean") })
     tx.close()
     supervised { spawn { while Some(f) = rx.recv() { f() } } }

@@ -1,0 +1,132 @@
+name: oracle-release-macos
+
+# Both native packages are required in the same tag or preview run.
+# Each macos-<arch>-<sha> artifact contains the archive and its SHA-256.
+#
+# What differs from the macOS experiment (oracle-macos.yml): the collector is
+# built statically from the pinned submodule (as the Windows package builds
+# it), never from Homebrew -- a program of the user must not depend on
+# /opt/homebrew; the build targets one deployment target for the compiler and
+# for the C it compiles; the archive is verified from its own bytes on a
+# PATH without Homebrew or cargo (scripts/release/package-macos.sh). The
+# corpus run of the experiment workflow stays there: this workflow is not
+# the test of the port, it is its package.
+#
+# NOT RUN YET on a tag: the first live run is the 0.1.19 draft. Nothing here
+# publishes; oracle-release.yml leaves a draft.
+
+on:
+  workflow_call:
+  push:
+    tags: ['oracle-v*']
+
+permissions:
+  contents: read
+
+env:
+  # The oldest macOS the compiler and the programs it builds run on. One
+  # value for Rust, clang and the collector's CMake: all three read it.
+  MACOSX_DEPLOYMENT_TARGET: '12.0'
+  NOVA_CACHE: '0'
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      NOVA_MULTI_TU_JOBS: '2'
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Check the native architecture and tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$ARCH"
+          sw_vers
+          xcode-select -p
+          clang --version | head -1
+          rustc -Vv | sed -n '1p;/host/p'
+          cmake --version | head -1
+          command -v cmake make >/dev/null
+
+      - name: Build the pinned Boehm GC, static
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=compiler-codegen/nova_rt/gc
+          atomic=compiler-codegen/nova_rt/libatomic_ops/src
+          build="$RUNNER_TEMP/oracle-gc-build"
+          root="$PWD/dist/oracle-gc"
+          cmake -S "$source" -B "$build" \
+            -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
+            -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -Denable_large_config=ON \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build "$build" --target gc --parallel 2
+          lib=$(find "$build" -name 'libgc.a' -type f | head -1)
+          test -n "$lib"
+          mkdir -p "$root/lib" "$root/include/gc"
+          cp "$lib" "$root/lib/libgc.a"
+          cp "$source"/include/gc*.h "$root/include/gc/"
+          cp "$source"/include/extra/gc*.h "$root/include/"
+          cp "$atomic"/atomic_ops*.h "$root/include/"
+          cp -R "$atomic/atomic_ops" "$root/include/"
+          lipo "$root/lib/libgc.a" -verify_arch "$ARCH"
+          echo "Boehm GC: $(git -C "$source" describe --tags --always), $ARCH static, LARGE_CONFIG" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          echo "GC_ROOT=$PWD/dist/oracle-gc" >> "$GITHUB_ENV"
+
+      - name: Build Oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NOVA_GC_INCLUDE_DIR="$GC_ROOT/include" NOVA_GC_LIB_DIR="$GC_ROOT/lib"
+          cargo build --locked --release --jobs 2 --manifest-path nova-cli/Cargo.toml
+          cli="$PWD/nova-cli/target/release/nova"
+          lipo "$cli" -verify_arch "$ARCH"
+          # The Intel linker can leave executables unsigned. Keep signature
+          # verification mandatory on both platforms.
+          if [[ "$ARCH" == x86_64 ]] && ! codesign -d "$cli" 2>/dev/null; then
+            codesign -s - "$cli"
+          fi
+          "$cli" --version
+          otool -L "$cli"
+          if otool -L "$cli" | grep -E 'homebrew|libgc'; then
+            echo "the compiler links Homebrew or the collector dynamically" >&2; exit 1
+          fi
+          echo "NOVA_BIN=$cli" >> "$GITHUB_ENV"
+
+      - name: Package and verify the archive from its own bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/oracle-v* ]]; then
+            version=${GITHUB_REF_NAME#oracle-v}
+          else
+            version=$("$NOVA_BIN" --version | awk '$1 == "nova" {print $2}')
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          bash scripts/release/package-macos.sh "$version" "$PWD/dist/macos-oracle" "$ARCH"
+          ls -la dist/macos-oracle
+          tar -tzf "dist/macos-oracle/nova-oracle-$version-macos-$ARCH.tar.gz" |
+            sed -n '1,12p;/THIRD-PARTY/p;/setup-env.sh$/p;/gc\/lib\/libgc.a$/p'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            dist/macos-oracle/nova-oracle-*-macos-${{ matrix.arch }}.tar.gz
+            dist/macos-oracle/nova-oracle-*-macos-${{ matrix.arch }}.tar.gz.sha256
+          if-no-files-found: error

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: The parent exercises this side of the import cycle.
+module p291_cycle_reach.left
+import ../right.{step_one, step_three}
+
+export fn begin_count() -> int => step_one() + 1
+export fn step_two() -> int => step_three() + 1
+export fn finish_count() -> int => 38

@@ -1,0 +1,13 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_typed
+
+#thread(main)
+type E6Window { ro width int }
+
+mut e6_view E6Window = { width: 42 }
+
+fn width() MainThread -> int => e6_view.width
+
+fn main() Io -> () {
+    print("${width()}")
+}

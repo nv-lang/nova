@@ -64,12 +64,9 @@ export fn named_by_file(u Unit, d Diagnostic) -> Diagnostic {
 /// unit holding `main`. A refusal in any unit refuses the program: the
 /// diagnostics come back, each named by its file, and no C.
 ///
-/// THE ORDER IS THE IMPORTS': a unit is checked and emitted only after every
-/// unit that imports it, so the calls it receives from them are known when its
-/// roots are taken -- a module without `main` is reached from the others, and
-/// its roots are the C names their reached bodies print by its name. The C
-/// file then lists the units the other way round, a module after what it
-/// imports. The program is the entry and what its imports reach.
+/// Visit importers first. A back edge can request a new root after its
+/// owner was visited (D291). Close those requests before printing any unit,
+/// keeping the original order of declarations and the program-wide fence.
 export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop InteropTable,
                                mut embeds EmbedTable, target_os str = "") -> ([]Diagnostic, str) {
     mut dirs = []str.new()
@@ -79,11 +76,28 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
     for k in 0..units.len() {
         dirs.push(unit_dir(units[k]))
     }
+    mut parsed = []Node.new()
     for k in 0..units.len() {
         ro tree = parse_unit(units[k].text, target_os: target_os)
+        parsed.push(tree)
         mods.push(module_dotted(tree))
+    }
+    for k in 0..units.len() {
+        ro tree = parsed[k]
+        for imp in file_decls(tree) {
+            if imp.kind_of() != NodeKind.ImportDecl { continue }
+            ro path = absolute_alias(imp, interop.package_name != "")
+            if path == "" { continue }
+            if path.starts_with("std.") { continue }
+            ro (home, issue) = program_owner(path, dirs[k], decls, interop)
+            if issue != "" { continue }
+            ro t = index_of(mods, home)
+            if t < 0 || t == k { continue }
+            efrom.push(k)
+            eto.push(t)
+        }
         for d in import_dirs(tree, dirs[k]) {
-            ro t = index_of(dirs, d)
+            ro t = imported_unit(units, dirs, d)
             if t >= 0 && t != k {
                 efrom.push(k)
                 eto.push(t)
@@ -99,14 +113,15 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
     }
     mut topo = []int.new()
     visit_unit(entry, efrom, eto, state, topo)
+    ro shared = shared_program_types(parsed, topo)
     // `topo` lists a unit after everything it imports; the walk below goes from
     // its end -- the entry first.
-    mut wanted = CNames.new()
     mut made = CNames.new()
-    mut done = []bool.new()
+    mut pending = []bool.new()
     for _ in 0..units.len() {
-        done.push(false)
+        pending.push(false)
     }
+    mut requests = BodyRequests { wanted: CNames.new(), pending, mods, state }
     mut diags = []Diagnostic.new()
     mut held = []Checked.new()
     // The program's A4 fence (#1813): gathered from EVERY unit before any is
@@ -120,10 +135,17 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
         // A unit's `embed`s were read against its own directory (main.nv): it is
         // typed under that key, as `check_unit` types it.
         embeds.home = if u.files.len() > 0 { embed_dir_of(u.files[0].path) } else { "" }
-        ro fr = front(u.text, decls, interop, embeds, target_os: target_os)
+        embeds.file_starts = []int.new()
+        embeds.file_paths = []str.new()
+        for file in u.files {
+            embeds.file_starts.push(file.at)
+            embeds.file_paths.push(file.path)
+        }
+        mut fr = front(u.text, decls, interop, embeds, target_os: target_os)
+        fr.ctx.shared_types = shared
         ro { src, tree, ctx, .. } = fr
         ro (cdiags, chan) = check(tree, src, ctx)
-        done[k] = true
+        requests.pending[k] = false
         if cdiags.len() > 0 {
             for d in derived_named(cdiags, fr) {
                 diags.push(named_by_file(u, d))
@@ -132,8 +154,8 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
         } else {
             // Accepted: its reachable set and instances follow.
         }
-        mut reach = reachable_in_program(tree, ctx, chan, wanted)
-        ro (idiags, insts) = instances_of(tree, src, ctx, reach, decls)
+        mut reach = reachable_in_program(tree, ctx, chan, requests.wanted)
+        ro (idiags, insts) = instances_of(tree, src, ctx, reach, decls, chan)
         if idiags.len() > 0 {
             for d in derived_named(idiags, fr) {
                 diags.push(named_by_file(u, d))
@@ -142,41 +164,20 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
         } else {
             // Its instances are typed: what it calls elsewhere is known.
         }
-        // What this unit's reached bodies call in OTHER modules of the program:
-        // each such row is printed by its owner's name (E.10 step 1), so the
-        // name is what the owner is asked for.
-        for r in 0..ctx.fns.rows.len() {
-            ro row = FnRow(r)
-            if !reach.has(row) || ctx.fns.compiles_body(row) || !ctx.in_program(row) { continue }
-            // An `extern "C" fn` row of a program module names a symbol the
-            // LIBRARY owns: no unit of the program defines it, so it takes no
-            // wanted name and owes no body -- the calling unit prints the
-            // prototype from the row and the literal call (D282, task 131).
-            if ctx.fns.extern_c(row) { continue }
-            ro owner = index_of(mods, ctx.fns.rows[r].handed_from)
-            // The unit's OWN module handed back to it (its file among the
-            // program's declarations): its own row answers the call.
-            if owner == k { continue }
-            ro nm = c_callable(ctx, row, []TyId.new())
-            if owner < 0 || state[owner] != 2 {
-                ice_at("novac/src/pipeline/program.nv:162", "pipeline: `${nm}` belongs to module `${ctx.fns.rows[r].handed_from}`, which the entry's imports do not reach")
-            } else if wanted.add(nm) && done[owner] {
-                ice_at("novac/src/pipeline/program.nv:164", "pipeline: `${nm}` of module `${mods[owner]}` is called from `${mods[k]}`, which comes after it in the import order -- a call the imports do not cover")
-            } else {
-                // Recorded for its owner, which is still to come.
-            }
-        }
+        requests.request_bodies(k, ctx, reach)
         note_fences(ctx, fences)
-        held.push(Checked { k, tree, ctx, chan, reach, insts })
+        held.push(Checked { k, fr, chan, reach, insts })
     }
+    if diags.len() > 0 { return (diags, "") }
+    requests.close_requests(held, decls, units, diags)
     if diags.len() > 0 { return (diags, "") }
     // Every unit is checked and the fence is whole: print, in the same order.
     mut rev = []UnitC.new()
     mut tid_base = 0
     for h in held {
-        mut ctx = h.ctx
+        mut ctx = h.fr.ctx
         ctx.fences = fences
-        ro c = emit_unit(h.tree, ctx, h.chan, h.reach, h.insts, unit_src_name(units[h.k]), "u${h.k}_", true, made,
+        ro c = emit_unit(h.fr.tree, ctx, h.chan, h.reach, h.insts, unit_src_name(units[h.k]), "u${h.k}_", true, made,
                          tid_base)
         for nm in c.made {
             ro _ = made.add(nm)
@@ -184,9 +185,7 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
         tid_base += c.infos
         rev.push(c)
     }
-    // A unit the entry's imports never reach is not walked at all; one that is
-    // reached and still holds a wanted name unanswered would be a link error --
-    // the walk above stops at an `ice(` naming it when the order is broken.
+    // Restore the original order after all requested bodies have settled.
     mut ordered = []UnitC.new()
     mut j = rev.len()
     while j > 0 {
@@ -202,11 +201,76 @@ export fn compile_program_to_c(units []Unit, entry int, decls []Node, interop In
 /// last is checked (registry 221.1 #1813).
 type Checked {
     k int /// the unit's index in `units`
-    tree Node /// its tree
-    ctx Ctx /// its context
+    fr Front /// the checked source, tree and context, including derived methods
     chan CheckOut /// its checker's channel
     reach Reach /// what its emission prints
     insts []Instantiation /// its typed instances
+}
+
+/// The program driver owns the symbol set and the work it still implies.
+type BodyRequests {
+    wanted CNames /// Unique callable symbols requested across units.
+    pending []bool /// An unprocessed request for each owner index.
+    mods []str /// Original module names in unit order.
+    state []int /// Finished import traversal, used to validate owners.
+}
+
+/// Publish new cross-module roots. Each name enters wanted once, regardless
+/// of the number of callers or the direction of their import edges.
+fn BodyRequests mut @request_bodies(k int, ctx Ctx, reach Reach) -> () {
+    // What this unit's reached bodies call in OTHER modules of the program:
+    // each such row is printed by its owner's name (E.10 step 1), so the
+    // name is what the owner is asked for.
+    for r in 0..ctx.fns.rows.len() {
+        ro row = FnRow(r)
+        if !reach.has(row) || ctx.fns.compiles_body(row) || !ctx.in_program(row) { continue }
+        // An `extern "C" fn` row of a program module names a symbol the
+        // LIBRARY owns: no unit of the program defines it, so it takes no
+        // wanted name and owes no body -- the calling unit prints the
+        // prototype from the row and the literal call (D282, task 131).
+        if ctx.fns.extern_c(row) { continue }
+        ro owner = index_of(@mods, ctx.fns.rows[r].handed_from)
+        // The unit's OWN module handed back to it (its file among the
+        // program's declarations): its own row answers the call.
+        if owner == k { continue }
+        ro nm = c_callable(ctx, row, []TyId.new())
+        if owner < 0 || @state[owner] != 2 {
+            ice_at("novac/src/pipeline/program.nv:238", "pipeline: `${nm}` belongs to module `${ctx.fns.rows[r].handed_from}`, which the entry's imports do not reach")
+        } else if @wanted.add(nm) {
+            @pending[owner] = true
+        } else {
+            // Already requested. A cycle cannot enqueue the same symbol twice.
+        }
+    }
+}
+
+/// D291: revisit only owners of fresh roots. Rebuild reach and instances
+/// together from the original checked channel. Replace the old emission
+/// record in place so later rounds never duplicate a unit or its symbols.
+fn BodyRequests mut @close_requests(mut held []Checked, decls []Node, units []Unit, mut diags []Diagnostic) -> () {
+    mut again = true
+    while again {
+        again = false
+        for slot in 0..held.len() {
+            ro k = held[slot].k
+            if !@pending[k] { continue }
+            @pending[k] = false
+            ro fr = held[slot].fr
+            ro chan = held[slot].chan
+            mut reach = reachable_in_program(fr.tree, fr.ctx, chan, @wanted)
+            ro (errors, insts) = instances_of(fr.tree, fr.src, fr.ctx, reach, decls, chan)
+            if errors.len() > 0 {
+                for d in derived_named(errors, fr) {
+                    diags.push(named_by_file(units[k], d))
+                }
+                continue
+            }
+            @request_bodies(k, fr.ctx, reach)
+            held[slot] = Checked { k, fr, chan, reach, insts }
+            again = true
+        }
+        if diags.len() > 0 { return }
+    }
 }
 
 /// The tree of a unit's text, for its module line and its imports.
@@ -215,22 +279,15 @@ fn parse_unit(text str, target_os str = "") -> Node {
     if target_os == "" { parsed } else { filter_cfg(parsed, target_os) }
 }
 
-/// Depth first from `k` over the import edges: a unit goes into `topo` after
-/// every unit it imports. The graph of a program is acyclic (the language
-/// refuses an import cycle; novac's own is held by check-novac-deps.py), and a
-/// cycle met here is said by name rather than walked forever.
+/// D291: a back edge reaches an active unit. Signatures are already
+/// collected, so only unseen units need a recursive visit.
 fn visit_unit(k int, efrom []int, eto []int, mut state []int, mut topo []int) -> () {
     state[k] = 1
     for e in 0..efrom.len() {
         if efrom[e] != k { continue }
         ro t = eto[e]
-        if state[t] == 0 {
-            visit_unit(t, efrom, eto, state, topo)
-        } else if state[t] == 1 {
-            ice_at("novac/src/pipeline/program.nv:230", "pipeline: an import cycle between the program's modules")
-        } else {
-            // Already placed: an import of a module reached before.
-        }
+        if state[t] != 0 { continue }
+        visit_unit(t, efrom, eto, state, topo)
     }
     state[k] = 2
     topo.push(k)
@@ -300,7 +357,11 @@ fn import_dirs(tree Node, dir str) -> []str {
 fn note_import(imp Node, dir str, mut out []str) -> () {
     ro path = import_path_text(imp)
     if !path.starts_with("./") && !path.starts_with("../") { return }
-    out.push(norm_dir("${dir}/${relative_head(path)}"))
+    if has_alias(branch_children(imp)) {
+        out.push(norm_dir(relative_owner_dir(dir, module_path_of(imp))))
+    } else {
+        out.push(norm_dir("${dir}/${relative_head(path)}"))
+    }
 }
 
 /// The path of an import as written, its leaves joined up to the brace list.
@@ -346,4 +407,35 @@ fn relative_head(path str) -> str {
         break
     }
     hb
+}
+
+/// D29 accepts a relative path to a directory or a single source module.
+fn imported_unit(units []Unit, dirs []str, d str) -> int {
+    ro dir = index_of(dirs, d)
+    if dir >= 0 { return dir }
+    for j in 0..units.len() {
+        for file in units[j].files {
+            if norm_dir(file.path) == "${d}.nv" { return j }
+        }
+    }
+    return -1
+}
+
+/// D381 counts declaring modules, including private declarations, before
+/// reachability asks for any C symbol. Each unit joins one module's files.
+fn shared_program_types(trees []Node, topo []int) -> CNames {
+    mut seen = CNames.new()
+    mut shared = CNames.new()
+    for k in topo {
+        mut local = CNames.new()
+        for d in file_decls(trees[k]) {
+            if d.kind_of() != NodeKind.TypeDecl && d.kind_of() != NodeKind.SumDecl { continue }
+            ro kids = branch_children(d)
+            if kids.len() < 2 || !kids[1].is_ident() { continue }
+            ro name = leaf_text(kids[1])
+            if !local.add(name) || seen.add(name) { continue }
+            ro _ = shared.add(name)
+        }
+    }
+    shared
 }

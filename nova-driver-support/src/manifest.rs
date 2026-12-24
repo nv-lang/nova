@@ -31,6 +31,8 @@ pub struct Dependency {
 #[derive(Debug, Clone)]
 pub struct Manifest {
     pub package_name: String,
+    /// Declared package version, independent of dependency pins.
+    pub package_version: Option<String>,
     pub source_root: PathBuf,
     /// Directory containing `nova.toml` itself (the package root). Usually
     /// identical to `source_root` — they diverge for the canonical
@@ -482,6 +484,7 @@ fn parse_toml_string_array(raw_val: &str) -> Vec<String> {
 pub fn parse_manifest(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     let text = std::fs::read_to_string(toml_path).ok()?;
     let mut package_name: Option<String> = None;
+    let mut package_version = None;
     let mut lib_src: Option<String> = None;
     let mut edition: Option<String> = None;
     let mut enforce_stability: bool = false;
@@ -506,6 +509,7 @@ pub fn parse_manifest(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     // Plan 149 D233: [runtime] config.
     let mut runtime_fiber_stack: Option<String> = None;
     let mut runtime_fibers_per_worker: Option<String> = None;
+    let mut runtime_shutdown = None;
     let mut runtime_section_seen: bool = false;
     // Section tracking: use String to support "exports.consume_types".
     let mut section = String::new();
@@ -599,6 +603,7 @@ pub fn parse_manifest(toml_path: &Path, dir: &Path) -> Option<Manifest> {
             // Plan 149 D233: [runtime] section — fiber arena tuning.
             if section == "runtime" {
                 match key {
+                    "shutdown" => runtime_shutdown = Some(str_val),
                     "fiber_stack" => runtime_fiber_stack = Some(str_val),
                     "fibers_per_worker" => runtime_fibers_per_worker = Some(str_val),
                     _ => {} // ignore unknown keys для forward-compat
@@ -607,6 +612,7 @@ pub fn parse_manifest(toml_path: &Path, dir: &Path) -> Option<Manifest> {
             }
             match (section.as_str(), key) {
                 ("package", "name") => package_name = Some(str_val),
+                ("package", "version") => package_version = Some(str_val),
                 // Plan 62.F.bis Ф.1: `[package].edition = "2026.05"` pin
                 // для prelude content. Опционально — отсутствие → rolling.
                 ("package", "edition") => edition = Some(str_val),
@@ -654,6 +660,7 @@ pub fn parse_manifest(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     // skip -D → builtin fallback).
     let runtime = if runtime_section_seen {
         Some(RuntimeConfig {
+            shutdown: runtime_shutdown,
             fiber_stack: runtime_fiber_stack,
             fibers_per_worker: runtime_fibers_per_worker,
         })
@@ -691,6 +698,7 @@ pub fn parse_manifest(toml_path: &Path, dir: &Path) -> Option<Manifest> {
     }
     Some(Manifest {
         package_name: pkg,
+        package_version,
         source_root,
         manifest_dir: dir.to_path_buf(),
         edition,

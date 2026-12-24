@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: Imported by the parent fixture, which asserts the diagnostic or output.
+module overlap.leaf
+
+#exclusive_fresh()
+extern "C" fn p2577_acquire() Exclusive -> int
+
+#exclusive_use(h)
+extern "C" fn p2577_release(h int) Exclusive -> int
+
+export fn relay(h int) -> int => p2577_release(h)

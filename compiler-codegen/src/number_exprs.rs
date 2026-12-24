@@ -276,6 +276,14 @@ impl Numberer {
     /// `Member { obj: TurboFish { base: Type }, method }`. Anything else is
     /// left untouched.
     fn infer_ctor_type_args(&mut self, value: &mut Expr, expected: &TypeRef) {
+        // D239: []T supplies the same constructor arguments as Vec[T].
+        let vec;
+        let expected = if let TypeRef::Array(elem, span) = expected {
+            vec = TypeRef::Named {
+                path: vec!["Vec".into()], generics: vec![*elem.clone()], span: *span,
+            };
+            &vec
+        } else { expected };
         let TypeRef::Named { path, generics, .. } = expected else { return };
         let Some(written) = path.last() else { return };
         // Registry 221.1 (plan 279 P31): D52 makes an alias transparent, so the
@@ -406,6 +414,14 @@ impl Numberer {
     fn item(&mut self, item: &mut Item) {
         match item {
             Item::Fn(f) => {
+                // D102: a default is evaluated at a call, but its names
+                // resolve at the declaration. Give it the same identity
+                // as a written argument before resolving imported values.
+                for p in &mut f.params {
+                    if let Some(value) = &mut p.default {
+                        self.expr(value);
+                    }
+                }
                 match &mut f.body {
                     FnBody::Expr(e) => self.expr(e),
                     FnBody::Block(b) => self.block(b),
@@ -424,9 +440,14 @@ impl Numberer {
                     self.stmt(s);
                 }
             }
-            // Mirror desugar: Type has no exprs; Lemma body is spec-only
-            // (erased in codegen) — left UNSET, which is sound (no annotation).
-            Item::Type(t) => for ac in &mut t.assoc_consts { self.expr(&mut ac.value) }, // #1412: a `const/ro Type.NAME` initializer is a module value's initializer too.
+            Item::Type(t) => {
+                for ac in &mut t.assoc_consts { self.expr(&mut ac.value) }
+                if let TypeDeclKind::Protocol { methods, .. } = &mut t.kind {
+                    for m in methods.iter_mut().filter(|m| m.items_builder.is_some()) {
+                        if let Some(body) = &mut m.default_body { self.block(body) }
+                    }
+                }
+            }
             Item::Lemma(_) => {}
         }
     }
@@ -456,13 +477,13 @@ impl Numberer {
                 self.expr(target);
                 self.expr(value);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value {
                     self.expr(v);
                 }
             }
             Stmt::Throw { value, .. } => self.expr(value),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => self.expr(body),
             Stmt::ConsumeScope { init, body, .. } => {
                 self.expr(init);

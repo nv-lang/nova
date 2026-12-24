@@ -5,16 +5,16 @@
 //
 // Дефект: generic-функция, вызывающая ДРУГУЮ generic-функцию из СВОЕГО
 // generic-тела через `@method()` (self-call на bounded-typevar receiver'е —
-// например `fn[T Ints] T @outer() -> Wrap => @inner()`), не монообразуется:
+// например `fn gen[Ints] @outer() -> Wrap => @inner()`), не монообразуется:
 // codegen эмиттировал вызов НЕРАЗРЕШЁННОГО generic-плейсхолдера
 // (`Nova_T_method_inner`, буквальное имя typevar'а вместо конкретного типа)
 // вместо смонообразованной инстанции callee. Живой кейс — nova-bigint
-// `fn[T Ints] T @to_bigdecimal() => BigDecimal.new(@to_bigint(), 0)`
+// `fn gen[Ints] @to_bigdecimal() => BigDecimal.new(@to_bigint(), 0)`
 // (bigint.nv/bigdecimal.nv, два МОДУЛЯ одного пакета).
 //
 // Root cause (найден окном p-genmono, sonnet): `emit_monomorphized_method_
 // scoped_inner` (emit_c.rs) получает `recv_type: &str` — часто ГОЛОЕ ИМЯ
-// типопараметра-получателя ("T" для `fn[T Ints] T @method()`, worklist-
+// типопараметра-получателя ("T" для `fn gen[T Ints] @method()`, worklist-
 // маршрутизация умышленно ключуется по НЕПОДСТАВЛЕННОМУ typevar'у, см.
 // `register_mono_method_instance`'s `recv_type_key = tvname.clone()`), НЕ
 // конкретное имя Nova-типа. `current_receiver_type` (используется SelfAccess
@@ -52,22 +52,22 @@ type M170Outer(inner M170Wrap = M170Wrap(), scale int = 0)
 
 // --- локальный (один модуль): bounded generic @-method вызывает ДРУГОЙ
 // bounded generic @-method через self-call `@inner()`. ---
-export fn[T Ints] T @m170_inner() -> M170Wrap => M170Wrap(@ as i64)
-export fn[T Ints] T @m170_outer() -> M170Wrap => @m170_inner()
+export fn gen[Ints] @m170_inner() -> M170Wrap => M170Wrap(@ as i64)
+export fn gen[Ints] @m170_outer() -> M170Wrap => @m170_inner()
 
 // --- цепочка из ТРЁХ: f -> g -> h, все `fn[T Ints]`. ---
-export fn[T Ints] T @m170_h() -> M170Wrap => M170Wrap(@ as i64)
-export fn[T Ints] T @m170_g() -> M170Wrap => @m170_h()
-export fn[T Ints] T @m170_f() -> M170Wrap => @m170_g()
+export fn gen[Ints] @m170_h() -> M170Wrap => M170Wrap(@ as i64)
+export fn gen[Ints] @m170_g() -> M170Wrap => @m170_h()
+export fn gen[Ints] @m170_f() -> M170Wrap => @m170_g()
 
 // --- pos-приёмка возврата долга: ровно форма bigdecimal — bounded generic
 // оборачивает результат ДРУГОГО generic-вызова в конструктор. ---
-export fn[T Ints] T @m170_to_outer() -> M170Outer => M170Outer(@m170_inner(), 0)
+export fn gen[Ints] @m170_to_outer() -> M170Outer => M170Outer(@m170_inner(), 0)
 
 // --- кросс-модульный: self-call в ДРУГОЙ, уже отдельно скомпилированный
-// модуль (std prelude's `fn[T Ints] T @clamp(lo T, hi T) -> T`,
+// модуль (std prelude's `fn gen[T Ints] @clamp(lo T, hi T) -> T`,
 // std/src/prelude/protocols.nv) из НАШЕГО bounded generic self-call. ---
-export fn[T Ints] T @m170_double_clamp(lo T, hi T) -> T => @clamp(lo, hi)
+export fn gen[T Ints] @m170_double_clamp(lo T, hi T) -> T => @clamp(lo, hi)
 
 // --- регресс: КОНКРЕТНАЯ (не generic) функция вызывает bounded generic —
 // уже рабочий fallback-путь (то же, чем сегодня живёт bigdecimal.nv's 10
@@ -94,7 +94,7 @@ test "№170 pos: cross-module self-call into an already-compiled-elsewhere boun
     assert((5 as u64).m170_double_clamp(10 as u64, 20 as u64) == 10)
 }
 
-test "№170 pos-debt-payback: bigdecimal-class wrapper-constructor (fn[T Ints] T @m() => Ctor(@other_generic(), extra))" {
+test "№170 pos-debt-payback: bigdecimal-class wrapper-constructor (fn gen[Ints] @m() => Ctor(@other_generic(), extra))" {
     ro o = (3 as u32).m170_to_outer()
     assert(o.inner.v == 3)
     assert(o.scale == 0)

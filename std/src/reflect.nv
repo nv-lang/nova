@@ -92,59 +92,59 @@ export type Reflect protocol {
 
 #unstable
 #impl(Reflect)
-fn int.reflect() -> TypeShape => Int
+export fn int.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-fn i8.reflect() -> TypeShape => Int
+export fn i8.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-fn i16.reflect() -> TypeShape => Int
+export fn i16.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-fn i32.reflect() -> TypeShape => Int
+export fn i32.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-fn i64.reflect() -> TypeShape => Int
+export fn i64.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-fn uint.reflect() -> TypeShape => Int
+export fn uint.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-fn u8.reflect() -> TypeShape => Int
+export fn u8.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-fn u16.reflect() -> TypeShape => Int
+export fn u16.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-fn u32.reflect() -> TypeShape => Int
+export fn u32.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-fn u64.reflect() -> TypeShape => Int
+export fn u64.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-fn f32.reflect() -> TypeShape => Float
+export fn f32.reflect() -> TypeShape => Float
 
 #unstable
 #impl(Reflect)
-fn f64.reflect() -> TypeShape => Float
+export fn f64.reflect() -> TypeShape => Float
 
 #unstable
 #impl(Reflect)
-fn bool.reflect() -> TypeShape => Bool
+export fn bool.reflect() -> TypeShape => Bool
 
 #unstable
 #impl(Reflect)
-fn str.reflect() -> TypeShape => Str
+export fn str.reflect() -> TypeShape => Str
 
 // ──────────────────────────────────────────────────────────────────────────
 // Blanket-реализации: контейнеры. `[]T` — синтаксический алиас `Vec[T]`
@@ -154,9 +154,9 @@ fn str.reflect() -> TypeShape => Str
 /// `Vec[T]`/`[]T` — a homogeneous container.
 #unstable
 #impl(Reflect)
-fn[T Reflect] []T.reflect() -> TypeShape => Arr(T.reflect())
+export fn []gen[T Reflect].reflect() -> TypeShape => Arr(T.reflect())
 
 /// `Option[T]`.
 #unstable
 #impl(Reflect)
-fn Option[T consume Reflect].reflect() -> TypeShape => Opt(T.reflect())
+export fn Option[T consume Reflect].reflect() -> TypeShape => Opt(T.reflect())

@@ -48,6 +48,19 @@
 
 use super::*;
 
+/// Registry 221.1 №2599: one level of a nested constructor chain (see
+/// `ctor_chain_frames`): the constructor call, the type its position expects,
+/// its sum's declaration and variant, the payload values and the instance's
+/// type arguments.
+struct CtorFrame<'e> {
+    expr: &'e Expr,
+    expected: TypeRef,
+    td: &'e TypeDecl,
+    variant: String,
+    args: &'e [CallArg],
+    targs: Vec<TypeRef>,
+}
+
 /// A variant constructor as written: the sum it belongs to, its variant, and
 /// the call arguments (`None` for a unit variant written without a call).
 pub(super) struct CtorUse<'e> {
@@ -95,7 +108,7 @@ impl<'a> TypeCheckCtx<'a> {
         let (sum, variant) = match &callee.kind {
             ExprKind::Ident(name) => {
                 if shadows_type_or_variant(name)
-                    || self.sig.fn_decls.contains_key(name)
+                    || self.sig.bare_fn_decls(name, callee.span).is_some()
                     || self.types_get_here(name).is_some()
                 {
                     return None;
@@ -138,22 +151,78 @@ impl<'a> TypeCheckCtx<'a> {
     /// The sum an expected type names, through plain aliases, with its type
     /// arguments (defaults filled in, D88). `None` for anything else.
     fn expected_sum_instance(&self, expected: &TypeRef, depth: u8) -> Option<(String, Vec<TypeRef>)> {
-        let TypeRef::Named { path, generics, .. } = expected else { return None };
-        let name = path.last()?;
-        let td = self.types_get_here(name)?;
+        let (td, args) = self.expected_sum_decl(expected, depth)?;
+        Some((td.name.clone(), args))
+    }
+
+    /// `expected_sum_instance`, with the DECLARATION itself: resolved by what
+    /// the reference writes (`type_decl_by_reference`), never by the short
+    /// name alone.
+    fn expected_sum_decl(&self, expected: &TypeRef, depth: u8) -> Option<(&'a TypeDecl, Vec<TypeRef>)> {
+        let TypeRef::Named { path, generics, span, .. } = expected else { return None };
+        let td = self.type_decl_by_reference(path, *span)?;
         match &td.kind {
             TypeDeclKind::Sum(_) => {
                 let mut args = generics.clone();
                 for g in td.generics.iter().skip(args.len()) {
                     args.push(g.default.clone()?);
                 }
-                (args.len() == td.generics.len()).then(|| (name.clone(), args))
+                (args.len() == td.generics.len()).then(|| (td, args))
             }
             TypeDeclKind::Alias(target) if depth < 8 && td.generics.is_empty() => {
-                self.expected_sum_instance(target, depth + 1)
+                self.expected_sum_decl(target, depth + 1)
             }
             _ => None,
         }
+    }
+
+    /// Registry 221.1 №2599: the sum a type reference written through plain
+    /// aliases NAMES (`type Left alias Box[int]`): each alias by its own
+    /// written reference. `None`-free: a declaration that is no alias, or one
+    /// past eight links, is returned as it is (and declines the door above).
+    fn through_type_aliases(&self, td: &'a TypeDecl, depth: u8) -> &'a TypeDecl {
+        let TypeDeclKind::Alias(target) = &td.kind else { return td };
+        if depth >= 8 || !td.generics.is_empty() {
+            return td;
+        }
+        match target {
+            TypeRef::Named { path, span, .. } => match self.type_decl_by_reference(path, *span) {
+                Some(next) => self.through_type_aliases(next, depth + 1),
+                None => td,
+            },
+            _ => td,
+        }
+    }
+
+    /// Registry 221.1 №2599: the declaration a type reference NAMES. A
+    /// qualified reference (`m.Pick`) is the declaration of that module -- a
+    /// file's own view of the short name may reach another module's same-named
+    /// sum; an alias of the import (`g.Pick`) names the imported module's. A
+    /// bare name is read as the reference's file sees it (№2576). `None` when
+    /// two declarations answer the written path alike.
+    pub(super) fn type_decl_by_reference(&self, path: &[String], span: Span) -> Option<&'a TypeDecl> {
+        let name = path.last()?;
+        if path.len() == 1 {
+            return self.type_decl_at_ref(name, span);
+        }
+        let written = &path[..path.len() - 1];
+        let via_alias = self
+            .import_alias_refs
+            .get(&span)
+            .filter(|r| r.name == *name && written.last() == Some(&r.alias))
+            .map(|r| r.path.clone());
+        let modules = self.file_modules.borrow();
+        let mut matches = self.file_local_types.iter().filter_map(|(file, types)| {
+            let decl = types.get(name).copied()?;
+            let module = modules.get(file)?;
+            let owns = match &via_alias {
+                Some(imp) => Self::path_matches_import(self.file_paths.get(file)?, imp),
+                None => module.ends_with(written),
+            };
+            owns.then_some(decl)
+        });
+        let decl = matches.next()?;
+        matches.next().is_none().then_some(decl)
     }
 
     /// Is `expr` a call of a constructor of `expected`'s own sum? Then a `Bad`
@@ -166,9 +235,111 @@ impl<'a> TypeCheckCtx<'a> {
         expected: &TypeRef,
         scope: &HashMap<String, TypeRef>,
     ) -> bool {
-        let Some(ctor) = self.variant_ctor_use(expr, scope) else { return false };
+        let Some(ctor) = self.variant_ctor_use(expr, scope)
+            .or_else(|| self.ctor_read_by_expected(expr, expected, scope)) else { return false };
         ctor.args.is_some()
             && self.expected_sum_instance(expected, 0).is_some_and(|(sum, _)| sum == ctor.sum)
+    }
+
+    /// Registry 221.1 №2599: a bare (or sum-qualified) constructor call that
+    /// `variant_ctor_use` names no owner for -- the name is a type's too
+    /// (`type Fault` beside `Fault(E)`), or several sums declare it -- read by
+    /// the POSITION's expected user sum instead (D478 rule 2, as №1647 reads
+    /// a builtin one). The expected instance must declare a TUPLE variant of
+    /// that name with exactly the call's count of positional values; the
+    /// prelude's sums, a sum name two files of the unit share (the lookup may
+    /// reach another declaration) and anything shadowed by a local or a free
+    /// fn keep their silence. `None` for a call `variant_ctor_use` resolved.
+    pub(super) fn ctor_read_by_expected<'e>(
+        &self,
+        expr: &'e Expr,
+        expected: &TypeRef,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<CtorUse<'e>> {
+        self.ctor_read_by_expected_in(expr, expected, scope, false)
+    }
+
+    /// `ctor_read_by_expected`; `builtin` also reads a constructor of the
+    /// prelude's sums (the nested-call record of №2599, which judges nothing).
+    fn ctor_read_by_expected_in<'e>(
+        &self,
+        expr: &'e Expr,
+        expected: &TypeRef,
+        scope: &HashMap<String, TypeRef>,
+        builtin: bool,
+    ) -> Option<CtorUse<'e>> {
+        let ExprKind::Call { func, args, .. } = &expr.kind else { return None };
+        let (variant, qualifier): (&String, Option<&String>) = match &func.kind {
+            ExprKind::Ident(name) => (name, None),
+            ExprKind::Path(parts) if parts.len() == 2 => (&parts[1], Some(&parts[0])),
+            ExprKind::Member { obj, name } => match &obj.kind {
+                ExprKind::Ident(q) => (name, Some(q)),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if scope.contains_key(variant)
+            || scope.contains_key(&super::local_shadow_key(variant))
+            || self.sig.fn_decls.contains_key(variant)
+            || self.has_visible_module_value(variant, func.span)
+        {
+            return None;
+        }
+        let expected = expected.strip_modifiers();
+        let TypeRef::Named { path, span, .. } = expected else { return None };
+        let simple = path.last()?;
+        if qualifier.is_some_and(|q| q != simple) {
+            return None;
+        }
+        // №2599: the owner is the declaration the expected type NAMES (its
+        // written path, an import's alias, the reference's file), never the
+        // short name alone.
+        let td = self.through_type_aliases(self.type_decl_by_reference(path, *span)?, 0);
+        if is_prelude_sum(td) && !builtin {
+            return None;
+        }
+        let TypeDeclKind::Sum(variants) = &td.kind else { return None };
+        let declared = variants.iter().find(|v| v.name == *variant)?;
+        if td.assoc_consts.iter().any(|value| &value.name == variant)
+            || !matches!(&declared.kind,
+                SumVariantKind::Tuple(fields) if fields.len() == args.len())
+            || !args.iter().all(|a| matches!(a, CallArg::Item(_)))
+        {
+            return None;
+        }
+        // The owner is named by its DECLARATION (`td.name`): the written name may
+        // be an import's alias or a type alias, which `expected_sum_instance`
+        // (through the same declaration) never answers.
+        Some(CtorUse { sum: td.name.clone(), variant: variant.clone(), args: Some(args) })
+    }
+
+    /// Registry 221.1 №2599: the module path of the file DECLARING `td` (the
+    /// identity codegen keys a colliding template by). Empty for a declaration
+    /// of no file of this unit (the prelude's sums).
+    fn type_decl_module(&self, td: &TypeDecl) -> Vec<String> {
+        let modules = self.file_modules.borrow();
+        modules.get(&td.span.file_id).cloned().unwrap_or_default()
+    }
+
+    /// Registry 221.1 №2599: is `expr` a constructor call of a variant SOME
+    /// visible sum declares (the prelude's included), whatever the position
+    /// expects? Same shape and shadowing rule as `ctor_read_by_expected_in`.
+    fn names_a_variant_ctor<'e>(&self, expr: &'e Expr, scope: &HashMap<String, TypeRef>) -> Option<&'e str> {
+        let ExprKind::Call { func, args, .. } = &expr.kind else { return None };
+        let variant = match &func.kind {
+            ExprKind::Ident(name) => name,
+            _ => return None,
+        };
+        if scope.contains_key(variant)
+            || scope.contains_key(&super::local_shadow_key(variant))
+            || self.sig.fn_decls.contains_key(variant)
+            || self.has_visible_module_value(variant, func.span)
+            || !args.iter().all(|a| matches!(a, CallArg::Item(_)))
+            || self.variant_owners_here(variant).map_or(true, |owners| owners.is_empty())
+        {
+            return None;
+        }
+        Some(variant)
     }
 
     /// #1517 door 1: a constructor of `expected`'s own sum, its payload against
@@ -182,17 +353,47 @@ impl<'a> TypeCheckCtx<'a> {
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<Compat> {
-        let ctor = self.variant_ctor_use(expr, scope)?;
+        let read_by_expected = self.variant_ctor_use(expr, scope).is_none();
+        let ctor = match self
+            .variant_ctor_use(expr, scope)
+            // №2599: a name the single-owner rule declines is read by the
+            // expected instance, and its payload judged by that instance.
+            .or_else(|| self.ctor_read_by_expected(expr, expected, scope))
+        {
+            Some(ctor) => ctor,
+            // №2599: a builtin `Ok`/`Some` whose name a user sum shares too. The
+            // category comparison then passes the call by its own guessed type
+            // and nothing judges its payload (`Ok(Fault(Fault { .. }))` against
+            // `Result[Pick[Fault, int], str]`): door 1 of the expected builtin
+            // instance, as №2151 reads it for the prelude's own two sums.
+            None => return self.builtin_ctor_payload_compat(expr, expected, expr_gs, exp_gs, scope),
+        };
         let expected = if ctor.args.is_none() { expected.strip_modifiers() } else { expected };
         let (sum, targs) = self.expected_sum_instance(expected, 0)?;
         if sum != ctor.sum {
             return None;
         }
-        let td = self.types_get_here(&sum)?;
+        let td = if read_by_expected { self.expected_sum_decl(expected, 0)?.0 } else { self.types_get_here(&sum)? };
         let TypeDeclKind::Sum(variants) = &td.kind else { return None };
         let (index, variant) = variants.iter().enumerate().find(|(_, v)| v.name == ctor.variant)?;
         if let Some(args) = ctor.args {
-            return self.payload_against_instance(td, &variant.name, args, &targs, expr_gs, exp_gs, scope);
+            let verdict = self.payload_against_instance(
+                td, &variant.name, args, &targs, expr_gs, exp_gs, scope, read_by_expected);
+            // The instance is written for codegen only once the payload has
+            // been judged by it and nothing was refused. A builtin sum keeps
+            // its former emission (№2590): only a user sum's chain is written,
+            // and the call's own instance only where the expected one read it.
+            if verdict.is_none() && (read_by_expected || !is_prelude_sum(td)) {
+                // A nested constructor whose name several sums share is read by
+                // ITS field's type here; the name-based doors cannot (№2599).
+                if let Some(frames) = self.ctor_chain_frames(expr, expected, td, &variant.name, args, &targs, scope) {
+                    if let Some(refused) = self.judge_ctor_chain(&frames, expr_gs, exp_gs, scope) {
+                        return Some(refused);
+                    }
+                    self.record_ctor_instance_chain(&frames, read_by_expected);
+                }
+            }
+            return verdict;
         }
         if targs.is_empty()
             || !matches!(&expr.kind, ExprKind::Path(_) | ExprKind::Member { .. })
@@ -212,6 +413,41 @@ impl<'a> TypeCheckCtx<'a> {
         Some(Compat::Ok)
     }
 
+    /// №2599: door 1 for a builtin constructor that reached
+    /// `variant_ctor_compat` UNRESOLVED -- its name is declared by the prelude's
+    /// sum and by a user sum alike. The expected type names the builtin
+    /// instance; its payload is judged against that instance, every field (a
+    /// nested user constructor is judged by `assignable`'s own consult of this
+    /// door). `None` = not this door's shape or nothing to refuse.
+    fn builtin_ctor_payload_compat(
+        &self,
+        expr: &Expr,
+        expected: &TypeRef,
+        expr_gs: &GenericScope,
+        exp_gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<Compat> {
+        let ExprKind::Call { func, args, .. } = &expr.kind else { return None };
+        let ExprKind::Ident(variant) = &func.kind else { return None };
+        if scope.contains_key(variant)
+            || scope.contains_key(&super::local_shadow_key(variant))
+            || self.sig.fn_decls.contains_key(variant)
+            || self.has_visible_module_value(variant, func.span)
+            || !matches!(variant.as_str(), "Ok" | "Err" | "Some" | "None")
+        {
+            return None;
+        }
+        let expected = expected.strip_modifiers();
+        let Some(td) = self.expected_sum_decl(expected, 0).map(|(td, _)| td) else { return None };
+        if !is_prelude_sum(td) {
+            return None;
+        }
+        match self.payload_against_instance(td, variant, args, &self.expected_sum_instance(expected, 0)?.1, expr_gs, exp_gs, scope, true) {
+            None | Some(Compat::Unknown) => None,
+            Some(verdict) => Some(verdict),
+        }
+    }
+
     /// The payload of a tuple variant's constructor against the field types of
     /// one instance (`targs` = the instance's type arguments, in declaration
     /// order). `None` = judged, nothing to refuse (the caller goes on as
@@ -226,6 +462,7 @@ impl<'a> TypeCheckCtx<'a> {
         expr_gs: &GenericScope,
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
+        judge_all: bool,
     ) -> Option<Compat> {
         let TypeDeclKind::Sum(variants) = &td.kind else { return None };
         let Some(v) = variants.iter().find(|v| v.name == variant) else { return None };
@@ -238,7 +475,9 @@ impl<'a> TypeCheckCtx<'a> {
             td.generics.iter().map(|g| g.name.clone()).zip(targs.iter().cloned()).collect();
         let params: HashSet<String> = td.generics.iter().map(|g| g.name.clone()).collect();
         for (i, (field, arg)) in fields.iter().zip(args).enumerate() {
-            if !typeref_mentions_any(field, &params) {
+            // A name read by the expected instance (№2599) has no door 4:
+            // `check_variant_ctor_payload` starts from the same single-owner rule.
+            if !judge_all && !typeref_mentions_any(field, &params) {
                 // The same type in every instance: door 4's (`check_variant_ctor_payload`).
                 continue;
             }
@@ -256,6 +495,219 @@ impl<'a> TypeCheckCtx<'a> {
         None
     }
 
+    /// Registry 221.1 №2599: the constructor chain below a constructor, one
+    /// frame per level. `Ok(Fault { .. })` in `Fault(Ok(x))` against
+    /// `Pick[Res, Result[Inner, Fault]]` passed wherever another visible sum
+    /// declares `Ok` too: the name then names no owner (#962), the builtin
+    /// door answers only after a `Bad` the category comparison never gives,
+    /// and the nested payload was never compared with `Inner`. Each field's
+    /// type names the sum of the value it holds (D478 rule 2) and the same
+    /// `payload_against_instance` judges it.
+    ///
+    /// A loop over an explicit stack, not recursion, with no limit of its
+    /// own: the parser already refuses nesting deeper than 512 levels
+    /// (`E_NESTING_TOO_DEEP`), and a walk that stopped at a level of its own
+    /// accepted a wrong payload below it in silence. The frames are collected
+    /// once; judging and recording each run over that list.
+    fn ctor_chain_frames<'e>(
+        &'e self,
+        expr: &'e Expr,
+        expected: &'e TypeRef,
+        td: &'e TypeDecl,
+        variant: &str,
+        args: &'e [CallArg],
+        targs: &[TypeRef],
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<Vec<CtorFrame<'e>>> {
+        let fits = |fields: Option<&[TypeRef]>, args: &[CallArg]| {
+            fields.is_some_and(|fields| {
+                fields.len() == args.len() && args.iter().all(|a| matches!(a, CallArg::Item(_)))
+            })
+        };
+        if !fits(Self::tuple_variant(td, variant), args) {
+            return None;
+        }
+        let mut frames = Vec::new();
+        let mut stack = vec![(expr, expected.clone(), td, variant.to_string(), args, targs.to_vec())];
+        while let Some((expr, expected, td, variant, args, targs)) = stack.pop() {
+            if !fits(Self::tuple_variant(td, &variant), args) {
+                continue;
+            }
+            let subst: HashMap<String, TypeRef> =
+                td.generics.iter().map(|g| g.name.clone()).zip(targs.iter().cloned()).collect();
+            for (field, arg) in Self::tuple_variant(td, &variant).unwrap().iter().zip(args) {
+                let inner = arg.expr();
+                let want = subst_typeref(field, &subst);
+                let ExprKind::Call { args: inner_args, .. } = &inner.kind else { continue };
+                let Some(ctor) = self.ctor_read_by_expected_in(inner, &want, scope, true) else { continue };
+                let Some((_, inner_targs)) = self.expected_sum_instance(&want, 0) else { continue };
+                let Some(inner_td) = self.expected_sum_decl(&want, 0).map(|(td, _)| td) else { continue };
+                stack.push((inner, want, inner_td, ctor.variant, inner_args, inner_targs));
+            }
+            frames.push(CtorFrame { expr, expected, td, variant, args, targs });
+        }
+        Some(frames)
+    }
+
+    fn tuple_variant<'t>(td: &'t TypeDecl, variant: &str) -> Option<&'t [TypeRef]> {
+        let TypeDeclKind::Sum(variants) = &td.kind else { return None };
+        match &variants.iter().find(|v| v.name == variant)?.kind {
+            SumVariantKind::Tuple(fields) => Some(fields),
+            _ => None,
+        }
+    }
+
+    /// The payload of every frame against its own field types. `None` =
+    /// nothing refused.
+    fn judge_ctor_chain(
+        &self,
+        frames: &[CtorFrame<'_>],
+        expr_gs: &GenericScope,
+        exp_gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<Compat> {
+        for (index, frame) in frames.iter().enumerate() {
+            // The root's generic slots were checked by variant_ctor_compat.
+            // Its fixed slots are checked there too for an ambiguous owner,
+            // or by check_variant_ctor_payload at the argument otherwise.
+            // Rechecking them at the call would emit a second diagnostic.
+            if index != 0 {
+                match self.payload_against_instance(
+                    frame.td, &frame.variant, frame.args, &frame.targs,
+                    expr_gs, exp_gs, scope, true,
+                ) {
+                    Some(verdict) if Self::chain_refused(&verdict) => return Some(verdict),
+                    Some(_) => continue,
+                    None => {}
+                }
+            }
+            // A payload slot that is no sum (`Ok(Err(Fault { .. }))` where the
+            // user sum's `Ok` carries a record) was judged by nobody: the builtin
+            // door answers only against an expected builtin sum, and `assignable`
+            // passes a bare constructor through. A constructor value is an
+            // instance of the sum that declares it, never the slot's record,
+            // primitive or pointer -- unless the slot names a type parameter of
+            // the enclosing generic fn, where nothing is judged (as before).
+            let Some(fields) = Self::tuple_variant(frame.td, &frame.variant) else { continue };
+            let subst: HashMap<String, TypeRef> =
+                frame.td.generics.iter().map(|g| g.name.clone()).zip(frame.targs.iter().cloned()).collect();
+            for (i, (field, arg)) in fields.iter().zip(frame.args).enumerate() {
+                let value = arg.expr();
+                let want_plain = subst_typeref(field, &subst);
+                let want = want_plain.strip_modifiers();
+                // A slot naming a type parameter of the enclosing generic fn
+                // is judged by nobody, as before -- read AFTER the substitution:
+                // a sum's `T` the instance filled (`Pick[Res, ..]`) is `Res` here
+                // whatever the fn's own parameters are called.
+                if typeref_mentions_any(&want_plain, exp_gs) {
+                    continue;
+                }
+                // A slot that is a sum (through its aliases) is the walk's own,
+                // and so its count of payload values. One that takes a value of
+                // another shape is `assignable`'s: a newtype, a protocol (a
+                // constructor value of a conforming sum is not refused by the
+                // fact that it is a constructor), a type set, an effect, an
+                // opaque, and the erased top type `any`.
+                if self.expected_sum_decl(want, 0).is_some() {
+                    continue;
+                }
+                let declared = match want {
+                    TypeRef::Named { path, span, generics, .. } => {
+                        if path.len() == 1 && path[0] == "any" && generics.is_empty() {
+                            continue;
+                        }
+                        self.type_decl_by_reference(path, *span)
+                    }
+                    _ => None,
+                };
+                if matches!(
+                    declared.map(|td| &td.kind),
+                    Some(TypeDeclKind::Newtype(_) | TypeDeclKind::Protocol { .. }
+                        | TypeDeclKind::TypeSet(_) | TypeDeclKind::Effect(_)
+                        | TypeDeclKind::Opaque | TypeDeclKind::Alias(_))
+                ) {
+                    continue;
+                }
+                let Some(variant) = self.names_a_variant_ctor(value, scope) else { continue };
+                let found = self
+                    .infer_expr_type(value, scope)
+                    .map(|t| typeref_display(&t))
+                    .unwrap_or_else(|| format!("a `{variant}` constructor"));
+                return Some(Compat::Bad {
+                    found: self.ctor_found_display(frame.td, &frame.variant, fields, &frame.targs, i, &found),
+                });
+            }
+        }
+        None
+    }
+
+    /// Does a `Compat` refuse (anything but a pass and door 2's "not mine")?
+    fn chain_refused(verdict: &Compat) -> bool {
+        !matches!(verdict, Compat::Ok | Compat::Unknown)
+    }
+
+    /// Registry 221.1 №2599: the instance a generic sum's constructor builds,
+    /// written for codegen -- and, down the chain, the instance of every
+    /// directly nested constructor (`Fault(Ok(x))` in
+    /// `Pick[Res, Result[Inner, Fault]]`: `Pick[Res, Result[Inner, Fault]]` for
+    /// the call, `Result[Inner, Fault]` for the `Ok`). Codegen's own inference
+    /// reads the nested call's payload (`x`: `Inner`) and names the builtin
+    /// `Result[Inner, str]`, or the user sum that first declares the name; the
+    /// checker's verdict is the one that knows the position. An inner generic
+    /// fn keeps its type parameters (`Pick[T, Result[T, Fault]]`) for codegen
+    /// to specialize per instance. Never overwrites: an entry is written once,
+    /// by the innermost position. `top` -- whether the first frame's own
+    /// instance is written (`false` where the single-owner rule already named
+    /// it and codegen takes the sum itself).
+    fn record_ctor_instance_chain(&self, frames: &[CtorFrame<'_>], top: bool) {
+        for (index, frame) in frames.iter().enumerate() {
+            if index == 0 && !top {
+                continue;
+            }
+            if frame.td.generics.is_empty() || !frame.expr.id.is_set() {
+                continue;
+            }
+            let written = super::ResolvedType::from_type_ref(&frame.expected);
+            // The identity the DECLARATION names. A reference written through an
+            // import's alias (`Box as LeftBox`) or a type alias of an instance
+            // lowers to the alias's own name, which codegen has no template
+            // under (No.1030: the colliding sum behind it is then looked up by
+            // its bare name and stops the compile). A BARE name some other file
+            // declares too is written with its declaring module as well: the
+            // file reading the constructor may not see that name at all. A name
+            // of one declaration keeps what the reference wrote, as before.
+            let owner = self.type_decl_module(frame.td);
+            let needs_identity = match &written {
+                super::ResolvedType::Named { name, module, .. } => {
+                    *name != frame.td.name
+                        || (module.is_empty()
+                            && !owner.is_empty()
+                            && self.colliding_type_names.contains(&frame.td.name))
+                }
+                _ => false,
+            };
+            let identity = || super::ResolvedType::Named {
+                name: frame.td.name.clone(),
+                module: owner,
+                args: frame.targs.iter().map(super::ResolvedType::from_type_ref).collect(),
+            };
+            // Never overwrites a verdict -- except the written form of THIS call,
+            // recorded by an earlier door before the position's type was known.
+            let replace_written = {
+                let resolved = self.resolved_types_buf.borrow();
+                match resolved.get(&frame.expr.id) {
+                    Some(super::ResolvedType::Named { name, module, .. }) => {
+                        *name != frame.td.name && module.is_empty() && needs_identity
+                    }
+                    Some(_) => false,
+                    None => true,
+                }
+            };
+            if replace_written {
+                self.resolved_types_buf.borrow_mut().insert(frame.expr.id, if needs_identity { identity() } else { written });
+            }
+        }
+    }
     /// №2151: a bare `Ok`/`Err`/`Some`/`None` call that D478 rule 2 reads by the
     /// expected builtin sum (`expected_builtin_variant_sum`), one owner of the
     /// name or several. `assignable_no_mono` answers for such a call only with
@@ -290,7 +742,7 @@ impl<'a> TypeCheckCtx<'a> {
         let ExprKind::Ident(variant) = &func.kind else { return Compat::Ok };
         let Some((sum, targs)) = self.expected_sum_instance(expected, 0) else { return Compat::Ok };
         let Some(td) = self.types_get_here(&sum) else { return Compat::Ok };
-        match self.payload_against_instance(td, variant, args, &targs, expr_gs, exp_gs, scope) {
+        match self.payload_against_instance(td, variant, args, &targs, expr_gs, exp_gs, scope, false) {
             None | Some(Compat::Unknown) => Compat::Ok,
             Some(v) => v,
         }
@@ -432,7 +884,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// so `Box(300)` and `Box[int](300)` with no `type Box` anywhere passed
     /// `check` and died in the C compiler on an undeclared identifier. The
     /// callee is an annotation position like any other (#971's own test,
-    /// `annotation_type_name_visible`) unless it is a function or a local
+    /// `annotation_type_name_visible`) unless it is a function or a visible
     /// value the call goes through.
     pub(super) fn check_ctor_callee_declared(
         &self,
@@ -441,7 +893,7 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let ExprKind::Call { func, .. } = &expr.kind else { return };
+        let ExprKind::Call { func, trailing, .. } = &expr.kind else { return };
         let (name, span) = match &func.kind {
             ExprKind::Ident(n) => (n, func.span),
             ExprKind::TurboFish { base, .. } => match &base.kind {
@@ -450,6 +902,20 @@ impl<'a> TypeCheckCtx<'a> {
             },
             _ => return,
         };
+        // D43 and D512 share a Call node. A record literal never reaches
+        // this check, and a record declaration cannot bind a callback.
+        if trailing.is_some()
+            && self.sig.bare_fn_decls(name, span).is_none()
+            && !scope.contains_key(name)
+            && !self.variant_name_visible_here(name)
+            && matches!(self.types_get_here(name).map(|td| &td.kind), Some(TypeDeclKind::Record(_)))
+        {
+            errors.push(Diagnostic::new(
+                format!("[E_CALL_NOT_CALLABLE] `{name}` names a record type here. A trailing block requires a callable value."),
+                span,
+            ));
+            return;
+        }
         // The identifier walker's own line: a SCREAMING_SNAKE name is a
         // constant and already refused there when unknown (#882).
         if !name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
@@ -466,6 +932,7 @@ impl<'a> TypeCheckCtx<'a> {
         }
         if self.sig.fn_decls.contains_key(name)
             || scope.contains_key(name)
+            || matches!(self.module_value_ident_type(name, span), Some(TypeRef::Func { .. }))
             || self.annotation_type_name_visible(name, gs)
         {
             return;
@@ -473,7 +940,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors.push(Self::unknown_annotation_type_diag(name, span));
     }
 
-    /// Registry 221.1 №2347 (D478 rule 3): is `td` a sum the file `file` reads
+    /// Registry 221.1 №2347 (D478 rule 3): is `td` a type the file `file` reads
     /// in scope? By what the resolver made visible to THAT file, never by a
     /// name two files happen to share:
     /// * declared in the reading file;
@@ -495,7 +962,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// its own (`OnceState` of the builtin signatures) does not count: the
     /// checker has no visibility model for it and reads its name
     /// file-locally, as before this door.
-    fn sum_in_scope_of(&self, td: &'a TypeDecl, file: crate::diag::FileId) -> bool {
+    pub(super) fn type_in_scope_of(&self, td: &'a TypeDecl, file: crate::diag::FileId) -> bool {
         if td.span.file_id == file {
             return true;
         }
@@ -523,7 +990,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// written form -- a unit variant for a bare name, a tuple variant of
     /// `args.len()` fields for a call -- sorted by name and one per name: the
     /// file's own, the ones its imports name, its module's peers' and the
-    /// prelude's (`sum_in_scope_of`). Empty when the name is no variant or no
+    /// prelude's (`type_in_scope_of`). Empty when the name is no variant or no
     /// owner is in scope. One filter for the D478 rule 3 door
     /// (`shared_variant_sums`) and for the rule 1 reading of a bare name
     /// (`infer_expr_type`, №2391).
@@ -534,7 +1001,7 @@ impl<'a> TypeCheckCtx<'a> {
             .into_iter()
             // D26 prelude (07-modules.md "Prelude — без `import`"): `Option`,
             // `Result`, `Some`, `None`, `Ok`, `Err` are in scope in every file.
-            .filter(|td| self.sum_in_scope_of(td, file) || is_prelude_sum(td))
+            .filter(|td| self.type_in_scope_of(td, file) || is_prelude_sum(td))
             .filter(|td| match &td.kind {
                 TypeDeclKind::Sum(variants) => variants.iter().any(|v| match (&v.kind, args) {
                     (SumVariantKind::Unit, None) => v.name == name,
@@ -553,15 +1020,6 @@ impl<'a> TypeCheckCtx<'a> {
         // embedded registry source (the prelude's `Option` and the builtin one).
         sums.dedup_by(|a, b| a.name == b.name);
         sums
-    }
-
-    /// Registry 221.1 №2347 (D478 rule 3): the in-scope owners of a bare
-    /// variant name when MORE THAN ONE sum declares it; `None` otherwise. The
-    /// names are sorted, so the diagnostic does not depend on the order the
-    /// sums are declared in.
-    fn shared_variant_sums(&self, name: &str, args: Option<&[CallArg]>, file: crate::diag::FileId) -> Option<Vec<&'a TypeDecl>> {
-        let sums = self.visible_variant_sums(name, args, file);
-        (sums.len() > 1).then_some(sums)
     }
 
     /// Registry 221.1 №2347 (D478 rule 3, plan 296 observations 36 and 57): a
@@ -621,12 +1079,30 @@ impl<'a> TypeCheckCtx<'a> {
         let shadowed = scope.contains_key(name)
             || scope.contains_key(&super::local_shadow_key(name))
             || self.has_visible_module_value(name, value.span)
-            || self.sig.fn_decls.contains_key(name)
+            || self.sig.bare_fn_decls(name, value.span).is_some()
             || self.types_get_here(name).is_some();
         if shadowed {
             return;
         }
-        let Some(sums) = self.shared_variant_sums(name, args, value.span.file_id) else { return };
+        let sums = self.visible_variant_sums(name, args, value.span.file_id);
+        // #2541, D478 rule 1: a unit variant identifies its owner even
+        // when it cannot supply the generic arguments (#1610). Keep the
+        // declaration separate from the as-yet unknown instance type.
+        if let [owner] = sums.as_slice() {
+            if args.is_none() && value.id.is_set() {
+                if let TypeDeclKind::Sum(variants) = &owner.kind {
+                    if let Some(idx) = variants.iter().position(|v| v.name == *name) {
+                        self.resolved_variant_ctors_buf.borrow_mut()
+                            .insert(value.id, (owner.name.clone(), idx));
+                    }
+                }
+            }
+            return;
+        }
+        if sums.is_empty() {
+            return;
+        }
+        // Sorted by visible_variant_sums, independent of declaration order.
         let names: Vec<&str> = sums.iter().map(|td| td.name.as_str()).collect();
         let qualified: Vec<String> = sums.iter().map(|td| format!("`{}.{}`", td.name, name)).collect();
         errors.push(Diagnostic::new(

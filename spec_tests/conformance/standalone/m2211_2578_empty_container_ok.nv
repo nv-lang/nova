@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT two links: x
+// EXPECT_STDOUT three links: y
+// EXPECT_STDOUT symmetric: true
+// EXPECT_STDOUT symmetric: false
+// EXPECT_STDOUT early: x
+// EXPECT_STDOUT early: late
+// EXPECT_STDOUT plain field: 1
+// EXPECT_STDOUT whole transfer: ok
+//
+// A NESTED `consume` FIELD EMPTIED BY ITS LEAVES (registry 221.1 №2578; D133
+// "Nested field paths", the receiver obligation of D432 №672). A record with
+// consume leaves is one place per leaf: `@inner.body` is its own slot, and
+// `@inner` is closed once every leaf under it is, at any depth. So `consume @`
+// is legal after the leaves are gone -- two and three links deep, several
+// leaves in either order, on both arms of an `if`, before and after an early
+// return -- and a plain field of the emptied record stays readable. The
+// receiver does not close by itself: an explicit `consume @` ends it, and the
+// whole-transfer route beside it still compiles.
+module standalone.m2211_2578_empty_container_ok
+
+type Pad consume {
+    n int
+    consume body StringBuilder
+}
+
+fn Pad consume @into_finish() -> str {
+    ro s = @body.into_str()
+    consume @
+    s
+}
+
+type Pair consume {
+    n int
+    consume a StringBuilder
+    consume b StringBuilder
+}
+
+type Mid consume {
+    m int
+    consume inner Pad
+    consume side StringBuilder
+}
+
+type Outer consume {
+    consume inner Pad
+    consume pr Pair
+    consume mid Mid
+    consume tag StringBuilder
+}
+
+fn sb(s str) -> StringBuilder {
+    consume b = StringBuilder.new(cap: 8)
+    b.append(s)
+    b
+}
+
+fn mk(body str, side str) -> Outer {
+    Outer {
+        inner: Pad { n: 1, body: sb(body) },
+        pr: Pair { n: 2, a: sb("a"), b: sb("b") },
+        mid: Mid { m: 3, inner: Pad { n: 4, body: sb(side) }, side: sb("s") },
+        tag: sb("t"),
+    }
+}
+
+// Two links: `@inner.body` gone closes `@inner` with one leaf.
+fn Outer consume @into_two_links() -> str {
+    ro s = @inner.body.into_str()
+    @pr.a.into_str()
+    @pr.b.into_str()
+    @mid.inner.into_finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    consume @
+    s
+}
+
+// Three links: `@mid.inner.body` gone closes `@mid.inner`, and with
+// `@mid.side` gone that closes `@mid`.
+fn Outer consume @into_three_links() -> str {
+    ro s = @mid.inner.body.into_str()
+    @mid.side.into_str()
+    @inner.into_finish()
+    @pr.b.into_str()
+    @pr.a.into_str()
+    @tag.into_str()
+    consume @
+    s
+}
+
+// Several leaves, closed in either order on either arm.
+fn Outer consume @into_symmetric(c bool) -> str {
+    if c {
+        @pr.a.into_str()
+        @pr.b.into_str()
+    } else {
+        @pr.b.into_str()
+        @pr.a.into_str()
+    }
+    @inner.into_finish()
+    @mid.inner.into_finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    consume @
+    "${c}"
+}
+
+// An early return after `consume @`, then the same leaves on the fall-through path.
+fn Outer consume @into_early(c bool) -> str {
+    if c {
+        ro s = @inner.body.into_str()
+        @pr.a.into_str()
+        @pr.b.into_str()
+        @mid.inner.into_finish()
+        @mid.side.into_str()
+        @tag.into_str()
+        consume @
+        return s
+    }
+    ro s = @inner.body.into_str()
+    @pr.a.into_str()
+    @pr.b.into_str()
+    @mid.inner.into_finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    consume @
+    s
+}
+
+// The plain field of the emptied record is still a use, not a move.
+fn Outer consume @into_plain_field() -> str {
+    @inner.body.into_str()
+    ro n = @inner.n
+    @pr.a.into_str()
+    @pr.b.into_str()
+    @mid.inner.into_finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    consume @
+    "${n}"
+}
+
+// Control: the nested record moved whole.
+fn Outer consume @into_whole() -> str {
+    @inner.into_finish()
+    @pr.a.into_str()
+    @pr.b.into_str()
+    @mid.inner.into_finish()
+    @mid.side.into_str()
+    @tag.into_str()
+    consume @
+    "ok"
+}
+
+fn main() {
+    println("two links: ${mk("x", "s").into_two_links()}")
+    println("three links: ${mk("x", "y").into_three_links()}")
+    println("symmetric: ${mk("x", "s").into_symmetric(true)}")
+    println("symmetric: ${mk("x", "s").into_symmetric(false)}")
+    println("early: ${mk("x", "s").into_early(true)}")
+    println("early: ${mk("late", "s").into_early(false)}")
+    println("plain field: ${mk("x", "s").into_plain_field()}")
+    println("whole transfer: ${mk("x", "s").into_whole()}")
+}

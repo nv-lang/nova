@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PARAM_NOT_MUT
+module neg.p301_mut_param
+
+type State { mut value int }
+type Counter protocol { mut @step() -> () }
+fn State mut @step() -> () { @value += 1 }
+fn gen[Counter] mut @advance() -> () { @step() }
+fn (gen[T], gen[U]) mut @change() -> int => 7
+fn []gen[T] mut @replace_first(value T) -> () { @[0] = value }
+
+fn inspect_items(s State, xs []int, pair (int, str)) {
+    // nova:expect E_PARAM_NOT_MUT -- the type variable cannot hide a write to a parameter
+    s.advance()
+    // nova:expect E_PARAM_NOT_MUT -- T is inferred, the receiver mode is still mut
+    xs.replace_first(4)
+    // nova:expect E_PARAM_NOT_MUT -- the formal tuple cannot grant mutability
+    ro _ = pair.change()
+}

@@ -7,7 +7,7 @@
 # (docs/plans/221-release-v0-1.md, реестр 221.1, запись check-release-platforms):
 # ловит нарушение и не краснеет на законном случае.
 #
-# Сети нет: статическая половина судит СКРИПТОВАННОЕ дерево (два воркфлоу,
+# Сети нет: статическая половина судит СКРИПТОВАННОЕ дерево (четыре воркфлоу,
 # которые пишет тест), живая -- подставной `urlopen`. Подставка стоит НИЖЕ
 # стража, на уровне сокета: страж сам строит запрос, сам получает отказ и сам
 # переводит его в «вердикта нет». Первая редакция теста подменяла функцию
@@ -85,48 +85,80 @@ jobs:
 """ % strict
 
 
-def windows_wf(trigger="tag", strict="error"):
+def packaging_wf(name, job, upload_path, trigger="tag", strict="error"):
     on = {"tag": "on:\n  push:\n    tags: ['oracle-v*']\n  workflow_dispatch:\n",
           "manual": "on:\n  workflow_dispatch:\n",
           "commented": "on:\n  # push:\n  #   tags: ['oracle-v*']\n  workflow_dispatch:\n",
           "block": "on:\n  push:\n    tags:\n      - 'oracle-v*'\n  workflow_dispatch:\n",
           "wide": "on:\n  push:\n    tags: ['oracle-v*', 'v*']\n  workflow_dispatch:\n",
           "narrow": "on:\n  push:\n    tags: ['oracle-v0.1.*']\n  workflow_dispatch:\n"}[trigger]
-    return """name: windows-oracle-package
+    return """name: %s
 %spermissions:
   contents: read
 jobs:
-  package-windows-oracle:
-    runs-on: windows-latest
+  %s:
+    runs-on: runner
     steps:
-      - run: build.cmd
+      - run: build
       - uses: actions/upload-artifact@v4
         with:
-          name: windows
+          name: package
           path: |
-            dist/windows-oracle/nova-oracle-1-windows-x86_64.zip
-            dist/windows-oracle/nova-oracle-1-windows-x86_64.zip.sha256
+            %s
           if-no-files-found: %s
-""" % (on, strict)
+""" % (name, on, job, upload_path, strict)
+
+
+def windows_wf(trigger="tag", strict="error"):
+    return packaging_wf("windows-oracle-package", "package-windows-oracle",
+                        "dist/windows-oracle/nova-oracle-1-windows-x86_64.zip\n"
+                        "            dist/windows-oracle/nova-oracle-1-windows-x86_64.zip.sha256",
+                        trigger, strict)
+
+
+def macos_wf(trigger="tag", strict="error"):
+    archive = "dist/macos-oracle/nova-oracle-*-macos-${{ matrix.arch }}.tar.gz"
+    wf = packaging_wf("oracle-release-macos", "package",
+                      archive + "\n            " + archive + ".sha256", trigger, strict)
+    return wf.replace("    runs-on: runner", """    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}""").replace(
+        "name: package", "name: macos-${{ matrix.arch }}-${{ github.sha }}")
 
 
 CHAIN_WF = """name: oracle-release
 on:
   workflow_run:
-    workflows: [oracle-release-linux, windows-oracle-package]
+    workflows: [oracle-release-linux, windows-oracle-package, oracle-release-macos]
     types: [completed]
 permissions:
   contents: write
   actions: read
 jobs:
-  attach-draft:
+  attach-and-publish:
     runs-on: ubuntu-22.04
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64-${{ github.event.workflow_run.head_sha }}
+          run-id: ${{ steps.runs.outputs.macos }}
+          path: dist/macos-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-x86_64-${{ github.event.workflow_run.head_sha }}
+          run-id: ${{ steps.runs.outputs.macos }}
+          path: dist/macos-x86_64
       - run: python3 scripts/release/oracle_release.py attach --tag "$TAG" --source-sha "$SOURCE_SHA" --dir dist/release
 """
 
 
-def make_tree(linux=None, windows=None, chain=None):
+def make_tree(linux=None, windows=None, macos=None, chain=None):
     """A scripted repo; an argument of False means the file is absent."""
     tmp = tempfile.mkdtemp(prefix="test-release-platforms.")
     wf = pathlib.Path(tmp) / guard.WORKFLOWS
@@ -135,6 +167,8 @@ def make_tree(linux=None, windows=None, chain=None):
         (wf / guard.LINUX).write_text(linux_wf() if linux is None else linux, encoding="utf-8")
     if windows is not False:
         (wf / guard.WINDOWS).write_text(windows_wf() if windows is None else windows, encoding="utf-8")
+    if macos is not False:
+        (wf / guard.MACOS).write_text(macos_wf() if macos is None else macos, encoding="utf-8")
     if chain is not False:
         (wf / guard.CHAIN).write_text(CHAIN_WF if chain is None else chain, encoding="utf-8")
     return pathlib.Path(tmp)
@@ -163,21 +197,56 @@ def static_case(title, expect_rc, needle, absent_ok=False, **kwargs):
 
 
 print("== статика ==")
-static_case("полный набор: оба по тегу, обе загрузки строгие", 0, "ok: both packaging workflows", absent_ok=True)
+static_case("полный набор: все три по тегу, все загрузки строгие", 0, "ok: the three packaging workflows", absent_ok=True)
 static_case("Windows-воркфлоу ручной", 1, "does not start on a tag", windows=windows_wf("manual"))
+static_case("macOS-воркфлоу ручной (только workflow_dispatch) -- красный", 1,
+            "does not start on a tag", macos=macos_wf("manual"))
+static_case("macOS-воркфлоу нет -- красный", 1, "oracle-release-macos.yml: no such workflow", macos=False)
+static_case("if-no-files-found: warn в macOS-воркфлоу -- красный", 1,
+            "oracle-release-macos.yml:21: upload-artifact without", macos=macos_wf(strict="warn"))
+for arch, runner in (("arm64", "macos-15"), ("x86_64", "macos-15-intel")):
+    row = "          - runner: %s\n            arch: %s" % (runner, arch)
+    static_case("нет строки матрицы " + arch, 1, "matrix.include",
+                macos=macos_wf().replace(row, "# " + row.replace("\n", "\n# ")))
+    name = "macos-%s-${{ github.event.workflow_run.head_sha }}" % arch
+    static_case("другой SHA у " + arch, 1, name,
+                chain=CHAIN_WF.replace(name, "macos-%s-*" % arch))
+    static_case("чужой run у " + arch, 1, name,
+                chain=CHAIN_WF.replace(name + "\n          run-id: ${{ steps.runs.outputs.macos }}",
+                                       name + "\n          run-id: 123"))
+static_case("нет контрольной суммы", 1, "expected strict upload",
+            macos=macos_wf().replace(".tar.gz.sha256", ".tar.gz"))
+static_case("другой workflow", 1, "expected workflow name",
+            macos=macos_wf().replace("name: oracle-release-macos", "name: oracle-macos"))
+static_case("Intel скачан в каталог ARM", 1, "into dist/macos-x86_64",
+            chain=CHAIN_WF.replace("dist/macos-x86_64", "dist/macos-arm64"))
+static_case("дублирование строки Intel", 1, "matrix.include",
+            macos=macos_wf().replace("arch: x86_64", "arch: x86_64\n          - runner: macos-15-intel\n            arch: x86_64"))
+static_case("перепутаны архитектуры", 1, "matrix.include",
+            macos=macos_wf().replace("arm64", "tmp").replace("x86_64", "arm64").replace("tmp", "x86_64"))
+static_case("фиксированный runner", 1, "runs-on", macos=macos_wf().replace("${{ matrix.runner }}", "macos-15"))
+static_case("общее имя артефакта", 1, "macos-${{ matrix.arch }}",
+            macos=macos_wf().replace("name: macos-${{ matrix.arch }}-", "name: macos-"))
+static_case("только контрольная сумма для Intel", 1, "tar.gz",
+            macos=macos_wf().replace("macos-${{ matrix.arch }}.tar.gz\n", "macos-arm64.tar.gz\n"))
 static_case("if-no-files-found снят в Linux-воркфлоу", 1, "oracle-release-linux.yml:12: upload-artifact without", linux=linux_wf("").replace("          if-no-files-found: \n", ""))
 static_case("if-no-files-found: warn", 1, "without `if-no-files-found: error`", linux=linux_wf("warn"))
 static_case("if-no-files-found: warn в Windows-воркфлоу", 1, "windows-oracle-package.yml:13: upload-artifact without", windows=windows_wf(strict="warn"))
 static_case("разные теги у двух воркфлоу", 1, "fire on different tags", windows=windows_wf("wide"))
+static_case("разные теги у Linux и macOS -- красный", 1, "fire on different tags", macos=macos_wf("wide"))
 static_case("триггер только в комментарии не считается", 1, "does not start on a tag", windows=windows_wf("commented"))
-static_case("строчная запись списка тегов читается", 0, "ok: both packaging workflows", absent_ok=True, windows=windows_wf("block"))
-static_case("`path: |` перед if-no-files-found не рвёт шаг", 0, "ok: both packaging workflows", absent_ok=True)
+static_case("строчная запись списка тегов читается", 0, "ok: the three packaging workflows", absent_ok=True, windows=windows_wf("block"))
+static_case("`path: |` перед if-no-files-found не рвёт шаг", 0, "ok: the three packaging workflows", absent_ok=True)
 static_case("Windows-воркфлоу нет", 1, "windows-oracle-package.yml: no such workflow", windows=False)
 static_case("воркфлоу цепочки нет: ассеты прикрепляет рука", 1, "oracle-release.yml: no such workflow",
             chain=False)
 static_case("цепочка слушает только Linux-воркфлоу", 1, "does not start on the completion of windows-oracle-package",
-            chain=CHAIN_WF.replace("workflows: [oracle-release-linux, windows-oracle-package]",
+            chain=CHAIN_WF.replace("workflows: [oracle-release-linux, windows-oracle-package, oracle-release-macos]",
                                   "workflows: [oracle-release-linux]"))
+static_case("цепочка не слушает macOS-воркфлоу -- красный", 1,
+            "does not start on the completion of oracle-release-macos",
+            chain=CHAIN_WF.replace("workflows: [oracle-release-linux, windows-oracle-package, oracle-release-macos]",
+                                  "workflows: [oracle-release-linux, windows-oracle-package]"))
 static_case("цепочка без contents: write", 1, "no `permissions: contents: write`",
             chain=CHAIN_WF.replace("contents: write", "contents: read"))
 static_case("цепочка не собирает черновик", 1, "no `oracle_release.py attach` step",
@@ -188,9 +257,10 @@ static_case("цепочка не связывает исходник с упак
             chain=CHAIN_WF.replace(' --source-sha "$SOURCE_SHA"', ""))
 static_case("автоматическая публикация после тега запрещена", 1, "must leave a draft",
             chain=CHAIN_WF.replace(' --dir dist/release', ' --dir dist/release --publish'))
-static_case("строчная запись списка воркфлоу читается", 0, "ok: both packaging workflows", absent_ok=True,
-            chain=CHAIN_WF.replace("workflows: [oracle-release-linux, windows-oracle-package]",
-                                  "workflows:\n      - oracle-release-linux\n      - 'windows-oracle-package'"))
+static_case("строчная запись списка воркфлоу читается", 0, "ok: the three packaging workflows", absent_ok=True,
+            chain=CHAIN_WF.replace("workflows: [oracle-release-linux, windows-oracle-package, oracle-release-macos]",
+                                  "workflows:\n      - oracle-release-linux\n      - 'windows-oracle-package'\n"
+                                  "      - oracle-release-macos"))
 # Шаблон, покрывающий только 0.1.x, в ОБОИХ воркфлоу: теги совпадают, но страж
 # обязан видеть, что релиз 0.2.0 останется без упаковки.
 static_case("шаблон тегов не покрывает все версии", 1, "do not cover oracle-v0.2.0",
@@ -218,8 +288,10 @@ def release(assets, sums=None, draft=False, tag="oracle-v" + V):
 
 
 FULL = [asset("nova-oracle-%s-linux-x86_64.tar.gz" % V), asset("nova-oracle-%s-src.tar.gz" % V),
-        asset("nova-oracle-%s-windows-x86_64.zip" % V)]
-NO_WIN = FULL[:2]
+        asset("nova-oracle-%s-windows-x86_64.zip" % V), asset("nova-oracle-%s-macos-arm64.tar.gz" % V),
+        asset("nova-oracle-%s-macos-x86_64.tar.gz" % V)]
+NO_WIN = [a for a in FULL if "windows" not in a["name"]]
+NO_ARM = [a for a in FULL if "macos-arm64" not in a["name"]]
 
 
 class Reply:
@@ -295,6 +367,8 @@ def live_case(title, argv, expect_rc, needle, **kwargs):
 TAG = ["--tag", "oracle-v" + V]
 live_case("полный релиз", TAG, 0, "ok: the release of oracle-v%s" % V, release=release(FULL))
 live_case("в релизе нет Windows-ассета", TAG, 1, "has no nova-oracle-%s-windows-x86_64.zip" % V, release=release(NO_WIN))
+live_case("в релизе нет macOS ARM64 -- красный", TAG, 1, "has no nova-oracle-%s-macos-arm64.tar.gz" % V,
+          release=release(NO_ARM))
 live_case("SHA256SUMS неполон (ассета src нет в списке)", TAG, 1, "is an asset but is not in SHA256SUMS",
           release=release(FULL, sums="%s  nova-oracle-%s-linux-x86_64.tar.gz\n%s  nova-oracle-%s-windows-x86_64.zip\n" % (H, V, H, V)))
 live_case("SHA256SUMS называет несуществующий ассет", TAG, 1, "names nova-oracle-%s-darwin-aarch64.tar.gz, which is not an asset" % V,
@@ -307,6 +381,18 @@ live_case("черновик полный (--draft)", TAG + ["--draft"], 0, "ok: 
           release=release([asset(n, draft=True) for n in (a["name"] for a in FULL)], draft=True))
 live_case("черновик без Windows (--draft)", TAG + ["--draft"], 1, "the draft has no nova-oracle-%s-windows-x86_64.zip" % V,
           release=release([asset(n, draft=True) for n in (a["name"] for a in NO_WIN)], draft=True))
+live_case("черновик без macOS ARM64 (--draft) -- красный", TAG + ["--draft"], 1,
+          "the draft has no nova-oracle-%s-macos-arm64.tar.gz" % V,
+          release=release([asset(n, draft=True) for n in (a["name"] for a in NO_ARM)], draft=True))
+for draft in (False, True):
+    intel = "nova-oracle-%s-macos-x86_64.tar.gz" % V
+    without_intel = [a for a in FULL if a["name"] != intel]
+    args = TAG + (["--draft"] if draft else [])
+    state = "draft" if draft else "release"
+    live_case(state + " без Intel", args, 1, "the %s has no %s" % (state, intel),
+              release=release(without_intel, draft=draft))
+    live_case(state + " без суммы Intel", args, 1, intel + " is an asset but is not in SHA256SUMS",
+              release=release(FULL, sums="".join("%s  %s\n" % (H, a["name"]) for a in without_intel), draft=draft))
 live_case("нет сети", TAG, 2, "no verdict", release=release(FULL),
           failure=urllib.error.URLError("name or service not known"))
 live_case("релиза с таким тегом нет (404)", TAG, 2, "no verdict", release=None)

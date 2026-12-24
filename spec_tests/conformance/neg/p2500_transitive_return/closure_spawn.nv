@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §3: the requirement follows the value through an argument into a value the callee returns; explicit twin of №2500 C6
+module p2500_transitive_return.closure_spawn
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn wrap() -> fn() -> () {
+    return || { relay(pinned) }
+}
+fn main() Io -> () {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the returned closure requires `SameThread`
+        spawn { wrap()() }
+    }
+    print("ok")
+}

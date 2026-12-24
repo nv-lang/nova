@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none — D493 defines two independent Nova safety markers.
+// Role: preserve function contracts separately from the executable signature.
+// Used by: collect, harvest and check.
+// Guarded by: compiler acceptance tests in spec_tests/conformance/neg/p279_rows.
+module novac.sem
+
+import ../tree.{Node, NodeKind}
+import ../lex.{TokenKind}
+import ../builtins.{DETACH_WORD, PARALLEL_WORD, FORBID, EXCLUSIVE_EFFECT, SAME_THREAD_EFFECT}
+import ../names.{NameTable, NamespaceId}
+
+/// Recognize a detached task by its explicit keyword and body.
+export fn detached(n Node) -> bool =>
+    n.kind_of() == NodeKind.SpawnStmt && branch_children(n).len() > 1 && leaf_text(branch_children(n)[0]) == DETACH_WORD
+
+/// Recognize the supervised scope introduced by parallel iteration.
+export fn parallel_scope(n Node) -> bool =>
+    n.kind_of() == NodeKind.SupervisedStmt && leaf_text(branch_children(n)[0]) == PARALLEL_WORD
+
+/// Recognize the implicit spawn wrapping a parallel loop body.
+export fn parallel_child(n Node) -> bool =>
+    n.kind_of() == NodeKind.SpawnStmt && branch_children(n).len() == 1
+
+/// Extract the iteration body from the supervised loop and implicit spawn.
+export fn iteration_of(n Node) -> Node {
+    ro loop_node = branch_children(branch_children(n)[1])[0]
+    branch_children(branch_children(loop_node)[4])[0]
+}
+
+/// Independent D493 requirements or prohibitions for one callable.
+export type SafetyMarks value {
+    exclusive bool /// Exclusive access to captured state.
+    same bool /// Execution on the originating thread.
+}
+
+/// An import spelling paired with its resolved module.
+export type RelativeModule {
+    qualifier str /// Module qualifier or local spelling of the selected function.
+    original str /// Exported function name, empty for a whole module.
+    site_id int /// Import declaration in the importing tree.
+    home str /// Module that owns the declaration.
+}
+
+/// Safety facts kept alongside a callable signature, in parameter order.
+export type SafetyContract {
+    exported bool /// Whether relative imports may use this declaration.
+    invoked []int /// Callback parameter positions reached by the function.
+    declared SafetyMarks /// Markers on the function itself.
+    slots []SafetyMarks /// Outer prohibitions for each parameter.
+    factory_results []SafetyMarks /// Prohibitions on callables returned by each factory parameter.
+    result SafetyMarks /// Prohibitions on the function’s returned callable.
+    reached SafetyMarks /// Requirements of the operations a call reaches (D493, 0.1.19): a fiber boundary refuses them, a `forbid` slot does not.
+    reached_sources []int /// Parameter positions whose actual's requirements a call carries in turn.
+    entry bool /// Declared `#os_thread` (D441): its value never leaves the defining module.
+}
+
+/// Whether the attributes before a declaration declare an `#os_thread` entry (D441).
+/// A declaration fact, known before any body is checked.
+fn declared_entry(attrs []Node) -> bool {
+    for a in attrs {
+        if a.kind_of() == NodeKind.AttrDecl && dedicated_entry_attr(branch_children(a)) { return true }
+    }
+    false
+}
+
+/// Start with neither safety marker set.
+#realtime nogc
+export fn no_marks() -> SafetyMarks => { exclusive: false, same: false }
+
+/// Combine independent requirements from both sources.
+export fn SafetyMarks @join_marks(other SafetyMarks) -> SafetyMarks =>
+    { exclusive: @exclusive || other.exclusive, same: @same || other.same }
+
+/// Return the markers still possible under these prohibitions.
+export fn SafetyMarks @possible() -> SafetyMarks =>
+    { exclusive: !@exclusive, same: !@same }
+
+/// Test whether any required marker is forbidden.
+export fn SafetyMarks @conflicts(other SafetyMarks) -> bool =>
+    (@exclusive && other.exclusive) || (@same && other.same)
+
+/// Read a single marker. Ordinary effects contribute neither restriction.
+fn marker(name str) -> SafetyMarks =>
+    { exclusive: name == EXCLUSIVE_EFFECT, same: name == SAME_THREAD_EFFECT }
+
+/// Index a declaration's effect variables once for all its callable slots.
+type RowBounds {
+    names NameTable /// Effect variable to index in marks.
+    marks []SafetyMarks /// Union of all prohibitions for each variable.
+}
+
+/// Merge repeated bounds into the same row.
+fn RowBounds mut @register_bound(key str) -> int {
+    ro prior = @names.find(key)
+    if prior >= 0 { return prior }
+    ro index = @marks.len()
+    @names.put(key, index)
+    @marks.push(no_marks())
+    index
+}
+
+/// No index is needed for signatures without generic parameters.
+fn row_bounds(kids []Node) -> Option[RowBounds] {
+    mut first = 0
+    for c in kids {
+        if c.kind_of() == NodeKind.Generics { break }
+        first += 1
+    }
+    ro end = kids.len()
+    if first == end { return None }
+    mut rows = RowBounds { names: NameTable.new(NamespaceId.NsEffects), marks: []SafetyMarks.new() }
+    for c in kids[first..end] {
+        if c.kind_of() != NodeKind.Generics { continue }
+        ro g = branch_children(c)
+        mut active = -1
+        for i in 1..g.len() {
+            if !g[i].is_ident() {
+                active = -1
+                continue
+            }
+            if active >= 0 {
+                rows.marks[active] = rows.marks[active].join_marks(marker(leaf_text(g[i])))
+                continue
+            }
+            if leaf_text(g[i]) != FORBID || !g[i - 1].is_ident() { continue }
+            active = rows.register_bound(leaf_text(g[i - 1]))
+        }
+    }
+    Some(rows)
+}
+
+/// An unbounded variable adds no prohibition.
+#realtime nogc
+fn row_bound(bounds Option[RowBounds], name str) -> SafetyMarks {
+    if Some(rows) = bounds {
+        ro i = rows.names.find(name)
+        if i >= 0 { return rows.marks[i] }
+        return no_marks()
+    }
+    no_marks()
+}
+
+/// Only the outer row constrains this slot. Skip nested argument types.
+export fn slot_forbids(pk []Node, kids []Node) -> SafetyMarks {
+    slot_layer(pk, row_bounds(kids), false)
+}
+
+/// The factory's own prohibition does not constrain its returned callable.
+export fn result_forbids(pk []Node, kids []Node) -> SafetyMarks => slot_layer(pk, row_bounds(kids), true)
+
+/// Select the requested side of the first outer arrow and ignore nested arguments.
+fn slot_layer(pk []Node, bounds Option[RowBounds], result bool) -> SafetyMarks {
+    mut past_arrow = false
+    mut depth = 0
+    mut started = false
+    mut forbid_row = false
+    mut out = no_marks()
+    for c in pk {
+        if c.kind_of() != NodeKind.LeafNode { continue }
+        ro k = leaf_kind(c)
+        if k == TokenKind.Assign { break }
+        if started && k == TokenKind.Arrow && depth == 0 {
+            if !result || past_arrow { break }
+            past_arrow = true
+            started = false
+            continue
+        }
+        started = started || k == TokenKind.KwFn
+        if !started { continue }
+        if k == TokenKind.LParen { depth += 1; continue }
+        if k == TokenKind.RParen { depth -= 1; continue }
+        if result != past_arrow || depth != 0 || !c.is_ident() { continue }
+        ro name = leaf_text(c)
+        if name == FORBID {
+            forbid_row = true
+        } else if forbid_row {
+            out = out.join_marks(marker(name))
+        } else {
+            out = out.join_marks(row_bound(bounds, name))
+        }
+    }
+    out
+}
+
+/// Collect declared markers and align both prohibition lists with the parameters.
+fn safety_contract(kids []Node) -> SafetyContract {
+    ro bounds = row_bounds(kids)
+    mut slots = []SafetyMarks.new()
+    mut declared = no_marks()
+    mut factory_results = []SafetyMarks.new()
+    mut result = no_marks()
+    for c in kids {
+        if c.kind_of() == NodeKind.EffectItem {
+            declared = declared.join_marks(marker(first_ident_of(c)))
+            continue
+        }
+        if c.kind_of() == NodeKind.Param {
+            slots.push(slot_layer(branch_children(c), bounds, false))
+            factory_results.push(slot_layer(branch_children(c), bounds, true))
+            continue
+        }
+        if c.kind_of() != NodeKind.RetType { continue }
+        result = slot_layer(branch_children(c), bounds, false)
+    }
+    SafetyContract { declared, slots, factory_results, result, reached: no_marks(), reached_sources: []int.new(),
+        exported: false, invoked: []int.new(), entry: false }
+}

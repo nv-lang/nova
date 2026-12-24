@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 12
+
+module standalone.carina_d516_transitive
+
+type Measured protocol { @measure() -> int }
+type Part { n int }
+
+fn offset(n int) -> int => n + 10
+fn add_offset(n int) -> int => offset(n)
+fn Part @measure() -> int => add_offset(@n)
+
+fn read_measure[T Measured](x T) -> int => x.measure()
+fn main() Io -> () {
+    ro p = Part { n: 2 }
+    println(read_measure(p))
+}

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: a callee that only keeps its parameter proves nothing, however deep the
+// value travels on the way: no refusal where the value is not invoked
+module p2500_transitive_return.hold_without_call
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn store(task fn() -> ()) -> () { ro _kept = task }
+fn pass_hold(task fn() -> ()) -> () { store(task) }
+fn keep() -> () { store(pinned) }
+fn holder() -> fn() -> () { return || { store(pinned) } }
+fn pass_twice(task fn() -> ()) -> () { pass_hold(task) }
+fn main() Io -> () {
+    // outside the boundary the affine value is at home
+    pass_hold(pinned)
+    pass_twice(pinned)
+    supervised {
+        // a named wrapper that only stores
+        spawn { keep() }
+        // a closure returned by a factory, which only stores
+        spawn { holder()() }
+        // the same holder through its parameter
+        spawn { pass_hold(clean) }
+        // two storing wrappers deep
+        spawn { pass_twice(clean) }
+    }
+    print("ok")
+}

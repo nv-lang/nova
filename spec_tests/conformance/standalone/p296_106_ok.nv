@@ -1,0 +1,12 @@
+// EXPECT_STDOUT true
+module standalone.p296_106_ok
+
+type D119Box[T] { inner T }
+fn D119Box[T].new(v T) -> D119Box[T] => { inner: v }
+fn D119Box[T] @count[U]() -> Option[U] => None
+
+fn main() Io -> () {
+    ro w = D119Box[int].new(5)
+    ro a = w.count[str]()
+    println(a.is_none())
+}

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT local
+// The net module imports std.io.ErrorKind with an integer payload. An
+// unrelated package's ErrorKind.Other has a different signature (#2599).
+module standalone.p2599_imported_error_kind
+
+import std.net.{NetError}
+
+export type ErrorKind enum Other(str) | Missing
+fn local() -> ErrorKind => ErrorKind.Other("local")
+
+fn main() Io -> () {
+    ro net = NetError.IoError("failed")
+    ro kind = net.to_error_kind()
+    match local() {
+        Other(msg) => println(msg)
+        _ => println("unexpected")
+    }
+}

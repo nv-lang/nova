@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+module d47_client.extract
+import d47_store.items.{Ticket}
+
+fn main() Io -> () {
+    // nova:expect E_UNKNOWN_METHOD -- extracting a method cannot bypass module privacy
+    ro get fn(Ticket) -> int = Ticket.@read_private
+    println(get(Ticket { token: 7 }))
+}

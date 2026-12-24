@@ -10,8 +10,8 @@ type OrderErr2 { msg str }
 type Transaction6_3 consume { id int }
 
 // Infallible for simplicity — demonstrates the core pattern.
-fn Transaction6_3 consume @commit() -> () { () }
-fn Transaction6_3 consume @rollback() -> () { () }
+fn Transaction6_3 consume @commit() -> () { consume @ }
+fn Transaction6_3 consume @rollback() -> () { consume @ }
 
 fn Db4 @begin() -> Transaction6_3 => { id: 1 }
 

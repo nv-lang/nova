@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+module neg.r2506_sync_generic_neg
+
+fn main() {
+    // nova:expect E_UNKNOWN_TYPE -- an explicit type argument still needs a visible receiver
+    ro cell = OnceCell[int].new()
+}

@@ -121,6 +121,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Check SameThread prerequisites (plan 279)
+        run: |
+          python3 scripts/guards/check-per-thread-needs-samethread.py --self-test
+          python3 scripts/guards/check-per-thread-needs-samethread.py .
       - name: Check the consolidated specification
         env:
           DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
@@ -180,9 +184,12 @@ jobs:
     # сверх того — самотест-мутации до 10 мин и цена цикла ~2.3 мин (29.09);
     # шаг модульных тестов ниже на тихой Linux-машине — 1057с (33 файла), на
     # раннере медленнее. Сумма ~55–60 мин; 75 — с запасом ~25%. Первый ночной
-    # прогон после слияния — замер: число правится по нему. Пуш остаётся 45.
+    # прогон после слияния — замер: число правится по нему. Для push в прогоне
+    # 50215114979 подготовка заняла 257с и сборка novac 44с вне бюджета
+    # проверок 2699с. С повторной сборкой после гейта это ~3044с, округляем
+    # до 55 минут с запасом на сохранение кэша и выгрузку диагностики.
     # Ручной `tier=full` — тот же ярус, значит и тот же предел (реестр №1828).
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.tier == 'full') && 75 || 45 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.tier == 'full') && 75 || 55 }}
     steps:
       - name: Checkout nova (submodules recursive — compiler-codegen/nova_rt/libuv)
         uses: actions/checkout@v4
@@ -358,12 +365,15 @@ jobs:
           submodules: recursive
           fetch-depth: 0
       - name: Install runtime guard dependencies
-        run: bash scripts/tools/ci-apt-install.sh clang libgc-dev
+        run: bash scripts/tools/ci-apt-install.sh clang libgc-dev cmake make
         timeout-minutes: 15
       - name: scripts/gate.sh — tier loop
         env:
           NOVA_GATE_TIER: loop
         run: bash scripts/gate.sh
+      - name: Vela C probes (wake publication, deadline registration and join ownership)
+        run: python3 scripts/tools/vela-runtime-probes.py --vendored-libuv
+        timeout-minutes: 5
 
   # ── scripts/gate.sh, ЯРУС push — поведение ──────────────────────────────
   # The behaviour tier: mega-CU, `conformance --full`, `nova test std/src`,

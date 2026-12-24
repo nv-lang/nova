@@ -16,7 +16,7 @@ module neg.exclusive_returned_param_write_neg
 
 type ExclBox { mut v int }
 
-fn excl_use(f fn() forbid Exclusive -> int) {
+fn excl_use(f fn() forbid Exclusive SameThread -> int) {
     supervised {
         spawn { println("${f()}") }
     }

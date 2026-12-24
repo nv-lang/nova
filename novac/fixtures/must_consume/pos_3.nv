@@ -15,15 +15,19 @@ type Tx consume {
 
 fn Tx consume @commit() -> () {
     println("commit ${@id}")
+    consume @
 }
 
 fn Tx consume @rollback() -> () {
     println("rollback ${@id}")
+    consume @
 }
 
 fn Tx consume @done() -> bool {
     println("done ${@id}")
-    @id > 0
+    ro result = @id > 0
+    consume @
+    result
 }
 
 fn Tx @peek() -> int => @id

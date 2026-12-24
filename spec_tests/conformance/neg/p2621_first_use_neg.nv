@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2621_first_use_neg
+
+fn bad() {
+    ro identity = |x| { return x }
+    ro a = identity(11)
+    // nova:expect E7301 -- the first call fixed int
+    ro b = identity("changed")
+    ro choose = |x| {
+        if x == 0 { return x }
+        // nova:expect E7301 -- incompatible with x
+        return "different"
+    }
+    ro c = choose(0)
+    ro passthrough = |item| { return item }
+    ro same = passthrough
+    ro word = same("str")
+    // nova:expect E7301 -- alias and original have the same signature
+    ro number = passthrough(1)
+    ro count = |item| item
+    // nova:expect E_FN_VALUE_CALL_ARITY -- missing first argument
+    ro missing = count()
+    // nova:expect E_FN_VALUE_CALL_ARITY -- too many arguments
+    ro extra = count(1, 2)
+}

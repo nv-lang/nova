@@ -1,0 +1,13 @@
+// EXPECT_STDOUT spawned=12
+// Registry 221.1 №2613 (m2500 case T12). The trailing form inside a fiber: the
+// block is the SECOND functional slot, the first is omitted and takes its
+// default (7) at the call site, 7 + 5 = 12. The program prints this one line,
+// so nothing can merge with it. The refused twin, where that second slot forbids
+// SameThread, is d102_trailing_default/refused.
+module d102_trailing_default.fiber
+
+import ./leaf
+
+fn main() Io -> () {
+    supervised { spawn { print("spawned=${leaf.invoke() { 5 }}") } }
+}

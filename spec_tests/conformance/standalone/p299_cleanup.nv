@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // no-marker: three test blocks assert exactly one cleanup on transfer, failure and cancellation.
 module standalone.p299_cleanup
+import std.runtime.sync.{AtomicInt}
 
 import std.concurrency.nvchan.{Chan}
 
 type Ticket consume { id int }
 fn Ticket.new(id int) -> Ticket => { id }
 fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () => ()
-fn Ticket consume @close() -> () => ()
+fn Ticket consume @close() -> () { consume @ }
 
 type Fault { msg str }
 fn fail_child() Fail[Fault] -> () { throw Fault { msg: "failed" } }

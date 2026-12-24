@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_TYPE_NOT_IN_SET
+module neg.p301_gen_receiver_set
+
+fn gen[T SignedInts] @signed_only() -> int => 42
+
+fn main() {
+    ro x = 1 as uint
+    // nova:expect E_TYPE_NOT_IN_SET -- a constant body must not let an unsigned receiver satisfy SignedInts
+    ro result = x.signed_only()
+}

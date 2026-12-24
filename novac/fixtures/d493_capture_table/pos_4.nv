@@ -1,0 +1,26 @@
+// D493 §4, entry (c): the op has its OWN `mut count`; the frame binding of the same name is not captured.
+
+module d493_capture_table.pos_4
+
+type Counter effect {
+    fn read() -> int
+}
+
+// EXPECT_STDOUT 8 0
+fn main() Io -> () {
+    mut count = 0
+    supervised {
+        with Counter = effect Counter {
+            read() -> int => {
+                mut count = 7
+                count += 1
+                count
+            }
+        } {
+            spawn {
+                println("${Counter.read()}")
+            }
+        }
+    }
+    println("${count}")
+}

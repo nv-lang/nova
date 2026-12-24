@@ -1,9 +1,9 @@
-name: Oracle macOS ARM64 experiment
+name: Oracle macOS native tests
 
 on:
   workflow_dispatch:
   push:
-    branches: [integrate/oracle-0.1.18]
+    branches: [integrate/oracle-0.1.19]
     paths:
       - .github/workflows/oracle-macos.yml
       - nova-driver-support/src/native_runtime.rs
@@ -11,16 +11,31 @@ on:
       - compiler-codegen/src/test_runner.rs
       - compiler-codegen/nova_rt/**
       - nova-cli/src/main.rs
+      - .github/workflows/oracle-release-macos.yml
+      - scripts/release/package-macos.sh
       - spec_tests/conformance/standalone/cancel_child_io_fs_waits_leave_body.nv
 
 permissions:
   contents: read
 
 jobs:
+  package-preview:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/oracle-release-macos.yml
+
   smoke:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
+      ARCH: ${{ matrix.arch }}
       HOMEBREW_NO_AUTO_UPDATE: '1'
       NOVA_MULTI_TU_JOBS: '2'
       NOVA_CACHE: '0'
@@ -32,7 +47,7 @@ jobs:
       - name: Verify native toolchain and install Boehm GC
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = "$ARCH"
           sw_vers
           clang --version
           rustc -Vv
@@ -47,7 +62,7 @@ jobs:
           cargo build --locked --release --jobs 2 --manifest-path nova-cli/Cargo.toml
           cli="$PWD/nova-cli/target/release/nova"
           "$cli" --version
-          lipo "$cli" -verify_arch arm64
+          lipo "$cli" -verify_arch "$ARCH"
           echo "CLI=$cli" >> "$GITHUB_ENV"
           echo "NOVA_STD_PATH=$PWD/std/src" >> "$GITHUB_ENV"
           echo "NOVA_CG_INCLUDE=$PWD/compiler-codegen" >> "$GITHUB_ENV"
@@ -94,7 +109,7 @@ jobs:
           for mode in 0 1; do
             bin="$RUNNER_TEMP/hello-$mode"
             NOVA_MULTI_TU=$mode "$CLI" build examples/basics/hello.nv --toolchain clang -o "$bin"
-            lipo "$bin" -verify_arch arm64
+            lipo "$bin" -verify_arch "$ARCH"
             otool -L "$bin"
             test "$("$bin")" = 'Hello, Nova!'
           done
@@ -102,6 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           cases=(
+            p279_os_thread
             pos_fibers_per_worker_concurrent
             once_stress_mn_4workers_slow
             m2211_2163_fork_spawn_gc_stop_world
@@ -117,6 +133,6 @@ jobs:
           for c in "${cases[@]}"; do
             files+=("spec_tests/conformance/standalone/$c.nv")
           done
-          "$CLI" test "${files[@]}" --full --include-slow -v --jobs 2 --mode release --toolchain clang --timeout 90 --color never 2>&1 | tee "$RUNNER_TEMP/results"
+          "$CLI" test "${files[@]}" --full -v --jobs 2 --mode release --toolchain clang --timeout 90 --color never 2>&1 | tee "$RUNNER_TEMP/results"
           if grep -Fq "nova: GC roots lost" "$RUNNER_TEMP/results"; then exit 1; fi
           grep -Eq "^PASS: ${#cases[@]} +FAIL: 0([[:space:]]|$)" "$RUNNER_TEMP/results"

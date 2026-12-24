@@ -773,13 +773,18 @@ fn compile_translation_units(
                         Some(j) => j,
                         None => break,
                     };
-                    let mut job_flags: Vec<String> = flags_ref.clone();
-                    if needs_gnu {
-                        #[cfg(not(target_os = "windows"))]
-                        job_flags.push("-D_GNU_SOURCE".to_string());
-                        #[cfg(target_os = "windows")]
-                        let _ = needs_gnu;
-                    }
+                    #[cfg(target_os = "windows")]
+                    let job_flags = flags_ref.clone();
+                    #[cfg(not(target_os = "windows"))]
+                    let job_flags = {
+                        let mut flags = flags_ref.clone();
+                        if needs_gnu {
+                            flags.push("-D_GNU_SOURCE".to_string());
+                        }
+                        flags
+                    };
+                    #[cfg(target_os = "windows")]
+                    let _ = needs_gnu;
                     let mut cmd = if is_gcc {
                         gcc_compile_obj_cmd(compiler_ref, &job_flags, includes_ref, force_includes_ref, &src, &obj)
                     } else {
@@ -1323,7 +1328,7 @@ impl ExpectMismatch {
             ExpectMismatch::WrongCompileLine { expected_pat, expected_line, got_line, got } => {
                 match got_line {
                     Some(line) => format!(
-                        "`nova:expect {expected_pat}` pinned to line {expected_line}, but an unmatched error has that pattern on line {line}"
+                        "`nova:expect {expected_pat}` pinned to line {expected_line}, but an unmatched diagnostic has that pattern on line {line}"
                     ),
                     None => {
                         let snippet: String = got.chars().take(120).collect();
@@ -1686,14 +1691,13 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     let compile_start = Instant::now();
 
     // Step 1: codegen.
-    // codegen_to_c returns Ok((codegen_warns, lint_warns, has_runnable_entry))
+    // codegen_to_c returns Ok((codegen_warns, lint_warns, entry, artifact))
     // on success, Err(msg) on compile error. codegen_warnings — lints от
     // CEmitter (anonymous-embed override etc); lint_warnings — от
     // lints::lint_module (Plan 52 Ф.9: NaN-key, duplicate-map-key, и др. для
-    // EXPECT_COMPILE_WARNING сверки). has_runnable_entry (Fix
-    // [M-runner-testless-units-main-impl]) — true если module имеет ≥1
-    // test-блок или явный `fn main()` (иначе `nova_fn_main_impl` не
-    // эмитится, cc/link неизбежно упадёт — SKIP ниже).
+    // EXPECT_COMPILE_WARNING сверки). TestEntry::Missing means neither
+    // tests nor main were found, so skip before linking
+    // [M-runner-testless-units-main-impl].
     // Plan 48 Ф.7.6: mono_depth прокинут через opts (None = default 500).
     // Plan 194 A2.1 (замена Plan 140 Ф.2): contracts_mode прокинут через opts
     // (build-policy режим). Per-fixture `// CONTRACTS checked|optimized|verified`
@@ -1720,12 +1724,11 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         Ok((_, ls, _, _)) => ls.clone(),
         Err(_) => vec![],
     };
-    // [M-runner-testless-units-main-impl]: true когда codegen succeeded И
-    // module имеет ≥1 test-блок или явный `fn main()`. `false` на Err (не
-    // используется в этом случае — codegen-error path возвращает раньше).
-    let has_runnable_entry: bool = match &codegen_result {
+    // [M-runner-testless-units-main-impl]: classify the merged module.
+    // A codegen error is reported before the entry is used.
+    let entry = match &codegen_result {
         Ok((_, _, entry, _)) => *entry,
-        Err(_) => false,
+        Err(_) => TestEntry::Missing,
     };
     // Plan 209 Ф.2: which shape codegen produced (Single = default/pre-209
     // path, Split = multi-TU). Extracted here (borrow) — `codegen_result` is
@@ -1738,9 +1741,15 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
 
     // Reasoned pins cover exactly one diagnostic each in the entry file.
     // Every error must be covered. Bare file markers keep the legacy match.
-    let pinned_expect: Vec<&crate::lints::NovaExpectEntry> =
-        nova_expect.iter().filter(|e| e.has_reason).collect();
     let file_pat = find_compile_error();
+    let expected_warnings = find_compile_warnings();
+    // A warning pin on an EXPECT_COMPILE_WARNING program requires a
+    // successful compilation. W_* explicitly promoted to a compile error
+    // (EXPECT_COMPILE_ERROR) still goes through the exact error check.
+    let pins: Vec<_> = nova_expect.iter().filter(|e| e.has_reason).collect();
+    let warning_fixture = file_pat.is_none() && !expected_warnings.is_empty()
+        && pins.iter().all(|e| e.rule_ids.iter().all(|id| id.starts_with("W_")));
+    let (warning_pins, pinned_expect) = pins.split_at(if warning_fixture { pins.len() } else { 0 });
     if file_pat.is_some() || !pinned_expect.is_empty() {
         let display_pat = || -> String {
             if let Some(p) = file_pat { return p.clone(); }
@@ -1759,7 +1768,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
             },
             Err(msg) => {
                 if !pinned_expect.is_empty() {
-                    match check_pinned_compile_errors(opts.nv_file, &pinned_expect, msg) {
+                    match check_pinned_diagnostics(opts.nv_file, pinned_expect, msg, PinKind::Error) {
                         Ok(()) => make_pass("(negative)".to_string(), start.elapsed(), None, None),
                         Err(mismatch) => Outcome::Fail {
                             stage: Stage::Expectation { mismatch },
@@ -1801,7 +1810,6 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // Если ВСЕ warning'и найдены — early return Pass (lint-only тест, без
     // запуска runtime). Если есть хоть один pending warning — продолжаем
     // обычный flow (тест может комбинировать WARNING + RUNTIME_PANIC).
-    let expected_warnings = find_compile_warnings();
     if !expected_warnings.is_empty() {
         // Plan 59 Ф.7.3: codegen_warnings (e.g. sizeof warning для big
         // mono'd tuples из register_mono_tuple) тоже учитываются для
@@ -1810,6 +1818,16 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         let mut combined = lint_warnings.clone();
         combined.extend(codegen_warnings.iter().cloned());
         let all_lints_str = combined.join("\n");
+        if !warning_pins.is_empty() {
+            if let Err(mismatch) = check_pinned_diagnostics(
+                opts.nv_file, warning_pins, &all_lints_str, PinKind::Warning,
+            ) {
+                return Outcome::Fail {
+                    stage: Stage::Expectation { mismatch },
+                    elapsed: start.elapsed(),
+                };
+            }
+        }
         for pat in &expected_warnings {
             if !all_lints_str.contains(*pat) {
                 return Outcome::Fail {
@@ -1910,7 +1928,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // упадёт `undefined symbol: nova_fn_main_impl` (см. emit_main_wrapper).
     // SKIP здесь — самая дешёвая точка обрыва: НЕ создаём tmp subdir, НЕ
     // компилируем/линкуем C, НЕ запускаем exe.
-    if !has_runnable_entry {
+    if entry == TestEntry::Missing {
         return Outcome::Skipped {
             reason: SkipReason::NoEntryPoint,
             elapsed: start.elapsed(),
@@ -2235,6 +2253,20 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // is single-shot (consumed by `spawn`), so each attempt rebuilds it.
     const RUN_LOCK_RETRIES: u32 = 5;
     const RUN_LOCK_DELAY_MS: u64 = 200;
+    // #2627: tests own the first process. A standalone fixture with explicit
+    // program expectations still exercises main, in a fresh process. A failed
+    // test is reported separately from the expected program panic or exit code.
+    let also_program = entry == TestEntry::Mixed
+        && expect.iter().any(|m| {
+            matches!(
+                m,
+                ExpectMarker::RuntimePanic(_)
+                    | ExpectMarker::ExitCode(_)
+                    | ExpectMarker::Stdout(_)
+                    | ExpectMarker::Stderr(_)
+            )
+        });
+    let mut running_program = false;
     let mut run_attempt = 0u32;
     let run_captured = loop {
         let mut run_cmd = Command::new(&exe_file);
@@ -2261,7 +2293,30 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         for (key, val) in &env_vars {
             run_cmd.env(key, val);
         }
+        if entry == TestEntry::Mixed {
+            let selector = crate::codegen::CEmitter::TEST_PROGRAM_ENTRY;
+            if running_program {
+                run_cmd.env(selector, "1");
+            } else {
+                run_cmd.env_remove(selector);
+            }
+        }
         match run_with_timeout(run_cmd, effective_timeout) {
+            Ok(o) if also_program && !running_program => {
+                let Some(status) = o.status else {
+                    return Outcome::Timeout { elapsed: start.elapsed() };
+                };
+                if !status.success() {
+                    let detail = format!("{}\n{}", bytes_to_string(&o.stdout), bytes_to_string(&o.stderr));
+                    return Outcome::Fail {
+                        stage: Stage::Run { error: format!("test blocks ({status}): {}", detail.trim()) },
+                        elapsed: start.elapsed(),
+                    };
+                }
+                running_program = true;
+                run_attempt = 0;
+                continue;
+            }
             Ok(o) => break o,
             Err(e) => {
                 if is_transient_exec_lock_error(&e) && run_attempt < RUN_LOCK_RETRIES {
@@ -2791,19 +2846,25 @@ fn nv_dir_index(dir: &Path) -> std::sync::Arc<Vec<NvDirEntry>> {
 
 /// Parse only diagnostic headers, not source snippets or notes. Split the
 /// location from the right so Windows drive letters are handled.
-fn compile_error_header(line: &str) -> Option<(&Path, usize, &str)> {
+fn diagnostic_header(line: &str, kind: PinKind) -> Option<(&Path, usize, &str)> {
     if line.starts_with(char::is_whitespace) {
         return None;
     }
-    let (location, message) = line.split_once(": error: ")?;
+    let (location, message) = match kind {
+        PinKind::Error => line.split_once(": error: ")?,
+        // The lint stream also uses Diagnostic::render_with_map, whose
+        // location format is fixed to `: error: ` even for lint warnings.
+        PinKind::Warning => line.split_once(": warning: ")
+            .or_else(|| line.split_once(": error: "))?,
+    };
     let mut parts = location.rsplitn(3, ':');
     parts.next()?.parse::<usize>().ok()?;
     let line_no = parts.next()?.parse().ok()?;
     Some((Path::new(parts.next()?), line_no, message))
 }
 
-fn compile_error_matches(message: &str, pattern: &str) -> bool {
-    if pattern.starts_with("E_") || pattern.strip_prefix('E').is_some_and(|s| {
+fn diagnostic_matches(message: &str, pattern: &str) -> bool {
+    if pattern.starts_with("E_") || pattern.starts_with("W_") || pattern.strip_prefix('E').is_some_and(|s| {
         !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
     }) {
         message
@@ -2814,13 +2875,20 @@ fn compile_error_matches(message: &str, pattern: &str) -> bool {
     }
 }
 
-fn check_pinned_compile_errors(
+#[derive(Clone, Copy)]
+enum PinKind {
+    Error,
+    Warning,
+}
+
+fn check_pinned_diagnostics(
     entry: &Path,
     pins: &[&crate::lints::NovaExpectEntry],
     rendered: &str,
+    kind: PinKind,
 ) -> Result<(), ExpectMismatch> {
     let entry_path = entry.canonicalize().ok();
-    let errors: Vec<_> = rendered.lines().filter_map(compile_error_header).collect();
+    let errors: Vec<_> = rendered.lines().filter_map(|line| diagnostic_header(line, kind)).collect();
     let mut matched = vec![false; errors.len()];
     let is_entry = |file: &Path| file == entry || entry_path.as_ref().is_some_and(|entry| {
         file.canonicalize().is_ok_and(|p| p == *entry)
@@ -2828,7 +2896,7 @@ fn check_pinned_compile_errors(
     for pin in pins {
         let expected_line = pin.line + 1;
         let code_matches = |message: &str| pin.rule_ids.iter()
-            .any(|id| compile_error_matches(message, id));
+            .any(|id| diagnostic_matches(message, id));
         if let Some(i) = errors.iter().enumerate().position(|(i, (file, line, msg))| {
             !matched[i] && *line == expected_line && is_entry(file) && code_matches(msg)
         }) {
@@ -2848,6 +2916,9 @@ fn check_pinned_compile_errors(
             got: rendered.to_owned(),
         });
     }
+    // Error fixtures specify the entire error set. Warnings use the
+    // existing additive contract, so other warnings are independent.
+    if matches!(kind, PinKind::Warning) { return Ok(()); }
     if let Some((i, _)) = matched.iter().enumerate().find(|(_, used)| !**used) {
         let (file, line, message) = errors[i];
         return Err(ExpectMismatch::WrongCompileMsg {
@@ -3030,6 +3101,16 @@ pub fn multi_tu_capable(tc: &Toolchain) -> bool {
     !matches!(tc, Toolchain::Msvc { .. })
 }
 
+/// Entries in the resolved module, including test-only sibling files.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TestEntry {
+    Missing,
+    Single,
+    Mixed,
+}
+
+type TestCodegenOutput = (Vec<String>, Vec<String>, TestEntry, CodegenArtifact);
+
 /// Plan 209 Ф.2: which shape `codegen_to_c` produced.
 ///
 /// `Single` — the existing/default behavior, UNCHANGED: a single `.c`
@@ -3076,12 +3157,12 @@ fn codegen_to_c(
     // Plan 260 measure 8: can the selected C toolchain compile several
     // units? `false` keeps this CU as one `.c` even with multi-TU on.
     multi_tu_capable: bool,
-) -> Result<(Vec<String>, Vec<String>, bool, CodegenArtifact), String> {
+) -> Result<TestCodegenOutput, String> {
     // Plan 57.D.1: PerfTimer wraps вокруг каждого pass. Markers эмитятся
     // если NOVA_PERF_TIMER=1, accumulated если NOVA_PERF_TIMER_AGGREGATE=1.
-    let mut module = {
+    let (mut module, parser_warnings) = {
         let _t = crate::perf_timer::PerfTimer::new("parse");
-        parser::parse(src).map_err(|d| d.render(src, &path.to_string_lossy()))?
+        parser::parse_collecting_warnings(src).map_err(|d| d.render(src, &path.to_string_lossy()))?
     };
     // Plan 42 D29 rev-3: detect — is this file a peer of folder-module?
     // Folder-module = parent dir содержит >1 .nv files, и все они
@@ -3164,6 +3245,7 @@ fn codegen_to_c(
         )
         .map_err(|e| match e {
             crate::check_pipeline::PrepareError::Import(e) => format!("import resolution: {:#}", e),
+            crate::check_pipeline::PrepareError::FromItems(diags) |
             crate::check_pipeline::PrepareError::Embed(diags) => {
                 // module.peer_files is already populated (import-resolve —
                 // step 1 of `prepare_module_for_check_with` — succeeded
@@ -3259,6 +3341,12 @@ fn codegen_to_c(
     // Plan 210: embed_dir's W_EMBED_DIR_* (captured earlier, before this
     // pipeline point) join the same lint_warnings stream — this is what
     // `EXPECT_COMPILE_WARNING` matches against (§9.1 warning-канал fix).
+    // Preserve the entry location for reasoned warning pins. Include
+    // only the header, so marker text in source snippets cannot match.
+    lint_warnings.extend(parser_warnings.into_iter().map(|w| {
+        let (line, col) = crate::diag::byte_to_line_col(src, w.span.start);
+        format!("{}:{line}:{col}: warning: {}", path.display(), w.message)
+    }));
     for w in &embed_dir_warnings {
         lint_warnings.push(w.diag.render_with_map(&source_map));
     }
@@ -3333,7 +3421,7 @@ fn codegen_to_c(
     {
         let _t = crate::perf_timer::PerfTimer::new("callnorm");
         crate::callnorm::normalize_module(&mut module, &module_env.resolved_callees);
-    crate::chain_norm::normalize_chains_module(&mut module, &module_env.resolved_types);
+    crate::chain_norm::normalize_checked_chains_module(&mut module, &module_env);
     }
     // Plan 123.1 (D217): method-local receiver field caching. AST-pass
     // вставляет prefix-let `let _at_<F> = @<F>` для ro-fields accessed
@@ -3384,15 +3472,20 @@ fn codegen_to_c(
     // Checked on `module` (not raw `src`) so folder-module CUs whose tests
     // live in a peer file (not the alphabetically-first entry) are still
     // detected correctly.
-    let has_runnable_entry = module.items.iter().any(|it| match it {
-        ast::Item::Test(_) => true,
-        ast::Item::Fn(f) => f.name == "main",
-        _ => false,
-    });
+    let tests = module.items.iter().any(|it| matches!(it, ast::Item::Test(_)));
+    let main = module.items.iter().any(|it| matches!(it, ast::Item::Fn(f) if f.name == "main"));
+    let entry = match (tests, main) {
+        (true, true) => TestEntry::Mixed,
+        (false, false) => TestEntry::Missing,
+        _ => TestEntry::Single,
+    };
 
     let (emit_output, warnings) = {
         let _t = crate::perf_timer::PerfTimer::new("codegen");
         let mut emitter = CEmitter::new();
+        if entry == TestEntry::Mixed {
+            emitter.set_mixed_test_entry();
+        }
         emitter.set_multi_tu_enabled(crate::codegen::multi_tu_requested(
             multi_tu_capable,
             std::env::var("NOVA_MULTI_TU").ok().as_deref(),
@@ -3426,6 +3519,7 @@ fn codegen_to_c(
         // Plan 172.1 U.4.1: feed per-Expr resolved-type annotations to the emitter.
         emitter.set_resolved_types(&module_env.resolved_types);
         emitter.set_select_endpoints(&module_env.select_endpoints);
+        emitter.set_trailing_results(&module_env.trailing_results);
         emitter.set_value_sum_plan(value_sum_plan);
         // №279: feed the per-pattern resolved-sum-name channel to the emitter.
         emitter.set_pattern_variant_types(&module_env.pattern_variant_types);
@@ -3433,14 +3527,19 @@ fn codegen_to_c(
         // simple name, variant decl index)) — consulted before the name-based
         // debt_find_variant_ctx heuristics.
         emitter.set_resolved_variant_ctors(&module_env.resolved_variant_ctors);
+        // №2593: feed the proven-constant channel the checker populated.
+        emitter.set_proven_const_values(&module_env.proven_const_values);
         // Plan 172.1 U.4.3: feed the resolved-callee channel (ExprId → chosen callee
         // FnDecl.span) so codegen reads its OWN view of the chosen callee instead of
         // re-resolving the overload (§0). Stage (a): equivalence-assert (debug).
         emitter.set_resolved_callees(&module_env.resolved_callees);
+        emitter.fixed_views.clone_from(&module_env.fixed_views);
+        emitter.array_clones.clone_from(&module_env.array_clones);
         emitter.set_lock_codegen_facts(&module_env.lock_transfer_calls, &module_env.lock_synchronous_callbacks);
         // Plan 196.5 Stage-A: feed the per-call subst-value channel (mirrors
         // set_resolved_callees above).
         emitter.set_node_substs(&module_env.node_substs);
+        emitter.set_tuple_call_choices(&module_env.tuple_call_choices);
         // Plan 209 Ф.2: `emit_module_multi_tu` back-compat wrapper — runs the
         // IDENTICAL emission `emit_module` always ran, then only if
         // `NOVA_MULTI_TU=1` AND the CU exceeds the Ф.1 threshold does it hand
@@ -3471,7 +3570,7 @@ fn codegen_to_c(
             CodegenArtifact::Split { common_h, parts }
         }
     };
-    Ok((warnings, lint_warnings, has_runnable_entry, artifact))
+    Ok((warnings, lint_warnings, entry, artifact))
 }
 
 // ---------- test-all: walk + summary ----------
@@ -3840,9 +3939,9 @@ pub fn is_fixture_dir(dir: &Path) -> bool {
 pub enum SlowLane {
     /// Default `nova test`: skip `*_slow.nv` entirely (large/slow tests).
     Exclude,
-    /// `--include-slow`: run normal tests AND `*_slow.nv`.
+    /// `--slow`: run normal tests AND `*_slow.nv`.
     Include,
-    /// `--slow-only`: run ONLY `*_slow.nv`.
+    /// Internal discovery mode: run ONLY `*_slow.nv`.
     Only,
 }
 
@@ -3918,7 +4017,7 @@ pub enum LaneExclusion {
     /// visible SKIP per `test-conventions.md:670-680`). Distinct from
     /// `Type`/`Slow`: there is no `TestSelection` flag that unlocks this —
     /// the fix is adding a test to the module, not passing `--full` or
-    /// `--include-slow`.
+    /// `--slow`.
     NoLocalTests,
 }
 
@@ -3942,7 +4041,7 @@ impl LaneExclusion {
     /// sentence as the flag-shaped hints.
     pub fn hint(self) -> &'static str {
         match self {
-            LaneExclusion::Slow => "--include-slow/--slow-only",
+            LaneExclusion::Slow => "--slow",
             LaneExclusion::Type(_) => "--full",
             LaneExclusion::NoLocalTests => "a local `test \"...\"` block (nothing to run standalone)",
         }
@@ -3965,7 +4064,7 @@ impl LaneExclusion {
 /// is picked as that representative, only whether `_slow` peers are even
 /// eligible to join the group's candidate pool. So for a folder-module, the
 /// picked representative is (almost) never itself `_slow`, and a
-/// per-entry-filename check alone would mean `--slow`/`--include-slow` can
+/// per-entry-filename check alone would mean `--slow` can
 /// never actually pull a folder-module's `_slow` peers into its CU. This
 /// flag is the run-level signal that closes that gap: when the whole test
 /// run opted into slow tests, ANY folder-module's peer-merge — not just one
@@ -3992,7 +4091,7 @@ pub fn test_run_include_slow() -> bool {
 
 /// Plan 156: per-file slow-test suffix. A test file whose stem ends in
 /// `_slow` (e.g. `collation_conformance_slow.nv`) is a large/slow test,
-/// excluded from the default run, included only via --include-slow/--slow-only.
+/// excluded from the default run, included via --slow or --full.
 /// Peeled BEFORE `_test` and the OS-suffix (canonical `<core>[_<os>][_test][_slow]`)
 /// so it composes with them. Zero per-file I/O: matched on the dirent name in
 /// `walk_nv_filtered` — the file body is never read at default discovery.
@@ -4060,7 +4159,7 @@ pub fn walk_nv(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 
 /// Plan 156: slow-lane-aware variant of [`walk_nv`]. The default test run
 /// (`nova test`) passes [`SlowLane::Exclude`] to skip `*_slow.nv` files
-/// without ever reading their bodies; `--include-slow` / `--slow-only` route
+/// without ever reading their bodies; internal callers can select files
 /// through [`SlowLane::Include`] / [`SlowLane::Only`].
 pub fn walk_nv_filtered(root: &Path, out: &mut Vec<PathBuf>, lane: SlowLane) -> Result<()> {
     walk_nv_filtered_ex(root, out, lane, false)
@@ -4316,6 +4415,22 @@ fn is_folder_module_dir(files: &[PathBuf]) -> bool {
     }
     let first = &decls[0];
     decls.iter().all(|d| d == first)
+}
+
+/// #2537: one independent module splits the entire conformance CU into
+/// single-file jobs. Check the real inputs without compiling the suite.
+#[test]
+fn conformance_root_is_one_folder_module() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec_tests/conformance");
+    let peers: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "nv"))
+        .collect();
+    assert!(
+        is_folder_module_dir(&peers),
+        "independent fixtures belong in spec_tests/conformance/standalone/"
+    );
 }
 
 /// Plan 169.1 Ф.8: хотя бы один peer содержит `test "` блок?
@@ -4767,7 +4882,7 @@ pub fn run_all(opts: TestAllOpts) -> Result<Summary> {
     let mut inputs: Vec<PathBuf> = Vec::new();
     // [M-trap-tests-silent-skip-default-lane]: files discovered but excluded
     // purely by lane (EXPECT_* type not in selection, or *_slow without
-    // --include-slow) — see `walk_nv_selected_ex` doc. Turned into visible
+    // --slow) — see `walk_nv_selected_ex` doc. Turned into visible
     // pre-computed SKIP jobs below instead of vanishing from `inputs`.
     let mut excluded_inputs: Vec<(PathBuf, LaneExclusion)> = Vec::new();
     for dir_or_file in effective_dirs {
@@ -5634,6 +5749,22 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 mod tests {
 
     #[test]
+    fn warning_pins_check_the_entry_line_and_complete_code() {
+        let entries = crate::lints::parse_nova_expect_comments(
+            "// nova:expect W_ONE -- first\nfirst\n",
+        );
+        let pins: Vec<_> = entries.iter().collect();
+        let entry = std::path::Path::new("entry.nv");
+        let check = |text: &str| super::check_pinned_diagnostics(entry, &pins, text, super::PinKind::Warning);
+        assert!(check("entry.nv:2:1: warning: [W_ONE] first\nentry.nv:5:1: warning: other").is_ok());
+        assert!(check("entry.nv:1:1: warning: [W_ONE] first").is_err());
+        assert!(check("peer.nv:2:1: warning: [W_ONE] first").is_err());
+        assert!(check("entry.nv:2:1: warning: [W_ONE_EXTRA] first").is_err());
+        assert!(check("entry.nv:2:1: warning: different\n    | W_ONE").is_err());
+        assert!(check("entry.nv:2:1: error: [W_ONE] lint stream").is_ok());
+    }
+
+    #[test]
     fn exact_negative_pins_require_one_entry_error_each() {
         let entries = crate::lints::parse_nova_expect_comments(
             "// nova:expect E_ONE -- first\nfirst\n// nova:expect E_TWO -- second\nsecond\n",
@@ -5642,7 +5773,7 @@ mod tests {
         let entry = std::path::Path::new("entry.nv");
         let first = "entry.nv:2:1: error: [E_ONE] first";
         let second = "entry.nv:4:1: error: [E_TWO] second";
-        let check = |text: &str| super::check_pinned_compile_errors(entry, &pins, text);
+        let check = |text: &str| super::check_pinned_diagnostics(entry, &pins, text, super::PinKind::Error);
         assert!(check(&format!("{second}\n{first}")).is_ok());
         assert!(check(first).is_err());
         assert!(check(&format!("{first}\n{second}\n{second}")).is_err());
@@ -6363,7 +6494,7 @@ mod tests {
             &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
         let text = result.as_ref().expect("the fixture compiles");
-        let c = generated_c_text(text, &out_dir);
+        let c = generated_c_text(&text.3, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let lent = |body: &str| body.contains("Nova_Mutex_method_lock__sret(");
         let heap = |body: &str| body.contains("= Nova_Mutex_method_lock(");
@@ -6446,7 +6577,7 @@ mod tests {
             &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
         let text = result.as_ref().expect("the fixture compiles");
-        let c = generated_c_text(text, &out_dir);
+        let c = generated_c_text(&text.3, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let main = c_function_body(&c, "nova_unit nova_fn_main_impl(void) {");
         // The producer takes no argument: the argument rewrite lends it a slot,
@@ -6495,7 +6626,7 @@ mod tests {
             &nv_path, &src, None, ast::ContractsMode::Checked, &repo, &stdlib_dir, &out_dir, true,
         );
         let text = result.as_ref().expect("the fixture compiles");
-        let c = generated_c_text(text, &out_dir);
+        let c = generated_c_text(&text.3, &out_dir);
         let _ = std::fs::remove_dir_all(&out_dir);
         let lent = |body: &str| body.contains("Nova_str_method_bytes__sret(s, (&");
         let heap = |body: &str| body.contains("Nova_str_method_bytes(s)");
@@ -6885,7 +7016,7 @@ mod plan156_slow_lane_tests {
         assert_eq!(LaneExclusion::Type(TestType::Panic).lane_name(), "runtime-panic");
         assert_eq!(LaneExclusion::Type(TestType::Panic).hint(), "--full");
         assert_eq!(LaneExclusion::Slow.lane_name(), "slow");
-        assert_eq!(LaneExclusion::Slow.hint(), "--include-slow/--slow-only");
+        assert_eq!(LaneExclusion::Slow.hint(), "--slow");
 
         // --full selects everything — nothing left excluded.
         let sel_full = TestSelection::full();
@@ -7003,10 +7134,10 @@ mod plan156_slow_lane_tests {
 /// default a CU over the threshold is split and no single file is written.
 #[cfg(test)]
 fn generated_c_text(
-    result: &(Vec<String>, Vec<String>, bool, CodegenArtifact),
+    artifact: &CodegenArtifact,
     out_dir: &Path,
 ) -> String {
-    match &result.3 {
+    match artifact {
         CodegenArtifact::Single => {
             let c_path = std::fs::read_dir(out_dir)
                 .expect("the output directory")

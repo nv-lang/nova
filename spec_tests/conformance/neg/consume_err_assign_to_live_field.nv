@@ -11,7 +11,7 @@ type File consume {
     fd int,
 }
 
-fn File consume @close() -> () { () }
+fn File consume @close() -> () { consume @ }
 
 fn File_open(path int) -> File => { fd: path }
 
@@ -21,6 +21,7 @@ type Service consume {
 
 fn Service consume @shutdown() -> () {
     @file.close()
+    consume @
 }
 
 // ❌ Mut-метод пытается заменить @file без предварительного close.

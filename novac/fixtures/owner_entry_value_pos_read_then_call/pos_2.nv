@@ -1,0 +1,12 @@
+// NOVAC_PROGRAM
+// D441, positive side of neg_6: the ORDINARY export next to the entry is
+// read into a local and the local is called -- the refusal of neg_6 belongs
+// to the entry alone, and a call through a local is not refused by it.
+module owner_entry_value_pos_read_then_call.pos_2
+
+import ./leaf as other
+
+fn main() Io -> () {
+    ro f = other.plain
+    println("${f(1)}")
+}

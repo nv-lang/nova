@@ -1,0 +1,40 @@
+// Registry 221.1 №2650 (D61 §6), the legal side of `E_INTERRUPT_OUTSIDE_HANDLER`
+// (neg/r2650_interrupt_outside_handler_neg.nv): `interrupt` where a handler
+// operation is -- the lambda a `with` installs, a typed `fn` written on that
+// spot, a method of a handler literal, a literal nested in another one, an
+// install inside a closure of its own. Every handler is invoked.
+module spec_tests.conformance
+
+type Ask2650 effect { fn ask(q str) -> int }
+
+fn ask_once(h Effect[Ask2650]) -> int {
+    with Ask2650 = h { Ask2650.ask("x"); 0 }
+}
+
+test "interrupt в лямбде, которую ставит with — легально" {
+    ro v = with Ask2650 = |q| interrupt 41 { Ask2650.ask("x"); 0 }
+    assert(v == 41)
+}
+
+test "interrupt в типизированной fn на месте обработчика — легально" {
+    ro v = with Ask2650 = fn(q str) -> int { interrupt 42 } { Ask2650.ask("x"); 0 }
+    assert(v == 42)
+}
+
+test "interrupt в литерале внутри операции обработчика — легально" {
+    ro h = effect Ask2650 {
+        ask(q) -> int {
+            ro inner = effect Ask2650 { ask(x) -> int { interrupt 43 } }
+            ro r = with Ask2650 = inner { Ask2650.ask(q); 0 }
+            interrupt r
+        }
+    }
+    ro v = ask_once(h)
+    assert(v == 43)
+}
+
+test "with с лямбдой-обработчиком внутри обычной замыкания — легально" {
+    ro f = fn(x int) -> int { with Fail[int] = |e| interrupt e + 1 { throw x; 0 } }
+    ro v = f(7)
+    assert(v == 8)
+}

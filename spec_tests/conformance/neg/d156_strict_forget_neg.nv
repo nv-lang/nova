@@ -7,7 +7,7 @@ type Tx consume {
     id int,
 }
 
-fn Tx consume @commit() -> () { () }
+fn Tx consume @commit() -> () { consume @ }
 
 fn forget_it[T consume](consume x T) -> () {
     // x не потреблён → D156-strict-forget

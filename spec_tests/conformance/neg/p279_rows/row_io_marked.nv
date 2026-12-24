@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_rows.row_io_marked
+
+fn write_line() Io SameThread -> () { println("bound") }
+fn run_local(task fn() Io forbid Exclusive SameThread -> ()) Io -> () { task() }
+fn main() Io -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- allowing Io does not erase the named function's marker
+    run_local(write_line)
+}

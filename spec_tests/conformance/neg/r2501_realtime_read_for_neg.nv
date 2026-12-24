@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR E_REALTIME_SYNC_PARK
+module neg.r2501_realtime_read_for_neg
+
+import std.runtime.sync.{ReadGuard, RwLock}
+import std.time.duration
+
+#realtime fn attempt(lock RwLock) -> Option[ReadGuard] {
+    // nova:expect E_REALTIME_SYNC_PARK -- timed acquisition can park inside this restricted function
+    lock.read_for(1.to_millis())
+}
+
+fn main() {
+    match attempt(RwLock.new()) {
+        Some(consume held) => held.unlock()
+        None => ()
+    }
+}

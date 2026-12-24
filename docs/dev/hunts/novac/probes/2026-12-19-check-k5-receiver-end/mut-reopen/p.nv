@@ -1,0 +1,16 @@
+// Control for 16b: the same reopen pattern in a `mut` method. Expected: accepted by both.
+module hunt.p16c
+type Leaf consume { id int }
+fn Leaf consume @drop() -> () { consume @ }
+fn leaf(id int) -> Leaf => { id }
+type Box consume { consume leaf Leaf }
+fn Box consume @drop_box() -> () { @leaf.drop(); consume @ }
+fn Box mut @reopen() -> () {
+    @leaf.drop()
+    @leaf = leaf(2)
+}
+fn main() Io -> () {
+    consume b = Box { leaf: Leaf { id: 1 } }
+    b.reopen()
+    b.drop_box()
+}

@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 42
+module standalone.p2570_value_store_receiver
+
+type Row value { visited bool, n int }
+type Graph { rows []Row }
+fn Graph mut @visit(i int) -> () {
+    @rows[i].visited = true
+    @rows[i].n += 2
+}
+fn main() Io -> () {
+    mut g = Graph { rows: [Row { visited: false, n: 40 }] }
+    g.visit(0)
+    if g.rows[0].visited { println(g.rows[0].n) }
+}

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 4
+// EXPECT_STDOUT 222
+// EXPECT_STDOUT 0
+
+module standalone.spec_bytes_example
+
+fn main() Io -> () {
+    ro bytes = x"de ad_be ef"
+    ro empty = x""
+    println(bytes.len())
+    println(bytes[0])
+    println(empty.len())
+}

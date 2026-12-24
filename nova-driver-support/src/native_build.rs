@@ -953,7 +953,7 @@ pub fn compile_c_to_exe(
     if !ok {
         let stderr = bytes_to_string(&out.stderr);
         let stdout = bytes_to_string(&out.stdout);
-        let detail = if stderr.is_empty() { stdout } else { stderr };
+        let detail = compiler_failure_detail(stdout, stderr);
         let reason = if out.status.is_none() {
             format!("compiler timed out after {:.1}s", timeout.as_secs_f64())
         } else {
@@ -969,8 +969,33 @@ pub fn compile_c_to_exe(
     Ok(opts.exe_file.to_path_buf())
 }
 
+fn compiler_failure_detail(stdout: String, stderr: String) -> String {
+    // MSVC may report a command-line warning on stderr and the actual
+    // compile or link failure on stdout. Keep both streams (#2591).
+    match (stderr.trim(), stdout.trim()) {
+        ("", _) => stdout,
+        (_, "") => stderr,
+        (warning, output) => format!("{warning}\n{output}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compiler_failure_keeps_diagnostics_on_both_streams() {
+        use super::compiler_failure_detail;
+        let error = "tray.c(14): error C2440";
+        let both = compiler_failure_detail(
+            "tray.c(14): error C2440\r\n".into(),
+            "cl: warning D9026\r\n".into(),
+        );
+        assert_eq!(both, "cl: warning D9026\ntray.c(14): error C2440");
+        assert_eq!(compiler_failure_detail(error.into(), String::new()), error);
+        assert_eq!(compiler_failure_detail(String::new(), error.into()), error);
+        assert_eq!(compiler_failure_detail(error.into(), "  ".into()), error);
+        assert!(compiler_failure_detail(String::new(), String::new()).is_empty());
+    }
+
     use super::build_command;
     use crate::{BuildOpts, GcKind, Mode, RuntimeConfig, Toolchain};
     use std::path::Path;
@@ -978,6 +1003,7 @@ mod tests {
     #[test]
     fn gcc_command_keeps_runtime_defines_and_native_inputs() {
         let runtime = RuntimeConfig {
+            shutdown: None,
             fiber_stack: Some("2MB".into()),
             fibers_per_worker: Some("128".into()),
         };

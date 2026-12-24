@@ -4,6 +4,7 @@
 // Tests the guard-based locking pattern that underpins with_lock.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, Mutex}
 test "explicit guard: lock, work, unlock" {
     mut mu = Mutex.new()
     mut shared = AtomicInt.new(0)

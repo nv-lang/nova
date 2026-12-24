@@ -23,7 +23,7 @@ const MAX_NESTING_DEPTH = 512
 
 import ../lex.{Token, TokenKind, brace_delta, paren_delta}
 import ../tree.{Node, NodeKind, BinOp, is_binop, bin_op_of, is_unop}
-import ../builtins.{EFFECT_MARKER, SUPERVISED_WORD}
+import ../builtins.{EFFECT_MARKER, PARALLEL_WORD, SUPERVISED_WORD}
 
 
 /// Binding power of a binary operator: the DECISION decides, not the token.
@@ -576,6 +576,7 @@ fn Cursor mut @atom() -> Node {
         // checker refuses it by name everywhere else.
         return @closure_lit()
     }
+    if @peek_ident(PARALLEL_WORD) && @peek(skip: 1) == TokenKind.KwFor { return @for_form(true) }
     if @peek_ident(SUPERVISED_WORD) &&
         (@peek(skip: 1) == TokenKind.LBrace || @peek(skip: 1) == TokenKind.LParen) {
         // SUPERVISED in VALUE position (`ro res = supervised(timeout: d,

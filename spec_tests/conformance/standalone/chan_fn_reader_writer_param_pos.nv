@@ -9,17 +9,17 @@
 
 module standalone.chan_fn_reader_writer_param_pos
 
-fn produce(tx ChanWriter[fn() forbid Exclusive -> int]) Io -> () {
+fn produce(tx ChanWriter[fn() forbid Exclusive SameThread -> int]) Io -> () {
     tx.send(|| { 7 })
     tx.close()
 }
 
-fn drain(rx ChanReader[fn() forbid Exclusive -> int]) Io -> () {
+fn drain(rx ChanReader[fn() forbid Exclusive SameThread -> int]) Io -> () {
     while Some(f) = rx.recv() { println("cap:${f()}") }
 }
 
 fn main() Io -> () {
-    ro { tx, rx } = Channel[fn() forbid Exclusive -> int].new(4)
+    ro { tx, rx } = Channel[fn() forbid Exclusive SameThread -> int].new(4)
     supervised {
         spawn { produce(tx) }
         spawn { drain(rx) }

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// D75 skips pre-bound cancellations (see d75_prebound_entry). Request
+// cancellation inside the block so the original wait/exit stays reachable.
 //
 // Registry 221.1 №2050 — a cancel delivered to `supervised(cancel: tok)`
 // BEFORE the body registered a wait was dropped, and the first wait then
@@ -12,7 +14,7 @@
 // one while the block lives.
 //
 // The owner coroutine is a SPAWNED child, not the main fiber: its nested
-// pre-cancelled block parks its direct sleep under the worker scope'"'"'s
+// block cancelled before its wait parks its direct sleep under the worker scope'"'"'s
 // (scope, slot). The latch is keyed by that identity too.
 // EXPECT_STDOUT child body entered
 // EXPECT_STDOUT child wait interrupted
@@ -21,17 +23,18 @@ module standalone.m2211_2050_pre_cancel_child_nested_scope
 
 import std.time.duration
 
-fn now_ms() -> int => Timestamp.now().unix_millis()
+fn now_ms() -> int => Timestamp.now().unix_millis() as int
 
 fn main() {
     ro tok = CancelToken.new()
-    tok.cancel()
     ro t0 = now_ms()
     supervised {
         spawn {
             supervised(cancel: tok) {
+                tok.cancel()
                 println("child body entered")
                 3000.to_millis().sleep()
+                panic("child continued after interrupted sleep")
             }
             ro elapsed = now_ms() - t0
             if elapsed < 1500 {

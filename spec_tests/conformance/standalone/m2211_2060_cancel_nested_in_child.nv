@@ -15,10 +15,13 @@ import std.time.duration
 
 fn main() {
     ro tok = CancelToken.new()
+    ro ready = Channel[int].new(1)
     ro data = Channel[int].new(1)
     ro done = Channel[int].new(1)
     supervised {
         spawn {
+            // A delayed owner must bind before cancellation (D75).
+            ro _ = ready.rx.recv()
             100.to_millis().sleep()
             tok.cancel()
         }
@@ -27,6 +30,7 @@ fn main() {
             mut code = 0
             supervised(cancel: tok) {
                 code = 1
+                ready.tx.send(1)
                 ro _ = data.rx.recv()
                 code = 9
             }

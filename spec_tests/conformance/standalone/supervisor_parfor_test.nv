@@ -7,6 +7,7 @@
 // Бежит ARMED на дефолтном worker-count (M:N — периметр политики).
 
 module standalone.supervisor_parfor_test
+import std.runtime.sync.{AtomicBool, AtomicInt}
 import std.concurrency.supervisor as sup
 
 test "Supervisor=stop + parallel for: собери выживших (упавшая итерация отсутствует)" {

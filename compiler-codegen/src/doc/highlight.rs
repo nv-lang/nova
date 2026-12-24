@@ -136,7 +136,7 @@ fn token_class(kind: &TokenKind) -> Option<&'static str> {
     match kind {
         // Literals — numbers/strings/chars.
         TokenKind::Int(_) | TokenKind::Float(_) => Some("tok-num"),
-        TokenKind::Str(_) | TokenKind::Char(_) | TokenKind::Backtick(_) => Some("tok-str"),
+        TokenKind::Str(_) | TokenKind::Char(_) | TokenKind::Backtick(_) | TokenKind::JsBlock(_) => Some("tok-str"),
         // Doc-comments.
         TokenKind::DocComment { .. } => Some("tok-comment"),
         // Built-in type identifiers detected by name.

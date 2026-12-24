@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_rows.row_return_owner
+
+fn affine() SameThread -> () {}
+fn relay(task fn() -> ()) -> fn() -> () {
+    return || { task() }
+}
+fn take(task fn() forbid SameThread -> ()) -> () {}
+fn main() -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the returned closure still calls the owner's function
+    take(relay(affine))
+}

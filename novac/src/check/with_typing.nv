@@ -15,14 +15,14 @@ module novac.check
 
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
-import ../builtins.{TypeKind, TIMEOUT_ERROR_TYPE, CANCEL_TOKEN_TYPE, OUTCOME_TYPE}
+import ../builtins.{FAIL_EFFECT, TypeKind, TIMEOUT_ERROR_TYPE, CANCEL_TOKEN_TYPE, OUTCOME_TYPE}
 import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name}
 import ../sem.{ParamMode}
 import ../sem.{is_unit_ty, is_value_tail_kind, is_shell_outcome}
 import ../sem.{ty_source_name, decl_of_ty}
-import ../sem.{first_ident_of, ty_of_type_ref}
+import ../sem.{parallel_scope, parallel_child, detached, first_ident_of}
 import ../types.{TyId, is_ty, no_ty}
 
 /// Answer the contextual handler-lambda form; ordinary expressions belong to `@type_expr`.
@@ -33,7 +33,11 @@ fn Checker mut @type_contextual_handler(lit Node, nk []Node, name str,
     if tparam_cnt > 0 && (!is_ty(applied) || @ctx.tys.kind_of(applied) != TypeKind.TkApp) {
         @report_first_leaf_of(nk, HANDLER_LAMBDA_ARGS_MSG)
     } else {
+        // Only a Fail arm can rethrow to the enclosing handler (D65).
+        ro base = @scope.fail_base
+        @scope.fail_base = if name == FAIL_EFFECT { base } else { @scope.fail_keys.len() }
         @type_with_handler_lambda(lit, name, applied)
+        @scope.fail_base = base
     }
     // SILENT-OK: the contextual typist recorded the lambda or reported its refusal.
     return true
@@ -55,6 +59,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
     // Bindings: name at bi, `=` at bi+1, handler expr at bi+2, optional
     // `,` at bi+3. The body is the LAST child; a missing body is an
     // error node the walk reported, and typing leaves it alone.
+    ro wmark = @out.len()
     mut bi = 1
     while bi + 2 < kids.len() {
         ro nm = kids[bi]
@@ -116,9 +121,14 @@ fn Checker mut @type_with_stmt(st Node) -> () {
                     // regardless of which arm of this match ran.
                     ro row = @ctx.types[raw_decl(d)]
                     eff_tparams = row.tparam_cnt
-                    eff_applied = ty_of_type_ref(branch_children(nm), 0, no_ty(),
-                                                 []str.new(), []TyId.new(),
-                                                 @ctx.types, @ctx.defs, @ctx.tys)
+                    if name == FAIL_EFFECT && nk.len() == 1 && eff_tparams == 1 &&
+                            bare_fail_exit(kids[bi + 2]) {
+                        // D65 defines bare Fail as the application Fail[any].
+                        ro broad = @catch_all_type()
+                        eff_applied = @ctx.tys.app(d, []TyId.of(broad))
+                    } else {
+                        eff_applied = @effect_term(nk)
+                    }
                 }
             }
         }
@@ -160,7 +170,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
             // The contextual door answered; no second typing pass is needed.
         }
         if @out.len() == hmark {
-            ro hty = @tail_type_of(kids[hexpr_at])
+            ro hty = @tail_type_of(kids[hexpr_at], TypeRead.Tail)
             if is_ty(hty) {
                 ro hk = @ctx.tys.kind_of(hty)
                 // A VALUE-TYPE kind is refused. The condition names the kinds
@@ -204,12 +214,74 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         }
     }
     ro body = kids[kids.len() - 1]
+    if @out.len() == wmark && body.kind_of() == NodeKind.Block {
+        // D493 §4, entry (c): the handler of a `with` around a body holding a
+        // fiber boundary runs in the fiber of the failing operation, so its
+        // captures are judged by the closure table BEFORE the body is typed
+        // -- one refusal for the handler's own row, whatever the body says.
+        @judge_with_handlers(kids, body)
+    } else {
+        // A refused piece, or no body: nothing is installed around a boundary.
+    }
     if body.kind_of() == NodeKind.Block {
+        // Handler arms see the outer key. Only the body sees this binding.
+        ro mark = @scope.fail_keys.len()
+        @push_throw_keys(kids)
         @type_block(body)
+        while @scope.fail_keys.len() > mark {
+            ro _ = @scope.fail_keys.pop()
+        }
     } else {
         // A missing body is the parser's error node, reported by the
         // shape walk's generic Err arm, `@report_err_branch`
         // (check/rules.nv:791, called from check/check.nv:185).
+    }
+}
+
+/// Does a fiber boundary (`spawn`, `detach`, the implicit spawn of `parallel
+/// for`) stand anywhere under `n`? Lexical, the oracle's `withs_stack`.
+fn Checker @holds_fiber_boundary(n Node) -> bool {
+    if n.kind_of() == NodeKind.SpawnStmt { return true }
+    if n.kind_of() == NodeKind.LeafNode { return false }
+    for c in branch_children(n) {
+        if @holds_fiber_boundary(c) { return true }
+    }
+    false
+}
+
+/// D493 §4, entry (c) (plan 279 P13, owner's decision 2026-12-08, item 3): the
+/// handler of a `with` around a body holding a fiber boundary is judged by
+/// the table of closure captures (`@capture_needs_exclusive(`) -- it runs in the fiber of the failing
+/// operation. LAWFUL: a capture by copy (a `ro` binding), or a `mut` of a
+/// type vouched `#share`. DANGEROUS: a `mut` binding of any other type -- the
+/// installing frame holds it too. The refusal is the boundary's one code;
+/// D441's own `E_HANDLER_MUT_CAPTURE_IN_FIBER` is dropped on the same value.
+/// A `with` without a boundary under it is not asked: its handler runs where
+/// it was installed.
+fn Checker mut @judge_with_handlers(kids []Node, body Node) -> () {
+    if !@holds_fiber_boundary(body) { return }
+    mut bi = 1
+    while bi + 2 < kids.len() {
+        if kids[bi].kind_of() != NodeKind.EffectItem { return }
+        ro hexpr = kids[bi + 2]
+        if hexpr.kind_of() == NodeKind.HandlerLit || hexpr.kind_of() == NodeKind.ClosureLit {
+            for c in @chan.captures_of(hexpr.id_of()) {
+                // A POISONED binding (no type) was refused where it was bound.
+                if !is_ty(c.type_id) { continue }
+                if c.by_ref && !@is_mut_alias_safe(c.type_id) {
+                    @report_first_leaf_kind([]Node.of(hexpr),
+                        "the handler installed by `with` captures the `mut` binding `${c.name}` of a type not vouched `#share`, and a fiber boundary sits under the `with`: the handler runs in the fiber of the failing operation, so its row carries the `Exclusive` marker (D493 §4, D441 §3)",
+                        DiagKind.UnsafeCall)
+                    return
+                }
+            }
+        }
+        bi += 3
+        if bi < kids.len() && kids[bi].kind_of() == NodeKind.LeafNode {
+            bi += 1
+        } else {
+            // No trailing leaf: the binding list has ended.
+        }
     }
 }
 
@@ -220,28 +292,67 @@ fn Checker mut @type_with_stmt(st Node) -> () {
 /// the owner. A `mut` capture crosses the fiber boundary only for a type
 /// vouched mut-alias-safe (`#share`, 06-concurrency.md:7370 section 2).
 fn Checker mut @type_spawn_body(skids []Node, st Node, sbody Node) -> () {
-    if @sup_depth == 0 {
+    ro orphan = detached(st)
+    if !orphan && @sup_depth == 0 {
         @reject_first_leaf_of(skids, SPAWN_OUTSIDE_SUPERVISED_MSG)
         return
     }
-    if !@type_spawn_consume(skids, st) { return }
+    ro before = @scope.mark()
+    if !@type_spawn_consume(skids, st) {
+        @scope.release(before)
+        // SILENT-OK: type_spawn_consume recorded the refusal.
+        return
+    }
     @cap_marks.push(@scope.row_count())
     @cap_owners.push(st.id_of())
+    // This body can install local Fail keys but cannot borrow its creator's.
+    ro saved_fail = @scope.fail_base
+    @scope.fail_base = @scope.fail_keys.len()
     // A spawn body runs in a NEW FIBER: a `return` written in it leaves THAT
     // body, not the fn holding the `spawn`, so a split boundary around the
     // latter does not cross in (remark 6/7, function boundaries).
     ro saved_split = @sup_split_depth
     @sup_split_depth = 0
-    @type_block(sbody)
+    ro saved_depth = @sup_depth
+    @sup_depth = if orphan { 0 } else { saved_depth }
+    if parallel_child(st) {
+        @type_iteration(st, sbody)
+    } else {
+        @type_block(sbody)
+    }
+    @sup_depth = saved_depth
     @sup_split_depth = saved_split
+    @scope.fail_base = saved_fail
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
+    @scope.release(before)
+    ro moved = spawn_consume_name_leaves(st)
+    ro kinds = @must_consume_kinds()
     for c in @chan.captures_of(st.id_of()) {
         // A POISONED binding (no type) was refused where it was bound: one
         // cause, one diagnostic -- "not safe" about it would be the second.
         if !is_ty(c.type_id) { continue }
+        if @scope.binds[c.bind_row].mode == ParamMode.ModeConsume || @is_owned_kind(kinds, c.type_id) {
+            mut transferred = false
+            for name in moved {
+                if @chan.binding_read(name.id_of()) != @chan.capture_binding(c) { continue }
+                transferred = true
+                break
+            }
+            if !transferred {
+                @report_first_leaf_kind(skids, "linear capture `${c.name}` requires explicit consume transfer", DiagKind.LinearCapture)
+                return
+            }
+        } else {
+            // Ordinary captures need no explicit transfer.
+        }
         if c.by_ref && !@is_mut_alias_safe(c.type_id) {
-            @reject_first_leaf_of(skids, concurrent_mut_capture_msg(c.name))
+            ro reason = if orphan { "detach captures mutable binding `${c.name}` by reference across fibers" }
+                else { concurrent_mut_capture_msg(c.name) }
+            @report_first_leaf_kind(skids, reason, DiagKind.ConcurrentCapture)
+            return
+        } else if orphan && c.by_ref {
+            @report_first_leaf_of(skids, "outside the subset: detached references require a shared heap cell (E4, D431)")
             return
         } else {
             // A copy (`ro`), or a `mut` of a vouched type: it may cross.
@@ -359,6 +470,12 @@ fn Checker @is_mut_alias_safe(t TyId) -> bool {
 /// Type a `supervised` or `spawn` statement (E4 wave, 274.11 Э.7 item 4): its
 /// one body Block is typed as an ordinary block.
 fn Checker mut @type_supervised_stmt(st Node) -> () {
+    if parallel_child(st) {
+        ro children = branch_children(st)
+        @type_spawn_body(children, st, children[0])
+        // SILENT-OK: the launch owns the body and its capture checks.
+        return
+    }
     // SUPERVISION AND SPAWN (E4 wave, 274.11 Э.7 item 4): `supervised
     // { spawn { ... } }`. Each is its keyword leaf plus ONE body
     // Block, and the body is typed as an ORDINARY block -- D439
@@ -504,6 +621,11 @@ fn Checker mut @valid_supervised_args(kids []Node) -> bool {
 /// `false` for the statement form that carries a handler, whose body may yield
 /// nothing -- the construct is then UNIT and the handler returns nothing.
 fn Checker mut @type_supervised_value(st Node, as_value bool = false) -> () {
+    if parallel_scope(st) {
+        @type_parallel_value(st)
+        // SILENT-OK: the collection and its element were checked together.
+        return
+    }
     ro skids = branch_children(st)
     if skids.len() < 2 {
         assert(@out.len() > 0, "check: a malformed supervised reached typing with no refusal")

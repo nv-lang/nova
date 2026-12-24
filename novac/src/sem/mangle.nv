@@ -624,26 +624,7 @@ fn free_symbol_scheme(ctx Ctx, row FnRow) -> str {
     ro fd = ctx.fns.rows[raw_row(row)]
     consume s = StringBuilder.new(cap: 48)
     s.append("nova_fn_")
-    ro b = fd.handed_from.bytes()
-    mut start = 0
-    mut i = 0
-    while i <= b.len() {
-        if i == b.len() || b[i] == DOT_BYTE {
-            if i > start {
-                ro seg = b[start..i].to_str() ?? ""
-                s.append("${i - start}")
-                s.append(seg)
-            } else {
-                // Two dots in a row, or a leading dot: no segment between them.
-            }
-            start = i + 1
-        } else {
-            // Inside a segment: the byte belongs to it.
-        }
-        i += 1
-    }
-    s.append("${fd.name.bytes().len()}")
-    s.append(fd.name)
+    append_symbol_path(s, fd.handed_from, fd.name)
     // A LATER OVERLOAD of its module carries its parameters (task #14): until
     // `()` was a readable type argument, std.os's `env(key, value) ->
     // Result[(), IoError]` was dropped and `env(key)` was the only one.
@@ -695,7 +676,7 @@ fn tag_scheme(ctx Ctx, vrow VariantRow) -> str {
     // the second definition as a redefinition or, worse, silently agreed. The
     // module is the sum's OWNER, so every unit naming the tag names one constant.
     match program_type_module(ctx, ctx.tys.decl_head_of(vd.sum_id)) {
-        Some(m) => "NOVAC_TAG_${c_module_part(m)}${decl_of_ty(ctx, vd.sum_id).name}_${vd.name}"
+        Some(m) => "NOVAC_TAG_${c_module_part(m)}${program_head_name(ctx, vd.sum_id)}_${vd.name}"
         None => c_shell_tag(ctx, vrow)
     }
 }
@@ -708,7 +689,7 @@ fn tag_scheme(ctx Ctx, vrow VariantRow) -> str {
 /// a handed sum, by the same reason: the C is the shell's, not ours.
 export fn c_shell_tag(ctx Ctx, vrow VariantRow) -> str {
     ro vd = ctx.variant_rows[raw_vrow(vrow)]
-    "NOVA_TAG_${decl_of_ty(ctx, vd.sum_id).name}_${vd.name}"
+    "NOVA_TAG_${program_head_name(ctx, vd.sum_id)}_${vd.name}"
 }
 
 /// C name of a variant's maker function: `novac_make_<Sum>_<Variant>`.
@@ -717,7 +698,7 @@ export fn c_maker(ctx Ctx, vrow VariantRow) -> str => ctx.c_name(c_key_variant(C
 /// The SCHEME of a maker's name (c_name_door.nv dispatches here).
 fn maker_scheme(ctx Ctx, vrow VariantRow) -> str {
     ro vd = ctx.variant_rows[raw_vrow(vrow)]
-    ro sname = decl_of_ty(ctx, vd.sum_id).name
+    ro sname = program_head_name(ctx, vd.sum_id)
     // The SHELL's sum (`program_type_module` None): its maker answers to the
     // oracle's ABI (`nova_make_Decision_Stop`, E.9 step 4b -- an op of a std
     // effect returns one), never to our module prefix. The PROGRAM's -- this
@@ -856,7 +837,7 @@ export fn subst_type(ctx Ctx, t TyId, subst []TyId) -> TyId {
             ro r = ctx.tys.subst_known(t, subst)
             if !is_ty(r) {
                 ice_at(
-                    "novac/src/sem/mangle.nv:858",
+                    "novac/src/sem/mangle.nv:839",
                     "mangle: a substituted type the checker never interned -- the instance was not typed through it")
             } else {
                 // Interned: the one id this term has.
@@ -892,4 +873,29 @@ fn mode_tag(m ParamMode) -> str => match m {
     ModeRo => ""
     ModeMut => "m_"
     ModeConsume => "c_"
+}
+
+/// D134 and D381 encode each dotted segment and the final identifier
+/// separately, so underscores inside a segment cannot erase a boundary.
+fn append_symbol_path(mut s StringBuilder, home str, name str) -> () {
+    ro b = home.bytes()
+    mut start = 0
+    mut i = 0
+    while i <= b.len() {
+        if i == b.len() || b[i] == DOT_BYTE {
+            if i > start {
+                ro seg = b[start..i].to_str() ?? ""
+                s.append("${i - start}")
+                s.append(seg)
+            } else {
+                // Two dots in a row, or a leading dot: no segment between them.
+            }
+            start = i + 1
+        } else {
+            // Inside a segment: the byte belongs to it.
+        }
+        i += 1
+    }
+    s.append("${name.bytes().len()}")
+    s.append(name)
 }

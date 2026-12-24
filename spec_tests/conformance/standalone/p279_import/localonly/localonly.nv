@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 42
+module p279_import.localonly
+
+import ./leaf
+
+fn relay() Exclusive -> int => 0
+fn take(g fn() forbid Exclusive -> int) -> int => g()
+fn main() Io -> () {
+    ro task = leaf.relay
+    print("${take(task)}")
+}

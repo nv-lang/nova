@@ -284,7 +284,7 @@ impl<'a> Analyzer<'a> {
                     self.walk_expr(cur, recv, scope, e);
                 }
             }
-            Stmt::Return { value: Some(v), .. } => self.walk_expr(cur, recv, scope, v),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.walk_expr(cur, recv, scope, v),
             Stmt::Return { value: None, .. } => {}
             Stmt::Throw { value, .. } => {
                 // A `throw value` may heap-box a value-type payload (F0 survey)
@@ -313,7 +313,7 @@ impl<'a> Analyzer<'a> {
                     self.walk_expr(cur, recv, scope, &st.expr);
                 }
             }
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::Break { .. } | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         }
     }
 
@@ -1366,7 +1366,7 @@ mod tests {
             stmts,
             trailing: trailing.map(Box::new),
             span: sp(),
-            is_unsafe: false,
+            placement: None, is_unsafe: false,
         });
         f
     }
@@ -1453,7 +1453,7 @@ mod tests {
         let allocs = free_fn(
             "allocs",
             vec![param("x", "int")],
-            e(ExprKind::ArrayLit(vec![ArrayElem::Item(ident("x"))])),
+            e(ExprKind::ArrayLit(vec![ArrayElem::Item(ident("x"))].into())),
         );
         let caller = free_fn("caller", vec![param("x", "int")], call_ident("allocs", vec![ident("x")]));
         let fns: Vec<&FnDecl> = vec![&allocs, &caller];
@@ -1508,7 +1508,7 @@ mod tests {
         let a = free_fn_block(
             "a",
             vec![param("x", "int")],
-            vec![Stmt::Expr(e(ExprKind::ArrayLit(vec![ArrayElem::Item(int_lit(0))])))],
+            vec![Stmt::Expr(e(ExprKind::ArrayLit(vec![ArrayElem::Item(int_lit(0))].into())))],
             Some(call_ident("b", vec![ident("x")])),
         );
         let b = free_fn("b", vec![param("x", "int")], call_ident("a", vec![ident("x")]));
@@ -1594,6 +1594,7 @@ mod tests {
                     body: ClosureBody::Expr(Box::new(ident("x"))),
                 }),
                 span: sp(),
+                thread_storage: None,
                 is_ghost: false,
                 consume: false,
             })],
@@ -1617,6 +1618,7 @@ mod tests {
                 ty: None,
                 value: int_lit(3),
                 span: sp(),
+                thread_storage: None,
                 is_ghost: false,
                 consume: false,
             })],
@@ -1724,7 +1726,7 @@ mod tests {
     fn may_gc_does_not_leak_to_unrelated_sibling() {
         // alloc() allocates (MayGC); pure() is independent and pure (NoGC).
         // Propagation must NOT flood unrelated nodes.
-        let alloc = free_fn("alloc", vec![], e(ExprKind::ArrayLit(vec![])));
+        let alloc = free_fn("alloc", vec![], e(ExprKind::ArrayLit(vec![].into())));
         let pure = free_fn(
             "pure",
             vec![param("x", "int")],

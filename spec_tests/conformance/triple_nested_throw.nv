@@ -4,6 +4,7 @@
 // Verifies cooperative resume works at each nesting depth.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicBool, AtomicInt}
 test "triple nested throw — outermost handler catches" {
     // Plan 238 Ф.4 (D441 §3): `with Fail[T]` handler runs IN THE FIBER of
     // the failing operation (Ф.0 measurement) — AtomicBool вместо mut-флага

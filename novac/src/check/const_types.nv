@@ -23,7 +23,7 @@ module novac.check
 
 import ../tree.{Node, NodeKind, is_node}
 import ../lex.{TokenKind}
-import ../sem.{raw_crow, const_init_at, const_type_at, ty_of_type_ref, leaf_kind, ty_source_name}
+import ../sem.{ConstRow, raw_crow, const_init_at, const_type_at, ty_of_type_ref, leaf_kind, ty_source_name}
 import ../sem.{is_const_int_expr}
 import ../types.{TyId, no_ty, is_ty}
 
@@ -34,11 +34,17 @@ import ../types.{TyId, no_ty, is_ty}
 /// initializer's own type is the answer (`export const TYPE_KIND_COUNT = 7`).
 /// The initializer is typed ONCE, at the declaration (`@type_const_decl`),
 /// not at every read.
-fn Checker mut @const_type_of(name str) -> TyId {
+fn Checker mut @named_const_type(name str) -> TyId {
     ro row = match @const_seen(name) {
         None => return no_ty()
         Some(r) => r
     }
+    @const_type_of(row)
+}
+
+/// Qualified reads have already selected the declaring module. A bare-name
+/// lookup here would conflate two exported constants with the same spelling.
+fn Checker mut @const_type_of(row ConstRow) -> TyId {
     ro cd = @ctx.consts.rows[raw_crow(row)]
     // A HANDED module value carries no initializer -- its cell and its
     // initializer are its owner's -- and is registered only with a WRITTEN

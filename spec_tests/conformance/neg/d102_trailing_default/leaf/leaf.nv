@@ -1,0 +1,5 @@
+// no-marker: Imported by the parent fixture, which asserts the diagnostics.
+module d102_trailing_default.leaf
+export fn seven() -> int { return 7 }
+export fn box(tag int = seven(), body fn() -> int = seven) -> int { body() + tag * 100 }
+export fn box2(tag int, body fn() -> int = seven) -> int { body() + tag * 100 }

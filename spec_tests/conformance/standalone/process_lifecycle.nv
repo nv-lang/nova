@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT lifecycle ok
+// Run the Linux cases via scripts/guards/selftest/process-lifecycle.py.
+module standalone.process_lifecycle
+import std.os.{Command, Stdio, Ports, Proc, Tree, ExitStatus, Os, args, AppEvents, ShutdownReason}
+import std.fs.{Fs, Path, OpenOptions, File, MemFs, mock_fs, rename, try_exists}
+import std.io.{ErrorKind, SeekFrom}
+import std.time.duration
+
+fn launch(cmd Command, path str, replace bool) Fs Proc -> Result[ExitStatus, IoError] {
+    consume ports = Ports.new()
+    consume input = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes(path.bytes()))?
+    match ports.stdin(input) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            ro why = rejected.error
+            consume returned = rejected.into_file()
+            returned.close()?
+            return Err(why)
+        }
+    }
+    if replace { rename(Path.from_bytes("new"), Path.from_bytes(path.bytes()))? }
+    consume child = cmd.start_with(ports)?
+    child.wait()
+}
+
+fn duplicate() Fs -> Result[(), IoError] {
+    consume ports = Ports.new()
+    consume first = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload"))?
+    match ports.stdin(first) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            ro why = rejected.error
+            consume returned = rejected.into_file()
+            returned.close()?
+            return Err(why)
+        }
+    }
+    consume second = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload"))?
+    match ports.stdin(second) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            ro why = rejected.error
+            consume returned = rejected.into_file()
+            returned.close()?
+            return Err(why)
+        }
+    }
+    Ok(())
+}
+
+fn fails(r Result[ExitStatus, IoError]) -> bool {
+    match r { Ok(_) => false, Err(_) => true }
+}
+
+fn check_rejection(consume file File) Fs -> Result[(), IoError] {
+    consume ports = Ports.new()
+    match ports.stdin(file) {
+        Ok(_) => panic("accepted an unprotected file")
+        Err(consume rejected) => {
+            assert(rejected.error.kind == ErrorKind.InvalidInput)
+            consume back = rejected.into_file()
+            back.close()?
+        }
+    }
+    Ok(())
+}
+
+// The harness holds native fd 4, also the read-only handle after seeding MemFs.
+// Reject outside the virtual handler, then recover and close inside its owner.
+fn collision() Fs -> Result[(), IoError] {
+    mut world = MemFs.new()
+    ro path = Path.posix("/mock")
+    with Fs = mock_fs(world) {
+        consume seed = File.create(path)?
+        ro written = seed.write("retained")?
+        assert(written == 8)
+        seed.close()?
+    }
+    consume virtual = with Fs = mock_fs(world) {
+        File.open(path)?
+    }
+    consume ports = Ports.new()
+    consume returned = match ports.stdin(virtual) {
+        Ok(_) => panic("accepted virtual fd")
+        Err(consume rejected) => rejected.into_file()
+    }
+    with Fs = mock_fs(world) {
+        mut buf = "........".bytes().clone()
+        ro size = returned.read(buf)?
+        assert(size == 8 && buf.to_str_lossy() == "retained")
+        returned.close()?
+    }
+    ro alive = try_exists(Path.posix("/proc/self/fd/4"))?
+    assert(alive)
+    Ok(())
+}
+
+fn cursor() Fs Proc -> Result[ExitStatus, IoError] {
+    ro path = Path.posix("cursor")
+    consume ports = Ports.new()
+    consume source = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)?
+    mut other = MemFs.new()
+    with Fs = mock_fs(other) {
+        ro _ = source.seek(SeekFrom.start(2))?
+        mut buf = "x".bytes().clone()
+        ro count = source.read(buf)?
+        assert(count == 1 && buf[0] == (99 as u8))
+    }
+    match ports.stdin(source) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            consume back = rejected.into_file()
+            back.close()?
+            panic("native file rejected")
+        }
+    }
+    consume child = Command.new("/bin/cat").stdout(Stdio.Inherit).start_with(ports)?
+    child.wait()
+}
+
+fn open_flags() Fs -> Result[(), IoError] {
+    ro regular = OpenOptions.new().read(true).regular(true)
+    ro direct = OpenOptions.new().read(true).no_follow_final(true)
+    ro both = OpenOptions.new().read(true).no_follow_final(true).regular(true)
+    ro link = Path.posix("link")
+    ro path = Path.posix("cursor")
+    match direct.open(link) {
+        Ok(consume f) => { f.close()?; panic("followed final link") }
+        Err(e) => assert(e.raw_os != 0)
+    }
+    match direct.open(Path.posix("fifo")) {
+        Ok(consume f) => { f.close()?; panic("FIFO accepted") }
+        Err(e) => assert(e.kind == ErrorKind.Unsupported)
+    }
+    consume unguarded = OpenOptions.new().read(true).regular(true).no_follow_final(true).regular(false).no_follow_final(false).open(link)?
+    check_rejection(unguarded)?
+    consume followed = regular.open(link)?
+    check_rejection(followed)?
+    consume only_regular = regular.open(path)?
+    check_rejection(only_regular)?
+    consume only_direct = direct.open(path)?
+    check_rejection(only_direct)?
+    consume directory = direct.open(Path.posix("."))?
+    ro meta = directory.metadata()?
+    assert(meta.is_dir())
+    directory.close()?
+    for name in [".", "fifo"] {
+        match regular.open(Path.posix(name)) {
+            Ok(consume f) => { f.close()?; panic("not regular") }
+            Err(e) => assert(e.kind == ErrorKind.InvalidInput)
+        }
+    }
+    consume protected = both.open(path)?
+    protected.close()?
+    Ok(())
+}
+
+fn check_files() Fs Proc -> Result[(), IoError] {
+    open_flags()?
+    ro path = Path.posix("cursor")
+    ro bad = OpenOptions.new().read(true).regular(true).no_follow_final(true).write(true).truncate(true)
+    match bad.open(path) {
+        Err(e) => assert(e.kind == ErrorKind.InvalidInput)
+        Ok(consume f) => { f.close()?; panic("write/truncate accepted") }
+    }
+    ro st = cursor()?
+    assert(st.success())
+    consume ordinary = File.open(path)?
+    check_rejection(ordinary)?
+    consume writable = OpenOptions.new().write(true).open(path)?
+    check_rejection(writable)?
+    mut world = MemFs.new()
+    with Fs = mock_fs(world) {
+        consume virtual = File.create(Path.posix("/mock"))?
+        check_rejection(virtual)?
+    }
+    Ok(())
+}
+
+fn files() Fs Proc Io -> () {
+    ro cmd = Command.new("/usr/bin/wc").arg("-c").stdout(Stdio.Inherit)
+    match launch(cmd, "before", true) { Ok(st) => assert(st.success()), Err(e) => panic("${e}") }
+    match launch(cmd, "before", false) { Ok(st) => assert(st.success()), Err(e) => panic("${e}") }
+    for path in ["link", "fifo", ".", "missing"] {
+        assert(fails(launch(cmd, path, false)))
+    }
+    mut mem = MemFs.new()
+    with Fs = mock_fs(mem) {
+        match launch(cmd, "payload", false) {
+            Err(e) => assert(e.kind == ErrorKind.Unsupported)
+            Ok(_) => panic("mock launched a real file")
+        }
+    }
+    ro conflict = Command.new("/bin/true").stdin(Stdio.Piped)
+    ro missing = Command.new("./no-such-program")
+    for i in 0..64 {
+        match duplicate() {
+            Err(e) => assert(e.kind == ErrorKind.InvalidInput)
+            Ok(_) => panic("duplicate accepted")
+        }
+        match launch(conflict, "payload", false) {
+            Err(e) => assert(e.kind == ErrorKind.InvalidInput)
+            Ok(_) => panic("conflict accepted")
+        }
+        match launch(missing, "payload", false) {
+            Err(e) => assert(e.kind == ErrorKind.NotFound)
+            Ok(_) => panic("missing program launched")
+        }
+    }
+    ro empty_cmd = Command.new("/bin/true")
+    consume empty = Ports.new()
+    consume plain = match empty_cmd.start_with(empty) {
+        Ok(consume c) => c
+        Err(e) => panic("${e}")
+    }
+    match plain.wait() { Ok(st) => assert(st.success()), Err(e) => panic("${e}") }
+    match temporary_receiver() {
+        Ok(st) => assert(st.success())
+        Err(e) => panic("${e}")
+    }
+    println("files ok")
+}
+
+fn temporary_receiver() Fs Proc -> Result[ExitStatus, IoError] {
+    consume ports = Ports.new()
+    consume input = OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes("payload"))?
+    match ports.stdin(input) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            ro why = rejected.error
+            consume returned = rejected.into_file()
+            returned.close()?
+            return Err(why)
+        }
+    }
+    consume child = Command.new("/bin/true").start_with(ports)?
+    child.wait()
+}
+
+fn cancelled() Fs Proc Time Io -> () {
+    ro cmd = Command.new("/bin/sh").arg("-c").arg("echo $$ > child.pid; sleep 15").tree(Tree.Group)
+    mut after = false
+    with Fail[TimeoutError] = |_e| { interrupt () } {
+        supervised(timeout: 350.to_millis()) {
+            ro _ = launch(cmd, "payload", false)
+            after = true
+        }
+    }
+    assert(!after)
+    println("cancel ok")
+}
+
+fn observe() AppEvents -> () {
+    match AppEvents.wait_shutdown_request() {
+        Ok(_) => ()
+        Err(_) => panic("lost waiter")
+    }
+}
+
+fn concurrent_wait() AppEvents Time Io -> () {
+    supervised {
+        spawn { observe() }
+        spawn { observe() }
+        mut escaped = false
+        with Fail[TimeoutError] = |_e| { interrupt () } {
+            supervised(timeout: 100.to_millis()) {
+                ro _ = AppEvents.wait_shutdown_request()
+                escaped = true
+            }
+        }
+        assert(!escaped)
+        println("ready")
+        observe()
+    }
+}
+
+fn expect_reason(token CancelToken, expected str) -> () {
+    token.wait()
+    match token.reason() {
+        Some(s) => assert(s == expected)
+        None => panic("lost token reason")
+    }
+}
+
+fn local_probe() Time -> () {
+    ro local = CancelToken.new()
+    supervised {
+        spawn { 30.to_millis().sleep(); local.cancel("stop") }
+        local.wait()
+    }
+    expect_reason(local, "stop")
+}
+
+fn prebound_probe() -> () {
+    ro local = CancelToken.new()
+    local.cancel()
+    mut entered = false
+    supervised(cancel: local) { entered = true }
+    assert(!entered)
+}
+
+fn token_probe() AppEvents Time Io -> Result[(), IoError] {
+    for i in 0..512 {
+        ro temporary = AppEvents.shutdown_token()?
+        if i % 2 == 0 { temporary.cancel() }
+    }
+    ro local = AppEvents.shutdown_token()?
+    ro stop = AppEvents.shutdown_token()?
+    ro merged = stop.merge(CancelToken.new())
+    local.cancel("SIGTERM")
+    expect_reason(local, "SIGTERM")
+    assert(!stop.is_cancelled())
+    match AppEvents.shutdown_reason() { None => (), Some(_) => panic("false signal") }
+    ro other = CancelToken.new()
+    other.cancel("local")
+    expect_reason(other.merge(local), "local")
+    expect_reason(local.merge(other), "SIGTERM")
+    supervised {
+        spawn { stop.wait() }
+        spawn { stop.wait() }
+        mut escaped = false
+        with Fail[TimeoutError] = |_e| { interrupt () } {
+            supervised(timeout: 50.to_millis()) {
+                stop.wait()
+                escaped = true
+            }
+        }
+        assert(!escaped)
+        println("ready")
+        stop.wait()
+    }
+    ro late = AppEvents.shutdown_token()?
+    ro reason = AppEvents.wait_shutdown_request()?
+    ro name = match reason { ShutdownReason.Interrupt => "SIGINT", ShutdownReason.Terminate => "SIGTERM" }
+    expect_reason(local, "SIGTERM")
+    expect_reason(stop, name)
+    expect_reason(merged, name)
+    expect_reason(late, name)
+    Ok(())
+}
+
+fn listen(mode str) Io Time AppEvents -> Result[int, IoError] {
+    if mode == "token" { token_probe()? }
+    if mode == "retry" {
+        mut after = false
+        with Fail[TimeoutError] = |_e| { interrupt () } {
+            supervised(timeout: 50.to_millis()) {
+                ro _ = AppEvents.wait_shutdown_request()
+                after = true
+            }
+        }
+        assert(!after)
+    }
+    if mode == "multi" { concurrent_wait() } else if mode != "token" { println("ready") }
+    if mode == "early" {
+        200.to_millis().sleep()
+        ro late = AppEvents.shutdown_token()?
+        assert(late.is_cancelled())
+        late.wait()
+    }
+    ro reason ShutdownReason = AppEvents.wait_shutdown_request()?
+    println("draining")
+    200.to_millis().sleep()
+    ro again = AppEvents.wait_shutdown_request()?
+    match AppEvents.shutdown_reason() {
+        Some(stored) => match stored {
+            ShutdownReason.Interrupt => match reason { ShutdownReason.Interrupt => (), _ => panic("lost TERM") }
+            ShutdownReason.Terminate => match reason { ShutdownReason.Terminate => (), _ => panic("lost INT") }
+        }
+        None => panic("lost reason")
+    }
+    match reason {
+        ShutdownReason.Interrupt => {
+            match again { ShutdownReason.Interrupt => (), _ => panic("lost INT") }
+            Ok(2)
+        }
+        ShutdownReason.Terminate => {
+            match again { ShutdownReason.Terminate => (), _ => panic("lost TERM") }
+            Ok(15)
+        }
+    }
+}
+
+fn main() Fs Proc Time Io Os AppEvents -> () {
+    ro argv = args()
+    if argv.len() < 2 {
+        match AppEvents.shutdown_reason() {
+            None => println("lifecycle ok")
+            Some(_) => panic("unexpected shutdown request")
+        }
+        return
+    }
+    ro mode = argv[1]
+    if mode == "prebound" { prebound_probe(); println("prebound ok"); return }
+    if mode == "local" { local_probe(); println("local ok"); return }
+    if mode == "collision" {
+        match collision() { Ok(_) => println("collision ok"), Err(e) => panic("${e}") }
+        return
+    }
+    if mode == "cursor" {
+        match check_files() { Ok(_) => println("cursor ok"), Err(e) => panic("${e}") }
+        return
+    }
+    if mode == "files" { files(); return }
+    if mode == "cancel" { cancelled(); return }
+    match listen(mode) {
+        Ok(code) => println(code)
+        Err(e) => if e.kind == ErrorKind.Unsupported { println("unsupported") } else { panic("${e}") }
+    }
+}

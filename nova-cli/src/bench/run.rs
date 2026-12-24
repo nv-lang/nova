@@ -135,8 +135,7 @@ pub fn run(opts: BenchRunOpts) -> Result<i32> {
     nova_codegen::types::annotate_map_literals(&mut module, &bench_env);
     nova_codegen::desugar::desugar_module(&mut module);
     nova_codegen::callnorm::normalize_module(&mut module, &bench_env.resolved_callees);
-    nova_codegen::chain_norm::normalize_chains_module(
-        &mut module, &bench_env.resolved_types);
+    nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &bench_env);
 
     // Codegen with bench_mode = true.
     let mut emitter = nova_codegen::codegen::CEmitter::new();
@@ -160,9 +159,14 @@ pub fn run(opts: BenchRunOpts) -> Result<i32> {
     emitter.set_proven_index_sites_contract(&bench_env.proven_index_sites_contract);
     emitter.set_resolved_types(&bench_env.resolved_types);
     emitter.set_select_endpoints(&bench_env.select_endpoints);
+    emitter.set_trailing_results(&bench_env.trailing_results);
     emitter.set_pattern_variant_types(&bench_env.pattern_variant_types);
     emitter.set_resolved_variant_ctors(&bench_env.resolved_variant_ctors);
+    // №2593: feed the proven-constant channel the checker populated.
+    emitter.set_proven_const_values(&bench_env.proven_const_values);
     emitter.set_resolved_callees(&bench_env.resolved_callees);
+    emitter.set_tuple_call_choices(&bench_env.tuple_call_choices);
+    emitter.fixed_views.clone_from(&bench_env.fixed_views);
     emitter.set_lock_codegen_facts(&bench_env.lock_transfer_calls, &bench_env.lock_synchronous_callbacks);
     emitter.set_node_substs(&bench_env.node_substs);
     let (c_code, warnings) = emitter
@@ -439,8 +443,7 @@ pub fn compile_for_profile(opts: &BenchRunOpts) -> Result<std::path::PathBuf> {
     nova_codegen::types::annotate_map_literals(&mut module, &bench_env);
     nova_codegen::desugar::desugar_module(&mut module);
     nova_codegen::callnorm::normalize_module(&mut module, &bench_env.resolved_callees);
-    nova_codegen::chain_norm::normalize_chains_module(
-        &mut module, &bench_env.resolved_types);
+    nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &bench_env);
 
     let mut emitter = nova_codegen::codegen::CEmitter::new();
     emitter.set_source_for_annotations(src.clone());
@@ -457,9 +460,14 @@ pub fn compile_for_profile(opts: &BenchRunOpts) -> Result<std::path::PathBuf> {
     emitter.set_proven_index_sites_contract(&bench_env.proven_index_sites_contract);
     emitter.set_resolved_types(&bench_env.resolved_types);
     emitter.set_select_endpoints(&bench_env.select_endpoints);
+    emitter.set_trailing_results(&bench_env.trailing_results);
     emitter.set_pattern_variant_types(&bench_env.pattern_variant_types);
     emitter.set_resolved_variant_ctors(&bench_env.resolved_variant_ctors);
+    // №2593: feed the proven-constant channel the checker populated.
+    emitter.set_proven_const_values(&bench_env.proven_const_values);
     emitter.set_resolved_callees(&bench_env.resolved_callees);
+    emitter.set_tuple_call_choices(&bench_env.tuple_call_choices);
+    emitter.fixed_views.clone_from(&bench_env.fixed_views);
     emitter.set_lock_codegen_facts(&bench_env.lock_transfer_calls, &bench_env.lock_synchronous_callbacks);
     emitter.set_node_substs(&bench_env.node_substs);
     let (c_code, _warnings) = emitter
@@ -775,6 +783,7 @@ pub fn expand_bench_sweeps(module: &mut nova_codegen::ast::Module) {
                         ty: None,
                         value: int_lit,
                         span: params.span,
+                        thread_storage: None,
                         is_ghost: false,
                         consume: false,
                     });

@@ -1,0 +1,12 @@
+FAIL: match-tail-unit-arms.nv
+  match-tail-unit-arms.nv:12:5: error: [E_MATCH_NON_EXHAUSTIVE] `match` по сумме `Color` не покрывает вариант: `Blue`. Непокрытый вариант дал бы ТИХО неверный результат во время исполнения (D65-амендмент 2026-08-16, реестр №703). Добавь недостающие ветки — либо `_ => …`, если остаток действительно безразличен.
+  12 |     match c {
+    |     ^^^^^^^^^
+    | ... (2 more lines)
+  15 |     }
+    | ~~~~
+
+===== SUMMARY =====
+PASS: 0  FAIL: 1  WARN: 0
+error: 1 file(s) failed type-check
+check exit 1

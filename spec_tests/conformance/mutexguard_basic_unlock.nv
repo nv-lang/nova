@@ -4,15 +4,19 @@
 // `g.unlock()` satisfies it → no E_CONSUME_NOT_CONSUMED.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, Mutex}
 test "MutexGuard explicit unlock satisfies consume obligation" {
     mut mu = Mutex.new()
     consume g = mu.lock()
     // Critical section placeholder
     g.unlock()
     // mu is now free — try_lock should succeed
-    ro acquired = mu.try_lock()
-    assert(acquired == true)
-    mu.unlock()
+    match mu.try_lock() {
+        Some(consume held) => {
+            held.unlock()
+        }
+        None => assert(false)
+    }
 }
 
 test "MutexGuard defer unlock panic-safe" {

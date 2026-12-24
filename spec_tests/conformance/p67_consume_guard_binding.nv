@@ -35,9 +35,13 @@ test "P67: Mutex consume-guard lock/unlock + with_lock (regression [M-runtime-sy
     p67_guard.unlock()
     assert(!p67_mu.is_locked())
 
-    assert(p67_mu.try_lock())
-    assert(p67_mu.is_locked())
-    p67_mu.unlock()
+    match p67_mu.try_lock() {
+        Some(consume held) => {
+            assert(p67_mu.is_locked())
+            held.unlock()
+        }
+        None => assert(false)
+    }
 
     ro p67_doubled = p67_mu.with_lock(|| 21 * 2)
     assert(p67_doubled == 42)

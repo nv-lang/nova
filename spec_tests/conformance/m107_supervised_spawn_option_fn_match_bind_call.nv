@@ -38,6 +38,7 @@
 // either (`ws_upgrade.nv`'s `@on_upgrade` also assigns via
 // `@upgrade = Some(h)`, never a literal).
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 
 type M107Hooked value { mut hook Option[fn(int) -> int] }
 

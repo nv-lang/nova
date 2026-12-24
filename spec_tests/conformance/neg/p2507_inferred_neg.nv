@@ -1,0 +1,34 @@
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN_TYPE
+module neg.p2507_inferred_neg
+
+fn p2507_value(x int) => x + 1
+fn p2507_factory() => fn(x int) -> int { return x }
+
+fn inferred(flag bool) {
+    if flag {
+        // nova:expect E_MISSING_RETURN_TYPE
+        return p2507_value(41)
+    }
+    // nova:expect E_MISSING_RETURN_TYPE
+    return p2507_factory()
+}
+
+fn via_binding() {
+    ro task = p2507_value
+    // nova:expect E_MISSING_RETURN_TYPE
+    return task(41)
+}
+
+fn p2507_identity[T](x T) => x
+
+fn via_generic() {
+    // nova:expect E_MISSING_RETURN_TYPE
+    return p2507_identity(42)
+}
+
+fn p2507_chain() => p2507_value(41)
+
+fn via_chain() {
+    // nova:expect E_MISSING_RETURN_TYPE
+    return p2507_chain()
+}

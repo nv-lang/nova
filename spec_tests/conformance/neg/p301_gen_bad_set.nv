@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_TYPE_NOT_IN_SET
+module neg.p301_gen_bad_set
+
+type Small set i8 | i16
+fn use_small(x gen[Small]) -> int => 1
+fn main() {
+    // nova:expect E_TYPE_NOT_IN_SET -- the argument is outside the declared type set
+    ro item = use_small("wrong")
+}

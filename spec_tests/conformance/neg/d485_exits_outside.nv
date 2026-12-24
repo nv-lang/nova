@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_BREAK_OUTSIDE_LOOP
+module neg.d485_exits_outside
+fn bad(b bool) -> int {
+    match b {
+        // nova:expect E_BREAK_OUTSIDE_LOOP -- break has no enclosing loop
+        true => { break }
+        // nova:expect E_BREAK_OUTSIDE_LOOP -- continue has no enclosing loop
+        false => { continue }
+    }
+}

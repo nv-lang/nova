@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR [E_THREAD_REPLACED] removed `#owner_use`
+module p279_e6.owner_use_removed
+
+// nova:expect E_THREAD_REPLACED -- obsolete placement
+#owner_use(h)
+fn f(h int) -> int => h

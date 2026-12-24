@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.t672_branch
+type Ticket consume { id int }
+fn Ticket consume @close() -> () { consume @ }
+// nova:expect D133-not-consumed
+fn Ticket consume @branch(flag bool) -> () { if flag { consume @ } }
+fn main() {}

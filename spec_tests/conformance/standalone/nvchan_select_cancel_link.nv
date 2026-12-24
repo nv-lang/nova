@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT registration cancelled
+
+module standalone.nvchan_select_cancel_link
+
+import std.concurrency.nvchan.{Chan}
+import std.runtime.sync.{AtomicIntCell}
+import std.time.duration
+
+// The parent waits for both queues. The Linux self-test can interrupt the
+// registration itself, in which case the selector finishes before this wait.
+fn cancel_link(send bool) {
+    ro channel = Chan[int].new(1)
+    ro other = Chan[int].new(1)
+    if send {
+        assert(channel.tx.send(6))
+        assert(other.tx.send(7))
+    }
+    ro tok = CancelToken.new()
+    ro done = AtomicIntCell.new(0)
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                spawn {
+                    if send {
+                        select {
+                            channel.tx.send(4) => { panic("sent to a full channel") }
+                            other.tx.send(5) => { panic("sent to another full channel") }
+                        }
+                    } else {
+                        select {
+                            Some(_) = channel.rx => { panic("received on an empty channel") }
+                            Some(_) = other.rx => { panic("received on another empty channel") }
+                        }
+                    }
+                }
+            }
+            done.store(1)
+        }
+        while done.load() == 0 {
+            ro a = channel.rx.recv_waiters() + channel.rx.send_waiters()
+            ro b = other.rx.recv_waiters() + other.rx.send_waiters()
+            if a == 1 && b == 1 {
+                tok.cancel("both select arms registered")
+                break
+            }
+            1.to_millis().sleep()
+        }
+    }
+    assert(done.load() == 1)
+    assert(channel.rx.recv_waiters() == 0 && other.rx.recv_waiters() == 0)
+    assert(channel.rx.send_waiters() == 0 && other.rx.send_waiters() == 0)
+    if send {
+        assert(channel.rx.recv() == Some(6))
+        assert(other.rx.recv() == Some(7))
+    }
+    assert(channel.tx.send(8))
+    assert(other.tx.send(9))
+    assert(channel.rx.recv() == Some(8))
+    assert(other.rx.recv() == Some(9))
+}
+
+fn main() {
+    cancel_link(false)
+    cancel_link(true)
+    print("registration cancelled")
+}

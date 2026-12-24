@@ -317,6 +317,17 @@ impl CEmitter {
             || !self.file_priv_type_c_names.is_empty()
     }
 
+    /// The checker sees all loaded modules. An identically named type in
+    /// an unused module can qualify a substitution even though only one
+    /// declaration reaches the C unit. Use the actual declaration key.
+    pub(super) fn has_single_nominal_definition(&self, name: &str) -> bool {
+        !self.colliding_type_names.contains(name)
+            && (self.declared_heap_records.contains(name)
+                || self.record_schemas.contains_key(name)
+                || self.sum_schemas.contains_key(name)
+                || self.value_record_fields.contains_key(name))
+    }
+
     pub(super) fn qualify_type_base(&self, name: &str, module: &[String]) -> String {
         if self.colliding_type_names.contains(name) && !module.is_empty() {
             Self::lp_type_base(module, name)
@@ -502,6 +513,18 @@ mod tests {
             .insert((1, "Slot".to_string()), vec!["collections".to_string()]);
         assert_eq!(e.type_key_in(Some(1), "Slot"), "11collections4Slot");
         assert_eq!(e.type_key_in(Some(2), "Slot"), "Slot");
+    }
+
+    #[test]
+    fn qualified_substitution_follows_the_nominal_definition_in_the_c_unit() {
+        let mut e = CEmitter::new();
+        e.declared_heap_records.insert("Cell".to_owned());
+        let owner = vec!["store".to_owned()];
+        assert_eq!(e.resolved_named_to_c("Cell", &owner, &[]).unwrap(), "Nova_Cell*");
+        e.colliding_type_names.insert("Cell".to_owned());
+        let distinct = format!("Nova_{}*", e.qualify_type_base("Cell", &owner));
+        assert_eq!(e.resolved_named_to_c("Cell", &owner, &[]).unwrap(), distinct);
+        assert_ne!(distinct, "Nova_Cell*");
     }
 
     #[test]

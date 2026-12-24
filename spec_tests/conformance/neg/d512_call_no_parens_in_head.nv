@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_STMT_SEP_MISSING
+// D512 condition 2: the head of `if` reserves the next block, so the call
+// without parentheses is not recognised there. Parenthesise the call.
+module neg.d512_call_no_parens_in_head
+
+type Text { label str }
+type Box { kids []Text }
+
+fn mk(n int) -> Text => { label: "t" }
+fn Column(body fn() -> Text) -> Box => { kids: [body()] }
+fn Box @width(n int) -> int => n + @kids.len()
+
+fn main() -> () {
+    // nova:expect E_STMT_SEP_MISSING -- head of if
+    if Column { mk(1) }.width(1) == 2 {
+        println("then")
+    }
+}

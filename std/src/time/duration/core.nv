@@ -121,11 +121,11 @@ export const Duration.HOUR   Duration = { nanos: 3_600_000_000_000 }
 /// assert(d.micros() == 1000)
 /// ```
 #stable(since = "0.1")
-export fn[T Ints] T @to_nanos() -> Duration => { nanos: @ as i64 }
+export fn gen[Ints] @to_nanos() -> Duration => { nanos: @ as i64 }
 
 /// `T.to_micros()` — construct Duration from microseconds (1 μs = 1000 ns).
 #stable(since = "0.1")
-export fn[T Ints] T @to_micros() -> Duration => { nanos: (@ as i64) * 1_000 }
+export fn gen[Ints] @to_micros() -> Duration => { nanos: (@ as i64) * 1_000 }
 
 /// `T.to_millis()` — construct Duration from milliseconds (1 ms = 1_000_000 ns).
 ///
@@ -135,27 +135,27 @@ export fn[T Ints] T @to_micros() -> Duration => { nanos: (@ as i64) * 1_000 }
 /// assert(d.millis() == 500)
 /// ```
 #stable(since = "0.1")
-export fn[T Ints] T @to_millis() -> Duration => { nanos: (@ as i64) * 1_000_000 }
+export fn gen[Ints] @to_millis() -> Duration => { nanos: (@ as i64) * 1_000_000 }
 
 /// `T.to_seconds()` — construct Duration from seconds.
 #stable(since = "0.1")
-export fn[T Ints] T @to_seconds() -> Duration => { nanos: (@ as i64) * 1_000_000_000 }
+export fn gen[Ints] @to_seconds() -> Duration => { nanos: (@ as i64) * 1_000_000_000 }
 
 /// `T.to_minutes()` — construct Duration from minutes (60 seconds per minute).
 #stable(since = "0.1")
-export fn[T Ints] T @to_minutes() -> Duration => { nanos: (@ as i64) * 60 * 1_000_000_000 }
+export fn gen[Ints] @to_minutes() -> Duration => { nanos: (@ as i64) * 60 * 1_000_000_000 }
 
 /// `T.to_hours()` — construct Duration from hours (3600 seconds per hour).
 #stable(since = "0.1")
-export fn[T Ints] T @to_hours() -> Duration => { nanos: (@ as i64) * 3_600 * 1_000_000_000 }
+export fn gen[Ints] @to_hours() -> Duration => { nanos: (@ as i64) * 3_600 * 1_000_000_000 }
 
 /// `T.to_days()` — construct Duration from days (86400 seconds per day).
 #stable(since = "0.1")
-export fn[T Ints] T @to_days() -> Duration => { nanos: (@ as i64) * 86_400 * 1_000_000_000 }
+export fn gen[Ints] @to_days() -> Duration => { nanos: (@ as i64) * 86_400 * 1_000_000_000 }
 
 /// `T.to_weeks()` — construct Duration from weeks (7 days per week).
 #stable(since = "0.1")
-export fn[T Ints] T @to_weeks() -> Duration => { nanos: (@ as i64) * 7 * 86_400 * 1_000_000_000 }
+export fn gen[Ints] @to_weeks() -> Duration => { nanos: (@ as i64) * 7 * 86_400 * 1_000_000_000 }
 
 /// `f64.to_seconds()` — construct Duration from fractional seconds (e.g.
 /// `0.5.to_seconds()` → 500ms). `f64 ∉ Ints` — concrete method, NOT part of

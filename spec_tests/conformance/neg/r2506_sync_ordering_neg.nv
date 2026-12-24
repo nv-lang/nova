@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+module neg.r2506_sync_ordering_neg
+
+fn main() {
+    // nova:expect E_UNKNOWN_TYPE -- the runtime header does not import the enum
+    ro qualified = MemOrdering.Acquire
+    // nova:expect E_UNKNOWN_TYPE -- a bare ordering also needs its owner
+    ro bare = Release
+}

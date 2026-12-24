@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC suppressed [1]: CLEANUP-FIRST
+module neg.p2421_suppressed_order
+
+fn unwind2421() Fail -> () {
+    defer { throw "CLEANUP-LAST" }
+    defer { throw "CLEANUP-FIRST" }
+    throw "PRIMARY"
+}
+
+fn main() Io -> () {
+    unwind2421()
+    println("UNREACHABLE")
+}

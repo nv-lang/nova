@@ -18,7 +18,7 @@ type D461Ok consume { tag int }
 
 fn D461Ok consume @cleanup(_outcome ScopeOutcome) -> () { () }
 
-fn D461Ok consume @close() -> () { () }
+fn D461Ok consume @close() -> () { consume @ }
 
 fn d461ok_open(tag int) -> Result[D461Ok, ()] {
     consume r = D461Ok { tag }

@@ -1,0 +1,21 @@
+// EXPECT_STDOUT ok
+module standalone.p2617_reference_alias_receiver
+import std.encoding.json.{JsonObject, JsonValue}
+
+type Cell2617 { value int }
+type View2617 alias Cell2617
+fn View2617 @read_value() -> int {
+    ro cell Cell2617 = @
+    cell.value
+}
+
+fn main() Io -> () {
+    ro view View2617 = Cell2617 { value: 9 }
+    assert(view.read_value() == 9)
+    mut obj JsonObject = { active: true }
+    assert(obj.len() == 1)
+    ro _old = obj.insert("n", JsonValue.int(view.read_value()))
+    assert(obj.len() == 2)
+    assert(obj.get("n").unwrap().int().unwrap() == 9)
+    println("ok")
+}

@@ -5,6 +5,7 @@
 // All fibers run and accumulate into total via spawn captures.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 test "nested supervised completes without errors" {
     // Plan 173.3 (D415 §2): Atomic* вместо mut-захвата (E_CONCURRENT_MUT_CAPTURE).
     mut total = AtomicInt.new(0)

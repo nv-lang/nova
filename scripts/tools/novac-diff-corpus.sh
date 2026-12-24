@@ -253,26 +253,57 @@ done < "$T/list"
 # вскрыто волной И1 (2026-09-02), когда greeter/core.nv перешёл из «наш
 # отказ» в «оба приняли» и смоук честно упал линковкой оракула.
 beh=0; behfail=0; behallow=0; noentry=0
-# Ключ бинаря оракула по содержимому — один раз на прогон (№1717): с ним бинари
-# корпуса переживают прогон, как и бинари фикстур в check-novac-differential.
-_okey=$(sh "$ROOT/scripts/tools/novac-e1-smoke.sh" --prepare 2>/dev/null | sed -n 's/.*ключ оракула \([0-9a-zA-Z]*\).*/\1/p')
-[ -n "$_okey" ] && export NOVAC_SMOKE_ORACLE_KEY="$_okey"
-if [ -f "$T/acc" ]; then
-    while IFS= read -r rel; do
-        if ! grep -q "fn main(" "$rel"; then
-            noentry=$((noentry+1))
-            continue
-        fi
-        if sh "$ROOT/scripts/tools/novac-e1-smoke.sh" "$rel" >/dev/null 2>&1; then
-            beh=$((beh+1))
-        elif [ -f "$ALLOW" ] && grep -Fxq "$rel" "$ALLOW"; then
-            behallow=$((behallow+1))
-            echo "  РАЗОШЛИСЬ СОЗНАТЕЛЬНО (allow): $rel — история в docs/plans/274.12-novac-divergences.md" >> "$T/note"
+# №2608. Reuse the fixture pool and the shared compiler/PCH preparation.
+# Workers only write their own ordinal. The parent decides allow entries,
+# counts results and reports failures in the original, sorted corpus order.
+smoke="$ROOT/scripts/tools/novac-e1-smoke.sh"
+corpus_smoke() {
+    if grep -q "fn main(" "$2"; then
+        if sh "$smoke" "$2" </dev/null >/dev/null 2>&1; then
+            result=match
         else
-            echo "  ПОВЕДЕНИЕ РАЗОШЛОСЬ: $rel (оба check-принимают, но бинарь novac != оракула)" >> "$T/red"
-            behfail=$((behfail+1))
+            result=failed
         fi
+    else
+        [ "$?" -eq 1 ] || return 1
+        result=noentry
+    fi
+    printf '%s\n' "$result" > "$T/behaviour/$1"
+}
+if [ "$acc" -gt 0 ]; then
+    mkdir "$T/behaviour" || exit 1
+    workers=$(novac_pool_jobs)
+    if sh "$smoke" --prepare > "$T/prepare.out" 2>&1; then
+        _okey=$(sed -n 's/.*ключ оракула \([0-9a-zA-Z]*\).*/\1/p' "$T/prepare.out" | head -n 1)
+        [ -n "$_okey" ] && export NOVAC_SMOKE_ORACLE_KEY="$_okey"
+    else
+        # A single worker can prepare its own flags without a cache race.
+        workers=1
+        cat "$T/prepare.out" >&2
+    fi
+    novac_pool corpus_smoke "$T/acc" "$workers"
+    ordinal=0
+    while IFS= read -r rel; do
+        ordinal=$((ordinal+1))
+        result=$(cat "$T/behaviour/$ordinal") || result=lost
+        case "$result" in
+            noentry) noentry=$((noentry+1)) ;;
+            match) beh=$((beh+1)) ;;
+            failed)
+                if [ -f "$ALLOW" ] && grep -Fxq "$rel" "$ALLOW"; then
+                    behallow=$((behallow+1))
+                    echo "  РАЗОШЛИСЬ СОЗНАТЕЛЬНО (allow): $rel — история в docs/plans/274.12-novac-divergences.md" >> "$T/note"
+                else
+                    echo "  ПОВЕДЕНИЕ РАЗОШЛОСЬ: $rel (оба check-принимают, но бинарь novac != оракула)" >> "$T/red"
+                    behfail=$((behfail+1))
+                fi ;;
+            *) echo "novac-diff-corpus: FAIL — missing or invalid smoke result for $rel" >&2; exit 1 ;;
+        esac
     done < "$T/acc"
+    if [ "$((beh+behallow+behfail+noentry))" -ne "$acc" ]; then
+        echo "novac-diff-corpus: FAIL — incomplete set of smoke results ($ordinal/$acc)" >&2
+        exit 1
+    fi
 fi
 
 # Расстояние до самосборки: собственный исходник через novac check.

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §3: one callee, clean and affine actuals, and a callee that only stores — one refusal
+module p2500_transitive_return.mixed
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn stored(task fn() -> ()) -> () {
+    ro _kept = task
+}
+fn wrap_clean() -> () { relay(clean) }
+fn wrap_stored() -> () { stored(pinned) }
+fn wrap_dirty() -> () { relay(pinned) }
+fn main() Io -> () {
+    supervised {
+        spawn { wrap_clean() }
+        spawn { wrap_stored() }
+        // nova:expect E_FIBER_UNSAFE_CALL -- the same callee as the clean lines above, the affine actual
+        spawn { wrap_dirty() }
+    }
+    print("ok")
+}

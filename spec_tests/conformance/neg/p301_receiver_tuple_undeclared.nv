@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_UNDECLARED_TYPEVAR_IN_RECEIVER
+// The receiver diagnostic owns both parameters, including their later use in the result.
+module neg.p301_receiver_tuple_undeclared
+
+// nova:expect E_UNDECLARED_TYPEVAR_IN_RECEIVER -- tuple elements must declare or refer to a type parameter
+fn (T, U) @swap() -> (U, T) => ((@).1, (@).0)
+fn main() {}

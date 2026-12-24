@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p301_tuple_independent_constraints
+
+type Sized protocol { @size() -> int }
+fn (gen[T Sized], gen[U]) @amount() -> int => 1
+
+fn main() Io -> () {
+    // nova:expect E_BOUND_NOT_SATISFIED -- first call requires a method on int
+    println((1, "word").amount())
+    // nova:expect E_BOUND_NOT_SATISFIED -- a distinct call on str must still be checked
+    println(("other", 2).amount())
+}

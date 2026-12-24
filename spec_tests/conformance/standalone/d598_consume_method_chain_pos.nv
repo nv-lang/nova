@@ -22,7 +22,7 @@ module standalone.d598_consume_method_chain_pos
 
 type Box consume { v int }
 
-fn Box consume @into_raw() -> int => @v
+fn Box consume @into_raw() -> int { ro result = @v; consume @; result }
 
 fn Box consume @into_value() -> int => @into_raw()
 

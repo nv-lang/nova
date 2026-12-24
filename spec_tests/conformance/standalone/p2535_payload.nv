@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+module standalone.p2535_payload
+
+type View { label str }
+
+fn main() Io {
+    ro views = [View { label: "ok" }]
+    ro v = views.get(0) ?? View { label: "missing" }
+    println(v.label)
+}

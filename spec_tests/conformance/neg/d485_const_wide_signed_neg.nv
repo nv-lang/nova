@@ -1,0 +1,34 @@
+// EXPECT_COMPILE_ERROR E_LIT_OUT_OF_RANGE
+module neg.d485_const_wide_signed_neg
+fn a() -> int {
+    // nova:expect E_LIT_OUT_OF_RANGE -- i64::MAX + 1 is above int.MAX
+    loop { break 9223372036854775807 + 1 }
+}
+fn b() -> uint {
+    // nova:expect E_LIT_OUT_OF_RANGE -- -1 is below uint.MIN
+    loop { break 0 - 1 }
+}
+fn c() -> i64 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- i64::MIN - 1 is below i64.MIN
+    loop { break 0 - 9223372036854775807 - 2 }
+}
+fn d() -> Option[int] {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the same value in Some
+    loop { break Some(9223372036854775807 + 1) }
+}
+fn e() -> Result[int, uint] {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the same value in Err
+    loop { break Err(0 - 1) }
+}
+fn f() -> uint {
+    // nova:expect E_LIT_OUT_OF_RANGE -- u64.MAX + 1 is above uint.MAX
+    loop { break 18446744073709551615 + 1 }
+}
+fn g() -> i64 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- i64::MAX + 2 - 1 is 2^63, judged by its value
+    loop { break (9223372036854775807 + 2) - 1 }
+}
+fn h() -> Option[int] {
+    // nova:expect E_LIT_OUT_OF_RANGE -- i64::MAX + 1 is above int.MAX, inside Some too
+    loop { break Some(9223372036854775807 + 1) }
+}

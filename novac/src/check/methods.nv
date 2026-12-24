@@ -21,16 +21,17 @@ module novac.check
 
 import ../tree.{Node, NodeKind}
 import ../lex.{Token}
-import ../types.{TyId, is_ty, no_ty}
+import ../types.{TyId, is_ty, no_ty, Interner}
 import ../builtins.{TypeKind, RESULT_SUM}
 import ../diag.{ice_at}
 import ../names.{raw_decl}
 import ../resolve.{FnLookup}
 import ../sem.{is_arg_node, arg_expr_of}
+import ../tree.{raw_node}
 import ../sem.{LitArg, branch_children, ArgSpec, ArgClass, CallForm, FnRow, CalleeTarget, raw_row, no_row, bind_slots}
 import ../sem.{is_arg_value_kind, leaf_text}
 import ../sem.{c_method_symbol, c_overload_symbol, impl_of_proto, ty_source_name, decl_of_ty}
-import ../sem.{option_payload, c_struct}
+import ../sem.{option_payload, c_struct, shape_of, RecordShape}
 import ../sem.{expr_leaf_name, type_admits}
 import ../sem.{EffectOpRef, identity_slots, effect_op_dispatcher_c}
 
@@ -347,6 +348,65 @@ fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLook
     }
 }
 
+/// ONE PARAMETER, TWO TYPES, inside the receiver alone (D514): a receiver
+/// `(gen[T], T)` names T at both elements, and a call on `(int, str)` fixes
+/// T to int by the first element and to str by the second. The deduction
+/// reads a binding off the FIRST occurrence and never compares it with the
+/// next, so the call went through with T = int. The substitution it answered
+/// is read back here, once: every element of the actual receiver that names
+/// a slot must have the type the substitution gives that slot. A disagreement
+/// is a language error at the receiver. A slot the substitution
+/// leaves unknown is not judged. Says whether it refused.
+fn Checker mut @report_if_receiver_fixes_two_types(row FnRow, got TyId, ids []TyId, recv Node) -> bool {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    if !fd.has_recv || fd.param_cnt == 0 || fd.tparam_cnt == 0 || ids.len() == 0 { return false }
+    ro want = @ctx.fns.params[fd.param_off].type_id
+    // Only a receiver of the anonymous positional shape is this question.
+    if !is_ty(want) || shape_of(@ctx, want) != RecordShape.AnonPositionalTuple { return false }
+    ro slots = fd.tparam_cnt
+    match receiver_type_off(@ctx.tys, want, got, ids, slots) {
+        None => false
+        Some(slot) => {
+            ro name = @ctx.fns.tparams[fd.tparam_off + slot]
+            @report_first_leaf_kind([]Node.of(recv),
+                "the receiver fixes `${name}` to one type in one element and to another in the next -- the method `${fd.name}` is declared for one type in both",
+                DiagKind.LangError)
+            true
+        }
+    }
+}
+
+/// The first element of the actual receiver `got` that names a slot and has
+/// a type other than `ids` gives that slot; or None. A parameter is read by
+/// its slot; anything else is compared with an element of its own kind,
+/// position by position. The walk is allocation-free, and a concrete element
+/// answers at once.
+fn receiver_type_off(tys Interner, want TyId, got TyId, ids []TyId, slots int) -> Option[int] {
+    if !is_ty(want) || !is_ty(got) { return None }
+    ro k = tys.kind_of(want)
+    if k == TypeKind.TkParam {
+        ro slot = tys.param_slot_of(want)
+        // A slot the substitution leaves unknown is not judged.
+        ro known = slot < ids.len() && slot < slots && is_ty(ids[slot])
+        if !known { return None }
+        if got != ids[slot] { Some(slot) } else { None }
+    } else if k == TypeKind.TkNewtype {
+        None
+    } else if tys.kind_of(got) != k {
+        None
+    } else {
+        ro n = tys.arg_count(want)
+        if n != tys.arg_count(got) { return None }
+        for i in 0..n {
+            match receiver_type_off(tys, tys.arg(want, i), tys.arg(got, i), ids, slots) {
+                None => {}
+                Some(slot) => return Some(slot)
+            }
+        }
+        None
+    }
+}
+
 /// A GENERIC method resolved on an instance receiver -- `v.len()` with `v` a
 /// `Vec[int]` (sub-plan L2). The type arguments are deduced from the typed key
 /// by structural matching (the same door the free generic calls of wave B1
@@ -363,6 +423,7 @@ fn Checker mut @record_instance_method(e Node, t Token, row FnRow, key []ArgSpec
         None => return
         Some(v) => v
     }
+    if @report_if_receiver_fixes_two_types(row, key[0].type_id, ids, kids[0]) { return }
     // THE BOUND AS A FILTER, the free call's door (check/bounds.nv): a generic
     // method's own parameter may carry one (`@add[U Sizer]`, D122).
     // SILENT-OK: the door refused the unmet bound by name.
@@ -431,7 +492,8 @@ fn Checker mut @record_instance_method(e Node, t Token, row FnRow, key []ArgSpec
 /// cut is by SUBJECT, not by size: a method call's home is this file.
 fn Checker mut @type_method_call(e Node) -> () {
     ro kids = branch_children(e)
-    if kids.len() < 3 {
+    ro end = kids.len()
+    if end < 3 {
         @report_first_leaf_of(kids, "outside the subset: a method call needs a name after the dot")
         return
     }
@@ -442,6 +504,10 @@ fn Checker mut @type_method_call(e Node) -> () {
     // Same question one line earlier than the variant door, and for the same
     // reason it names: a type name is no bound value, so the name walk would
     // refuse it as unknown and say nothing about types (registry #1150).
+    // Module functions and callable fields both consume the free-call shape.
+    ro call = kids[2..end]
+    // SILENT-OK: qualified_call recorded the free target or rejected the call.
+    if @qualified_call(e, kids, call) { return }
     if @report_if_path_head_unknown(kids) { return }
     // AN EFFECT-OPERATION CALL is judged BEFORE the variant door below:
     // `Fs.read("p")` wears this shape with an EFFECT name as its head, and
@@ -493,6 +559,11 @@ fn Checker mut @type_method_call(e Node) -> () {
     // receiver is typed, so each argument meets its PARAMETER's type as its
     // expectation (part 7 of p274-carina-k1, arg_expect.nv); parameter zero is
     // the receiver, so the k-th written argument stands at parameter k + 1.
+    if @out.len() == rmark && @callable_field(e, kids, call) {
+        // SILENT-OK: callable_field recorded a local call or reported its argument error.
+        @value_expect = saved_expect
+        return
+    }
     ro arg_row = @method_arg_row(kids, rmark)
     ro pre = @expected_ids(arg_row, saved_expect)
     mut argi = 1
@@ -637,7 +708,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     if !@effect_op_head(kids) { return false }
     ro head_name = expr_leaf_name(kids[0])
     ro edecl = @ctx.defs.type_decl(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:639",
+        "novac/src/check/methods.nv:710",
         "check: the effect-op head lost its declaration between two reads of one Option")
     ro onm = match kids[2] {
         Leaf(t) => t
@@ -645,7 +716,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice_at(
-        "novac/src/check/methods.nv:647",
+        "novac/src/check/methods.nv:718",
         "check: an effect declaration with no op schema reached the effect-op call door")
     // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
     // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two
@@ -726,16 +797,23 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node) -> bool {
             return true
         }
     }
-    // (d) THE LINK (E.9 step 2): the call is emitted as the SHELL's dispatcher
-    // of this operation, so the shell has to carry it -- W6's question, asked
-    // of the dispatcher's symbol, with W6's kind of sentence. The shell
-    // carries the dispatchers of the effects its probe uses.
+    // Only the owning unit supplies a local dispatcher. A harvested
+    // declaration still requires the shell symbol.
     ro disp = effect_op_dispatcher_c(head_name, opname)
-    if !@ctx.interop.has(disp) {
+    mut local_dispatch = false
+    if raw_decl(edecl) >= @ctx.foreign_types_cnt {
+        for eff in @chan.local_effects {
+            if eff == head_name {
+                local_dispatch = true
+                break
+            }
+        }
+    } else {
+        // Imported effects rely on the shell dispatcher.
+    }
+    if !@owner_proven && !local_dispatch && !@ctx.interop.has(disp) {
         @refuse(onm, effect_without_runtime_msg(head_name))
         return true
-    } else {
-        // The shell dispatches it: the call is recorded below.
     }
     @record_arg_types(kids, 3)
     // THE CALL'S TYPE is the operation's declared return, and WHICH
@@ -779,3 +857,23 @@ fn args_read_poisoned(kids []Node, from int, scope Scope) -> bool {
     false
 }
 
+
+/// Receiver methods take precedence over a record field of the same name.
+fn Checker mut @callable_field(e Node, kids []Node, call []Node) -> bool {
+    ro owner = @tail_type_of(kids[0], TypeRead.Expression)
+    if !is_ty(owner) { return false }
+    ro name = leaf_text(kids[2])
+    ro base = @field_owner(owner)
+    if !@fres.has_field(@ctx.fields, base, name) || !@field_visible(owner, name) { return false }
+    ro t = @field_under(owner, @fres.field_type(@ctx.fields, base, name))
+    if !@fn_slot(t) { return false }
+    ro key = @method_arity_key(kids, owner)
+    mut r = @res.first_row_of(name)
+    while raw_row(r) >= 0 {
+        if @ctx.fns.rows[raw_row(r)].has_recv && !@receiver_is_foreign(r, key) { return false }
+        r = @res.next_row_of(r)
+    }
+    @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, name)
+    @record(kids[0], owner)
+    @type_callable_value(e, call, t, name)
+}

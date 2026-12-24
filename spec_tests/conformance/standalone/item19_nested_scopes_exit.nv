@@ -65,10 +65,10 @@ import std.os.{Command, Child, ChildStdin, ChildStdout, Stdio}
 import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
 import std.time.duration
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn echoer() -> Command => Command.new("findstr").arg(".*")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn echoer() -> Command => Command.new("cat")
 
 fn pipe_in(o Option[ChildStdin]) -> ChildStdin {
@@ -120,8 +120,9 @@ fn writer(consume tx ChildStdin, lines ChanRx[str]) Proc -> () {
 }
 
 fn keeper(consume child Child, hold ChanRx[int]) Proc -> () {
-    ro x = hold.recv()
-    child.release()
+    consume child {
+        ro x = hold.recv()
+    }
 }
 
 fn link(got ChanTx[int]) Proc Detach Time -> () {

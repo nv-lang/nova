@@ -4,7 +4,7 @@ module p1234_alias_diff_sig.p1234_net
 
 export type P1234Lst consume { port int }
 
-export fn P1234Lst consume @close() -> () { () }
+export fn P1234Lst consume @close() -> () { consume @ }
 
 export fn p1234_listen(port int) -> P1234Lst => { port }
 

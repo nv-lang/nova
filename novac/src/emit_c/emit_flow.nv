@@ -44,15 +44,24 @@ import ../lower.{HandlerSwap, CleanupCall, raw_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
 import ../sem.{c_type, effect_slot_c, is_any_ty}
-import ../sem.{c_ident}
+import ../sem.{c_ident, c_name_of_program_type}
 import ../builtins.{VEC_LEN_METHOD, RECV_C_NAME, SCOPE_OUTCOME_TYPE, SCOPE_OUTCOME_SUCCESS}
-import ../builtins.{SCOPE_OUTCOME_FAILURE, NOVAC_TID_BASE}
+import ../builtins.{SCOPE_OUTCOME_FAILURE, TypeKind}
 
 /// Whether this branch continues a `} else ` line its caller printed.
 fn chained_of(outer Option[IfCtx]) -> bool {
     match outer {
         None => false
         Some(_) => true
+    }
+}
+
+/// Start a C branch for both lowered conditions and runtime frame probes.
+fn Emitter mut @print_if_head(chained bool) -> () {
+    if chained {
+        @body.append("if (")
+    } else {
+        @body.append("    if (")
     }
 }
 
@@ -63,7 +72,7 @@ fn chained_of(outer Option[IfCtx]) -> bool {
 /// own head, and the two could drift the way the two `else` tails did (registry #991).
 /// A chained branch carries no indent of its own: it continues the `} else ` its caller
 /// printed (M2b-2-0).
-fn Emitter mut @print_if_head(cond Cond, chained bool) -> () {
+fn Emitter mut @print_lowered_head(cond Cond, chained bool) -> () {
     // A CONSTRUCTION in the condition (`f([]T.new())`) is built before the head, as
     // every value position builds it (task #23). A chained head has no room for it --
     // `else_shape` braces such an `else if`, so a chained one holds none -- and a
@@ -77,11 +86,7 @@ fn Emitter mut @print_if_head(cond Cond, chained bool) -> () {
     } else {
         // `} else if (`: braced by the lowering whenever its condition builds.
     }
-    if chained {
-        @body.append("if (")
-    } else {
-        @body.append("    if (")
-    }
+    @print_if_head(chained)
     match cond {
         Expr(e) => @emit_expr(e)
         IsSome(l) => {
@@ -166,7 +171,7 @@ fn Emitter mut @print_loop_head(head LoopHead) -> () {
 // stays structural and needs neither graph analysis nor C labels.
 //
 // The print doors it walks against:
-//   @print_if_head(cond, chained)     -- the head of a branch: if, if let, an arm's guard
+//   @print_lowered_head(cond, chained)     -- the head of a branch: if, if let, an arm's guard
 //   @print_loop_head(head)            -- the head of a loop: While, Range, Each
 //   @print_arm_head(uniq, pat, scr)   -- the head of a match arm
 //   @emit_decl / @emit_assign / @emit_eval / @emit_store / @emit_output -- the statement door
@@ -230,7 +235,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
         // and its carrier share a representation, so the C would swallow an unwrapped one
         // too -- and there that stayed silent until 2026-09-05 (registry #894/#921).
         if bi < 0 || bi >= printed.len() {
-            ice_at("novac/src/emit_c/emit_flow.nv:233", "emit: the walk reached a block outside the body's table")
+            ice_at("novac/src/emit_c/emit_flow.nv:238", "emit: the walk reached a block outside the body's table")
         }
         if printed[bi] {
             // RE-ENTRY. Two cases, and both are a broken invariant rather than a shape of
@@ -238,7 +243,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
             // or the graph holds a cycle of `Goto`s. Without this check the first would
             // surface as doubled C and the second as a HANG -- a timeout, which the gate
             // cannot tell from a failed assertion.
-            ice_at("novac/src/emit_c/emit_flow.nv:241", "emit: the walk entered a block twice")
+            ice_at("novac/src/emit_c/emit_flow.nv:246", "emit: the walk entered a block twice")
         }
         printed[bi] = true
         ro b = f.blocks[bi]
@@ -246,6 +251,11 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
             @print_stmt(s)
         }
         match b.term {
+            Raise(value) => {
+                ro payload = @lo.ir.decl_of(value)
+                @emit_throw(payload.name, payload.ty)
+                return
+            }
             Return => {
                 // A VALUE return is printed by the statement door: the value already sits
                 // in local 0 and its assignment was printed as `return <expr>;`
@@ -307,7 +317,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
                 cur = next
             }
             If(t) => {
-                @print_if_head(t.cond, continues)
+                @print_lowered_head(t.cond, continues)
                 continues = false
                 @print_chain(f, t.then, t.join, false, printed)
                 if t.els == t.join {
@@ -347,7 +357,7 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
                 @body.append("    continue;\n")
                 return
             }
-            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:350", "emit: an unsealed block reached the printer")
+            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:360", "emit: an unsealed block reached the printer")
         }
     }
 }
@@ -378,10 +388,10 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
 fn Emitter mut @print_block_stmts(f Fn, b BlockId, mut printed []bool) -> () {
     ro bi = raw_block(b)
     if bi < 0 || bi >= printed.len() {
-        ice_at("novac/src/emit_c/emit_flow.nv:381", "emit: an arm block outside the body's table")
+        ice_at("novac/src/emit_c/emit_flow.nv:391", "emit: an arm block outside the body's table")
     }
     if printed[bi] {
-        ice_at("novac/src/emit_c/emit_flow.nv:384", "emit: the walk entered a block twice (arm statements)")
+        ice_at("novac/src/emit_c/emit_flow.nv:394", "emit: the walk entered a block twice (arm statements)")
     }
     printed[bi] = true
     for s in f.blocks[bi].stmts {
@@ -441,29 +451,29 @@ fn Emitter mut @print_tested_arm(f Fn, first BlockId, heads []BlockId, uniq int,
         @print_block_stmts(f, h, printed)
         match f.blocks[raw_block(h)].term {
             If(gt) => {
-                @print_if_head(gt.cond, false)
+                @print_lowered_head(gt.cond, false)
                 last_join = gt.join
                 b = gt.then
             }
-            Return => ice_at(
-                "novac/src/emit_c/emit_flow.nv:448",
+            Raise(_) | Return => ice_at(
+                "novac/src/emit_c/emit_flow.nv:458",
                 "emit: a tested arm whose block returns instead of branching")
             Goto(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:451",
+                "novac/src/emit_c/emit_flow.nv:461",
                 "emit: a tested arm whose block gotos instead of branching")
             Loop(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:454",
+                "novac/src/emit_c/emit_flow.nv:464",
                 "emit: a tested arm whose block heads a loop instead of branching")
             Switch(_) => ice_at(
-                "novac/src/emit_c/emit_flow.nv:457",
+                "novac/src/emit_c/emit_flow.nv:467",
                 "emit: a tested arm whose block switches instead of branching")
             Break => ice_at(
-                "novac/src/emit_c/emit_flow.nv:460",
+                "novac/src/emit_c/emit_flow.nv:470",
                 "emit: a tested arm whose block breaks instead of branching")
             Continue => ice_at(
-                "novac/src/emit_c/emit_flow.nv:463",
+                "novac/src/emit_c/emit_flow.nv:473",
                 "emit: a tested arm whose block continues instead of branching")
-            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:466", "emit: a tested arm whose block was never sealed")
+            Unreached => ice_at("novac/src/emit_c/emit_flow.nv:476", "emit: a tested arm whose block was never sealed")
         }
     }
     @print_chain(f, b, last_join, false, printed)
@@ -507,7 +517,7 @@ fn Emitter mut @print_stmt(s Stmt) -> () {
         Caught(f) => @emit_caught(f)
         ScopeOpen(q) => @emit_scope_open(q)
         ScopeJoin(q) => @emit_scope_join(q)
-        Spawn(s) => @emit_spawn_site(s)
+        Spawn(s) => @emit_spawn_worker(s)
         Cleanup(c) => @emit_cleanup(c)
     }
 }
@@ -552,8 +562,10 @@ fn Emitter mut @emit_cleanup(c CleanupCall) -> () {
 /// `nova_any_box(&<info>, &<name>, sizeof(<C type>))` -- the runtime's upcast
 /// (`nova_rt/typeid.h`), the same call the oracle prints for `x as any`. A GC pointer
 /// type boxes the pointer, which is the slot the narrowing reads back (`*(T*)data`).
-fn Emitter mut @any_box_of(t TyId, name str) -> str =>
+fn Emitter mut @any_box_of(t TyId, name str) -> str {
+    if is_any_ty(@ctx.tys, t) { return name }
     "nova_any_box(&${@type_info_of(t)}, &${name}, sizeof(${c_type(@ctx, t)}))"
+}
 
 /// The runtime type info a value of `t` is boxed through: `NOVAC_TYPEINFO_<k>`, defined
 /// once before the code (`type_info_defs`), `k` its first-use index -- novac's own names,
@@ -579,7 +591,10 @@ fn type_info_defs(ctx Ctx, tys []TyId, tag str, tid_base int) -> str {
     for t in tys {
         ro (tid, name) = match any_tid_c(ctx, t) {
             Some(fixed) => (fixed, c_type(ctx, t))
-            None => ("((NovaTypeId)${NOVAC_TID_BASE + tid_base + k}u)", ty_source_name(ctx, t))
+            None => {
+                out.append(emit_error_id(ctx, t, tid_base + k))
+                (local_type_id(ctx, t), ty_source_name(ctx, t))
+            }
         }
         out.append("static const NovaTypeInfo NOVAC_TYPEINFO_${tag}${k} = { ${tid}, \"${name}\" };\n")
         k += 1
@@ -635,10 +650,8 @@ fn Emitter mut @emit_handler_owner(s HandlerSwap) -> () {
 /// primitive -- the fixed `NOVA_TID_<c>` (`any_tid_c`). Any other type goes by
 /// the macro the oracle numbered for its C name (`NOVA_TID_USER_<C name
 /// without Nova_>`, the shell's `#define`) when the SHELL defines it -- the
-/// id the throws compiled into the shell stamp. A type only this file
-/// declares gets its own id from `NOVAC_TID_BASE`, numbered with the `any`
-/// type infos (`type_info_defs`): no oracle unit reaches that range, and
-/// nothing throws a value of such a type yet.
+/// id the throws compiled into the shell stamp. Other types use the program-wide
+/// key shared with thrown values and any boxes (D65).
 fn Emitter mut @fail_e_tid_c(t TyId) -> str {
     if !is_ty(t) || is_any_ty(@ctx.tys, t) { return "" }
     any_tid_c(@ctx, t) ?? @fail_e_nominal_tid_c(t)
@@ -647,21 +660,22 @@ fn Emitter mut @fail_e_tid_c(t TyId) -> str {
 /// The id for a type that is neither `any` nor a fixed-id primitive (the
 /// `None` of `any_tid_c`): see `@fail_e_tid_c`.
 fn Emitter mut @fail_e_nominal_tid_c(t TyId) -> str {
+    if @ctx.tys.kind_of(t) == TypeKind.TkPrim { return local_type_id(@ctx, t) }
     // The oracle numbered the shell's types under the names of THEIR unit --
     // `NOVA_TID_USER_<name>`, where the name is the type's C spelling or its
     // source name (`NovaValue_IoError` and `TimeoutError` are both in the
     // shell). Both spellings are this file's doors; nothing is parsed back
     // out of a name.
-    if shell_defines("NOVA_TID_USER_${c_type(@ctx, t)}") {
+    if !c_name_of_program_type(@ctx, t) && shell_defines("NOVA_TID_USER_${c_type(@ctx, t)}") {
         "NOVA_TID_USER_${c_type(@ctx, t)}"
-    } else if shell_defines("NOVA_TID_USER_${ty_source_name(@ctx, t)}") {
+    } else if !c_name_of_program_type(@ctx, t) && shell_defines("NOVA_TID_USER_${ty_source_name(@ctx, t)}") {
         "NOVA_TID_USER_${ty_source_name(@ctx, t)}"
     } else {
         for k in 0..@infos.len() {
-            if @infos[k] == t { return "((NovaTypeId)${NOVAC_TID_BASE + @tid_base + k}u)" }
+            if @infos[k] == t { return local_type_id(@ctx, t) }
         }
         @infos.push(t)
-        "((NovaTypeId)${NOVAC_TID_BASE + @tid_base + @infos.len() - 1}u)"
+        local_type_id(@ctx, t)
     }
 }
 

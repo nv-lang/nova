@@ -39,7 +39,7 @@ This experimental release of Nova’s self-hosted compiler checks receiver owner
 
 ## Artifacts
 
-The [release commit](https://github.com/nv-lang/nova/commit/60f15fba1c724fd7b00cb654f3ac9883ea3ebe00) supplies the Linux x86-64 tarball, Windows x86-64 ZIP and source tarball with pinned runtime dependencies.
+The 2026-12-19 [release commit "release: align standalone Carina 0.2.4 alpha pages with public main"](https://github.com/nv-lang/nova/commit/60f15fba1c724fd7b00cb654f3ac9883ea3ebe00) supplies the Linux x86-64 tarball, Windows x86-64 ZIP and source tarball with pinned runtime dependencies.
 
 The manual RC1 builds ran without Oracle. Linux used Clang. Windows used the [native build driver](https://github.com/nv-lang/nova/blob/carina-v0.2.4/scripts/tools/carina-native-build.py) with Clang and the MSVC x64 environment. Each binary archive contains `SOURCE-SHA` and `PROVENANCE.json` identifying the build inputs, executable and generated C. Repeated compilation reproduced the same C on each platform, including after unpacking the archives.
 

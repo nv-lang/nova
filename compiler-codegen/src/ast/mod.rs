@@ -305,10 +305,7 @@ pub enum ModuleAttrKind {
     /// `#forbid X, Y` — все functions module не могут использовать
     /// эти effects (compile error через capability check).
     Forbid,
-    /// Plan 42.12 Ф.2: `#cfg(feature = "X")` или `#cfg(target_os = "Y")` —
-    /// module/peer активен только при matching condition.
-    /// Поскольку filename suffix (Ф.1) покрывает 90% target_os кейсов,
-    /// `#cfg(target_os)` рекомендуется только для item-level (Ф.3).
+    /// D99: a module or peer is active when its configuration predicate holds.
     Cfg(CfgPredicate),
     /// Plan 42.11: `#doc "..."` — module-level documentation line.
     /// Multi-peer merging: все `#doc` строки из всех peers concat'аются
@@ -381,10 +378,9 @@ pub enum ModuleAttrKind {
 /// Plan 42.14: добавлены `any/all/not` композиции (Rust-style).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CfgPredicate {
-    /// `#cfg(feature = "X")` — active если feature `X` в `nova.toml [features]`
-    /// AND enabled через `--features` CLI flag.
+    /// `#cfg(feature.tls)` checks the effective feature set (D99).
     Feature(String),
-    /// `#cfg(target_os = "Y")` — active если current target matches.
+    /// `#cfg(os.linux)` checks the compilation target.
     TargetOs(String),
     /// Plan 42.14 Ф.1: `#cfg(any(P1, P2, ...))` — active если хоть один.
     Any(Vec<CfgPredicate>),
@@ -524,6 +520,22 @@ pub enum DocAttr {
     DefaultHandler(Option<String>),
 }
 
+/// D441/D493: independent of the parameterless SameThread effect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnerContract {
+    OsThread,
+    CreateMain,
+    CreateCurrent,
+    Use(String),
+}
+
+/// D493. Trusted FFI resource contract, indexed by formal parameter.
+#[derive(Debug, Clone)]
+pub struct ExclusiveContract {
+    pub inputs: Vec<usize>,
+    pub fresh: bool,
+}
+
 /// Функция: и свободная, и метод (через `receiver`).
 ///
 /// Plan 123 baseline-fix (2026-06-02): `Default` derive — enables test
@@ -570,18 +582,11 @@ pub struct FnDecl {
     /// Plan 16 (D64 sugar §3697) / Plan 113: `#realtime` / `#realtime nogc` атрибут перед `fn`.
     /// Fn-level callee guarantee — body can only call other `#realtime` fns/primitives.
     pub realtime_attr: RealtimeAttr,
-    /// Plan 113 (D172): `#blocking` attribute перед `fn`.
+    /// Plan 113 (D172): `#thread(pool)` attribute перед `fn`.
     /// Runtime threadpool offload — callers wrap fn in uv_queue_work, fiber parks.
     pub blocking_attr: bool,
-    /// A-V10 (D441 §5 №167 closure, Plan 238): `#thread_affine` attribute
-    /// перед `extern fn` — маркирует M:N-небезопасный лист (thread-affine/
-    /// нереэнтерабельный C-side вызов: TLS-состояние, потокопривязанный
-    /// handle и т.п.). Парсер (тот же путь, что `blocking_attr`) требует
-    /// `is_external` (checker enforces — E_THREAD_AFFINE_NOT_EXTERN).
-    /// Транзитивно поднимается по именованному графу вызовов
-    /// (`thread_affine_closure` в `types/mod.rs`) и гейтится на границе
-    /// `spawn`/`detach`/`parallel for` (`E_THREAD_AFFINE_IN_FIBER`).
-    pub thread_affine_attr: bool,
+    pub owner_contract: Option<OwnerContract>,
+    pub exclusive_contract: Option<ExclusiveContract>,
     /// Plan 154.1 (D268): `#impl(P1 + P2 + ...)` ведущий атрибут на МЕТОД-декларации
     /// (`fn T @m`) — opt-in объявление, что метод реализует метод протокола(ов) P.
     /// Checker валидирует подпись против P + привязывает P к receiver-типу
@@ -907,6 +912,63 @@ pub struct Receiver {
     pub span: Span,
 }
 
+/// D514: table key of a tuple receiver. It carries the arity alone; which
+/// declaration answers a call is decided by matching the element types.
+pub fn tuple_receiver_key(arity: usize) -> String {
+    format!("({})", vec!["T"; arity].join(", "))
+}
+
+/// D514: the types a tuple literal names, when every element is a written
+/// type (`(int, str)` of `(int, str).make(..)`); `None` for a tuple of values.
+pub fn written_tuple_type(obj: &Expr) -> Option<TypeRef> {
+    let ExprKind::TupleLit(elements) = &obj.kind else { return None };
+    let mut types = Vec::with_capacity(elements.len());
+    for e in elements {
+        let path = match &e.kind {
+            ExprKind::Ident(name) => vec![name.clone()],
+            ExprKind::Path(parts) => parts.clone(),
+            _ => return None,
+        };
+        types.push(TypeRef::Named { path, generics: Vec::new(), span: e.span });
+    }
+    Some(TypeRef::Tuple(types, obj.span))
+}
+
+pub fn slice_receiver_key(depth: usize) -> String {
+    format!("{}T", "[]".repeat(depth))
+}
+
+impl TypeRef {
+    /// D239: []T and Vec[T] have the same element type.
+    pub fn slice_inner(&self) -> Option<&TypeRef> {
+        match self {
+            Self::Array(inner, _) | Self::FixedArray(_, inner, _) => Some(inner),
+            Self::Named { path, generics, .. }
+                if path.len() == 1 && path[0] == "Vec" && generics.len() == 1 =>
+                    Some(&generics[0]),
+            _ => None,
+        }
+    }
+
+    pub fn slice_depth(&self) -> usize {
+        std::iter::successors(self.slice_inner(), |t| t.slice_inner()).count()
+    }
+}
+
+impl Receiver {
+    pub fn slice_depth(&self) -> usize {
+        self.receiver_ty.as_ref().map_or(0, TypeRef::slice_depth)
+    }
+
+    /// D514: `fn (gen[T], gen[U]) @swap()` — the number of receiver elements.
+    pub fn tuple_arity(&self) -> Option<usize> {
+        match &self.receiver_ty {
+            Some(TypeRef::Tuple(elements, _)) => Some(elements.len()),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReceiverKind {
     Instance, // @
@@ -1030,6 +1092,57 @@ impl ParamIsolation {
     }
 }
 
+/// D514. List and named input parameters have explicit call slots.
+/// The receiver and anonymous inputs are always inferred.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenericOrigin {
+    List,
+    NamedInput,
+    AnonymousInput,
+    Receiver,
+    /// Declared in the element type of a slice receiver (`[]gen[T]`). The
+    /// receiver binds it and it takes no explicit slot, like `Receiver`;
+    /// unlike a bare receiver it is carried by the `[]T` method machinery,
+    /// so the input specialization leaves it alone.
+    SliceElement,
+}
+
+impl FnDecl {
+    /// D514: an element binder is inferred from the receiver even when
+    /// method parameters precede it in the generic list.
+    pub fn slice_element(&self) -> Option<&GenericParam> {
+        self.generics.iter().find(|g| g.origin == GenericOrigin::SliceElement)
+    }
+
+    /// The table key for an open slice family records only its depth.
+    /// Keep the real parameter name in receiver_ty and the declaration.
+    pub fn receiver_key(&self, receiver: &Receiver) -> String {
+        if self.slice_element().is_some() {
+            return slice_receiver_key(receiver.slice_depth());
+        }
+        receiver.type_name.clone()
+    }
+
+    /// Match each declared slice layer against a concrete array or Vec.
+    pub fn slice_binding<'a>(&self, mut ty: &'a TypeRef) -> Option<(&GenericParam, &'a TypeRef)> {
+        let parameter = self.slice_element()?;
+        for _ in 0..self.receiver.as_ref()?.slice_depth() {
+            ty = ty.slice_inner()?;
+        }
+        Some((parameter, ty))
+    }
+
+    pub fn has_gen_inputs(&self) -> bool {
+        self.generics.iter().any(|g| !matches!(g.origin, GenericOrigin::List | GenericOrigin::SliceElement))
+    }
+
+    pub fn explicit_generics(&self) -> &[GenericParam] {
+        let n = self.generics.partition_point(|g|
+            matches!(g.origin, GenericOrigin::List | GenericOrigin::NamedInput));
+        &self.generics[..n]
+    }
+}
+
 /// Plan 15 (D72): generic-параметр с optional bound.
 ///
 /// `[T]` — `GenericParam { name: "T", bounds: [] }`.
@@ -1042,10 +1155,11 @@ impl ParamIsolation {
 /// дополнительной декларации.
 ///
 /// Bound — это protocol-тип ([D72](spec/decisions/02-types.md#d72)).
-/// Запрещены forward-references: имя в bound должно быть объявлено
-/// раньше в том же `[...]` или в окружающем type-context.
+/// D72 makes all entries of one list visible to each other. D514 requires
+/// each inline binder to precede later references.
 #[derive(Debug, Clone)]
 pub struct GenericParam {
+    pub origin: GenericOrigin,
     pub name: String,
     /// Plan 101.3: список bound'ов (conjunction). Пустой = unbounded.
     /// Один = `[T Bound]` (D72 legacy). Несколько = `[T A + B]`.
@@ -1072,9 +1186,14 @@ pub struct GenericParam {
 }
 
 impl GenericParam {
+    /// Anonymous D514 binders use the compiler-reserved namespace (D487).
+    pub fn is_anonymous_input(&self) -> bool {
+        self.origin == GenericOrigin::AnonymousInput
+    }
+
     /// Helper для legacy кода: если bound не нужен.
     pub fn unbounded(name: String, span: Span) -> Self {
-        Self { name, bounds: Vec::new(), default: None, span, consume_bound: false, effects_bound: false, forbid: Vec::new() }
+        Self { origin: GenericOrigin::List, name, bounds: Vec::new(), default: None, span, consume_bound: false, effects_bound: false, forbid: Vec::new() }
     }
 
     /// Plan 101.3 helper: первый bound (legacy single-bound API).
@@ -1114,6 +1233,10 @@ impl Default for FnBody {
 /// правило. Точка расширения (`OrderedMap`, `BTreeMap`) — позже.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeAttr {
+    /// D517: every instance belongs to the process main thread.
+    ThreadMain,
+    /// D517: each instance belongs to its own creating thread.
+    ThreadSame,
     /// D496: allow exact, unique unary payloads to construct this sum.
     Coerce,
     /// `#from_fields` — str-keyed map-тип для D55 map-coercion (D108 / Plan 52).
@@ -1142,6 +1265,12 @@ pub enum TypeAttr {
     /// protocol (D415 §0 — an empty-marker protocol would be trivially
     /// true for every type); a plain type-attribute like `#impl`/`#forbid`.
     Share,
+    /// D511 (plan 300): `#from_items` — a record whose block bodies are
+    /// items bodies. `None` is form 1 (the type takes the items itself),
+    /// `Some(builder)` is form 2 `#from_items(B)`: the builder takes them
+    /// and `consume @finish() -> R` yields the value. Expansion:
+    /// `from_items.rs`.
+    FromItems(Option<String>),
 }
 
 /// Plan 180 Ф.6 (D382) + 180.1 Ф.1/Ф.7 (D-амендмент field-attrs): один
@@ -1697,6 +1826,8 @@ pub enum SumVariantKind {
 
 #[derive(Debug, Clone)]
 pub struct EffectMethod {
+    /// D516: explicit builder and attribute location on a protocol requirement.
+    pub items_builder: Option<RequirementBuilder>,
     pub return_isolated: bool,
     pub name: String,
     /// Plan 15 (D72): generic-параметры на effect/protocol method.
@@ -1750,6 +1881,14 @@ pub struct EffectMethod {
     /// Для effect-методов всегда None (default bodies применимы только к
     /// protocols).
     pub default_body: Option<Block>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RequirementBuilder {
+    pub name: String,
+    pub span: Span,
+    /// D183 represents both forms as a block. Only braces collect items.
+    pub expression_default: bool,
 }
 
 /// Plan 33.3 Ф.9 (D24): Operation vs PureView для effect-метода.
@@ -1831,7 +1970,16 @@ pub struct EffectAxiom {
 }
 
 #[derive(Debug, Clone)]
+pub enum ThreadStorage {
+    FromType,
+    Main,
+    Local,
+}
+
+#[derive(Debug, Clone)]
 pub struct LetDecl {
+    /// D518: present only on mutable module slots.
+    pub thread_storage: Option<ThreadStorage>,
     pub mutable: bool,
     pub pattern: Pattern,
     pub ty: Option<TypeRef>,
@@ -2119,6 +2267,14 @@ impl Default for TypeRef {
 }
 
 impl TypeRef {
+    /// D515. Only the implementation selects the concrete result type.
+    pub fn gen_result_bound(&self) -> Option<&TypeRef> {
+        match self {
+            Self::Named { path, generics, .. } if path.as_slice() == ["gen"] && generics.len() == 1 => generics.first(),
+            _ => None,
+        }
+    }
+
     pub fn span(&self) -> Span {
         match self {
             TypeRef::Named { span, .. }
@@ -2360,6 +2516,8 @@ impl TypeRef {
 /// Блок: список statement'ов + опциональное финальное выражение.
 #[derive(Debug, Clone)]
 pub struct Block {
+    /// D517: set only on the outer block of a placed spawn or detach.
+    pub placement: Option<TaskPlacement>,
     pub stmts: Vec<Stmt>,
     pub trailing: Option<Box<Expr>>,
     pub span: Span,
@@ -2370,6 +2528,15 @@ pub struct Block {
     /// set true by parser для KwUnsafe-prefixed blocks (parse_primary
     /// KwUnsafe arm).
     pub is_unsafe: bool,
+}
+
+/// D517: scheduler target for the body of a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskPlacement {
+    Main,
+    Same,
+    New,
+    Pool,
 }
 
 /// Plan 201 (D188-амендмент 2026-07-13): приёмник значения
@@ -2397,6 +2564,8 @@ pub enum FiberTransfer {
 
 #[derive(Debug, Clone)]
 pub enum Stmt {
+    /// D432: end ownership of the current receiver without invoking cleanup.
+    ConsumeReceiver(Span),
     Let(LetDecl),
     /// Plan 114.4 Ф.2: scope-local `const N = expr` — strict constexpr
     /// binding inside function body / block. Codegen inline'ит literal
@@ -2422,7 +2591,7 @@ pub enum Stmt {
         value: Option<Expr>,
         span: Span,
     },
-    Break(Span),
+    Break { value: Option<Expr>, span: Span },
     Continue(Span),
     Throw {
         value: Expr,
@@ -2721,7 +2890,7 @@ pub enum ExprKind {
     /// `null *T` family.
     NullPtrLit,
     /// `arr` или `[1, 2, ...rest, 4]` — D60
-    ArrayLit(Vec<ArrayElem>),
+    ArrayLit(ArrayLiteral),
     /// `[k1: v1, k2: v2]` — map-литерал (D108, Plan 52). Конструирует
     /// `HashMap[K, V]`. Ключи и значения — выражения; порядок вычисления
     /// нормативный: `k1, v1, k2, v2, ...` (слева направо, ключ перед
@@ -3109,6 +3278,47 @@ pub enum ExprKind {
         parts: Vec<String>,
         args: Vec<Expr>,
     },
+}
+
+/// D27: keep the repeat count separate. Walkers visit the initializer
+/// once, and even a large count costs constant space in the syntax tree.
+#[derive(Debug, Clone)]
+pub struct ArrayLiteral {
+    items: Vec<ArrayElem>,
+    pub repeat: Option<usize>,
+}
+
+impl ArrayLiteral {
+    pub fn repeated(value: Expr, count: usize) -> Self {
+        Self { items: vec![ArrayElem::Item(value)], repeat: Some(count) }
+    }
+}
+
+impl From<Vec<ArrayElem>> for ArrayLiteral {
+    fn from(items: Vec<ArrayElem>) -> Self {
+        Self { items, repeat: None }
+    }
+}
+
+impl std::ops::Deref for ArrayLiteral {
+    type Target = [ArrayElem];
+    fn deref(&self) -> &Self::Target { &self.items }
+}
+
+impl std::ops::DerefMut for ArrayLiteral {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.items }
+}
+
+impl<'a> IntoIterator for &'a ArrayLiteral {
+    type Item = &'a ArrayElem;
+    type IntoIter = std::slice::Iter<'a, ArrayElem>;
+    fn into_iter(self) -> Self::IntoIter { self.items.iter() }
+}
+
+impl<'a> IntoIterator for &'a mut ArrayLiteral {
+    type Item = &'a mut ArrayElem;
+    type IntoIter = std::slice::IterMut<'a, ArrayElem>;
+    fn into_iter(self) -> Self::IntoIter { self.items.iter_mut() }
 }
 
 #[derive(Debug, Clone)]
@@ -3865,3 +4075,5 @@ mod typeref_uses_any_type_param_tests {
         assert!(!ty.uses_any_type_param(&params));
     }
 }
+
+mod loop_exits;

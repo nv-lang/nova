@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// D523 §1: a parameter of a named function type (a carrier) is not a
+// handler either -- the carrier stands for a `fn` type. Plan 279 point (в)
+// "the handler is a parameter of a carrier type" is cancelled by the
+// owner's decision of 2026-12-24.
+//
+// EXPECT_COMPILE_ERROR E_HANDLER_VALUE_TYPE
+
+module neg.d523_handler_value_carrier_neg
+
+type FailHandler fn(int) -> never
+
+fn serve(h FailHandler) {
+    // nova:expect E_HANDLER_VALUE_TYPE -- a carrier stands for a `fn` type, and a function is not a handler (D523 §1)
+    with Fail[int] = h {
+        throw 42
+    }
+}
+
+fn main() Io -> () {
+    serve(fn(e int) -> never { panic("x") })
+}

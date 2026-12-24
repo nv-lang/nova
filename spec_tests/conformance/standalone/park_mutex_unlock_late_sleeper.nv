@@ -34,7 +34,8 @@
 // L must already be running, and observing HELD must not depend on a
 // timer being driven while the owner is blocked (#2343). Yield between
 // reads, bounding the wait by elapsed time rather than a poll count.
-// NOVA_MAXPROCS 1 and up: C and L run on a worker thread, the body on main.
+// Readiness alone does not keep L off the blocked owner after yield.
+// Run L on its own OS thread so it can observe HELD even with one worker.
 
 module standalone.park_mutex_unlock_late_sleeper
 
@@ -76,8 +77,13 @@ fn watchdog(acquired_queued AtomicBoolCell, acquired_sleeper AtomicBoolCell, doo
     if !acquired_queued.load() || !acquired_sleeper.load() {
         // #2343: the watchdog also covers setup. Record the observed phase
         // before reporting failure, without taking the contested mutex.
-        println("seen=${door_seen.load()} door=${park_door_peek()} C=${acquired_queued.load()} L=${acquired_sleeper.load()}")
-        println("late sleeper LOST: a contender still sleeps on a free lock word")
+        ro seen = door_seen.load()
+        println("seen=${seen} door=${park_door_peek()} C=${acquired_queued.load()} L=${acquired_sleeper.load()}")
+        if !seen {
+            println("BAD ORDER: late sleeper did not report HELD before the deadline")
+        } else {
+            println("late sleeper LOST: a contender still sleeps on a free lock word")
+        }
         exit_process(1)
     }
 }
@@ -92,6 +98,7 @@ fn main() {
 
     supervised {
         spawn { queued(m, go.rx, acquired_queued) }
+        #thread(new)
         spawn { late_sleeper(m, ready.tx, acquired_sleeper, door_seen) }
         spawn { watchdog(acquired_queued, acquired_sleeper, door_seen) }
         consume g = m.lock()
@@ -119,11 +126,12 @@ fn main() {
         println("VIOLATION: ${mutex_waiter_count(m)} waiter(s) left in the queue")
         ok = false
     }
-    if !m.try_lock() {
-        println("VIOLATION: the mutex is still held with every fiber done")
-        ok = false
-    } else {
-        m.unlock()
+    match m.try_lock() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION: the mutex is still held with every fiber done")
+            ok = false
+        }
     }
     if ok {
         println("late sleeper woken ok")

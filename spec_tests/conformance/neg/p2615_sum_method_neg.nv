@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E7320
+module neg.p2615_sum_method_neg
+import std.encoding.json.{JsonObject, JsonValue}
+
+type State enum
+    | Ready
+    | Waiting(int)
+
+fn reject(s State, item JsonObject, v JsonValue) -> () {
+    // nova:expect E7320 -- a method on the sum returned by unwrap must exist
+    ro _bad = item.get("iid").unwrap().str_val().unwrap()
+    // nova:expect E7320 -- the same mistake on a declared parameter
+    ro _b = v.str_val()
+    // nova:expect E7320 -- user-defined sum
+    ro _c = s.no_state()
+}

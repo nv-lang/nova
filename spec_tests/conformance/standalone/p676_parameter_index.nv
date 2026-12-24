@@ -1,0 +1,24 @@
+// EXPECT_STDOUT 42
+module standalone.p676_parameter_index
+
+type Entry { payload int }
+
+fn Entry @read() -> int => @payload
+
+// Neither receiver has a matching local declaration elsewhere in this file.
+// A file-wide collection of local bindings must not mask the parameter case.
+fn pick(entries []Entry, pos int) -> int => entries[pos].read()
+
+fn from_block(items []Entry, pos int) -> int {
+    items[pos].read()
+}
+
+fn visit(data []Entry, callback fn([]Entry, int) -> int) -> int => callback(data, 1)
+
+fn main() {
+    ro data = [Entry { payload: 20 }, Entry { payload: 22 }]
+    ro read_entry = fn(batch []Entry, key int) -> int => batch[key].read()
+    assert(read_entry(data, 0) == 20)
+    assert(visit(data, |row, offset| row[offset].read()) == 22)
+    println(pick(data, 0) + from_block(data, 1))
+}

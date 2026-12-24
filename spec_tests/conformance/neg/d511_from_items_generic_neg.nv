@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_ITEM_TYPE
+
+module neg.d511_from_items_generic_neg
+
+#from_items
+type Bag[T] { n int }
+
+fn Bag[T].new(cap int = 0) -> Self => { n: cap }
+fn Bag[T] mut @push(x T) -> () { @n += 1 }
+
+fn words() -> Bag[str] { "ok" }
+fn numbers() -> Bag[int] {
+    1
+    // nova:expect E_FROM_ITEMS_ITEM_TYPE -- only the middle item is incompatible with int
+    "wrong"
+    2
+}
+
+fn main() Io -> () {
+    println(words().n)
+    println(numbers().n)
+}

@@ -14,6 +14,7 @@
 // EXPECT_STDERR exceeds max
 
 module standalone.neg_max_clamp
+import std.runtime.sync.{AtomicInt}
 test "huge NOVA_FIBERS_PER_WORKER: clamped to MAX, fibers still spawn" {
     // Plan 173.3 (D415 §2): Atomic* вместо mut-захвата (E_CONCURRENT_MUT_CAPTURE).
     mut total = AtomicInt.new(0)

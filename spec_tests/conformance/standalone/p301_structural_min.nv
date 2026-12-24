@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 42
+module standalone.p301_structural_min
+
+type View protocol { @read() -> int }
+type Label { n int }
+fn Label @read() -> int => @n
+fn gen[View] @select_value(mut value gen[U]) -> U => value
+
+fn main() Io -> () {
+    ro label = Label { n: 1 }
+    mut number = 42
+    ro answer = label.select_value(number)
+    println("${answer}")
+}

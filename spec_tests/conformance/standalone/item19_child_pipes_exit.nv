@@ -30,10 +30,10 @@ import std.io.{write_all}
 import std.os.{Command, ChildStdin, ChildStdout, Stdio, Signal}
 import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn echoer() -> Command => Command.new("findstr").arg(".*")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn echoer() -> Command => Command.new("cat")
 
 fn pipe_in(o Option[ChildStdin]) -> ChildStdin {
@@ -127,9 +127,10 @@ fn round() Proc Detach Time -> int {
                 }
             }
             if bytes < 3 * 8 { result = 1 }
-            ro k = child.kill(Signal.Kill)
-            ro w = child.wait()
-            child.release()
+            consume owner = child {
+                ro k = owner.kill(Signal.Kill)
+                ro w = owner.wait()
+            }
             result
         }
     }

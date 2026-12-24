@@ -10,6 +10,7 @@
 // 127). Шаблоны сверены с nova_tests/atomics. Один folder-module
 // `spec_tests.conformance`.
 module spec_tests.conformance
+import std.runtime.sync.{AtomicBool, AtomicI16, AtomicI32, AtomicI64, AtomicI8, AtomicU64, AtomicU8}
 
 test "AtomicI32/I16/I8: new/load/store/fetch_add (D168)" {
     mut d168_a32 = AtomicI32.new(10)

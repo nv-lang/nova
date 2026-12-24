@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_NO_MATCHING_OVERLOAD
+module neg.d43_overload_callback_neg
+
+type Plain { value int }
+type Rows[T] { item T }
+
+fn choose(x Plain, make fn() -> int) -> int => x.value + make()
+fn[T] choose(x Rows[T], apply fn(T) -> int) -> int => apply(x.item)
+fn rows43() -> Rows[int] => { item: 7 }
+
+fn main() Io -> () {
+    ro items = rows43()
+    // nova:expect E_NO_MATCHING_OVERLOAD -- Rows requires a callback taking one item, not a zero-argument block.
+    println(choose(items) { 42 })
+}

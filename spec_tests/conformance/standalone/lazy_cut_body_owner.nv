@@ -19,18 +19,19 @@ fn body() -> int {
 fn main() {
     mut cell = Lazy[int].new(fn() -> int => { body() })
     ro tok = CancelToken.new()
+    ro ready = Channel[int].new(1)
     ro ran_past_call = AtomicBoolCell.new(false)
     ro t0 = Timestamp.now().unix_millis()
 
     supervised {
         spawn {
-            // Room for the owner to reach the body's sleep. Not a step of
-            // the order: the cancel lands whenever it lands, the sleep is
-            // 10 s.
+            // D75 skips the body if cancellation wins before binding.
+            ro _ = ready.rx.recv()
             50.to_millis().sleep()
             tok.cancel("lazy cut body owner probe")
         }
         supervised(cancel: tok) {
+            ready.tx.send(1)
             // The owner's own call into the wait.
             ro v = cell.force()
             // The value is not read: the body may have been cut short.

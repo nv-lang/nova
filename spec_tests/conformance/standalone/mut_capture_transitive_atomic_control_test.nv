@@ -9,7 +9,7 @@
 // самого рантайма/спавна.
 //
 // Plan 279 (D493, amendment 2026-12-08): `f` is executed in a `spawn` body,
-// so its slot forbids the marker (`fn() forbid Exclusive -> ()`). The
+// so its slot forbids the marker (`fn() forbid Exclusive SameThread -> ()`). The
 // closure below captures an `AtomicInt` — a `#share` type — so the compiler
 // does not infer the marker for it and it passes the contract.
 //
@@ -19,7 +19,7 @@ module standalone.mut_capture_transitive_atomic_control_test
 
 import std.runtime.sync.{AtomicInt}
 
-fn parallel_spawn(f fn() forbid Exclusive -> (), n int, m int) {
+fn parallel_spawn(f fn() forbid Exclusive SameThread -> (), n int, m int) {
     supervised {
         for _ in 0..n {
             spawn {
@@ -35,7 +35,7 @@ test "closure passed by value into a spawn-invoking parameter, closing over Atom
     ro n = 8
     ro m = 1000
     mut counter = AtomicInt.new(0)
-    ro add = || { counter.fetch_add(1) }
+    ro add = || { counter.fetch_add(1); () }
     parallel_spawn(add, n, m)
     assert(counter.load() == n * m)
 }

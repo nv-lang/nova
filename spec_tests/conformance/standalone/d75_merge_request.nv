@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT merge request ok
+module standalone.d75_merge_request
+
+fn register(parent CancelToken, other CancelToken) -> () {
+    for i in 0..64 {
+        ro child = parent.merge(other)
+        if child.is_cancelled() {
+            match child.reason() { Some(s) => assert(s == "parent"), None => panic("missing reason") }
+        }
+    }
+}
+
+fn main() Io -> () {
+    for round in 0..16 {
+        ro parent = CancelToken.new()
+        ro other = CancelToken.new()
+        ro before = parent.merge(other)
+        supervised {
+            spawn { register(parent, other) }
+            spawn { register(parent, other) }
+            spawn { parent.cancel("parent") }
+            register(parent, other)
+        }
+        before.wait()
+        assert(!other.is_cancelled())
+        other.cancel("later")
+        match before.reason() { Some(s) => assert(s == "parent"), None => panic("missing winner") }
+    }
+    println("merge request ok")
+}

@@ -1,0 +1,24 @@
+// EXPECT_COMPILE_ERROR E_FN_VALUE_CALL_ARITY
+// Immediately calling a result must obey the returned signature at every depth.
+module p2606_return_call.use_neg
+import ./leaf
+
+fn local() -> fn(int) -> int => |x| x
+fn main() {
+    // nova:expect E_FN_VALUE_CALL_ARITY -- an omitted default does not supply an argument to its result
+    ro a = leaf.make()(1)
+    // nova:expect E_FN_VALUE_CALL_ARITY -- the returned closure requires one argument
+    ro b = leaf.add(2)()
+    // nova:expect E_CALL_NOT_CALLABLE -- a scalar result is not callable
+    ro c = leaf.zero()()
+    // nova:expect E_FN_VALUE_CALL_ARITY -- the last step takes no arguments
+    ro d = leaf.outer()()(1)
+    // nova:expect E7301 -- the returned parameter is an integer
+    ro e = leaf.add(2)("wrong")
+    // nova:expect E_FN_VALUE_CALL_ARITY -- a local factory follows the same rule
+    ro f = local()(1, 2)
+    // nova:expect E_CALL_NOT_CALLABLE -- the closure has already returned an integer
+    ro g = leaf.make(task: leaf.zero)()()
+    // nova:expect E7301 -- a local closure also checks its argument type
+    ro h = local()(true)
+}

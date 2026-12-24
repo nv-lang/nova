@@ -1,25 +1,10 @@
-// Plan 138.3 Ф.2 — Vec.clone independence (buffer-level).
-//
-// INTENT (D230 amend): `Vec[T Clone].clone()` should be DEEP — recursing
-// element-wise via `T.@clone()` so mutating a cloned element's field does not
-// alias the original.
-//
-// GAP ([M-138.3-clone-bound-unsupported]): the bootstrap codegen mis-dispatches
-// the per-element generic `T.@clone()` for PRIMITIVE `T` (no `int.@clone()`;
-// the monomorphizer routes the unbound `.clone()` to an arbitrary unrelated
-// `@clone`, e.g. `WriteBuffer.clone`, → runtime crash). So `Vec.clone()` is
-// kept SHALLOW (bitwise) until the dispatch gap is fixed. This test therefore
-// verifies only the guarantees shallow clone DOES provide:
-//   - buffer-level independence (length/push/pop on the clone never touch the
-//     original — separate backing buffer),
-//   - value-`T` element independence (`Vec[int]`, where shallow == deep).
-// It does NOT assert field-level deep-pointee independence for `Vec[Point14]`
-// (that is the documented gap — would FAIL under the shallow form because the
-// clone shares the element `Point14` pointers).
+// D237: Vec.clone requires Clone on the element type. Check both the
+// backing buffer and mutable fields of individual cloned records.
 
 module spec_tests.conformance
 import std.collections.vec.{Vec}
 
+#impl(Clone)
 type Point14 {
     mut x int
     mut y int
@@ -36,8 +21,11 @@ test "Vec[Point14].clone — buffer independence: pushing to clone does not grow
     assert(v.len() == 1)   // original buffer unchanged
     assert(c.len() == 2)
     assert(v[0].x == 10)
-    assert(c[0].x == 10)   // shallow: shares the same element value
+    assert(c[0].x == 10)
     assert(c[1].x == 30)
+    c[0].x = 42
+    assert(c[0].x == 42)
+    assert(v[0].x == 10)
 }
 
 test "Vec[int].clone — value element type, independent length and elements" {

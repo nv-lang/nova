@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT text
+module standalone.p301_structural_receiver_witness
+
+type Source[T] protocol { mut @take_one() -> Option[T] }
+type NumberSource { value int }
+fn NumberSource mut @take_one() -> Option[int] => Some(@value)
+type TextSource { value str }
+fn TextSource mut @take_one() -> Option[str] => Some(@value)
+
+fn gen[Source[T]] mut @first_item() -> Option[T] => @take_one()
+
+fn main() Io -> () {
+    mut n = NumberSource { value: 7 }
+    mut s = TextSource { value: "text" }
+    if Some(x) = n.first_item() { println(x) }
+    if Some(x) = s.first_item() { println(x) }
+}

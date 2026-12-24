@@ -281,6 +281,7 @@ export fn Vec[T consume] @is_empty() -> bool => @len == 0
 export fn Vec[T consume] consume @destroy_empty() -> ()
     requires @len == 0
 {
+    consume @
 }
 
 /// End every element with its own `@cleanup` (D156 amendment 2026-08-04,

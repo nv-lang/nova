@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module neg.p279_owned_buffer_neg
+
+type Builder value { mut data []int }
+fn Builder.new() -> Builder => { data: [] }
+fn Builder mut @add(x int) -> @ { @data.push(x) }
+
+fn from_shared(xs []int) -> Builder => { data: xs }
+fn Builder mut @replace(xs []int) -> @ { @data = xs }
+fn aliased(xs []int) -> Builder => from_shared(xs).add(1)
+fn swapped(xs []int) -> Builder => Builder.new().replace(xs).add(2)
+
+fn reject(mut xs []int) {
+    supervised {
+        // nova:expect E_CONCURRENT_MUT_CAPTURE -- the caller still owns the buffer
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- an outer record does not own an argument's buffer
+            ro _ = aliased(xs)
+            // nova:expect E_FIBER_UNSAFE_CALL -- replacing a fresh field invalidates its proof
+            ro _ = swapped(xs)
+        }
+    }
+}

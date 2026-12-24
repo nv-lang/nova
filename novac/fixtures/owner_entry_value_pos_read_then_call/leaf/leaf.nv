@@ -1,0 +1,6 @@
+module owner_entry_value_pos_read_then_call.leaf
+
+#thread(new)
+export fn run(x int) -> int => x + 1
+
+export fn plain(x int) -> int => x + 2

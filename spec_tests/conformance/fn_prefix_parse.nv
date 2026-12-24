@@ -1,12 +1,16 @@
-// Plan 101.1 Ф.1 — parser test: fn[T] prefix syntax accepted.
+// Plan 101.1 Ф.1 — parser test: the in-place receiver parameter syntax.
 //
-// Tests that parser accepts `fn[T] T @method`, `fn[T] []T @method`,
-// `fn[T, U] (T, U) @method` syntax. Doesn't test type-check or codegen
-// (those are Ф.2/Ф.3).
+// Tests that the parser accepts `fn gen[T] @method`, `fn []gen[T] @method`,
+// `fn (gen[T], gen[U]) @method`: by D514 the receiver parameter is declared
+// in the receiver type, and the `fn[T]` prefix before these receivers is
+// retracted (neg/p301_receiver_oracle_retracted_*). Doesn't test dispatch or
+// codegen beyond type-check (those are Ф.2/Ф.3).
 
 module spec_tests.conformance
-// Plan 101.1 Ф.1: parser должен принять fn[T] prefix syntax.
-fn[T] T @identity_pf() -> T => @
+// Plan 101.1 Ф.1: parser должен принять in-place receiver parameter syntax.
+fn gen[T] @identity_pf() -> T => @
+fn []gen[T] @slice_pf() -> T => @[0]
+fn (gen[T], gen[U]) @swap_pf() -> (U, T) => (@1, @0)
 
 test "fn[T] prefix smoke" {
     assert(1 == 1)

@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR D157-consume-via-view
+module neg.r2467_handler_named_borrow
+
+type Ticket consume { tag int }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () {}
+fn Ticket consume @close() -> () { consume @ }
+type Sink effect { fn take(t Ticket) -> int }
+
+fn main() -> () {
+    consume r = Ticket { tag: 7 }
+    ro h = effect Sink {
+        take(item) -> int {
+            // nova:expect D157-consume-via-view -- a named handler borrows from the caller too
+            item.close()
+            7
+        }
+    }
+    ro v = with Sink = h { Sink.take(r) }
+}

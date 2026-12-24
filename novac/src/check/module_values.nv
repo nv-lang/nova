@@ -30,6 +30,17 @@ import ../types.{no_ty, is_ty}
 /// until #1521 it read the caller's, because the registry was flat and the
 /// caller's put came last.
 fn Checker @const_seen(name str) -> Option[ConstRow] {
+    // An alias carries its defining module and original spelling. Keep the
+    // declaration row throughout typing and substitution, including when a
+    // peer file imports the very same declaration by its ordinary spelling.
+    mut link = @selection_head(name)
+    while link >= 0 {
+        ro m = @ctx.fns.relative[link]
+        link = @ctx.fns.selection_prev[link]
+        if !@src.holds(name) || !@src.holds(m.qualifier) { continue }
+        if !@same_import_file(@src.offset_of(m.qualifier), @src.offset_of(name)) { continue }
+        return @ctx.defs.const_in(m.home, m.original)
+    }
     mut seen = 0 - 1
     mut d = @ctx.defs.first_def(name)
     while d >= 0 {
@@ -161,7 +172,7 @@ fn arrow_path(names []str) -> str {
 /// with the path from `name` round to itself.
 fn Checker mut @report_module_cycle(name str) -> () {
     ro row = raw_crow(@const_seen(name) ?? ice_at(
-        "novac/src/check/module_values.nv:163",
+        "novac/src/check/module_values.nv:174",
         "check: a module value in a cycle lost its row"))
     mut from = 0 - 1
     for i in 0..@mv_stack.len() {
@@ -187,7 +198,7 @@ fn Checker mut @report_module_cycle(name str) -> () {
             // Another module value's declaration.
         }
     }
-    ice_at("novac/src/check/module_values.nv:190", "check: a module value in a cycle without its declaration")
+    ice_at("novac/src/check/module_values.nv:201", "check: a module value in a cycle without its declaration")
 }
 
 /// A module value's initializer, typed ONCE into the file's channel
@@ -205,7 +216,7 @@ fn Checker mut @type_module_value(init Node) -> () {
     if @out.len() != mark { return }
     // SILENT-OK: typing already recorded the value's type -- nothing to add.
     if is_ty(@chan.type_if_known(init.id_of())) { return }
-    ro t = @tail_type_of(init)
+    ro t = @tail_type_of(init, TypeRead.Tail)
     if is_ty(t) {
         @record(init, t)
     } else {

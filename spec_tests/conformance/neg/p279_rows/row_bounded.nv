@@ -1,0 +1,12 @@
+// EXPECT_STDOUT ok
+module p279_rows.row_bounded
+
+fn task() SameThread -> () {}
+fn clean() -> () {}
+fn cross[E forbid Exclusive SameThread](task fn() E -> ()) E -> () {
+    supervised { spawn { task() } }
+}
+fn main() Io -> () {
+    cross(clean)
+    print("ok")
+}

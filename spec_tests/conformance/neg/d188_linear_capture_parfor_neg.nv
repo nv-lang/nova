@@ -5,7 +5,7 @@ module neg.d188_linear_capture_parfor_neg
 
 type LpRes consume { id int }
 fn LpRes consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn LpRes consume @dispose() -> () { }
+fn LpRes consume @dispose() -> () { consume @ }
 
 test "захват consume-типа в parallel for — E_LINEAR_CAPTURE_IN_FIBER" {
     consume r LpRes = LpRes { id: 2 }

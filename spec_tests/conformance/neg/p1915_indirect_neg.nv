@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p1915_indirect_neg
+
+type Small protocol { @size() -> int }
+type Large protocol { @extra() -> int; @size() -> int }
+fn demand(x Large) -> int => x.extra()
+fn accept(f fn(Small) -> int) -> () {}
+fn make() -> fn(fn(Small) -> int) -> () => accept
+fn relay(h fn(fn(Small) -> int) -> ()) -> () {
+    // nova:expect E7301 -- callback needs a method the argument does not provide
+    h(demand)
+}
+
+fn main() {
+    relay(accept)
+    // nova:expect E7301 -- an immediately invoked factory has the same slot
+    make()(demand)
+}

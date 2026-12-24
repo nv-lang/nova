@@ -119,7 +119,7 @@
 module concurrency.nvchan
 
 import std.runtime.raw_mem.{RawMem}
-import std.runtime.sync.{AtomicInt, AtomicIntCell, Condvar, Mutex, WakeToken}
+import std.runtime.sync.{AtomicBoolCell, AtomicInt, AtomicIntCell, Condvar, Mutex, ParkOutcome, WakeToken}
 import std.runtime.sync.{fiber_wake_token, fiber_wake, fiber_park_until}
 import std.time.duration.{Duration}
 

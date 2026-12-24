@@ -15,7 +15,7 @@
 //   supervised + spawn (the join of the children)  -- nova_supervised_run
 //   detach + runtime.drain_orphans()               -- nova_runtime_spawn_orphan
 //   sleep                                          -- time_sleep_ms
-//   a `#blocking fn` call                          -- nova_blocking_offload
+//   a `#thread(pool) fn` call                          -- nova_blocking_offload
 // The program itself only has to terminate and print one line: the fibers
 // are ordered by channels, the one sleep gives the select its moment, and
 // main collects nine receipts (cap 16, so no sender is ever held).
@@ -24,7 +24,7 @@ module standalone.wait_rules_codegen
 import std.time.duration
 import std.runtime.sync.{OnceCell, Lazy, AtomicInt}
 
-#blocking fn wr_blk_add(mut a AtomicInt, d int) -> () {
+#thread(pool) fn wr_blk_add(mut a AtomicInt, d int) -> () {
     ro _ = a.fetch_add(d)
 }
 

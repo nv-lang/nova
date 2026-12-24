@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: a fn that only CREATES a closure requiring `SameThread` does not require it; the value is judged where it is read
+module p2500_transitive_return.factory_uncalled
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn wrap() -> fn() -> () {
+    return || { relay(pinned) }
+}
+fn holder() -> () {
+    ro _g = wrap()
+}
+fn main() Io -> () {
+    supervised { spawn { holder() } }
+    print("ok")
+}

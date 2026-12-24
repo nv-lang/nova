@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF]
+module p279_e6.mixed_owner
+
+#thread(same)
+type E6Bound { ro number int }
+
+fn combine(a E6Bound, b E6Bound) SameThread -> int => a.number + b.number
+
+fn main() Io -> () {
+    ro first = E6Bound { number: 20 }
+    supervised {
+        #thread(new)
+        spawn {
+            ro second = E6Bound { number: 22 }
+            // nova:expect E_OWNER_PROOF -- equal types do not establish equal owners
+            print("${combine(first, second)}")
+        }
+    }
+}

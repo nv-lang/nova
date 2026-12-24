@@ -33,6 +33,41 @@ pub fn frame_reads(params: &[&str], walk: impl FnOnce(&mut HashSet<String>, &mut
     (BOUND_READS.with(|r| r.borrow_mut().take()).unwrap_or_default(), free)
 }
 
+/// Ordinary consumers need only spellings. Initialization ordering also needs
+/// the use site because two selective aliases can rewrite to the same spelling.
+pub trait FreeReads {
+    fn read(&mut self, name: String, at: Option<crate::diag::Span>);
+}
+
+impl FreeReads for HashSet<String> {
+    fn read(&mut self, name: String, _: Option<crate::diag::Span>) { self.insert(name); }
+}
+
+impl FreeReads for Vec<(String, Option<crate::diag::Span>)> {
+    fn read(&mut self, name: String, at: Option<crate::diag::Span>) { self.push((name, at)); }
+}
+
+// A shorthand field reads the same name as an explicit identifier, but
+// has no expression ID of its own. Never attribute it to the whole literal.
+fn record_read(name: &str, expr: Option<&Expr>, bound: &HashSet<String>, out: &mut impl FreeReads) {
+    if !bound.contains(name) {
+        out.read(name.to_owned(), expr.map(|e| e.span));
+        return;
+    }
+    BOUND_READS.with(|r| {
+        if let Some(set) = r.borrow_mut().as_mut() {
+            set.insert(name.to_owned());
+        }
+    });
+    if let Some(id) = expr.map(|e| e.id) {
+        BOUND_READ_IDS.with(|r| {
+            if let Some(set) = r.borrow_mut().as_mut() {
+                set.insert(id);
+            }
+        });
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // Plan 62.D bis-1 (2026-05-18): scope-aware free-variable collector.
 // The original `collect_free_idents` is misnamed — it returns ALL
@@ -58,19 +93,12 @@ pub fn frame_reads(params: &[&str], walk: impl FnOnce(&mut HashSet<String>, &mut
 pub fn collect_truly_free_idents(
     expr: &Expr,
     bound: &mut HashSet<String>,
-    out: &mut HashSet<String>,
+    out: &mut impl FreeReads,
 ) {
     match &expr.kind {
-        ExprKind::SelfAccess => { out.insert("@".to_string()); }
-        ExprKind::Ident(n) => {
-            if !bound.contains(n) {
-                out.insert(n.clone());
-            } else {
-                BOUND_READS.with(|r| if let Some(set) = r.borrow_mut().as_mut() { set.insert(n.clone()); }); // #1397
-                BOUND_READ_IDS.with(|r| if let Some(set) = r.borrow_mut().as_mut() { set.insert(expr.id); }); // #1441
-            }
-        }
-        ExprKind::Path(parts) if parts.len() == 2 => { out.insert(format!("{}.{}", parts[0], parts[1])); } // D184 amend: `Type.NAME` read
+        ExprKind::SelfAccess => { out.read("@".to_string(), None); }
+        ExprKind::Ident(n) => record_read(n, Some(expr), bound, out),
+        ExprKind::Path(parts) if parts.len() == 2 => { out.read(format!("{}.{}", parts[0], parts[1]), None); } // D184 amend: `Type.NAME` read
         ExprKind::Binary { left, right, .. } => {
             collect_truly_free_idents(left, bound, out);
             collect_truly_free_idents(right, bound, out);
@@ -78,9 +106,13 @@ pub fn collect_truly_free_idents(
         ExprKind::Unary { operand, .. } => {
             collect_truly_free_idents(operand, bound, out);
         }
-        ExprKind::Call { func, args, .. } => {
+        ExprKind::Call { func, args, trailing, .. } => {
             collect_truly_free_idents(func, bound, out);
             for a in args { collect_truly_free_idents(a.expr(), bound, out); }
+            // A D43 block is a zero-argument closure in the caller's scope.
+            if let Some(Trailing::Block(block)) = trailing {
+                collect_truly_free_idents_block(block, bound, out);
+            }
         }
         ExprKind::Member { obj, .. } => {
             collect_truly_free_idents(obj, bound, out);
@@ -324,7 +356,11 @@ pub fn collect_truly_free_idents(
             // Spread `...expr` is encoded as a field with is_spread=true and
             // value=Some(expr), so recursing every f.value covers it.
             for f in fields {
-                if let Some(v) = &f.value { collect_truly_free_idents(v, bound, out); }
+                if let Some(v) = &f.value {
+                    collect_truly_free_idents(v, bound, out);
+                } else {
+                    record_read(&f.name, None, bound, out);
+                }
             }
         }
         ExprKind::With { bindings, body } => {
@@ -357,7 +393,7 @@ pub fn collect_truly_free_idents(
 pub fn collect_truly_free_idents_block(
     block: &Block,
     bound: &mut HashSet<String>,
-    out: &mut HashSet<String>,
+    out: &mut impl FreeReads,
 ) {
     // Lexical scope: each `let x = ...` binds `x` for SUBSEQUENT stmts/trailing.
     // We collect inserted names and pop them all on block exit (block-local).
@@ -397,7 +433,7 @@ pub fn collect_truly_free_idents_block(
                 for e in lhs.iter().chain(rhs) { collect_truly_free_idents(e, bound, out); }
             }
             Stmt::Throw { value: e, .. } |
-            Stmt::Return { value: Some(e), .. } =>
+            Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } =>
                 collect_truly_free_idents(e, bound, out),
             _ => {}
         }

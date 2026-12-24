@@ -1,0 +1,13 @@
+// no-marker: The module test below asserts the result of consuming Peer672.
+module standalone.t672_peer
+
+fn Peer672 consume @into_finish() -> int {
+    ro result = @id
+    consume @
+    result
+}
+
+test "a sibling in the defining module can terminate receiver ownership" {
+    consume item = Peer672 { id: 672 }
+    assert(item.into_finish() == 672)
+}

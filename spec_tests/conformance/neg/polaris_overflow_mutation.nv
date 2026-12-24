@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module neg.polaris_overflow_mutation
+
+type Counter { mut value int }
+fn Counter mut @overflowing_sub(x int) {
+    @value -= x
+}
+fn Counter mut @update() { @overflowing_sub(1) }
+
+fn main() {
+    mut counter = Counter { value: 7 }
+    supervised {
+        // nova:expect E_CONCURRENT_MUT_CAPTURE -- the child aliases the outer counter
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- a user method with this name can mutate
+            counter.update()
+        }
+    }
+}

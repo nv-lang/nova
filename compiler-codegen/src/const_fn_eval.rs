@@ -1675,7 +1675,7 @@ pub fn rewrite_const_fn_calls_with_layout(
 /// Unit — block ended без produced value.
 enum BlockFlow {
     Value(ConstValue),
-    Break,
+    Break(ConstValue),
     Continue,
     Unit,
 }
@@ -1815,7 +1815,7 @@ impl OwnedEvaluator {
         let mut env = env.clone();
         match self.exec_block_seq(block, &mut env, current_fn, depth)? {
             BlockFlow::Value(v) => Ok(v),
-            BlockFlow::Break | BlockFlow::Continue => Err(Diagnostic::new(
+            BlockFlow::Break(_) | BlockFlow::Continue => Err(Diagnostic::new(
                 "[E_CONST_FN_CONTROL_FLOW] break/continue outside loop (D199 V3).".to_string(),
                 block.span,
             )),
@@ -1859,7 +1859,10 @@ impl OwnedEvaluator {
                         ));
                     }
                 }
-                Stmt::Break(_) => return Ok(BlockFlow::Break),
+                Stmt::Break { value, .. } => return Ok(BlockFlow::Break(match value {
+                    Some(v) => self.eval_expr(v, env, current_fn, depth)?,
+                    None => ConstValue::Unit,
+                })),
                 Stmt::Continue(_) => return Ok(BlockFlow::Continue),
                 Stmt::Expr(e) => {
                     // Plan 114.4.4 Ф.3 V3: control-flow forms требуют
@@ -1886,7 +1889,7 @@ impl OwnedEvaluator {
                             };
                             if go {
                                 match self.exec_block_seq(then, env, current_fn, depth)? {
-                                    BlockFlow::Break => return Ok(BlockFlow::Break),
+                                    BlockFlow::Break(v) => return Ok(BlockFlow::Break(v)),
                                     BlockFlow::Continue => return Ok(BlockFlow::Continue),
                                     _ => {}
                                 }
@@ -1894,7 +1897,7 @@ impl OwnedEvaluator {
                                 match eb {
                                     crate::ast::ElseBranch::Block(b) => {
                                         match self.exec_block_seq(b, env, current_fn, depth)? {
-                                            BlockFlow::Break => return Ok(BlockFlow::Break),
+                                            BlockFlow::Break(v) => return Ok(BlockFlow::Break(v)),
                                             BlockFlow::Continue => return Ok(BlockFlow::Continue),
                                             _ => {}
                                         }
@@ -2004,7 +2007,7 @@ impl OwnedEvaluator {
             iter_count += 1;
             env.insert(var_name.clone(), ConstValue::Int(i));
             match self.exec_block_seq(body, env, current_fn, depth)? {
-                BlockFlow::Break => { env.remove(&var_name); return Ok(()); }
+                BlockFlow::Break(_) => { env.remove(&var_name); return Ok(()); }
                 _ => {}
             }
         }
@@ -2045,7 +2048,7 @@ impl OwnedEvaluator {
             };
             if !go { break; }
             match self.exec_block_seq(body, env, current_fn, depth)? {
-                BlockFlow::Break => break,
+                BlockFlow::Break(_) => break,
                 _ => {}
             }
         }
@@ -2075,7 +2078,7 @@ impl OwnedEvaluator {
             }
             iter_count += 1;
             match self.exec_block_seq(body, env, current_fn, depth)? {
-                BlockFlow::Break => break,
+                BlockFlow::Break(_) => break,
                 _ => {}
             }
         }
@@ -2329,7 +2332,7 @@ impl OwnedEvaluator {
                     iter_count += 1;
                     env_l.insert(var_name.clone(), ConstValue::Int(i));
                     match self.exec_block_seq(body, &mut env_l, current_fn, depth)? {
-                        BlockFlow::Break => break,
+                        BlockFlow::Break(_) => break,
                         BlockFlow::Continue | BlockFlow::Value(_) | BlockFlow::Unit => {}
                     }
                 }
@@ -2363,7 +2366,7 @@ impl OwnedEvaluator {
                     };
                     if !go { break; }
                     match self.exec_block_seq(body, &mut env_l, current_fn, depth)? {
-                        BlockFlow::Break => break,
+                        BlockFlow::Break(_) => break,
                         BlockFlow::Continue | BlockFlow::Value(_) | BlockFlow::Unit => {}
                     }
                 }
@@ -2386,11 +2389,11 @@ impl OwnedEvaluator {
                     }
                     iter_count += 1;
                     match self.exec_block_seq(body, &mut env_l, current_fn, depth)? {
-                        BlockFlow::Break => break,
+                        BlockFlow::Break(v) => return Ok(v),
                         BlockFlow::Continue | BlockFlow::Value(_) | BlockFlow::Unit => {}
                     }
                 }
-                Ok(ConstValue::Unit)
+
             }
             _ => Err(Diagnostic::new(
                 "[E_CONST_FN_EVAL_PANIC] expression form not supported (D199).".to_string(),
@@ -2473,11 +2476,11 @@ fn walk_stmt(
             walk_expr(target, ev, errors);
             walk_expr(value, ev, errors);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value { walk_expr(v, ev, errors); }
         }
         Stmt::Throw { value, .. } => walk_expr(value, ev, errors),
-        Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
         Stmt::Defer { body, .. } => {
             walk_expr(body, ev, errors);
         }
@@ -2928,11 +2931,11 @@ impl<'a, 'b> ValidateCtx<'a, 'b> {
                 self.visit_expr(target);
                 self.visit_expr(value);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { self.visit_expr(v); }
             }
             Stmt::Throw { value, .. } => self.visit_expr(value),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => {
                 self.visit_expr(body);
             }

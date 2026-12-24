@@ -43,7 +43,7 @@ fn instances_named(prog str, std []str, want str) -> (int, int) {
     for it in reach.instances() {
         before += if ctx.fns.rows[raw_row(it.row)].name == want { 1 } else { 0 }
     }
-    ro (idiags, _) = instances_of(tree, src, ctx, reach, decls)
+    ro (idiags, _) = instances_of(tree, src, ctx, reach, decls, chan)
     assert(idiags.len() == 0, messages(idiags))
     mut after = 0
     for it in reach.instances() {

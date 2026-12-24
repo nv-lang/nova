@@ -70,6 +70,8 @@ COPY --from=builder /src/nova-cli/target/release/nova /usr/local/bin/nova
 # std/ — исходники стандартной библиотеки (nova.toml резолвит std
 # относительно NOVA_STD_PATH, см. compiler-codegen/src/manifest.rs).
 COPY --from=builder /src/std /opt/nova/std
+COPY --from=builder /src/LICENSE /src/LICENSE-APACHE /src/LICENSE-MIT /opt/nova/
+COPY --from=builder /src/THIRD_PARTY /opt/nova/THIRD_PARTY
 
 # nova_rt/ — C runtime (eventloop.c, fiber_arena*.c, libuv/ ЦЕЛИКОМ —
 # build_libuv_lib на Linux компилирует libuv/src/*.c + libuv/src/unix/*.c

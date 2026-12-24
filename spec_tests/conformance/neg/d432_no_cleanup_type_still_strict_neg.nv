@@ -7,7 +7,7 @@ module neg.d432_no_cleanup_type_still_strict_neg
 
 type D432NoCleanup consume { id int }
 
-fn D432NoCleanup consume @close() -> () { () }
+fn D432NoCleanup consume @close() -> () { consume @ }
 
 fn d432_make_nc(id int) -> D432NoCleanup => { id }
 

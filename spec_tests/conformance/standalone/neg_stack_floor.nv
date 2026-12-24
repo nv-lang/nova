@@ -16,6 +16,7 @@
 // EXPECT_STDERR below floor
 
 module standalone.neg_stack_floor
+import std.runtime.sync.{AtomicInt}
 fn rec_sum1(n int) -> int {
     if n <= 0 {
         0

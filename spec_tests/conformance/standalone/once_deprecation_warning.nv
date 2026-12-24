@@ -1,18 +1,15 @@
-// Plan 103.5 — Once.run()/done() deprecated; emits W_ONCE_RUN_DONE_DEPRECATED.
-//
-// EXPECT_COMPILE_WARNING W_ONCE_RUN_DONE_DEPRECATED
-//
-// Runtime behavior: deprecated API still works (backward compat).
-
+// EXPECT_STDOUT committed
 module standalone.once_deprecation_warning
-// EXPECT_COMPILE_WARNING W_ONCE_RUN_DONE_DEPRECATED
+import std.runtime.sync.{Once}
 
-test "Once: deprecated run/done still works (backward compat)" {
+fn main() Io {
     mut once = Once.new()
     mut count = 0
-    if once.run() {
-        count = count + 1
-        once.done()
+    match once.start() {
+        Some(consume guard) => { count += 1; guard.commit() }
+        None => assert(false)
     }
+    assert(once.is_completed())
     assert(count == 1)
+    println("committed")
 }

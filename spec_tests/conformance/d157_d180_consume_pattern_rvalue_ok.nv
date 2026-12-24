@@ -16,7 +16,7 @@ type ConsumeAWaveStream consume {
     id int,
 }
 
-fn ConsumeAWaveStream consume @close() -> () { () }
+fn ConsumeAWaveStream consume @close() -> () { consume @ }
 fn ConsumeAWaveStream mut @touch() -> () { () }
 
 fn dial_consume_a(v int) -> Result[ConsumeAWaveStream, str] => Ok(ConsumeAWaveStream { id: v })

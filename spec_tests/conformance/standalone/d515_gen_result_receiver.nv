@@ -1,0 +1,26 @@
+// EXPECT_STDOUT ok
+module standalone.d515_gen_result_receiver
+
+type View protocol { @read() -> int }
+type Label { n int }
+type Panel { n int, offset int }
+#impl(View)
+fn Label @read() -> int => @n
+#impl(View)
+fn Panel @read() -> int => @n + @offset
+
+fn gen[T View] @wrap(other T, mut x gen[View]) -> gen[View] => x
+fn gen[T View] @keep(other T) -> gen[View] => @
+
+fn main() Io -> () {
+    ro r = Label { n: 1 }
+    mut a = Label { n: 7 }
+    mut b = Panel { n: 9, offset: 10 }
+    ro u = r.wrap(r, a)
+    ro v = r.wrap(r, b)
+    ro w = r.keep(r)
+    assert(w.read() == 1)
+    assert(u.read() == 7)
+    assert(v.read() == 19)
+    print("ok")
+}

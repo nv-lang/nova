@@ -13,6 +13,7 @@ fn Flag @get() -> int => @n
 
 fn Flag consume @close() -> () {
     println("closed")
+    consume @
 }
 
 fn main() {

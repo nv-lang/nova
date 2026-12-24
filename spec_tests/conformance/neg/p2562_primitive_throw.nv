@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_THROW_TYPE_MISMATCH
+module neg.p2562_primitive_throw
+
+fn bad_literal() Fail[str] -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH
+    throw 17
+}
+#thread(new)
+fn reverse() Fail[int] -> int =>
+    // nova:expect E_THROW_TYPE_MISMATCH
+    throw "wrong"
+
+fn typed_width(code i32) Fail[i64] -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH
+    throw code
+}
+fn number() -> int => 3
+fn bad_call() Fail[bool] -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH
+    throw number()
+}
+fn bad_kind(code f64) Fail[int] -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH
+    throw code
+}
+fn overflow() Fail[u8] -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH
+    throw 256
+}

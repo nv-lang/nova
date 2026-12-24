@@ -767,7 +767,7 @@ fn find_ident_in_stmt(stmt: &Stmt, offset: usize) -> Option<String> {
             lhs.iter().find_map(|e| find_ident_in_expr(e, offset))
                 .or_else(|| rhs.iter().find_map(|e| find_ident_in_expr(e, offset)))
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             value.as_ref().and_then(|e| find_ident_in_expr(e, offset))
         }
         Stmt::Throw { value, .. } => find_ident_in_expr(value, offset),
@@ -782,7 +782,7 @@ fn find_ident_in_stmt(stmt: &Stmt, offset: usize) -> Option<String> {
         Stmt::Calc { steps, .. } => steps.iter().find_map(|s| {
             find_ident_in_expr(&s.expr, offset)
         }),
-        Stmt::Break(_) | Stmt::Continue(_) => None,
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => None,
         _ => None,
     }
 }
@@ -1086,7 +1086,7 @@ fn find_member_field_in_stmt(stmt: &Stmt, offset: usize) -> Option<(Span, String
             .iter()
             .find_map(|e| find_member_field_in_expr(e, offset))
             .or_else(|| rhs.iter().find_map(|e| find_member_field_in_expr(e, offset))),
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             value.as_ref().and_then(|e| find_member_field_in_expr(e, offset))
         }
         Stmt::Throw { value, .. } => find_member_field_in_expr(value, offset),

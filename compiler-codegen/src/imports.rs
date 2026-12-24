@@ -522,6 +522,8 @@ fn collect_sigs_one(
         return;
     }
 
+    // Signature discovery is best effort. The main resolver reports errors.
+    let Ok(config) = folder_config(&resolved_paths, 0) else { return };
     in_progress.insert(module_key.clone());
 
     for peer_path in &resolved_paths {
@@ -544,6 +546,9 @@ fn collect_sigs_one(
             continue;
         }
 
+        if config.as_ref().is_some_and(|(_, m)| m.name != peer_module.name) {
+            continue;
+        }
         // Extract and insert signatures for this peer.
         let peer_sigs =
             collect_module_signatures_from_items(&peer_module.items, peer_module.name.clone());
@@ -976,7 +981,7 @@ pub fn resolve_imports_inline_ex(
         // merge iff EITHER (a) the entry ITSELF is a `_slow` file (the shape
         // `nova check`'s SlowLane-based walker / internal tests use for a
         // dedicated slow-only group), OR (b) the whole `nova test` run
-        // opted into slow tests (`--slow`/`--include-slow`) — needed
+        // opted into slow tests (`--slow`) — needed
         // because `nova test`'s actual walker (`walk_nv_selected`) groups a
         // folder-module's peers under ONE alphabetically-first
         // representative regardless of slow/non-slow composition, so that
@@ -2102,9 +2107,11 @@ fn resolve_one(
         peer_module: Module,
     }
     let mut parsed_peers: Vec<ParsedPeer> = Vec::with_capacity(resolved_paths.len());
+    let mut config = folder_config(&resolved_paths, *next_file_id)?;
+    let config_name = config.as_ref().map(|(_, m)| m.name.clone());
 
     // ─── PASS 1: parse every peer, seed the FULL provisional export cache ───
-    for peer_path in &resolved_paths {
+    for (index, peer_path) in resolved_paths.iter().enumerate() {
         let peer_canon = {
             let _t = crate::perf_timer::PerfTimer::new("imports-peer-canon");
             // План 252 Ф.2: канонизация — по разу на файл (шаг 1), не на
@@ -2128,21 +2135,23 @@ fn resolve_one(
             }
         };
 
-        let peer_src = {
-            let _t = crate::perf_timer::PerfTimer::new("imports-peer-io");
-            crate::source_index::file_text(peer_path)
-                .ok_or_else(|| anyhow!("failed to read imported module {}", peer_path.display()))?
-        };
-        let peer_path_str = peer_path.to_string_lossy().to_string();
-
         // Plan 42 Sub-plan 42.4 шаг 2: allocate unique FileId для этого peer
         // и parse с этим file_id. Все tokens/spans peer'а получат этот id,
         // type-checker (шаг 3) использует для per-peer name resolution.
         let peer_file_id = *next_file_id;
         *next_file_id += 1;
 
-        crate::imports_stats::note_parse(peer_path, peer_src.len(), false);
-        let peer_module = {
+        let peer_module = if config.as_ref().is_some_and(|(i, _)| *i == index) {
+            config.take().expect("configuration index visited once").1
+        } else {
+            let peer_src = {
+                let _t = crate::perf_timer::PerfTimer::new("imports-peer-io");
+                crate::source_index::file_text(peer_path)
+                    .ok_or_else(|| anyhow!("failed to read imported module {}", peer_path.display()))?
+            };
+            let peer_path_str = peer_path.to_string_lossy().to_string();
+
+            crate::imports_stats::note_parse(peer_path, peer_src.len(), false);
             let _tp = crate::perf_timer::PerfTimer::new("imports-peer-parse");
             parser::parse_with_file_id(&peer_src, peer_file_id)
                 .map_err(|d| {
@@ -2159,6 +2168,13 @@ fn resolve_one(
         // export-seeding — неактивный peer не даёт экспортов).
         if !cfg_active(&peer_module) {
             continue;
+        }
+
+        if let Some(name) = &config_name {
+            if *name != peer_module.name {
+                return Err(anyhow!("_module.nv declares '{}' but {} declares '{}'",
+                                   name.join("."), peer_path.display(), peer_module.name.join(".")));
+            }
         }
 
         // Registry 221.1 (129c): an ABSOLUTE import name must be a module, not
@@ -2280,7 +2296,7 @@ fn resolve_one(
         // `prelude_imports` in `resolve_imports_inline_ex`), so a `#no_prelude`
         // entry (e.g. std/runtime/string/core.nv) that imports a normal,
         // prelude-expecting peer (std.collections.vec) starved that peer of
-        // the prelude protocols/bounds it references (`Iter`/`AsSlice`/`Next`
+        // the prelude protocols/bounds it references (`Iter`/`Contiguous`/`Next`
         // from std/prelude/{collections,protocols}.nv) — E_BOUND_UNKNOWN /
         // E_IMPL_UNKNOWN_PROTOCOL, per-file-check only (whole-CU builds hide
         // it because some OTHER non-`#no_prelude` entry in the same run
@@ -2898,6 +2914,27 @@ pub fn eval_cfg_predicate(
         P::All(preds) => preds.iter().all(|p| eval_cfg_predicate(p, target, features)),
         P::Not(inner) => !eval_cfg_predicate(inner, target, features),
     }
+}
+
+// D100: a disabled configuration excludes the entire folder. Decide before
+// publishing any peer exports (including files ordered before _module.nv).
+// Keep the parsed config for its ordinary visit and original file ID.
+fn folder_config(paths: &[PathBuf], first_id: FileId) -> Result<Option<(usize, Module)>> {
+    let Some((i, path)) = paths.iter().enumerate()
+        .find(|(_, p)| p.file_name().is_some_and(|n| n == "_module.nv"))
+    else { return Ok(None) };
+    let source = crate::source_index::file_text(path)
+        .ok_or_else(|| anyhow!("failed to read imported module {}", path.display()))?;
+    crate::imports_stats::note_parse(path, source.len(), false);
+    let module = parser::parse_with_file_id(&source, first_id + i as FileId)
+        .map_err(|d| {
+            let (line, col) = byte_to_line_col(&source, d.span.start);
+            anyhow!("{}:{}:{}: {}", path.display(), line, col, d.message)
+        })?;
+    if !cfg_active(&module) {
+        return Err(anyhow!("{} disables this module for the selected target", path.display()));
+    }
+    Ok(Some((i, module)))
 }
 
 /// Plan 42.12 Ф.2 + 42.14 Ф.1: peer module active при current target/features?
@@ -4104,6 +4141,57 @@ mod entry_folder_module_tests {
     }
 
     #[test]
+    fn std_test_imports_and_signatures_use_the_entry_package() {
+        let root = unique_tmp("std_test_roots");
+        let local = root.join("checkout/lib");
+        let installed = root.join("installed/lib");
+        for (src, symbol) in [(&local, "local_api"), (&installed, "installed_api")] {
+            write_file(&src.parent().unwrap().join("nova.toml"),
+                "[package]\nname = \"std\"\n[lib]\nsrc = \"lib\"\n");
+            write_file(&src.join("fixture/api.nv"),
+                "module fixture\nexport fn value() -> int => 1\n");
+            write_file(&src.join("support.nv"),
+                &format!("module support\nexport fn {symbol}() -> int => 2\n"));
+        }
+        let entry = local.join("fixture/api_test.nv");
+        let src = "module fixture\nimport std.support\n";
+        write_file(&entry, src);
+        write_file(&local.join("fixture/peer_test.nv"),
+            "module fixture\nimport std.fixture.{value}\n");
+
+        let local = crate::source_index::canonicalize(&local).unwrap();
+        let local_key = canonical_module_key(&[local.join("support.nv")]);
+        let installed_key = canonical_module_key(&[installed.join("support.nv")]);
+        for configured in [&local, &installed] {
+            let mut module = parser::parse(src).expect("parse test entry");
+            let prepared = crate::check_pipeline::prepare_module_for_check(
+                &entry, &mut module, &root, configured, true,
+            ).unwrap_or_else(|_| panic!("prepare std test with {}", configured.display()));
+            let files: Vec<_> = module.peer_files.iter().map(|p| &p.path).collect();
+            assert!(files.iter().all(|p| p.starts_with(&local)), "{files:?}");
+            assert_eq!(files.iter().filter(|p| p.ends_with("api.nv")).count(), 1);
+            assert!(files.iter().any(|p| p.ends_with("peer_test.nv")));
+            let sigs = prepared.sig_table.expect("signature table");
+            assert!(sigs.table.contains_key(&local_key));
+            assert!(!sigs.table.contains_key(&installed_key));
+        }
+
+        // An external consumer in the same session still sees the configured copy.
+        let consumer = root.join("consumer/app.nv");
+        write_file(&root.join("consumer/nova.toml"), "[package]\nname = \"consumer\"\n");
+        let src = "module app\nimport std.support\n";
+        write_file(&consumer, src);
+        let mut module = parser::parse(src).expect("parse consumer");
+        let prepared = crate::check_pipeline::prepare_module_for_check(
+            &consumer, &mut module, &root, &installed, true,
+        ).unwrap_or_else(|_| panic!("prepare external consumer"));
+        let sigs = prepared.sig_table.expect("consumer signature table");
+        assert!(sigs.table.contains_key(&installed_key));
+        assert!(!sigs.table.contains_key(&local_key));
+        std::fs::remove_dir_all(root).expect("remove fixture files");
+    }
+
+    #[test]
     fn std_test_peers_belong_to_std_tests_only() {
         let root = unique_tmp("std_test_peers");
         let project = root.join("consumer");
@@ -4125,6 +4213,35 @@ mod entry_folder_module_tests {
         std::fs::remove_dir_all(&root).expect("remove fixture files");
         assert_eq!(consumer, [production.clone()]);
         assert_eq!(internal, [production, test_peer]);
+    }
+
+    #[test]
+    fn imported_folder_enforces_config_before_exporting_peers() {
+        let target = current_target_os();
+        let other = if target == "windows" { "linux" } else { "windows" };
+        for (os, name, failure) in [
+            (target, "dep", None),
+            (other, "dep", Some("disables this module")),
+            (target, "other", Some("_module.nv declares")),
+        ] {
+            let root = unique_tmp("d100_import");
+            let app = root.join("client/main.nv");
+            let src = "module client\nimport dep.{provide}\nfn main() -> int => provide()\n";
+            write_file(&app, src);
+            write_file(&root.join("dep/_module.nv"),
+                &format!("#cfg(os.{os})\nmodule {name}\n"));
+            write_file(&root.join("dep/core.nv"), "module dep\nexport fn provide() -> int => 7\n");
+            let mut module = parser::parse(src).unwrap();
+            let result = resolve_imports_inline(&app, &mut module, &root, &root.join("no_stdlib"));
+            std::fs::remove_dir_all(&root).unwrap();
+            if let Some(expected) = failure {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains(expected), "{error}");
+            } else {
+                result.unwrap();
+                assert!(module.peer_files.iter().any(|p| p.path.ends_with("core.nv")));
+            }
+        }
     }
 
     #[test]
@@ -4497,8 +4614,8 @@ mod entry_folder_module_tests {
     }
 
     /// [M-d376-slow-suffix-folder-module-peer-merge]: when the compiled
-    /// entry is ITSELF a `_slow` file (the shape a `--include-slow` /
-    /// `--slow-only` run compiles), its own module peers — including OTHER
+    /// entry is ITSELF a `_slow` file (the shape a `--slow` /
+    /// `--full` run compiles), its own module peers — including OTHER
     /// `_slow` siblings — merge exactly as before this fix ("peers merge as
     /// usual"); the exclusion in the sibling test above applies only when a
     /// `_slow` file is a peer of SOMEONE ELSE'S (non-slow) entry.

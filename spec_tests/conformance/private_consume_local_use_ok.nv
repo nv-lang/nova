@@ -8,7 +8,7 @@ type LocalGuard2 consume {
     lock_id int,
 }
 
-fn LocalGuard2 consume @release() -> () { () }
+fn LocalGuard2 consume @release() -> () { consume @ }
 
 fn acquire_mutex(id int) -> LocalGuard2 => { lock_id: id }
 

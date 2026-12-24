@@ -22,11 +22,11 @@ module spec_tests.conformance
 type M128Family set i8 | i16 | i32 | i64 | int
 type M128OtherFamily set u8 | u16 | u32 | u64 | uint
 
-// Blanket per family, same method name, DISTINCT typevar letters (same-letter
-// `T` for both collides at the checker's top-level dup-check — the receiver
-// key is the bare typevar spelling, not the bound).
-export fn[S M128Family] S @m128_mk() -> int => if @ < 0 { -100 } else { 100 }
-export fn[U M128OtherFamily] U @m128_mk() -> int => 200
+// Blanket per family, same method name, anonymous receivers (D514): the
+// receiver name is not reused, and two unnamed receivers with different
+// bounds stay distinct duplicate groups.
+export fn gen[M128Family] @m128_mk() -> int => if @ < 0 { -100 } else { 100 }
+export fn gen[M128OtherFamily] @m128_mk() -> int => 200
 
 // Concrete overloads for the WIDE members — D84 "concrete beats generic"
 // must win over the blanket for these three receivers, in EVERY receiver

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// D75 skips pre-bound cancellations (see d75_prebound_entry). Request
+// cancellation inside the block so the original wait/exit stays reachable.
 //
 // Registry 221.1 №2050 — a cancel delivered to `supervised(cancel: tok)`
 // BEFORE the body registered a wait was dropped, and the first wait then
@@ -12,9 +14,9 @@
 // one while the block lives.
 //
 // D93 beyond sleep: `TcpListener.accept()` directly in the body of a
-// block whose token was cancelled first. No client ever connects; before
+// block cancelled after entry. No client ever connects; before
 // the fix the accept parked until the test timeout. Now it registers,
-// meets the latch, runs its own stop_cb and returns `Err` at once.
+// meets the latch and unwinds without returning a result.
 // [221.1 №2060] A direct wait interrupted by its block's cancel now ends the
 // body with a CANCEL throw (D442), so nothing after it in the body runs. The
 // lines this fixture used to print AFTER an interrupted wait moved out of
@@ -28,7 +30,7 @@ import std.net.{SocketAddr, TcpListener, TcpStream, real_net}
 import std.time.duration
 
 fn now_ms() -> int {
-    Timestamp.now().unix_millis()
+    Timestamp.now().unix_millis() as int
 }
 
 fn main() Io Time Net -> () {
@@ -38,10 +40,10 @@ fn main() Io Time Net -> () {
             Err(_)         => panic("m2211_2050: bind failed")
         }
         ro tok = CancelToken.new()
-        tok.cancel()
         ro t0 = now_ms()
         mut trace = ""
         supervised(cancel: tok) {
+            tok.cancel()
             trace = "${trace}body entered\n"
             match lst.accept() {
                 Ok(consume s) => {

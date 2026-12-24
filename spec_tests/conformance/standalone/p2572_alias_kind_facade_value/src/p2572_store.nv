@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: The facade re-exports the function; a type elsewhere shares its name.
+module p2572_store
+
+export fn save() -> int => 9

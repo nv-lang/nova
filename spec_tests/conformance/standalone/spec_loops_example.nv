@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 6
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT 2
+
+module standalone.spec_loops_example
+
+fn main() Io -> () {
+    mut total = 0
+    for n in [1, 2, 3] {
+        total += n
+    }
+    println(total)
+    while total > 3 {
+        total -= 1
+    }
+    println(total)
+    loop {
+        total -= 1
+        if total == 2 { break }
+    }
+    println(total)
+}

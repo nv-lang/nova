@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// #2600: no declared type names the Result of these expressions. The int Ok
+// payload and the str Err payload are the constructor defaults too, so only
+// the constructors' own form tells the real sides from the defaults.
+module standalone.p2600_untyped_result_if_match
+
+type Fault value { code int }
+
+fn probe(c bool) -> int {
+    ro r = if c { Ok(1) } else { Err(Fault { code: 42 }) }
+    match r { Ok(n) => n, Err(e) => e.code }
+}
+
+fn reversed(c bool) -> int {
+    ro r = if c { Err(Fault { code: 7 }) } else { Ok(2) }
+    match r { Ok(n) => n, Err(e) => e.code }
+}
+
+fn str_err(c bool) -> int {
+    ro r = if c { Ok(3) } else { Err("boom") }
+    match r { Ok(n) => n, Err(m) => m.byte_len() }
+}
+
+fn by_match(c bool) -> int {
+    ro r = match c { true => Ok(4), _ => Err(Fault { code: 9 }) }
+    match r { Ok(n) => n, Err(e) => e.code }
+}
+
+fn by_block(c bool) -> int {
+    ro r = {
+        ro base = 5
+        if c { Ok(base) } else { Err(Fault { code: base + 6 }) }
+    }
+    match r { Ok(n) => n, Err(e) => e.code }
+}
+
+fn one() -> int { 6 }
+
+fn payload_forms(c bool) -> int {
+    ro n = 1
+    ro m = "boom"
+    ro a = if c { Ok(n) } else { Err(Fault { code: 20 }) }
+    ro b = if c { Ok(n + 1) } else { Err(Fault { code: 21 }) }
+    ro d = if c { Ok(one()) } else { Err(Fault { code: 22 }) }
+    ro e = if c { Ok(7) } else { Err(m) }
+    ro sa = match a { Ok(v) => v, Err(f) => f.code }
+    ro sb = match b { Ok(v) => v, Err(f) => f.code }
+    ro sd = match d { Ok(v) => v, Err(f) => f.code }
+    ro se = match e { Ok(v) => v, Err(t) => t.byte_len() }
+    sa + sb + sd + se
+}
+
+fn chain_err_first(c bool, d bool) -> int {
+    ro r = if c { Err(Fault { code: 30 }) } else if d { Ok(8) } else { Ok(9) }
+    match r { Ok(v) => v, Err(f) => f.code }
+}
+
+fn chain_ok_first(c bool, d bool) -> int {
+    ro r = if c { Ok(10) } else if d { Err(Fault { code: 31 }) } else { Err(Fault { code: 32 }) }
+    match r { Ok(v) => v, Err(f) => f.code }
+}
+
+// The inner branches may fill different slots, or agree on the default
+// payload type inside a nested match. Evaluate every path in both cases.
+fn mixed_slots(c bool, d bool) -> int {
+    ro r = if c { Ok(7) } else if d { Ok(8) } else { Err(Fault { code: 9 }) }
+    match r { Ok(v) => v, Err(f) => f.code }
+}
+
+fn nested_match(c bool, d bool) -> int {
+    ro r = if c { Err(Fault { code: 30 }) } else { match d { true => Ok(8), _ => Ok(9) } }
+    match r { Ok(v) => v, Err(f) => f.code }
+}
+
+fn main() Io -> () {
+    assert(mixed_slots(true, true) == 7)
+    assert(mixed_slots(false, true) == 8)
+    assert(mixed_slots(false, false) == 9)
+    assert(nested_match(true, true) == 30)
+    assert(nested_match(false, true) == 8)
+    assert(nested_match(false, false) == 9)
+    assert(payload_forms(true) == 1 + 2 + 6 + 7)
+    assert(payload_forms(false) == 20 + 21 + 22 + 4)
+    assert(chain_err_first(true, true) == 30)
+    assert(chain_err_first(false, true) == 8)
+    assert(chain_err_first(false, false) == 9)
+    assert(chain_ok_first(true, true) == 10)
+    assert(chain_ok_first(false, true) == 31)
+    assert(chain_ok_first(false, false) == 32)
+    assert(probe(true) == 1)
+    assert(probe(false) == 42)
+    assert(reversed(true) == 7)
+    assert(reversed(false) == 2)
+    assert(str_err(true) == 3)
+    assert(str_err(false) == 4)
+    assert(by_match(true) == 4)
+    assert(by_match(false) == 9)
+    assert(by_block(true) == 5)
+    assert(by_block(false) == 11)
+    println("ok")
+}

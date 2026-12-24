@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_GEN_RESULT
+module neg.p301_gen_inner_return_neg
+
+type View protocol { @read() -> int }
+type Label { n int }
+type Panel { n int }
+fn Label @read() -> int => @n
+fn Panel @read() -> int => @n
+fn run(body fn() -> int) -> int => body()
+
+// Both types satisfy View. The inner closures return `int` on their own paths;
+// those paths are not results of this function. It still has two result paths,
+// and they disagree.
+fn pick(flag bool) -> gen[View] {
+    ro code = || {
+        if flag { return 1 } else { return 0 }
+    }
+    ro pass = |item| { return item }
+    ro _ = code()
+    if flag { return pass(Label { n: 1 }) }
+    ro n = run() { return 12 }
+    // nova:expect E_GEN_RESULT -- the tail returns Panel, the explicit return returns Label
+    Panel { n: n }
+}
+
+// A disagreement inside the inner closure is reported there, as E7301. It is
+// not a second result type of the enclosing function.
+fn broken() -> gen[View] {
+    ro inner = || {
+        if true { return 1 }
+        // nova:expect E7301 -- incompatible explicit result
+        return "text"
+    }
+    ro _ = inner()
+    Label { n: 3 }
+}
+
+fn main() -> () {}

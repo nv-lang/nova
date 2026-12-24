@@ -1,0 +1,51 @@
+// EXPECT_COMPILE_ERROR E_LIT_OUT_OF_RANGE
+module neg.d485_const_payload_neg
+// A constructor exit is judged as the same value written directly at the loop's
+// position: the payload is range-checked against the element type.
+fn tail() -> Option[u8] {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the payload is the bare 256
+    loop { break Some(256) }
+}
+// nova:expect E_LIT_OUT_OF_RANGE -- the payload is the constant 255 + 1, in a loop that is a function's arrow tail
+fn computed() -> Option[u8] => loop {
+    break Some(255 + 1)
+}
+fn explicit(b bool) -> Option[u8] {
+    // nova:expect E_LIT_OUT_OF_RANGE -- a branch of literals inside the payload, one of them 256
+    return loop { break Some(if b { 256 } else { 2 }) }
+}
+fn bound() -> () {
+    // nova:expect E_LIT_OUT_OF_RANGE -- and as the value of a binding
+    ro x Option[u8] = loop { break Some(1 << 8) }
+}
+fn argument() -> () {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the first element of Result is checked the same way, in a call argument
+    take(loop {
+        break Ok(256)
+    })
+}
+fn error_channel() -> Result[int, u8] {
+    // nova:expect E_LIT_OUT_OF_RANGE -- the second element of Result is checked the same way
+    loop { break Err(256) }
+}
+fn negative() -> Option[u8] {
+    // nova:expect E_LIT_OUT_OF_RANGE -- a computed -1 never fits an unsigned type
+    loop { break Some(0 - 1) }
+}
+fn below_minimum() -> Option[i8] {
+    // nova:expect E_LIT_OUT_OF_RANGE -- 0 - 129 is below i8.MIN
+    loop { break Some(0 - 129) }
+}
+fn chain(f bool) -> u8 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- an exit that is an if-value: one tail is the constant 255 + 1
+    loop { break if f { 255 + 1 } else { 1 } }
+}
+fn nested(f bool) -> u8 {
+    // nova:expect E_LIT_OUT_OF_RANGE -- and through a loop nested in that tail
+    loop { break if f { loop { break 255 + 1 } } else { 1 } }
+}
+fn ctor_chain(f bool) -> Option[u8] {
+    // nova:expect E_LIT_OUT_OF_RANGE -- and inside a constructor of that chain
+    loop { break Some(if f { 255 + 1 } else { 1 }) }
+}
+fn take(v Result[u8, int]) -> () {}

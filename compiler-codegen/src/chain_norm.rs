@@ -66,32 +66,37 @@ use std::collections::{HashMap, HashSet};
 /// correctly; we therefore SKIP the hoist for value-typed roots and let codegen
 /// lower the raw chain.
 struct ChainNormCtx<'a> {
-    registry: FluentMethodRegistry,
+    registry: &'a FluentMethodRegistry,
+    generics: &'a [GenericParam],
+    receiver_args: &'a [TypeRef],
     /// Names of `value`-allocated record types visible in this module (incl.
     /// merged imports). A chain root whose resolved type is one of these must
     /// NOT be copy-hoisted.
-    value_names: HashSet<String>,
+    value_names: &'a HashSet<String>,
     /// Checker-produced `ExprId -> ResolvedType` map (post-check). Empty in the
     /// unit tests / cache-explain path → every root treated as reference-typed
     /// (hoist as before), so behaviour is byte-identical there.
     resolved: &'a HashMap<ExprId, ResolvedType>,
+    /// Tuple methods can share a name with a fluent builtin. Each such call
+    /// receives the previous result by value, never a copy of the chain root.
+    tuple_calls: Option<&'a HashMap<ExprId, crate::types::TupleCallChoice>>,
 }
 
 impl ChainNormCtx<'_> {
-    /// `true` iff `root`'s resolved type is a known value-record — the case the
-    /// copy-hoist would miscompile (Р7). Conservative: unknown/unresolved →
-    /// `false` (hoist proceeds, unchanged heap behaviour).
-    fn root_is_value_typed(&self, root: &Expr) -> bool {
-        let mut rt = match self.resolved.get(&root.id) {
-            Some(rt) => rt,
-            None => return false,
-        };
-        // Peel the transparent `readonly T` view (Р-agnostic — value-ness is a
-        // property of the underlying nominal type).
-        while let ResolvedType::Readonly(inner) = rt {
-            rt = inner;
+    /// Before monomorphization a binding can still have the name of a
+    /// declared type parameter. Its instance can be a primitive as well.
+    fn needs_place(&self, ty: &ResolvedType) -> bool {
+        match ty {
+            ResolvedType::TypeParam(_) => true,
+            ResolvedType::Named { name, args, module } if args.is_empty() && module.is_empty() => {
+                self.generics.iter().any(|g| g.name == *name)
+                    || self.receiver_args.iter().any(|arg| matches!(arg,
+                        TypeRef::Named { path, generics, .. }
+                            if generics.is_empty() && path.len() == 1 && path[0] == *name))
+                    || ty.is_primitive_lowerable()
+            }
+            _ => ty.is_primitive_lowerable(),
         }
-        matches!(rt, ResolvedType::Named { name, .. } if self.value_names.contains(name))
     }
 }
 
@@ -217,10 +222,27 @@ pub fn normalize_chains_module(
     module: &mut Module,
     resolved: &HashMap<ExprId, ResolvedType>,
 ) {
+    normalize_chains(module, resolved, None);
+}
+
+/// Post-check form. A tuple method shares neither value identity nor the
+/// fluent contract of an unrelated method that happens to have its name.
+pub fn normalize_checked_chains_module(module: &mut Module, env: &crate::types::ModuleEnv) {
+    normalize_chains(module, &env.resolved_types, Some(&env.tuple_call_choices));
+}
+
+fn normalize_chains(
+    module: &mut Module,
+    resolved: &HashMap<ExprId, ResolvedType>,
+    tuple_calls: Option<&HashMap<ExprId, crate::types::TupleCallChoice>>,
+) {
     let ctx = ChainNormCtx {
-        registry: build_fluent_registry(module),
-        value_names: collect_value_type_names(module),
+        registry: &build_fluent_registry(module),
+        generics: &[],
+        receiver_args: &[],
+        value_names: &collect_value_type_names(module),
         resolved,
+        tuple_calls,
     };
     let mut counter = ChainCounter { next: 0 };
     for item in &mut module.items {
@@ -254,9 +276,14 @@ fn normalize_chains_item(item: &mut Item, counter: &mut ChainCounter, ctx: &Chai
 }
 
 fn normalize_chains_fn(f: &mut FnDecl, counter: &mut ChainCounter, ctx: &ChainNormCtx<'_>) {
+    let local = ChainNormCtx {
+        generics: &f.generics,
+        receiver_args: f.receiver.as_ref().map_or(&[], |r| r.generics.as_slice()),
+        ..*ctx
+    };
     match &mut f.body {
-        FnBody::Block(b) => normalize_chains_block(b, counter, ctx),
-        FnBody::Expr(e) => normalize_chains_expr(e, counter, ctx),
+        FnBody::Block(b) => normalize_chains_block(b, counter, &local),
+        FnBody::Expr(e) => normalize_chains_expr(e, counter, &local),
         FnBody::External => {}
     }
 }
@@ -279,7 +306,7 @@ fn normalize_chains_stmt(s: &mut Stmt, counter: &mut ChainCounter, ctx: &ChainNo
             normalize_chains_expr(target, counter, ctx);
             normalize_chains_expr(value, counter, ctx);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value { normalize_chains_expr(v, counter, ctx); }
         }
         Stmt::Throw { value, .. } => normalize_chains_expr(value, counter, ctx),
@@ -293,7 +320,7 @@ fn normalize_chains_stmt(s: &mut Stmt, counter: &mut ChainCounter, ctx: &ChainNo
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             normalize_chains_expr(expr, counter, ctx);
         }
-        Stmt::Break(_) | Stmt::Continue(_)
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_)
         | Stmt::Apply { .. } | Stmt::Calc { .. } | Stmt::Reveal { .. } => {}
         // Plan 136: tuple destructuring assignment — walk all lhs + rhs exprs.
         Stmt::TupleAssign { lhs, rhs, .. } => {
@@ -314,8 +341,15 @@ fn normalize_chains_expr(e: &mut Expr, counter: &mut ChainCounter, ctx: &ChainNo
         // _chain_root = <value>` copy would drop every mutation flowing through
         // the chain (silent corruption [M-http-props-mut-chain-stmt-value-copy-
         // loss]). Leave the raw nested-call form; codegen threads `ref Self`.
-        if chain_info.depth >= 2 && !ctx.root_is_value_typed(&chain_info.root) {
-            *e = build_chain_block(chain_info, counter);
+        let root_ty = ctx.resolved.get(&chain_info.root.id).map(ResolvedType::peel_view);
+        let value_record = matches!(root_ty, Some(ResolvedType::Named { name, .. })
+            if ctx.value_names.contains(name));
+        if chain_info.depth >= 2 && !value_record {
+            // A primitive fluent method mutates a place but returns its
+            // value. Neither a copied local nor nested calls preserve the
+            // place. The extractor admits only simple names and fields.
+            let reuse_place = root_ty.is_some_and(|ty| ctx.needs_place(ty));
+            *e = build_chain_block(chain_info, counter, reuse_place);
             // Descend into the wrapped Block — its stmts/trailing may
             // contain further chains (e.g., method args themselves
             // hosting chains).
@@ -536,7 +570,10 @@ fn try_extract_outer_fluent_chain(e: &Expr, ctx: &ChainNormCtx<'_>) -> Option<Fl
     loop {
         if let ExprKind::Call { func, args, trailing } = &cur.kind {
             if let ExprKind::Member { obj, name } = &func.kind {
-                if !is_fluent_method(name, &ctx.registry) {
+                if ctx.tuple_calls.is_some_and(|calls| calls.contains_key(&cur.id)) {
+                    return None;
+                }
+                if !is_fluent_method(name, ctx.registry) {
                     // Method not в fluent set — abort (we only hoist
                     // chains of known-safe fluent calls).
                     return None;
@@ -576,11 +613,8 @@ fn try_extract_outer_fluent_chain(e: &Expr, ctx: &ChainNormCtx<'_>) -> Option<Fl
     // - `Index{...}`, `Try{...}`, etc. — non-trivial intermediate
     //   evaluation, hoisting could alter semantics.
     //
-    // Value-type safety: same V1 limitation applies — value-type local
-    // var / field can't be safely hoisted (would copy slot bits).
-    // Practical safety: fluent methods (`push`/`write_*`/user `-> @`)
-    // overwhelmingly target ref-typed receivers; value-records don't
-    // declare such mutators.
+    // Keep roots side-effect free: a primitive chain reuses this
+    // place for every call and reads its value after the last call.
     let (root_field, root) = match &cur.kind {
         ExprKind::Member { obj, name } if matches!(obj.kind, ExprKind::SelfAccess) => {
             // V1: @F self-field.
@@ -627,38 +661,39 @@ fn try_extract_outer_fluent_chain(e: &Expr, ctx: &ChainNormCtx<'_>) -> Option<Fl
 ///
 /// The trailing `_chain_root_<N>_<field>` preserves chain's value-as-
 /// receiver semantics — caller sees the (mutated) root binding.
-fn build_chain_block(chain: FluentChain, counter: &mut ChainCounter) -> Expr {
-    let n = counter.alloc();
-    let local_name = format!("_chain_root_{}_{}", n, chain.root_field);
+fn build_chain_block(chain: FluentChain, counter: &mut ChainCounter, reuse_place: bool) -> Expr {
     let span = chain.outer_span;
-    // Let-stmt: `let <local> = <root>;`
-    let let_stmt = Stmt::Let(LetDecl {
-        mutable: false,
-        pattern: Pattern::Ident {
-            name: local_name.clone(),
+    let mut stmts = Vec::with_capacity(chain.frames.len() + 1);
+    let recv = if reuse_place {
+        chain.root
+    } else {
+        let name = format!("_chain_root_{}_{}", counter.alloc(), chain.root_field);
+        stmts.push(Stmt::Let(LetDecl {
+            mutable: false,
+            pattern: Pattern::Ident {
+                name: name.clone(),
+                span,
+                is_mut: false,
+                is_consume: false,
+            },
+            ty: None,
+            value: chain.root,
             span,
-            is_mut: false,
-            is_consume: false,
-        },
-        ty: None,
-        value: chain.root,
-        span,
-        is_ghost: false,
-        consume: false,
-    });
-    let mut stmts: Vec<Stmt> = vec![let_stmt];
-    // Each chain frame becomes an Expr-stmt invoking method на the
-    // local binding.
+            thread_storage: None,
+            is_ghost: false,
+            consume: false,
+        }));
+        Expr {
+            kind: ExprKind::Ident(name),
+            span, id: ExprId::UNSET, debug_only: false,
+        }
+    };
     for frame in &chain.frames {
-        let recv = Expr {
-            kind: ExprKind::Ident(local_name.clone()),
-            span: frame.span, id: crate::ast::ExprId::UNSET, debug_only: false,
-        };
         let call = Expr {
             kind: ExprKind::Call {
                 func: Box::new(Expr {
                     kind: ExprKind::Member {
-                        obj: Box::new(recv),
+                        obj: Box::new(recv.clone()),
                         name: frame.method.clone(),
                     },
                     span: frame.span, id: frame.orig_func_id, debug_only: false,
@@ -670,19 +705,13 @@ fn build_chain_block(chain: FluentChain, counter: &mut ChainCounter) -> Expr {
         };
         stmts.push(Stmt::Expr(call));
     }
-    // Trailing — re-bind the local back as the Block's value-expression
-    // (preserves chain's "return receiver" semantics for D181 fluent
-    // `@`-return chains).
-    let trailing = Some(Box::new(Expr {
-        kind: ExprKind::Ident(local_name.clone()),
-        span, id: crate::ast::ExprId::UNSET, debug_only: false,
-    }));
+    let trailing = Some(Box::new(recv));
     Expr {
         kind: ExprKind::Block(Block {
             stmts,
             trailing,
             span,
-            is_unsafe: false,
+            placement: None, is_unsafe: false,
         }),
         span, id: crate::ast::ExprId::UNSET, debug_only: false,
     }
@@ -726,7 +755,7 @@ mod tests {
                     walk_expr(target, field, count);
                     walk_expr(value, field, count);
                 }
-                Stmt::Return { value, .. } => {
+                Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                     if let Some(v) = value { walk_expr(v, field, count); }
                 }
                 Stmt::Throw { value, .. } => walk_expr(value, field, count),

@@ -1,0 +1,6 @@
+// no-marker: Imported by the parent fixture, which asserts the diagnostic.
+module refused.leaf
+export fn pinned() SameThread -> () {}
+export fn clean() -> () {}
+export fn invoke(first fn() -> () = clean,
+                 second fn() forbid SameThread -> () = clean) -> () { second() }

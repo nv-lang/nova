@@ -87,7 +87,7 @@ fn Lowerer mut @bind_pair_temp(init Node, pt TyId) -> Local {
 
 /// tail=true: the LAST expression statement of an int fn body is its return
 /// value (Nova tail-expression semantics; arithmetic.nv relies on it).
-fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
+export fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
     ro kids = branch_children(b)
     mut cleaned = false
     mut last_branch = -1
@@ -126,6 +126,20 @@ fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
                     @lower_exit_value(c, @ir.ret_place(), b.id_of())
                     cleaned = true
                 } else {
+                    if c.kind_of() == NodeKind.RetStmt || c.kind_of() == NodeKind.ThrowStmt {
+                        for id in @out.direct_cleanup_blocks {
+                            if id != b.id_of() { continue }
+                            // The checker proved a single exit with an inert
+                            // literal payload. Run complete bodies in LIFO order.
+                            mut i = j
+                            while i > 1 {
+                                i -= 1
+                                if kids[i].kind_of() != NodeKind.DeferStmt { continue }
+                                @lower_block_stmts_fn(branch_children(kids[i])[1], false)
+                            }
+                            break
+                        }
+                    }
                     @lower_stmt(c)
                 }
             }
@@ -365,6 +379,20 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
             // A plain spawn, or a re-consume list: nothing is bound here.
         }
         @ir.spawn_site(st.id_of())
+    } else if k == NodeKind.DeferStmt {
+        // Deferred to the direct return above or the dedicated entry wrapper.
+        return
+    } else if k == NodeKind.ConsumeReceiver {
+        // The ownership transition has no runtime operation (D432).
+        return
+    } else if k == NodeKind.ThrowStmt {
+        ro payload = branch_children(st)[1]
+        ro value = @ir.temp(@out.type_of(payload.id_of()))
+        @lower_place(payload, value)
+        @lower_cleanups(st.id_of(), ExitOutcome.FailureExit(value))
+        // Handler frames must still be live when the runtime dispatches.
+        ro next = @ir.reserve()
+        @ir.close(Terminator.Raise(value), next)
     } else if k == NodeKind.RetStmt {
         @lower_return(st)
     } else if k == NodeKind.LoopCtl {
@@ -458,7 +486,7 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
         // subset".
         @lower_block_stmts_fn(st, false)
     } else {
-        ice_at("novac/src/lower/lowering.nv:461", "emit: statement kind outside the subset")
+        ice_at("novac/src/lower/lowering.nv:489", "emit: statement kind outside the subset")
     }
 }
 
@@ -607,7 +635,7 @@ fn Lowerer mut @lower_else_tail(c IfCtx, tail Node) -> () {
         // the IR already had that block -- the outer else.
         @lower_if_let(tail, Some(c))
     } else {
-        ice_at("novac/src/lower/lowering.nv:610", "emit: the else branch is neither a block nor a chained if / if-let")
+        ice_at("novac/src/lower/lowering.nv:638", "emit: the else branch is neither a block nor a chained if / if-let")
     }
 }
 
@@ -746,7 +774,7 @@ fn Lowerer mut @lower_return(st Node) -> () {
 /// Records `dest = e` in the lowered body and prints it at once -- the
 /// streaming bridge of waves M1/M2a: statements are lowered and printed one
 /// by one until M2b prints sealed blocks.
-fn Lowerer mut @lower_place(e Node, dest Local) -> () {
+export fn Lowerer mut @lower_place(e Node, dest Local) -> () {
     // A call holding D476 temporaries (ir_cleanup.nv): its arguments laid down first,
     // its value placed in a temporary, then they go, and only then does the value reach
     // `dest` -- which may be the return place, whose assignment the printer spells as

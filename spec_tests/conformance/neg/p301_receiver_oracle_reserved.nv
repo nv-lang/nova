@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_RESERVED_NAME
+module neg.p301_receiver_oracle_reserved
+
+// D514: D487 wins on the declared name, wherever `gen` declares it.
+// nova:expect E_RESERVED_NAME -- the reserved namespace is checked before retraction
+fn []gen[__T] @first() -> int => 1

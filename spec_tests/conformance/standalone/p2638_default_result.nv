@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT x true yes
+module standalone.p2638_default_result
+
+type Signal[T] { v T }
+type Attributes { mut count int }
+
+fn Attributes mut @signal(initial str, name str = "") -> Signal[str] => { v: initial }
+fn Attributes mut @signal(initial bool, name str = "") -> Signal[bool] => { v: initial }
+
+fn take(s Signal[bool]) -> bool => s.v
+
+fn main() Io {
+    mut editor Attributes = { count: 0 }
+    ro title = editor.signal("x")
+    ro enabled = editor.signal(true)
+    ro label = editor.signal("yes", name: "label")
+    println("${title.v} ${take(enabled)} ${label.v}")
+}

@@ -1,0 +1,8 @@
+// EXPECT_STDOUT 7
+module factory_return.factory_bind_chain
+import ./leaf
+
+fn main() Io -> () {
+    ro f = leaf.outer()()
+    print("${f()}")
+}

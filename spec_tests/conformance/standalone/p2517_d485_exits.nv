@@ -1,0 +1,39 @@
+// EXPECT_STDOUT 42
+module standalone.p2517_d485_exits
+fn send() -> () {}
+fn pick(v Option[int]) -> int {
+    loop {
+        // nova:allow W_MANUAL_COALESCE -- #2517 exercise match inference after a call followed by continue
+        ro n = match v {
+            None => {
+                send()
+                continue
+            }
+            Some(op) => op
+        }
+        return n + 1
+    }
+}
+fn main() Io -> () {
+    assert(other_edges(None, true) == 9)
+    assert(other_edges(None, false) == 7)
+    assert(other_edges(Some(5), true) == 5)
+    println(pick(Some(41)))
+}
+
+type BoxedOp { op int }
+fn other_edges(v Option[int], stop bool) -> int {
+    loop {
+        // nova:allow W_MANUAL_COALESCE -- #2517 exercise match inference with nested break and return arms
+        ro n = match v {
+            None => {
+                send()
+                if stop { break } else { return 7 }
+            }
+            Some(op) => op
+        }
+        ro box = BoxedOp { op: n }
+        return box.op
+    }
+    9
+}

@@ -32,18 +32,31 @@
 
 use crate::ast::*;
 use crate::argbind::{bind_call_args, ArgBinding};
-use crate::diag::Span;
-use std::collections::HashMap;
+use crate::diag::{Diagnostic, Span};
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+struct CycleCheck {
+    done: HashSet<Span>,
+    errors: Vec<Diagnostic>,
+}
 
 /// Сигнатуры callee, доступные для нормализации.
-struct Sigs {
+struct Sigs<'a> {
+    // #2518: keys are declaration parameters, not function names. An
+    // explicit argument can break recursion even in the same function.
+    active: RefCell<HashSet<Span>>,
+    checking: Option<RefCell<CycleCheck>>,
+    default_owner: HashMap<Span, String>,
     // #2329: a default-only call can shadow a real capture anywhere in
     // the same fiber, even when it has no explicit argument to read.
     in_fiber: std::cell::Cell<bool>,
     /// Free functions по имени. Только unambiguous (1 overload) —
     /// при overload нормализация пропускается (D102: overload нет, но
     /// bootstrap fn_decls может иметь несколько).
-    free: HashMap<String, Vec<Param>>,
+    free: HashMap<String, Cow<'a, [Param]>>,
     /// Static-методы по `(type, method)`. [M-vec-new-static-arity-overload]
     /// fix: carries ALL overload signatures (was: filtered to unambiguous
     /// `v.len() == 1` and skipped otherwise) — `pick_static_params` below
@@ -51,12 +64,12 @@ struct Sigs {
     /// arity-overload (`Vec[T].new(cap int=0)` 0/1-arg vs
     /// `Vec[T].new(ptr,len,cap)` 3-arg) still gets its DEFAULT backfilled
     /// instead of unconditionally bailing out of normalization.
-    static_methods: HashMap<(String, String), Vec<Vec<Param>>>,
+    static_methods: HashMap<(String, String), Vec<Cow<'a, [Param]>>>,
     /// Plan 46 Ф.3: instance-методы по имени метода. Резолв `obj.method`
     /// без type-inference: если имя метода уникально (один тип, один
     /// overload) — нормализуем. Иначе — пропускаем (codegen резолвит
     /// через type-info).
-    instance_by_name: HashMap<String, Vec<Param>>,
+    instance_by_name: HashMap<String, Cow<'a, [Param]>>,
     /// [M-set-from-iter-self-new-default-arg-backfill] (Plan 196 Ф.C):
     /// enclosing-type имя текущего `Item::Fn`, для резолва bare `Self` как
     /// receiver'а (`Self.new()` внутри тела generic-static/instance метода
@@ -79,7 +92,7 @@ struct Sigs {
     /// `f.span` the checker inserts into `resolved_callees` at
     /// `types/mod.rs` (`self.resolved_callees.borrow_mut().insert(call_id,
     /// f.span)` / `chosen.span` / `callee.span`).
-    by_span: HashMap<Span, Vec<Param>>,
+    by_span: HashMap<Span, Cow<'a, [Param]>>,
     /// Checker's authoritative call→declaration resolution
     /// (`ModuleEnv.resolved_callees`, populated by `check_module` BEFORE
     /// this pass runs — `types::check_module` → `normalize_module` order is
@@ -88,7 +101,7 @@ struct Sigs {
     /// (0 or ≥2 type-compatible overloads, or a call-shape the checker's
     /// resolver does not cover, e.g. an erased generic-mono body) — falls
     /// through to the pre-existing coarse heuristics, UNCHANGED.
-    resolved_callees: HashMap<ExprId, Span>,
+    resolved_callees: &'a HashMap<ExprId, Span>,
 }
 
 /// Plan 46 Ф.2: нормализовать все call-site в модуле.
@@ -102,37 +115,49 @@ struct Sigs {
 /// per-form heuristics. Pass an empty map from a caller that has no
 /// `ModuleEnv` available (pre-existing coarse behavior, unchanged).
 pub fn normalize_module(module: &mut Module, resolved_callees: &HashMap<ExprId, Span>) {
-    let sigs = collect_sigs(module, resolved_callees);
+    let sigs = collect_sigs(module, resolved_callees, |params| Cow::Owned(params.to_vec()));
     for item in &mut module.items {
         normalize_item(item, &sigs);
     }
 }
 
-fn collect_sigs(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> Sigs {
-    let mut free: HashMap<String, Vec<Vec<Param>>> = HashMap::new();
-    let mut static_methods: HashMap<(String, String), Vec<Vec<Param>>> = HashMap::new();
+// Checking borrows the parameters. Lowering mutates the module and needs
+// an immutable snapshot, independent of declaration order.
+fn collect_sigs<'a, 'm>(
+    module: &'m Module,
+    resolved_callees: &'a HashMap<ExprId, Span>,
+    params: impl Fn(&'m [Param]) -> Cow<'a, [Param]>,
+) -> Sigs<'a> {
+    let mut free: HashMap<String, Vec<Cow<'a, [Param]>>> = HashMap::new();
+    let mut static_methods: HashMap<(String, String), Vec<Cow<'a, [Param]>>> = HashMap::new();
     // instance: по имени метода → список сигнатур (со всех типов).
     // Уникальное имя (1 запись) → нормализуем; иначе skip.
-    let mut instance: HashMap<String, Vec<Vec<Param>>> = HashMap::new();
-    let mut by_span: HashMap<Span, Vec<Param>> = HashMap::new();
+    let mut instance: HashMap<String, Vec<Cow<'a, [Param]>>> = HashMap::new();
+    let mut default_owner = HashMap::new();
+    let mut by_span: HashMap<Span, Cow<'a, [Param]>> = HashMap::new();
     for item in &module.items {
         if let Item::Fn(f) = item {
             // 196.5 Stage-D волна-5: index EVERY decl by its own span,
             // regardless of receiver kind — the channel fast path below
             // resolves through this, bypassing the free/static/instance
             // split entirely (that split only serves the coarse fallback).
-            by_span.insert(f.span, f.params.clone());
+            if let Some(receiver) = &f.receiver {
+                for p in f.params.iter().filter(|p| p.default.is_some()) {
+                    default_owner.insert(p.span, receiver.type_name.clone());
+                }
+            }
+            by_span.insert(f.span, params(&f.params));
             match &f.receiver {
-                None => free.entry(f.name.clone()).or_default().push(f.params.clone()),
+                None => free.entry(f.name.clone()).or_default().push(params(&f.params)),
                 Some(recv) if recv.kind == ReceiverKind::Static => {
                     static_methods
                         .entry((recv.type_name.clone(), f.name.clone()))
                         .or_default()
-                        .push(f.params.clone());
+                        .push(params(&f.params));
                 }
                 // Plan 46 Ф.3: instance-методы — собираем по имени.
                 Some(_) => {
-                    instance.entry(f.name.clone()).or_default().push(f.params.clone());
+                    instance.entry(f.name.clone()).or_default().push(params(&f.params));
                 }
             }
         }
@@ -150,12 +175,62 @@ fn collect_sigs(module: &Module, resolved_callees: &HashMap<ExprId, Span>) -> Si
         .filter_map(|(k, mut v)| if v.len() == 1 { Some((k, v.remove(0))) } else { None })
         .collect();
     Sigs {
+        active: RefCell::default(),
+        checking: None,
+        default_owner,
         free, static_methods, instance_by_name,
         in_fiber: std::cell::Cell::new(false),
         self_type: std::cell::RefCell::new(None),
         by_span,
-        resolved_callees: resolved_callees.clone(),
+        resolved_callees,
     }
+}
+
+/// Follow only omitted arguments, using exactly the same overload selection,
+/// trailing argument handling and binding as lowering. Never expand a tree
+/// during checking: visit each declaration default at most once.
+pub(crate) fn check_default_cycles(
+    module: &Module,
+    resolved: &HashMap<ExprId, Span>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    let mut sigs = collect_sigs(module, resolved, Cow::Borrowed);
+    sigs.checking = Some(RefCell::default());
+    for item in &module.items {
+        if let Item::Fn(f) = item {
+            for p in &f.params {
+                if p.default.is_some() {
+                    check_default(p, p.span, &sigs);
+                }
+            }
+        }
+    }
+    errors.extend(sigs.checking.unwrap().into_inner().errors);
+}
+
+fn check_default(p: &Param, site: Span, sigs: &Sigs) {
+    let check = sigs.checking.as_ref().unwrap();
+    if check.borrow().done.contains(&p.span) {
+        return;
+    }
+    if !sigs.active.borrow_mut().insert(p.span) {
+        check.borrow_mut().errors.push(Diagnostic::new(
+            format!("[E_DEFAULT_ARG_CYCLE] expanding the default for `{}` requires itself (D102). Supply an explicit argument to break the cycle.", p.name),
+            site,
+        ));
+        return;
+    }
+    let mut expr = p.default.clone().unwrap();
+    walk_default(p, &mut expr, sigs);
+    check.borrow_mut().done.insert(p.span);
+}
+
+// Self belongs to the declaration, while fiber capture belongs to the caller.
+fn walk_default(p: &Param, expr: &mut Expr, sigs: &Sigs) {
+    let outer = sigs.self_type.replace(sigs.default_owner.get(&p.span).cloned());
+    normalize_expr(expr, sigs);
+    sigs.self_type.replace(outer);
+    sigs.active.borrow_mut().remove(&p.span);
 }
 
 fn normalize_item(item: &mut Item, sigs: &Sigs) {
@@ -234,7 +309,7 @@ fn normalize_stmt(s: &mut Stmt, sigs: &Sigs) {
             normalize_expr(target, sigs);
             normalize_expr(value, sigs);
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value { normalize_expr(v, sigs); }
         }
         Stmt::Throw { value, .. } => normalize_expr(value, sigs),
@@ -251,7 +326,7 @@ fn normalize_stmt(s: &mut Stmt, sigs: &Sigs) {
             }
         }
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => normalize_expr(expr, sigs),
-        Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
         // Ф.4.1: apply — ghost, аргументы нормализуем.
         Stmt::Apply { args, .. } => {
             for a in args { normalize_expr(a, sigs); }
@@ -491,7 +566,7 @@ fn normalize_trailing(t: &mut Trailing, sigs: &Sigs) {
 /// — codegen resolves it via full type-info (arity + param-C-type +
 /// checker's `resolved_callees`).
 fn pick_static_params<'a>(
-    candidates: &'a [Vec<Param>],
+    candidates: &'a [Cow<'_, [Param]>],
     args: &[CallArg],
     trailing_present: bool,
 ) -> Option<&'a [Param]> {
@@ -509,7 +584,7 @@ fn pick_static_params<'a>(
             if matched.is_some() {
                 return None; // ≥2 candidates bind — genuinely ambiguous, skip.
             }
-            matched = Some(cand.as_slice());
+            matched = Some(cand.as_ref());
         }
     }
     matched
@@ -594,7 +669,7 @@ fn try_normalize_call(e: &Expr, sigs: &Sigs) -> Option<ExprKind> {
         sigs.resolved_callees
             .get(&e.id)
             .and_then(|sp| sigs.by_span.get(sp))
-            .map(|v| v.as_slice())
+            .map(|v| v.as_ref())
     } else {
         None
     };
@@ -699,6 +774,15 @@ fn try_normalize_call(e: &Expr, sigs: &Sigs) -> Option<ExprKind> {
         matches!(b, ArgBinding::Named(_) | ArgBinding::Default)
     }) || args.iter().any(|a| matches!(a, CallArg::Named { .. }));
     if !needs_norm {
+        return None;
+    }
+
+    if sigs.checking.is_some() {
+        for (p, b) in effective_params.iter().zip(&bindings) {
+            if matches!(b, ArgBinding::Default) {
+                check_default(p, e.span, sigs);
+            }
+        }
         return None;
     }
 
@@ -842,6 +926,13 @@ fn try_normalize_call(e: &Expr, sigs: &Sigs) -> Option<ExprKind> {
                 if !rename.is_empty() {
                     rename_idents(&mut def, &rename);
                 }
+                // #2518: signatures snapshot the original AST. Walk the
+                // inserted expression after renaming outer references, before
+                // generating the final positional call. Guard unchecked callers too.
+                if !sigs.active.borrow_mut().insert(param.span) {
+                    return None;
+                }
+                walk_default(param, &mut def, sigs);
                 // Plan 280 E1 (D468): a default that IS `caller_loc()` must
                 // carry the CALL SITE's span. The clone otherwise keeps the
                 // DECLARATION's span, and codegen would intern the
@@ -917,7 +1008,7 @@ fn try_normalize_call(e: &Expr, sigs: &Sigs) -> Option<ExprKind> {
     Some(ExprKind::Block(Block {
         stmts,
         trailing: Some(Box::new(new_call)),
-        span: sp, is_unsafe: false
+        span: sp, placement: None, is_unsafe: false
     }))
 }
 
@@ -949,6 +1040,7 @@ fn let_stmt(name: &str, value: Expr, span: Span) -> Stmt {
         ty: None,
         value,
         span,
+        thread_storage: None,
         is_ghost: false,
         consume: false,
     })
@@ -962,6 +1054,7 @@ fn let_stmt_typed(name: &str, value: Expr, ty: Option<crate::ast::TypeRef>, span
         ty,
         value,
         span,
+        thread_storage: None,
         is_ghost: false,
         consume: false,
     })
@@ -1186,7 +1279,7 @@ fn rename_idents_block(b: &mut Block, map: &std::collections::HashMap<String, St
                 rename_idents(target, map);
                 rename_idents(value, map);
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { rename_idents(v, map); }
             }
             Stmt::Throw { value, .. } => rename_idents(value, map),
@@ -1200,7 +1293,7 @@ fn rename_idents_block(b: &mut Block, map: &std::collections::HashMap<String, St
                 rename_idents_block(body, map);
             }
             Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => rename_idents(expr, map),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             // Ф.4.1: apply — ghost, аргументы переименовываем.
             Stmt::Apply { args, .. } => {
                 for a in args { rename_idents(a, map); }

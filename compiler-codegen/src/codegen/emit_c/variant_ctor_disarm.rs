@@ -23,20 +23,27 @@ impl CEmitter {
     /// the auto-cleanup flag of every `Ident` argument that is a live
     /// consume-binding: ownership moved into the constructor. Conservative:
     /// a name that is NOT a known variant is left alone (a real free fn is
-    /// handled by the consume-param-position arm, never here); a payload
-    /// argument that is not a bare Ident cannot be a tracked binding.
+    /// handled by the consume-param-position arm, never here). Follow a chain
+    /// of constructors, but never descend through a borrowing call (#2592).
     pub(super) fn disarm_auto_cleanup_variant_ctor_args(&mut self, e: &Expr) {
         let ExprKind::Call { func, args, .. } = &e.kind else { return };
         let ExprKind::Ident(name) = &func.kind else { return };
         // The callee must be a variant name; a colliding free fn wins the
         // other arm (its positions table) -- if it has one, this is not a ctor.
-        if self.decl_consume_modes.free_fn_has_consume_position(name) {
+        if self.decl_consume_modes.free_fn_has_consume_position(name)
+            || self.resolved_callees.contains_key(&e.id)
+            || self.var_types.contains_key(name)
+        {
             return;
         }
         if self.sum_schema_registry.variant_sum_candidates(name).is_empty() {
             return;
         }
         for a in args.iter() {
+            if matches!(a.expr().kind, ExprKind::Call { .. }) {
+                self.disarm_auto_cleanup_variant_ctor_args(a.expr());
+                continue;
+            }
             if let ExprKind::Ident(arg_name) = &a.expr().kind {
                 if let Some(var) = self.disarm_var_for(arg_name) {
                     self.line(&format!(

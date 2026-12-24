@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+module standalone.p2548_independent
+
+#exclusive_fresh()
+extern "C" fn acquire() Exclusive -> int
+#exclusive_use(h)
+extern "C" fn touch(h int) Exclusive -> int
+type Ref value { ro h int }
+fn Ref.new(h int) -> Ref => { h }
+fn read(r Ref) -> int => touch(r.h)
+fn Ref @inspect() Exclusive -> int => touch(@h)
+fn factory() -> Ref => Ref.new(acquire())
+fn probe() {
+    ro first = factory()
+    ro second = factory()
+    supervised {
+        spawn { ro n = first.inspect() }
+        ro m = read(second)
+    }
+    ro again = read(first)
+    supervised {
+        spawn { ro n = touch(first.h) }
+        spawn { ro m = touch(second.h) }
+    }
+}
+fn main() Io -> () => println("ok")

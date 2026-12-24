@@ -1,0 +1,20 @@
+// EXPECT_STDOUT results ok
+module standalone.rc6_callback_results
+import std.fs.{Fs}
+import std.os.{Os, Proc}
+import std.time.duration
+
+type ProcessResult { code str }
+
+fn process(run fn() Os Fs Proc Time -> ProcessResult) Os Fs Proc Time -> str {
+    ro response = run()
+    response.code
+}
+
+fn run() -> int => 1
+
+fn main() Os Fs Proc Time Io -> () {
+    assert(process(fn() Os Fs Proc Time -> ProcessResult { ProcessResult { code: "done" } }) == "done")
+    assert(run() == 1)
+    println("results ok")
+}

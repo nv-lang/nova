@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D493 safety contracts -- the value side of `safety_rows.nv`.
+// Role: layer 7 (check) -- what a callable VALUE carries where it is used:
+// the marks of its row, and what a call of it reaches, by binding identity.
+// Used by: check/safety_rows.nv (`@row_walk`, the slot and boundary checks).
+// Guarded by: check-novac-file-size.py (this file exists because
+// safety_rows.nv crossed 1000 lines at the №2597 acceptance -- the cut is
+// the value doors, by meaning), novac/fixtures/d493_reach and
+// spec_tests/conformance/neg/p279_rows.
+// novac/src/check/safety_values.nv -- the value of a callable: marks and reached requirements.
+module novac.check
+
+import ../tree.{Node, NodeKind, raw_node}
+import ../types.{is_ty}
+import ../sem.{SafetyMarks, no_marks, branch_children}
+import ../sem.{is_value_record}
+import ../builtins.{TypeKind}
+
+/// A named factory's declared return slot or a verified local contract.
+fn Checker @factory_ban(n Node, fl RowFlow) -> SafetyMarks {
+    if n.kind_of() != NodeKind.Name { return no_marks() }
+    ro id = @chan.binding_read(n.id_of())
+    if id >= 0 { return fl.result_bans[id] }
+    ro target = @safety_target(n)
+    if target >= 0 { return @ctx.fns.safety[target].result }
+    no_marks()
+}
+
+/// Check a returned value against its contract and join it into the result summary.
+fn Checker mut @row_result(site Node, expr Node, mut fl RowFlow, r int) -> () {
+    ro val = @row_value(expr, fl, r)
+    ro reach = fl.req_results[r].union_term(fl.vreq)
+    if reach.grew(fl.req_results[r]) {
+        fl.req_results[r] = reach
+        fl.changed = true
+    } else {
+        // The returned callable reaches nothing new.
+    }
+    if fl.report {
+        @row_store(site, @ctx.fns.safety[r].result, @upper(val, r))
+    } else {
+        // A provisional summary cannot justify a diagnostic.
+    }
+    ro old = fl.results[r]
+    ro next = old.union_term(val)
+    if !next.grew(old) { return }
+    fl.results[r] = next
+    fl.changed = true
+}
+
+/// Reject a value that may carry a mark forbidden by its destination.
+fn Checker mut @row_store(n Node, ban SafetyMarks, value SafetyMarks) -> () {
+    if !ban.conflicts(value) { return }
+    @report_first_leaf_kind([]Node.of(n), "function value may require a marker forbidden by this slot (D493)",
+        DiagKind.UnsafeArg)
+}
+
+/// Compute the marks a callable value can carry at its use site. The same
+/// walk leaves in `vreq` what a call of the value reaches.
+fn Checker mut @row_value(n Node, mut fl RowFlow, r int) -> RowTerm {
+    ro k = n.kind_of()
+    fl.vreq = term(no_marks())
+    if k == NodeKind.SelfField || k == NodeKind.FieldAccess {
+        ro target = @safety_target(n)
+        if target >= 0 {
+            fl.vreq = term(@upper(fl.req[target], target))
+            return term(@upper(fl.calls[target], target))
+        }
+        fl.vreq = term(@chan.field_bans[raw_node(n.id_of())].possible())
+        return term(@chan.field_bans[raw_node(n.id_of())].possible())
+    }
+    if k == NodeKind.Name {
+        ro id = @chan.binding_read(n.id_of())
+        if id >= 0 {
+            fl.vreq = fl.req_slot(id)
+            return fl.read_slot(id)
+        }
+        ro target = @safety_target(n)
+        if target >= 0 {
+            fl.vreq = term(@upper(fl.req[target], target))
+            return term(@upper(fl.calls[target], target))
+        }
+        return term(no_marks().possible())
+    }
+    if k == NodeKind.ClosureLit {
+        ro saved = fl.report
+        fl.report = false
+        mut marks = @row_walk(branch_children(n)[branch_children(n).len() - 1], fl, false, r)
+        fl.report = saved
+        // The body's calls are the closure's own requirement, not its frame's.
+        fl.vreq = fl.node_req
+        for cap in @chan.captures_of(n.id_of()) {
+            if cap.by_ref && @capture_needs_exclusive(fl, n.id_of(), cap) {
+                marks = marks.union_term(term(SafetyMarks { exclusive: true, same: false }))
+            } else {
+                // A copied binding does not itself require exclusive access.
+            }
+            ro b = @chan.capture_binding(cap)
+            if b < 0 { continue }
+            if @fn_slot(cap.type_id) {
+                marks = marks.union_term(fl.read_slot(b))
+            } else {
+                // Non-callable captures carry no invocation summary.
+            }
+            if is_ty(cap.type_id) && @ctx.tys.kind_of(cap.type_id) == TypeKind.TkRecord &&
+                !is_value_record(@ctx, cap.type_id) &&
+                fl.last_read[b] >= @run_end_of(branch_children(n), 0) {
+                marks = marks.union_term(term(SafetyMarks { exclusive: true, same: false }))
+            } else {
+                // The creating frame does not retain this reference.
+            }
+        }
+        return marks
+    }
+    if k == NodeKind.Call || k == NodeKind.MethodCall {
+        ro target = @safety_target(n)
+        if target >= 0 {
+            ro result = fl.results[target]
+            fl.vreq = @substitute_row(n, fl.req_results[target], fl, r, true)
+            return @substitute_row(n, result, fl, r, false)
+        }
+        ro id = @chan.binding_read(n.id_of())
+        if id >= 0 {
+            // A factory parameter's result is known only by its written ban.
+            fl.vreq = term(fl.result_bans[id].possible())
+            return term(fl.result_bans[id].possible())
+        }
+    } else {
+        // Other values carry no callable contract.
+    }
+    term(no_marks().possible())
+}
+
+/// A pattern can introduce a callable without a declaration slot. Treat
+/// an unproved projection like an open row, including through local aliases.
+fn RowFlow @read_slot(id int) -> RowTerm {
+    if !@known[id] { return term(no_marks().possible()) }
+    @values[id]
+}
+
+/// The same for what a call of the binding reaches.
+fn RowFlow @req_slot(id int) -> RowTerm {
+    if !@known[id] { return term(no_marks().possible()) }
+    @reqv[id]
+}

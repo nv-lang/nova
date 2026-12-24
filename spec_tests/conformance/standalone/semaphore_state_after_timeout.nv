@@ -29,13 +29,9 @@ import std.concurrency.nvchan.{Chan}
 import std.time.duration
 
 fn timed_waiter(mut sem Semaphore, result ChanTx[int]) -> () {
-    if sem.acquire_for(150.to_millis()) {
-        // A permit nobody released: hand it back so the count below is
-        // read from a clean state, and report the violation.
-        sem.release()
-        result.send(1)
-    } else {
-        result.send(0)
+    match sem.acquire_for(150.to_millis()) {
+        Some(consume acquired) => { acquired.release(); result.send(1) }
+        None => { result.send(0) }
     }
 }
 
@@ -59,11 +55,9 @@ fn taker(mut sem Semaphore, start ChanRx[int], result ChanTx[int]) -> () {
         Some(_) => ()
         None => ()
     }
-    if sem.acquire_for(2.to_seconds()) {
-        sem.release()
-        result.send(1)
-    } else {
-        result.send(0)
+    match sem.acquire_for(2.to_seconds()) {
+        Some(consume acquired) => { acquired.release(); result.send(1) }
+        None => { result.send(0) }
     }
 }
 

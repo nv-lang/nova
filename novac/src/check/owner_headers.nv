@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: validate owner declarations before asking for resource provenance.
+// Used by: check/run.nv before the owner proof.
+// Guarded by: check-novac-branch-complete.py and conformance tests conformance/neg/p279_contract.
+// Donor: D441 and D493, declaration rules for 0.1.19.
+module novac.check
+
+import ../builtins.{ENTRY_FN, REALTIME_ATTR}
+import ../sem.{shape_of, RecordShape}
+import ../builtins.{BLOCKING_ATTR}
+import ../tree.{Node, NodeKind}
+import ../sem.{attr_arg_names, attr_kids_name, dedicated_entry_attr, branch_children, decl_fn_row, raw_row}
+import ../types.{is_ty}
+import ../builtins.{TypeKind}
+
+// Attributes belong to the following declaration. A valid header is not
+// sufficient proof that an owner survives a call or a thread boundary.
+/// Pair owner attributes with the next active declaration.
+fn Checker mut @check_owner_headers(decls []Node) -> () {
+    mut owner = -1
+    mut clash = false
+    for i in 0..decls.len() {
+        ro d = decls[i]
+        if d.kind_of() == NodeKind.AttrDecl {
+            if @is_inactive_fn_node(d.id_of()) { continue }
+            ro a = branch_children(d)
+            clash = clash || attr_kids_name(a, BLOCKING_ATTR) || attr_kids_name(a, REALTIME_ATTR)
+            if dedicated_entry_attr(a) || attr_kids_name(a, "owner_create") || attr_kids_name(a, "owner_use") {
+                if owner >= 0 {
+                    @report_first_leaf_kind(a, "only one owner contract may be declared", DiagKind.OwnerContract)
+                    return
+                }
+                owner = i
+            }
+            continue
+        }
+        if owner >= 0 {
+            ro attr = branch_children(decls[owner])
+            if Some(reason) = @bad_owner_header(d, attr, clash) {
+                @report_first_leaf_kind(attr, reason, DiagKind.OwnerContract)
+            } else {
+                // The declaration satisfies the header contract.
+            }
+        } else {
+            // No pending contract for this declaration.
+        }
+        owner = -1
+        clash = false
+    }
+}
+
+/// Return the violated contract, if any, before walking bodies.
+fn Checker @bad_owner_header(d Node, attr []Node, clash bool) -> Option[str] {
+    if d.kind_of() != NodeKind.FnDecl { return Some("owner contracts require a function") }
+    if Some(row) = decl_fn_row(d, @ctx) {
+        ro r = raw_row(row)
+        ro fd = @ctx.fns.rows[r]
+        ro args = attr_arg_names(attr)
+        if dedicated_entry_attr(attr) {
+            if fd.name == ENTRY_FN && !fd.has_recv { return Some("main cannot be an `#os_thread` entry") }
+            if fd.extern_c || clash || (attr_kids_name(attr, "os_thread") && args.len() != 0) {
+                return Some("`#os_thread` requires a Nova body without `#blocking` or `#realtime`")
+            }
+            return None
+        }
+        if !fd.extern_c || !@ctx.fns.safety[r].declared.same {
+            return Some("owner contracts require an extern function with SameThread")
+        }
+        if attr_kids_name(attr, "owner_use") {
+            if args.len() == 1 {
+                for j in 0..fd.param_cnt {
+                    if @ctx.fns.params[fd.param_off + j].name == args[0] { return None }
+                }
+            } else {
+                // The arity error is reported with an unknown parameter below.
+            }
+            return Some("`#owner_use` must name a resource parameter")
+        }
+        if args.len() != 1 || (args[0] != ENTRY_FN && args[0] != "current") {
+            return Some("expected `#owner_create(main)` or `#owner_create(current)`")
+        }
+        if !is_ty(fd.ret_id) || fd.ret_id == @ctx.prims.unit_id ||
+            (@ctx.tys.kind_of(fd.ret_id) != TypeKind.TkRecord &&
+             shape_of(@ctx, fd.ret_id) == RecordShape.AnonPositionalTuple) {
+            return Some("`#owner_create` requires a single resource result")
+        }
+    }
+    return None
+}

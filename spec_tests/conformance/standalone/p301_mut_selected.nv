@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 2 3 19 24 7
+module standalone.p301_mut_selected
+
+type State { mut value int }
+type Counter protocol { mut @step() -> () }
+fn State mut @step() -> () { @value += 1 }
+fn gen[Counter] mut @advance() -> () { @step() }
+fn (gen[T], gen[U]) mut @change() -> int => 7
+fn []gen[T] mut @replace_first(value T) -> () { @[0] = value }
+
+// Concrete readonly methods take precedence over a blanket with the same name.
+type Plain { n int }
+fn Plain @advance() -> int => @n
+fn Plain @replace_first(value int) -> int => @n + value
+
+fn main() Io -> () {
+    mut s = State { value: 1 }
+    mut xs = [1, 2]
+    ro plain = Plain { n: 19 }
+    mut pair = (1, "x")
+    s.advance()
+    xs.replace_first(3)
+    println("${s.value} ${xs[0]} ${plain.advance()} ${plain.replace_first(5)} ${pair.change()}")
+}

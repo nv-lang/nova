@@ -1,0 +1,7 @@
+// EXPECT_STDOUT 42
+module standalone.p2518_nested_arrays
+
+fn serve2518(x int, names []str = []str.new(), ids []int = []int.new()) -> int =>
+    x + names.len() + ids.len()
+
+fn main() Io -> () => println(serve2518(42))

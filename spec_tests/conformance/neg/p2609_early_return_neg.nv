@@ -1,0 +1,59 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+// D133 requires every return to account for the live bindings at that point.
+module neg.p2609_early_return_neg
+
+type P2609Ticket consume { n int }
+fn P2609Ticket consume @take() -> int {
+    ro n = @n
+    consume @
+    n
+}
+
+type P2609Envelope consume { consume ticket P2609Ticket }
+
+fn missing_field(consume packet P2609Envelope, skip bool) -> int {
+    if skip {
+        // nova:expect D133-not-consumed -- the continuation closes a field, the return does not
+        return 1
+    }
+    packet.ticket.take()
+}
+
+fn local_in_branch(skip bool) -> int {
+    consume held = P2609Ticket { n: 7 }
+    if skip {
+        // nova:expect D133-not-consumed -- the local is live on this return path
+        return 2
+    }
+    held.take()
+}
+
+fn loop_return(consume held P2609Ticket, skip bool) -> int {
+    while skip {
+        // nova:expect D133-not-consumed -- a return in a loop does not reach its continuation
+        return 3
+    }
+    held.take()
+}
+
+fn different_binding(consume first P2609Ticket, consume second P2609Ticket, skip bool) -> P2609Ticket {
+    if skip {
+        // nova:expect D133-not-consumed -- returning one binding leaves the other live
+        return first
+    }
+    second.take()
+    first
+}
+
+fn branch_match(consume held P2609Ticket, n int) -> int {
+    match n {
+        0 => {
+            // nova:expect D133-not-consumed -- the arm exits without discharging the parameter
+            return 4
+        }
+        _ => {}
+    }
+    held.take()
+}
+
+fn main() {}

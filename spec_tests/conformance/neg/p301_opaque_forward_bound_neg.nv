@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.p301_opaque_forward_bound_neg
+
+type Readable[T] protocol { @read() -> T }
+type Holder[T] { content T }
+fn Holder[T].new(content T) -> Holder[T] => { content }
+fn Holder[T] @read() -> T => @content
+fn make[T](v T) -> gen[Readable[T]] => Holder[T].new(v)
+
+// nova:expect E_BOUND_NOT_SATISFIED -- forwarding Readable[U] cannot promise Readable[int]
+fn wrong[U](v U) -> gen[Readable[int]] => make(v)
+
+fn main() -> () {
+    ro item = wrong("item")
+}

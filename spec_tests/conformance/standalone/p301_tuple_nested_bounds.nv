@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 17 23 31 31
+module standalone.p301_tuple_nested_bounds
+
+type Source[K] protocol { @read() -> K }
+type Counter { x int }
+#impl(Source[int])
+fn Counter @read() -> int => @x
+fn (gen[T Source[K]], K).left[K](x T) -> K => x.read()
+
+type Sized protocol { @size() -> int }
+type Metric { n int }
+#impl(Sized)
+fn Metric @size() -> int => @n
+fn (gen[T], gen[U]) @measure[V Sized](xs Vec[V]) -> int => xs[0].size()
+fn (gen[T], gen[U]).measure_type[V Sized](xs Vec[V]) -> int => xs[0].size()
+
+fn main() Io -> () {
+    ro n = (Counter, int).left[int](Counter { x: 17 })
+    ro p = (1, "x")
+    ro a = p.measure([Metric { n: 23 }])
+    ro values = [Metric { n: 31 }]
+    ro b = (int, str).measure_type(values)
+    ro c = (int, str).measure_type[Metric](values)
+    println("${n} ${a} ${b} ${c}")
+}

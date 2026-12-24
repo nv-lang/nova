@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 108
+module standalone.carina_d511_explicit_self
+
+#from_items(Digits)
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits => { n: cap }
+fn Digits mut @push(x int) -> @ { @n += x }
+fn Digits consume @finish() -> Digits => { n: 100 + @n }
+fn make() -> Digits { 7 }
+fn main() Io -> () { println("${make().n}") }

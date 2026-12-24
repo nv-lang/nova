@@ -4,9 +4,15 @@
 //! методы для каждого нетерминала. Никаких внешних парсер-комбинаторов:
 //! минимум зависимостей в bootstrap'е.
 
+mod gen;
+pub(crate) use gen::check_name as check_generic_name;
+
 use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
+
+const DUPLICATE_ARRAY_REST: &str =
+    "[E_ARRAY_PATTERN_DUPLICATE_REST] an array pattern accepts only one rest marker. Remove the second `..` or `..name`";
 
 /// D63 amendment 2026-12-09: both `forbid` constructs -- the block and the
 /// file attribute `#forbid` -- separate their effects by a space.
@@ -91,6 +97,8 @@ impl ContractAttrs {
 }
 
 pub struct Parser {
+    // D514: type-position references within the current declaration.
+    type_uses: Vec<(u8, Span)>,
     tokens: Vec<Token>,
     pos: usize,
     /// Когда true — `Ident { ... }` не парсится как record-литерал
@@ -121,6 +129,7 @@ pub struct Parser {
     /// of a `${...}` body holds only that fragment, while its tokens carry
     /// file offsets; slices of `src` by a token span subtract this.
     src_base: usize,
+    first_indent: Option<usize>,
     /// **Plan 118.5 / D216 V2 §V2.6 (2026-06-04):** parser-emitted lint
     /// warnings collected during parsing. Drained by the driver via
     /// `into_warnings()` and merged with post-parse lint_module() output.
@@ -425,6 +434,7 @@ impl Parser {
     pub fn with_src(tokens: Vec<Token>, src: String) -> Self {
         Self {
             tokens,
+            type_uses: Vec::new(),
             pos: 0,
             no_struct_lit: false,
             no_struct_lit_since: 0,
@@ -432,6 +442,7 @@ impl Parser {
             method_edits: None,
             src,
             src_base: 0,
+            first_indent: None,
             warnings: Vec::new(),
             pointee_ctx: false,
             receiver_elem_ctx: false,
@@ -477,6 +488,27 @@ impl Parser {
             }
         }
         self.value_names = out;
+    }
+
+    // D38 / #676: function and closure parameters are values only in their
+    // own body. Restore the enclosing scope even after a recoverable error.
+    fn with_value_params<'a, T>(
+        &mut self,
+        names: impl Iterator<Item = &'a str>,
+        parse: impl FnOnce(&mut Self) -> Result<T, Diagnostic>,
+    ) -> Result<T, Diagnostic> {
+        let mut added = Vec::new();
+        for name in names {
+            if !self.value_names.contains(name) {
+                self.value_names.insert(name.to_owned());
+                added.push(name);
+            }
+        }
+        let result = parse(self);
+        for name in added {
+            self.value_names.remove(name);
+        }
+        result
     }
 
     /// Реестр 221.1 №676: известно ли имя как ЗНАЧЕНИЕ в этом файле.
@@ -720,6 +752,11 @@ impl Parser {
             if let Some(extra_inner) = self
                 .consume_doc_block_of_kind(crate::lexer::DocCommentKind::Inner)
             {
+                if !items.is_empty() || !inactive_functions.is_empty() {
+                    self.warnings.push(Diagnostic::new(
+                        "late-module-doc: place `//!` before the first declaration", extra_inner.span));
+                    continue;
+                }
                 module_doc = Some(match module_doc.take() {
                     None => extra_inner,
                     Some(prev) => crate::ast::DocBlock {
@@ -842,6 +879,22 @@ impl Parser {
         // one -- see `types/reserved_names.rs`.
         if let Some(d) = crate::types::reserved_names::check_parsed_module(&items, &self.tokens, &self.src, self.src_base) {
             return Err(d);
+        }
+        if let Some(doc) = &module_doc {
+            if all_attrs.iter().any(|a| matches!(&a.kind,
+                ModuleAttrKind::Doc(text) if text.trim() == doc.content.trim())) {
+                self.warnings.push(Diagnostic::new(
+                    "redundant-module-doc: module description repeats its summary", doc.span));
+            }
+        }
+        // The owner can be declared in an imported module. Resolve the
+        // complete nominal type before accepting any implicit main slot.
+        for item in &mut items {
+            if let Item::Let(binding) = item {
+                if binding.mutable && binding.thread_storage.is_none() {
+                    binding.thread_storage = Some(ThreadStorage::FromType);
+                }
+            }
         }
         Ok(Module {
             name: module_name,
@@ -1128,7 +1181,14 @@ impl Parser {
             // `skip_newlines` отработали как раньше.
             self.pos = start_pos;
         }
-        accumulated
+        accumulated.filter(|doc| {
+            if !doc.content.trim().is_empty() {
+                return true;
+            }
+            self.warnings.push(Diagnostic::new(
+                "empty-doc: empty documentation block ignored", doc.span));
+            false
+        })
     }
 
     /// Plan 45 Ф.2: helper для случаев, когда doc-token попался в
@@ -1585,7 +1645,7 @@ impl Parser {
         }
         let (key, start) = self.parse_ident()?;
         // D99: validate every atom before boolean evaluation, even in a
-        // short-circuited branch. Keep legacy input during migration.
+        // short-circuited branch.
         if matches!(self.peek().kind, TokenKind::Dot) {
             let dot = self.peek().span;
             self.bump();
@@ -1605,29 +1665,143 @@ impl Parser {
                 _ => Err(Diagnostic::new("unknown #cfg key, expected os or feature", start)),
             };
         }
+        // D99: `target_os` and `feature` are written `target.name` since
+        // 0.1.18; `key = "name"` is the notation that stopped being valid.
+        if matches!(key.as_str(), "target_os" | "feature") {
+            return Err(self.old_cfg_notation(&key, start));
+        }
         if !matches!(self.peek().kind, TokenKind::Eq) {
             return Err(Diagnostic::new(
-                format!("expected `=` after `{}` in #cfg predicate", key),
+                format!("expected `.` or `=` after `{}` in #cfg predicate", key),
                 self.peek().span));
         }
         self.bump(); // =
         let value_span = self.peek().span;
-        let value = if let TokenKind::Str(s) = &self.peek().kind {
-            let v = s.clone();
-            self.bump();
-            v
-        } else {
+        if !matches!(self.peek().kind, TokenKind::Str(_)) {
             return Err(Diagnostic::new(
                 "expected string literal in #cfg predicate", value_span));
-        };
-        match key.as_str() {
-            "feature" => Ok(CfgPredicate::Feature(value)),
-            "target_os" => Self::cfg_os(value, value_span),
-            other => Err(Diagnostic::new(
-                format!("unknown #cfg key `{}` — expected `feature` or `target_os` \
-                         (composition via `||` `&&` `!`)", other),
-                start)),
         }
+        Err(Diagnostic::new(
+            format!("unknown #cfg key `{key}` — expected `os` or `feature` \
+                     (composition via `||` `&&` `!`)"),
+            start,
+        ))
+    }
+
+    /// D99: a `target_os` / `feature` atom in the old notation. The message
+    /// shows the atom as written and the dotted form that replaces it, so
+    /// the fix is one edit; the span covers the whole atom. In an attribute
+    /// that already holds a dotted atom, the same atom is reported as a
+    /// mixing of the two notations.
+    fn old_cfg_notation(&self, key: &str, start: Span) -> Diagnostic {
+        let old = self.cfg_old_value();
+        let mixed = self.cfg_attr_has_dotted_atom();
+        let Some((value, end)) = old else {
+            let general = if key == "target_os" { "`os.<name>`" } else { "`feature.<name>` or `feature.\"<name>\"`" };
+            return Self::old_cfg_diagnostic(mixed, key, general, start);
+        };
+        let dotted = if key == "target_os" {
+            format!("os.{value}")
+        } else if Self::is_plain_ident(&value) {
+            format!("feature.{value}")
+        } else {
+            // Outside the identifier grammar, or a keyword: the literal
+            // stays, byte for byte.
+            format!("feature.\"{value}\"")
+        };
+        Self::old_cfg_diagnostic(mixed, &format!("{key} = \"{value}\""), &dotted, start.merge(end))
+    }
+
+    fn old_cfg_diagnostic(mixed: bool, written: &str, replacement: &str, span: Span) -> Diagnostic {
+        let message = if mixed {
+            format!("mixed #cfg notation: `{written}` is the old form beside a dotted atom, write {replacement}")
+        } else {
+            format!("old #cfg notation `{written}`, write {replacement}")
+        };
+        Diagnostic::new(message, span)
+    }
+
+    /// The string and span of `key = "value"`: the cursor is just past the
+    /// key, and `=` may sit on another line. `None` when the key
+    /// is bare or is not followed by `=` and a string.
+    fn cfg_old_value(&self) -> Option<(String, Span)> {
+        // `parse_ident` has consumed the key: the cursor is on what follows.
+        let eq = self.cfg_next_token(self.pos)?;
+        if !matches!(self.tokens[eq].kind, TokenKind::Eq) {
+            return None;
+        }
+        let val = self.cfg_next_token(eq + 1)?;
+        match &self.tokens[val].kind {
+            TokenKind::Str(s) => Some((s.clone(), self.tokens[val].span)),
+            _ => None,
+        }
+    }
+
+    /// The first token at or after `i` that is not a newline.
+    fn cfg_next_token(&self, i: usize) -> Option<usize> {
+        (i..self.tokens.len()).find(|&i| !matches!(self.tokens[i].kind, TokenKind::Newline))
+    }
+
+    /// Does the `#cfg(` attribute around the cursor hold a dotted atom
+    /// (`os.linux`, `feature."tls"`)? Then an old-form atom beside it is a
+    /// mixing of the two notations, not merely a file left behind.
+    fn cfg_attr_has_dotted_atom(&self) -> bool {
+        let Some(open) = self.cfg_attr_open() else { return false };
+        let mut i = open + 1;
+        let mut depth = 1usize;
+        while i + 1 < self.tokens.len() {
+            match &self.tokens[i].kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+                TokenKind::Eof => return false,
+                TokenKind::Ident(k) if matches!(k.as_str(), "os" | "feature") => {
+                    if matches!(self.tokens[i + 1].kind, TokenKind::Dot) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Index of the `(` that opens the `#cfg` attribute the cursor is in.
+    fn cfg_attr_open(&self) -> Option<usize> {
+        let mut i = self.pos;
+        let mut depth = 0usize;
+        while i > 0 {
+            i -= 1;
+            match self.tokens[i].kind {
+                TokenKind::RParen => depth += 1,
+                TokenKind::LParen => {
+                    if depth == 0 {
+                        let is_cfg = i >= 2
+                            && matches!(self.tokens[i - 2].kind, TokenKind::Hash)
+                            && matches!(&self.tokens[i - 1].kind, TokenKind::Ident(k) if k == "cfg");
+                        return if is_cfg { Some(i) } else { None };
+                    }
+                    depth -= 1;
+                }
+                TokenKind::Eof => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// A name the lexer reads as one identifier: it can follow the dot bare.
+    fn is_plain_ident(name: &str) -> bool {
+        matches!(
+            crate::lexer::lex(name),
+            Ok(toks) if toks.iter().filter(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof)).count() == 1
+                && matches!(toks[0].kind, TokenKind::Ident(_))
+        )
     }
 
     // ─── imports ─────────────────────────────────────────────────────────
@@ -1753,7 +1927,8 @@ impl Parser {
         // (the same no-silent-reattachment stance as E_DOC_BOTH_FORMS).
         if self.pos > 0
             && matches!(self.peek().kind, TokenKind::DocComment { kind: crate::lexer::DocCommentKind::Outer, .. })
-            && !matches!(self.tokens[self.pos - 1].kind, TokenKind::Newline | TokenKind::Semicolon)
+            && !matches!(self.tokens[self.pos - 1].kind, TokenKind::Newline | TokenKind::Semicolon
+                | TokenKind::DocComment { .. })
         {
             let sp = self.peek().span;
             return Err(Diagnostic::new(
@@ -1764,14 +1939,24 @@ impl Parser {
                 sp,
             ));
         }
+        let before_doc = self.pos;
         let pending_doc =
             self.consume_doc_block_of_kind(crate::lexer::DocCommentKind::Outer);
+
+        if pending_doc.is_some() || self.pos != before_doc {
+            if matches!(self.peek().kind, TokenKind::Eof) {
+                self.warnings.push(Diagnostic::new(
+                    "orphan-doc: no declaration follows this documentation", self.tokens[before_doc].span));
+                return Ok(None);
+            }
+        }
 
         // Plan 42.14 Ф.2: item-level `#cfg(...)`. Парсится ПЕРЕД
         // export/external/realtime/contract attrs. Если predicate inactive
         // для current target/features — item пропускается (return None),
         // но всё равно полностью парсится (для корректного advance токенов).
-        let item_cfg: Option<CfgPredicate> = if matches!(self.peek().kind, TokenKind::Hash)
+        let mut predicates = Vec::new();
+        while matches!(self.peek().kind, TokenKind::Hash)
             && matches!(
                 self.tokens.get(self.pos + 1).map(|t| &t.kind),
                 Some(TokenKind::Ident(name)) if name == "cfg"
@@ -1790,9 +1975,12 @@ impl Parser {
             }
             self.bump(); // )
             self.skip_newlines();
-            Some(pred)
-        } else {
-            None
+            predicates.push(pred);
+        }
+        let item_cfg = match predicates.len() {
+            0 => None,
+            1 => predicates.pop(),
+            _ => Some(CfgPredicate::All(predicates)),
         };
 
         // Plan 45 Ф.3 / D105: doc-атрибуты `#deprecated(...)`, `#since(...)`,
@@ -1840,12 +2028,49 @@ impl Parser {
         // Помечает str-keyed map-тип для D55 map-coercion (`{field: v}`).
         // Парсится ПЕРЕД `export` (консистентно с `#cfg`) и только перед
         // `type`. Контекстный разбор после `#` (не keyword).
-        let (type_attrs, impl_protocols, zero_on_move_attr, pub_to_attr, serde_attrs, no_copy_attr) = self.parse_type_attrs()?;
+        let (mut type_attrs, impl_protocols, zero_on_move_attr, pub_to_attr, serde_attrs, no_copy_attr) = self.parse_type_attrs()?;
+        // D518: storage attributes share a prefix with type attributes. Consume
+        // one only if the following declaration actually binds a module slot.
+        if matches!(self.peek().kind, TokenKind::Hash)
+            && matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "thread")
+            && matches!(self.peek_at(2).kind, TokenKind::LParen)
+            && matches!(&self.peek_at(3).kind, TokenKind::Ident(n) if matches!(n.as_str(), "main" | "same" | "local"))
+        {
+            let span = self.bump().span;
+            self.bump();
+            self.bump();
+            let (mode, _) = self.parse_ident()?;
+            self.expect(&TokenKind::RParen)?;
+            self.skip_newlines();
+            if matches!(self.peek().kind, TokenKind::KwMut)
+                && matches!(mode.as_str(), "main" | "local") && type_attrs.is_empty()
+            {
+                let mut binding = self.parse_ro_mut_binding(true)?;
+                binding.thread_storage = Some(if mode == "main" {
+                    ThreadStorage::Main
+                } else {
+                    ThreadStorage::Local
+                });
+                if !matches!(binding.pattern, Pattern::Ident { .. }) {
+                    return Err(Diagnostic::new("[E_THREAD_STORAGE] a thread slot requires a single name", span));
+                }
+                return Ok(Some(Item::Let(binding)));
+            }
+            match mode.as_str() {
+                "main" => type_attrs.push(TypeAttr::ThreadMain),
+                "same" => type_attrs.push(TypeAttr::ThreadSame),
+                _ => return Err(Diagnostic::new("[E_THREAD_STORAGE] #thread(local) requires a module variable", span)),
+            }
+        }
 
         // Plan 110.7.3.a: pre-parse #cancel_safe здесь чтобы canonical
         // form `#cancel_safe\nexternal fn ...` работала (attribute может
         // стоять перед `external`). Дополнительный pass позже подберёт
         // attribute если он был между `external` и `fn`.
+        let mut owner = None;
+        let mut blocking_attr = false;
+        let mut exclusive = None;
+        while self.parse_safety_attr(&mut owner, &mut exclusive, &mut blocking_attr)? {}
         let pre_cancel_safe = self.parse_cancel_safe_attr();
         // Plan 214 (D429): pre-parse `#coerce` here too — mirrors
         // `pre_cancel_safe` exactly. Authors write `#coerce` on its own line
@@ -1858,10 +2083,7 @@ impl Parser {
         // "`#coerce` is only valid before `fn`" once the post-export loop
         // finally consumes it with `export` now stuck in between.
         let pre_coerce = self.parse_coerce_attr();
-        // A-V10 (D441 §5 №167 closure): pre-parse `#thread_affine` here too —
-        // mirrors `pre_cancel_safe`/`pre_coerce` exactly (attribute may be
-        // written on its own line before `export`/`extern`).
-        let pre_thread_affine = self.parse_thread_affine_attr();
+        self.reject_thread_affine()?;
         // Канон владельца (2026-07-31): ВСЕ атрибуты — ПЕРЕД `export`.
         // Contract-attrs (#verify/#unverified/#verify_timeout/#pure/#trusted)
         // раньше парсились только ПОСЛЕ export — отсюда аномалия
@@ -1877,6 +2099,7 @@ impl Parser {
         //   `priv`  (bare)     → error: bare top-level priv not supported (this plan)
         //   `priv(<other>)`    → error: E_PRIV_QUALIFIER (unknown qualifier)
         // `file` is NOT a keyword → matched as `Ident("file")` inside `priv(...)`.
+        let visibility_span = self.peek().span;
         let mut file_private = false;
         if matches!(self.peek().kind, TokenKind::KwPriv) {
             let priv_sp = self.peek().span;
@@ -1930,6 +2153,7 @@ impl Parser {
         // Plan 91.12 Ф.-1 (D282): `extern "nova" fn` / `extern "C" fn` — canonical FFI syntax.
         // `external fn` keyword retracted (E_EXTERNAL_FN_RETRACTED): use `extern "nova" fn`.
         // `external type X` retracted (E_EXTERNAL_TYPE_RETRACTED); types/mod.rs enforces this.
+        while self.parse_safety_attr(&mut owner, &mut exclusive, &mut blocking_attr)? {}
         let (is_external, extern_abi) = if self.eat(&TokenKind::KwExternal).is_some() {
             // `external type X` — let parse proceed; types/mod.rs emits E_EXTERNAL_TYPE_RETRACTED.
             // `external fn` — hard error here.
@@ -1998,21 +2222,16 @@ impl Parser {
         // `#realtime` / `#realtime nogc` префикс перед `fn`. Атрибуты — через `#`
         // (а не `@`, чтобы не конфликтовать с receiver-prefix `@field`).
         // Парсим в RealtimeAttr enum, передаём в parse_fn.
-        // Plan 113 (D172): `#blocking` — fn-level threadpool offload attr.
-        // Both `#realtime` and `#blocking` may appear before `fn` in either order.
-        // Plan 110.7.3.a: parse #cancel_safe / #realtime / #blocking в любом
+        // Plan 113 (D172): `#thread(pool)` — fn-level threadpool offload attr.
+        // Both `#realtime` and `#thread(pool)` may appear before `fn` in either order.
+        // Plan 110.7.3.a: parse #cancel_safe / #realtime / #thread(pool) в любом
         // порядке. Iterate пока хотя бы один pattern matches. Pre-seed
         // cancel_safe_attr с pre_cancel_safe (consumed выше до eat KwExternal).
         let mut realtime_attr = self.parse_realtime_attr()?;
-        let mut blocking_attr = self.parse_blocking_attr();
         let mut cancel_safe_attr = pre_cancel_safe || self.parse_cancel_safe_attr();
         // Plan 214 (D429): `#coerce` — declares an implicit zero-cost conversion.
         // Parsed alongside the other leading `#`-attributes (any order, same loop).
         let mut coerce_attr = pre_coerce || self.parse_coerce_attr();
-        // A-V10 (D441 §5 №167 closure): `#thread_affine` — parsed alongside
-        // the other leading `#`-attributes (any order, same loop), same
-        // contextual-Ident path as `#cancel_safe`/`#coerce`.
-        let mut thread_affine_attr = pre_thread_affine || self.parse_thread_affine_attr();
         loop {
             let mut progressed = false;
             if matches!(realtime_attr, RealtimeAttr::None) {
@@ -2022,10 +2241,6 @@ impl Parser {
                     progressed = true;
                 }
             }
-            if !blocking_attr && self.parse_blocking_attr() {
-                blocking_attr = true;
-                progressed = true;
-            }
             if !cancel_safe_attr && self.parse_cancel_safe_attr() {
                 cancel_safe_attr = true;
                 progressed = true;
@@ -2034,11 +2249,19 @@ impl Parser {
                 coerce_attr = true;
                 progressed = true;
             }
-            if !thread_affine_attr && self.parse_thread_affine_attr() {
-                thread_affine_attr = true;
-                progressed = true;
-            }
+            progressed |= self.parse_safety_attr(&mut owner, &mut exclusive, &mut blocking_attr)?;
+            self.reject_thread_affine()?;
             if !progressed { break; }
+        }
+        if let Some((_, _, span)) = &exclusive {
+            if !matches!(self.peek().kind, TokenKind::KwFn) {
+                return Err(Diagnostic::new("[E_EXCLUSIVE_CONTRACT] expected an extern function", *span));
+            }
+        }
+        if let Some((_, span)) = &owner {
+            if !matches!(self.peek().kind, TokenKind::KwFn) {
+                return Err(Diagnostic::new("[E_OWNER_CONTRACT] expected a function declaration", *span));
+            }
         }
         if !matches!(realtime_attr, RealtimeAttr::None)
             && !matches!(self.peek().kind, TokenKind::KwFn)
@@ -2056,7 +2279,7 @@ impl Parser {
         {
             let span = self.peek().span;
             return Err(Diagnostic::new(
-                "`#blocking` is only valid before `fn`",
+                "`#thread(pool)` is only valid before `fn`",
                 span,
             ));
         }
@@ -2067,30 +2290,6 @@ impl Parser {
             let span = self.peek().span;
             return Err(Diagnostic::new(
                 "`#coerce` requires a function or a sum type",
-                span,
-            ));
-        }
-        if thread_affine_attr
-            && !matches!(self.peek().kind, TokenKind::KwFn)
-            && !matches!(self.peek().kind, TokenKind::Hash)
-        {
-            let span = self.peek().span;
-            return Err(Diagnostic::new(
-                "`#thread_affine` is only valid before `fn`",
-                span,
-            ));
-        }
-        // A-V10 (D441 §5 №167 closure): `#thread_affine` marks a leaf that
-        // is unsafe to call off its ORIGINAL OS thread (thread-affine/
-        // non-reentrant C-side state) — only meaningful on the FFI boundary
-        // itself, an `extern` fn (no Nova-level body to mark instead).
-        if thread_affine_attr && !is_external {
-            let span = self.peek().span;
-            return Err(Diagnostic::new(
-                "[E_THREAD_AFFINE_NOT_EXTERN] `#thread_affine` is only valid on \
-                 `extern` fn declarations (D441 §5 №167: it marks an M:N-unsafe \
-                 leaf — a C-side call bound to its calling OS thread — and only \
-                 an FFI boundary can make that promise).",
                 span,
             ));
         }
@@ -2182,6 +2381,9 @@ impl Parser {
             && !matches!(self.peek().kind, TokenKind::KwType)
         {
             let span = self.peek().span;
+            if type_attrs.iter().any(|a| matches!(a, TypeAttr::FromItems(_))) {
+                return Err(crate::from_items::target_error(span));
+            }
             return Err(Diagnostic::new(
                 "`#from_fields` / `#from_pairs` / `#zero_on_move` / `#pub_to` / `#serde` / `#no_copy` are only valid before `type`",
                 span,
@@ -2216,7 +2418,7 @@ impl Parser {
             ));
         }
         let parsed = match self.peek().kind {
-            TokenKind::KwFn => Item::Fn(self.parse_fn(is_export, is_external, extern_abi, realtime_attr, blocking_attr, thread_affine_attr, cancel_safe_attr, coerce_attr, impl_protocols, contract_attrs, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?),
+            TokenKind::KwFn => Item::Fn(self.parse_fn(owner, exclusive, is_export, is_external, extern_abi, realtime_attr, blocking_attr, cancel_safe_attr, coerce_attr, impl_protocols, contract_attrs, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?),
             TokenKind::KwType => {
                 let mut decl = self.parse_type_decl(is_export, is_external, type_attrs, impl_protocols, zero_on_move_attr, pub_to_attr, serde_attrs, no_copy_attr, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?;
                 if coerce_attr {
@@ -2310,18 +2512,8 @@ impl Parser {
                     Item::Let(self.parse_ro_mut_binding(false)?)
                 }
             }
-            // Plan 114 (D184): `mut X = expr` запрещён на module-level
-            // (module-level mutable global — anti-pattern).
-            TokenKind::KwMut => {
-                return Err(Diagnostic::new(
-                    "[E_MUT_AT_MODULE_LEVEL] `mut X = expr` is not allowed at \
-                     module level — module-level mutable globals are an \
-                     anti-pattern. Use `ro X = …` for runtime constants, \
-                     `const X = …` for compile-time, or wrap mutable state in \
-                     a record type (Plan 114 D184).".to_string(),
-                    self.peek().span,
-                ));
-            }
+            // D518: the declared type may be defined later in this module.
+            TokenKind::KwMut => Item::Let(self.parse_ro_mut_binding(true)?),
             // Plan 114 (D184): `consume X = expr` запрещён на module-level
             // (consume-obligation требует scope-exit; module-level scope
             // никогда не выходит — ill-formed).
@@ -2398,6 +2590,13 @@ impl Parser {
             }
         };
 
+        if file_private && matches!(&parsed, Item::Fn(f) if f.receiver.is_some()) {
+            return Err(Diagnostic::new(
+                "[E_PRIV_QUALIFIER] `priv(file)` cannot qualify a method (D307). Remove the modifier.",
+                visibility_span,
+            ));
+        }
+
         // D495 keeps inactive functions with their predicate and file identity.
         if let Some(pred) = item_cfg {
             let target = crate::imports::current_target_os();
@@ -2441,19 +2640,90 @@ impl Parser {
         Ok(if nogc { RealtimeAttr::RealtimeNogc } else { RealtimeAttr::Realtime })
     }
 
-    /// Plan 113 (D172): parse `#blocking` attribute перед fn-declaration.
-    /// Returns true if `#blocking` was present, false otherwise.
-    fn parse_blocking_attr(&mut self) -> bool {
-        if !matches!(self.peek().kind, TokenKind::Hash) {
-            return false;
+    fn parse_safety_attr(
+        &mut self,
+        owner: &mut Option<(OwnerContract, Span)>,
+        exclusive: &mut Option<(bool, Vec<String>, Span)>,
+        pool: &mut bool,
+    ) -> Result<bool, Diagnostic> {
+        if matches!(self.peek().kind, TokenKind::Hash) {
+            let name = match &self.peek_at(1).kind {
+                TokenKind::Ident(n) => n.as_str(),
+                TokenKind::KwBlocking => "blocking",
+                _ => return Ok(false),
+            };
+            let replacement = match name {
+                "blocking" => Some("#thread(pool)"),
+                "os_thread" => Some("#thread(new)"),
+                "owner_create" => Some("#thread(create, main) or #thread(create, same)"),
+                "owner_use" => Some("#thread(use, parameter)"),
+                _ => None,
+            };
+            if let Some(new) = replacement {
+                return Err(Diagnostic::new(format!(
+                    "[E_THREAD_REPLACED] removed `#{name}`, use {new}"), self.peek().span));
+            }
+            if matches!(name, "exclusive_use" | "exclusive_fresh") {
+                let fresh = name == "exclusive_fresh";
+                let span = self.peek().span;
+                if exclusive.is_some() {
+                    return Err(Diagnostic::new("[E_EXCLUSIVE_CONTRACT] only one access contract is allowed", span));
+                }
+                self.bump();
+                self.bump();
+                self.expect(&TokenKind::LParen)?;
+                let mut names = Vec::new();
+                if !matches!(self.peek().kind, TokenKind::RParen) {
+                    loop {
+                        names.push(self.parse_ident()?.0);
+                        if self.eat(&TokenKind::Comma).is_none() { break; }
+                    }
+                }
+                self.expect(&TokenKind::RParen)?;
+                *exclusive = Some((fresh, names, span));
+                self.skip_newlines();
+                return Ok(true);
+            }
+            if name != "thread" { return Ok(false); }
+            let span = self.peek().span;
+            self.bump();
+            self.bump();
+            self.expect(&TokenKind::LParen)?;
+            let (mode, _) = self.parse_ident()?;
+            if mode == "pool" {
+                if *pool {
+                    return Err(Diagnostic::new("[E_OWNER_CONTRACT] duplicate pool placement", span));
+                }
+                self.expect(&TokenKind::RParen)?;
+                self.skip_newlines();
+                *pool = true;
+                return Ok(true);
+            }
+            if let Some((_, first)) = owner {
+                return Err(Diagnostic::new("[E_OWNER_CONTRACT] only one owner contract is allowed", *first));
+            }
+            let contract = match mode.as_str() {
+                "new" => OwnerContract::OsThread,
+                "create" | "use" => {
+                    self.expect(&TokenKind::Comma)?;
+                    let (arg, _) = self.parse_ident()?;
+                    match (mode.as_str(), arg.as_str()) {
+                        ("use", _) => OwnerContract::Use(arg),
+                        (_, "main") => OwnerContract::CreateMain,
+                        (_, "same") => OwnerContract::CreateCurrent,
+                        _ => return Err(Diagnostic::new(
+                            "[E_OWNER_CONTRACT] expected `#thread(create, main)` or `#thread(create, same)`", span)),
+                    }
+                }
+                _ => return Err(Diagnostic::new(
+                    "[E_OWNER_CONTRACT] function placement requires #thread(new) or #thread(pool)", span)),
+            };
+            self.expect(&TokenKind::RParen)?;
+            *owner = Some((contract, span));
+            self.skip_newlines();
+            return Ok(true);
         }
-        if !matches!(self.peek_at(1).kind, TokenKind::KwBlocking) {
-            return false;
-        }
-        self.bump(); // #
-        self.bump(); // blocking
-        self.skip_newlines();
-        true
+        Ok(false)
     }
 
     /// Plan 110.7.3.a (D188 §FFI): parse `#cancel_safe` attribute перед
@@ -2495,25 +2765,16 @@ impl Parser {
         }
     }
 
-    /// A-V10 (D441 §5 №167 closure): parse `#thread_affine` attribute перед
-    /// `extern fn`-declaration. `thread_affine` — обычный identifier (не
-    /// keyword в lexer'е), парсится контекстно после `#`, тем же путём, что
-    /// `cancel_safe`/`coerce` выше (мирроринг `#blocking`'s file-attribute
-    /// slot, но без нового lexer-keyword — не нужен для одного контекстного
-    /// имени). Returns true if the attribute was present.
-    fn parse_thread_affine_attr(&mut self) -> bool {
-        if !matches!(self.peek().kind, TokenKind::Hash) {
-            return false;
+    fn reject_thread_affine(&self) -> Result<(), Diagnostic> {
+        if matches!(self.peek().kind, TokenKind::Hash)
+            && matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "thread_affine")
+        {
+            return Err(Diagnostic::new(
+                "[E_THREAD_AFFINE_REMOVED] `#thread_affine` was removed in 0.1.19 (D441). For OS thread affinity declare `SameThread` in the effect row. Use `Exclusive` only for exclusive access.",
+                self.peek().span,
+            ));
         }
-        match &self.peek_at(1).kind {
-            TokenKind::Ident(n) if n == "thread_affine" => {
-                self.bump(); // #
-                self.bump(); // thread_affine
-                self.skip_newlines();
-                true
-            }
-            _ => false,
-        }
+        Ok(())
     }
 
     /// Plan 33.1 (D24): contract-related атрибуты перед fn-declaration.
@@ -3139,6 +3400,24 @@ impl Parser {
         Ok(attrs)
     }
 
+    /// D511/D516 share the bare type-name argument grammar.
+    fn parse_items_attribute(&mut self) -> Result<Option<String>, Diagnostic> {
+        self.bump(); // #
+        self.bump(); // from_items
+        if self.eat(&TokenKind::LParen).is_none() {
+            return Ok(None);
+        }
+        let name = match &self.peek().kind {
+            TokenKind::Ident(n) => n.clone(),
+            _ => return Err(crate::from_items::target_error(self.peek().span)),
+        };
+        self.bump();
+        if self.eat(&TokenKind::RParen).is_none() {
+            return Err(crate::from_items::target_error(self.peek().span));
+        }
+        Ok(Some(name))
+    }
+
     /// Plan 52 Ф.1 (D108): атрибуты-маркеры перед `type`-декларацией.
     /// Plan 91.9 (D186): `#impl(P1 + P2 + ...)` — protocol opt-in список.
     ///
@@ -3190,6 +3469,18 @@ impl Parser {
                     self.bump(); // #
                     self.bump(); // from_fields
                     attrs.push(crate::ast::TypeAttr::FromFields);
+                }
+                "from_items" => {
+                    // D511 (plan 300): `#from_items` / `#from_items(Builder)`.
+                    let hash_span = self.peek().span;
+                    if attrs.iter().any(|a| matches!(a, crate::ast::TypeAttr::FromItems(_))) {
+                        return Err(Diagnostic::new(
+                            "[E_FROM_ITEMS_DUP] duplicate `#from_items` attribute",
+                            hash_span,
+                        ));
+                    }
+                    let builder = self.parse_items_attribute()?;
+                    attrs.push(crate::ast::TypeAttr::FromItems(builder));
                 }
                 "from_pairs" => {
                     if attrs.contains(&crate::ast::TypeAttr::FromPairs) {
@@ -3758,17 +4049,14 @@ impl Parser {
 
     // ─── fn ──────────────────────────────────────────────────────────────
 
-    fn parse_fn(&mut self, is_export: bool, is_external: bool, extern_abi: Option<String>, realtime_attr: RealtimeAttr, blocking_attr: bool, thread_affine_attr: bool, cancel_safe_attr: bool, coerce_attr: bool, impl_protocols: Vec<String>, contract_attrs: ContractAttrs, doc: Option<crate::ast::DocBlock>, doc_attrs: Vec<crate::ast::DocAttr>, file_private: bool) -> Result<FnDecl, Diagnostic> {
+    fn parse_fn(&mut self, owner: Option<(OwnerContract, Span)>, exclusive: Option<(bool, Vec<String>, Span)>, is_export: bool, is_external: bool, extern_abi: Option<String>, realtime_attr: RealtimeAttr, blocking_attr: bool, cancel_safe_attr: bool, coerce_attr: bool, impl_protocols: Vec<String>, contract_attrs: ContractAttrs, doc: Option<crate::ast::DocBlock>, doc_attrs: Vec<crate::ast::DocAttr>, file_private: bool) -> Result<FnDecl, Diagnostic> {
         let start = self.peek().span;
         self.expect(&TokenKind::KwFn)?;
 
-        // Plan 101.1 / D145: `fn[T] ReceiverType @method` префикс — generic
-        // declaration для receiver'ов без carrier-brackets (`[]T`, bare T,
-        // tuple `(T, U)`). Detection: `[` сразу после `fn` + identifier (НЕ `]`,
-        // т.к. `[]T` — slice-receiver case ниже).
-        //
-        // Example: `fn[T] []T @push(a T) { ... }` — T декларирован prefix'ом,
-        // потом используется в `[]T` receiver и `(a T)` param.
+        let mut inputs = self.gen_inputs();
+        // A leading list still belongs to a free function or a nominal
+        // carrier. D514 rejects it only after identifying a receiver.
+        let prefix_lbracket = self.peek().span;
         let mut prefix_generics: Vec<GenericParam> = Vec::new();
         if matches!(self.peek().kind, TokenKind::LBracket)
             && !matches!(self.peek_at(1).kind, TokenKind::RBracket)
@@ -3789,7 +4077,20 @@ impl Parser {
         // `Named{Vec,[Named{Vec,[Named T]}]}` for `Vec[Vec[T]]`) so the
         // monomorphizer can bind a receiver typevar at ANY nesting depth.
         let mut receiver_structured_ty: Option<TypeRef> = None;
-        if matches!(self.peek().kind, TokenKind::LBracket)
+        if matches!(self.peek().kind, TokenKind::LParen) {
+            let ty = self.parse_receiver_element(Some(&mut inputs))?;
+            let TypeRef::Tuple(elements, _) = &ty else {
+                return Err(Diagnostic::new(
+                    "[E_TUPLE_RECEIVER] a tuple receiver needs at least two elements, e.g. `fn (gen[T], gen[U]) @swap()`",
+                    ty.span(),
+                ));
+            };
+            first_ident = crate::ast::tuple_receiver_key(elements.len());
+            first_span = ty.span();
+            receiver_structured_ty = Some(ty);
+        } else if self.at_gen_receiver() {
+            (first_ident, first_span) = self.gen_input(&mut inputs)?;
+        } else if matches!(self.peek().kind, TokenKind::LBracket)
             && matches!(self.peek_at(1).kind, TokenKind::RBracket)
         {
             let lb = self.bump().span;
@@ -3803,7 +4104,7 @@ impl Parser {
             // receiver, e.g. `[]T.deserialize[D Deserializer](...)`) must NOT
             // be folded into the element type as a dotted qualified path.
             self.receiver_elem_ctx = true;
-            let elem_ty = self.parse_type()?;
+            let elem_ty = self.parse_receiver_element(Some(&mut inputs))?;
             let elem_span = elem_ty.span();
             // Full structured receiver type = outer Array wrapping whatever
             // `parse_type` produced (which already nests every inner `[]`).
@@ -3853,6 +4154,7 @@ impl Parser {
             }
         }
 
+        inputs.finish_receiver();
         let receiver: Option<Receiver>;
         let name: String;
         let mut fn_generics: Vec<GenericParam> = Vec::new();
@@ -3911,6 +4213,13 @@ impl Parser {
                 consume: receiver_consume,
                 span: first_span,
             });
+            if !prefix_generics.is_empty() {
+                if let Some(error) = self.receiver_prefix_error(
+                    &prefix_generics, receiver.as_ref().expect("receiver parsed"), prefix_lbracket,
+                ) {
+                    return Err(error);
+                }
+            }
             let (n, _) = self.parse_ident()?;
             name = n;
         } else {
@@ -3919,6 +4228,7 @@ impl Parser {
             // bounds), а `first_ident` — имя.
             receiver = None;
             name = first_ident;
+            for g in &generics_first_decl { gen::check_name(&g.name, g.span)?; }
             fn_generics.extend(generics_first_decl);
         }
 
@@ -3947,7 +4257,7 @@ impl Parser {
         self.expect(&TokenKind::LParen)?;
         let mut params = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RParen) {
-            params.push(self.parse_param()?);
+            params.push(self.parse_param_inner(Some(&mut inputs))?);
             if !matches!(self.peek().kind, TokenKind::RParen) {
                 self.expect(&TokenKind::Comma)?;
                 self.skip_newlines();
@@ -4054,7 +4364,7 @@ impl Parser {
                     let consume_span = self.peek().span;
                     return Err(return_consume_prefix_retracted_error(consume_span));
                 }
-                let rt = self.parse_type()?;
+                let rt = self.parse_decl_result()?;
                 // [M-redundant-param-ro-diagnostic] (Plan 172.13 batch 4,
                 // D246 amendment): `-> mut T` — redundant `mut` in return
                 // position (returned value is caller-owned; the caller's
@@ -4197,7 +4507,7 @@ impl Parser {
             let last_span = self.tokens[self.pos.saturating_sub(1)].span;
             (FnBody::External, last_span)
         } else {
-            let b = self.parse_fn_body()?;
+            let b = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_fn_body)?;
             let s = match &b {
                 FnBody::Expr(e) => e.span,
                 FnBody::Block(bk) => bk.span,
@@ -4207,6 +4517,65 @@ impl Parser {
         };
         // Plan 51 Ф.2: `=>`-тело — record-литерал ⇒ тип ровно один раз.
         Self::check_record_lit_type_once(&return_type, receiver.as_ref(), &body)?;
+        if blocking_attr || matches!(&owner, Some((OwnerContract::OsThread, _))) {
+            for effect in &effects {
+                if let TypeRef::Named { path, span, .. } = effect {
+                    if path.len() == 1 && path[0] == "MainThread" {
+                        return Err(Diagnostic::new(
+                            "[E_OWNER_CONTRACT] MainThread conflicts with a pool or new thread entry", *span));
+                    }
+                }
+            }
+        }
+        if let Some((contract, span)) = &owner {
+            let invalid = |reason: &str| Diagnostic::new(format!("[E_OWNER_CONTRACT] {reason}"), *span);
+            if matches!(contract, OwnerContract::OsThread) {
+                if name == "main" && receiver.is_none() {
+                    return Err(invalid("main is the process entry and cannot be a `#thread(new)` entry"));
+                }
+                if is_external || blocking_attr || !matches!(realtime_attr, RealtimeAttr::None) {
+                    return Err(invalid("`#thread(new)` requires a Nova body without `#thread(pool)` or `#realtime`"));
+                }
+            } else {
+                if !is_external || !effects.iter().any(|e| matches!(e, TypeRef::Named { path, .. }
+                    if path.len() == 1 && path[0] == "SameThread")) {
+                    return Err(invalid("owner contracts require an extern function with SameThread"));
+                }
+                match contract {
+                    OwnerContract::Use(param) if !params.iter().any(|p| &p.name == param) =>
+                        return Err(invalid("`#thread(use, ...)` must name a resource parameter")),
+                    OwnerContract::CreateMain | OwnerContract::CreateCurrent
+                        if matches!(return_type, None | Some(TypeRef::Unit(_) | TypeRef::Tuple(..))) =>
+                        return Err(invalid("`#thread(create, ...)` requires a single resource result")),
+                    _ => {}
+                }
+            }
+        }
+        let exclusive_contract = if let Some((fresh, names, span)) = exclusive {
+            let invalid = |reason: &str| Diagnostic::new(format!("[E_EXCLUSIVE_CONTRACT] {reason}"), span);
+            if !is_external || !effects.iter().any(|e| matches!(e, TypeRef::Named { path, .. }
+                if path.len() == 1 && path[0] == "Exclusive")) {
+                return Err(invalid("access contracts require an extern function with Exclusive"));
+            }
+            if fresh && matches!(return_type, None | Some(TypeRef::Unit(_) | TypeRef::Tuple(..))) {
+                return Err(invalid("`#exclusive_fresh` requires one resource result"));
+            }
+            if !fresh && names.is_empty() {
+                return Err(invalid("`#exclusive_use` requires at least one resource parameter"));
+            }
+            let mut inputs = Vec::new();
+            for name in names {
+                let Some(i) = params.iter().position(|p| p.name == name) else {
+                    return Err(invalid("unknown resource parameter"));
+                };
+                if inputs.contains(&i) || params[i].is_variadic {
+                    return Err(invalid("resource parameters must be distinct and non-variadic"));
+                }
+                inputs.push(i);
+            }
+            Some(ExclusiveContract { inputs, fresh })
+        } else { None };
+        self.finish_inputs(inputs, &mut fn_generics, receiver.as_ref())?;
         Ok(FnDecl {
             return_isolated,
             doc,
@@ -4226,9 +4595,8 @@ impl Parser {
             span: start.merge(end_span),
             realtime_attr,
             blocking_attr,
-            // A-V10 (D441 §5 №167 closure): `#thread_affine` ведущий атрибут
-            // перед `extern fn`.
-            thread_affine_attr,
+            exclusive_contract,
+            owner_contract: owner.map(|(contract, _)| contract),
             cancel_safe_attr,
             // Plan 214 (D429): `#coerce` ведущий атрибут перед `fn`.
             coerce_attr,
@@ -4288,6 +4656,10 @@ impl Parser {
     }
 
     fn parse_param(&mut self) -> Result<Param, Diagnostic> {
+        self.parse_param_inner(None)
+    }
+
+    fn parse_param_inner(&mut self, inputs: Option<&mut gen::Inputs>) -> Result<Param, Diagnostic> {
         // Plan 238 Ф.3 (D446 §4/§5 амендмент): `#fiber_safe name Type` —
         // explicit annotation, parsed FIRST (before `...`/`ro`/`const`/
         // `consume`/`mut`), same contextual-after-`#` convention as
@@ -4500,7 +4872,13 @@ impl Parser {
             ));
         }
         let ty = {
-            let inner = self.parse_type()?;
+            let inner = match inputs {
+                Some(vars) if self.at_gen() => {
+                    let (name, span) = self.gen_input(vars)?;
+                    TypeRef::Named { path: vec![name], generics: vec![], span }
+                }
+                _ => self.parse_type()?,
+            };
             // D53 retires inline value parameters. D72 bounds use a separate parser.
             if let TypeRef::Protocol { span, .. } = &inner {
                 return Err(Diagnostic::new(
@@ -4587,7 +4965,7 @@ impl Parser {
     /// Plan 238 Ф.3 (D446 §4/§5 амендмент): parse `#fiber_safe` attribute
     /// перед a parameter. `fiber_safe` — обычный identifier (не keyword в
     /// lexer'е), парсится контекстно после `#`, тем же путём, что
-    /// `cancel_safe`/`coerce`/`thread_affine` выше. Returns true if the
+    /// `cancel_safe`/`coerce` выше. Returns true if the
     /// attribute was present.
     fn parse_fiber_safe_attr(&mut self) -> bool {
         if !matches!(self.peek().kind, TokenKind::Hash) {
@@ -4748,6 +5126,11 @@ impl Parser {
         } else {
             Vec::new()
         };
+
+        if name == "gen" && !generics.is_empty() {
+            return Err(Diagnostic::new(
+                "[E_GEN_TYPE_NAME] `gen[...]` declares a generic parameter. Rename this type or alias and its uses to `Gen` (D30)", name_span));
+        }
 
         // Plan 100.1 (D133 / D1): `type X consume { ... }` — type-level
         // must-be-consumed marker. После имени и generics, перед body.
@@ -6073,6 +6456,22 @@ impl Parser {
                     sp,
                 ));
             }
+            let mut items_builder = None;
+            while matches!(self.peek().kind, TokenKind::Hash)
+                && matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "from_items")
+            {
+                let span = self.peek().span;
+                if !is_protocol {
+                    return Err(crate::from_items::target_error(span));
+                }
+                if items_builder.is_some() {
+                    return Err(Diagnostic::new("[E_FROM_ITEMS_DUP] duplicate `#from_items` attribute", span));
+                }
+                let name = self.parse_items_attribute()?
+                    .ok_or_else(|| crate::from_items::target_error(span))?;
+                items_builder = Some(RequirementBuilder { name, span, expression_default: false });
+                self.skip_newlines();
+            }
             // Plan 214 (D429 R15): `#coerce` on a protocol/effect method REQUIREMENT
             // is rejected outright — an attribute on a requirement would hand a pair
             // to EVERY implementor (mass R3/R11 conflicts). `#coerce` is only legal on
@@ -6232,8 +6631,9 @@ impl Parser {
             }
 
             let (name, name_span) = self.parse_ident()?;
+            let mut inputs = self.gen_inputs();
             // Plan 15 (D72): generics — declaration form с optional bounds.
-            let generics: Vec<GenericParam> = if matches!(self.peek().kind, TokenKind::LBracket) {
+            let mut generics: Vec<GenericParam> = if matches!(self.peek().kind, TokenKind::LBracket) {
                 self.parse_generic_decl_params()?
             } else {
                 Vec::new()
@@ -6241,7 +6641,7 @@ impl Parser {
             self.expect(&TokenKind::LParen)?;
             let mut params = Vec::new();
             while !matches!(self.peek().kind, TokenKind::RParen) {
-                params.push(self.parse_param()?);
+                params.push(self.parse_param_inner(Some(&mut inputs))?);
                 if self.eat(&TokenKind::Comma).is_none() {
                     break;
                 }
@@ -6252,7 +6652,7 @@ impl Parser {
             let mut return_isolated = false;
             let return_type = if self.eat(&TokenKind::Arrow).is_some() {
                 return_isolated = self.eat_signature_attr("isolated").is_some();
-                Some(self.parse_type()?)
+                Some(self.parse_decl_result()?)
             } else {
                 None
             };
@@ -6301,13 +6701,16 @@ impl Parser {
             // метод abstract (implementer ОБЯЗАН реализовать).
             self.skip_newlines();
             let default_body: Option<Block> = if matches!(self.peek().kind, TokenKind::FatArrow) {
+                if let Some(attr) = &mut items_builder {
+                    attr.expression_default = true;
+                }
                 self.bump(); // =>
                 let expr = self.parse_expr()?;
                 let span = expr.span;
                 Some(Block {
                     stmts: vec![],
                     trailing: Some(Box::new(expr)),
-                    span, is_unsafe: false
+                    span, placement: None, is_unsafe: false
                 })
             } else if matches!(self.peek().kind, TokenKind::LBrace) {
                 Some(self.parse_block()?)
@@ -6325,7 +6728,9 @@ impl Parser {
                     name_span.merge(end),
                 ));
             }
+            self.finish_inputs(inputs, &mut generics, None)?;
             methods.push(EffectMethod {
+                items_builder,
                 return_isolated,
                 name,
                 generics,
@@ -6556,6 +6961,7 @@ impl Parser {
             ty,
             value,
             span,
+            thread_storage: None,
             is_ghost,
             consume: false,
         })
@@ -6713,6 +7119,7 @@ impl Parser {
             ty,
             value,
             span,
+            thread_storage: None,
             is_ghost: false,
             consume: true,
         }))
@@ -6788,7 +7195,7 @@ impl Parser {
                 stmts: vec![scope_stmt],
                 trailing: None,
                 span: scope_span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
         }
         // После цикла `inner_body` — Block с ровно ОДНИМ stmt: самый
@@ -7031,6 +7438,7 @@ impl Parser {
             ty,
             value,
             span,
+            thread_storage: None,
             is_ghost,
             consume: false,
         })
@@ -7419,7 +7827,7 @@ impl Parser {
                 name,
                 setup: Vec::new(),
                 // Placeholder — never used когда groups непустой.
-                measure_body: Block { stmts: Vec::new(), trailing: None, span: brace_open.merge(brace_close), is_unsafe: false },
+                measure_body: Block { stmts: Vec::new(), trailing: None, span: brace_open.merge(brace_close), placement: None, is_unsafe: false },
                 teardown: Vec::new(),
                 params,
                 groups,
@@ -7632,6 +8040,13 @@ impl Parser {
     // ─── types ───────────────────────────────────────────────────────────
 
     fn parse_type(&mut self) -> Result<TypeRef, Diagnostic> {
+        self.parse_receiver_element(None)
+    }
+
+    /// D514: only the tuple and array arms propagate receiver declarations.
+    /// A named carrier and the bounds of a binder use ordinary type syntax.
+    /// Keeping this borrowed context on the stack also scopes error recovery.
+    fn parse_receiver_element(&mut self, mut inputs: Option<&mut gen::Inputs>) -> Result<TypeRef, Diagnostic> {
         let start = self.peek().span;
         // **Plan 138.5 (2026-06-11):** capture-and-clear the pointee context.
         // Only an immediately-enclosing `*` (Star arm) sets `pointee_ctx`
@@ -7645,6 +8060,12 @@ impl Parser {
         // same pattern as `is_pointee` above — see `receiver_elem_ctx` doc.
         let no_dotted_path = self.receiver_elem_ctx;
         self.receiver_elem_ctx = false;
+        if let Some(vars) = inputs.as_deref_mut() {
+            if self.at_gen() {
+                let (name, span) = self.gen_input(vars)?;
+                return Ok(TypeRef::Named { path: vec![name], generics: Vec::new(), span });
+            }
+        }
         match self.peek().kind {
             // Plan 184 (D326-ревизия, 2026-07-07): `ref` — ОГРАНИЧЕННЫЙ тип
             // (аналог C++ `T&`), а НЕ «режим передачи». Парсер принимает `ref T`
@@ -7880,13 +8301,13 @@ impl Parser {
                     // recursive inner call so the no-dotted-path restriction
                     // survives further `[]`/`[N]` nesting (`[][]T.method`).
                     self.receiver_elem_ctx = no_dotted_path;
-                    let inner = self.parse_type()?;
+                    let inner = self.parse_receiver_element(inputs)?;
                     let span = start.merge(inner.span());
                     Ok(TypeRef::FixedArray(n as usize, Box::new(inner), span))
                 } else {
                     self.expect(&TokenKind::RBracket)?;
                     self.receiver_elem_ctx = no_dotted_path;
-                    let inner = self.parse_type()?;
+                    let inner = self.parse_receiver_element(inputs)?;
                     let span = start.merge(inner.span());
                     Ok(TypeRef::Array(Box::new(inner), span))
                 }
@@ -7897,9 +8318,9 @@ impl Parser {
                     let end = self.bump().span;
                     return Ok(TypeRef::Unit(start.merge(end)));
                 }
-                let mut tys = vec![self.parse_type()?];
+                let mut tys = vec![self.parse_receiver_element(inputs.as_deref_mut())?];
                 while self.eat(&TokenKind::Comma).is_some() {
-                    tys.push(self.parse_type()?);
+                    tys.push(self.parse_receiver_element(inputs.as_deref_mut())?);
                 }
                 let end = self.expect(&TokenKind::RParen)?.span;
                 if tys.len() == 1 {
@@ -7999,6 +8420,7 @@ impl Parser {
                     Vec::new()
                 };
                 let end = self.tokens[self.pos.saturating_sub(1)].span;
+                self.record_type_use(&path, start);
                 Ok(TypeRef::Named {
                     path,
                     generics,
@@ -8148,7 +8570,9 @@ impl Parser {
     /// Forward-references проверяются ниже type-checker'ом
     /// (текущий список параметров доступен только слева направо).
     fn parse_generic_decl_params(&mut self) -> Result<Vec<GenericParam>, Diagnostic> {
-        self.parse_generic_decl_params_inner(false)
+        let params = self.parse_generic_decl_params_inner(false)?;
+        for g in &params { gen::check_name(&g.name, g.span)?; }
+        Ok(params)
     }
 
     /// Plan 153.5 (D263) / [M-153.5-flatten-nested-receiver]: variant that, in
@@ -8225,6 +8649,7 @@ impl Parser {
                 for (tv, tv_span) in tvars {
                     if !params.iter().any(|p: &GenericParam| p.name == tv) {
                         params.push(GenericParam {
+                            origin: crate::ast::GenericOrigin::List,
                             name: tv,
                             bounds: Vec::new(),
                             default: None,
@@ -8258,6 +8683,7 @@ impl Parser {
                     // the same name across slots collapses to one GenericParam.
                     if !params.iter().any(|p: &GenericParam| p.name == tv) {
                         params.push(GenericParam {
+                            origin: crate::ast::GenericOrigin::List,
                             name: tv,
                             bounds: Vec::new(),
                             default: None,
@@ -8351,6 +8777,7 @@ impl Parser {
                 .or_else(|| bounds.last().map(|t| t.span()))
                 .unwrap_or(name_span);
             params.push(GenericParam {
+                origin: crate::ast::GenericOrigin::List,
                 name,
                 bounds,
                 default,
@@ -8363,6 +8790,20 @@ impl Parser {
                 break;
             }
             self.skip_newlines();
+        }
+        // D72 allows forward references in bounds only. D88 defaults
+        // are evaluated in declaration order, including nested type arguments.
+        let mut later = std::collections::HashSet::new();
+        for p in params.iter().rev() {
+            if let Some(default) = &p.default {
+                if default.uses_any_type_param(&later) {
+                    return Err(Diagnostic::new(
+                        format!("[E_GENERIC_DEFAULT_FORWARD] the default for `{}` refers to a later type parameter. Declare the referenced parameter first (D88).", p.name),
+                        default.span(),
+                    ));
+                }
+            }
+            later.insert(p.name.clone());
         }
         // D88 constraint: параметры с default'ом должны идти после
         // обязательных. Проверяем после сборки.
@@ -8556,6 +8997,7 @@ impl Parser {
             if !p.bounds.is_empty() || p.consume_bound {
                 // Bound in carrier: `fn Vec[T Printable] @method()`.
                 // Store for informational / future enforcement; don't error.
+                gen::check_name(&p.name, p.span)?;
                 carrier_bounds.push(p.clone());
             }
             out.push(TypeRef::Named {
@@ -8586,6 +9028,13 @@ impl Parser {
     /// method-call (base — value, не тип). Без этого `@buf[i]` (i как одно-
     /// именный type-арг) мис-парсился turbofish'ем `@buf::<i>`, теряя индекс.
     fn try_parse_turbofish_args(&mut self, base_is_type_like: bool) -> Option<(Vec<TypeRef>, Span)> {
+        let checkpoint = self.type_uses.len();
+        let parsed = self.probe_turbofish_args(base_is_type_like);
+        if parsed.is_none() { self.type_uses.truncate(checkpoint); }
+        parsed
+    }
+
+    fn probe_turbofish_args(&mut self, base_is_type_like: bool) -> Option<(Vec<TypeRef>, Span)> {
         debug_assert!(matches!(self.peek().kind, TokenKind::LBracket));
         let saved_pos = self.pos;
         // Bump `[`
@@ -8733,7 +9182,7 @@ impl Parser {
     /// открывающим backtick). `rel_off` сплиттера отсчитывается от него, и без
     /// сдвига диагностика внутри `${…}` указала бы в начало файла.
     fn parse_template_args(
-        &self,
+        &mut self,
         arg_srcs: &[(String, usize)],
         raw_base: usize,
         file_id: crate::diag::FileId,
@@ -8751,6 +9200,7 @@ impl Parser {
             let mut sub = self.sub_parser(toks, src_text.clone());
             sub.src_base = abs_off;
             let e = sub.parse_expr()?;
+            self.type_uses.append(&mut sub.type_uses);
             if !matches!(sub.peek().kind, TokenKind::Eof | TokenKind::Newline) {
                 return Err(Diagnostic::new(
                     "[E_TAGGED_TEMPLATE_ARG] интерполяция `${…}` должна \
@@ -8793,7 +9243,9 @@ impl Parser {
             let b = bytes[i];
             // §7 п.4: `\r\n` в теле нормализуется в `\n` — значение константы
             // не должно зависеть от того, как файл выкачали.
-            if block && b == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            // A multiline literal may also start with text on the opening
+            // line. Only indentation depends on the block form (#2618).
+            if b == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
                 i += 1;
                 continue;
             }
@@ -8816,8 +9268,7 @@ impl Parser {
             // lone \n survived and the indent was stripped, with LF nothing
             // survived and it was not -- measured 13 against 10 on byte-identical
             // text. Consume the backslash alone and let the loop continue.
-            if block && b == b'\\'
-                && matches!(bytes.get(i + 1), Some(&b'\n') | Some(&b'\r'))
+            if b == b'\\' && matches!(bytes.get(i + 1), Some(&b'\n') | Some(&b'\r'))
             {
                 parts.last_mut().expect("parts non-empty").push('\\');
                 i += 1;
@@ -9649,9 +10100,14 @@ impl Parser {
     fn parse_postfix(&mut self) -> Result<Expr, Diagnostic> {
         let mut expr = self.parse_primary()?;
         loop {
+            // D37: `@0` is the same projection as `(@).0`. Use the same
+            // positional parser for chained projections such as `@0.1`.
+            let self_index = matches!(expr.kind, ExprKind::SelfAccess)
+                && expr.span.end == self.peek().span.start
+                && matches!(self.peek().kind, TokenKind::Int(_) | TokenKind::Float(_));
             match self.peek().kind {
-                TokenKind::Dot => {
-                    self.bump();
+                _ if self_index || matches!(self.peek().kind, TokenKind::Dot) => {
+                    if !self_index { self.bump(); }
                     // .field или .0 (positional). Float-токен `0.0` после
                     // `.` появляется когда лексер увидел `<expr>.0.0` и
                     // съел `.0.0` как `Dot Float(0.0)` — расщепляем
@@ -9953,7 +10409,7 @@ impl Parser {
                                         tok_span,
                                     ))
                                 })
-                                .collect(),
+                                .collect::<Vec<_>>().into(),
                         ),
                         tok_span,
                     );
@@ -9962,7 +10418,7 @@ impl Parser {
                             arg_exprs
                                 .into_iter()
                                 .map(crate::ast::ArrayElem::Item)
-                                .collect(),
+                                .collect::<Vec<_>>().into(),
                         ),
                         tok_span,
                     );
@@ -10095,6 +10551,40 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.peek().span;
         match self.peek().kind.clone() {
+            TokenKind::Hash if matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "thread") => {
+                self.bump();
+                self.bump();
+                self.expect(&TokenKind::LParen)?;
+                let (mode, _) = self.parse_ident()?;
+                self.expect(&TokenKind::RParen)?;
+                self.skip_newlines();
+                let placement = match mode.as_str() {
+                    "main" => TaskPlacement::Main,
+                    "same" => TaskPlacement::Same,
+                    "new" => TaskPlacement::New,
+                    "pool" => TaskPlacement::Pool,
+                    _ => return Err(Diagnostic::new(
+                        "[E_THREAD_PLACEMENT] expected main, same, new or pool", start)),
+                };
+                let mut task = match self.peek().kind {
+                    TokenKind::KwSpawn => self.parse_spawn()?,
+                    TokenKind::KwDetach => self.parse_detach()?,
+                    _ => return Err(Diagnostic::new(
+                        "[E_THREAD_PLACEMENT] expected spawn or detach", start)),
+                };
+                let block = match &mut task.kind {
+                    ExprKind::Spawn(inner) => match &mut inner.kind {
+                        ExprKind::Block(block) => block,
+                        _ => return Err(Diagnostic::new(
+                            "[E_THREAD_PLACEMENT] placed spawn requires a block", start)),
+                    },
+                    ExprKind::Detach(block) => block,
+                    _ => unreachable!(),
+                };
+                block.placement = Some(placement);
+                task.span = start.merge(task.span);
+                Ok(task)
+            }
             TokenKind::Int(n) => {
                 self.bump();
                 Ok(Expr::new(ExprKind::IntLit(n), start))
@@ -10106,6 +10596,12 @@ impl Parser {
             TokenKind::Str(s) => {
                 self.bump();
                 self.desugar_string_interpolation(s, start)
+            }
+            // D513: `js! { … }` — a `str` literal; the lexer already holds
+            // the value (text as written, `\r\n` normalized).
+            TokenKind::JsBlock(s) => {
+                self.bump();
+                Ok(Expr::new(ExprKind::StrLit(s), start))
             }
             // D412 (Plan 186): hex-blob literal `x"48 69"` → compile-time
             // `[]u8`. Bytes already decoded by the lexer.
@@ -10348,6 +10844,10 @@ impl Parser {
                         path.push(self.parse_ident()?.0);
                     }
                 }
+                // T.make() refers to T as a type. A field named T (x.T) does not.
+                if starts_uppercase && path.len() > 1 {
+                    self.record_type_use(&path[..1], first_span);
+                }
                 // Если за path идёт `{`, и **это валидно как record-литерал**:
                 if matches!(self.peek().kind, TokenKind::LBrace) {
                     // Plan 52 Ф.1: keyword в field-position → actionable error
@@ -10357,6 +10857,32 @@ impl Parser {
                     }
                     if self.looks_like_record_lit() {
                         return self.parse_record_lit_after_path(path, first_span);
+                    }
+                    // D512: `Name { … }` — вызов `Name() { … }` без скобок.
+                    // Место то же, что у trailing-block после `)`: флаг
+                    // no_trailing_block с оговоркой о скобке заголовка, как у
+                    // record-литала. `{` — смежный токен, значит на строке имени
+                    // (условие 3). Приоритет записи решён выше (условие 1), начало
+                    // блока — d512_block_opens_at (условие 4). Только голое имя:
+                    // вызов через точку форма не покрывает.
+                    if path.len() == 1
+                        && (!self.no_trailing_block
+                            || (self.no_struct_lit
+                                && self.inside_open_bracket_from(self.no_struct_lit_since)))
+                        && self.d512_block_opens_at(self.pos)
+                    {
+                        let tb = self.parse_trailing_block()?;
+                        return Ok(Expr::new(
+                            ExprKind::Call {
+                                func: Box::new(Expr::new(
+                                    ExprKind::Ident(first),
+                                    first_span.merge(self.tokens[self.pos.saturating_sub(1)].span),
+                                )),
+                                args: Vec::new(),
+                                trailing: Some(crate::ast::Trailing::Block(Box::new(tb.body))),
+                            },
+                            first_span.merge(tb.span),
+                        ));
                     }
                 }
                 // Item 54 (generic_literal_args): `Holder[str] { … }` —
@@ -10500,6 +11026,17 @@ impl Parser {
             TokenKind::KwFor => self.parse_for(),
             TokenKind::KwWhile => self.parse_while(),
             TokenKind::KwLoop => self.parse_loop(),
+            // D25: use the same terminating block as a bare match arm.
+            TokenKind::KwBreak | TokenKind::KwContinue => {
+                let StmtOrExpr::Stmt(stmt) = self.parse_stmt_or_expr()? else { unreachable!() };
+                let span = match &stmt {
+                    Stmt::Break { span, .. } | Stmt::Continue(span) => *span,
+                    _ => unreachable!(),
+                };
+                Ok(Expr::new(ExprKind::Block(Block {
+                    stmts: vec![stmt], trailing: None, span, placement: None, is_unsafe: false,
+                }), span))
+            }
             TokenKind::KwWith => self.parse_with(),
             TokenKind::KwInterrupt => self.parse_interrupt_expr(),
             TokenKind::KwSpawn => self.parse_spawn(),
@@ -10589,7 +11126,9 @@ impl Parser {
             closure.span = start.merge(self.expect(&TokenKind::RBrace)?.span);
             return Ok(closure);
         }
-        let mut block = self.parse_block_contents(start)?;
+        let mut block = self.with_value_params(params.iter().map(|p| p.name.as_str()), |p| {
+            p.parse_block_contents(start)
+        })?;
         let span = block.span;
         let body = match block.trailing.take() {
             Some(expr) if block.stmts.is_empty() => ClosureBody::Expr(expr),
@@ -10716,7 +11255,7 @@ impl Parser {
         // block-body с record-литералом внутри был бы крайне редким
         // паттерном; для consistency block-форма всегда побеждает.
         if matches!(self.peek().kind, TokenKind::LBrace) {
-            let block = self.parse_block()?;
+            let block = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_block)?;
             let span = start.merge(block.span);
             return Ok(Expr::new(
                 ExprKind::ClosureLight {
@@ -10729,7 +11268,7 @@ impl Parser {
         // Expression-форма: `|x| expr`. Тело — одно выражение.
         // Как у старой Lambda, парсим через parse_expr (полный
         // pratt-парсер).
-        let body = self.parse_expr()?;
+        let body = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_expr)?;
         let span = start.merge(body.span);
         Ok(Expr::new(
             ExprKind::ClosureLight {
@@ -10802,7 +11341,7 @@ impl Parser {
         };
 
         // Тело — `=> expr` или `{ block }`. Переиспользуем parse_fn_body.
-        let body = self.parse_fn_body()?;
+        let body = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_fn_body)?;
         let body_span = match &body {
             FnBody::Expr(e) => e.span,
             FnBody::Block(b) => b.span,
@@ -11007,6 +11546,36 @@ impl Parser {
         false
     }
 
+    /// D512: читает токены за `{` в позиции `brace`, ничего не потребляя.
+    /// Истина, когда тело начинается с одного из начал блока (условие 4 D512):
+    /// вызов ребёнка `Name (` на той же строке, вложенный вызов без скобок
+    /// `Name {` (сам под условиями 1–4), `for`/`if`/
+    /// `match`, объявление `ro`/`mut`/`consume`.
+    fn d512_block_opens_at(&self, brace: usize) -> bool {
+        let mut i = brace + 1;
+        while matches!(self.tokens.get(i).map(|t| &t.kind), Some(TokenKind::Newline)) {
+            i += 1;
+        }
+        let Some(first) = self.tokens.get(i) else { return false };
+        match &first.kind {
+            TokenKind::KwFor
+            | TokenKind::KwIf
+            | TokenKind::KwMatch
+            | TokenKind::KwRo
+            | TokenKind::KwMut
+            | TokenKind::KwConsume => true,
+            TokenKind::Ident(_) => match self.tokens.get(i + 1).map(|t| &t.kind) {
+                // Смежные токены: между именем и `(` нет Newline — одна строка.
+                Some(TokenKind::LParen) => true,
+                // Тело записи началом не открывается, так что запись внутри
+                // вложенной ветки отсекается сама.
+                Some(TokenKind::LBrace) => self.d512_block_opens_at(i + 1),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     fn inside_open_bracket_from(&self, from: usize) -> bool {
         let mut depth: i32 = 0;
         let mut i = self.pos.min(self.tokens.len());
@@ -11201,6 +11770,17 @@ impl Parser {
             let end = self.expect(&TokenKind::RBracket)?.span;
             if let TokenKind::Ident(_) = &self.peek().kind {
                 if matches!(self.peek_at(1).kind, TokenKind::Dot) {
+                    // D38 uses a single identifier before the static method.
+                    // A second member before the call would discard the module
+                    // and can dispatch to a local namesake recursively.
+                    if matches!(self.peek_at(2).kind, TokenKind::Ident(_))
+                        && matches!(self.peek_at(3).kind, TokenKind::Dot)
+                    {
+                        return Err(Diagnostic::new(
+                            "[E_ARRAY_ELEMENT_PATH] use Vec[module.Type].new(...) for a qualified array element type",
+                            start.merge(self.peek_at(2).span),
+                        ));
+                    }
                     let (elem_type_name, ty_span) = self.parse_ident()?;
                     return Ok(Expr::new(
                         ExprKind::Path(vec!["__array".to_string(), elem_type_name]),
@@ -11315,7 +11895,7 @@ impl Parser {
                 }
                 self.pos = saved_pos;
             }
-            return Ok(Expr::new(ExprKind::ArrayLit(Vec::new()), start.merge(end)));
+            return Ok(Expr::new(ExprKind::ArrayLit(Vec::new().into()), start.merge(end)));
         }
 
         // Первый элемент: `...spread`. Spread может быть **либо** в array
@@ -11374,6 +11954,21 @@ impl Parser {
             return self.parse_array_lit_rest(start, vec![ArrayElem::Spread(v)]);
         }
         let first = self.parse_expr()?;
+        // D27: consume the separator before skip_newlines treats it as trivia.
+        if self.eat(&TokenKind::Semicolon).is_some() {
+            self.skip_plain_newlines();
+            let count = self.bump();
+            let n = match count.kind {
+                TokenKind::Int(n) if n >= 0 => n as usize,
+                _ => return Err(Diagnostic::new("expected a non-negative array repeat count", count.span)),
+            };
+            self.skip_plain_newlines();
+            let end = self.expect(&TokenKind::RBracket)?.span;
+            return Ok(Expr::new(
+                ExprKind::ArrayLit(crate::ast::ArrayLiteral::repeated(first, n)),
+                start.merge(end),
+            ));
+        }
         if matches!(self.peek().kind, TokenKind::Colon) {
             self.bump(); // :
             self.skip_newlines();
@@ -11432,7 +12027,7 @@ impl Parser {
             }
         }
         let end = self.expect(&TokenKind::RBracket)?.span;
-        Ok(Expr::new(ExprKind::ArrayLit(elems), start.merge(end)))
+        Ok(Expr::new(ExprKind::ArrayLit(elems.into()), start.merge(end)))
     }
 
     /// Продолжает парсинг map-литерала после уже распарсенной первой пары
@@ -11563,7 +12158,7 @@ impl Parser {
         // `if { name, age } = user`). Если pattern парсится + следующий
         // токен `=` — это IfLet, иначе восстанавливаем pos и парсим bool.
         let save = self.pos;
-        if let Ok(pattern) = self.parse_pattern() {
+        if let Some(pattern) = self.try_condition_pattern()? {
             if matches!(self.peek().kind, TokenKind::Eq) {
                 // Allow if it's a structural pattern (constructor / tuple /
                 // record / sum-variant). Plain identifier pattern в этой
@@ -11708,14 +12303,14 @@ impl Parser {
                 };
                 let last_span = stmts.last().map(|s| match s {
                     Stmt::Return { span, .. } => *span,
-                    Stmt::Break(s) | Stmt::Continue(s) => *s,
+                    Stmt::Break { span: s, .. } | Stmt::Continue(s) => *s,
                     Stmt::Expr(e) => e.span,
                     _ => pattern.span(),
                 }).unwrap_or_else(|| pattern.span());
                 MatchArmBody::Block(Block {
                     stmts,
                     trailing: None,
-                    span: pattern.span().merge(last_span), is_unsafe: false
+                    span: pattern.span().merge(last_span), placement: None, is_unsafe: false
                 })
             } else if matches!(self.peek().kind, TokenKind::LBrace) {
                 let saved = self.pos;
@@ -11885,7 +12480,7 @@ impl Parser {
         }
         // Plan 114 (D184): speculative pattern-binding для constructor/destructure.
         let save = self.pos;
-        if let Ok(pattern) = self.parse_pattern() {
+        if let Some(pattern) = self.try_condition_pattern()? {
             if matches!(self.peek().kind, TokenKind::Eq) {
                 if Self::is_structural_pattern(&pattern) {
                     self.expect(&TokenKind::Eq)?;
@@ -12009,6 +12604,7 @@ impl Parser {
             ty: None,
             value: d.clone(),
             span,
+            thread_storage: None,
             is_ghost: false,
             consume: false,
         });
@@ -12056,7 +12652,7 @@ impl Parser {
         let block = Block {
             stmts,
             trailing: Some(Box::new(loop_expr)),
-            span, is_unsafe: false
+            span, placement: None, is_unsafe: false
         };
         Expr::new(ExprKind::Block(block), span)
     }
@@ -12465,7 +13061,7 @@ impl Parser {
                 }],
                 trailing: None,
                 span: cs_span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
             let body_expr = Expr::new(ExprKind::Block(wrapped), cs_span);
             return Ok(Expr::new(ExprKind::Spawn(Box::new(body_expr)), cs_span));
@@ -12676,7 +13272,7 @@ impl Parser {
                 }],
                 trailing: None,
                 span: cs_span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
             return Ok(Expr::new(ExprKind::Detach(wrapped), cs_span));
         }
@@ -12777,7 +13373,7 @@ impl Parser {
                 stmts: vec![scope_stmt],
                 trailing: None,
                 span: scope_span,
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             };
         }
         // `inner_body` now: a Block with exactly ONE stmt, the OUTERMOST
@@ -12794,14 +13390,14 @@ impl Parser {
     }
 
     /// Plan 113 (D172): `blocking { }` block-form is removed.
-    /// Emit a parse error directing users to extract body into `#blocking fn`.
+    /// Emit a parse error directing users to extract body into `#thread(pool) fn`.
     fn parse_blocking(&mut self) -> Result<Expr, Diagnostic> {
         let span = self.expect(&TokenKind::KwBlocking)?.span;
         // Consume the block so the parser can continue after the error.
         let _ = self.parse_block();
         Err(Diagnostic::new(
             "[D172-block-form-removed] `blocking { }` block-form has been removed (Plan 113). \
-             Extract the body into a `#blocking fn` and call it instead. \
+             Extract the body into a `#thread(pool) fn` and call it instead. \
              See spec/decisions/06-concurrency.md §D172."
                 .to_string(),
             span,
@@ -12994,13 +13590,20 @@ impl Parser {
         Ok(Block {
             stmts,
             trailing,
-            span: start.merge(end), is_unsafe: false
+            span: start.merge(end), placement: None, is_unsafe: false
         })
     }
 
     fn parse_stmt_or_expr(&mut self) -> Result<StmtOrExpr, Diagnostic> {
         let start = self.peek().span;
         match self.peek().kind {
+            TokenKind::KwConsume if matches!(self.peek_at(1).kind, TokenKind::At)
+                && matches!(self.peek_at(2).kind, TokenKind::Newline | TokenKind::Semicolon
+                    | TokenKind::RBrace | TokenKind::Eof) => {
+                self.bump();
+                let end = self.bump().span;
+                Ok(StmtOrExpr::Stmt(Stmt::ConsumeReceiver(start.merge(end))))
+            }
             TokenKind::KwLet => {
                 let l = self.parse_let_decl()?;
                 Ok(StmtOrExpr::Stmt(Stmt::Let(l)))
@@ -13101,7 +13704,16 @@ impl Parser {
             }
             TokenKind::KwBreak => {
                 self.bump();
-                Ok(StmtOrExpr::Stmt(Stmt::Break(start)))
+                let value = if self.at_newline() || matches!(self.peek().kind,
+                    TokenKind::RBrace | TokenKind::RParen | TokenKind::RBracket | TokenKind::Comma
+                    | TokenKind::Semicolon | TokenKind::Eof)
+                {
+                    None
+                } else {
+                    Some(self.parse_expr()?)
+                };
+                let span = value.as_ref().map_or(start, |e| start.merge(e.span));
+                Ok(StmtOrExpr::Stmt(Stmt::Break { value, span }))
             }
             TokenKind::KwContinue => {
                 self.bump();
@@ -13393,7 +14005,7 @@ impl Parser {
                 stmts,
                 trailing,
                 span: start.merge(end),
-                is_unsafe: false,
+                placement: None, is_unsafe: false,
             },
             span: start.merge(end),
         })
@@ -13599,12 +14211,28 @@ impl Parser {
         }
     }
 
+    /// A duplicate rest is a malformed pattern. Preserve its diagnostic
+    /// when if/while would otherwise retry the condition as an expression.
+    fn try_condition_pattern(&mut self) -> Result<Option<Pattern>, Diagnostic> {
+        match self.parse_pattern() {
+            Ok(pattern) => Ok(Some(pattern)),
+            Err(err) if err.message == DUPLICATE_ARRAY_REST => Err(err),
+            Err(_) => Ok(None),
+        }
+    }
+
     fn parse_array_pattern(&mut self) -> Result<Pattern, Diagnostic> {
         let start = self.expect(&TokenKind::LBracket)?.span;
         let mut elems: Vec<ArrayPatternElem> = Vec::new();
+        // D59 / D486: bare and bound rests share one slot per bracket pair.
+        let mut first_rest = None;
         self.skip_newlines();
         while !matches!(self.peek().kind, TokenKind::RBracket) {
-            if self.eat(&TokenKind::DotDot).is_some() {
+            if let Some(rest) = self.eat(&TokenKind::DotDot) {
+                if let Some(first) = first_rest.replace(rest.span) {
+                    return Err(Diagnostic::new(DUPLICATE_ARRAY_REST, rest.span)
+                        .with_note_at("first rest marker in this array pattern", first));
+                }
                 // ..rest или просто ..
                 if let TokenKind::Ident(_) = self.peek().kind {
                     let (name, _) = self.parse_ident()?;
@@ -13682,7 +14310,9 @@ impl Parser {
     /// written (a `\` skips the next byte, so `\${` is not an interpolation).
     /// `None` when this parser's source does not hold that span (a sub-parser
     /// sees only its fragment).
-    fn interp_body_offsets(&self, span: Span) -> Option<Vec<usize>> {
+    fn interp_body_offsets(&self, span: Span) -> Option<Vec<(usize, usize)>> {
+        let start = span.start.checked_sub(self.src_base)?;
+        let lexer = crate::lexer::Lexer::fragment(&self.src, self.first_indent);
         let lit = self.src.as_bytes()
             .get(span.start.checked_sub(self.src_base)?..span.end.checked_sub(self.src_base)?)?;
         let mut out = Vec::new();
@@ -13690,8 +14320,12 @@ impl Parser {
         while i < lit.len() {
             if lit[i] == b'\\' { i += 2; continue; }
             if lit[i] == b'$' && i + 1 < lit.len() && lit[i + 1] == b'{' {
-                let close = crate::lexer::scan_interpolation_body(lit, i + 1)?;
-                out.push(span.start + i + 2);
+                let close = lexer.scan_interpolation_body(start + i + 1).ok()?? - start;
+                // R2 uses the physical source line, even after decoded escapes.
+                let line = self.src[..start + i].rfind('\n').map_or(0, |p| p + 1);
+                let indent = self.first_indent.filter(|_| line == 0).unwrap_or_else(||
+                    self.src[line..].bytes().take_while(|&b| b == b' ').count());
+                out.push((span.start + i + 2, indent));
                 i = close + 1;
                 continue;
             }
@@ -13703,14 +14337,16 @@ impl Parser {
     /// The number of `${...}` interpolations in a lexed string body, scanned
     /// the way `desugar_string_interpolation` scans it (the `\x01$` sentinel
     /// of an escaped `${` is not one).
-    fn interp_count(bytes: &[u8]) -> usize {
+    fn interp_count(raw: &str, offsets: &[(usize, usize)]) -> usize {
+        let bytes = raw.as_bytes();
         let mut n = 0;
         let mut i = 0;
         while i < bytes.len() {
             if bytes[i] == 0x01 && i + 1 < bytes.len() && bytes[i + 1] == b'$' { i += 2; continue; }
             if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
-                match crate::lexer::scan_interpolation_body(bytes, i + 1) {
-                    Some(j) => { n += 1; i = j + 1; continue; }
+                let lexer = crate::lexer::Lexer::fragment(&raw[i..], offsets.get(n).map(|o| o.1));
+                match lexer.scan_interpolation_body(1).ok().flatten() {
+                    Some(j) => { n += 1; i += j + 1; continue; }
                     None => return n,
                 }
             }
@@ -13731,8 +14367,8 @@ impl Parser {
         // literal as written -- `raw` has its escapes decoded, so its offsets
         // are not the file's. Used only when both texts hold the same number
         // of interpolations; otherwise the spans stay fragment-relative.
-        let body_offsets: Option<Vec<usize>> = self.interp_body_offsets(span)
-            .filter(|o| o.len() == Self::interp_count(bytes));
+        let body_offsets = self.interp_body_offsets(span)
+            .filter(|o| o.len() == Self::interp_count(&raw, o));
         let mut interp_idx = 0usize;
         let mut i = 0;
         while i < bytes.len() {
@@ -13772,10 +14408,12 @@ impl Parser {
                 // (started here)" с точным span'ом на `${`) — проверка ниже
                 // остаётся defensive (не unreachable!()), т.к. `raw` в
                 // принципе мог бы прийти не только из `lex_string`.
-                let brace_pos = i + 1;
+                let offset = body_offsets.as_ref().and_then(|o| o.get(interp_idx));
+                let indent = offset.map(|o| o.1);
                 let expr_start = i + 2;
-                let close_pos = match crate::lexer::scan_interpolation_body(bytes, brace_pos) {
-                    Some(j) => j,
+                let lexer = crate::lexer::Lexer::fragment(&raw[i..], indent);
+                let close_pos = match lexer.scan_interpolation_body(1)? {
+                    Some(j) => i + j,
                     None => {
                         return Err(Diagnostic::new(
                             "unterminated ${...} interpolation in string literal",
@@ -13792,7 +14430,7 @@ impl Parser {
                     ));
                 }
                 // Sub-lex и sub-parse выражение из ${...}.
-                let mut tokens = crate::lexer::lex(expr_src).map_err(|e| {
+                let mut tokens = crate::lexer::Lexer::fragment(expr_src, indent).lex().map_err(|e| {
                     Diagnostic::new(
                         format!("invalid expression in `${{...}}`: {}", e.message),
                         span,
@@ -13818,9 +14456,7 @@ impl Parser {
                 // остаются relative к `expr_src` substring'у, как и раньше
                 // (только `file_id`, единственное поле, использующееся как
                 // HashMap-ключ в const-резолве, был неверен).
-                let shift = body_offsets.as_ref()
-                    .and_then(|o| o.get(interp_idx).copied())
-                    .unwrap_or(0);
+                let shift = offset.map_or(0, |o| o.0);
                 interp_idx += 1;
                 for t in &mut tokens {
                     t.span.file_id = span.file_id;
@@ -13829,6 +14465,7 @@ impl Parser {
                 }
                 let mut sub = self.sub_parser(tokens, expr_src.to_string());
                 sub.src_base = shift;
+                sub.first_indent = indent;
                 if self.method_edits.is_some() {
                     sub.method_edits = Some(Vec::new());
                 }
@@ -13838,6 +14475,7 @@ impl Parser {
                         span,
                     )
                 })?;
+                self.type_uses.append(&mut sub.type_uses);
                 if let (Some(parent), Some(edits)) = (&mut self.method_edits, sub.method_edits.take()) {
                     // Tokens already carry absolute spans. Never apply decoded-string
                     // offsets to different source bytes (escapes or synthetic literals).
@@ -14048,6 +14686,24 @@ mod doc_attach_tests {
 
     fn parse_or_panic(src: &str) -> crate::ast::Module {
         super::parse(src).unwrap_or_else(|e| panic!("parse failed: {:?}", e))
+    }
+
+    #[test]
+    fn adjacent_module_and_item_docs_keep_their_owners() {
+        let m = parse_or_panic("module m\n//! Summary.\n/// A range.\ntype Span { lo int }\n");
+        assert_eq!(m.doc.as_ref().unwrap().content, "Summary.");
+        let Item::Type(t) = &m.items[0] else { panic!("expected a record") };
+        assert_eq!(t.doc.as_ref().unwrap().content, "A range.");
+    }
+
+    #[test]
+    fn trailing_variant_doc_ends_before_next_declaration() {
+        let m = parse_or_panic("module m\ntype Label enum\n    | Number(int)\n    | Text(str) /// Textual.\n/// Returns seven.\n/// Second line.\nfn answer() -> int => 7\n");
+        let Item::Type(t) = &m.items[0] else { panic!("expected a sum") };
+        let TypeDeclKind::Sum(variants) = &t.kind else { panic!("expected variants") };
+        assert_eq!(variants[1].doc.as_ref().unwrap().content, "Textual.");
+        let Item::Fn(f) = &m.items[1] else { panic!("expected a function") };
+        assert_eq!(f.doc.as_ref().unwrap().content, "Returns seven.\nSecond line.");
     }
 
     #[test]
@@ -14279,6 +14935,21 @@ mod tests {
         // DIFFERENT string -- importing that number without recomputing it for
         // this one is what the first run of this test caught.
         assert_eq!(body(&lf), "abcde\\\nfghij\n");
+    }
+
+    #[test]
+    fn backtick_multiline_inline_head_normalizes_crlf_only() {
+        for (literal, expected) in [
+            ("a\r\n    b", "a\n    b"),
+            ("a\\\r\n  b", "a\\\n  b"),
+            ("a\rb", "a\rb"),
+        ] {
+            let m = parse_or_panic(&format!("module t\nfn f() -> str => `{literal}`\n"));
+            let Item::Fn(f) = &m.items[0] else { panic!("expected a function") };
+            let FnBody::Expr(e) = &f.body else { panic!("expected an expression") };
+            let ExprKind::StrLit(value) = &e.kind else { panic!("expected text") };
+            assert_eq!(value, expected);
+        }
     }
 
     #[test]

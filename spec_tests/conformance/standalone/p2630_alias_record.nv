@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 0
+module standalone.p2630_alias_record
+
+import std.encoding.json as widgets
+
+type JsonObject { children []widgets.JsonObject }
+
+fn JsonObject.new(cap int = 0) -> Self => {
+    children: Vec[widgets.JsonObject].new(cap: cap)
+}
+
+fn main() Io -> () {
+    ro obj = JsonObject.new(2)
+    println(obj.children.len())
+}

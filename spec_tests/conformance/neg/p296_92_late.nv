@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p296_92_late
+
+fn main() {
+    ro a = [1]
+    ro b = ["x"]
+    // nova:expect E7301
+    ro dst []int = [...a, ...b]
+}

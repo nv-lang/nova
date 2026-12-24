@@ -1,0 +1,28 @@
+module d381_variant_identity.d381_entry_c
+
+import ./d381_ka.{Kind}
+import ./d381_kb.{Kind as KbKind}
+
+fn by_alias(x KbKind) -> str {
+    match x {
+        Info     => "p:info"
+        Other(s) => "p:other:${s}"
+    }
+}
+
+// The module b sum through its import ALIAS while module a's `Kind` holds the
+// unqualified seat: the alias is a second spelling of one declaration (D29).
+test "D381 variant identity: the colliding sum through an import alias" {
+    assert(KbKind.Other("x").name() == "b:other")
+    assert(KbKind.Info { code: 1, msg: "m" }.name() == "b:info")
+    ro yo = KbKind.Other("x")
+    assert(yo.name() == "b:other")
+    assert(by_alias(KbKind.Other("x")) == "p:other:x")
+    ro yo_tag = match yo {
+        Info     => 1
+        Other(s) => if s == "x" { 2 } else { 3 }
+    }
+    assert(yo_tag == 2)
+    // the unqualified seat is untouched
+    assert(Kind.Empty.label() == "a:empty")
+}

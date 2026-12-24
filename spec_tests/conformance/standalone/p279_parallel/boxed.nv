@@ -1,0 +1,6 @@
+// EXPECT_STDOUT 3
+module p279_parallel.boxed
+fn main() Io -> () {
+    ro values = parallel for i in 0..3 { "${i}" }
+    print("${values.len()}")
+}

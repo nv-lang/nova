@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 1 3 1 7
+module standalone.p296_91
+
+type Pair value { a int, b int }
+
+fn main() {
+    ro p Pair = { a: 1, b: 3 }
+    ro q Pair = { ...p, b: 7 }
+    println("${p.a} ${p.b} ${q.a} ${q.b}")
+}

@@ -29,7 +29,7 @@ module standalone.park_core_door
 
 const SPIN_LIMIT = 100000000
 
-import std.runtime.sync.{park_door_arm, park_door_take, park_door_peek, park_door_release, fiber_park_until, AtomicBoolCell}
+import std.runtime.sync.{AtomicBoolCell, ParkOutcome, fiber_park_until, park_door_arm, park_door_peek, park_door_release, park_door_take}
 
 // The door reports once; the predicate must stay true after it did.
 fn door_pred(fired AtomicBoolCell) -> bool {

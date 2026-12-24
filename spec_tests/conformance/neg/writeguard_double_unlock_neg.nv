@@ -4,6 +4,7 @@
 // wg.unlock() consumes wg; second unlock → E_CONSUMED_AFTER_USE (D131).
 
 module neg.writeguard_double_unlock_neg
+import std.runtime.sync.{RwLock}
 test "WriteGuard double unlock → compile error" {
     mut rw = RwLock.new()
     consume wg = rw.write()

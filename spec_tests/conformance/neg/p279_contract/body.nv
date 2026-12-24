@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_CONTRACT] owner contracts require
+module p279_contract.body
+
+// nova:expect E_OWNER_CONTRACT -- invalid owner declaration
+#thread(create, main)
+fn open() SameThread -> int => 1

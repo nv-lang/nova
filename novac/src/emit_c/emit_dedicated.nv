@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: a dedicated entry is callable only through its joining wrapper.
+// The runtime copies effect state and joins before this stack frame expires.
+// Donor: D441 joining protocol and runtime nova_os_thread_call.
+// Used by: emit_c.nv when emitting a dedicated row.
+// Guarded by: check-novac-branch-complete.py and conformance tests p279_os_thread and p279_os_handler.
+module novac.emit_c
+
+import ../builtins.{PRINT_FN}
+
+import ../tree.{Node, NodeKind}
+import ../sem.{branch_children, leaf_text}
+import ../sem.{ParamDef, FnRow, c_callable, c_type, c_ident}
+import ../types.{TyId}
+
+// No caller frame owns these actions. They run on the dedicated thread
+// before publication and before its TLS, fail and interrupt state disappears.
+/// Emit armed output cleanups in reverse declaration order.
+fn Emitter mut @emit_entry_cleanup(actions []Node) -> () {
+    mut n = actions.len()
+    while n > 0 {
+        n -= 1
+        for c in branch_children(actions[n]) {
+            if c.kind_of() != NodeKind.Call { continue }
+            ro a = branch_children(c)
+            if a.len() == 3 {
+                // Use the ordinary resolved callee row, never a spelling.
+                @body.append("    ")
+                @emit_expr(c)
+                @body.append(";\n")
+                continue
+            }
+            @body.append("    nova_print_str(")
+            @emit_expr(a[2])
+            @body.append(");\n")
+            @emit_output_end(leaf_text(a[0]) == PRINT_FN)
+        }
+    }
+}
+
+/// Emit the invocation frame, worker trampoline and joining wrapper.
+fn Emitter mut @emit_dedicated(f Node, name str, row FnRow, subst []TyId, ps []ParamDef, ret TyId,
+                               pool bool = false) -> () {
+    ro sym = c_callable(@ctx, row, subst)
+    ro frame = "_novac_os_frame_${sym}"
+    ro start = "_novac_os_start_${sym}"
+    @emit_signature(f, name, row, subst, ps, ret, prefix: "_novac_os_body_")
+    @body.append(";\ntypedef struct {\n")
+    for i in 0..ps.len() {
+        @body.append("    ${c_type(@ctx, ps[i].type_id)} arg${i};\n")
+    }
+    @body.append("    ${c_type(@ctx, ret)} result;\n} ${frame};\n")
+    @body.append("static void ${start}(void *raw) {\n    ${frame} *p = (${frame} *)raw;\n")
+    mut actions = []Node.new()
+    for c in branch_children(f) {
+        if c.kind_of() != NodeKind.Block { continue }
+        for st in branch_children(c) {
+            if st.kind_of() != NodeKind.DeferStmt { continue }
+            actions.push(branch_children(st)[1])
+        }
+    }
+    if actions.len() > 0 {
+        @body.append("    NovaFailFrame ff;\n    NovaInterruptFrame intr;\n")
+        @body.append("    nova_fail_push(&ff);\n    nova_interrupt_push_defer(&intr);\n")
+        @print_if_head(false)
+        @body.append("setjmp(ff.jmp) != 0) {\n        nova_interrupt_leave(&intr);\n")
+        @emit_entry_cleanup(actions)
+        @body.append("        nova_fail_pop();\n        nova_scope_exit(&ff, NOVA_SCOPE_EXIT_TRANSPARENT);\n    }\n")
+        @print_if_head(false)
+        @body.append("setjmp(intr.jmp) != 0) {\n        _nova_fail_top = ff.prev;\n")
+        @emit_entry_cleanup(actions)
+        @body.append("        nova_interrupt_pop();\n    ")
+        @print_if_head(false)
+        @body.append("intr.value_ptr) { nova_interrupt_ptr(intr.value_ptr); } else { nova_interrupt(intr.value); }\n    }\n")
+    } else {
+        // No cleanup requires an unwind frame.
+    }
+    @body.append("    p->result = _novac_os_body_${sym}(")
+    for i in 0..ps.len() {
+        @body.append(if i == 0 { "" } else { ", " })
+        @body.append("p->arg${i}")
+    }
+    @body.append(");\n")
+    if actions.len() > 0 {
+        @body.append("    nova_interrupt_pop();\n    nova_fail_pop();\n")
+        @emit_entry_cleanup(actions)
+    } else {
+        // No cleanup frames were installed.
+    }
+    @body.append("}\n")
+    @emit_signature(f, name, row, subst, ps, ret)
+    @body.append(" {\n    ${frame} _novac_os_call = {0};\n")
+    for i in 0..ps.len() {
+        @body.append("    _novac_os_call.arg${i} = ${c_ident(ps[i].name)};\n")
+    }
+    if pool {
+        @print_if_head(false)
+        @body.append("mco_running()) {\n        nova_blocking_offload(_nova_active_scope, _nova_active_slot, ${start}, &_novac_os_call);\n    } else {\n        ${start}(&_novac_os_call);\n    }\n")
+    } else {
+        @body.append("    nova_os_thread_call(${start}, &_novac_os_call);\n")
+    }
+    @body.append("    return _novac_os_call.result;\n}\n")
+}

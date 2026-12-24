@@ -9,8 +9,8 @@ type Transaction consume {
     id int,
 }
 
-fn Transaction consume @commit() -> () { () }
-fn Transaction consume @rollback() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
+fn Transaction consume @rollback() -> () { consume @ }
 
 // Factory с consume-bindingом (mandatory keyword для ownership).
 fn factory() -> Transaction {

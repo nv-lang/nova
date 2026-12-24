@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 5 1 9
+//
+// Registry 221.1 №2572, through a facade: `src.p2572_pack.Box` is a TYPE
+// re-exported by `nested/facade/p2572_facade` as `Crate`, and this file
+// renames it again (`Crate as Kiste`), while `p2572_other.Box` is a function.
+// The kind of the alias is the declared kind behind the facade's
+// `export import`, read through the path the FACADE wrote, from the facade's
+// own file -- and again for this file's own alias. Taken for a fn/const
+// alias, `Kiste` is rewritten in value positions: the call of this file's
+// own `Kiste` no longer reaches it.
+module p2572_alias_kind_facade_type.p2572_alias_kind_facade_type
+
+import ./nested.facade.p2572_facade.{Crate as Kiste}
+import ./p2572_other.{Box as make}
+
+fn Kiste() -> int => 5
+
+fn main() Io -> () {
+    ro c = Kiste { n: 1 }
+    println("${Kiste()} ${c.n} ${make()}")
+}

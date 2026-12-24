@@ -1,0 +1,5 @@
+// A consuming method with an empty body on a fieldless must-consume type. Expected: refused.
+module hunt.p28
+type Tx consume { n int }
+fn Tx consume @drop() -> () {}
+fn main() Io -> () { consume x = Tx { n: 1 }; x.drop() }

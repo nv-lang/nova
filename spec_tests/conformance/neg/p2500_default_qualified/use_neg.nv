@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// A default written as a qualified name of another module carries the row of that declaration.
+module p2500_default_qualified.use_neg
+
+import ./mid
+
+fn main() Io {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the qualified default crosses the boundary
+        spawn { mid.wrap2500() }
+    }
+}

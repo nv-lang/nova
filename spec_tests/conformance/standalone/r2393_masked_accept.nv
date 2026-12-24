@@ -9,12 +9,14 @@ type Acceptor consume value priv { consume lst TcpListener, answered AtomicIntCe
 
 fn Acceptor consume @cleanup(_outcome ScopeOutcome) Net -> () {
     with Net = real_net() {
-        match @lst.accept() {
+        consume lst = @lst
+        match lst.accept() {
             Ok(consume s) => s.close()
             Err(_e) => { ro _ = @answered.fetch_add(1) }
         }
     }
     ro _ = @done.fetch_add(1)
+    consume @
 }
 
 fn main() Net Io -> () {

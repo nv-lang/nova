@@ -7,6 +7,7 @@
 // These are the recommended types for platform-native counters.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, AtomicUint}
 test "AtomicInt new and load" {
     mut a = AtomicInt.new(42)
     assert(a.load() == 42)

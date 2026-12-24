@@ -1,0 +1,7 @@
+// no-marker: The parent module calls read_total without importing Count.
+module a.b_c
+export type Count { id int }
+export fn read_total() -> int {
+    ro x = Count { id: 27 }
+    x.id
+}

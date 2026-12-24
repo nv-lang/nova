@@ -266,7 +266,10 @@ fn register_sum_variants(c Node, mut types []TypeDef, mut defs DefTable,
 /// wrapper above is the whole difference. The seam exists because the boundary
 /// between foreign and own rows is fixed INSIDE this function -- between the
 /// handed-over types and the file's own passes -- and a caller cannot place it.
-export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx {
+export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx =>
+    collect_selected(file, decls, []RelativeModule.new(), target_os)
+/// Install type bindings before any field or signature reads them.
+fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os str) -> Ctx {
     mut types = []TypeDef.new()
     mut consts = ConstTable.new()
     mut defs = DefTable.new()
@@ -315,11 +318,20 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
     // harvest below, this file's own in pass 2, the ProtoTable two-pass
     // contract. Declared BEFORE the harvest because the harvest fills it.
     mut fx = EffectTable.new()
-    harvest_types(decls, types, gates, defs, tys, fx, module_dotted(file))
+    harvest_types(decls, imports, types, gates, defs, tys, fx, module_dotted(file))
     // THE HANDED CONSTANTS, beside the handed types and before the seal: a
     // file's own constant of the same name is registered after it, and the
     // last put wins -- the file shadows what it was handed.
     harvest_consts(decls, defs, consts)
+    for m in imports {
+        if Some(id) = defs.exported_type(m.home, m.original) {
+            ro forwarded = m.site_id < 0
+            ro owner = if forwarded { module_dotted(decls[0 - m.site_id - 1]) } else { m.home }
+            bind_import_type(defs, m.qualifier, id, owner, forwarded)
+        } else {
+            // Constants and functions are linked against their own tables.
+        }
+    }
     // THE HANDED NEWTYPES' TERMS, before ANY reader of a handed name's term: the
     // file's own pass 2 (a field or a representation that names one, 2026-10-01:
     // they used to be records) and the handed sums' variants just below. A
@@ -541,6 +553,7 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
             continue
         }
         ro (target_mask, target_unknown_mask) = cfg_attr_outcomes(pending_cfg_attrs)
+        ro entry_attrs = pending_cfg_attrs
         pending_cfg_attrs = []Node.new()
         ro k = c.kind_of()
         if k == NodeKind.TypeDecl {
@@ -673,9 +686,8 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
             for pslot in param_rows.len()..tps.len() {
                 param_rows.push(tys.param(pslot))
             }
-            // no_ty() = no declared return. Legal ONLY for main (check
-            // refuses it at `check/rules.nv:653`); backends ice on it as the
-            // second floor — never a silent int (#652 class).
+            // Omitted block results are unit. Pending expression results
+            // are completed in check, never defaulted to int (#652).
             ro ret = ret_ty_of_decl(fk, tps, param_rows, types, defs, tys)
             // A file function is a callable with no receiver (plan 273):
             // same row shape as a read method signature, same table.
@@ -734,6 +746,8 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
                 // A bodied declaration, or an extern of another ABI: no mark.
             }
             fns.mark_linear(generic_linear(fk))
+            fns.safety[fns.rows.len() - 1] = safety_contract(fk)
+            fns.safety[fns.rows.len() - 1].entry = declared_entry(entry_attrs)
             ro frow = FnRow(fns.rows.len() - 1)
             defs.add(fname, DefTarget.DefFn(frow))
             // The DECLARATION's own row, keyed by its node. Asking `defs` by
@@ -759,6 +773,8 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
     // #14 a protocol of std was a fieldless RECORD and nothing else, so a bound
     // on it (`[S Serializer]`) was refused as unknown (D122).
     harvest_protocols(protos, decls, types, defs, tys)
+    // THE HANDED SETS, the same moment and for the same reason.
+    ro sets = harvest_sets(decls)
     // THE E2-b1 INVARIANT LIVED HERE AND IS GONE BY DESIGN, not by neglect.
     // It asserted `types[i].ty_id == i` -- that the interner hands out ids in
     // exactly the order declaration rows are pushed -- and its own comment said
@@ -783,7 +799,8 @@ export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx
     Ctx { target_os, types, foreign_types_cnt, tys, prims, defs, fields, variant_rows, variant_names, payload_types,
           payload_names, gates,
           fn_decl_rows, fns: own,
-          module_c: module_path_c(file), builtin_names, coerces, protos, effects: fx, consts,
+          module_path: module_dotted(file), shared_types: CNames.new(),
+          module_c: module_path_c(file), builtin_names, coerces, protos, sets, effects: fx, consts,
           interop: InteropTable.new(), handed: HandedBodies.new(), embeds: EmbedTable.new(), fences: CNames.new() }
 }
 
@@ -841,6 +858,7 @@ fn fill_record_fields(c Node, owner_id DeclId, tname str, mut types []TypeDef, d
         } else {
             fields.add(mine.ty_id, leaf_text(fk[fnat]), ft, ro_view: ro_view, owned: owned)
         }
+        fields.safety[fields.rows.len() - 1] = slot_forbids(fk, branch_children(c))
         cnt += 1
     }
     // THE LAYOUT AND THE GATE SURVIVE THE REWRITE: this pass replaces the row

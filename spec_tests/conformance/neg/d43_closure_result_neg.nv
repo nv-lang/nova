@@ -1,0 +1,35 @@
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d43_closure_result_neg
+
+type D43View { n int }
+fn d43Slot(content fn() -> D43View) -> D43View => content()
+
+fn d43Missing(flag bool) -> () {
+    // nova:expect E_MISSING_RETURN -- empty trailing callback
+    ro a = d43Slot() {}
+    // nova:expect E_MISSING_RETURN -- zero iterations are possible
+    ro b = d43Slot() { for i in 0..2 { D43View { n: i } } }
+    // nova:expect E_MISSING_RETURN -- false path has no value
+    ro c = d43Slot() { if flag { D43View { n: 1 } } }
+    // nova:expect E_MISSING_RETURN -- expected result from binding
+    ro f fn() -> D43View = fn() => {}
+    // nova:expect E_MISSING_RETURN -- declared result
+    ro g = fn() -> D43View { ro x = 1 }
+    // nova:expect E_MISSING_RETURN -- expected result from ordinary argument
+    ro d = d43Slot(fn() => {})
+    // nova:expect E_MISSING_RETURN -- missing result inside a branch
+    ro h = fn() -> int { if flag { 1 } else {} }
+}
+
+// nova:expect E_MISSING_RETURN -- the returned callback also has a contextual result
+fn d43Factory() -> fn() -> int => fn() => {}
+
+fn d43UnitPaths(flag bool) -> () {
+    // nova:expect E_MISSING_RETURN -- explicit unit
+    ro a = d43Slot() { () }
+    // nova:expect E_MISSING_RETURN -- loop without a result
+    ro b = d43Slot() { while flag { break } }
+    // nova:expect E_MISSING_RETURN -- bare return exits without a value
+    ro c = fn() -> int { return }
+}

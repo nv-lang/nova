@@ -8,7 +8,7 @@ type M672S4Ok consume { tag int }
 
 fn M672S4Ok consume @cleanup(_outcome ScopeOutcome) -> () { @close() }
 
-fn M672S4Ok consume @close() -> () { () }
+fn M672S4Ok consume @close() -> () { consume @ }
 
 fn M672S4Ok @share() -> M672S4Ok => { tag: @tag * 10 }
 

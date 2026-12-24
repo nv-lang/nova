@@ -1,7 +1,7 @@
 // std/runtime/parse_float_corpus_slow.nv — plan 283 Ф.5: the external float-parsing
 // corpus (github.com/nigeltao/parse-number-fxx-test-data, 5 299 993 lines) against Nova's
 // own conversion, bit for bit. Slow lane (`_slow`, D376): skipped by `nova test` by
-// default, run with `--slow-only` / `--include-slow`.
+// default, run with `--full` / `--slow`.
 //
 // Where the corpus comes from: `scripts/tools/fetch-parse-float-corpus.sh` clones it at a
 // pinned commit into `nova_tests/.cache/parse-number-fxx/` (gitignored) or into

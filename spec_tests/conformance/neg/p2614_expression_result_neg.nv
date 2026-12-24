@@ -1,0 +1,25 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2614_expression_result_neg
+import std.time.duration
+import std.encoding.json.{JsonObject}
+
+type Reading { seconds i64 }
+fn Reading @stamp() => @seconds
+
+fn seconds(r Reading) => r.seconds
+
+fn main() Time -> () {
+    ro now = Time.now().unix_seconds()
+    // nova:expect E7301 -- i64 cannot lift to JsonValue.Int(int) through a binding
+    ro _a JsonObject = { checked_at: now }
+    // nova:expect E7301 -- the same type reaches the field directly
+    ro _b JsonObject = { checked_at: Time.now().unix_seconds() }
+    // nova:expect E7301 -- shorthand is checked against the value type too
+    ro _c JsonObject = { now, }
+    ro local = Reading { seconds: 2 }
+    // nova:expect E7301 -- a local expression method also keeps its exact numeric type
+    ro _d JsonObject = { checked_at: local.stamp() }
+    ro field = seconds(local)
+    // nova:expect E7301 -- a free function with an inferred result has the same contract
+    ro _e JsonObject = { field, }
+}

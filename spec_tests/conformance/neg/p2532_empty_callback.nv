@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN
+module neg.p2532_empty_callback
+
+type View2532 { label str, kids []View2532 }
+fn slot2532(content fn() -> View2532) -> View2532 => content()
+// nova:expect E_MISSING_RETURN
+fn empty2532() -> View2532 => slot2532() {}
+
+fn main() Io -> () {
+    // nova:expect E_MISSING_RETURN
+    ro f fn() -> View2532 = fn() => {}
+    // nova:expect E_MISSING_RETURN
+    ro x = slot2532(fn() => {})
+    // nova:expect E_MISSING_RETURN
+    ro y = slot2532(|| {})
+    // nova:expect E_MISSING_RETURN
+    ro z = slot2532() { ro n = 1 }
+    println(empty2532().label)
+}

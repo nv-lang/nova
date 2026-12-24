@@ -17,7 +17,13 @@ module std.os
 // proc_spawn: start `program`; `modes` packs stdin | stdout << 2 | stderr << 4 with
 // 0 = null device, 1 = inherit, 2 = piped. Returns the child handle, or null with
 // `*out_err` = -errno.
-extern "C" fn proc_spawn(program *u8, program_len int, argv *u8, argv_len int, argc int, env *u8, env_len int, envc int, use_env bool, cwd *u8, cwd_len int, modes int, out_err *mut int) -> *()
+extern "C" fn proc_spawn(program *u8, program_len int, argv *u8, argv_len int, argc int, env *u8, env_len int, envc int, use_env bool, cwd *u8, cwd_len int, modes int, input_fd int, out_err *mut int) -> *()
+// The native close drains its protected libuv request under cancellation.
+#cancel_safe
+extern "C" fn proc_close_input(fd int) -> ()
+extern "C" fn app_shutdown_reason() -> int
+extern "C" fn app_shutdown_wait() -> int
+extern "C" fn app_shutdown_subscribe(token CancelToken) -> bool
 // proc_child_pipe: the parent end of the child's stdin(0) / stdout(1) / stderr(2) pipe,
 // handed out ONCE (null afterwards or when the stream was not piped).
 extern "C" fn proc_child_pipe(child *(), which int) -> *()

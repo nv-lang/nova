@@ -1,0 +1,85 @@
+// EXPECT_COMPILE_ERROR E7301
+//
+// Registry 221.1 №2599, negative control for
+// `standalone/p2599_user_sum_nested_ctor_value.nv`: the payload of a
+// GENERIC user sum's constructor is judged against the field's own
+// instantiated type. The sum's variant `Fault` shares its name with a record
+// type, so no single-owner door names the constructor (№1517, №1645); the
+// expected instance does (D478 rule 2). Before: `check` accepted every cell
+// and the C compiler refused -- or, with pointer records, accepted a block
+// of another instance.
+module neg.p2599_user_sum_nested_ctor_payload_neg
+
+type P2599Absent value { why str }
+type P2599Fault value { message str }
+type P2599Res value { h int }
+type P2599Pick[T, E] enum Ok(T) | Fault(E)
+
+fn p2599_tail_nested_wrong_record() -> P2599Pick[P2599Res, Result[P2599Absent, P2599Fault]] {
+// nova:expect E7301 -- the nested Ok wants P2599Absent, gets P2599Fault
+    Fault(Ok(P2599Fault { message: "m" }))
+}
+
+fn p2599_tail_direct_wrong_record() -> P2599Pick[P2599Res, Result[P2599Absent, P2599Fault]] {
+// nova:expect E7301 -- the Fault field is a Result instance, not the record of the same name
+    Fault(P2599Fault { message: "m" })
+}
+
+fn p2599_tail_primitive_in_record_slot() -> P2599Pick[P2599Res, Result[P2599Absent, P2599Fault]] {
+// nova:expect E7301 -- the nested Ok wants P2599Absent, gets a str
+    Fault(Ok("text"))
+}
+
+// A slot that is no sum at all: the user sum's own `Ok` carries a record, and
+// a builtin `Err` (or another sum's constructor) is an instance of its sum.
+fn p2599_tail_other_variant_wrong() -> P2599Pick[P2599Res, Result[P2599Absent, P2599Fault]] {
+// nova:expect E7301 -- the Ok field is P2599Res, not a nested Result
+    Ok(Err(P2599Fault { message: "m" }))
+}
+
+// The same slot with NO same-named user `Ok` around: one owner, no generic in
+// the field (`Hold`), a builtin and a user constructor for the record slot.
+type P2599Hold[T] enum Hold(T)
+// A second sum, its `Yep` of one owner only.
+type P2599Other[T, E] enum Yep(T) | Fault(E)
+
+fn p2599_record_slot_builtin_variant() -> P2599Hold[P2599Res] {
+// nova:expect E7301 -- the slot is the record P2599Res, the value a builtin Err
+    Hold(Err(P2599Fault { message: "m" }))
+}
+
+fn p2599_record_slot_user_variant() -> P2599Hold[P2599Res] {
+// nova:expect E7301 -- the slot is the record P2599Res, the value P2599Other.Yep
+    Hold(Yep(P2599Absent { why: "a" }))
+}
+
+// An erased `any` slot is not judged; the slot AFTER it still is.
+type P2599Pair[T] enum Pair(any, T) | Single(T)
+
+fn p2599_any_then_wrong() -> P2599Pair[P2599Res] {
+// nova:expect E7301 -- the second slot is the record P2599Res, the value a builtin Err
+    Pair(Ok(1), Err(P2599Fault { message: "m" }))
+}
+
+// The fn's `T` and the sum's `T` share a name; the slot is instantiated to a record.
+fn p2599_same_t[T](x T) -> P2599Pair[P2599Res] {
+// nova:expect E7301 -- the second slot is P2599Res whatever the fn's T is
+    Pair(x, Err(P2599Fault { message: "m" }))
+}
+
+fn p2599_binding_wrong() Io -> () {
+// nova:expect E7301 -- a `ro` binding's annotation names the instance
+    ro v P2599Pick[P2599Res, Result[P2599Absent, P2599Fault]] = Fault(Ok(P2599Fault { message: "m" }))
+}
+
+fn main() Io -> () {
+    ro a = p2599_tail_nested_wrong_record()
+    ro b = p2599_tail_direct_wrong_record()
+    ro c = p2599_tail_primitive_in_record_slot()
+    ro d = p2599_tail_other_variant_wrong()
+    ro e = p2599_record_slot_builtin_variant()
+    ro f = p2599_record_slot_user_variant()
+    ro g = p2599_any_then_wrong()
+    ro h = p2599_same_t(1)
+    p2599_binding_wrong()
+}

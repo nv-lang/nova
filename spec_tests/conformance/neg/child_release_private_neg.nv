@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
+module neg.child_release_private_neg
+
+import std.os.{Child}
+
+fn probe(consume child Child) Proc -> () {
+    // nova:expect E_UNKNOWN_METHOD -- owning a Child does not expose its private release method.
+    child.release()
+}
+
+fn main() -> () {}

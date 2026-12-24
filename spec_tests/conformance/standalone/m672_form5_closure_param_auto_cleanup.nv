@@ -21,7 +21,7 @@ type M672C5 consume { tag int, hits AtomicIntCell }
 
 fn M672C5 consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
 
-fn M672C5 consume @close() -> () { @hits.fetch_add(1) }
+fn M672C5 consume @close() -> () { @hits.fetch_add(1); consume @ }
 
 fn m672_sink(consume r M672C5) -> () {
     assert(r.tag == 5)

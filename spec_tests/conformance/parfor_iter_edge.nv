@@ -5,6 +5,7 @@
 // критерии приёмки №1/№3 плана.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicBool, AtomicInt}
 // Пользовательский итератор без @len() — ленивый источник (Iter protocol).
 type CountUp { mut cur int; limit int }
 

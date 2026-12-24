@@ -29,7 +29,7 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeId, NodeKind, no_node, raw_node}
 import ../diag.{Diagnostic}
 import ../builtins.{IMPL_ATTR}
-import ../sem.{Ctx, CheckOut, branch_children, file_decls, attr_kids_name, FnRow, no_row}
+import ../sem.{Ctx, CheckOut, branch_children, file_decls, file_exported_fns, attr_kids_name, FnRow, no_row}
 import ../sem.{raw_row, module_dotted, cfg_attr_state}
 import ../sem.{leaf_text}
 import ../sem.{decl_fn_row}
@@ -63,7 +63,7 @@ import ../types.{TyId, no_ty}
 /// subset already refused would turn a refusal into an ice. When #700 lands
 /// the walk becomes unconditional, because then its answer on bad input is a
 /// diagnostic and not a death.
-export fn check(file Node, src SourceText, ctx Ctx) -> ([]Diagnostic, CheckOut) {
+export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false) -> ([]Diagnostic, CheckOut) {
     // One state per constant-table row (274.5 S6): module values are typed
     // in dependency order, and this is where the walk keeps its place.
     mut mv_state = []int.new()
@@ -83,7 +83,8 @@ export fn check(file Node, src SourceText, ctx Ctx) -> ([]Diagnostic, CheckOut) 
         gap_kind: TokenKind.ErrorTok,
         out: []Diagnostic.new(),
         chan: CheckOut.new(raw_node(file.id_of()) + 1),
-        inactive_fn_nodes: []NodeId.new(),
+        entry_defers: []NodeId.new(), owner_native: false, owner_proven: false,
+        pool_checked: 0, pool_attrs: []Node.new(), inactive_fn_nodes: []NodeId.new(),
         scope: Scope.new(),
         seen_decls: NameTable.new(NamespaceId.NsDefs),
         tail_value_body: no_node(),
@@ -112,6 +113,12 @@ export fn check(file Node, src SourceText, ctx Ctx) -> ([]Diagnostic, CheckOut) 
     }
     c.chan.selected_fns = selected_fns
     c.mark_inactive_function_attrs(file_decls(file))
+    c.check_owner_headers(file_decls(file))
+    if c.out.len() > 0 { return (c.out, c.chan) }
+    ro proven = c.owner_proof(file_decls(file))
+    c.owner_proven = proven && static_only
+    c.owner_native = proven && !static_only && c.scalar_entries()
+    if c.out.len() > 0 { return (c.out, c.chan) }
     // THROUGH THE DOOR (P18): a raw walk over a file's children does not see
     // what sits inside an `export` wrapper, so `export #impl` would have been
     // invisible to this judge -- and invisible, not refused. `file_decls`
@@ -153,6 +160,11 @@ export fn check(file Node, src SourceText, ctx Ctx) -> ([]Diagnostic, CheckOut) 
         // statement's type, and a refused one (an unknown `panic`) is not trusted.
         if c.out.len() == 0 {
             c.check_consume_flow(file)
+            if c.out.len() == 0 {
+                c.check_safety_rows(file_decls(file))
+            } else {
+                // Consumption failed. The safety walk requires an accepted body.
+            }
         } else {
             // Typing refused: the types the obligation would read are not trusted.
         }
@@ -163,6 +175,15 @@ export fn check(file Node, src SourceText, ctx Ctx) -> ([]Diagnostic, CheckOut) 
         // A refused file is not typed: the walk's answer on broken input is an
         // ice today ([LEGACY-#700-user-error-as-ice until:E2b3]), so the refusals already
         // collected ARE the verdict, and the channel goes back as the walk left it.
+    }
+    // Pool dispatch requires a worker. Synchronous lowering would violate the boundary.
+    if c.out.len() == 0 && (c.pool_checked != c.pool_attrs.len() ||
+        (!static_only && c.chan.pool_rows.len() != c.pool_checked)) {
+        for attr in c.pool_attrs {
+            c.report_first_leaf_of(branch_children(attr), ATTR_MSG)
+        }
+    } else {
+        // Static checking covered the pool rows or an earlier error takes precedence.
     }
     (c.out, c.chan)
 }
@@ -336,7 +357,8 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
         gap_kind: TokenKind.ErrorTok,
         out: []Diagnostic.new(),
         chan: CheckOut.new(cap),
-        inactive_fn_nodes: []NodeId.new(),
+        entry_defers: []NodeId.new(), owner_native: false, owner_proven: false,
+        pool_checked: 0, pool_attrs: []Node.new(), inactive_fn_nodes: []NodeId.new(),
         scope: Scope.new(),
         seen_decls: NameTable.new(NamespaceId.NsDefs),
         tail_value_body: no_node(),
@@ -393,16 +415,29 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
     }
     if c.out.len() == 0 {
         c.consume_kinds = c.must_consume_kinds()
-        c.type_fn(decl)
+        c.type_fn(decl, node_among(file_exported_fns(body_file), decl))
         // The consumption obligation of the instance's body (D133 step 1): the
         // file pass skipped the generic declaration, whose types exist only here.
         if c.out.len() == 0 {
             c.check_consume_flow_instance(decl, body_file)
+            if c.out.len() == 0 {
+                c.check_safety_rows([]Node.of(decl))
+            } else {
+                // Consumption failed. The safety walk requires an accepted body.
+            }
         } else {
             // Typing refused: the types the obligation would read are not trusted.
         }
     } else {
         // Refused by the walk: the refusals are the verdict, as for the file.
+    }
+    // Pool dispatch requires a worker. Synchronous lowering would violate the boundary.
+    if c.out.len() == 0 {
+        for attr in c.pool_attrs {
+            c.report_first_leaf_of(branch_children(attr), ATTR_MSG)
+        }
+    } else {
+        // Keep the first refusal as the primary diagnostic.
     }
     (c.out, c.chan)
 }
@@ -459,7 +494,8 @@ fn import_parts_of(kids []Node, seg bool) -> []str {
     mut last = ""
     mut in_braces = false
     mut first = true
-    for c in kids {
+    for i in 0..kids.len() {
+        ro c = kids[i]
         if c.kind_of() != NodeKind.LeafNode { continue }
         ro t = leaf_text(c)
         if first {
@@ -469,6 +505,10 @@ fn import_parts_of(kids []Node, seg bool) -> []str {
         } else if t == "}" {
             in_braces = false
         } else if in_braces {
+            // The linked alias owns both spellings. Neither is an ordinary import.
+            if i > 0 && kids[i - 1].kind_of() == NodeKind.LeafNode && leaf_text(kids[i - 1]) == "as" { continue }
+            if i + 1 < kids.len() && kids[i + 1].kind_of() == NodeKind.LeafNode &&
+                leaf_text(kids[i + 1]) == "as" { continue }
             if t != "," && t != "as" {
                 res.push(if seg { last } else { t })
             } else {

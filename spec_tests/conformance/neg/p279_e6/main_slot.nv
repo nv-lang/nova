@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR [E_MAIN_THREAD_REQUIRED]
+module p279_e6.main_slot
+
+#thread(main)
+mut counter int = 5
+
+// nova:expect E_MAIN_THREAD_REQUIRED -- the slot requires the main thread
+fn bad() -> int => counter

@@ -3,7 +3,7 @@
 // EXPECT_STDOUT clean:1
 //
 // Plan 279 P22 (D493, third addition of 2026-12-08): a clean value still
-// passes THROUGH wrappers whose parameters are declared `forbid Exclusive`.
+// passes THROUGH wrappers whose parameters are declared `forbid Exclusive SameThread`.
 // The contract judges the row of the value at every hop — a proven
 // parameter handed on to a proven parameter stays proven (D493 §2), and a
 // clean closure literal is proven where it is written. Lifting the caller's
@@ -13,11 +13,11 @@
 
 module standalone.exclusive_marker_forbid_wrapper_pos
 
-fn excl_outer(h fn() forbid Exclusive -> ()) -> () {
+fn excl_outer(h fn() forbid Exclusive SameThread -> ()) -> () {
     excl_mid(h)
 }
 
-fn excl_mid(h fn() forbid Exclusive -> ()) -> () {
+fn excl_mid(h fn() forbid Exclusive SameThread -> ()) -> () {
     supervised {
         spawn { h() }
     }

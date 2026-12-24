@@ -186,6 +186,7 @@ struct BaseWaiter {
      * nova_chan_reader_wait_ready / nova_chan_writer_wait_ready only; every
      * other site initialises it to false. */
     bool               peek;
+    bool               close_only; /* D94 None arms never accept a value handoff. */
 };
 
 /* ChannelWaiter — for plain recv/send park. Identical layout to BaseWaiter. */
@@ -410,6 +411,12 @@ static inline int _nova_channel_wake_recv_with_value(Nova_ChannelState* st,
             w = next;
             continue;
         }
+        /* Keep a parked None arm linked for close, and offer the value
+         * to the next eligible receiver instead (D94, issue 2499). */
+        if (w->close_only) {
+            w = next;
+            continue;
+        }
         int32_t expected = 0;
         if (nova_aint_cas_weak_release(&w->fired, &expected, 1)) {
             /* Won the CAS. Plan 44.1 R8-6: direct-copy value в recv_val
@@ -566,6 +573,7 @@ static inline NovaOpt_nova_int nova_chan_reader_recv(Nova_ChanReader* rx) {
     w->next     = NULL;
     w->prev     = NULL;
     w->peek     = false;
+    w->close_only = false;
     nova_aint_init(&w->fired, 0);
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
@@ -693,6 +701,7 @@ static inline int nova_chan_reader_wait_ready(Nova_ChanReader* rx, int closed_on
     w->next     = NULL;
     w->prev     = NULL;
     w->peek     = true;
+    w->close_only = false;
     nova_aint_init(&w->fired, 0);
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
@@ -839,6 +848,7 @@ static inline nova_bool nova_chan_writer_send(Nova_ChanWriter* tx, nova_int v) {
     w->next     = NULL;
     w->prev     = NULL;
     w->peek     = false;
+    w->close_only = false;
     nova_aint_init(&w->fired, 0);
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
@@ -1005,6 +1015,7 @@ static inline int nova_chan_writer_wait_ready(Nova_ChanWriter* tx, int closed_on
     w->next     = NULL;
     w->prev     = NULL;
     w->peek     = true;
+    w->close_only = false;
     nova_aint_init(&w->fired, 0);
     nova_abool_init(&w->cancelled, false);
     _nova_waiter_insert_locked(w);
@@ -1099,6 +1110,7 @@ static inline SelectCtx nova_select_init(int n_arms,
         nova_aint_init(&ctx.waiters[i].base.fired, 0);
         nova_abool_init(&ctx.waiters[i].base.cancelled, false);
         ctx.waiters[i].base.peek     = false;
+        ctx.waiters[i].base.close_only = false;
         ctx.waiters[i].arm_idx       = i;
     }
     return ctx;
@@ -1415,6 +1427,7 @@ static inline void nova_select_park(SelectCtx* ctx) {
             nova_aint_init(&w->base.fired, 0);
             nova_abool_init(&w->base.cancelled, false);
             w->base.peek     = false;
+            w->base.close_only = arm->is_recv && arm->want_none;
             w->arm_idx       = i;
             _nova_waiter_insert_locked(&w->base);
             nova_park_mutex_unlock(&st->mu);
@@ -1846,8 +1859,10 @@ static inline Nova_ChanReader* nova_chan_reader_close_after_ns(int64_t nanos) {
      * pattern) this is correct; for concurrent-mock fixtures we would need
      * a virtual-clock registry (Plan 66 scope).
      *
-     * Real-clock path runs only when handler is unbound. */
-    if (_nova_handler_Time) {
+     * A partial Time handler may override now without providing sleep.
+     * Use the real timer in that case, just as for an unbound handler. */
+    NovaVtable_Time* handler = _nova_handler_Time;
+    if (handler && handler->sleep) {
         /* Plan 175 Ф.3 (D316 typed retype): vtable's `sleep` slot wire is
          * raw int64 NANOSECONDS now (was milliseconds pre-Ф.3) — pass
          * `nanos` straight through, no lossy ms-rounding at this layer.
@@ -1860,7 +1875,7 @@ static inline Nova_ChanReader* nova_chan_reader_close_after_ns(int64_t nanos) {
          * handlers ignore the actual value (fixed_ms) or advance virtual
          * clock by it (mut_clock). */
         int64_t nanos_mock = nanos > 0 ? nanos : 1;
-        _nova_handler_Time->sleep(_nova_handler_Time->ctx, nanos_mock);
+        handler->sleep(handler->ctx, nanos_mock);
         Nova_ChannelPair pair = nova_channel_new(1);
         nova_chan_writer_close(pair.tx);
         return pair.rx;

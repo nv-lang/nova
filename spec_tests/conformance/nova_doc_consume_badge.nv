@@ -30,10 +30,10 @@ module spec_tests.conformance
 type FileHandle consume { fd int; path str }
 
 /// Close after successful write.
-fn FileHandle consume @close_ok() -> () { () }
+fn FileHandle consume @close_ok() -> () { consume @ }
 
 /// Close and discard on error.
-fn FileHandle consume @close_error() -> () { () }
+fn FileHandle consume @close_error() -> () { consume @ }
 
 fn open(path str) -> FileHandle => { fd: 1; path }
 

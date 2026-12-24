@@ -1,0 +1,32 @@
+// EXPECT_STDOUT 42
+module standalone.p279_alias_owner
+import std.time.duration
+
+#thread(local)
+mut e6_identity int = 0
+
+#thread(same)
+type E6Alias { ro number int }
+
+fn retain_context(item E6Alias) SameThread -> ro E6Alias => item
+
+fn E6Alias consume @cleanup(_outcome ScopeOutcome) SameThread Io -> () {
+    assert(e6_identity == @number)
+    print("${e6_identity}")
+    e6_identity = 0
+}
+
+fn main() Time Io -> () {
+    supervised {
+        spawn {
+            consume context = E6Alias { number: 42 } {
+                ro first = retain_context(context)
+                e6_identity = first.number
+                1.to_millis().sleep()
+                ro second = retain_context(first)
+                assert(second.number == e6_identity)
+            }
+            assert(e6_identity == 0)
+        }
+    }
+}

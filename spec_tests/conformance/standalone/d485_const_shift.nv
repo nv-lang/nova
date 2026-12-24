@@ -1,0 +1,48 @@
+// EXPECT_STDOUT -4 -4 -1 9223372036854775807 9223372036854775808 13835058055282163712 -1 32771 255 ok
+module standalone.d485_const_shift
+// A shift in a constant exit is the shift the emitted expression computes: a
+// right shift of a negative value fills with the sign (`-7 >> 1` is -4, not
+// the -3 of a division), a literal written above i64::MAX is the `u64` it
+// names, and a left shift keeps every bit up to the type's own range.
+fn negative() -> int {
+    loop { break -7 >> 1 }
+}
+fn computed_negative() -> int {
+    loop { break (0 - 7) >> 1 }
+}
+fn all_sign_bits() -> int {
+    loop { break -7 >> 63 }
+}
+fn wide_shr() -> u64 {
+    loop { break 18446744073709551615 >> 1 }
+}
+fn above_i64() -> u64 {
+    loop { break (1 << 62) + (1 << 62) }
+}
+fn three_quarters() -> u64 {
+    loop { break 3 << 62 }
+}
+fn signed_byte() -> i8 {
+    loop { break -128 >> 7 }
+}
+fn short() -> u16 {
+    loop { break (1 << 15) + 3 }
+}
+fn byte() -> u8 {
+    loop { break (1 << 8) - 1 }
+}
+fn main() Io -> () {
+    ro a = negative()
+    ro b = computed_negative()
+    ro c = all_sign_bits()
+    ro d = wide_shr()
+    ro e = above_i64()
+    ro f = three_quarters()
+    ro g = signed_byte()
+    ro h = short()
+    ro i = byte()
+    assert(a == -4 && b == -4 && c == -1 && g == -1)
+    assert(d == 9223372036854775807 && e == 9223372036854775808)
+    assert(f == 13835058055282163712 && h == 32771 && i == 255)
+    println("${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i} ok")
+}

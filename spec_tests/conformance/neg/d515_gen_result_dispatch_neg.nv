@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_GEN_RESULT
+module neg.d515_gen_result_dispatch_neg
+
+type View protocol { @read() -> int }
+type Producer protocol { @create() -> gen[View] }
+
+fn dynamic(p Producer) -> int {
+    // nova:expect E_GEN_RESULT -- a protocol value cannot select a static result
+    ro item = p.create()
+    item.read()
+}
+
+fn main() -> () {}

@@ -58,11 +58,12 @@ fn main() {
         println("VIOLATION: ${mutex_waiter_count(m)} waiter record(s) left on the mutex")
         ok = false
     }
-    if !m.try_lock() {
-        println("VIOLATION: the mutex is still held after the thread returned")
-        ok = false
-    } else {
-        m.unlock()
+    match m.try_lock() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION: the mutex is still held after the thread returned")
+            ok = false
+        }
     }
 
     // Mutex.lock_for: the deadline (a quarter of the hold) ends the wait.
@@ -79,11 +80,12 @@ fn main() {
         println("VIOLATION: ${mutex_waiter_count(m)} waiter record(s) left on the mutex after the deadline")
         ok = false
     }
-    if !m.try_lock() {
-        println("VIOLATION: the mutex is still held after the thread's deadline")
-        ok = false
-    } else {
-        m.unlock()
+    match m.try_lock() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION: the mutex is still held after the thread's deadline")
+            ok = false
+        }
     }
 
     // The park mutex itself: bounded attempts, then the OS sleep.

@@ -1,0 +1,16 @@
+// EXPECT_STDOUT ok
+module standalone.p2615_sum_method
+import std.encoding.json.{JsonObject, JsonValue}
+
+#impl(Equal + Clone)
+type State enum
+    | Ready
+    | Waiting(int)
+
+fn State @label() -> str => "ok"
+fn label(s State) -> str => s.clone().label()
+
+fn main() Io -> () {
+    ro row JsonObject = { iid: JsonValue.str(label(Waiting(1))) }
+    println(row.get("iid").unwrap().str().unwrap())
+}

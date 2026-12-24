@@ -1,0 +1,30 @@
+// EXPECT_STDOUT 42|44
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.p2511_mut_capture_handler
+
+type P2511Counter effect {
+    next() -> int
+}
+
+// D431. The escaping handler must retain the inner cell after factory exit.
+#default_handler
+fn make_counter() -> Effect[P2511Counter] {
+    mut n = 1
+    ro inc = || { n += 1 }
+    inc()
+    if n == 2 {
+        mut n = 40
+        return effect P2511Counter {
+            next() -> int { n += 2; n }
+        }
+    }
+    effect P2511Counter {
+        next() -> int { n }
+    }
+}
+
+fn main() Io -> () {
+    print(P2511Counter.next())
+    print("|")
+    print(P2511Counter.next())
+}

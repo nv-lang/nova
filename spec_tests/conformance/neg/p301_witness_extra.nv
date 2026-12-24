@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_GEN_ARGUMENT_COUNT
+module neg.p301_witness_extra
+
+type Source[T] protocol { @read_item() -> T }
+type Reading { value int }
+fn Reading @read_item() -> int => @value
+fn gen[Source[T]] @first_item() -> T => @read_item()
+fn main() Io -> () {
+    ro item = Reading { value: 7 }
+    // nova:expect E_GEN_ARGUMENT_COUNT -- T is inferred from the receiver constraint
+    println(item.first_item[int]())
+}

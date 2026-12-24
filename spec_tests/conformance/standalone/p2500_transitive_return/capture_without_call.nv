@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: a closure that captures an affine fn without calling it is clean
+module p2500_transitive_return.capture_without_call
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn store(task fn() -> ()) -> () { ro _kept = task }
+fn pass_hold(task fn() -> ()) -> () { store(task) }
+fn cap_read() -> () { ro g = || { ro _x = pinned }; g() }
+fn cap_keep(task fn() -> ()) -> () { ro _x = task }
+fn main() Io -> () {
+    supervised {
+        // captured, never invoked
+        spawn { cap_read() }
+        // a clean argument of a call that keeps it
+        spawn { cap_keep(clean) }
+    }
+    print("ok")
+}

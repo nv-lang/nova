@@ -1,0 +1,35 @@
+// EXPECT_COMPILE_ERROR E7301
+//
+// Registry 221.1 №2599, negative control for
+// `standalone/p2599_user_sum_two_modules`: the payload is judged against the
+// NAMED owner's field. Each module's sum declares the same variant with a
+// different payload type; a value of the other module's type is refused at
+// each position, with the RIGHT module imported first (the `_swapped` entry
+// imports the left one first).
+module p2599_user_sum_two_modules_payload_neg.p2599_two_modules_payload_neg
+
+import sum_right.{P2599Box as P2599RightBox, P2599Fault}
+import sum_left.{P2599Box as P2599LeftBox, P2599Absent}
+
+type P2599LeftAlias alias P2599LeftBox[int]
+
+fn p2599_left_gets_right() -> P2599LeftBox[int] {
+// nova:expect E7301 -- P2599LeftBox.Fault carries P2599Absent, not P2599Fault
+    Fault(P2599Fault { message: "right" })
+}
+
+fn p2599_right_gets_left() -> P2599RightBox[int] {
+// nova:expect E7301 -- P2599RightBox.Fault carries P2599Fault, not P2599Absent
+    Fault(P2599Absent { why: "left" })
+}
+
+fn p2599_alias_gets_right() -> P2599LeftAlias {
+// nova:expect E7301 -- through the alias the owner is still the left one
+    Fault(P2599Fault { message: "right" })
+}
+
+fn main() Io -> () {
+    ro a = p2599_left_gets_right()
+    ro b = p2599_right_gets_left()
+    ro c = p2599_alias_gets_right()
+}

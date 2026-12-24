@@ -70,7 +70,8 @@ export fn M254Counter mut @next() -> Option[int] {
 export fn M254Counter @iter() -> M254Counter => @
 
 test "(c) specificity: own Next[T] carrier wins over the trivial Iter[Self] delegate (no infinite recursion)" {
-    ro c = M254Counter { cur: 0, end: 5 }
+    mut c = M254Counter { cur: 0, end: 5 }
     ro collected = c.collect()
     assert(collected == [0, 1, 2, 3, 4])
+    assert(c.cur == 5)
 }

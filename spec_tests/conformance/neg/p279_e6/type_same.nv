@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF]
+module p279_e6.type_same
+
+#thread(same)
+type E6View { ro size int }
+
+fn main() Io -> () {
+    ro view = E6View { size: 42 }
+    // nova:expect E_OWNER_PROOF -- wrong owner
+    supervised { spawn { print("${view.size}") } }
+}

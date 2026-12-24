@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_NO_BUILDER
+module neg.d516_missing_builder
+
+type Unused protocol {
+    // nova:expect E_FROM_ITEMS_NO_BUILDER -- the selected builder type must be declared
+    #from_items(UnknownBuilder)
+    @content() -> int
+}
+
+fn main() -> () {}

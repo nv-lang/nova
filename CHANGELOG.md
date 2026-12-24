@@ -13,6 +13,105 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** SIGINT no longer cancels main automatically. Linux applications can opt into managed shutdown. Custom file and process handlers need the additional operations in [Upgrading](docs/dev/oracle-release-notes-v0.1.19.md#upgrading).
+- **Breaking:** Consuming methods must discharge receiver ownership. Transfer owned fields before ending ownership explicitly with `consume @`.
+- **Breaking:** Concurrent access through wrappers of the same exclusive resource requires proof of isolation or a join. Independent connections can still run in parallel.
+- **Breaking:** Import synchronization types explicitly and migrate conditional compilation attributes to dotted predicates.
+
+- Oracle evaluates compile-time calls during checking and specializes
+  functions that combine constant and runtime parameters.
+- Documentation diagnostics flag misplaced and redundant comments.
+  Trailing documentation ends at the physical line boundary.
+- The standard library exports reflection implementations for primitives
+  and containers and serialization support for decimal wrappers.
+
+### Fixed
+
+- A child that sleeps inside a parallel loop launched by a detached task wakes on its worker even when only one worker is available.
+- A selectively imported function keeps its identity when a local type has the same original name.
+
+- If the runtime cannot queue an asynchronous file close, it closes the
+  descriptor synchronously. This also covers file input handed to a child
+  process. A close already accepted by the queue is never retried.
+
+- Types with the same name in different modules can declare the same instance
+  method. Calls use the receiver's declaration, including calls directly on
+  a variant of a type imported under an alias.
+
+- Calling `contains` directly on an array literal now selects the correct
+  method for value records, including records with custom equality.
+  Eligible constant literals use static data. Mixed literals evaluate
+  each element once from left to right. The compiler uses a stack buffer
+  when the representation is supported and the function's 1 KiB budget
+  allows it. Other cases keep the usual `Vec` allocation.
+
+- A cancellation requested before `supervised(cancel: token)` skips the
+  entire body, including synchronous effects and child launches. Rebinding
+  the same cancelled token after the scope exits also skips the body.
+
+- Native builds retain implicit `exit_timeout_ms()` calls and their callees.
+- An unimported record type no longer hides a visible nullary variant.
+- Ownership checking follows resource results extracted from temporaries.
+
+- A `match` or `if let` with one diverging branch infers the resource type
+  from the branch that returns a value. The owner still needs `consume`.
+- Callbacks preserve the target protocol's method order when forwarding
+  a value through a different compatible protocol.
+- Derived serialization handles nested vectors such as `[][]str`.
+- With `CallerLoc`, long `requires` and `assert` messages keep the caller
+  and the check location. Truncation respects UTF-8 character boundaries.
+
+- Fixed array repetition, spread checks and generic variadic calls now
+  preserve element types. A vector annotation can supply the element type
+  for `Vec.new()`.
+- Mutable captures follow lexical bindings even when a name is reused.
+  Functions stored in record fields retain their signatures after destructuring.
+- A closed-only `select` arm no longer receives a channel value. The
+  scheduler limits consecutive priority handoffs so queued children can run.
+
+### Added
+
+- Select conditional compilation features with `nova check --features tls src/main.nv`.
+  The command-line list replaces `NOVA_FEATURES` for this invocation.
+  Pass `--features=` to disable inherited features.
+
+- On Linux use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)`
+  for child input. Trust parent directories. Without either flag the previous
+  open behavior is unchanged. Regular alone follows final links. No-follow
+  alone allows directory metadata but rejects special files. Checked opens
+  never wait for a FIFO writer. Only the combination is eligible for stdin.
+  `ports.stdin(file)` rejects writable, unprotected and virtual handles.
+  On `Err(consume rejected)`, inspect `rejected.error` and call
+  `rejected.into_file()` to retrieve the file for closing under its original provider.
+  Success transfers the file at its logical position. Pass the ports once
+  to `Command.start_with` and open a fresh file for another launch.
+  Leave the command's stdin mode at its default. The provider borrows
+  the ports only for the synchronous launch.
+
+- A `loop` can produce a value, for example
+  `ro answer = loop { break 6 * 7 }`. Keep the operand on the same line as
+  `break`. Exits from the same loop must agree on a result type. A bare
+  `break` yields `()`, and a loop without an exit has type `never`.
+  Only the nearest loop receives the result. A resource moves to the
+  recipient before remaining scope cleanup runs. Use bare exits in
+  `for` and `while`.
+- Declare generic inputs and receivers with `gen[T]` or a protocol bound.
+  A result such as `-> gen[View]` hides one concrete type per specialization.
+  Use `fn []gen[T]` in place of the old `fn [T] []T` receiver prefix.
+- Collect block items with `#from_items`, including an explicit builder on a
+  protocol requirement. Eligible calls can omit empty parentheses before
+  a trailing block. The last parameter must accept a function.
+- Embed JavaScript source with `js! { ... }`. The result is a string.
+- Use `MainThread` and `SameThread` to state execution requirements.
+  Place tasks with `#thread(main)`, `#thread(same)`, `#thread(new)` or
+  `#thread(pool)`. Module variables support `#thread(local)` for OS thread
+  storage and `#thread(main)` for main-thread access.
+- Mark a function with `#thread(new)` to run each invocation on a dedicated
+  OS thread. The caller joins the invocation after cleanup. A dedicated
+  thread can own its own resources but cannot take over a main-thread handle.
+
 ## [0.1.18] - 2026-12-17
 
 ### Added

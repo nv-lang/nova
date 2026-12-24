@@ -29,7 +29,7 @@ type DcmChild consume {
 }
 
 fn DcmChild consume @cleanup(_outcome ScopeOutcome) -> () => ()
-fn DcmChild consume @close() -> () => ()
+fn DcmChild consume @close() -> () { consume @ }
 
 fn dcm_make(v int) -> DcmChild => { id: v }
 

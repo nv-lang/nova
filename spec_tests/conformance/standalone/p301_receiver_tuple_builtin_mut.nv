@@ -1,0 +1,20 @@
+// EXPECT_STDOUT x 1|y 2|3 2
+module standalone.p301_receiver_tuple_builtin_mut
+
+// D514: on a tuple the builtin in-place name is the declared method; on a
+// mutable slice it is still the builtin.
+fn (gen[T], gen[U]) @swap() -> (U, T) => ((@).1, (@).0)
+fn (gen[T], gen[U]) @sort() -> (T, U) => ((@).0, (@).1)
+
+fn main() Io -> () {
+    ro p = (1, "x")
+    ro q = p.swap()
+    print("${q.0} ${q.1}")
+    ro r = ("y", 2).sort()
+    print("|${r.0} ${r.1}")
+    mut xs = [3, 1, 2]
+    xs.sort()
+    xs.swap(0, 2)
+    print("|${xs[0]} ${xs[1]}")
+    println("")
+}

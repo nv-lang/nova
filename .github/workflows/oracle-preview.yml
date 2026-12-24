@@ -1,0 +1,51 @@
+name: oracle-preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [integrate/oracle-0.1.19]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    uses: ./.github/workflows/oracle-release-linux.yml
+  windows:
+    uses: ./.github/workflows/windows-oracle-package.yml
+  macos:
+    uses: ./.github/workflows/oracle-release-macos.yml
+  verify:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-${{ github.sha }}'
+          path: packages
+          merge-multiple: true
+      - name: Compare archives with the exact source revision
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash scripts/release/check-oracle-packages.sh packages
+          cat packages/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: Exercise Linux shutdown and child input outside the checkout
+        env:
+          NOVA_CACHE: '0'
+          NOVA_MULTI_TU_JOBS: '2'
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/oracle.XXXXXXXX")
+          tar -xzf packages/nova-oracle-*-linux-x86_64.tar.gz -C "$work"
+          source "$work"/nova-oracle-*-linux-x86_64/setup-env.sh
+          for probe in process-lifecycle lazy-shutdown; do
+            python3 "scripts/guards/selftest/$probe.py" "$(command -v nova)" "$work"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksums-${{ github.sha }}
+          path: packages/SHA256SUMS
+          if-no-files-found: error

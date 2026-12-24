@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_ITEM_TYPE
+module neg.d511_generic_neg
+
+#from_items
+type Bag[K, T] { n int }
+fn Bag[K, T].new(cap int = 0) -> Bag[K, T] => { n: 0 }
+fn Bag[K, T] mut @push(x T) -> () { @n += 1 }
+
+fn words() -> Bag[int, str] {
+    "ok"
+    // nova:expect E_FROM_ITEMS_ITEM_TYPE -- push takes the second argument, str
+    42
+}

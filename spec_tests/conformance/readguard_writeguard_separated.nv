@@ -5,6 +5,7 @@
 // cannot be used as write guards and vice versa.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, RwLock, WaitGroup}
 test "ReadGuard explicit unlock" {
     mut rw = RwLock.new()
     consume rg = rw.read()

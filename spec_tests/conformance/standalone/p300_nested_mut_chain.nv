@@ -1,0 +1,22 @@
+// EXPECT_STDOUT 30 32 72 432
+module standalone.p300_nested_mut_chain
+
+type ChainBox { w int, h int }
+
+fn Button(body fn() -> int) -> ChainBox => { w: body(), h: 0 }
+
+fn ChainBox mut @width(n int) -> @ { @w = @w * 10 + n }
+
+fn ChainBox mut @height(n int) -> @ {
+    @width(0)
+    @h = @w + n
+}
+
+fn main() Io {
+    mut b = ChainBox { w: 0, h: 0 }
+    b.width(3).height(2)
+    print("${b.w} ${b.h} ")
+    ro c = Button() { 7 }.height(2)
+    ro d = Button() { 4 }.width(3).height(2)
+    println("${c.h} ${d.h}")
+}

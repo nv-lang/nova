@@ -1,0 +1,9 @@
+// EXPECT_STDOUT 45
+module standalone.carina_d43_ro
+
+fn apply(content fn() -> int) -> int => content()
+fn main() Io -> () {
+    ro x = 42
+    ro a = apply() { x + 3 }
+    println("${a}")
+}

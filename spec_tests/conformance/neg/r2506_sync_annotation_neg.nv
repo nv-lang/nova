@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+module neg.r2506_sync_annotation_neg
+
+// nova:expect E_UNKNOWN_TYPE -- synchronization types are outside the prelude
+fn probe(lock Mutex) {}
+
+fn main() {}

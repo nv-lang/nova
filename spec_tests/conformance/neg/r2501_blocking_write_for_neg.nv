@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR E_BLOCKING_SYNC_PARK
+module neg.r2501_blocking_write_for_neg
+
+import std.runtime.sync.{RwLock, WriteGuard}
+import std.time.duration
+
+#thread(pool) fn attempt(lock RwLock) -> Option[WriteGuard] {
+    // nova:expect E_BLOCKING_SYNC_PARK -- timed acquisition can park inside this restricted function
+    lock.write_for(1.to_millis())
+}
+
+fn main() {
+    match attempt(RwLock.new()) {
+        Some(consume held) => held.unlock()
+        None => ()
+    }
+}

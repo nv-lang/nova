@@ -2,6 +2,8 @@
 
 > The English and Russian editions carry equal authority.
 
+Under D493, `MainThread` requires the main thread. Forbidding `SameThread` also excludes `MainThread`. Joint access requires proof of equal owners. Declare direct call requirements up to the boundary that satisfies them.
+
 ## Declaring and handling effects
 
 An effect declares operations. A handler provides their implementation.
@@ -9,6 +11,18 @@ Use an effect if the caller must be able to choose the implementation
 with `with`. Use a protocol if the operations belong to the value's
 type. An effect type declares operation signatures and has no fields.
 A handler can capture the state it needs. [D61](decisions/04-effects.md#current-d61) · [D62](decisions/04-effects.md#current-d62)
+
+Separate effect names with spaces, as in `Counter Io` (D3). Suspension,
+mutation and parallel execution do not require built-in effects named
+`Async`, `Mut` or `Par` (D2). Use `mut` for a writable parameter and
+`unsafe { … }` to authorize unsafe operations locally.
+
+For D11 and D18, follow the declaration syntax of D459. Write
+`fn read() -> int` in the effect declaration and `read() -> int => 42`
+in the handler literal.
+
+> **Nova Oracle limitation.** The compiler can accept an operation declaration
+> without the required `fn`.
 
 Write the effect list after the parameters and before `->`. In the
 example, `read_counter` calls the `Counter` operation directly and
@@ -36,6 +50,12 @@ fn main() Io -> () {
     }
     println(value)
 }
+```
+
+The program prints one line.
+
+```text
+42
 ```
 
 [Executable example](../spec_tests/conformance/standalone/effects_handler_example.nv).
@@ -88,6 +108,34 @@ fn main() Io -> () {
 }
 ```
 
+The program prints these lines.
+
+```text
+count: 42
+unavailable
+```
+
+A handler literal contains only operation methods. To keep state, capture
+a local variable or a factory parameter. To inspect the state after
+`with`, store it in a record whose `@as_handler` method returns a handler
+that accesses the record fields.
+State is local to a fiber by default. When children inherit a handler,
+ensure thread-safe access to shared state.
+
+In `Effect[E, IRT]`, `IRT` is the type of the value supplied to
+`interrupt`. It must be compatible with the result of `with`.
+`Effect[E]` means `Effect[E, never]` and forbids `interrupt`.
+For a literal, the compiler infers the least common supertype of the
+interrupt values. It rejects incompatible values.
+Each interrupt value must be compatible with `IRT`. Inference applies
+to inline literals and local functions. A public function returning
+a handler that can interrupt must specify `IRT` in its signature.
+A factory returning an interrupting handler as `Effect[E]` triggers `E_EFFECT_NEVER_INTERRUPTS`. An exit incompatible with the `with` result triggers `E_INTERRUPT_WITH_TYPE`. D68 · D87
+`interrupt` belongs to a handler operation: a method of a handler literal,
+or the lambda a `with` installs. Anywhere else -- an ordinary function, a
+method, a closure of its own, a module-level binding -- it is refused with
+`E_INTERRUPT_OUTSIDE_HANDLER`. D61
+
 ## Effects in the standard library
 
 | Effect | Operations |
@@ -101,11 +149,40 @@ fn main() Io -> () {
 | `Random` | Generate random values |
 | `Os` | Access the operating system |
 | `Proc` | Start and control child processes |
+| `AppEvents` | Receive an application shutdown request |
+
+Reading the clock with `Monotonic.now()` invokes `Time.now_monotonic()`.
+Constructing a timestamp from a number of nanoseconds uses
+`fn gen[Ints] @to_monotonic_nanos() -> Monotonic`. This conversion
+requires no `Time` or `Fail` handler.
 
 Process operations are described in [D453](decisions/04-effects.md#current-d453)
 and [D492](decisions/04-effects.md#current-d492). For detached fibers, the
 signature uses the reserved effect name `Detach`.
 [D50](decisions/06-concurrency.md#current-d50)
+
+Use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)` for a protected File.
+Only both flags together enable stdin. With read-only access on Linux, regular alone follows final links to regular files. No-follow alone also admits directories for metadata. Checked opens never wait for a FIFO writer. Trust parent directories.
+`Ports.stdin` transfers its current offset or returns a RejectedFile with the original file. Call `rejected.into_file()` once to consume the rejection and retrieve that file. Close it under its original provider.
+The launch checks compatibility. Reuse the command with fresh resources.
+Custom `Fs` and `Proc` handlers must implement the new operations in D492.
+Existing calls to `cmd.start()` remain valid.
+
+A handler value other than a lambda or a literal must have the type
+`Effect[E]` or `Effect[E, IRT]`. A function bound before the `with` block, as
+in `ro h = fn(e int) -> never { … }`, is not a handler: write a handler
+literal `effect E { … }` and pass it as `Effect[E]`. The checker rejects
+every other handler value before code generation
+(`E_HANDLER_VALUE_TYPE`) ([D523](decisions/04-effects.md#current-d523)).
+Each `with` install keeps its own link fields, so one `Effect[Fail]` value
+shared by two fibers works in both.
+The capture rule of D441 is also judged where a handler passed as `Effect[E]` is
+installed by the callee; the block that owns the rule is
+[D446](decisions/06-concurrency.md#current-d446).
+A handler literal bound before the block is judged for capture exactly like one
+written at the block.
+
+
 
 ## Effects in function types
 
@@ -119,20 +196,28 @@ call. Use `forbid` to restrict which effects may run in a block.
 
 ### Restricting effects
 
-In `forbid X { … }`, the compiler rejects a call whose declared
-direct effects include `X`. Several effects in the block are separated
+In `forbid X { … }`, the compiler rejects a direct call to
+`X.op(…)` and a call to a function whose signature lists `X`.
+[D62](decisions/04-effects.md#current-d62) governs those signatures.
+Several effects in the block are separated
 by spaces, as in a function type's effect row; a comma is not a separator. It also rejects installing a handler
 for `X` in the block. If execution reaches a forbidden operation,
 the runtime stops it.
 
-The file attribute `#forbid Net Fs` forbids the listed effects in a
-file. Its effects are separated by spaces in the same way, and a comma
-is not a separator there either. Until 2026-12-09 the norm prescribed
-a comma and the compiler accepted it; the space is the owner's choice
-of a uniform separator, and the compiler moves to it in a separate
-pass.
+The file attribute `#forbid Net Fs` forbids the listed effects in the
+file. Separate effect names with spaces in both the block and the attribute.
 [D63](decisions/04-effects.md#current-d63) ·
 [Runtime restriction test](../spec_tests/conformance/standalone/r1916_forbid_runtime_barrier.nv).
+
+Function values retain their effects by default. Explicit erasure with
+`erase[E]` captures the current handlers and produces a task of type
+`fn() -> ()`. The caller must keep the handlers valid until the task
+finishes. D12 specifies `EffectSet` and `DynFn` for effects known only at
+runtime. Handlers cannot cross process boundaries.
+D12
+
+> **Nova Oracle limitation.** The compiler may not resolve `erase` without an
+> import.
 
 ## Declaring direct and transitive effects
 
@@ -141,12 +226,12 @@ that effect in its signature. For a private function, the compiler can
 infer direct effects from the body. The compiler counts the effects of
 an inserted `@cleanup` call as direct effects of the function that
 owns the resource. If the cleanup can fail, the signature must account
-for the corresponding `Fail[E]`. A `consume` parameter of a function or
-closure, and the result binding of a consume scope, are cleaned the same
-way; the rule that admits them requires an effect-free `@cleanup`, so
-their inserted call adds nothing to the signature.
+for the corresponding `Fail[E]`. Automatic cleanup of `consume`
+parameters and consume-scope result bindings requires an effect-free
+`@cleanup`. [Cleanup conditions](runtime.md#memory-and-resource-ownership)
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D432](decisions/02-types.md#current-d432)
+The statement `consume @` adds no effects. Explicit release calls retain their own effects.
 
 If a function calls another function whose effects are unhandled, check
 the caller's effect list. By default, an undeclared ordinary transitive
@@ -156,7 +241,7 @@ or with `transit_effects = "off"` in `nova.toml`. In
 `E_UNDECLARED_TRANSITIVE_EFFECT`. This check also applies to private
 functions. The mode still applies the minimum rule for function slots;
 at a fiber boundary a function slot also needs an explicit
-`forbid Exclusive` (D493).
+`forbid Exclusive SameThread` (D493).
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D448](decisions/04-effects.md#current-d448)
 
@@ -183,12 +268,13 @@ itself when the closure is created: it looks at the capture types, and
 marks the closure when a capture refers to mutable state of a type that
 is not safe for concurrent use and has more than one holder. The author
 does not write the marker, and creating such a closure is not an error.
-If the compiler cannot establish the number of holders, the closure gets
-the `Exclusive` marker all the same. The analysis does not follow
-control flow.
+If the analysis cannot prove that the marker is absent, an `Undecided`
+result causes rejection at the transfer boundary. `Undecided` does
+not assign `Exclusive` by itself. The analysis does not follow control flow.
 
 A function value crosses a fiber boundary only when the row of the slot
-it is read from explicitly forbids the marker with `forbid Exclusive`.
+it is read from explicitly forbids every marker effect. For `Exclusive`,
+write `forbid Exclusive`.
 A slot row without that forbiddal does not prove that the value is free
 of the marker, and the checker rejects the value. If the checker cannot
 read the row, it also rejects the value. In a function effect row,
@@ -197,10 +283,62 @@ from a fiber boundary, a function slot still accepts any value whose
 row contains the slot's effects, marker or not (D448). To restrict
 ordinary effect operations while a block runs, use a `forbid` block.
 
-The slot must forbid every marker effect, not only some of them. The
-marker is a property of the value that the compiler resolves where the
-value is used; it is not written into the function type, so calling a
-marked closure in sequence away from a boundary is not an error.
+**Exclusive resource access (0.1.19, #2548).** The compiler tracks the
+resources used by an `Exclusive` call separately from its effect row.
+A sequential wrapper need not declare the marker. Its calls still carry
+the requirements of the operations it performs, including methods,
+invoked callbacks and the handlers active when an operation runs.
+Handler captures are checked independently.
+
+An `extern` with `Exclusive` may have one trusted access contract.
+`#exclusive_use(conn)` or `#exclusive_use(src, dst)` lists all protected
+formal parameters without duplicates. `#exclusive_fresh(db)` also
+guarantees that every valid result is a fresh independent resource.
+Creation requires a single result and permits an empty list
+(`#exclusive_fresh()`). The binding author must ensure the list is
+complete, guarantee freshness, prevent hidden retention and check success
+before use. Neither attribute establishes thread ownership.
+
+Copying, wrapping, extracting or returning an existing handle preserves
+its origin. Different names, types or calls to an unknown factory do not
+prove independence. A structured group may use a proven isolated resource
+directly or through a resolved wrapper. From launch until guaranteed
+join, the child's accesses must be disjoint from those of siblings and
+the parent's continuation, including the tail expression (D414 §4).
+After join the caller may again use a live resource it still owns.
+Join does not restore moved values. Unknown origins, unproven isolation
+and opaque `Exclusive` calls without a contract prevent transfer.
+Capture checks, slot prohibitions, D503 and `SameThread` still apply.
+
+The independent marker `SameThread` requires the same OS thread. Write
+it without arguments in an effect row or a prohibition. The compiler
+infers the owner separately and preserves it through calls, captures,
+storage and returns. A matching type or effect row cannot establish
+that two owners are the same. A local call on the proven owner is legal.
+
+Each prohibition applies independently when storing a value. A slot
+that forbids only `Exclusive` can accept a value carrying only `SameThread`.
+Crossing a boundary without an owner guarantee requires proof that both
+markers are absent, for example `[E forbid Exclusive SameThread]`.
+
+`SameThread` alone does not select the main thread. In 0.1.19 an `extern`
+with this marker, no resource and no other proven source requires the main
+thread. The entry point `main` establishes that context.
+
+An `extern` with `SameThread` may carry one trusted FFI contract.
+
+* `#thread(create, main)` requires proof of the main thread before the call.
+  `#thread(create, same)` requires an already pinned context. In either
+  case the sole result is a new resource owned by the calling thread.
+* `#thread(use, handle)` names the formal resource parameter. Its established
+  owner must match the calling thread, including during cleanup.
+
+The compiler checks the declaration and every transfer path. The binding
+author must verify that the C body honours the contract. Ordinary data
+remains unrestricted. A type, `consume`, an effect, a cast or a pointer
+wrapper cannot establish the owner of an opaque result. Returning an
+existing resource preserves its owner. An operation requiring an owner
+rejects unknown or ambiguous provenance.
 
 A forbid is written without a comma before `forbid`: in a function
 type's row, `fn() Net Time forbid Exclusive -> ServerResponse`. A forbid
@@ -210,49 +348,111 @@ argument at the place of use. A named function's own row carries no
 forbid. A row variable instantiated by an argument carries the
 argument's effects; a guarantee travels only through an explicit bound.
 Several effects in a type argument are written with spaces:
-`Handler[Net Time]`. Oracle has no switch for this: the marker path is the
-only one (`NOVA_EXCLUSIVE` is gone).
-Lock isolation also requires checked borrowing, retention and ownership
-contracts. An effect row that forbids `Exclusive` does not prove that a
-view of protected state stays within the lifetime of its guard. An erased
-callable slot needs a declared, checked contract to accept a protected view
-as a `#borrow` argument or receive ownership by valid `#transfer`.
-These contracts are checked separately from effect rows. The guard used
-for a protected field must come from the receiver’s associated `ro`
-field of type `Mutex`. A borrowed
-alias cannot escape in an effect payload.
-A checked contract also carries the end of existing views when a wait
-temporarily releases their associated `Mutex`. A reachable shallow copy
-still holds its mutable aliases when a call claims to transfer ownership.
-A protocol literal inherits consumption from its resolved transfer slot.
-The implementation must preserve named-implementation cleanup on every outcome.
+`Handler[Net Time]`. Marker checking applies in every build.
 
-A `Chan[T]` select-send has the retention effect of `ChanTx.send` on
-both ready and parked paths. A protected view cannot cross that boundary
-when the retained copy could outlive its guard.
+Lock isolation requires a checked contract when a call accepts a
+protected view or takes ownership. The effect row is checked separately.
+A protected view cannot escape in an effect payload.
+Access requires a live guard even after a successful lock attempt.
+[Mutex lock isolation](concurrency.md#mutex-lock-isolation) ·
 [D446](decisions/06-concurrency.md#current-d446) ·
-
-Channel send arms use endpoints from a single channel family, as specified in [D94](decisions/06-concurrency.md#current-d94).
-
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
-[Implementation status](concurrency.md).
+
+Send and receive arms of one `select` use the same endpoint family.
+[D94](decisions/06-concurrency.md#current-d94)
 
 ## Suspension and blocking calls
 
 Suspension does not add an effect to a function signature. Use an
 ordinary call to invoke a function that can suspend. To require a
 function body to avoid suspension, declare it with `#realtime fn`.
-Use `#blocking fn` for blocking work that runs in the blocking pool.
+Use `#thread(pool) fn` for blocking work that runs in the blocking pool.
 [D62](decisions/04-effects.md#current-d62) · [D172](decisions/06-concurrency.md#current-d172)
+
+## Handler contracts
+
+An effect or protocol can declare a pure state projection with `#pure`
+and a property of that projection with `axiom`. An axiom parameter can
+omit its type, name a concrete type or use an effect type parameter.
+When binding an effect with axioms, write `with #verify` to request
+verification or `with #trusted` to assume the axioms without proof.
+Omitting the choice is a compile error. D120 limits V1 to static
+properties. Acceptance of `#verify` alone proves neither handler
+correctness nor properties of state transitions.
+D115 · D120
 
 ## Default handlers
 
-If an effect has a default factory declared with `#default_handler(X)`,
-an operation can use that handler without an enclosing `with`. The
-runtime creates the default handler on first use in a thread. An
-explicit `with` installs the handler for its own scope. The default
-handler leaves the effect declaration requirements in place.
+Declare the handler factory as a function with no parameters and a
+result of type `Effect[X]`. The `#default_handler` attribute infers the
+effect from the result type. Use `#default_handler(X)` to name it explicitly.
+
+An explicit `with` installs the handler for its scope and restores the
+previous state on exit. If no handler is
+active when an operation is called, the runtime uses the default handler
+when the effect has a factory. A default handler with no captures is a
+single static constant for the program. A default handler with captures
+is created on first use in a thread and reused in that thread. If neither an active handler nor
+a factory is available, the call panics. Effect declaration requirements
+apply with default handlers.
+[D431](decisions/04-effects.md#current-d431) ·
+D474
+
+An effect can have at most one default factory. Factory dependencies
+must be acyclic. Duplicate factories and cycles are compile errors.
 [D431](decisions/04-effects.md#current-d431)
+
+> **Nova Oracle limitation.** The compiler may miss a cycle between two factories.
+
+While creating the handler, the factory must run without suspension.
+This applies to direct and transitive calls before the factory returns
+the handler. The compiler reports such calls with
+`E_DEFAULT_HANDLER_SUSPEND`. Operation bodies run when the operation
+is called. They may suspend under the ordinary rules.
+
+[D431](decisions/04-effects.md#current-d431)
+
+> **Nova Oracle limitation.** In a factory, the compiler can reject
+> `Time.sleep(1.to_millis())` but miss the same violation in
+> `1.to_millis().sleep()`.
+
+## Application lifecycle handler
+
+A nested `with Application = …` scope installs its own handler. Its
+finalizer list and warning threshold for slow cleanup are independent of
+the outer handler's. Outside `#realtime`, at scope entry the runtime
+saves the resource threshold, falling back to the active `Application`
+setting and then to 5000 ms. The threshold applies only during cleanup.
+At the first suspension point after the threshold is exceeded, the
+runtime warns once on stderr. Cleanup continues.
+
+`Application.register_finalizer` registers an action with
+the active handler. On scope exit, its actions run in reverse registration
+order. A child fiber inherits the handler active at launch. While the
+child uses that handler, it registers actions in the same list.
+D195 ·
+[D188](decisions/03-syntax.md#current-d188) ·
+[Fiber boundaries](concurrency.md#fiber-boundaries)
+
+> **Nova Oracle limitation.** A child fiber can read settings from the active
+> `Application` handler but lose a finalizer registered through it.
+
+> **Nova Oracle.** Calling `exit(code, msg)` inside `with Application` can terminate
+> the process without running the registered finalizer.
+
+The inherited `Application` handler remains available to the child
+after the parent leaves the binding scope.
+D195
+
+## Observing cleanup
+
+`ResourceTrace` observes a resource scope. By default it does nothing.
+On entry, `on_resource_enter` receives the resource type label. After
+cleanup, `on_resource_exit` receives the label, the scope outcome,
+the cleanup duration in milliseconds and `overrun`. This flag is true
+when cleanup took longer than the warning threshold. Both operations
+must return `()` and may neither throw nor suspend.
+D185
 
 ## Panic and supervision
 
@@ -283,9 +483,33 @@ a single JSON line with the `nova_failure` marker.
 
 Use `suppressed()` to read cleanup failures attached to the current
 failure. D463 specifies `report() -> FailureReport` for structured
-access to the failure kind and `cause()` for the preceding failure. These two
-functions are pending implementation in the checked Oracle version.
-[D158](decisions/03-syntax.md#current-d158) · [D463](decisions/08-runtime.md#current-d463)
+access to the failure kind and `cause()` for the preceding failure. [D158](decisions/03-syntax.md#current-d158) · [D463](decisions/08-runtime.md#current-d463)
+
+> **Nova Oracle limitation.** The compiler does not yet provide `report()` or
+> `cause()`.
+
+### Multiple failures
+
+When cleanup fails during propagation, `MultiError` keeps the first
+failure as `primary()`. Inspect later failures with `suppressed()`.
+D193 specifies `any` for the primary failure, `[]any` for suppressed
+failures and `Iter[any]` for `walk()`.
+The `walk()` order is primary first, then suppressed failures from
+most recent to oldest. `find_first_panic()` returns the first panic
+message as an option. `fmt_chain()` must include the suppressed failures
+in the formatted chain (D193).
+
+Composition skips a new entry if it is identical to the primary
+failure or an existing suppressed failure. Do not append directly to the suppressed list.
+It holds at most 256 entries. On truncation, `MultiErrorTruncated`
+records the depth and subsequent additions are ignored.
+
+See also
+[panic precedence during cleanup](runtime.md#exit-outcomes-and-suspended-cleanup).
+
+> **Nova Oracle limitation.** Failures are strings and `walk()` returns an array.
+> `fmt_chain()` may show only the primary error. At the limit the runtime stops
+> adding errors without marking truncation.
 
 ## Roles — `throw` / `Fail[E]` / handler
 
@@ -297,13 +521,41 @@ The handler completes the `with` block with a value through
 `interrupt v` or propagates the failure through `throw`.
 [D61](decisions/04-effects.md#current-d61)
 
+A typed `throw` preserves the value and its type (D118). The binding in
+a matching `Fail[E]` handler has type `E`. You can read its fields or
+match its variants. Rethrowing that value skips the current handler
+and preserves the payload for the next one.
+
+In an inline handler, use `interrupt ()` for a unit result. A path that
+never returns, such as `throw`, is also valid. Nova Oracle reports
+`E_FAIL_HANDLER_RETURN` for fallthrough or an explicit `return`.
+
+Within the current fiber boundary, the runtime first looks for the nearest
+`Fail[E]` handler with an exact type match. If there is none, it uses
+the nearest catch-all handler, written `Fail` or `Fail[any]`. If no
+handler matches in a child, the failure enters [supervision](concurrency.md).
+An unhandled failure at the outermost boundary panics. A `throw` inside
+a handler continues lookup in the enclosing handlers.
+D65
+
+> **Nova Oracle limitation.** An inner catch-all `Fail` handler can take precedence
+> over an outer handler with an exact type match.
+
 ## Returning and throwing failures
 
 Use `?` to return the failure value from the enclosing function.
 On success it extracts the value from `Result[T, E]` or `Option[T]`.
 On failure it returns `Err(e)` or `None`. The enclosing function must
-return a compatible wrapper. The `?` forms in `consume` initializers
-and `defer` bodies follow their own rules.
+return a compatible wrapper. The return type determines whether `?` is valid.
+For example, a function returning `Option[U]` can use `?` on an option
+even if it declares `Fail`. Outside either wrapper, ordinary propagation
+with `?` is an error (`E_TRY_IN_FAIL_FN`). Convert incompatible errors
+explicitly with `map_err`. There is no automatic `From` conversion.
+
+In `consume x = expr? { … }`, `?` unwraps the initializer for the binding.
+In a `Fail` context it throws on failure. Inside `defer`, use `?` only
+when the enclosing function declares the matching `Fail[E]` or a
+surrounding `with Fail` handles it.
 [D85](decisions/04-effects.md#current-d85) · [D158](decisions/03-syntax.md#current-d158) ·
 [D196](decisions/03-syntax.md#current-d196)
 
@@ -311,6 +563,8 @@ Use `!!` to extract a successful value or raise a failure. For
 `Err(e)` it throws `e`. For `None` it throws `RuntimeNoneError`.
 When the failure can leave an exported function, declare the matching
 `Fail[E]`. A local handler can intercept the failure.
+Omitting the required declaration gives `E_BANG_REQUIRES_FAIL`.
+For a private function the compiler can infer the effect.
 [D85](decisions/04-effects.md#current-d85) · [D28](decisions/04-effects.md#current-d28)
 
 Use `??` for fallback. The right operand runs only for `None` or

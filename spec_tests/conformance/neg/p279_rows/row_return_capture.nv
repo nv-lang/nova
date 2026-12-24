@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_rows.row_return_capture
+
+type Cell { mut n int }
+fn take(task fn() forbid Exclusive -> int) -> () {}
+fn observe(c Cell) -> int => c.n
+fn make(c Cell) Io -> fn() -> int {
+    ro task = || { c.n }
+    println(observe(c))
+    return task
+}
+fn main() Io -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- reading c after capture keeps it shared
+    take(make(Cell { n: 1 }))
+}

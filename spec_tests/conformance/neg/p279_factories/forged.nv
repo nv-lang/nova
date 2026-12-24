@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_factories.forged
+
+fn task() SameThread -> () {}
+fn make() -> fn() -> () => task
+fn take(f fn() forbid SameThread -> ()) -> () { f() }
+fn indirect(factory fn() -> fn() forbid SameThread -> ()) -> () {
+    take(factory())
+}
+fn main() Io -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the supplied factory does not guarantee its result
+    indirect(make)
+    print("ok")
+}

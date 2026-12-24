@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_GEN_REDECLARED
+module neg.p301_gen_repeated
+
+type View protocol { @size() -> int }
+
+// nova:expect E_GEN_REDECLARED -- an existing parameter must be referenced by name
+fn use_twice(x gen[T View], y gen[T]) -> int => 0

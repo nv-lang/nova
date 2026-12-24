@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// No. 2577, D493 (0.1.19, No. 2548). The negative side of `fresh`: the same
+// cross-module wrapper that declares no marker, called in a spawn body over
+// an object the parent continuation uses before the join. The resource is
+// visible through the module boundary, so the transfer is refused.
+//
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module p2577_exclusive_resource.overlap
+
+import ./leaf
+
+#exclusive_fresh()
+extern "C" fn p2577_acquire() Exclusive -> int
+
+fn main() {
+    // The success is checked before the object is used.
+    ro h = p2577_acquire()
+    if h == 0 { panic("pool is full") }
+    supervised {
+        // nova:expect cannot prove exclusive access -- the child and the parent continuation share the object before the join
+        spawn { leaf.relay(h) }
+        leaf.relay(h)
+    }
+}

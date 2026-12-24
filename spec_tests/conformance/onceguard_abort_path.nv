@@ -6,6 +6,7 @@
 // D174 M-D174-7: abort() → POISONED (not back to NEW).
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, Once}
 test "abort transitions Once to Poisoned state" {
     mut once = Once.new()
 

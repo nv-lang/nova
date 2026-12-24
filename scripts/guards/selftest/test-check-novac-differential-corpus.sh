@@ -280,6 +280,58 @@ else
     bad "подложке не удалось завести git — случай отката не доказан"
 fi
 
+# Exercise the real behaviour phase with independent, deterministic fake
+# compilers. A missing worker is a broken run, even on an allowed path.
+cp "$ROOT/scripts/tools/novac-diff-corpus.sh" "$FIX/scripts/tools/" || exit 1
+mkdir -p "$FIX/examples" "$FIX/novac/src" || exit 1
+printf '%s\n' '# oracle-pin: 012345678' '# spec-point: 2026-08-14' '# spec-queue: 0' > "$FIX/novac/nova.toml"
+printf 'fn main() {}\n' > "$FIX/examples/first.nv"
+printf 'fn main() {}\n' > "$FIX/examples/second.nv"
+printf 'fn other() {}\n' > "$FIX/examples/peer.nv"
+cat > "$FIX/scripts/tools/novac-e1-smoke.sh" <<'SMOKE'
+#!/bin/sh
+case "$1" in
+    --prepare)
+        if [ "$MODE" = fallback ]; then exit 2; fi
+        echo 'ключ оракула deadbeef'
+        exit 0 ;;
+    examples/first.nv|examples/second.nv)
+        printf '%s\n' "$1" >> calls
+        if [ "$MODE" = fallback ]; then
+            [ -z "$NOVAC_SMOKE_ORACLE_KEY" ]
+        else
+            [ "$NOVAC_SMOKE_ORACLE_KEY" = deadbeef ] &&
+                { [ "$MODE" != fail ] || [ "$1" != examples/first.nv ]; }
+        fi ;;
+    *) exit 1 ;;
+esac
+SMOKE
+corpus_run() {
+    : > "$FIX/calls"
+    NOVAC="$BIN" NOVAC_POOL_JOBS="$1" MODE="$2" NOVAC_SMOKE_ORACLE_KEY='' \
+        sh "$FIX/scripts/tools/novac-diff-corpus.sh" > "$TMP/real.out" 2>&1
+}
+printf 'examples/first.nv\nexamples/second.nv\n' > "$TMP/expected"
+for jobs in 1 4; do
+    if corpus_run "$jobs" normal &&
+        grep -q 'contract-match=3 behavior-match=2 no-entry=1 behavior-allowed=0' "$TMP/real.out" &&
+        sort "$FIX/calls" | cmp -s - "$TMP/expected"; then
+        ok "вызваны оба примера ровно по одному разу, peer только проверен ($jobs)"
+    else
+        bad "состав примеров или счётчики ($jobs)"
+    fi
+done
+corpus_run 4 fallback && ok "ошибка подготовки возвращает последовательный прогон" || bad "ошибка подготовки"
+if corpus_run 4 fail; then bad "пропущено расхождение"; else has "$TMP/real.out" 'ПОВЕДЕНИЕ РАЗОШЛОСЬ: examples/first.nv' 'расхождение названо'; fi
+printf 'examples/first.nv\n' > "$FIX/novac/divergences.allow"
+if corpus_run 4 fail; then
+    has "$TMP/real.out" 'behavior-match=1 no-entry=1 behavior-allowed=1' 'allow посчитан отдельно'
+else
+    bad "отказ по разрешённому расхождению"
+fi
+printf '\nnovac_pool() { :; }\n' >> "$FIX/scripts/guards/lib/novac.sh"
+if corpus_run 4 normal; then bad "не замечен отсутствующий ответ"; else has "$TMP/real.out" 'missing or invalid smoke result' 'потеря результата не покрывается allow'; fi
+
 echo "итог: $PASS ok, $FAIL FAIL"
 if [ "$FAIL" -eq 0 ]; then
     echo "test-check-novac-differential-corpus ok: $PASS/$PASS"

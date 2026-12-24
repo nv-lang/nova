@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# scripts/release/oracle_release.py -- the release chain: both archives plus a
+# scripts/release/oracle_release.py -- the release chain: five archives plus a
 # common SHA256SUMS and versioned notes into ONE draft GitHub release, the
 # guard on the REAL draft, and optional controlled publication after review.
 # SPDX-License-Identifier: MIT OR Apache-2.0
@@ -14,30 +14,16 @@
 # refuses such a release; this script is the step that makes the release
 # complete BEFORE the guard is asked.
 #
-# HOW THE CHAIN MEETS (.github/workflows/oracle-release.yml). The two
-# packaging workflows end at different times, and GitHub Actions has no
-# `needs` across workflows. Three ways were considered:
-#   * a workflow on the tag push that waits for both runs: it would wait for
-#     the two of them, up to two hours of a runner doing nothing;
-#   * one orchestrator calling both as reusable workflows with a job that
-#     `needs` them: the native answer, but it moves the tag triggers out of
-#     the packaging workflows, and the guard's static half judges exactly
-#     those triggers;
-#   * CHOSEN: a third workflow on `workflow_run` of both packaging workflows.
-#     It starts when either of them completes. Its one job finds the sibling
-#     run of the same commit and waits only for that one: whoever finishes
-#     last proceeds at once, and the other instance is cancelled by the
-#     concurrency group keyed by the commit. The job is idempotent for the
-#     case the cancellation catches it mid-way: it reuses the draft of the
-#     tag and replaces every asset it owns before uploading.
-# The build steps of the packaging workflows are not touched.
+# The release workflow waits for three packaging runs at one commit.
+# Both macOS archives come from the same run, each with a shasum file.
 #
 # WHAT IT DOES, in order (`attach`):
-#   1. the three archives and tracked notes of the tagged commit are present:
+#   1. the five archives and tracked notes of the tagged commit are present:
 #      nova-oracle-<ver>-linux-x86_64.tar.gz,
-#      nova-oracle-<ver>-windows-x86_64.zip, nova-oracle-<ver>-src.tar.gz;
+#      nova-oracle-<ver>-windows-x86_64.zip,
+#      nova-oracle-<ver>-macos-{arm64,x86_64}.tar.gz, nova-oracle-<ver>-src.tar.gz;
 #   2. find the draft release of the tag, or create one (draft, prerelease);
-#   3. upload the three archives, replacing assets of the same names;
+#   3. upload the five archives, replacing assets of the same names;
 #   4. SHA256SUMS from the bytes that were uploaded: the hash of each local
 #      file, checked against what GitHub reports for the uploaded asset (its
 #      digest, or at least its size). A mismatch stops the chain -- the sums
@@ -52,7 +38,7 @@
 #
 # RIGHTS. GitHub's own GITHUB_TOKEN of the workflow. The job that builds the
 # draft needs `permissions: contents: write` (create the release, upload and
-# delete assets) and `actions: read` (download the artifacts of the two
+# delete assets) and `actions: read` (download the artifacts of the three
 # packaging runs). The packaging workflows stay on `contents: read`. No other
 # secret is involved.
 #
@@ -73,11 +59,16 @@
 # NOT MEASURED ON A REAL DRAFT: no draft release exists to run this against;
 # the first live measurement is the 0.1.15 draft. Selftest, on a stub:
 # scripts/guards/selftest/test-oracle-release.py.
-"""Release chain for oracle-v* tags: both archives and a common SHA256SUMS into
+"""Release chain for oracle-v* tags: five archives and a common SHA256SUMS into
 one draft release, the release-platforms guard on the real draft, publication
 only on green. Plan: docs/plans/221-release-v0-1.md, registry 221.1 No.2192;
-the comment header says how the two packaging runs meet and what rights the
-job needs."""
+the comment header says how the packaging runs meet and what rights the job
+needs.
+
+Since Oracle 0.1.19 a release carries three platforms: Linux, Windows and
+macOS ARM64 and x86_64 (both built by
+oracle-release-macos.yml). A tag whose macOS package did not build has no
+draft: `wait` stops on any packaging run that is not green."""
 
 import argparse
 import hashlib
@@ -100,6 +91,7 @@ NAME = "oracle-release"
 API = "https://api.github.com"
 LINUX_WORKFLOW = "oracle-release-linux.yml"
 WINDOWS_WORKFLOW = "windows-oracle-package.yml"
+MACOS_WORKFLOW = "oracle-release-macos.yml"
 GUARD = pathlib.Path(__file__).resolve().parents[1] / "guards" / "check-release-platforms.py"
 NOTES_GUARD = pathlib.Path(__file__).resolve().parents[1] / "guards" / "check-release-note-links.py"
 # The SHA a tracked note uses for a permalink written before its commit exists.
@@ -167,7 +159,7 @@ def sleep(seconds):
     time.sleep(POLL_SECONDS_OVERRIDE if POLL_SECONDS_OVERRIDE is not None else seconds)
 
 
-# ── wait: both packaging runs of this commit are complete and successful ───
+# ── wait: every packaging run of this commit is complete and successful ──
 
 def run_of(workflow, sha, event="push"):
     """The newest run of `workflow` for `sha`, or None."""
@@ -177,7 +169,7 @@ def run_of(workflow, sha, event="push"):
 
 
 def wait(repo, sha, skip_run=None):
-    """Block until both packaging runs of `sha` completed; Stopped if one did not succeed."""
+    """Block until every packaging run of `sha` completed; Stopped if one did not succeed."""
     global REPO
     REPO = repo
     deadline = time.monotonic() + WAIT_MINUTES * 60
@@ -203,11 +195,13 @@ def wait(repo, sha, skip_run=None):
     return runs
 
 
-# ── attach: one draft, three archives, common sums, the guard, publication ─
+# ── attach: one draft, every archive, common sums, the guard, publication ─
 
 def archives(version, directory):
     return [directory / ("nova-oracle-%s-linux-x86_64.tar.gz" % version),
             directory / ("nova-oracle-%s-windows-x86_64.zip" % version),
+            directory / ("nova-oracle-%s-macos-arm64.tar.gz" % version),
+            directory / ("nova-oracle-%s-macos-x86_64.tar.gz" % version),
             directory / ("nova-oracle-%s-src.tar.gz" % version)]
 
 
@@ -272,7 +266,7 @@ def notes_for(tag, source_sha, repo_root, repo):
 
 
 def verify_source(repo, tag, source_sha, repo_root):
-    """Bind checkout, both packaging runs and annotated tag before writes."""
+    """Bind checkout, all packaging runs and annotated tag before writes."""
     if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
         raise Stopped("source SHA must be a full lowercase 40-hex commit ID")
     head = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "HEAD"],
@@ -288,6 +282,60 @@ def verify_source(repo, tag, source_sha, repo_root):
     if target.get("type") != "commit" or target.get("sha") != source_sha:
         raise Stopped("annotated tag %s does not point to packaging source SHA %s" %
                       (tag, source_sha))
+
+
+PAGES = ("README.md", "README.ru.md", "CONTRIBUTING.md", "LICENSE",
+         "LICENSE-APACHE", "LICENSE-MIT", "SECURITY.md")
+
+
+def check_pages(root, tag, revision):
+    """Read the review and pages from the same Git tree, never untracked files."""
+    path = "docs/dev/github-pages-%s.json" % tag
+
+    def read(name):
+        result = subprocess.run(["git", "-C", str(root), "show", revision + ":" + name],
+                                capture_output=True)
+        if result.returncode or not result.stdout.strip():
+            raise Stopped("missing or empty %s for %s" % (name, tag))
+        return result.stdout
+
+    try:
+        review = json.loads(read(path))
+    except ValueError as error:
+        raise Stopped("invalid %s: %s" % (path, error))
+    if (not isinstance(review, dict) or review.get("tag") != tag
+            or not isinstance(review.get("pages"), dict)
+            or any(not isinstance(review.get(k), str) or not review[k].strip()
+                   for k in ("reviewed_by", "decision", "about"))):
+        raise Stopped("incomplete GitHub page review in " + path)
+    compiler, version = tag.split("-v")
+    for name in PAGES:
+        data = read(name)
+        blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        if review["pages"].get(name) != blob:
+            raise Stopped("review %s again and update %s" % (name, path))
+        if name.startswith("README"):
+            link = "[%s %s](https://github.com/nv-lang/nova/releases/tag/%s)" % (
+                compiler.capitalize(), version, tag)
+            versions = re.findall(rb"(?:oracle-v|Oracle |\x60nova )(\d+\.\d+\.\d+)", data)
+            if link.encode() not in data or (compiler == "oracle" and
+                    (("`nova %s`" % version).encode() not in data or set(versions) != {version.encode()})):
+                raise Stopped("%s must document %s and its download link" % (name, tag))
+    print("%s ok: GitHub pages reviewed for %s" % (NAME, tag))
+    return review
+
+
+def check_live_pages(repo, review, publishing):
+    base = "/repos/" + repo
+    if api("GET", base).get("description") != review["about"]:
+        raise Stopped("GitHub About differs from the reviewed description")
+    if publishing:
+        # GitHub's overview shows the default branch, which can differ from the tag.
+        files = api("GET", base + "/contents/")
+        live = {f["name"]: f["sha"] for f in files if f["type"] == "file"}
+        for name in PAGES:
+            if live.get(name) != review["pages"][name]:
+                raise Stopped("GitHub default branch differs from reviewed " + name)
 
 
 def checked_draft(release, tag, title, body):
@@ -338,8 +386,24 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
     if missing:
         raise Stopped("archive(s) missing or empty, no draft is touched: %s" % ", ".join(missing))
 
+    # Bind each shasum record to its exact filename before touching a draft.
+    hashes = {path: sha256(path) for path in files}
+    macos_hashes = set()
+    for path, digest in hashes.items():
+        if "-macos-" not in path.name:
+            continue
+        checksum = path.with_name(path.name + ".sha256")
+        expected = ("%s  %s\n" % (digest, path.name)).encode("ascii")
+        if not checksum.is_file() or checksum.read_bytes() != expected:
+            raise Stopped("missing or invalid macOS checksum: %s" % checksum.name)
+        if digest in macos_hashes:
+            raise Stopped("identical macOS archives for different architectures")
+        macos_hashes.add(digest)
+
     verify_source(repo, tag, source_sha, repo_root)
     title, body = notes_for(tag, source_sha, repo_root, repo)
+    review = check_pages(repo_root, tag, source_sha)
+    check_live_pages(repo, review, False)
 
     release = draft_of(tag)
     created = release is None
@@ -364,7 +428,7 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
 
     sums = []
     for path in files:
-        local = sha256(path)
+        local = hashes[path]
         size = path.stat().st_size
         asset = api("POST", release["upload_url"].split("{")[0] + "?name=" + path.name,
                     raw=path.read_bytes())
@@ -392,6 +456,7 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
         print("%s ok: the draft of %s is complete and judged; publication not requested"
               % (NAME, tag))
         return
+    check_live_pages(repo, review, True)
     checked_published(api("PATCH", "/repos/%s/releases/%s" % (REPO, release["id"]),
                           {"draft": False, "prerelease": True, "name": title, "body": body}),
                       tag, title, body)
@@ -402,11 +467,11 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
     if code != 0:
         raise Stopped("%s is published, and the guard on the PUBLISHED release gave exit %d: "
                       "read its lines above" % (tag, code))
-    print("%s ok: %s is published with both archives and a common %s, guard green on the "
-          "published release" % (NAME, tag, SUMS))
+    print("%s ok: %s is published with all %d archives and a common %s, guard green on the "
+          "published release" % (NAME, tag, len(files), SUMS))
 
 
-PACKAGING = (LINUX_WORKFLOW, WINDOWS_WORKFLOW)
+PACKAGING = (LINUX_WORKFLOW, WINDOWS_WORKFLOW, MACOS_WORKFLOW)
 REPO = "nv-lang/nova"
 
 
@@ -414,6 +479,12 @@ def main():
     global REPO
     parser = argparse.ArgumentParser(prog=NAME)
     sub = parser.add_subparsers(dest="command", required=True)
+    pages = sub.add_parser("pages", help="verify the committed GitHub page review")
+    pages.add_argument("--tag", required=True)
+    pages.add_argument("--root", default=".")
+    remote = pages.add_mutually_exclusive_group()
+    remote.add_argument("--live", metavar="OWNER/REPO")
+    remote.add_argument("--about", metavar="OWNER/REPO")
     w = sub.add_parser("wait")
     w.add_argument("--repo", required=True)
     w.add_argument("--sha", required=True)
@@ -426,11 +497,19 @@ def main():
     a.add_argument("--root", default=str(pathlib.Path(__file__).resolve().parents[2]))
     args = parser.parse_args()
     try:
+        if args.command == "pages":
+            if not re.fullmatch(r"(oracle|carina)-v\d+\.\d+\.\d+", args.tag):
+                raise Stopped("invalid compiler release tag")
+            review = check_pages(args.root, args.tag, "HEAD")
+            if args.live or args.about:
+                check_live_pages(args.live or args.about, review, bool(args.live))
+            return 0
         if args.command == "wait":
             runs = wait(args.repo, args.sha)
             for workflow, run in runs.items():
                 print("%s=%s" % (workflow.replace(".yml", "").replace("-workflow", ""), run["id"]))
-            print("%s ok: both packaging runs of %s completed successfully" % (NAME, args.sha[:9]))
+            print("%s ok: all %d packaging runs of %s completed successfully"
+                  % (NAME, len(runs), args.sha[:9]))
             return 0
         if not re.match(r"^%s\d+\.\d+\.\d+$" % TAG_PREFIX, args.tag):
             raise Stopped("'%s' is not an %sX.Y.Z tag" % (args.tag, TAG_PREFIX))

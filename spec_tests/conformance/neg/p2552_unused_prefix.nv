@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_UNUSED_PREFIX_TYPEVAR
+module neg.p2552_unused_prefix
+
+// The prefix before a carrier receiver (`Box[T]`, its parameter declared by
+// the brackets) is not retracted by D514, and its own rule holds: a prefix
+// parameter that occurs nowhere is an error.
+//
+// Only T occurs in the receiver; `U` is declared in the prefix and unused.
+// nova:expect E_UNUSED_PREFIX_TYPEVAR -- `U` is declared in the prefix and occurs nowhere
+fn[U] Box[T] @answer() -> int => 42
+
+fn main() -> () {}

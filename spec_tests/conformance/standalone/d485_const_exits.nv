@@ -1,0 +1,80 @@
+// EXPECT_STDOUT 255 255 255 255 255 255 127 42 255 7 7 255 1 2 9 5 ok
+module standalone.d485_const_exits
+fn take(v u8) -> u8 => v
+fn tail() -> u8 {
+    loop { break 300 - 45 }
+}
+fn arrow() -> u8 => loop { break 250 + 5 }
+fn ret() -> u8 {
+    return loop { break 500 / 2 + 5 }
+}
+fn wide_operands() -> u8 {
+    loop { break (255 + 1) - 1 }
+}
+fn shifted() -> u8 {
+    loop { break (1 << 7) - 1 }
+}
+fn answer() -> u8 {
+    loop { break 6 * 7 }
+}
+fn const_first(b bool, m u8) -> u8 {
+    loop {
+        if b { break 300 - 45 }
+        break m
+    }
+}
+fn const_last(b bool, m u8) -> u8 {
+    loop {
+        if b { break m }
+        break 0xF0 + 15
+    }
+}
+fn ctor_tail() -> Option[u8] {
+    loop { break Some(1) }
+}
+fn ctor_arrow(b bool) -> Option[u8] => loop { if b { break Some(2) } ; break None }
+fn spin() { loop { } }
+fn never_beside(flag bool) -> u8 {
+    ro v u8 = if flag { loop { spin() } } else { loop { break 3 * 3 } }
+    v
+}
+fn nested() -> u8 {
+    loop {
+        ro inner u8 = loop { break 1000 / 200 }
+        break inner
+    }
+}
+fn unit_loop() -> () {
+    loop {
+        break
+        println(0)
+    }
+}
+fn main() Io -> () {
+    ro actual = tail()
+    assert(actual == 255)
+    ro bound u8 = loop { break 3 * 85 }
+    assert(bound == 255)
+    ro a = arrow()
+    ro r = ret()
+    ro g = take(loop { break 0xFF })
+    assert(a == 255 && r == 255 && g == 255 && bound == actual)
+    ro w = wide_operands()
+    ro s = shifted()
+    ro n = answer()
+    assert(w == 255 && s == 127 && n == 42)
+    ro c1 = const_first(true, 7)
+    ro c2 = const_first(false, 7)
+    ro c3 = const_last(true, 7)
+    ro c4 = const_last(false, 7)
+    assert(c1 == 255 && c2 == 7 && c3 == 7 && c4 == 255)
+    ro o1 = ctor_tail()
+    ro o2 = ctor_arrow(true)
+    ro o3 = ctor_arrow(false)
+    assert((o1 ?? 0) == 1 && (o2 ?? 0) == 2 && o3 == None)
+    ro p = never_beside(false)
+    ro q = nested()
+    unit_loop()
+    assert(p == 9 && q == 5)
+    println("${actual} ${a} ${r} ${bound} ${g} ${w} ${s} ${n} ${c1} ${c2} ${c3} ${c4} ${o1 ?? 0} ${o2 ?? 0} ${p} ${q} ok")
+}

@@ -16,7 +16,7 @@ module neg.p364_consume_let_unannotated_spawn_neg
 
 type P364Res consume { id int }
 fn P364Res consume @cleanup(_outcome ScopeOutcome) -> () { () }
-fn P364Res consume @dispose() -> () { () }
+fn P364Res consume @dispose() -> () { consume @ }
 
 fn p364_make_res() -> P364Res => { id: 1 }
 

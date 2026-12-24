@@ -7,6 +7,7 @@
 // (не молча).
 
 module concurrency.nvchan_test
+import std.runtime.sync.{AtomicBool, AtomicInt}
 
 import std.concurrency.nvchan.{Chan}
 import std.time.duration

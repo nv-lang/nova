@@ -2,7 +2,7 @@ module serde_encode.twin_5
 
 // THE TWIN OF pos_5, WRITTEN OUT: each inner vector of pos_5 is a record whose
 // hand-written `@serialize` frames it exactly as std's `[]T @serialize` does --
-// `begin_seq(len)`, every element's own `@serialize`, `end_seq()` -- so the
+// `begin_seq(len)`, a Serializer scalar operation per element, `end_seq()` -- so the
 // outer level is `[]T @serialize` over a non-generic element, which the oracle
 // builds, and its output is the output novac gives pos_5 (plan 274.12). The
 // oracle refuses pos_5 itself in C (registry 221.1 #1801). Not a `pos_*`: the
@@ -17,7 +17,7 @@ type IntRow {
 fn IntRow @serialize[S Serializer](mut s S) -> Result[(), SerError] {
     s.begin_seq(@items.len())?
     for v in @items {
-        v.serialize(s)?
+        s.serialize_int(v)?
     }
     s.end_seq()
 }
@@ -29,7 +29,7 @@ type StrRow {
 fn StrRow @serialize[S Serializer](mut s S) -> Result[(), SerError] {
     s.begin_seq(@items.len())?
     for v in @items {
-        v.serialize(s)?
+        s.serialize_str(v)?
     }
     s.end_seq()
 }

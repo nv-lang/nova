@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC requires failed
+module standalone.d120_contract_view_failure
+
+type First effect {
+    #pure observed(id int) -> int
+}
+type Second effect {
+    #pure observed(id int) -> int
+}
+
+fn left(id int, expected int) First -> int
+    requires observed(id) == expected
+=> expected
+
+fn right(id int, expected int) Second -> int
+    ensures observed(id) == result
+=> expected
+
+fn main() Io {
+    with First = effect First {
+        observed(id) -> int => id + 2
+    } {
+        with Second = effect Second {
+            observed(id) -> int => id + 14
+        } {
+            ro a = left(5, 19)
+            ro b = right(5, 19)
+            println("${a} ${b}")
+        }
+    }
+}

@@ -40,6 +40,7 @@
 // ("no leaked marker" channel-recv proof).
 
 module concurrency.supervised_cancel_outcome_test
+import std.runtime.sync.{AtomicInt}
 
 import std.time.duration
 

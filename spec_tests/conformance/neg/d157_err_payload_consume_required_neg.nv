@@ -14,7 +14,7 @@ type D157ErrReqPayload consume {
     code int,
 }
 
-fn D157ErrReqPayload consume @drop() -> () { () }
+fn D157ErrReqPayload consume @drop() -> () { consume @ }
 
 fn dial() -> Result[int, D157ErrReqPayload] => Err(D157ErrReqPayload { code: 1 })
 

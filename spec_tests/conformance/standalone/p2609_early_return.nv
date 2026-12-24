@@ -1,0 +1,40 @@
+// EXPECT_STDOUT 7 9 11 13 15 17
+// A returning arm discharges its own resources. A nested closure does not own the caller's.
+module standalone.p2609_early_return
+
+type P2609Ticket consume { n int }
+fn P2609Ticket consume @into_take() -> int {
+    ro n = @n
+    consume @
+    n
+}
+
+fn choose(consume held P2609Ticket, early bool) -> int {
+    if early { return held.into_take() }
+    held.into_take()
+}
+
+fn transfer(consume held P2609Ticket, early bool) -> P2609Ticket {
+    if early { return held }
+    held
+}
+
+fn both(consume held P2609Ticket, early bool) -> int {
+    if early { return held.into_take() } else { return held.into_take() }
+}
+
+fn inner(consume held P2609Ticket) -> int {
+    ro code = || { return }
+    code()
+    held.into_take()
+}
+
+fn main() Io -> () {
+    ro a = choose(P2609Ticket { n: 7 }, true)
+    ro b = choose(P2609Ticket { n: 9 }, false)
+    consume c = transfer(P2609Ticket { n: 11 }, true)
+    consume d = transfer(P2609Ticket { n: 13 }, false)
+    ro e = both(P2609Ticket { n: 15 }, false)
+    ro f = inner(P2609Ticket { n: 17 })
+    println("${a} ${b} ${c.into_take()} ${d.into_take()} ${e} ${f}")
+}

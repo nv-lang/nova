@@ -10,6 +10,7 @@ type Lamp consume { on bool }
 
 export fn Lamp consume @close() Io -> () {
     println("close")
+    consume @
 }
 
 export fn Lamp consume @cleanup(_outcome ScopeOutcome) Io -> () {

@@ -28,7 +28,7 @@
 module novac.sem
 
 import ../tree.{Node, NodeId, NodeKind}
-import ../builtins.{COERCE_ATTR, IMPL_ATTR, SHARE_ATTR, TypeKind}
+import ../builtins.{COERCE_ATTR, IMPL_ATTR, SHARE_ATTR, THREAD_NEW_PLACEMENT, TypeKind}
 import ../lex.{TokenKind}
 import ../types.{TyId, is_ty}
 
@@ -315,7 +315,7 @@ fn share_marked_before(kids []Node, id NodeId) -> bool {
 /// `+` and the parentheses are separators and do not appear; `#impl()` and a
 /// bare `#impl` both give an empty list, which the checker refuses as a
 /// LANGUAGE error (D186 amendment 2026-09-18) rather than reading as "no gate".
-fn attr_arg_names(kids []Node) -> []str {
+export fn attr_arg_names(kids []Node) -> []str {
     mut out = []str.new()
     mut inside = false
     for c in kids {
@@ -423,3 +423,9 @@ export fn coerce_shell_symbol(ctx Ctx, via FnRow) -> str {
     ro fd = ctx.fns.rows[raw_row(via)]
     shell_method_symbol(ctx, via, ctx.fns.params[fd.param_off].type_id)
 }
+
+/// Recognise the joined dedicated entry, keeping the bootstrap spelling
+/// distinct from other placements such as thread(pool) and thread(main).
+export fn dedicated_entry_attr(kids []Node) -> bool =>
+    attr_kids_name(kids, "os_thread") ||
+    (attr_kids_name(kids, "thread") && attr_args_all(kids, THREAD_NEW_PLACEMENT))

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: the same factory with clean actuals only — every returned value is clean
+module p2500_transitive_return.factory_clean_instance
+
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn through(task fn() -> ()) -> fn() -> () {
+    return || { relay(task) }
+}
+fn thru(task fn() -> ()) -> () { relay(task) }
+fn fwd(task fn() -> ()) -> () { thru(task) }
+fn fwd2(task fn() -> ()) -> () { fwd(task) }
+fn thru2(task fn() -> ()) -> fn() -> () { return || { fwd(task) } }
+fn fwd3(task fn() -> ()) -> () { thru2(task)() }
+fn runs() -> () {
+    ro g = through(clean)
+    g()
+}
+fn keep(f fn() -> ()) -> () { ro _x = f }
+fn main() Io -> () {
+    ro g = through(clean)
+    supervised {
+        // the clean instance, called at once and by a named fn
+        spawn { through(clean)() }
+        spawn { runs() }
+        // bound outside, read inside
+        spawn { g() }
+        // handed to a callee that does not invoke it
+        spawn { keep(g) }
+        // three forwarding levels and a factory over them
+        spawn { fwd2(clean) }
+        spawn { thru2(clean)() }
+        spawn { fwd3(clean) }
+    }
+    print("ok")
+}

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_STMT_SEP_MISSING
+// D512 condition 4: a block that opens with a record literal is not a call without parentheses: the literal is an expression, not a nested call. Write `Column() { Rec { label: a } }`.
+module neg.d512_call_no_parens_record_child
+
+type Text { label str }
+type Box { kids []Text }
+type Rec { label str }
+
+fn mk(n int) -> Text => { label: "t" }
+fn Column(body fn() -> Text) -> Box => { kids: [body()] }
+
+fn main() -> () {
+    // nova:expect E_STMT_SEP_MISSING -- record literal child
+    Column { Rec { label: "a" } }
+}

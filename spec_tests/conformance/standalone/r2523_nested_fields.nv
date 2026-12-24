@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.r2523_nested_fields
+
+type Run alias fn() -> int
+type Leaf { run Run }
+type Wrapper { leaf Leaf }
+
+fn answer() -> int => 42
+fn run() -> int => 0
+
+fn main() Io -> () {
+    ro leaf = Leaf { run: answer }
+    ro { leaf: { run } } = Wrapper { leaf }
+    print(run())
+}

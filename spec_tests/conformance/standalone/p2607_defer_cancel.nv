@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cleanup 1
+module standalone.p2607_defer_cancel
+
+import std.runtime.sync.{AtomicIntCell}
+import std.time.duration
+
+fn cleanup(value AtomicIntCell) Time -> () {
+    1.to_millis().sleep()
+    value.store(1)
+}
+
+fn main() Io Time -> () {
+    ro value = AtomicIntCell.new(0)
+    ro tok = CancelToken.new()
+    supervised {
+        spawn {
+            supervised(cancel: tok) {
+                defer { cleanup(value) }
+                tok.cancel("leave")
+                1.to_millis().sleep()
+                panic("cancel did not unwind the wait")
+            }
+        }
+    }
+    print("cleanup ${value.load()}")
+}

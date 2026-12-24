@@ -1,0 +1,10 @@
+// EXPECT_RUNTIME_PANIC integer overflow
+module standalone.d485_const_typed_first_op_panic
+// The constant part is proven and placed as MAX; the first operation on it is
+// with a typed `n` (D491): MAX + 5 is run-time arithmetic and traps. No rule of
+// the exact value reaches past a typed operand.
+fn part(n int) -> int { (9223372036854775807 + 1) - 1 + n - n }
+fn main() Io -> () {
+    ro d = part(5)
+    println("${d}")
+}

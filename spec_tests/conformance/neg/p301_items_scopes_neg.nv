@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_ITEM_TYPE
+module neg.p301_items_scopes_neg
+
+#from_items
+type Batch { total int, limit int }
+fn Batch.new(cap int = 0) -> Batch => { total: 0, limit: cap }
+fn Batch mut @push(elem int) -> @ { @total += elem }
+
+type Ticket consume { n int }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) Io -> () { println(@n) }
+
+type MyErr value { msg str }
+
+fn amount() -> int => 7
+
+fn collect() Io -> Batch {
+    2
+    consume ticket = Ticket { n: 2 } {
+        // nova:expect E_FROM_ITEMS_ITEM_TYPE -- this element cannot be passed to the declared push method
+        amount()
+        println(1)
+    }
+    with Fail[MyErr] = |_e| { interrupt () } {
+        // nova:expect E_FROM_ITEMS_ITEM_TYPE -- this element cannot be passed to the declared push method
+        amount()
+        println(3)
+    }
+    ro s = "4"
+    unsafe {
+        // nova:expect E_FROM_ITEMS_ITEM_TYPE -- this element cannot be passed to the declared push method
+        amount()
+        ro digit = s.ptr().read_at(0)
+        if digit == 52 { println(4) }
+    }
+    // nova:expect E_FROM_ITEMS_ITEM_TYPE -- this element cannot be passed to the declared push method
+    unsafe { s.ptr().read_at(0) }
+    3
+}
+
+fn main() Io -> () {
+    ro result = collect()
+    assert(result.limit == 2)
+    println(result.total)
+}

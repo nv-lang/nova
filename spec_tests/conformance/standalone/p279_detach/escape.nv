@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_CONCURRENT_MUT_CAPTURE
+module p279_detach.escape
+fn launch() Detach -> () {
+    mut counter = 0
+    // nova:expect E_CONCURRENT_MUT_CAPTURE -- the orphan outlives the stack slot
+    detach { counter = 1 }
+}

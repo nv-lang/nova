@@ -1,0 +1,19 @@
+// EXPECT_STDOUT ok
+module standalone.d515_gen_result_generic
+
+type Readable[T] protocol { @read() -> T }
+type Holder[T] { content T }
+fn Holder[T].new(content T) -> Holder[T] => { content }
+fn Holder[T] @read() -> T => @content
+fn make[T](v T) -> gen[Readable[T]] => Holder[T].new(v)
+fn Holder[T] @repack() -> gen[Readable[T]] => Holder[T].new(@content)
+
+fn main() Io -> () {
+    ro a = make(3)
+    ro b = make("x")
+    assert(a.read() == 3)
+    assert(b.read() == "x")
+    ro h = Holder[int].new(11)
+    assert(h.repack().read() == 11)
+    print("ok")
+}

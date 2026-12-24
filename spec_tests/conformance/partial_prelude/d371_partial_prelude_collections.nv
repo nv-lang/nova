@@ -34,7 +34,7 @@
 // `assert`/`Option` in this file's own test body; `protocols` is needed
 // transitively — `std.runtime.string` (brought in by the `collections`
 // facade fix) imports `std.collections.vec.{Vec}`, and merging vec's
-// folder-module pulls in `mutate.nv`'s `AsSlice[T]` bound (std/prelude/
+// folder-module pulls in `mutate.nv`'s `Contiguous[T]` bound (std/prelude/
 // protocols.nv). That transitive `protocols` requirement is a SEPARATE,
 // wider gap in the same family (any `#prelude(collections)`-only consumer
 // hits it too) — tracked by [M-partial-prelude-primitive-method-registry],

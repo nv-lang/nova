@@ -1,0 +1,18 @@
+// no-marker: decode independent input and check every row
+module standalone.p1801_decode
+
+import std.encoding.serde.{json_decode}
+
+#impl(Deserialize)
+type Incoming value { ro checks [][]str }
+
+test "decode ragged strings without an encoder" {
+    ro data = json_decode[Incoming]("{\"checks\":[[\"a\",\"b\"],[],[\"c\"]]}")!!
+    assert(data.checks.len() == 3)
+    assert(data.checks[0].len() == 2)
+    assert(data.checks[0][0] == "a")
+    assert(data.checks[0][1] == "b")
+    assert(data.checks[1].len() == 0)
+    assert(data.checks[2].len() == 1)
+    assert(data.checks[2][0] == "c")
+}

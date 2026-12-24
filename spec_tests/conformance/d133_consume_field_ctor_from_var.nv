@@ -12,14 +12,14 @@
 module spec_tests.conformance
 
 type D133FcInner consume { id int }
-fn D133FcInner consume @fc_close() -> () { () }
+fn D133FcInner consume @fc_close() -> () { consume @ }
 fn d133_fc_open(n int) -> D133FcInner => { id: n }
 
 type D133FcOuter consume {
     consume fc_res D133FcInner,
     fc_tag int,
 }
-fn D133FcOuter consume @fc_shutdown() -> () { @fc_res.fc_close() }
+fn D133FcOuter consume @fc_shutdown() -> () { @fc_res.fc_close(); consume @ }
 
 // (1)+(3) consume-ПАРАМЕТР — прямой move в consume-поле АНОНИМНОГО литерала
 // (тип из return-позиции; типизированный префикс тут ЗАПРЕЩЁН как redundant —

@@ -13,10 +13,10 @@
 module neg.p378_consume_destructure_positional_on_named_neg
 
 type P378Half1 consume { id int }
-fn P378Half1 consume @close() -> () { () }
+fn P378Half1 consume @close() -> () { consume @ }
 
 type P378Half2 consume { id int }
-fn P378Half2 consume @close() -> () { () }
+fn P378Half2 consume @close() -> () { consume @ }
 
 type P378Pair consume(x P378Half1, y P378Half2)
 

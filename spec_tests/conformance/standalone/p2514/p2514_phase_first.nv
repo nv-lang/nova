@@ -1,0 +1,25 @@
+// EXPECT_STDOUT 43 42
+module p2514.p2514_phase_first
+
+import ./phase.{OwnershipPhase}
+import ./record.{Waiting}
+
+fn waiting_of(sent int, input Option[int], idle_term int) -> Option[Waiting] {
+    match input {
+        Some(term) => Some({ sent, term })
+        None => Some({ sent, term: idle_term })
+    }
+}
+
+fn total(value Option[Waiting]) -> int {
+    match value {
+        Some(w) => w.sent + w.term
+        None => 0
+    }
+}
+
+fn main() Io -> () {
+    ro a = total(waiting_of(40, Some(3), 2))
+    ro b = total(waiting_of(40, None, 2))
+    print("${a} ${b}")
+}

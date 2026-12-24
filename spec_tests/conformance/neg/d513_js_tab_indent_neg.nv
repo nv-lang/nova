@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_JS_TAB_INDENT
+//
+// D513 (R4). Негативная фикстура: таб в отступе строки блока.
+module neg.d513_js_tab_indent_neg
+
+fn wrap(a str, b int) -> str => ""
+
+fn f() -> str {
+    ro s = js! {
+      // nova:expect E_JS_TAB_INDENT -- a tab in the indentation of a block line (the next line)
+	x
+    }
+    s
+}

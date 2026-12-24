@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 7 7 7 0
+// Immediate dispatch inside a fiber, with and without a default in the
+// declaration. Both callbacks are supplied explicitly at this boundary.
+module factory_return.factory_spawn
+import ./leaf
+
+fn main() Io -> () {
+    supervised {
+        spawn {
+            leaf.named(task: leaf.noop)()
+            leaf.once(task: leaf.noop)()
+            print("${leaf.seven()()} ${leaf.make(task: leaf.seven())()} ${leaf.add(2)(5)} ${leaf.make(task: leaf.zero)()}")
+        }
+    }
+}

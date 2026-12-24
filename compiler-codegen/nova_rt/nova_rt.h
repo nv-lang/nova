@@ -109,6 +109,7 @@ void  nova_runtime_set_watchdog_scope(struct NovaFiberQueue* q);
 bool  nova_runtime_has_stuck_fibers(void);
 bool  nova_driver_is_started(void);
 int   nova_runtime_current_worker_id(void);
+int   nova_owner_join_target(void);
 void  nova_runtime_worker_pump_scope(struct NovaFiberQueue* scope);
 void  nova_spawn_pool_release(void* ctx, size_t size);
 void  nova_runtime_poke_bootstrap_driver(void);
@@ -721,6 +722,13 @@ typedef struct { char _dummy; } nova_unit;
 
 /* ---- Plan 22 Ф.2: глобальный uv_loop_t lifecycle ---- */
 #include "eventloop.h"
+
+/* Exact ABI for the prelude and std.os callbacks. In particular MSVC
+ * returns a bool in AL, not the full int register of an implicit call. */
+nova_bool app_shutdown_subscribe(NovaCancelToken* token);
+nova_int app_shutdown_reason(void);
+nova_int app_shutdown_wait(void);
+void nova_request_wait(NovaCancelToken* token);
 
 /* ---- Plan 22 Ф.3 (D93): нормативный park/wake API ---- */
 /* После fibers.h (NovaFiberQueue полный тип). */

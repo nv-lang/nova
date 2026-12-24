@@ -12,7 +12,7 @@ module neg.p364_consume_let_unannotated_detach_neg
 
 type P364DRes consume { id int }
 fn P364DRes consume @cleanup(_outcome ScopeOutcome) -> () { () }
-fn P364DRes consume @dispose() -> () { () }
+fn P364DRes consume @dispose() -> () { consume @ }
 
 fn p364d_make_res() -> P364DRes => { id: 7 }
 

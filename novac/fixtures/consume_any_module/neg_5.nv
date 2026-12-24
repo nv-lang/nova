@@ -12,7 +12,11 @@ type Pad consume {
     consume body StringBuilder
 }
 
-fn Pad consume @finish() -> str => @body.into_str()
+fn Pad consume @finish() -> str {
+    ro result = @body.into_str()
+    consume @
+    result
+}
 
 type Outer consume {
     consume inner Pad
@@ -21,7 +25,7 @@ type Outer consume {
 
 fn Outer consume @close() -> str {
     ro s = @inner.body.into_str()
-    ro t = @inner.finish() // the one refusal: line 24
+    ro t = @inner.finish() // the one refusal: line 28
     "${s}${t}"
 }
 

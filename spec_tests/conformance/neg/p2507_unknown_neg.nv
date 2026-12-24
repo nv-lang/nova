@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR undefined identifier `p2507_missing`
+module neg.p2507_unknown_neg
+
+fn unresolved() -> () {
+    return p2507_missing()
+}

@@ -6,26 +6,56 @@
 // (parking-семантика между fiber'ами — runtime-корпус plan103_3).
 // Шаблоны сверены с nova_tests/sync. Один folder-module `spec_tests.conformance`.
 module spec_tests.conformance
+import std.runtime.sync.{Mutex, ReentrantMutex, RwLock}
 
 test "Mutex: try_lock двоичная семантика (D169)" {
     mut d169_m = Mutex.new()
-    assert(d169_m.try_lock() == true)
-    assert(d169_m.try_lock() == false)
-    d169_m.unlock()
-    assert(d169_m.try_lock() == true)
-    d169_m.unlock()
+    match d169_m.try_lock() {
+        Some(consume first) => {
+            match d169_m.try_lock() {
+                Some(consume unexpected) => { unexpected.unlock(); assert(false) }
+                None => ()
+            }
+            first.unlock()
+        }
+        None => assert(false)
+    }
+    match d169_m.try_lock() {
+        Some(consume held) => {
+            held.unlock()
+        }
+        None => assert(false)
+    }
 }
 
 test "RwLock: несколько читателей; писатель эксклюзивен (D169)" {
     mut d169_rw = RwLock.new()
-    assert(d169_rw.try_read() == true)
-    assert(d169_rw.try_read() == true)   // второй читатель — OK
-    assert(d169_rw.try_write() == false) // писатель при читателях — нет
-    d169_rw.read_unlock()
-    d169_rw.read_unlock()
-    assert(d169_rw.try_write() == true)
-    assert(d169_rw.try_read() == false)  // читатель при писателе — нет
-    d169_rw.write_unlock()
+    match d169_rw.try_read() {
+        Some(consume r1) => {
+            match d169_rw.try_read() {
+                Some(consume r2) => {
+                    match d169_rw.try_write() {
+                        Some(consume unexpected) => { unexpected.unlock(); assert(false) }
+                        None => ()
+                    }
+                    r2.unlock()
+                }
+                None => assert(false)
+            }
+            r1.unlock()
+        }
+        None => assert(false)
+    }
+    match d169_rw.try_write() {
+        Some(consume writer) => {
+            match d169_rw.try_read() {
+                Some(consume unexpected) => { unexpected.unlock(); assert(false) }
+                None => ()
+            }
+            writer.unlock()
+        }
+        None => assert(false)
+    }
 }
 
 test "ReentrantMutex: рекурсивный lock того же fiber'а, lock_count (D169)" {

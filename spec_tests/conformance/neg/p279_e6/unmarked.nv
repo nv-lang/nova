@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR [E_MAIN_THREAD_REQUIRED]
+module p279_e6.unmarked
+
+fn paint() MainThread -> () {}
+// nova:expect E_MAIN_THREAD_REQUIRED -- owner must be proven
+fn redraw() -> () { paint() }

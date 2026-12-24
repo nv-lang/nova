@@ -74,10 +74,10 @@ bool nova_evloop_is_initialized(void);
 /* Introspection: количество активных libuv-handle'ов (для тестов). */
 int nova_evloop_active_handles(void);
 
-/* Plan 22 Ф.10: install SIGINT handler. Передаваем pointer на main-scope
- * cancel-flag (NovaFiberQueue.cancel_requested) — handler ставит его в
- * true, fiber'ы на yield-point бросают "scope cancelled", defer'ы
- * отрабатывают, graceful shutdown.
+/* D92: a managed Linux executable subscribes to both INT and TERM
+ * before main. The receiver observes the first one without cancelling work.
+ * Prepare the main loop without overriding process signal dispositions.
+ * Explicit managed targets install both signal watchers before main.
  *
  * Вызывать ОДИН раз из emit_main prelude после установки _nova_main_scope.
  * Idempotent (второй вызов — no-op). */
@@ -193,6 +193,19 @@ void nova_loop_drain_calls(NovaDeferredCallQueue* q);
 int nova_loop_defer_call(uv_loop_t* loop,
                          NovaDeferredCallFn fn,
                          void* arg);
+
+/* Rule V7 (docs/dev/mn-coding-conventions.md, section 16): THE signal site
+ * of the runtime's wake handles (check-vela-wait-discipline counts
+ * uv_async_send call sites). Every signal to a worker's wake_handle, to the
+ * main thread's _main_wake and to the main loop's lazy_wake goes through
+ * here. An inline in the header that runtime.c and eventloop.c both include:
+ * eventloop.c also links without runtime.c (the test runner compiles it on
+ * its own), so a function defined in runtime.c would be an undefined symbol
+ * there. The body is the one call and nothing else: it is as async-signal-
+ * safe as uv_async_send itself. */
+static inline int nova_wake_signal(uv_async_t* h) {
+    return uv_async_send(h);
+}
 
 #ifdef __cplusplus
 }

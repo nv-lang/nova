@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// An explicit clean argument replaces the marked default.
+module standalone.p2500_default_explicit
+
+fn pinned2500() SameThread -> () {}
+fn clean2500() -> () {}
+fn relay2500(task fn() -> () = pinned2500) -> () { task() }
+
+fn main() Detach Io -> () {
+    supervised {
+        spawn { relay2500(task: clean2500) }
+    }
+    detach { relay2500(task: clean2500) }
+    print("ok")
+}

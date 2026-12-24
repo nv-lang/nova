@@ -1,0 +1,7 @@
+// no-marker: imported by p1915_qualified_return
+module p1915_return_owner.alpha
+export type Pair[T] protocol { @get() -> T; @tag() -> int }
+type AlphaBox { value int }
+fn AlphaBox @get() -> int => @value
+fn AlphaBox @tag() -> int => 1
+export fn make_alpha() -> ro Pair[int] => AlphaBox { value: 7 }

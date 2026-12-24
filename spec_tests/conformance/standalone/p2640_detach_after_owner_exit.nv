@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT survived=42
+module standalone.p2640_detach_after_owner_exit
+
+import std.concurrency.nvchan.{Chan, ChanPair}
+
+// The caller cannot send until the allocating OS thread has joined.
+// Both detached fibers must retain their stacks across that boundary.
+#thread(new)
+fn launch(gate ChanPair[int], done ChanPair[int]) Detach {
+    detach {
+        if Some(x) = gate.rx.recv() {
+            ro sent = done.tx.send(x)
+            assert(sent)
+        }
+    }
+    detach {
+        if Some(x) = gate.rx.recv() {
+            ro sent = done.tx.send(x)
+            assert(sent)
+        }
+    }
+}
+
+fn main() Io Detach {
+    ro gate = Chan[int].new(2)
+    ro done = Chan[int].new(2)
+    launch(gate, done)
+    ro first_sent = gate.tx.send(17)
+    assert(first_sent)
+    ro second_sent = gate.tx.send(25)
+    assert(second_sent)
+    ro a = done.rx.recv() ?? 0
+    ro b = done.rx.recv() ?? 0
+    println("survived=${a + b}")
+}

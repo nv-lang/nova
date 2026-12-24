@@ -1,0 +1,34 @@
+// EXPECT_STDOUT 1 2 3 4
+// Returning through automatic and explicit scopes runs each cleanup once.
+module standalone.p2609_scope_return
+import std.runtime.sync.{AtomicIntCell}
+
+type P2609Handle consume { hits AtomicIntCell }
+fn P2609Handle consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(1) }
+fn P2609Handle consume @finish() -> () {
+    @hits.fetch_add(1)
+    consume @
+}
+
+fn auto_exit(consume h P2609Handle, early bool) -> () {
+    if early { return }
+    h.finish()
+}
+
+fn guarded_exit(consume h P2609Handle, early bool) -> () {
+    consume h {
+        if early { return }
+    }
+}
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    auto_exit(P2609Handle { hits }, true)
+    ro a = hits.load()
+    auto_exit(P2609Handle { hits }, false)
+    ro b = hits.load()
+    guarded_exit(P2609Handle { hits }, true)
+    ro c = hits.load()
+    guarded_exit(P2609Handle { hits }, false)
+    println("${a} ${b} ${c} ${hits.load()}")
+}

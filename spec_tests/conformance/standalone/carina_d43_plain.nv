@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 42 17
+module standalone.carina_d43_plain
+
+fn twice(content fn() -> int) -> int => content() + content()
+fn plus(x int, content fn() -> int) -> int => x + content()
+fn main() Io -> () {
+    ro a = twice() { 21 }
+    ro b = plus(10) { 7 }
+    println("${a} ${b}")
+}

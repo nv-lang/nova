@@ -13,6 +13,7 @@
 // below).
 
 module app
+import std.runtime.sync.{AtomicBool}
 
 import ../domain.{Source, SourceData, AggError, TaskStatus, TaskResult, Report}
 import std.net.{SocketAddr, TcpStream}

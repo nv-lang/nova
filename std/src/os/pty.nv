@@ -98,7 +98,7 @@ export fn PtyChild mut @kill(sig Signal) Proc -> Result[(), IoError] => Proc.pty
 /// closed under it), gets 500 ms to leave, then its tree is killed; the call returns once it is
 /// gone. Unread output is dropped.
 #stable(since = "0.1")
-export fn PtyChild consume @close() Proc { Proc.pty_close(@) }
+export fn PtyChild consume @close() Proc { Proc.pty_close(@); consume @ }
 
 /// `Cleanup[never]` (D188): leaving the scope closes the terminal, see `close`.
 #stable(since = "0.1")

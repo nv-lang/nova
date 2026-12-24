@@ -37,6 +37,7 @@
 //
 // Part of the SINGLE `spec_tests.conformance` folder-module.
 module spec_tests.conformance
+import std.runtime.sync.{AtomicBool, AtomicInt}
 
 test "nested supervised with cancel token — cancel propagates (198-corpus composition)" {
     ro tok = CancelToken.new()

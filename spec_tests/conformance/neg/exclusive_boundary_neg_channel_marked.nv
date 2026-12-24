@@ -13,9 +13,9 @@ module neg.exclusive_boundary_neg_channel_marked
 
 fn main() {
     mut excl_order = Vec[int].new()
-    ro excl_push = || { excl_order.push(1) }
+    ro excl_push = || { excl_order.push(1); () }
 
-    ro { tx, rx } = Channel[fn() forbid Exclusive -> ()].new(4)
+    ro { tx, rx } = Channel[fn() forbid Exclusive SameThread -> ()].new(4)
     // nova:expect E_FIBER_UNSAFE_CALL -- the channel's element row forbids `Exclusive`, and `excl_push` carries it
     tx.send(excl_push)
     tx.close()

@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_PARSE
+module neg.p301_gen_second_slot
+
+// nova:expect E_PARSE -- a valid first slot must not hide the comma in a later slot
+fn (gen[T], gen[U,V]) @two() -> int => 42
+
+fn main() {
+    ro value = (1, 2).two()
+}

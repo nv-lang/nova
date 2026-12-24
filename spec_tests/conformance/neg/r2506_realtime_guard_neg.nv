@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_REALTIME_SYNC_PARK
+module neg.r2506_realtime_guard_neg
+import std.runtime.sync.{Mutex}
+
+#realtime fn acquire(mu Mutex) {
+    // nova:expect E_REALTIME_SYNC_PARK -- automatic cleanup does not make lock realtime
+    consume _g = mu.lock()
+}
+
+fn main() {
+    acquire(Mutex.new())
+}

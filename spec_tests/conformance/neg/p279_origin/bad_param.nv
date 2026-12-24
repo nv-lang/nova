@@ -1,0 +1,22 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] owner
+module p279_origin.bad_param
+
+#thread(create, same)
+extern "C" fn abs(x i32) SameThread -> i32
+#thread(create, main)
+extern "C" fn toupper(x i32) SameThread -> i32
+#thread(use, handle)
+extern "C" fn tolower(handle i32) SameThread -> i32
+extern "C" fn raw(x i32) -> i32
+extern "C" fn getchar() SameThread -> i32
+
+fn relay(x i32) -> i32 => x
+#thread(new)
+fn work(x i32) -> int {
+    // nova:expect E_OWNER_PROOF -- entry arguments cannot carry a bound owner
+    ro _r = tolower(x)
+    return 42
+}
+fn main() -> () {
+    ro _v = work(42)
+}

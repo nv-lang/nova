@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D29 selective imports and export forwarding.
+// Role: resolve exported declarations before collecting signatures.
+// Used by: context_with_embeds and check_owner.
+// Guarded by: acceptance tests p1419, p1444 and p2234.
+module novac.pipeline
+
+import ../tree.{Node, NodeKind, raw_node}
+import ../sem.{InteropTable, RelativeModule, module_dotted, file_decls, branch_children, leaf_text}
+import ../sem.{embed_inside}
+import ../sem.{embed_normalize, embed_dir_of, exported_member, const_decl_of, const_full_name, decl_name_at}
+
+/// D78 reflexive imports start at the package source root. An unprefixed
+/// local path starts beside the importer. Neither uses a module-name suffix.
+/// Return the declared owner and an error for paths with no unique identity.
+fn program_owner(path str, base str, decls []Node, link InteropTable) -> (str, str) {
+    ro pkg = link.package_name
+    if pkg == "" { return (path, "") }
+    ro root = link.package_root
+    ro qualified = path.starts_with("${pkg}.")
+    ro bare = path == pkg
+    mut target = root
+    if qualified {
+        target = relative_owner_dir(if root == "" { "." } else { root }, path[pkg.byte_len() + 1..])
+    } else if !bare {
+        target = relative_owner_dir(if base == "" { "." } else { base }, path)
+    } else {
+        // Only peers of the package root may answer its bare name.
+    }
+    if target != root && !embed_inside(target, root) { return ("", "import outside package source root") }
+    if !bare && !inside_internal_owner(target, base, root) {
+        return ("", "cannot import internal module outside its owner")
+    }
+    mut home = ""
+    mut origin = ""
+    for t in link.std_cnt..decls.len() {
+        ro src = embed_normalize(link.decl_name(t))
+        ro dir = embed_normalize(embed_dir_of(src))
+        ro single = !bare && src == "${target}.nv"
+        if !single && dir != target { continue }
+        ro owner = module_dotted(decls[t])
+        if owner == "" || (bare && owner != pkg) { continue }
+        if !bare && !declares_target(target, root, pkg, owner) {
+            return ("", "module declaration does not match import path (E_D78_MODULE_PATH_MISMATCH)")
+        }
+        if home != "" && (home != owner || origin != dir) { return ("", "ambiguous import path") }
+        home = owner
+        origin = dir
+    }
+    if home == "" { return ("", "unknown import path") }
+    // A row keyed only by module cannot distinguish two physical owners.
+    for t in link.std_cnt..decls.len() {
+        if module_dotted(decls[t]) != home { continue }
+        if embed_normalize(embed_dir_of(link.decl_name(t))) != origin { return ("", "ambiguous import owner") }
+    }
+    (home, "")
+}
+
+/// D78 accepts the full package identity and the parent.target declaration
+/// of a single-file or folder module. Both are anchored to the same path.
+fn declares_target(target str, root str, pkg str, owner str) -> bool {
+    if target == root { return owner == pkg }
+    ro start = if root == "" { 0 } else { root.byte_len() + 1 }
+    ro suffix = target[start..].replace("/", ".")
+    if owner == "${pkg}.${suffix}" { return true }
+    ro parent = embed_dir_of(target)
+    if parent == root { return false }
+    "${path_base(parent)}.${path_base(target)}" == owner
+}
+
+/// A relative alias and its forwarded names share the same package boundary.
+fn relative_allowed(base str, target str, link InteropTable) -> bool {
+    if link.package_name == "" { return true }
+    ro root = link.package_root
+    if target != root && !embed_inside(target, root) { return false }
+    inside_internal_owner(target, base, root)
+}
+
+/// D29 rule H: an internal path is visible only below its owner.
+fn inside_internal_owner(target str, base str, root str) -> bool {
+    mut dir = target
+    for _ in 0..64 {
+        if dir == root { return true }
+        ro parent = embed_normalize(embed_dir_of(dir))
+        if path_base(dir) == "internal" && base != parent && !embed_inside(base, parent) { return false }
+        if parent == dir { return false }
+        dir = parent
+    }
+    false
+}
+
+/// Resolve a selection before signatures are collected.
+fn selection_owner(imp Node, base str, decls []Node, link InteropTable) -> str {
+    ro path = module_path_of(imp)
+    if path.starts_with("std.") { return standard_owner(path, decls, link) }
+    ro rel = path.starts_with("./") || path.starts_with("../")
+    if !rel {
+        ro (owner, issue) = program_owner(path, base, decls, link)
+        if issue != "" { return "" }
+        return owner
+    }
+    ro full = relative_owner_dir(base, path)
+    if full == "" || !relative_allowed(base, full, link) { return "" }
+    mut home = ""
+    mut origin = ""
+    for t in 0..decls.len() {
+        ro src = link.decl_name(t)
+        if src == "" { continue }
+        ro dir = embed_normalize(embed_dir_of(src))
+        if embed_normalize(src) != "${full}.nv" && dir != full { continue }
+        ro owner = module_dotted(decls[t])
+        if owner == "" || !link.has_module(owner) { continue }
+        if home != "" && (home != owner || origin != dir) { return "" }
+        home = owner
+        origin = dir
+    }
+    home
+}
+
+/// A forwarding edge changes the public spelling, never the defining symbol.
+fn selected_export(home str, name str, decls []Node, link InteropTable, depth int) -> (str, str) {
+    if home == "" || depth > decls.len() { return ("", "") }
+    if link.has_public(home, name) { return (home, name) }
+    mut target = ""
+    mut source = ""
+    for t in 0..decls.len() {
+        ro tree = decls[t]
+        if module_dotted(tree) != home { continue }
+        for d in file_decls(tree) {
+            if d.kind_of() != NodeKind.ImportDecl || !exported_member(tree, d) { continue }
+            ro kids = branch_children(d)
+            if !import_path_text(d).ends_with(".") { continue }
+            ro remote = if Some(spelling) = forwarded_name(kids, name) { spelling } else { continue }
+            if target != "" { return ("", "") }
+            target = selection_owner(d, embed_dir_of(link.decl_name(t)), decls, link)
+            source = remote
+            if target == "" { return ("", "") }
+        }
+    }
+    if target == "" { return ("", "") }
+    selected_export(target, source, decls, link, depth + 1)
+}
+/// Find the source spelling of a name in a public import list.
+fn forwarded_name(parts []Node, public_name str) -> Option[str] {
+    for part in parts {
+        if part.kind_of() != NodeKind.LeafNode { return None }
+    }
+    mut i = 0
+    while i < parts.len() && leaf_text(parts[i]) != "{" { i += 1 }
+    i += 1
+    while i < parts.len() && parts[i].is_ident() {
+        ro original = leaf_text(parts[i])
+        mut local = original
+        i += 1
+        if i + 1 < parts.len() && leaf_text(parts[i]) == "as" {
+            local = leaf_text(parts[i + 1])
+            i += 2
+        } else {
+            // The facade preserves this name.
+        }
+        if local == public_name { return Some(original) }
+        i += 1
+    }
+    None
+}
+
+/// Scan only lists that can introduce a nontrivial local name.
+fn selections(tree Node, base str, decls []Node, link InteropTable) -> []RelativeModule {
+    mut rows = []RelativeModule.new()
+    mut facades = []int.new()
+    for t in 0..decls.len() {
+        ro d = decls[t]
+        if !link.has_module(module_dotted(d)) { continue }
+        for imp in file_decls(d) {
+            if imp.kind_of() == NodeKind.ImportDecl && exported_member(d, imp) {
+                facades.push(t)
+                break
+            }
+        }
+    }
+    for t in facades {
+        ro forwarded = local_selections(decls[t], embed_dir_of(link.decl_name(t)), decls, link, false)
+        for m in forwarded {
+            rows.push(RelativeModule { qualifier: m.qualifier, original: m.original, home: m.home, site_id: 0 - t - 1 })
+        }
+    }
+    rows.append(local_selections(tree, base, decls, link, facades.len() > 0))
+    rows
+}
+/// Link each imported spelling to the public declaration that introduced it.
+fn local_selections(tree Node, base str, decls []Node, link InteropTable, forwarding bool) -> []RelativeModule {
+    mut rows = []RelativeModule.new()
+    for imp in file_decls(tree) {
+        if imp.kind_of() != NodeKind.ImportDecl || !import_path_text(imp).ends_with(".") { continue }
+        ro parts = branch_children(imp)
+        mut valid = true
+        for p in parts {
+            if p.kind_of() != NodeKind.LeafNode {
+                valid = false
+                break
+            }
+        }
+        if !valid || (!forwarding && !has_selection_alias(parts)) { continue }
+        ro owner = selection_owner(imp, base, decls, link)
+        if owner == "" { continue }
+        mut facade = false
+        for d in decls {
+            if module_dotted(d) != owner { continue }
+            if forwards_names(d) {
+                facade = true
+                break
+            }
+        }
+        if !facade && !has_selection_alias(parts) { continue }
+        mut i = 0
+        while i < parts.len() && leaf_text(parts[i]) != "{" { i += 1 }
+        i += 1
+        while i < parts.len() && parts[i].is_ident() {
+            ro remote = leaf_text(parts[i])
+            mut qualifier = remote
+            i += 1
+            ro renamed = i + 1 < parts.len() && leaf_text(parts[i]) == "as"
+            if renamed {
+                qualifier = leaf_text(parts[i + 1])
+                i += 2
+            } else {
+                // An unchanged name may still have been forwarded.
+            }
+            i += 1
+            if !renamed && !facade { continue }
+            ro (home, original) = selected_export(owner, remote, decls, link, 0)
+            if home == "" || (!renamed && home == owner) { continue }
+            rows.push(RelativeModule { qualifier, home, original, site_id: raw_node(imp.id_of()) })
+        }
+    }
+    rows
+}
+
+/// Enter public declaration names once, under their original module.
+fn index_public_names(tree Node, home str, mut link InteropTable) -> () {
+    if module_id(link, home) < 0 {
+        link.public_owners.put(home, link.module_cnt)
+        link.module_cnt += 1
+    } else {
+        // Peer files share the same interface.
+    }
+    for d in file_decls(tree) {
+        if d.kind_of() == NodeKind.LeafNode || !exported_member(tree, d) { continue }
+        ro kids = branch_children(d)
+        if d.kind_of() == NodeKind.TypeDecl || d.kind_of() == NodeKind.SumDecl {
+            if kids.len() < 2 || !kids[1].is_ident() { continue }
+            register_public(link, home, leaf_text(kids[1]))
+        } else if Some(c) = const_decl_of(d) {
+            ro key = if Some(spelling) = const_full_name(branch_children(c)) { spelling } else { continue }
+            register_public(link, home, key)
+        } else if d.kind_of() == NodeKind.FnDecl {
+            ro ix = if Some(index) = decl_name_at(kids) { index } else { continue }
+            register_public(link, home, leaf_text(kids[ix]))
+        } else {
+            // Exported import lists forward names through their source module.
+        }
+    }
+}
+/// Only an exported import can change the visible owner of a name.
+fn forwards_names(tree Node) -> bool {
+    for d in file_decls(tree) {
+        if d.kind_of() == NodeKind.ImportDecl && exported_member(tree, d) { return true }
+    }
+    false
+}
+
+/// Keep the module id separate from the source spelling.
+#realtime nogc
+fn public_head(link InteropTable, name str) -> int => link.public_names.find(name)
+
+/// Read an interface id without granting a standard module program membership.
+#realtime nogc
+fn module_id(link InteropTable, home str) -> int => link.public_owners.find(home)
+
+/// Append one declaration to the chain for its spelling.
+fn register_public(mut link InteropTable, home str, name str) -> () {
+    ro prior = public_head(link, name)
+    ro owner = module_id(link, home)
+    link.public_names.put(name, link.public_modules.len())
+    link.public_modules.push(owner)
+    link.public_prev.push(prior)
+}

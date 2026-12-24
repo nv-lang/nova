@@ -1,0 +1,15 @@
+module probe.attempt
+
+import std.runtime.sync.{RwLock}
+import std.time.duration
+
+#realtime fn attempt(lock RwLock) -> Option[ReadGuard] {
+    lock.read_for(1.to_millis())
+}
+
+fn main() {
+    match attempt(RwLock.new()) {
+        Some(consume held) => held.unlock()
+        None => ()
+    }
+}

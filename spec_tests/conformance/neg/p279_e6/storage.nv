@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR [E_THREAD_STORAGE]
+module p279_e6.storage
+
+// nova:expect E_THREAD_STORAGE -- local is a storage rule
+#thread(local)
+fn invalid() -> () {}

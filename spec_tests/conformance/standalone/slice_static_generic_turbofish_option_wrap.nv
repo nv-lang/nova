@@ -2,10 +2,10 @@
 // №TBD regression pin (реестр 221.1 №599 causa 3, окно p599-codegen-typing).
 //
 // `Vec[<elem>].method(..)?` on a user generic STATIC method declared on a
-// slice receiver with its OWN prefix generic (`fn[T] []T.method[U](..) ->
-// Result[.., ..]`, D42/D38 — mirrors `std/src/encoding/serde/serde.nv:328`'s
-// `fn[T Deserialize] []T.deserialize[D Deserializer](..) -> Result[[]T,
-// DeError]`), wrapped right at the call site in `Some(..)` (mirrors
+// slice receiver with its OWN in-place generic (`fn []gen[T].method[U](..)
+// -> Result[.., ..]`, D42/D38/D514 — mirrors `fn []gen[T
+// Deserialize].deserialize[D Deserializer](..) -> Result[[]T, DeError]` in
+// `std/src/encoding/serde/serde.nv`), wrapped right at the call site in `Some(..)` (mirrors
 // `auto_derive.rs`'s `try_wrap_none`, the Option-field-null-check shape
 // serde's `#[derive(Deserialize)]` synthesizes): the receiver is a
 // `TurboFish`, not a bare `Ident`, so a name-keyed/legacy Call-type
@@ -35,7 +35,7 @@ module standalone.slice_static_generic_turbofish_option_wrap
 type MyErr enum
     | Fail
 
-fn[T] []T.only[U](u U) -> Result[[]T, MyErr] {
+fn []gen[T].only[U](u U) -> Result[[]T, MyErr] {
     Ok([u])
 }
 

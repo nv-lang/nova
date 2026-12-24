@@ -1,0 +1,19 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_tls
+
+#thread(same)
+type E6State value { ro number int }
+
+#thread(local)
+mut tls_state E6State = { number: 21 }
+
+#thread(new)
+fn compute() -> int {
+    tls_state = E6State { number: 1 }
+    return tls_state.number
+}
+
+fn main() Io -> () {
+    if compute() != 1 { panic("wrong dedicated slot") }
+    print("${tls_state.number * 2}")
+}

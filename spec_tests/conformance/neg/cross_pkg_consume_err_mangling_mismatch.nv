@@ -16,7 +16,7 @@ export type Transaction consume {
     id int,
 }
 
-export fn Transaction consume @commit() -> () { () }
+export fn Transaction consume @commit() -> () { consume @ }
 export fn begin_v1() -> Transaction => { id: 1 }
 
 test "ABI mismatch — consumer forgot consume (assumed non-consume type)" {

@@ -133,7 +133,7 @@ assert(pair_sums == [3, 5, 7, 9])
 |---|---|---|
 | `collect` | `mut @collect() -> Vec[T]` | слить в свежий `Vec` (цель сбора по умолчанию) |
 | `collect_set` | `[T Hash] mut @collect_set() -> Set[T]` | слить в `Set` (дедуп) |
-| `fold` | `mut @fold[Acc](init Acc, f fn(Acc, T) -> Acc) -> Acc` | левая свёртка |
+| `fold` | `mut @fold[A](mut init A, f fn(A, T) -> A) -> A` | левая свёртка |
 | `reduce` | `mut @reduce(f fn(T, T) -> T) -> Option[T]` | свёртка от первого; `None` если пусто |
 | `count` | `mut @count() -> int` | число оставшихся элементов |
 | `sum` | `mut @sum(zero T) -> T` | сумма, начиная с аддитивной единицы |

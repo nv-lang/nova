@@ -20,6 +20,7 @@
 //! (the C-type / mangling facts codegen needs), so neither layer re-derives.
 
 use crate::ast::{FnDecl, Item, Module, ReceiverKind};
+use crate::diag::{FileId, Span};
 use std::collections::HashMap;
 
 /// Codegen-facing view of one signature. Mirrors `emit_c.rs::MethodSig`; in
@@ -84,6 +85,42 @@ pub struct SigEntry<'a> {
     pub codegen: CodegenView,
 }
 
+/// D47. Classify source methods once per unit. A folder module is identified
+/// by both its declared path and its directory (D78).
+#[derive(Default)]
+pub(crate) struct MethodVisibility {
+    modules: HashMap<crate::diag::FileId, usize>,
+    private: HashMap<crate::diag::Span, bool>,
+}
+
+impl MethodVisibility {
+    pub(crate) fn new(module: &Module) -> Self {
+        let mut result = Self::default();
+        let mut groups = HashMap::new();
+        for pf in &module.peer_files {
+            let key = (&pf.module_name, pf.path.parent());
+            let next = groups.len();
+            result.modules.insert(pf.file_id, *groups.entry(key).or_insert(next));
+        }
+        for item in &module.items {
+            if let Item::Fn(f) = item {
+                if f.receiver.is_some() && !f.compiler_generated && (!f.is_export || f.file_private) {
+                    result.private.insert(f.span, f.file_private);
+                }
+            }
+        }
+        result
+    }
+
+    pub(crate) fn visible(&self, decl: crate::diag::Span, caller: crate::diag::FileId) -> bool {
+        if decl.file_id == caller { return true; }
+        let Some(file_private) = self.private.get(&decl) else { return true };
+        if *file_private { return false; }
+        let Some(owner) = self.modules.get(&decl.file_id) else { return true };
+        self.modules.get(&caller) == Some(owner)
+    }
+}
+
 /// Unified signature registry. ONE build pass; multiple indexes over the SAME
 /// `&'a FnDecl`s — indexes are *views* of one source, not copies of data (§0).
 ///
@@ -95,6 +132,11 @@ pub struct SigEntry<'a> {
 ///   `CapabilityCtx` field types byte-for-byte, in declaration order.
 #[derive(Default)]
 pub struct SigRegistry<'a> {
+    /// D515: protocol conformance compares declared signatures even after
+    /// the implementation result has been lowered to its representation.
+    pub(crate) gen_declarations: HashMap<crate::diag::Span, &'a FnDecl>,
+    pub(crate) gen_access: crate::types::gen_result::MethodAccess,
+    visibility: MethodVisibility,
     pub by_key: HashMap<(Option<String>, String), Vec<SigEntry<'a>>>,
     /// Nested checker index: `type → method → overloads`. BASE ONLY — synthesized
     /// auto-derive methods are a `TypeCheckCtx`-private overlay (U.2.3 F2), never here,
@@ -102,11 +144,64 @@ pub struct SigRegistry<'a> {
     pub method_table: HashMap<String, HashMap<String, Vec<&'a FnDecl>>>,
     /// Free-fn checker index: `name → overloads`.
     pub fn_decls: HashMap<String, Vec<&'a FnDecl>>,
+    // Bare calls shared by argument binding and type inference (plan 300).
+    peers: HashMap<FileId, &'a crate::ast::PeerFile>,
+    variant_owners: HashMap<&'a str, Vec<&'a crate::ast::TypeDecl>>,
+    aliases: Option<&'a HashMap<Span, crate::ast::ImportAliasRef>>,
 }
 
 impl<'a> SigRegistry<'a> {
+    /// A function in a client module cannot shadow a library's own variant.
+    /// Keep explicit imports and the normal overload set of the caller's module.
+    pub fn bare_fn_decls(&self, name: &str, at: Span) -> Option<&Vec<&'a FnDecl>> {
+        let decls = self.fn_decls.get(name)?;
+        let Some(owners) = self.variant_owners.get(name) else { return Some(decls) };
+        let caller = self.peers.get(&at.file_id);
+        let visible = |file, private: bool| {
+            file == at.file_id || !private && caller.zip(self.peers.get(&file)).is_some_and(|(a, b)| {
+                a.module_name == b.module_name && a.path.parent() == b.path.parent()
+            })
+        };
+        if owners.iter().any(|td| visible(td.span.file_id, td.file_private))
+            && !decls.iter().any(|f| visible(f.span.file_id, f.file_private))
+            && !self.aliases.is_some_and(|aliases| aliases.contains_key(&at))
+            && !caller.is_some_and(|p| p.imports.iter().any(|i| {
+                i.items.iter().flatten().any(|item| item.alias.is_none() && item.name == name)
+            }))
+        {
+            return None;
+        }
+        Some(decls)
+    }
+
+    pub(crate) fn declared_method<'b>(&'b self, f: &'b FnDecl) -> &'b FnDecl {
+        self.gen_declarations.get(&f.span).copied().unwrap_or(f)
+    }
+
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// D47 applies to individual declarations, before overload selection.
+    /// Embedded declarations without a source peer have no module boundary.
+    pub(crate) fn method_visible_from(&self, f: &FnDecl, caller: crate::diag::FileId) -> bool {
+        self.visibility.visible(f.span, caller)
+    }
+
+    pub(crate) fn method_visible_at(&self, f: &FnDecl, at: crate::diag::Span) -> bool {
+        self.gen_access.permits(f, at) || self.method_visible_from(f, at.file_id)
+    }
+
+    pub(crate) fn visible_methods<'b>(
+        &self,
+        methods: &'b [&'a FnDecl],
+        at: crate::diag::Span,
+    ) -> std::borrow::Cow<'b, [&'a FnDecl]> {
+        if methods.iter().all(|f| self.method_visible_at(f, at)) {
+            return std::borrow::Cow::Borrowed(methods);
+        }
+        std::borrow::Cow::Owned(methods.iter().copied()
+            .filter(|f| self.method_visible_at(f, at)).collect())
     }
 
     /// Add an overload under `(receiver, name)`.
@@ -172,9 +267,10 @@ impl<'a> SigRegistry<'a> {
     /// (which never saw synth); `TypeCheckCtx` layers synth as a private overlay (F2).
     pub fn build_base(module: &'a Module) -> Self {
         let mut reg = Self::new();
+        reg.visibility = MethodVisibility::new(module);
         for item in &module.items {
             if let Item::Fn(f) = item {
-                let receiver = f.receiver.as_ref().map(|r| r.type_name.clone());
+                let receiver = f.receiver.as_ref().map(|r| f.receiver_key(r));
                 // Nested checker indexes (legacy shapes, declaration order).
                 match &receiver {
                     Some(recv) => {
@@ -197,6 +293,17 @@ impl<'a> SigRegistry<'a> {
                 );
             }
         }
+        reg.aliases = Some(&module.import_alias_refs);
+        reg.peers.extend(module.peer_files.iter().map(|p| (p.file_id, p)));
+        for item in &module.items {
+            let Item::Type(td) = item else { continue };
+            let crate::ast::TypeDeclKind::Sum(variants) = &td.kind else { continue };
+            for v in variants {
+                if reg.fn_decls.contains_key(&v.name) {
+                    reg.variant_owners.entry(&v.name).or_default().push(td);
+                }
+            }
+        }
         reg
     }
 
@@ -210,7 +317,7 @@ impl<'a> SigRegistry<'a> {
             self.method_table.keys().cloned().collect();
         for item in &module.items {
             if let Item::Fn(f) = item {
-                let Some(recv) = f.receiver.as_ref().map(|r| r.type_name.clone()) else {
+                let Some(recv) = f.receiver.as_ref().map(|r| f.receiver_key(r)) else {
                     continue; // methods only
                 };
                 if known_types.contains(&recv) {

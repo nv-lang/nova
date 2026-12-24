@@ -7,7 +7,7 @@ type Tx consume {
     id int,
 }
 
-fn Tx consume @commit() -> () { () }
+fn Tx consume @commit() -> () { consume @ }
 
 test "двойной invoke consume-closure — error" {
     consume tx = Tx { id: 1 }

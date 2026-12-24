@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 7 8 9 41
+module p2610_pointer_dispatch.p2610_client
+import lib.{Ticket, Alias2610, Own2610}
+
+fn first(p *Ticket) -> int => p.get()
+fn second(p *Ticket) -> int => p.get() + 1
+fn third(p *Alias2610) -> int => p.get(2)
+fn own_name(p *Own2610) -> int => p.get()
+
+fn main() Io -> () {
+    mut t = Ticket { token: 7 }
+    assert(t.get() == 7)
+    println("${first(&t)} ${second(&t)} ${third(&t)} ${own_name(&t)}")
+}

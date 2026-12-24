@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 1 11 1 1 10
+module standalone.p2526_deferred_consume
+
+import std.runtime.sync.{AtomicIntCell}
+
+// The two paths are distinguishable even if a duplicate release is harmless.
+type Lease2526 consume { hits AtomicIntCell }
+fn Lease2526 consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+fn Lease2526 consume @release() -> () { @hits.fetch_add(1); consume @ }
+
+fn normal(hits AtomicIntCell) {
+    consume lease = Lease2526 { hits }
+    defer lease.release()
+}
+
+fn early(hits AtomicIntCell) {
+    consume other = Lease2526 { hits }
+    consume lease = Lease2526 { hits }
+    defer { lease.release() }
+    return
+}
+
+fn take(consume lease Lease2526) { lease.release() }
+
+fn argument(hits AtomicIntCell) {
+    consume lease = Lease2526 { hits }
+    defer take(lease)
+}
+
+fn nested(hits AtomicIntCell) {
+    consume lease = Lease2526 { hits }
+    loop {
+        defer lease.release()
+        break
+    }
+}
+
+fn conditional(hits AtomicIntCell, close bool) {
+    consume lease = Lease2526 { hits }
+    defer { if close { lease.release() } }
+}
+
+fn failing(consume lease Lease2526) Fail -> () {
+    defer lease.release()
+    throw "exit"
+}
+
+type Stop2526 effect { fn stop() -> () }
+fn stopped(hits AtomicIntCell) Stop2526 -> () {
+    consume lease = Lease2526 { hits }
+    defer lease.release()
+    Stop2526.stop()
+}
+
+fn main() Io {
+    ro a = AtomicIntCell.new(0)
+    ro b = AtomicIntCell.new(0)
+    ro c = AtomicIntCell.new(0)
+    ro d = AtomicIntCell.new(0)
+    ro e = AtomicIntCell.new(0)
+    normal(a)
+    early(b)
+    argument(c)
+    nested(d)
+    conditional(e, false)
+    ro f = AtomicIntCell.new(0)
+    conditional(f, true)
+    assert(f.load() == 1)
+    with Fail = effect Fail { fail(_msg) -> never { interrupt () } } {
+        failing(Lease2526 { hits: f })
+    }
+    assert(f.load() == 2)
+    with Stop2526 = effect Stop2526 { stop() -> () { interrupt () } } {
+        stopped(f)
+    }
+    assert(f.load() == 3)
+    println("${a.load()} ${b.load()} ${c.load()} ${d.load()} ${e.load()}")
+}

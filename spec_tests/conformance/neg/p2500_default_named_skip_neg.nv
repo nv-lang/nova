@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// A labelled argument covers its own parameter; the skipped one keeps its default.
+module neg.p2500_default_named_skip_neg
+
+fn pinned2500() SameThread -> () {}
+fn relay2500(first fn() -> () = pinned2500, second int = 0) -> () { first() }
+
+fn main() Io {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL --  is not written, so its default crosses
+        spawn { relay2500(second: 1) }
+    }
+}

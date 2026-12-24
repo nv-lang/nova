@@ -13,6 +13,7 @@
 // (у того pre-existing Duration-`-` codegen-баг в чужом файле CU).
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 // D415 §2 amendment (2026-07-11): detach is now a capture-check boundary,
 // same as spawn/parallel for. `n` is `AtomicInt` (audited `#share`, D415
 // §1) so `Ctr` is auto-#share (memberwise) — capturing `c` by reference

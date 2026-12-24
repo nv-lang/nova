@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// A local factory whose result is called at once: with and without a
+// capture, a chain, several signatures, and the factory running once. Before
+// the fix the chain (`outer()()()`) stopped codegen with `Path call return
+// type unknown (no parts)`; `nova check` passed. The first field is the
+// number of runs of `noisy`.
+
+// EXPECT_STDOUT runs=1;5;7;7;8;s7;0;9
+module standalone.p279_factory_return_local
+
+fn add(x int) -> fn(int) -> int => |y| x + y
+fn seven() -> fn() -> int => || 7
+fn noisy(mut runs []int) -> fn() -> int {
+    runs[0] = runs[0] + 1
+    return || 7
+}
+fn outer() -> fn() -> fn() -> int => || { || 7 }
+fn pair(a int) -> fn(int, int) -> int => |x, y| x * a + y
+fn tag(s str) -> fn(int) -> str => |n| "${s}${n}"
+fn unit() -> fn() -> int => || 0
+fn twice(n int) -> int => n * 2
+
+fn main() Io -> () {
+    mut runs = [0]
+    noisy(runs)()
+    print("runs=${runs[0]}")
+    print(";${add(2)(3)}")
+    print(";${seven()()}")
+    print(";${outer()()()}")
+    print(";${pair(3)(2, 2)}")
+    print(";${tag("s")(7)}")
+    print(";${unit()()}")
+    print(";${add(twice(2))(5)}\n")
+}

@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR [E_MUT_AT_MODULE_LEVEL]
+module p279_e6.global
+
+// nova:expect E_MUT_AT_MODULE_LEVEL -- ordinary mutable global has no owner
+mut e6_shared int = 42

@@ -1,0 +1,14 @@
+// EXPECT_STDOUT caught
+module p279_parallel.supervisor
+
+fn work(i int) Io -> () { print("${42 / (i - 1)}") }
+fn main() Io -> () {
+    with Supervisor = effect Supervisor {
+        on_child_fail(idx, err) -> Decision {
+            print("caught")
+            Decision.Stop
+        }
+    } {
+        parallel for i in 1..2 { work(i) }
+    }
+}

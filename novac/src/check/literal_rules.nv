@@ -23,7 +23,7 @@ import ../sem.{raw_frow, no_frow, ctor_field_name}
 // The interpolation slicer comes with the judge moved here on 2026-09-20.
 import ../sem.{interp_slices, subst_type, literal_digits, is_backtick_literal}
 import ../sem.{prim_row_of, lit_admits, call_arg_at, raw_row, no_row, CalleeTarget}
-import ../sem.{const_int_value}
+import ../sem.{const_int_value, unicode_escape_end}
 import ../diag.{ice_at}
 import ../builtins.{BuiltinType}
 import ../types.{TyId, is_ty}
@@ -175,7 +175,11 @@ fn int_text_fits_row(text str, r BuiltinType, neg bool) -> bool {
 /// never reaches the emitter. A float target is not judged here (D227 rule 5's
 /// exponent-overflow rule is a named width of this wave). Returns whether it
 /// fits; a refusal is reported at the literal's own token.
-fn Checker mut @lit_fits_or_refuse(e Node, t TyId) -> bool {
+fn Checker mut @lit_fits_or_refuse(e Node, t TyId) -> bool =>
+    @literal_fits_in(e, t, DiagKind.LangError)
+
+/// D25 gives a throw mismatch its own code, including a literal outside E.
+fn Checker mut @literal_fits_in(e Node, t TyId, kind DiagKind) -> bool {
     // Spelled as a test and a `??` rather than a `match` with `return` in an
     // arm: novac's own subset reads the former and not yet the latter, and
     // this file is part of what novac compiles about itself (274.5).
@@ -185,7 +189,7 @@ fn Checker mut @lit_fits_or_refuse(e Node, t TyId) -> bool {
     ro row_opt = prim_row_of(@ctx.tys, numeric_rep(@ctx.tys, t))
     if row_opt.is_none() { return true }
     ro r = row_opt ?? ice_at(
-        "novac/src/check/literal_rules.nv:187",
+        "novac/src/check/literal_rules.nv:191",
         "check: a primitive row vanished between two reads of one Option")
     ro is_int = match r.family {
         PfInt => true
@@ -197,7 +201,7 @@ fn Checker mut @lit_fits_or_refuse(e Node, t TyId) -> bool {
     // as at the oracle), so nothing is folded or judged here.
     if e.kind_of() != NodeKind.Lit {
         if t == @ctx.prims.int_id { return true }
-        return @const_fits_or_refuse(e, r)
+        return @const_fits_or_refuse(e, r, kind)
     }
     ro lk_kids = branch_children(e)
     ro tok = lk_kids[lk_kids.len() - 1]
@@ -205,7 +209,7 @@ fn Checker mut @lit_fits_or_refuse(e Node, t TyId) -> bool {
     ro neg = lk_kids.len() > 1
     if int_text_fits_row(leaf_text(tok), r, neg) { return true }
     match tok {
-        Leaf(lt) => @reject(lt, "this literal does not fit `${r.name}` (D227 rule 3, E_LIT_OUT_OF_RANGE): the type holds at most ${int_max_text(r.bits, r.signed, neg)} on this side of zero")
+        Leaf(lt) => @refuse_kind(lt, "this literal does not fit `${r.name}` (D227 rule 3, E_LIT_OUT_OF_RANGE): the type holds at most ${int_max_text(r.bits, r.signed, neg)} on this side of zero", kind)
         Branch { .. } => {}
     }
     false
@@ -216,7 +220,7 @@ fn Checker mut @lit_fits_or_refuse(e Node, t TyId) -> bool {
 /// literal -- `-3 + 5` is 2 and fits `u8`). One that does not fold (a division
 /// by zero, a magnitude past the fold's bound) is refused as the subset's
 /// limit, never emitted as run-time arithmetic of the narrow row.
-fn Checker mut @const_fits_or_refuse(e Node, r BuiltinType) -> bool {
+fn Checker mut @const_fits_or_refuse(e Node, r BuiltinType, kind DiagKind) -> bool {
     ro folded = const_int_value(e)
     if folded.is_none() {
         @report_first_leaf_of([]Node.of(e), CONST_NO_FOLD_MSG)
@@ -224,12 +228,12 @@ fn Checker mut @const_fits_or_refuse(e Node, r BuiltinType) -> bool {
     }
     ro v = folded ?? 0
     if int_value_fits_row(v, r) { return true }
-    @reject_first_leaf_of([]Node.of(e), "this constant expression is ${v}, and it does not fit `${r.name}` (D489, E_LIT_OUT_OF_RANGE): the type holds at most ${int_max_text(r.bits, r.signed, v < 0)} on this side of zero")
+    @report_first_leaf_kind([]Node.of(e), "this constant expression is ${v}, and it does not fit `${r.name}` (D489, E_LIT_OUT_OF_RANGE): the type holds at most ${int_max_text(r.bits, r.signed, v < 0)} on this side of zero", kind)
     false
 }
 
 /// Does the exact value `v` fit integer row `r`? A 64-bit row holds every value
-/// the fold produces (its bound is 2^62); a negative value never fits an
+/// the fold produces within signed int range; a negative value never fits an
 /// unsigned row.
 fn int_value_fits_row(v int, r BuiltinType) -> bool {
     if v < 0 && !r.signed { return false }
@@ -470,13 +474,6 @@ fn Checker mut @report_if_ctor_fields_wrong(ctor Node, t TyId) -> () {
     }
 }
 
-/// The char-literal judge's three refusals (the char wave), homed here with
-/// the other one-written-token rules rather than in rules.nv, which the wave
-/// pushed past a thousand lines. The first two are the LANGUAGE's: the oracle
-/// refuses them at its lexer, novac's lexer keeps the run verbatim and the
-/// checker is its stage. The third is legal Nova the subset does not take yet,
-/// so it carries the subset wording. The judge itself (`@judge_char_lit`)
-/// reads these from exprs.nv -- one module, co-equal files.
 /// Projection on a DECLARED positional tuple. The language allows it (the
 /// oracle accepts `p.0` on `type Pair(int, int)`), the subset does not compile
 /// it yet -- and cannot, since the parser does not read that declaration either.
@@ -487,7 +484,7 @@ const DECL_POSITIONAL_PROJ_MSG = "outside the subset: projection by position on 
 
 const CHAR_WIDTH_MSG = "a char literal holds exactly one character (or one escape)"
 const CHAR_ESCAPE_MSG = "this char escape is not one the language defines"
-const CHAR_UNICODE_MSG = "outside the subset: the unicode char escape (backslash-u) is not compiled yet (E2-b3) -- write the character itself"
+const CHAR_UNICODE_MSG = "a Unicode char escape requires hex digits in braces naming a scalar up to U+10FFFF, excluding U+D800..U+DFFF (D481)"
 
 /// `??` unwraps a container, and this left side is not one. NOT a subset refusal:
 /// D86 gives exactly two containers and novac now implements both, so a left side
@@ -550,7 +547,7 @@ fn Checker mut @judge_interp_lit(e Node) -> () {
 /// token, and the oracle refuses it at its own lexer -- this walk is novac's
 /// stage for the same verdict, and its door is the width test inside
 /// `@judge_char_lit(e)` below. Legal: one codepoint (any UTF-8 length), or
-/// one simple escape; the unicode escape is legal Nova the subset defers.
+/// one escape from the closed D481 alphabet, including a Unicode scalar.
 fn Checker mut @judge_char_lit(e Node) -> () {
     ro kids = branch_children(e)
     ro t = kids[kids.len() - 1]
@@ -579,7 +576,16 @@ fn Checker mut @judge_char_leaf(t Node, kids []Node) -> () {
     if bb.len() >= 2 && bb[0] == BACKSLASH {
         ro esc = bb[1]
         if esc == ('u' as u8) {
-            @report_first_leaf_of(kids, CHAR_UNICODE_MSG)
+            // D481 shares the scalar grammar with strings, but the escape
+            // must consume the entire char body, even for a match pattern.
+            ro close = unicode_escape_end(bb, 1)
+            if close < 0 {
+                @reject_first_leaf_of(kids, CHAR_UNICODE_MSG)
+            } else if close != bb.len() - 1 {
+                @reject_first_leaf_of(kids, CHAR_WIDTH_MSG)
+            } else {
+                // One complete scalar escape.
+            }
             return
         }
         ro legal = esc == LOWER_N || esc == LOWER_T || esc == LOWER_R ||

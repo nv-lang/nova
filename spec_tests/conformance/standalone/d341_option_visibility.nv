@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: exact JSON and both optional branches are checked below.
+module standalone.d341_option_visibility
+
+import std.encoding.serde.{json_encode}
+
+#impl(Serialize)
+type Envelope { note Option[str] }
+
+test "D341 derives use Option's protocol implementation without importing its method" {
+    assert(json_encode(Envelope { note: Some("ok") })!! == "{\"note\":\"ok\"}")
+    assert(json_encode(Envelope { note: None })!! == "{\"note\":null}")
+}

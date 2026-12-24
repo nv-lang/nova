@@ -107,3 +107,9 @@ test "a newtype or an alias over a COMPOSITE type is refused, not read as its fi
     assert(ok.len() == 0, messages(ok))
 }
 
+
+test "a call through a poisoned typed binding keeps the initializer diagnostic (#2502)" {
+    ro (d, _) = compile_to_c("fn main() {\n ro task fn() -> () = missing\n task()\n}", std_decls())
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains("unknown name"), messages(d))
+}

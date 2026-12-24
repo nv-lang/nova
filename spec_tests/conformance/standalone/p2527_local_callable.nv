@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.p2527_local_callable
+
+type Actions { apply fn(int) -> int }
+type Offset { value int }
+fn Offset @apply(x int) -> int => @value + x
+fn inc(x int) -> int => x + 1
+
+fn main() Io -> () {
+    ro actions = Actions { apply: inc }
+    print(actions.apply(41))
+}

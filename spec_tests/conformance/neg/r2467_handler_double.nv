@@ -1,0 +1,33 @@
+// EXPECT_COMPILE_ERROR D131
+module neg.r2467_handler_double
+
+type Ticket consume { tag int }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () {}
+fn Ticket consume @close() -> () { consume @ }
+type Sink effect { fn take(consume t Ticket) -> int }
+
+fn inferred() -> () {
+    consume r = Ticket { tag: 7 }
+    ro v = with Sink = effect Sink {
+        take(x) -> int {
+            x.close()
+            // nova:expect D131 -- ownership ended at the first close
+            x.close()
+            7
+        }
+    } { Sink.take(r) }
+}
+
+fn annotated() -> () {
+    consume r = Ticket { tag: 7 }
+    ro v = with Sink = effect Sink {
+        take(x Ticket) -> int {
+            x.close()
+            // nova:expect D131 -- ownership ended at the first close
+            x.close()
+            7
+        }
+    } { Sink.take(r) }
+}
+
+fn main() -> () { inferred(); annotated() }

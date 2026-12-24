@@ -5,6 +5,7 @@
 // эффект fence без paired atomic-операций не наблюдаем; тест smoke-level.
 
 module spec_tests.conformance
+import std.runtime.sync.{MemOrdering, fence}
 test "fence(Relaxed) — no crash" {
     fence(Relaxed)
     assert(true)

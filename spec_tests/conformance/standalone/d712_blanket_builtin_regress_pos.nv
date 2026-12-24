@@ -11,17 +11,17 @@
 // `f3_check_member_ctx` в отказ было НЕЛЬЗЯ — это сломало бы ровно то, что
 // пинит эта фикстура. Поэтому здесь стоит и СВОЙ blanket на `int`, и ДВА
 // настоящих blanket'а прелюдии (`std/src/prelude/protocols.nv`):
-//   * `is_negative()` — `fn[T SignedInts] T @is_negative() -> bool`, СЛУЧАЙ (A):
+//   * `is_negative()` — `fn gen[SignedInts] @is_negative() -> bool`, СЛУЧАЙ (A):
 //     возврат фиксирован, значит правка его аннотирует, и он обязан остаться
 //     верным;
-//   * `abs()` — `fn[T SignedInts] T @abs() -> T`, СЛУЧАЙ (B): возврат — тот
+//   * `abs()` — `fn gen[T SignedInts] @abs() -> T`, СЛУЧАЙ (B): возврат — тот
 //     самый параметр-получатель, правка обязана здесь ПРОМОЛЧАТЬ и оставить
 //     прежний путь.
 // Пара «аннотируется / не аннотируется» на соседних строках и есть проверка
 // границы, а не просто ещё два зелёных вызова.
 module standalone.d712_blanket_builtin_regress_pos
 
-fn[T] T @d712_btag() -> str => "tag"
+fn gen[T] @d712_btag() -> str => "tag"
 
 fn main() Io -> () {
     ro n = 5

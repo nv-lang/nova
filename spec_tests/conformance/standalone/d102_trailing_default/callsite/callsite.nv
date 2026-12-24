@@ -1,0 +1,24 @@
+// EXPECT_STDOUT twin=18 19 t12=20 21 mid=322 723
+// Registry 221.1 №2613 (m2500 case T12), D468 + D102. The only legal shape that
+// combines a call-site parameter with a trailing block: D102 declaration rule 1
+// puts defaulted parameters last, D43 rule 3 makes the last one the functional
+// slot, so `where CallerLoc = caller_loc()` stands before `body`. The default
+// is substituted AT THE CALL SITE (D102 rule 2), so `caller_loc()` names the
+// caller's line (D468 §2). Twin and trailing form on two different lines each
+// must agree; `mid` shows the same with a defaulted parameter between them.
+// `body() + where.line`: lines 18-21 give 18+1 .. 21+1; `mid` adds `tag * 100`,
+// named `tag: 3` on line 22 gives 322, all defaulted on line 23 gives
+// 1 + 23 + 7 * 100 = 723.
+module d102_trailing_default.callsite
+
+import ./leaf
+
+fn main() Io -> () {
+    ro twin1 = leaf.loc(body: fn() -> int { 1 })
+    ro twin2 = leaf.loc(body: fn() -> int { 1 })
+    ro t121 = leaf.loc() { 1 }
+    ro t122 = leaf.loc() { 1 }
+    ro named = leaf.mid(tag: 3) { 1 }
+    ro all = leaf.mid() { 1 }
+    print("twin=${twin1} ${twin2} t12=${t121} ${t122} mid=${named} ${all}")
+}

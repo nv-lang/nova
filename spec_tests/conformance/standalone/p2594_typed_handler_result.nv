@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT read twice
+// #2594: the first arm of read supplies an int, but no error type.
+// The second arm must retain the operation's NetError payload.
+module standalone.p2594_typed_handler_result
+
+import std.net.{Net, mock_net, TcpStream, SocketAddr, NetError}
+import std.runtime.sync.{AtomicInt}
+
+fn read_twice(stream TcpStream) Net -> () {
+    mut data = [0 as u8, 0 as u8, 0 as u8, 0 as u8]
+    assert(match Net.read(stream, data) { Ok(n) => n == 4, Err(_) => false })
+    assert(match Net.read(stream, data) {
+        Ok(_) => false
+        Err(e) => match e { NetError.ConnectionReset => true, _ => false }
+    })
+}
+
+fn main() Io -> () {
+    with Net = mock_net() {
+        consume stream = TcpStream.connect(SocketAddr.loopback(80))!!
+        mut calls0 = AtomicInt.new(0)
+        with Net = effect Net {
+            read(_stream TcpStream, mut buf []u8) -> Result[int, NetError] {
+                if calls0.fetch_add(1) == 0 {
+                    ro first = "http".bytes()
+                    Ok(first.len())
+                } else { Err(NetError.ConnectionReset) }
+            }
+        } {
+            read_twice(stream)
+            assert(calls0.load() == 2)
+        }
+        mut calls1 = AtomicInt.new(0)
+        with Net = effect Net {
+            read(_stream TcpStream, mut buf []u8) -> Result[int, NetError] =>
+                if calls1.fetch_add(1) == 0 { Ok(4) } else { Err(NetError.ConnectionReset) }
+        } {
+            read_twice(stream)
+            assert(calls1.load() == 2)
+        }
+        mut calls2 = AtomicInt.new(0)
+        with Net = effect Net {
+            read(_stream TcpStream, mut buf []u8) -> Result[int, NetError] {
+                return if calls2.fetch_add(1) == 0 { Ok(4) } else { Err(NetError.ConnectionReset) }
+            }
+        } {
+            read_twice(stream)
+            assert(calls2.load() == 2)
+        }
+        mut calls3 = AtomicInt.new(0)
+        with Net = effect Net {
+            read(_stream TcpStream, mut buf []u8) -> Result[int, NetError] {
+                match calls3.fetch_add(1) { 0 => Ok(4), _ => Err(NetError.ConnectionReset) }
+            }
+        } {
+            read_twice(stream)
+            assert(calls3.load() == 2)
+        }
+        mut calls4 = AtomicInt.new(0)
+        with Net = effect Net {
+            read(_stream TcpStream, mut buf []u8) -> Result[int, NetError] =>
+                match calls4.fetch_add(1) { 0 => Ok(4), _ => Err(NetError.ConnectionReset) }
+        } {
+            read_twice(stream)
+            assert(calls4.load() == 2)
+        }
+        mut calls5 = AtomicInt.new(0)
+        with Net = effect Net {
+            read(_stream TcpStream, mut buf []u8) -> Result[int, NetError] {
+                if calls5.fetch_add(1) == 0 { Ok(4) }
+                else if calls5.load() == 2 { Err(NetError.ConnectionReset) }
+                else { Ok(3) }
+            }
+        } {
+            read_twice(stream)
+            assert(calls5.load() == 2)
+        }
+        stream.close()
+    }
+    print("read twice")
+}

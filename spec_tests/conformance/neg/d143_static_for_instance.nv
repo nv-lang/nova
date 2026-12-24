@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d143_static_for_instance
+
+type NeedsInstance protocol { @new() -> Self }
+type Counter { n int }
+fn Counter.new() -> Counter => { n: 0 }
+fn use_instance[T NeedsInstance](x T) -> int => 7
+
+fn main() -> () {
+    // nova:expect E_BOUND_NOT_SATISFIED
+    ro n = use_instance[Counter](Counter.new())
+}

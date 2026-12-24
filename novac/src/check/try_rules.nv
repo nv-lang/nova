@@ -216,6 +216,6 @@ fn Checker mut @type_coalesce_return(e Node, qk []Node) -> bool {
     ro mark = @out.len()
     @type_tail_value(qk[3])
     if @out.len() > mark { return false }
-    @judge_return(qk[3], @tail_type_of(qk[3]))
+    @judge_return(qk[3], @tail_type_of(qk[3], TypeRead.Tail))
     @out.len() == mark
 }

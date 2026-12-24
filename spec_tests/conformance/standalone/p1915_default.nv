@@ -1,0 +1,22 @@
+// EXPECT_STDOUT default 10 10 10 11
+module standalone.p1915_default
+
+type Source protocol { @size() -> int; @extra() -> int }
+type Target protocol { @size() -> int; @total() -> int => @size() + 3 }
+type Reordered protocol { @answer() -> int => @plus(4); @plus(n int) -> int => @size() + n; @size() -> int }
+type Box { width int }
+fn Box @size() -> int => @width
+fn Box @extra() -> int => 5
+
+fn produce(x Source) -> ro Source => x
+fn read(f fn(Source) -> ro Target, x Source) -> int => f(x).total()
+fn callDefault(x Target) -> int => x.total()
+fn apply(f fn(Source) -> int, x Source) -> int => f(x)
+
+fn answerOf(x Reordered) -> int => x.answer()
+
+fn main() Io -> () {
+    ro b = Box { width: 7 }
+    ro local = callDefault
+    println("default ${read(produce, b)} ${apply(callDefault, b)} ${apply(local, b)} ${apply(answerOf, b)}")
+}

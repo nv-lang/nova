@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module p279_rows.row_queue
+
+type Jobs value {
+    jobs []fn() forbid Exclusive -> ()
+}
+fn Jobs @drain() -> () {
+    for task in @jobs {
+        ro pending = task
+        // nova:expect E_FIBER_UNSAFE_CALL -- a queue must exclude both markers
+        supervised { spawn { pending() } }
+    }
+}

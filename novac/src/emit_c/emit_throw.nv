@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none -- D118 specifies the runtime ABI in nova_rt/effects.h.
+// Role: print a throw after lowering has saved its payload and run cleanups.
+// Used by: emit_flow.nv and the catch-all arm in emit_handler.nv.
+// Guarded by: acceptance with spec_tests/conformance/standalone/p279_osfail.nv and p2562.
+
+module novac.emit_c
+
+import ../builtins.{BuiltinType, NOVAC_TID_BASE, TypeKind}
+import ../types.{TyId}
+import ../sem.{Ctx, c_type, c_is_pointer, is_any_ty, error_type_key}
+
+/// Keep primitive ids stable and reserve the top bit for boxed values.
+/// The generated translation unit assigns each nominal key its first id.
+/// A later unit importing that type reuses the id, regardless of print order.
+const ERROR_VALUE_BIT = 2147483648
+
+/// The same key is used by a throw, a handler and an any box.
+fn local_type_id(ctx Ctx, t TyId) -> str {
+    if ctx.tys.kind_of(t) == TypeKind.TkPrim {
+        return "((NovaTypeId)${NOVAC_TID_BASE + ctx.tys.prim_ordinal_of(t)}u)"
+    }
+    "NOVAC_ERROR_ID_${error_type_key(ctx, t)}"
+}
+
+/// Allocate once per program. The numeric range is disjoint across units.
+fn emit_error_id(ctx Ctx, t TyId, index int) -> str {
+    if ctx.tys.kind_of(t) == TypeKind.TkPrim { return "" }
+    ro key = local_type_id(ctx, t)
+    ro bit = if c_is_pointer(ctx, t) { 0 } else { ERROR_VALUE_BIT }
+    ro id = NOVAC_TID_BASE + BuiltinType.ALL.len() + index
+    "#ifndef ${key}\n#define ${key} ((NovaTypeId)${bit + id}u)\n#endif\n"
+}
+
+/// The payload has been evaluated once into a local. Keep its storage alive
+/// across longjmp and across the join of an #os_thread entry (D441).
+fn Emitter mut @emit_throw(value str, ty TyId) -> () {
+    if is_any_ty(@ctx.tys, ty) {
+        // A rethrow preserves the dynamic key. An any stores pointer values
+        // in a slot, while the typed dispatcher expects the pointer itself.
+        @body.append("    { NovaTypeId tid = nova_any_tid(${value}); void* data = nova_any_data(${value});\n")
+        @body.append("  ")
+        @print_if_head(false)
+        @body.append("tid == NOVA_TID_nova_str) { Nova_Fail_fail(*(nova_str*)data); } else {\n")
+        @body.append("    ")
+        @print_if_head(false)
+        @body.append("tid >= NOVA_TID_USER_BASE && tid < ${ERROR_VALUE_BIT}u && !(tid >= ${NOVAC_TID_BASE}u && tid < ${NOVAC_TID_BASE + BuiltinType.ALL.len()}u)) { data = *(void**)data; }\n")
+        @body.append("        nova_throw_typed(nova_str_from_cstr(nova_any_name(${value})), data, tid); } }\n")
+    } else if ty == @ctx.prims.str_id {
+        @body.append("    Nova_Fail_fail(${value});\n")
+    } else {
+        ro tid = @fail_e_tid_c(ty)
+        ro c = c_type(@ctx, ty)
+        @body.append("    nova_throw_typed(nova_str_from_cstr(\"<${c}>\"), ")
+        if c_is_pointer(@ctx, ty) {
+            @body.append("(void*)${value}")
+        } else {
+            @body.append("memcpy(nova_alloc(sizeof(${c})), &${value}, sizeof(${c}))")
+        }
+        @body.append(", ${tid});\n")
+    }
+    // Both runtime entries return nova_unit in the C ABI, but D65 forbids
+    // falling through to the next statement even if a handler returns.
+    @body.append("    abort();\n")
+}
+
+/// Both dispatchers stamp the stable snapshot before invoking an arm.
+/// A string throw does not stamp the top fail frame, which can still hold
+/// an earlier error. Box the actual message, never a pointer from that frame.
+fn Emitter mut @emit_catch_all(name str) -> () {
+    ro info = @type_info_of(@ctx.prims.str_id)
+    ro end = NOVAC_TID_BASE + BuiltinType.ALL.len()
+    @body.append("    void* ${name};\n")
+    @print_if_head(false)
+    @body.append("_nova_last_error.frame.error_kind == NOVA_THROW_USER_TYPED) {\n")
+    @body.append("        NovaTypeId _novac_tid = _nova_last_error.frame.error_user_type_id;\n")
+    @body.append("        void* _novac_err = _nova_last_error.frame.error_user_payload;\n")
+    @body.append("        ${name} = nova_any_from_boxed(_novac_err, _novac_tid);\n")
+    // The runtime treats ids above its primitive range as pointer records.
+    // A non-fixed primitive is already boxed by value at the throw site.
+    @body.append("    ")
+    @print_if_head(false)
+    @body.append("_novac_tid >= ${ERROR_VALUE_BIT}u || (_novac_tid >= ${NOVAC_TID_BASE}u && _novac_tid < ${end}u)) {\n")
+    @body.append("            ((NovaAny*)${name})->data = _novac_err;\n        }\n")
+    @body.append("    } else {\n")
+    @body.append("        ${name} = nova_any_box(&${info}, &_novac_msg, sizeof(nova_str));\n    }\n")
+}

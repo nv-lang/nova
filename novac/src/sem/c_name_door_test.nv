@@ -28,16 +28,16 @@ test "the assignment is a function of the KEY: two entities, asked in either ord
     // as soon as the second context asked them the other way round.
     mut first = collect_types(empty_file())
     first.module_c = "door_order"
-    ro p1 = seed_head(first, "P", 0)
-    ro q1 = seed_head(first, "Q", 0)
+    ro p1 = first.seed_head("P", 0)
+    ro q1 = first.seed_head("Q", 0)
     first.fns.add("helper", first.prims.int_id, false, []ParamDef.of(ro_param(first.prims.int_id)),
                   []str.new(), []str.new())
     ro f1 = FnRow(first.fns.rows.len() - 1)
 
     mut second = collect_types(empty_file())
     second.module_c = "door_order"
-    ro q2 = seed_head(second, "Q", 0)
-    ro p2 = seed_head(second, "P", 0)
+    ro q2 = second.seed_head("Q", 0)
+    ro p2 = second.seed_head("P", 0)
     second.fns.add("helper", second.prims.int_id, false, []ParamDef.of(ro_param(second.prims.int_id)),
                    []str.new(), []str.new())
     ro f2 = FnRow(second.fns.rows.len() - 1)
@@ -67,7 +67,7 @@ test "a type's C spelling and its struct's name are ONE assignment" {
     // Struct key: one cannot move without the other.
     mut ctx = collect_types(empty_file())
     ctx.module_c = "door_one"
-    ro p = seed_head(ctx, "P", 0)
+    ro p = ctx.seed_head("P", 0)
     ro t = seeded_ty(ctx, p)
     assert(c_type(ctx, t) == "Nova_P*", c_type(ctx, t))
     assert(c_struct(ctx, t) == "Nova_P", c_struct(ctx, t))
@@ -80,7 +80,7 @@ test "a type's C spelling and its struct's name are ONE assignment" {
 test "D381 is the door's walk: the bare name while the shell leaves it, the module's once the shell holds it" {
     mut ctx = collect_types(empty_file())
     ctx.module_c = "door_host"
-    ro foo = seed_head(ctx, "Foo", 0)
+    ro foo = ctx.seed_head("Foo", 0)
     ro t = seeded_ty(ctx, foo)
     // Nothing fixed holds the name: the first candidate of the walk is taken.
     assert(c_struct(ctx, t) == "Nova_Foo", c_struct(ctx, t))
@@ -126,7 +126,7 @@ test "a struct's name is taken by a BODY, not by a typedef the shell merely carr
     mut ctx = collect_types(empty_file())
     ctx.module_c = "door_fwd"
     ctx.interop.add("Nova_Mem")
-    ro mem = seed_head(ctx, "Mem", 0)
+    ro mem = ctx.seed_head("Mem", 0)
     assert(ctx.c_name_fixed("Nova_Mem"), "the shell carries the name")
     assert(!ctx.c_name_body_defined("Nova_Mem"), "and defines no body under it")
     assert(c_struct(ctx, seeded_ty(ctx, mem)) == "Nova_Mem", "a forward typedef is not a taken struct name")

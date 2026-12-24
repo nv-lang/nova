@@ -101,10 +101,25 @@ You get:
 
 ## Global flags
 
+For Oracle 0.1.19, update conditional compilation in your sources and dependencies. From the Nova checkout, replace `path/to/src` with your source directory. Preview the changes, apply them, then verify the result.
+
+| Previous syntax | Replacement |
+|---|---|
+| `#cfg(target_os = "linux")` | `#cfg(os.linux)` |
+| `#cfg(!feature = "tls")` | `#cfg(!feature.tls)` |
+| `#cfg(feature = "http-2")` | `#cfg(feature."http-2")` |
+
+```sh
+python scripts/tools/migrate-cfg-dotted.py -r path/to/src
+python scripts/tools/migrate-cfg-dotted.py --write -r path/to/src
+python scripts/tools/migrate-cfg-dotted.py --check -r path/to/src
+```
+
 Apply to every subcommand:
 
 | Flag | Values | Description |
 |---|---|---|
+| `--features` | Comma-separated names, repeatable | Select Nova features for `#cfg(feature.name)`. The explicit list replaces `NOVA_FEATURES`. Use `--features=` to clear it. Omit the flag to inherit the environment. |
 | `--color` | `auto` (default), `always`, `never` | ANSI color control. See [Plan 36](../plans/36-cli-production-hardening.md) R10. |
 
 **Color auto-detection** (priority high → low):
@@ -493,7 +508,7 @@ nova test [PATH]... [--filter SUBSTR] [--jobs N] [--format text|json|tap|junit]
 | `--panic` | off | Select `EXPECT_RUNTIME_PANIC` tests. |
 | `--timeout-type` | off | Select `EXPECT_TIMEOUT` tests. |
 | `--exit` | off | Select `EXPECT_EXIT_CODE` tests. |
-| `--slow` | off | Also include `*_slow.nv` tests (any type). Alias: `--include-slow`. |
+| `--slow` | off | Include slow files in the selected categories. |
 | `--full` | off | All types + slow (`--positive --compile-error --panic --timeout-type --exit --slow`). |
 
 **Category flags** (Plan 169.1.1, D304) are additive — multiple flags union their

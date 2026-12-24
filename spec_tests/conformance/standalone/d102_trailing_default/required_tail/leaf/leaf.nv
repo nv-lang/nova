@@ -1,0 +1,3 @@
+// no-marker: Imported by the parent fixture, which asserts the output.
+module required_tail.leaf
+export fn box(tag int, body fn() -> int) -> int { body() + tag * 100 }

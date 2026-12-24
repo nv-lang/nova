@@ -24,7 +24,7 @@
 module novac.emit_c
 
 import ../lex.{is_ident_start, is_ident_byte, is_space}
-import ../sem.{LitPool}
+import ../sem.{LitPool, effect_slot_c}
 import ../sem.{literal_as_c_text}
 import ../sem.{InteropTable, CNames}
 import ../builtins.{HOST_OS_C_FN}
@@ -221,19 +221,21 @@ type Emitter consume {
     out CheckOut /// THE checker's channel: every type question is a READ here, never a re-derivation (E2-b1)
     mut pool LitPool /// string constants: each distinct text once, the slot is the C name suffix
     consume body StringBuilder /// the code slot of the shell, built in a single pass
-    reach Reach /// WHICH callables are reached from a root (mono, E2-b2): the emitter
-        /// asks, it does not decide
-    next_tmp int /// counter behind @fresh_uniq: the source of the PRINTER's OWN hoist names
-        /// (array literal, by-value record, the three of string interpolation). It said
-        /// "the ONLY source of temporary names" until 2026-09-09, and that stopped being
-        /// true twice over: M2c gave the lowering's temporaries their own index (`_novac_l<i>`),
-        /// and M3 moved the `match` number to the builder. F30 still applies to what is left:
-        /// a name may be bound twice in one scope, so the two name spaces must not
-        /// intersect. One direction is held by guard
-        /// [INV-GUARD: check-novac-invented-name-not-named]: an invented name cannot
-        /// enter `named`, the door that means "the author wrote this". The other
-        /// direction -- a hoist never taking a source name -- holds by the `_novac_`
-        /// prefix, which no source identifier may carry, and is not checked here. [INV-TODO: 274.3 F30 -- nothing checks it]
+    /// WHICH callables are reached from a root (mono, E2-b2): the emitter
+    /// asks, it does not decide
+    reach Reach
+    /// counter behind @fresh_uniq: the source of the PRINTER's OWN hoist names
+    /// (array literal, by-value record, the three of string interpolation). It said
+    /// "the ONLY source of temporary names" until 2026-09-09, and that stopped being
+    /// true twice over: M2c gave the lowering's temporaries their own index (`_novac_l<i>`),
+    /// and M3 moved the `match` number to the builder. F30 still applies to what is left:
+    /// a name may be bound twice in one scope, so the two name spaces must not
+    /// intersect. One direction is held by guard
+    /// [INV-GUARD: check-novac-invented-name-not-named]: an invented name cannot
+    /// enter `named`, the door that means "the author wrote this". The other
+    /// direction -- a hoist never taking a source name -- holds by the `_novac_`
+    /// prefix, which no source identifier may carry, and is not checked here. [INV-TODO: 274.3 F30 -- nothing checks it]
+    next_tmp int
     mut lo Lowerer /// THE LOWERING'S RECEIVER (274.8 M3): the builder is no longer the printer's own state -- it lives in `lower/` with the methods that write it, and printing READS it through here. Was `mut ir FnBuilder` (274.8 M1)
     ret_self bool /// the callable being printed returns its receiver (`-> @`, D409): a return with no value prints the receiver
     recv_copy bool /// the callable being printed takes a `value` record receiver BY COPY (D488 R5): `@f` is `.f`, `@` is the parameter itself; otherwise a value record's receiver is a pointer
@@ -261,7 +263,7 @@ type Emitter consume {
 /// initialization into the shell's three slots. The INIT slot is the last
 /// line of the shell's `nova_consts_init()`, which `main` runs before the
 /// program (scripts/tools/novac-regen-shell.sh stamps it).
-fn render(lits []str, body str, init str) -> str => render_spelled(strlit_defs(lits, ""), body, init)
+fn render(lits []str, body str, init str) -> str => render_spelled(strlit_defs(lits, ""), body, init, []str.new())
 
 /// The literal pool of one emission as its C definitions, the names marked
 /// with `tag` (`Emitter.tag`).
@@ -273,14 +275,43 @@ fn strlit_defs(lits []str, tag str) -> str {
 
 /// The same splice with the literal definitions already spelled: a PROGRAM
 /// hands in every unit's pool, each under its own mark (274.11 E.10 step 2b).
-fn render_spelled(lit_defs str, body str, init str) -> str {
+fn render_spelled(lit_defs str, body str, init str, effects []str) -> str {
     ro tpl_bytes = shell_template()
-    ro tpl = tpl_bytes.to_str() ?? ice_at("novac/src/emit_c/shell.nv:278", "emit: shell.tpl.c is not UTF-8")
+    ro tpl = tpl_bytes.to_str() ?? ice_at("novac/src/emit_c/shell.nv:280", "emit: shell.tpl.c is not UTF-8")
     consume out = StringBuilder.new()
     mut emitted_lits = false
     mut emitted_body = false
     mut emitted_init = false
+    mut in_registry = false
+    mut registered = false
+    mut sized = false
     for line in tpl.lines() {
+        // Keep the generated shell's capacity, including reserved slots.
+        // The build driver applies this number to every runtime translation unit.
+        if effects.len() > 0 && line.starts_with("/* nova-effect-count: ") {
+            mut count = 0
+            for b in line.bytes() {
+                if b < ('0' as u8) || b > ('9' as u8) { continue }
+                count = count * 10 + (b as int) - 48
+            }
+            assert(count > 0 && !sized, "emit: invalid shell effect count")
+            out.append("/* nova-effect-count: ${count + effects.len()} */\n")
+            sized = true
+            continue
+        }
+        // Append to the shared callback, not the main-only initializer.
+        ro opens = line.starts_with("static void _nova_register_all_effects_(void) {")
+        in_registry = in_registry || (effects.len() > 0 && opens)
+        if in_registry && line.starts_with("}") {
+            assert(!registered, "emit: duplicate shell effect registry")
+            for name in effects {
+                out.append("    nova_register_effect_storage((void**)&${effect_slot_c(name)});\n")
+            }
+            registered = true
+            in_registry = false
+        } else {
+            // The registry has not reached its closing brace.
+        }
         if line.contains("__NOVAC_STRLITS__") {
             out.append(lit_defs)
             emitted_lits = true
@@ -295,6 +326,7 @@ fn render_spelled(lit_defs str, body str, init str) -> str {
             out.append("\n")
         }
     }
+    assert(effects.len() == 0 || (sized && registered), "emit: missing shell effect registry")
     assert(emitted_lits && emitted_body && emitted_init, "emit: template slots missing")
     out
 }

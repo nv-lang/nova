@@ -1,0 +1,23 @@
+// EXPECT_COMPILE_ERROR E_NO_MATCHING_OVERLOAD
+module neg.p2550_blanket_overload
+
+type View protocol {
+    @size() -> int
+}
+type Left { n int }
+type Right { m int, x int }
+#impl(View)
+fn Left @size() -> int => @n
+#impl(View)
+fn Right @size() -> int => @m
+
+fn gen[T] mut @merge(other Self) -> @ {}
+fn gen[T] mut @merge(other int) -> @ {}
+fn probe(mut a Left, b Right) -> bool {
+    // nova:expect E_NO_MATCHING_OVERLOAD -- no overload accepts the argument with this receiver
+    a.merge(b)
+    true
+}
+fn main() -> () {
+    ro ok = probe(Left { n: 1 }, Right { m: 2, x: 1 })
+}

@@ -1,0 +1,13 @@
+// EXPECT_STDOUT ok
+module p279_factories.closed
+
+fn task() -> () {}
+fn make() -> fn() forbid Exclusive SameThread -> () => task
+fn take(f fn() forbid Exclusive SameThread -> ()) -> () { f() }
+fn indirect(factory fn() -> fn() forbid Exclusive SameThread -> ()) -> () {
+    take(factory())
+}
+fn main() Io -> () {
+    indirect(make)
+    print("ok")
+}

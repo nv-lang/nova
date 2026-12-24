@@ -1,0 +1,59 @@
+// Scalar conversions and the private UTF-8 encoder (D54, D77).
+// Hand-maintained since the runtime registry migration. Keep the extern
+// declaration in this file, which ExternalRegistry embeds.
+
+module runtime.char
+
+// ─── str ───
+
+// Plan 174.2 (str.from-ретракция): `export extern "nova" fn str.from(c char)`
+// — the compiler-generated engine hook that used to back `str.from(char)` —
+// is RETRACTED. `char` needs no concrete `@to_str()` override either: the
+// bare-T blanket (`fn[T] T @to_str() -> str => "${@}"`,
+// std/runtime/string/core.nv) covers it — interpolating a `char` value
+// lowers DIRECTLY to `nova_char_to_str` in emit_c.rs::emit_interpolated_str
+// (primitive dispatch table, same C function the retracted extern used to
+// name), so `c.to_str()` is byte-identical to the old `str.from(c)`. UTF-8
+// encode codepoint в 1-4 байта — used by interpolation (C-level) and the
+// Display protocol default body (`w.write(@to_str())`, protocols.nv).
+
+// D54 withdrew the export on 2026-09-05. External callers validate
+// the scalar with int.to_char() before converting it to a string.
+extern "nova" fn str.from_codepoint(cp int) -> str
+
+// ─── char ───
+
+// D54: int → char, validates unicode scalar value [0, 0x10FFFF] excluding
+// surrogates. Ресивер-форма `@to_char()` (решение владельца 2026-07-09,
+// цепочечность: `(32 + off).to_char()?`) — бывший `int.to_char()`
+// ретрактирован по §22 (одно имя = одна дверь); каст `int as char` запрещён D54.
+// The ONE door from a number to a `char` (2026-09-05, D54 amendment): every other
+// place that used to re-check the range (`str.try_from_codepoint`, json's `\uXXXX`)
+// now goes through here. `CharError` says which way it failed.
+export fn int @to_char() -> Result[char, CharError] {
+    if @ < 0 {
+        Err(BelowMin)
+    } else if @ > 0x10FFFF {
+        Err(AboveMax)
+    } else if @ >= 0xD800 && @ <= 0xDFFF {
+        Err(Invalid)
+    } else {
+        Ok(unsafe { @ as char })
+    }
+}
+
+// ─── u8 ───
+
+// D54: char → u8, fails if codepoint > 0xFF (non-Latin-1). Receiver form on the
+// SOURCE (owner decision 2026-09-05, D54 amendment): the last static-on-target
+// numeric conversion `u8.try_from(c char)` is retired — the canon for a conversion
+// between two concrete types is `x.to_T()` / `x.to_T()` (D430 naming), same as
+// `int @to_char()` above and `str @to_int()`. Error type joins the `to_*` family
+// (`RangeError enum AboveMax | BelowMin`, D430 R1/R7) — one error type for the family, not one per pair.
+export fn char @to_u8() -> Result[u8, RangeError] {
+    if @ as int > 0xFF {
+        Err(AboveMax)
+    } else {
+        Ok(@ as int as u8)
+    }
+}

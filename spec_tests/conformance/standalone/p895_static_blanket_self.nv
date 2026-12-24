@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 3 -7 41 -17
+module standalone.p895_static_blanket_self
+
+// D66. The two spellings name the same concrete primitive. Exercise both
+// receivers and use each result before leaving its specialization.
+fn gen[T SignedInts].p895_self(i int) -> Self => i as T
+fn gen[SignedInts].p895_self_cast(i int) -> Self => i as Self
+
+fn main() Io -> () {
+    ro a = i64.p895_self(3)
+    ro b = i32.p895_self(-7)
+    ro c = i32.p895_self_cast(41)
+    ro d = i64.p895_self_cast(-17)
+    println("${a} ${b} ${c} ${d}")
+}

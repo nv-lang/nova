@@ -35,7 +35,7 @@ test "str.reflect() -> Str" {
 }
 
 // Реестр 221.1 №592 (было [M-array-ext-static-erased-body-no-generic-
-// dispatch]): a STATIC array-ext own-generic blanket (`fn[T] []T.reflect()`)
+// dispatch]): a STATIC array-ext own-generic blanket (`fn []gen[T Reflect].reflect()`)
 // used to be emitted ONCE, erased, under a name that happened to look like
 // `[]int` (the C-ident catch-all defaults an unbound `T` to `nova_int`) but
 // served every element — `[]int.reflect()` "passed" by coincidence,

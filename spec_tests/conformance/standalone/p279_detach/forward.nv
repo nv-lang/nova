@@ -1,0 +1,7 @@
+// EXPECT_STDOUT 42
+module p279_detach.forward
+fn answer() -> int => 42
+fn launch(task fn() forbid Exclusive SameThread -> int) Detach Io -> () {
+    detach { print("${task()}") }
+}
+fn main() Detach Io -> () { launch(answer) }

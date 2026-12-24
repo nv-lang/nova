@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CALL_NOT_CALLABLE
+module neg.d43_record_callee
+
+type Panel { value int }
+fn child() -> int => 7
+
+fn main() -> () {
+    // nova:expect E_CALL_NOT_CALLABLE -- a record type alone cannot receive a trailing block
+    Panel() { child() }
+}

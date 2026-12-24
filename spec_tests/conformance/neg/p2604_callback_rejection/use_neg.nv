@@ -1,0 +1,32 @@
+// EXPECT_COMPILE_ERROR E7301
+// A factory, its returned function and the result of calling that function
+// have different types. Losing one layer would let a scalar be called.
+module p2604_callback_rejection.use_neg
+
+import ./leaf
+
+fn local() -> fn() -> int => || 3
+fn text_factory() -> fn() -> str => || "hello"
+fn accept_factory(f fn() -> fn() -> int) -> int {
+    ro callback = f()
+    callback()
+}
+
+fn main() {
+    // nova:expect E7301 -- the factory itself has an extra callable layer
+    ro a = leaf.make(task: leaf.seven)
+    // nova:expect E7301 -- the returned closure needs one argument
+    ro b = leaf.make(task: leaf.add(7))
+    // nova:expect E7301 -- the returned closure has already been called
+    ro c = leaf.make(task: leaf.add(7)(0))
+    // nova:expect E7301 -- a positional argument must also be callable
+    ro d = leaf.need(leaf.seven()())
+    // nova:expect E7301 -- typed bindings need the same arity check
+    ro e fn() -> int = leaf.add(2)
+    // nova:expect E7301 -- the result of a local call is also a scalar
+    ro f fn() -> int = local()()
+    // nova:expect E7301 -- a scalar cannot supply a nested function
+    ro g = accept_factory(leaf.zero)
+    // nova:expect E7301 -- nested signatures differ at the returned scalar
+    ro h = accept_factory(text_factory)
+}

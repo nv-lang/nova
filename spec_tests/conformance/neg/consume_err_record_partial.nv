@@ -12,8 +12,8 @@ type Transaction consume {
     id int,
 }
 
-fn Transaction consume @commit() -> () { () }
-fn Transaction consume @rollback() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
+fn Transaction consume @rollback() -> () { consume @ }
 
 type TxState consume {
     consume tx Transaction,
@@ -21,6 +21,7 @@ type TxState consume {
 
 fn TxState consume @commit() -> () {
     @tx.commit()
+    consume @
 }
 
 // ❌ mut-метод consume'ит поле без rebind.

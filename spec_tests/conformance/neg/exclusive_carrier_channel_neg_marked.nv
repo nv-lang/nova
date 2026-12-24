@@ -2,10 +2,10 @@
 //
 // Plan 279, wave 3, point 4 (entry point (б) CHANNEL with a NAMED carrier):
 // the channel's element forbids the marker (`ExclHandler[E forbid
-// Exclusive]`), and the value is a carrier instance over a MARKED closure:
+// Exclusive SameThread]`), and the value is a carrier instance over a MARKED closure:
 // it captures a fn value whose row carries `Exclusive` (a named fn's own
-// row), and the marker travels with the capture (D493 §4). The store that
-// is the boundary refuses it at the `send` — the one code of this cause.
+// row), and the marker travels with the capture (D493 §4). Both the local slot
+// and the channel boundary at `send` must reject the marked value.
 // Positive side:
 // standalone/exclusive_carrier_channel_pos.nv.
 //
@@ -13,12 +13,12 @@
 
 module neg.exclusive_carrier_channel_neg_marked
 
-type ExclHandler[E forbid Exclusive] fn(int) E -> int
+type ExclHandler[E forbid Exclusive SameThread] fn(int) E -> int
 
 fn excl_marked() Exclusive -> () {}
-
 fn main() {
     ro excl_inner = excl_marked
+    // nova:expect E_FIBER_UNSAFE_ARG -- the local carrier slot already forbids Exclusive (D493 §3)
     ro h ExclHandler = fn(x int) -> int { excl_inner(); x }
     ro { tx, rx } = Channel[ExclHandler].new(4)
     // nova:expect E_FIBER_UNSAFE_CALL -- `h` carries the marker, the channel's element slot forbids it (D493 §3)

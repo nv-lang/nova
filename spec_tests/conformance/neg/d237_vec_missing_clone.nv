@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d237_vec_missing_clone
+
+import std.collections.vec.{Vec}
+
+type NotCloneable { mut x int }
+
+fn main() -> () {
+    mut v = Vec[NotCloneable].new()
+    v.push(NotCloneable { x: 1 })
+    // nova:expect E_BOUND_NOT_SATISFIED
+    ro copy = v.clone()
+}

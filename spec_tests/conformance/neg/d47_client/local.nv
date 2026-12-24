@@ -1,0 +1,3 @@
+module d47_client.local
+export type LocalTicket { token int }
+fn LocalTicket @read_private() -> int => @token

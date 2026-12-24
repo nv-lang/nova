@@ -5715,7 +5715,7 @@ fn HashMap[K, V] @values() -> Iter[V]
 ```nova
 fn Iter[T] @map[U](f fn(T) -> U) -> Iter[U]
 fn Iter[T] @filter(pred fn(T) -> bool) -> Iter[T]
-fn Iter[T] @fold[Acc](init Acc, f fn(Acc, T) -> Acc) -> Acc
+fn Iter[T] mut @fold[A](mut init A, f fn(A, T) -> A) -> A
 fn Iter[T] @count() -> int
 fn Iter[T] @collect() -> []T                  // в массив; collect[Out]() — Q-collect-mechanism
 ```
@@ -8006,7 +8006,7 @@ checker (`bool`/`unit` relational-операнд → `E_RELATIONAL_OPERAND_NOT_O
 (write-through в буфер) + **`mut @iter()`** (receiver-mut overload `@iter`, **НЕ** имя
 `iter_mut`). Семантика как мут-view (`mut []T`): write ок (write-through в буфер мастера),
 рост → detach (Plan 96 модель). Согласуется с accessor receiver-mut конвенцией (Plan 135,
-`@as_ptr`/`mut @as_ptr`).
+`@ptr`/`mut @ptr`).
 
 **Реализация — Phase B.** В Phase-A-слое (`vec_lazy.nv`) реализованы read-only ленивые
 адаптеры/терминаторы; write-through `for mut x` / `mut @iter()` — отдельный codegen-путь

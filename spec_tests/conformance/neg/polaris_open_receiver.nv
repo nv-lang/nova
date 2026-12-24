@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module neg.polaris_open_receiver
+
+type Open[E effects] fn(int) E -> int
+fn take(f fn(int) forbid Exclusive SameThread -> int) {}
+fn Open @install() {
+    ro callback = @
+    // nova:expect E_FIBER_UNSAFE_ARG -- the receiver has no marker guarantees
+    take(callback)
+}
+fn main() {}

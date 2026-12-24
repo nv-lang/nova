@@ -1,0 +1,39 @@
+// EXPECT_STDOUT SUMMARY outer=2 after
+//
+// Registry 221.1 #680, the outer-catch half of the class.
+//
+// p680_arm_throw_escapes_typed.nv ends at the main fiber's root frame: the
+// arm's throw has no handler further out and is reported. Here the same
+// throw HAS one: an outer `with Fail[P680Err]` must catch it, and the
+// payload it reads must be the ARM's value (code 2), not the body's
+// (code 1) -- the landing frame is stamped before the jump, separately from
+// the frame the arm itself read from.
+//
+// The landing frame is the outer `with`'s, and the inner `with`'s frame sits
+// between them on the fail stack, shielded. Its owner's epilogue is jumped
+// over, so nothing but the jump itself takes it off the chain: the outer
+// `with` must find ITS OWN frame on top when it lands.
+//
+// The final line is printed after the outer block, from the handler's
+// capture: a swallowed arm throw prints `outer=0`, a lost payload `outer=1`.
+module standalone.p680_arm_throw_outer_catch_typed
+
+type P680Err { code int }
+
+fn db() Fail[P680Err] Io -> () {
+    throw P680Err { code: 1 }
+}
+
+fn main() Io -> () {
+    mut outer = 0
+    with Fail[P680Err] = |err| {
+        outer = err.code
+        interrupt ()
+    } {
+        with Fail = effect Fail { fail(_e) -> never { throw P680Err { code: 2 } } } {
+            db()
+        }
+        println("INNER-AFTER")
+    }
+    println("SUMMARY outer=${outer} after")
+}

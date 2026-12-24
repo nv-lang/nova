@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_CONTRACT] `#thread(new)` requires
+module p279_contract.foreign
+
+// nova:expect E_OWNER_CONTRACT -- invalid owner declaration
+#thread(new)
+extern "C" fn work() -> int

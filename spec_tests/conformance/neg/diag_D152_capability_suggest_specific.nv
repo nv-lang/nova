@@ -13,8 +13,8 @@
 module neg.diag_D152_capability_suggest_specific
 type File consume { fd int; path str }
 
-fn File consume @close() -> () { () }
-fn File consume @close_err() -> () { () }
+fn File consume @close() -> () { consume @ }
+fn File consume @close_err() -> () { consume @ }
 
 fn open(path str) -> File => { fd: 1; path }
 

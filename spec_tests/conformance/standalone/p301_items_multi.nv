@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 5
+module standalone.p301_items_multi
+
+#from_items
+type Bag[T, U] { n int }
+fn Bag[T, U].new(cap int = 0) -> Self => { n: cap }
+fn Bag[T, U] mut @push(x int) -> () { @n += x }
+fn make() -> Bag[int, str] { 1; 2 }
+fn main() Io -> () { println(make().n) }
+// SPDX-License-Identifier: MIT OR Apache-2.0

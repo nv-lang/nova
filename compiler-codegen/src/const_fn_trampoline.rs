@@ -358,7 +358,7 @@ fn subst_type_refs_in_stmt(s: &mut Stmt, subst: &HashMap<String, TypeRef>) {
             subst_type_refs_in_expr(target, subst);
             subst_type_refs_in_expr(value, subst);
         }
-        Stmt::Return { value: Some(v), .. } => subst_type_refs_in_expr(v, subst),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => subst_type_refs_in_expr(v, subst),
         Stmt::Throw { value, .. } => subst_type_refs_in_expr(value, subst),
         Stmt::Defer { body, .. } => {
             subst_type_refs_in_expr(body, subst);
@@ -569,13 +569,13 @@ impl<'a> CollectCtx<'a> {
                 self.visit_expr(target);
                 self.visit_expr(value);
             }
-            Stmt::Return { value: Some(v), .. } => {
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => {
                 self.maybe_seed(v);
                 self.visit_expr(v);
             }
             Stmt::Return { value: None, .. } => {}
             Stmt::Throw { value, .. } => self.visit_expr(value),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Break { .. } | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => {
                 self.visit_expr(body);
             }
@@ -846,7 +846,7 @@ impl<'a> GenericMutateCtx<'a> {
                 self.visit_expr_mut(target);
                 self.visit_expr_mut(value);
             }
-            Stmt::Return { value: Some(v), .. } => self.visit_expr_mut(v),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.visit_expr_mut(v),
             Stmt::Throw { value, .. } => self.visit_expr_mut(value),
             Stmt::Defer { body, .. } => {
                 self.visit_expr_mut(body);
@@ -1408,7 +1408,7 @@ fn collect_call_targets_in_stmt(
             collect_call_targets_in_expr(target, const_fns, aliases, out);
             collect_call_targets_in_expr(value, const_fns, aliases, out);
         }
-        Stmt::Return { value: Some(v), .. } => collect_call_targets_in_expr(v, const_fns, aliases, out),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => collect_call_targets_in_expr(v, const_fns, aliases, out),
         Stmt::Throw { value, .. } => collect_call_targets_in_expr(value, const_fns, aliases, out),
         Stmt::Defer { body, .. } => {
             collect_call_targets_in_expr(body, const_fns, aliases, out);
@@ -1489,7 +1489,7 @@ fn rewrite_body_stmt(s: &mut Stmt, ts: &HashSet<String>, errs: &mut Vec<Diagnost
             rewrite_body_expr(target, ts, errs);
             rewrite_body_expr(value, ts, errs);
         }
-        Stmt::Return { value: Some(v), .. } => rewrite_body_expr(v, ts, errs),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => rewrite_body_expr(v, ts, errs),
         Stmt::Throw { value, .. } => rewrite_body_expr(value, ts, errs),
         Stmt::Defer { body, .. } => {
             rewrite_body_expr(body, ts, errs);
@@ -1742,7 +1742,7 @@ impl<'a> RewriteCtx<'a> {
                     self.rewrite_expr(value);
                 }
             }
-            Stmt::Return { value: Some(v), .. } => {
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => {
                 if !self.maybe_rewrite(v) {
                     self.rewrite_expr(v);
                 }

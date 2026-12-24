@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_NO_CTOR
+module neg.carina_d511_no_ctor_neg
+
+#from_items
+// nova:expect E_FROM_ITEMS_NO_CTOR -- the builder needs new with a defaulted cap parameter
+type Digits { n int }
+fn Digits.new(cap int) -> Digits => { n: cap }
+fn Digits mut @push(x int) -> () { @n += x }
+fn main() -> () {}

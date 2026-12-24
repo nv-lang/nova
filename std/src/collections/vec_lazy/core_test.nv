@@ -18,9 +18,9 @@
 //
 // The reason is the same one documented in `vec_seq.nv`: a prelude-global
 // generic-type method whose body stores/forwards a CLOSURE leaks its method-
-// level generics (`[U]`, `[Acc]`) and its callback params (`f`/`pred`) into
+// level generics (`[U]`, `[A]`) and its callback params (`f`/`pred`) into
 // every compilation unit's merged body ([M-codegen-var-types-fn-scope] + D145).
-// A unit with a top-level `fn f` / `fn op` / `type Acc` would then collide.
+// A unit with a top-level `fn f` / `fn op` would then collide.
 // The lazy adapters are closure-dense (every adapter takes `f`/`pred`), so they
 // stay behind an opt-in import — exactly as the eager `vec_seq` combinators do.
 //
@@ -47,7 +47,7 @@
 // constructor — `HashMap[K,V].from(pairs.lazy()…​.collect())`,
 // `Set[T].from_iter(v.lazy()…​.collect())`. Building a `Vec` directly from an
 // arbitrary `Iter` source (no lazy stage) is `Vec[T].new().extend(src)` (the
-// `@extend[S Iter[T]]` instance method, mutate.nv). A *static* generic
+// `@extend[S Iter[I], I Next[T]]` instance method, mutate.nv). A *static* generic
 // `Vec[T].from_iter[S Iter[T]]` constructor and a tuple-element `@collect_map()`
 // terminator are gated on a compiler gap — see `[M-153.6-collect-static-generic]`
 // and `[M-153.6-collect-map-tuple-receiver]`.

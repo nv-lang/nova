@@ -1,0 +1,17 @@
+// EXPECT_STDOUT true 3
+module standalone.p264_write_bound
+
+import std.io.{write_all, IoError}
+
+type Sink { mut count int }
+fn Sink mut @write(bytes []u8) -> Result[int, IoError] {
+    @count += bytes.len()
+    return Ok(bytes.len())
+}
+fn Sink mut @flush() -> Result[(), IoError] => Ok(())
+
+fn main() Io -> () {
+    mut sink = Sink { count: 0 }
+    ro result = write_all(sink, "abc")
+    println("${result.is_ok()} ${sink.count}")
+}

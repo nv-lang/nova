@@ -17,6 +17,7 @@
 // one, or a release after the handler, fails the lines.
 
 module standalone.supervised_tail_consume_release_child_fail
+import std.runtime.sync.{AtomicInt}
 
 import std.time.duration
 
@@ -24,7 +25,7 @@ type X5cRes consume { n int, tag str }
 
 fn X5cRes consume @cleanup(_o ScopeOutcome) Io -> () { println("${@tag}: released before the handler") }
 
-fn X5cRes consume @close() -> () { () }
+fn X5cRes consume @close() -> () { consume @ }
 
 fn make(n int, tag str) -> X5cRes { X5cRes { n, tag } }
 

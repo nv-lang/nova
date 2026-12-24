@@ -1,0 +1,10 @@
+// EXPECT_STDOUT ok
+module p279_field_calls.bounded
+
+type Box value { task fn() forbid Exclusive SameThread -> () }
+fn clean() -> () {}
+fn main() Io -> () {
+    ro box = Box { task: clean }
+    supervised { spawn { box.task() } }
+    print("ok")
+}

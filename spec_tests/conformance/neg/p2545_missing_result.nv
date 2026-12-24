@@ -1,0 +1,21 @@
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN
+module neg.p2545_missing_result
+
+// A valid first arm must not hide an empty second arm.
+fn mixed2545(flag bool) -> Result[(), str] {
+    match flag {
+        true => ()
+        // nova:expect E_MISSING_RETURN
+        false => { ro n = 1 }
+    }
+}
+fn partial2545(flag bool) -> Result[(), str] {
+    // nova:expect E_MISSING_RETURN
+    if flag { () }
+}
+fn bare2545() -> Result[(), str] {
+    // nova:expect E_MISSING_RETURN
+    return
+}
+// nova:expect E_MISSING_RETURN
+fn wrong2545() -> Result[int, str] => ()

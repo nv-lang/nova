@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_LOCAL_NOT_MUT
+module neg.p301_mut_local
+
+type State { mut value int }
+type Counter protocol { mut @step() -> () }
+fn State mut @step() -> () { @value += 1 }
+fn gen[Counter] mut @advance() -> () { @step() }
+fn (gen[T], gen[U]) mut @change() -> int => 7
+fn []gen[T] mut @replace_first(value T) -> () { @[0] = value }
+
+fn main() Io -> () {
+    ro s = State { value: 1 }
+    ro xs = [1, 2]
+    // nova:expect E_LOCAL_NOT_MUT -- D36 also applies to a protocol-constrained receiver
+    s.advance()
+    // nova:expect E_LOCAL_NOT_MUT -- a generic slice method requires mutable storage
+    xs.replace_first(3)
+    ro pair = (1, "x")
+    // nova:expect E_LOCAL_NOT_MUT -- tuple receiver mode comes from the chosen declaration
+    println(pair.change())
+    println("${s.value} ${xs[0]}")
+}

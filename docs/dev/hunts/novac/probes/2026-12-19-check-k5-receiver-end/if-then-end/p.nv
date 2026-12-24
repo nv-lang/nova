@@ -1,0 +1,8 @@
+// The receiver ends on one branch and the method returns there. Expected: accepted.
+module hunt.p21
+type Ticket consume { id int }
+fn Ticket consume @choose(stop bool) -> () {
+    if stop { consume @; return }
+    consume @
+}
+fn main() Io -> () { consume t = Ticket { id: 1 }; t.choose(true) }

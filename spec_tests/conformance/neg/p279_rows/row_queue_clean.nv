@@ -1,0 +1,13 @@
+// EXPECT_STDOUT ok
+module p279_rows.row_queue_clean
+
+type Jobs value {
+    jobs []fn() forbid SameThread Exclusive -> ()
+}
+fn Jobs @drain() -> () {
+    for task in @jobs {
+        ro pending = task
+        supervised { spawn { pending() } }
+    }
+}
+fn main() Io -> () { print("ok") }

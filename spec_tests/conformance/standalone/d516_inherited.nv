@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 107
+// EXPECT_STDOUT 100
+// EXPECT_STDOUT 9
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT 107
+
+module standalone.d516_inherited
+
+type Total { n int }
+fn Total.new(cap int = 0) -> Self { Total { n: 0 } }
+fn Total mut @push(x int) -> () { @n += x }
+fn Total consume @finish() -> Self { Total { n: @n + 100 } }
+
+type Summed protocol {
+    #from_items(Total)
+    @sum_items() -> Total
+    #from_items(Total)
+    @empty_items() -> Total
+    #from_items(Total)
+    @direct_items() -> Total
+}
+
+#impl(Summed)
+type Parts { first int }
+
+fn Parts @sum_items() -> Total { @first; 5 }
+fn Parts @empty_items() -> Total {}
+fn Parts @direct_items() -> Total => { n: 9 }
+
+type Other { n int }
+fn Other @sum_items() -> Total { Total { @n } }
+
+fn through_bound[T Summed](p T) -> Total => p.sum_items()
+
+fn main() Io -> () {
+    ro p = Parts { first: 2 }
+    ro o = Other { n: 3 }
+    println(p.sum_items().n)
+    println(p.empty_items().n)
+    println(p.direct_items().n)
+    println(o.sum_items().n)
+    println(through_bound(p).n)
+}

@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_GEN_FORWARD
+module neg.p301_gen_forward_nested
+
+type View protocol { @size() -> int }
+
+// nova:expect E_GEN_FORWARD -- the earlier type reference precedes the inline declaration
+fn late(x Option[T], y gen[T]) -> int => 0

@@ -1,0 +1,23 @@
+// EXPECT_STDOUT collision 2 7 7 9
+module standalone.p1915_name
+
+type Measured protocol { @size() -> int }
+type Detailed protocol { @extra() -> int; @size() -> int }
+type Box { width int }
+fn Box @size() -> int => @width
+fn Box @extra() -> int => 5
+
+fn earlier() -> int {
+    ro total = 2
+    return total
+}
+
+fn total(x Measured) -> int => x.size()
+fn apply(f fn(Detailed) -> int, x Detailed) -> int => f(x)
+fn shadow(total int) -> int => total
+
+fn main() Io -> () {
+    ro b = Box { width: 7 }
+    ro local = total
+    println("collision ${earlier()} ${apply(total, b)} ${apply(local, b)} ${shadow(9)}")
+}

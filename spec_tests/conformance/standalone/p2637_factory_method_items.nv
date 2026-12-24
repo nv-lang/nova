@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 14
+module standalone.p2637_factory_method_items
+
+type Signal[T] { initial T }
+type Editor { mut count int }
+fn Editor mut @signal(x str, name str = "") -> Signal[str] => { initial: x }
+fn Editor mut @signal(x bool, name str = "") -> Signal[bool] => { initial: x }
+
+#from_items
+type View { mut total int }
+fn View.new(cap int = 0) -> Self => { total: 0 }
+fn View mut @push(child View) -> @ { @total += child.total }
+fn Field() -> View => { total: 1 }
+fn View @value(x Signal[str]) -> View => { total: 7 }
+fn View @value(x str) -> View => { total: 3 }
+fn View @observe() -> () {}
+fn Tag(body fn() -> View) -> View => body()
+
+fn form() -> View {
+    mut editor Editor = { count: 0 }
+    ro title = editor.signal("x")
+    Tag() {
+        Field().value(title)
+        Field().observe()
+        Field().value(title)
+    }
+}
+
+fn main() Io { println(form().total) }

@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §3: a factory returning a closure over its parameter; the affine actual
+// reaches the returned value. Two judgements on one call, on two lines
+module p2500_transitive_return.factory_instance
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn through(task fn() -> ()) -> fn() -> () {
+    return || { relay(task) }
+}
+fn runs() -> () {
+    ro g = through(pinned)
+    g()
+}
+fn main() Io -> () {
+    supervised {
+        spawn { through(clean)() }
+        // nova:expect E_FIBER_UNSAFE_CALL -- the returned closure requires `SameThread` with THIS actual
+        spawn { through(
+            // nova:expect E_FIBER_UNSAFE_CALL -- the affine value read inside the body
+            pinned)() }
+        // nova:expect E_FIBER_UNSAFE_CALL -- a named fn runs the returned closure
+        spawn { runs() }
+    }
+    print("ok")
+}

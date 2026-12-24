@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §3: the requirement is the wrapper's; a local name for its value keeps it
+module p2500_transitive_return.value_alias
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn wrap() -> () {
+    relay(pinned)
+}
+fn main() Io -> () {
+    ro w = wrap
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the value of the wrapper, through a local name
+        spawn { w() }
+    }
+    print("ok")
+}

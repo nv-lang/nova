@@ -1,0 +1,18 @@
+// EXPECT_STDOUT skipped=905 named-first=105 positional=406 fn=705 fn-named=305
+// Registry 221.1 №2613 (m2500 case T12). D102 «Взаимодействие»: with the block
+// standing for the last parameter, the parenthesised arguments are bound as in
+// the explicit twin — a defaulted one may be skipped or named, names may come
+// before the block, a required one is positional. The trailing-fn form (D43)
+// is the same call.
+module d102_trailing_default.named
+
+import ./leaf
+
+fn main() Io -> () {
+    ro skipped = leaf.box(tag: 9) { 5 }
+    ro namedFirst = leaf.box(body: fn() -> int { 5 }, tag: 1)
+    ro positional = leaf.box2(4) { 6 }
+    ro fnForm = leaf.box() fn() -> int { 5 }
+    ro fnNamed = leaf.box(tag: 3) fn() -> int { 5 }
+    print("skipped=${skipped} named-first=${namedFirst} positional=${positional} fn=${fnForm} fn-named=${fnNamed}")
+}

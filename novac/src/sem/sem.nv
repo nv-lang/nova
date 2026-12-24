@@ -207,16 +207,18 @@ export type FieldDef value {
 /// names, and the emitter is a holder of Ctx. The chain rationale (integer
 /// compares, no text keys, no allocation) moved with it.
 export type FieldTable {
+    safety []SafetyMarks /// D493 slot prohibitions by resolved field row
     rows []FieldDef /// The field rows, grouped per type via TypeDef.rows (the FieldRows arm)
 }
 
 /// Empty field registry.
 fn FieldTable.new() -> FieldTable =>
-    { rows: []FieldDef.new() }
+    { rows: []FieldDef.new(), safety: []SafetyMarks.new() }
 
 /// Register one field of `owner_id`. The same-name chain is not grown here:
 /// the resolver builds its index FROM these rows (274.4 step 3).
 export fn FieldTable mut @add(owner_id TyId, name str, type_id TyId, ro_view bool = false, owned bool = false) -> () {
+    @safety.push(no_marks())
     @rows.push(FieldDef { name, type_id, owner_id, ro_view, private: false, private_to: "", owned })
 }
 
@@ -225,6 +227,7 @@ export fn FieldTable mut @add(owner_id TyId, name str, type_id TyId, ro_view boo
 /// `home` only (274.11 E.10 step 4c-2).
 fn FieldTable mut @add_private(owner_id TyId, name str, type_id TyId, ro_view bool, home str,
                                       owned bool = false) -> () {
+    @safety.push(no_marks())
     @rows.push(FieldDef { name, type_id, owner_id, ro_view, private: true, private_to: home, owned })
 }
 
@@ -328,12 +331,15 @@ export type Ctx {
     fn_decl_rows []FnRow /// NodeId of a FnDecl -> the row it owns in `fns`; `no_row()` = none. See below.
     fns FnTable /// THE callable registry: file functions and read method signatures, one row shape (plan 273).
     protos ProtoTable /// THE protocol registry: contracts and the signatures they require (E2-b3 wave 3b)
+    sets SetTable /// THE type sets the handed files declare (`Ints`): a bound naming one is a membership question (D72)
     effects EffectTable /// THE effect-op schema registry: what operations an effect declares, with which signatures (E4 wave, 274.11) -- the effect half of the effect system, protocols' sibling: a handler literal is judged against THIS, never against the tree
     consts ConstTable /// THE module-level constants of this file: name, type, initializer node (274.5 B2).
     gates []str /// Protocol names written in `#impl(...)` gates, grouped per declaration via TypeDef.gate_off/gate_cnt. NAMES and not ids on purpose: a protocol may be declared after the type that opts into it, or live in std, so resolving here would impose an order the language does not have -- and the unknown-protocol judgement (D186 `E_UNKNOWN_PROTOCOL`) is a separate question this subset does not answer yet
     interop InteropTable /// THE interop surface: C identifiers the linked shell carries, read from the embedded shell once per process (sub-plan L).
     handed HandedBodies /// where each HANDED callable's body lives: its declaration tree and `FnDecl` node (274.11 E.10 step 4a)
     embeds EmbedTable /// what the door read for each `embed("path")` (D412): HANDED like `interop`, never read here (sem/embeds.nv)
+    shared_types CNames /// D381 names declared by multiple reachable program modules.
+    module_path str /// Dotted owner path, retaining segment boundaries for D381.
     fences CNames /// the PROGRAM's A4 fence (registry 221.1 #1813): `fence_key`s of the program's payload-free sums standing as an argument in ANY unit's pool, gathered after every unit is checked and set before emission (pipeline/program.nv); empty for a single unit, where `is_fenced` answers by the pool alone (sem/interop.nv)
 }
 
@@ -472,7 +478,7 @@ export fn Ctx @ty_of_name(name str) -> Option[TyId] {
 /// refusal names what it found instead -- no silent int default (#652 class).
 export fn Ctx @ty_of_name_or_ice(name str) -> TyId =>
     @ty_of_name(name) ?? ice_at(
-        "novac/src/sem/sem.nv:474",
+        "novac/src/sem/sem.nv:480",
         "sem: a name in TYPE position that the registry does not hold (#652 class)")
 
 /// A NAME in type position -> its type, or `no_ty()` when the registry does not
@@ -525,19 +531,24 @@ export fn ty_of_row(types []TypeDef, d DeclId) -> TyId
 /// The two halves live in two files for a reason, and the doc said so twice
 /// because the paragraph had been orphaned from its function by an insertion --
 /// noticed while cutting `harvest.nv` out on 2026-08-21.
-export fn collect(file Node, decls []Node, interop InteropTable, target_os str = "") -> Ctx {
+export fn collect(file Node, decls []Node, interop InteropTable, target_os str = "") -> Ctx =>
+    collect_imports(file, decls, interop, []RelativeModule.new(), target_os)
+
+/// Resolve D29 names before reading fields and signatures.
+export fn collect_imports(file Node, decls []Node, interop InteropTable, imports []RelativeModule,
+    target_os str) -> Ctx {
     // THE HANDED-OVER TYPES GO IN FIRST, inside the collector, and the order is
     // the measurement rather than a preference: the file's own signatures are
     // read by that same collector, and a signature naming `CharsIter` resolves
     // the name THEN -- so registering foreign types afterwards left every such
     // parameter typed `no_ty()` and the refusal said "novac does not know this
     // type yet" about a type it had just been handed (measured 2026-08-23).
-    mut ctx = collect_types_with(file, decls, target_os: target_os)
+    mut ctx = collect_selected(file, decls, imports, target_os)
     ctx.target_os = target_os
     // Methods after types, for the neighbouring reason: `harvest_methods` drops a
     // signature whose parameter or return type the registry does not know.
     harvest_methods(decls, module_dotted(file), ctx.types, ctx.defs, ctx.tys, ctx.fns,
-                    ctx.coerces, ctx.handed, target_os)
+                    ctx.coerces, ctx.handed, target_os, imports)
     // CONSTRUCTORS of the parenthesised record form, and AFTER the collector
     // on purpose: `own_cnt` is fixed inside `collect_types_with` (the last
     // line of it), so a row added there would answer `compiles_body == true`

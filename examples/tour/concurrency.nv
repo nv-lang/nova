@@ -3,6 +3,7 @@
 // marker that a function touches the clock; structured concurrency instead
 // of a separate async dialect (see examples/mini_aggregator.nv).
 module tour.concurrency
+import std.runtime.sync.{AtomicBool}
 
 import std.time.duration
 

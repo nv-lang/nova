@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §3: the actual is resolved by the binding in scope at the call. A
+// clean local of the same name in the CALLER does not hide the affine
+// function the wrapper names; a clean local inside the wrapper does.
+module neg.p2500_transitive_unit_shadow_neg
+
+fn pinned2500() SameThread -> () {}
+fn clean2500() -> () {}
+fn relay2500(task fn() -> ()) -> () { task() }
+fn wrap2500() -> () { relay2500(pinned2500) }
+fn wrapClean2500() -> () { ro pinned2500 = clean2500; relay2500(pinned2500) }
+
+fn main() Io {
+    ro pinned2500 = clean2500
+    wrapClean2500()
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- `wrap2500` names the function, not this local
+        spawn { wrap2500() }
+        spawn { wrapClean2500() }
+    }
+}

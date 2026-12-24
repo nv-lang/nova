@@ -207,7 +207,7 @@ impl<'a> GenericClosureHofCtx<'a> {
                 self.visit_expr_mut(target);
                 self.visit_expr_mut(value);
             }
-            Stmt::Return { value: Some(v), .. } => self.visit_expr_mut(v),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.visit_expr_mut(v),
             Stmt::Throw { value, .. } => self.visit_expr_mut(value),
             Stmt::Defer { body, .. } => {
                 self.visit_expr_mut(body);
@@ -772,7 +772,7 @@ fn subst_stmt(s: &mut Stmt, subst: &HashMap<String, ConstValue>) {
             subst_expr(target, subst);
             subst_expr(value, subst);
         }
-        Stmt::Return { value: Some(v), .. } => subst_expr(v, subst),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => subst_expr(v, subst),
         Stmt::Throw { value, .. } => subst_expr(value, subst),
         Stmt::Defer { body, .. } => {
             subst_expr(body, subst);
@@ -956,7 +956,7 @@ fn rewrite_stmt(
             rewrite_expr(target, closure_fns, specs, spec_counter, errors);
             rewrite_expr(value, closure_fns, specs, spec_counter, errors);
         }
-        Stmt::Return { value: Some(v), .. } => rewrite_expr(v, closure_fns, specs, spec_counter, errors),
+        Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => rewrite_expr(v, closure_fns, specs, spec_counter, errors),
         Stmt::Throw { value, .. } => rewrite_expr(value, closure_fns, specs, spec_counter, errors),
         Stmt::Defer { body, .. } => {
             rewrite_expr(body, closure_fns, specs, spec_counter, errors);
@@ -1216,7 +1216,7 @@ impl<'a, 'b> FirstClassRejectCtx<'a, 'b> {
                 self.check(value);
                 self.visit_expr(value);
             }
-            Stmt::Return { value: Some(v), .. } => { self.check(v); self.visit_expr(v); }
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => { self.check(v); self.visit_expr(v); }
             Stmt::Return { value: None, .. } => {}
             Stmt::Throw { value, .. } => self.visit_expr(value),
             Stmt::Defer { body, .. } => {

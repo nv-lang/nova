@@ -1,0 +1,981 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D493 safety contracts and monotone propagation over call edges.
+// Role: resolve safety marks over the typed call graph and binding identities.
+// Used by: check and check_instance after typing.
+// Guarded by: acceptance tests for D493 in spec_tests/conformance/neg/p279_rows.
+module novac.check
+
+import ../builtins.{BLOCKING_ATTR, ENTRY_FN}
+import ../tree.{Node, NodeId, NodeKind, is_node, raw_node}
+import ../sem.{attr_kids_name, dedicated_entry_attr, detached, first_ident_of, SafetyContract, SafetyMarks, no_marks}
+import ../sem.{slot_forbids, result_forbids}
+import ../sem.{branch_children, leaf_text, param_name_at, decl_fn_row, raw_row, call_arg_at}
+import ../sem.{pattern_head_text, for_head_elem, ctor_field_name, arg_count}
+import ../sem.{arg_expr_of, CaptureRow}
+
+import ../types.{TyId, is_ty}
+import ../sem.{ParamMode, is_int_prim}
+import ../sem.{is_value_record}
+import ../builtins.{TypeKind, DETACH_EFFECT}
+
+/// A summary is expressed in the callee's parameter positions. A local
+/// call substitutes actuals. Only a boundary asks for the upper bound.
+type RowTerm {
+/// Unconditional marks contributed by the body.
+    fixed SafetyMarks
+/// Distinct parameter positions whose actual values contribute marks.
+    sources []int
+}
+
+/// Build a constant summary with no parameter dependencies.
+fn term(m SafetyMarks) -> RowTerm => { fixed: m, sources: []int.new() }
+
+/// Join two summaries, preserving the first occurrence of each parameter.
+fn RowTerm @union_term(other RowTerm) -> RowTerm {
+    if !has_marks(other.fixed) && other.sources.len() == 0 { return @ }
+    mut ids = []int.new()
+    ids.append(@sources)
+    for i in other.sources {
+        mut seen = false
+        for j in ids {
+            if i != j { continue }
+            seen = true
+            break
+        }
+        if seen { continue }
+        ids.push(i)
+    }
+    RowTerm { fixed: @fixed.join_marks(other.fixed), sources: ids }
+}
+
+/// Detect growth after a monotone join without comparing the entire source set.
+fn RowTerm @grew(old RowTerm) -> bool =>
+    @fixed.same != old.fixed.same || @fixed.exclusive != old.fixed.exclusive ||
+        @sources.len() != old.sources.len()
+
+/// How a frame uses a binding (D493 §4, plan 279 P12). A call of a bound
+/// closure, and the frame's own `return` of it, keep the single holder; a
+/// write, a bare argument and a receiver position are the frame's second one.
+/// `#impl(Equal)`: the roles are compared with `==` (D363, E_EQ_WITHOUT_EQUAL).
+#impl(Equal)
+type UseRole enum
+    | UseRead
+    | UseCall
+    | UseMut
+    | UseArg
+    | UseReceiver
+    | UseReturn
+
+/// One use of a binding in the declaration that binds it.
+type BindingUse {
+/// The binding's id, by identity rather than by name.
+    binding int
+/// Source offset of the use.
+    at int
+/// How many closure, handler and spawn bodies enclose the use.
+    depth int
+/// How the parent node uses the binding here.
+    role UseRole
+}
+
+/// The holder facts of one closure literal: what its creating frame does.
+type ClosureHolders {
+/// The literal's node.
+    lit NodeId
+/// Source offset of the literal's first leaf, and of the one after its last.
+    lo int
+/// Source offset just past the literal's last leaf.
+    hi int
+/// Identities of the captured bindings, every mode.
+    caps []int
+/// The binding a direct initializer binds the literal to, or -1.
+    bound int
+/// Bodies enclosing the literal in its own declaration.
+    depth int
+/// Whether the frame keeps a holder once the literal exists.
+    escapes bool
+/// The literal is the callee of a call.
+    immediate bool
+/// The literal is the value of the frame's own tail or `return`.
+    returned bool
+}
+
+/// What one declaration's frame does, asked by every closure it creates.
+/// SPARSE, BY USE: one entry per use met in this declaration, never a slot
+/// per binding of the file -- D declarations over B bindings keep O(uses)
+/// here, not O(D x B).
+type HolderFacts {
+/// One entry per closure literal met in the declaration, in walk order.
+    holders []ClosureHolders
+/// One entry per read of a local binding, with its role and depth.
+    uses []BindingUse
+/// The frame's touches: writes, bare arguments and receivers, with offsets.
+    touched []BindingUse
+/// The bindings that are parameters of the declaration.
+    params []int
+}
+
+/// Per-check fixed point state shared by summary collection and the final diagnostic pass.
+type RowFlow {
+/// Selected declarations whose bodies run on a blocking worker.
+    dedicated []bool
+    pool []bool /// Blocking dispatch flag by function row.
+/// Whether a binding can carry a closure literal, indexed by binding id.
+    closure_binding []bool
+/// Parameter sources invoked on another fiber, indexed by function row.
+    crossed []RowTerm
+/// Whether the current declaration or enclosing handler permits detach.
+    detach_allowed bool
+/// Invocation summaries by function row.
+    calls []RowTerm
+/// Returned callable summaries by function row.
+    results []RowTerm
+/// Whether a binding has a computed summary, including a proven empty one.
+    known []bool
+/// Bindings read as values or captured by another environment.
+    passed []bool
+/// Greatest source offset of a read of each binding, or -1 if unread.
+    last_read []int
+/// Joined callback values by binding id.
+    values []RowTerm
+/// Prohibitions on the result of a factory binding.
+    result_bans []SafetyMarks
+/// Prohibitions on values stored in each binding.
+    bans []SafetyMarks
+/// Whether another propagation pass is needed.
+    changed bool
+/// Emit diagnostics only after summaries converge.
+    report bool
+/// Holder facts per selected declaration, in the declaration walk's order.
+    facts []HolderFacts
+/// The facts of the declaration being walked.
+    fact HolderFacts
+/// What a call to each function reaches beyond its declared row (D493,
+/// 0.1.19; the contract's `reached`): its own opaque `Exclusive`, and what
+/// the calls in its body reach in turn. Reported at a boundary, never at a `forbid`
+/// slot does not. Kept apart from `calls`: a wrapper declares nothing.
+    req []RowTerm
+/// The same for the callable a function returns.
+    req_results []RowTerm
+/// What a call of each binding reaches, by binding id: the `values` twin.
+    reqv []RowTerm
+/// What the node walked last reaches.
+    node_req RowTerm
+/// What the value evaluated last reaches.
+    vreq RowTerm
+/// Whether the declaration carries a trusted access contract.
+    contracted []bool
+}
+
+/// Test a decided type for a callable signature.
+fn Checker @fn_slot(t TyId) -> bool => is_ty(t) && @ctx.tys.kind_of(t) == TypeKind.TkFn
+
+/// Bound an open summary by the declared constraints on its source parameters.
+fn Checker @upper(v RowTerm, r int) -> SafetyMarks {
+    mut out = v.fixed
+    ro slots = @ctx.fns.safety[r].slots
+    ro recv = if @ctx.fns.rows[r].has_recv { 1 } else { 0 }
+    for i in v.sources {
+        if i < recv || i - recv >= slots.len() { return no_marks().possible() }
+        out = out.join_marks(slots[i - recv].possible())
+    }
+    out
+}
+
+/// Map formal sources to actual arguments, including a method receiver.
+/// `reach` reads each actual's requirement (`vreq`), not its value: a parameter
+/// invoked in the callee reaches what the actual reaches (D493, 0.1.19).
+fn Checker mut @substitute_row(n Node, v RowTerm, mut fl RowFlow, r int, reach bool) -> RowTerm {
+    if v.sources.len() == 0 { return term(v.fixed) }
+    ro slots = @chan.callee_slots_of(n.id_of())
+    ro kids = branch_children(n)
+    ro method = n.kind_of() == NodeKind.MethodCall
+    ro receiver = method && @ctx.fns.rows[@safety_target(n)].has_recv
+    mut out = term(v.fixed)
+    for i in v.sources {
+        if i >= slots.len() || slots[i].arg_row < 0 { return term(no_marks().possible()) }
+        ro at = slots[i].arg_row
+        ro arg = if receiver && at == 0 { kids[0] }
+            else if method { call_arg_at(kids, 3, if receiver { at - 1 } else { at }) }
+            else { call_arg_at(kids, 1, at) }
+        ro val = @row_value(arg, fl, r)
+        // Read the value before selecting its row. It also sets fl.vreq.
+        ro sent = if reach { fl.vreq } else { val }
+        out = out.union_term(sent)
+    }
+    out
+}
+
+/// Does this row mention either safety marker?
+fn has_marks(m SafetyMarks) -> bool => m.same || m.exclusive
+
+/// Return the resolved function row, or -1 for calls without a declaration.
+fn Checker @safety_target(n Node) -> int {
+    if !is_node(n.id_of()) || !@chan.has_callee(n.id_of()) { return -1 }
+    match @chan.callee_of(n.id_of()).target {
+        CalleeFn(r) => raw_row(r)
+        CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => -1
+    }
+}
+
+/// Compute D493 summaries before checking calls, stores and escaping captures.
+fn Checker mut @check_safety_rows(decls []Node) -> () {
+    mut fl = RowFlow {
+        dedicated: []bool.new(), pool: []bool.new(), closure_binding: []bool.new(), crossed: []RowTerm.new(),
+        detach_allowed: false,
+        passed: []bool.new(), known: []bool.new(), last_read: []int.new(),
+        calls: []RowTerm.new(), values: []RowTerm.new(), results: []RowTerm.new(),
+        result_bans: []SafetyMarks.new(), bans: []SafetyMarks.new(), changed: true, report: false,
+        req: []RowTerm.new(), req_results: []RowTerm.new(), reqv: []RowTerm.new(),
+        node_req: term(no_marks()), vreq: term(no_marks()), contracted: []bool.new(),
+        facts: []HolderFacts.new(), fact: HolderFacts { holders: []ClosureHolders.new(), uses: []BindingUse.new(),
+            touched: []BindingUse.new(), params: []int.new() } }
+    mut pool_safe = []bool.new()
+    for contract in @ctx.fns.safety {
+        pool_safe.push(false)
+        fl.dedicated.push(false)
+        fl.pool.push(false)
+        fl.crossed.push(term(no_marks()))
+        // A handed row arrives with what its owner's check found it reaches.
+        fl.req.push(RowTerm { fixed: contract.reached, sources: contract.reached_sources })
+        fl.req_results.push(term(no_marks()))
+        fl.contracted.push(false)
+        fl.calls.push(RowTerm { fixed: contract.declared, sources: contract.invoked })
+        fl.results.push(term(contract.result.possible()))
+    }
+    for _ in @chan.binding_defs {
+        fl.closure_binding.push(false)
+        fl.known.push(false)
+        fl.last_read.push(-1)
+        fl.passed.push(false)
+        fl.values.push(term(no_marks()))
+        fl.bans.push(no_marks())
+        fl.result_bans.push(no_marks())
+        fl.reqv.push(term(no_marks()))
+    }
+    mut dedicated = false
+    mut pool_attr = false
+    mut trusted = false
+    for d in decls {
+        if d.kind_of() == NodeKind.AttrDecl {
+            dedicated = dedicated || dedicated_entry_attr(branch_children(d))
+            pool_attr = pool_attr || attr_kids_name(branch_children(d), BLOCKING_ATTR)
+            ro a = branch_children(d)
+            trusted = trusted || attr_kids_name(a, "exclusive_use")
+            trusted = trusted || attr_kids_name(a, "exclusive_fresh")
+            continue
+        }
+        ro entry = dedicated
+        dedicated = false
+        ro on_pool = pool_attr
+        pool_attr = false
+        ro trusted_row = trusted
+        trusted = false
+        if d.kind_of() != NodeKind.FnDecl { continue }
+        if Some(row) = decl_fn_row(d, @ctx) {
+            if !@has_selected_fn(row) { continue }
+            ro r = raw_row(row)
+            fl.dedicated[r] = entry && (@owner_proven || @owner_native)
+            fl.pool[r] = on_pool
+            fl.contracted[r] = trusted_row
+            // A declared `Exclusive` without a trusted contract is opaque to
+            // every caller; with one, the access is the declaration's own fact.
+            if @ctx.fns.safety[r].declared.exclusive && !trusted_row {
+                fl.req[r] = RowTerm { fixed: SafetyMarks { exclusive: true, same: false }, sources: fl.req[r].sources }
+            } else {
+                // Nothing opaque is reached by the row itself.
+            }
+            @note_row_reads(d, fl)
+            fl.facts.push(@holder_facts(d))
+            ro fd = @ctx.fns.rows[r]
+            if fd.extern_c || fd.tparam_cnt != 0 { continue }
+            if on_pool && !fd.has_recv {
+                @pool_checked += 1
+                if fd.name != ENTRY_FN && @pool_callable(r, decls, 24, pool_safe) {
+                    @chan.pool_rows.push(row)
+                } else {
+                    // The dispatch check will refuse the unproven row.
+                }
+            } else {
+                // Only free pool functions count toward static coverage.
+            }
+            fl.results[r] = term(no_marks())
+        } else {
+            // Unregistered declarations have no local summary to seed.
+        }
+    }
+    // Monotone joins over two marks and finite parameter sets. Report once
+    // after convergence, including recursive cycles and forward references.
+    while fl.changed || !fl.report {
+        fl.report = !fl.changed
+        fl.changed = false
+        mut fi = 0
+        for d in decls {
+            if d.kind_of() != NodeKind.FnDecl { continue }
+            if Some(row) = decl_fn_row(d, @ctx) {
+                if !@has_selected_fn(row) { continue }
+                ro r = raw_row(row)
+                ro kids = branch_children(d)
+                ro fd = @ctx.fns.rows[r]
+                fl.fact = fl.facts[fi]
+                fi += 1
+                mut pos = if fd.has_recv { 1 } else { 0 }
+                for c in kids {
+                    if c.kind_of() != NodeKind.Param { continue }
+                    ro pk = branch_children(c)
+                    ro slot = pos
+                    pos += 1
+                    if slot >= fd.param_cnt || !@fn_slot(@ctx.fns.params[fd.param_off + slot].type_id) { continue }
+                    if Some(i) = param_name_at(pk) {
+                        ro id = @chan.binding_site_first(c.id_of(), @chan.source_name_id(leaf_text(pk[i])))
+                        if id < 0 { continue }
+                        fl.known[id] = true
+                        fl.bans[id] = slot_forbids(pk, kids)
+                        fl.result_bans[id] = result_forbids(pk, kids)
+                        fl.values[id] = RowTerm { fixed: no_marks(), sources: []int.of(slot) }
+                        fl.reqv[id] = RowTerm { fixed: no_marks(), sources: []int.of(slot) }
+                    } else {
+                        // An unnamed parameter occupies a slot but binds no local.
+                    }
+                }
+                if @fn_slot(fd.ret_id) {
+                    for c in kids {
+                        if c.kind_of() != NodeKind.Block { continue }
+                        ro bk = branch_children(c)
+                        ro last = last_branch_of(bk)
+                        if last < 0 || bk[last].kind_of() == NodeKind.RetStmt { continue }
+                        @row_result(bk[last], bk[last], fl, r)
+                    }
+                } else {
+                    // Only callable results contribute a safety summary.
+                }
+                fl.detach_allowed = admits_detach(kids)
+                if fl.report && fl.pool[r] && has_marks(@ctx.fns.safety[r].declared) {
+                    @report_first_leaf_kind(kids, "a blocking worker cannot guarantee SameThread or Exclusive (D441)",
+                        DiagKind.UnsafeCall)
+                } else {
+                    // No blocking boundary violation to report on this pass.
+                }
+                ro body = @row_walk(d, fl, fl.pool[r], r)
+                // What the body's calls reach is the row's own requirement.
+                ro reach = fl.req[r].union_term(fl.node_req)
+                if reach.grew(fl.req[r]) {
+                    fl.req[r] = reach
+                    fl.changed = true
+                } else {
+                    // The requirement of the row is stable.
+                }
+                ro old = fl.calls[r]
+                // D493. Sequential calls propagate SameThread. Exclusive
+                // belongs to the declared function or the actual callback.
+                ro inherited = SafetyMarks { exclusive: false, same: body.fixed.same && !fl.dedicated[r] }
+                ro next = old.union_term(RowTerm { fixed: inherited, sources: body.sources })
+                if !next.grew(old) { continue }
+                fl.calls[r] = next
+                fl.changed = true
+            } else {
+                // A declaration without a row has no call edges.
+            }
+        }
+    }
+    for i in 0..@ctx.fns.own_cnt {
+        ro shape = @ctx.fns.safety[i]
+        ro calls = fl.calls[i]
+        ro summary = SafetyContract { declared: calls.fixed, invoked: calls.sources, exported: false,
+            entry: shape.entry, slots: shape.slots, result: shape.result, factory_results: shape.factory_results,
+            reached: fl.req[i].fixed, reached_sources: fl.req[i].sources }
+        @chan.inferred.push(summary)
+    }
+    // Give D493 precedence over a temporary backend restriction.
+    if @out.len() != 0 { return }
+    for cap in @chan.captures {
+        ro binding = @chan.capture_binding(cap)
+        if binding < 0 { continue }
+        fl.passed[binding] = true
+    }
+    for d in decls {
+        if d.kind_of() != NodeKind.FnDecl { continue }
+        if Some(row) = decl_fn_row(d, @ctx) {
+            if !@has_selected_fn(row) { continue }
+            @check_stack_closures(d, fl, false)
+        } else {
+            // No local function body was selected.
+        }
+    }
+}
+
+/// The current backend takes the address of a mutable local. Allow an
+/// immediate local binding whose only reads are calls. A value read or
+/// a capture by another environment needs D431 shared cell lowering.
+fn Checker mut @check_stack_closures(n Node, fl RowFlow, local_only bool) -> () {
+    ro k = n.kind_of()
+    if k == NodeKind.LeafNode { return }
+    ro kids = branch_children(n)
+    if k == NodeKind.ClosureLit && !local_only {
+        for cap in @chan.captures_of(n.id_of()) {
+            if cap.by_ref {
+                @report_first_leaf_of(kids,
+                    "outside the subset: a closure with a reference capture may outlive its binding and requires shared cell lowering (E5, D431)")
+                return
+            }
+        }
+    }
+    mut bound = false
+    if k == NodeKind.BindStmt && kids.len() > 2 && kids[1].kind_of() == NodeKind.LeafNode {
+        ro id = @chan.binding_site_first(n.id_of(), @chan.source_name_id(leaf_text(kids[1])))
+        bound = id >= 0 && !fl.passed[id]
+    } else {
+        // No call-only local binding here.
+    }
+    for c in kids {
+        // A direct handler literal is installed only for the dynamic extent of with (D31).
+        // The body is a Block, so this permission never reaches its closures.
+        ro scoped = bound || k == NodeKind.WithStmt
+        @check_stack_closures(c, fl, scoped && c.kind_of() == NodeKind.ClosureLit)
+    }
+}
+
+/// D493 §4 (plan 279 P12): the mark of a `mut` capture is read off the
+/// creating frame, with no control flow. The frame keeps a second holder when
+/// it touches the name after the creation in a way other than a read, when
+/// another closure of the same frame captures it, or when the closure outlives
+/// its creation; a returned closure that writes a `mut` parameter of its frame
+/// keeps the caller's binding as the second holder (P15). A `#share` type is
+/// the table's own row: no marker at any number of holders (D493 §4,
+/// "`#share` and `Exclusive`"). A literal the facts do not know stays marked.
+fn Checker @capture_needs_exclusive(fl RowFlow, id NodeId, cap CaptureRow) -> bool {
+    if is_ty(cap.type_id) && @is_mut_alias_safe(cap.type_id) { return false }
+    ro b = @chan.capture_binding(cap)
+    ro f = fl.fact
+    if b < 0 { return true }
+    mut at = -1
+    for j in 0..f.holders.len() {
+        if f.holders[j].lit == id {
+            at = j
+        } else {
+            // Another literal of this frame.
+        }
+    }
+    if at < 0 { return true }
+    ro h = f.holders[at]
+    if @touched_from(f, b, h.hi) { return true }
+    for j in 0..f.holders.len() {
+        if j == at { continue }
+        ro o = f.holders[j]
+        // A closure nested in this one, or one this one is nested in, shares
+        // its environment rather than the frame's binding.
+        if (h.lo <= o.lo && o.hi <= h.hi) || (o.lo <= h.lo && h.hi <= o.hi) { continue }
+        for c in o.caps {
+            if c == b { return true }
+        }
+    }
+    if h.escapes || (h.returned && @is_param(f, b)) { return true }
+    false
+}
+
+/// Does the frame touch `b` at or after offset `from`?
+fn Checker @touched_from(f HolderFacts, b int, from int) -> bool {
+    for u in f.touched {
+        if u.binding == b && u.at >= from { return true }
+    }
+    false
+}
+
+/// Is `b` a parameter of the declaration these facts describe?
+fn Checker @is_param(f HolderFacts, b int) -> bool {
+    for p in f.params {
+        if p == b { return true }
+    }
+    false
+}
+
+/// The parameters, the uses and the closure literals of one declaration.
+fn Checker mut @holder_facts(d Node) -> HolderFacts {
+    mut f = HolderFacts { holders: []ClosureHolders.new(), uses: []BindingUse.new(),
+        touched: []BindingUse.new(), params: []int.new() }
+    for c in branch_children(d) {
+        if c.kind_of() != NodeKind.Param { continue }
+        ro pk = branch_children(c)
+        if Some(i) = param_name_at(pk) {
+            ro id = @chan.binding_site_first(c.id_of(), @chan.source_name_id(leaf_text(pk[i])))
+            if id >= 0 {
+                f.params.push(id)
+            } else {
+                // An unnamed parameter binds no local to record.
+            }
+        } else {
+            // No parameter name: nothing to record.
+        }
+    }
+    @note_holders(d, f, 0, UseRole.UseRead, false, -1)
+    for j in 0..f.holders.len() {
+        ro h = f.holders[j]
+        // Unbound: only a callee or the frame's own return keeps it local.
+        mut escapes = !(h.immediate || h.returned)
+        if h.bound >= 0 {
+            // Bound to a name: a holder leaves when a later use of the name is
+            // neither a call in the body that declared it nor the frame's return.
+            escapes = false
+            for u in f.uses {
+                if u.binding != h.bound || u.at < h.hi { continue }
+                if u.depth == h.depth && (u.role == UseRole.UseCall || u.role == UseRole.UseReturn) { continue }
+                escapes = true
+            }
+        } else {
+            // Unbound: the callee-or-return answer set above stands.
+        }
+        f.holders[j] = ClosureHolders { lit: h.lit, lo: h.lo, hi: h.hi, caps: h.caps, bound: h.bound,
+            depth: h.depth, escapes, immediate: h.immediate, returned: h.returned }
+    }
+    f
+}
+
+/// One node of the declaration: record a use or a literal, then recurse.
+/// `role` is how the parent uses this node, `tail` whether it is a value of
+/// the frame's own body, `bound` the binding an initializer gives it.
+fn Checker mut @note_holders(n Node, mut f HolderFacts, depth int, role UseRole, tail bool, bound int) -> () {
+    match n {
+        Leaf(_) => { return }
+        Branch { .. } => {}
+    }
+    ro k = n.kind_of()
+    ro kids = branch_children(n)
+    if k == NodeKind.Name {
+        ro id = @chan.binding_read(n.id_of())
+        if id >= 0 {
+            ro at = @first_leaf_offset(n)
+            f.uses.push(BindingUse { binding: id, at, depth, role })
+            if role == UseRole.UseMut || role == UseRole.UseArg || role == UseRole.UseReceiver {
+                f.touched.push(BindingUse { binding: id, at, depth, role })
+            } else {
+                // A read is no second holder.
+            }
+        } else {
+            // A name no local binding owns is no use.
+        }
+        return
+    }
+    // A closure, a handler literal's op and a spawn body are frames of their own.
+    ro lit = k == NodeKind.ClosureLit || k == NodeKind.HandlerLit || k == NodeKind.HandlerOp
+    ro frame = lit || k == NodeKind.SpawnStmt
+    mut deeper = depth
+    if frame {
+        deeper += 1
+    } else {
+        // The node is of the creating frame: depth is unchanged.
+    }
+    if k == NodeKind.ClosureLit {
+        mut caps = []int.new()
+        for cap in @chan.captures_of(n.id_of()) {
+            if @chan.capture_binding(cap) >= 0 {
+                caps.push(@chan.capture_binding(cap))
+            } else {
+                // A capture with no local identity is not a holder.
+            }
+        }
+        ro lo = @first_leaf_offset(n)
+        f.holders.push(ClosureHolders { lit: n.id_of(), lo, hi: @run_end_of(kids, lo), caps, bound, depth,
+            escapes: true, immediate: role == UseRole.UseCall, returned: tail || role == UseRole.UseReturn })
+    } else {
+        // Only a closure literal creates a holder entry.
+    }
+    ro own = depth == 0
+    if k == NodeKind.Call || k == NodeKind.MethodCall {
+        // A local callee's read is recorded on the call node (the emit door's).
+        ro cid = @chan.binding_read(n.id_of())
+        ro lo = @first_leaf_offset(n)
+        ro head = if k == NodeKind.Call { UseRole.UseCall } else { UseRole.UseReceiver }
+        if cid >= 0 {
+            f.uses.push(BindingUse { binding: cid, at: lo, depth, role: head })
+            if head == UseRole.UseReceiver {
+                f.touched.push(BindingUse { binding: cid, at: lo, depth, role: head })
+            } else {
+                // A plain call is no second holder.
+            }
+        } else {
+            // No local callee: nothing to record.
+        }
+        ro from = if k == NodeKind.Call { 1 } else { 3 }
+        for i in 0..arg_count(kids, from) {
+            ro arg = arg_expr_of(call_arg_at(kids, from, i))
+            // A bare argument is the frame's second holder; a name inside a
+            // larger expression is a read.
+            ro arg_role = if arg.kind_of() == NodeKind.Name { UseRole.UseArg } else { UseRole.UseRead }
+            @note_holders(arg, f, deeper, arg_role, false, -1)
+        }
+        @note_holders(kids[0], f, deeper, head, false, -1)
+        return
+    }
+    if k == NodeKind.AssignStmt && kids.len() >= 3 {
+        @note_holders(kids[0], f, deeper, UseRole.UseMut, false, -1)
+        @note_holders(kids[kids.len() - 1], f, deeper, UseRole.UseRead, false, -1)
+        return
+    }
+    if k == NodeKind.BindStmt && kids.len() > 2 && kids[1].kind_of() == NodeKind.LeafNode {
+        // The literal, if any, is bound by this declaration of its name.
+        ro id = @chan.binding_site_first(n.id_of(), @chan.source_name_id(leaf_text(kids[1])))
+        @note_holders(kids[kids.len() - 1], f, deeper, UseRole.UseRead, false, id)
+        return
+    }
+    for i in 0..kids.len() {
+        ro last = i == kids.len() - 1
+        // The frame's own `return` names a value of the frame; in a nested
+        // frame it hands the value to that frame.
+        ro value = last && (tail || (own && k == NodeKind.RetStmt) || k == NodeKind.FnExprBody || k == NodeKind.FnDecl)
+        ro child_role = if last && own && k == NodeKind.RetStmt { UseRole.UseReturn }
+            else if last && k == NodeKind.Paren { role }
+            else { UseRole.UseRead }
+        @note_holders(kids[i], f, deeper, child_role, value, -1)
+    }
+}
+
+/// Projections read the contract attached by the resolver. A local alias
+/// of a queue retains the same write obligations as its source.
+fn Checker @place_ban(n Node, fl RowFlow) -> SafetyMarks {
+    if !is_node(n.id_of()) { return no_marks() }
+    ro id = @chan.binding_read(n.id_of())
+    if id >= 0 { return fl.bans[id] }
+    if n.kind_of() == NodeKind.Index { return @place_ban(branch_children(n)[0], fl) }
+    @chan.field_bans[raw_node(n.id_of())]
+}
+
+/// Recognize literal closures and local aliases that require capture checks.
+fn Checker @closure_actual(n Node, fl RowFlow) -> bool {
+    if n.kind_of() == NodeKind.ClosureLit { return true }
+    if n.kind_of() != NodeKind.Name { return false }
+    ro id = @chan.binding_read(n.id_of())
+    id >= 0 && fl.closure_binding[id]
+}
+
+/// Does this declaration or handler list the detach effect?
+fn admits_detach(kids []Node) -> bool {
+    for c in kids {
+        if c.kind_of() == NodeKind.EffectItem && first_ident_of(c) == DETACH_EFFECT { return true }
+    }
+    false
+}
+
+/// Propagate call dependencies and enforce slot and fiber boundaries on the reporting pass.
+fn Checker mut @row_walk(n Node, mut fl RowFlow, remote bool, r int) -> RowTerm {
+    ro k = n.kind_of()
+    fl.node_req = term(no_marks())
+    if k == NodeKind.LeafNode { return term(no_marks()) }
+    ro kids = branch_children(n)
+    mut out = term(no_marks())
+    // What THIS node's own call reaches; the children add theirs below.
+    mut mine = term(no_marks())
+    // Set when this call was refused on a boundary: its actuals were judged
+    // here, so walking them reports the same cause a second time (D493).
+    mut mute = false
+    if k == NodeKind.ForStmt && kids.len() >= 5 {
+        ro head = kids[3]
+        ro ht = @tail_type_of(head, TypeRead.Recorded)
+        if is_ty(ht) && @fn_slot(for_head_elem(@ctx, ht)) {
+            ro pat = kids[1]
+            ro id = @chan.binding_site_first(pat.id_of(), @chan.source_name_id(pattern_head_text(pat)))
+            if id >= 0 {
+                ro ban = @place_ban(head, fl)
+                fl.known[id] = true
+                fl.values[id] = term(ban.possible())
+                fl.reqv[id] = term(no_marks())
+            } else {
+                // A discarded element introduces no binding.
+            }
+        } else {
+            // Elements of this collection carry no callable contract.
+        }
+    } else if k == NodeKind.RecordCtor && fl.report {
+        ro ty = @tail_type_of(n, TypeRead.Recorded)
+        if is_ty(ty) {
+            for c in kids {
+                if c.kind_of() != NodeKind.CtorField { continue }
+                ro fk = branch_children(c)
+                ro ban = @fres.field_ban(@ctx.fields, @field_owner(ty), ctor_field_name(c))
+                if !has_marks(ban) { continue }
+                ro x = fk[fk.len() - 1]
+                if x.kind_of() == NodeKind.ArrayLit && branch_children(x).len() == 2 { continue }
+                ro val = @row_value(x, fl, r)
+                @row_store(c, ban, @upper(val, r))
+            }
+        } else {
+            // There is no concrete record owner for field lookup.
+        }
+    } else if k == NodeKind.AssignStmt && fl.report && kids[0].kind_of() != NodeKind.Name {
+        ro ban = @place_ban(kids[0], fl)
+        if has_marks(ban) {
+            ro val = @row_value(kids[2], fl, r)
+            @row_store(n, ban, @upper(val, r))
+        } else {
+            // An unconstrained projection accepts any row.
+        }
+    } else if k == NodeKind.MethodCall && fl.report && kids.len() > 3 && arg_count(kids, 3) > 0 {
+        ro ban = @place_ban(kids[0], fl)
+        if has_marks(ban) && @safety_target(n) >= 0 && @ctx.fns.rows[@safety_target(n)].has_recv {
+            for i in 0..arg_count(kids, 3) {
+                ro arg = call_arg_at(kids, 3, i)
+                if !@fn_slot(@tail_type_of(arg, TypeRead.Recorded)) { continue }
+                ro val = @row_value(arg, fl, r)
+                @row_store(arg, ban, @upper(val, r))
+            }
+        } else {
+            // Only a receiver with a write constraint needs this check.
+        }
+    } else {
+        // Other shapes have no collection or projection writes to check.
+    }
+    if k == NodeKind.Call || k == NodeKind.MethodCall {
+        ro target = @safety_target(n)
+        if target >= 0 {
+            ro summary = fl.calls[target]
+            out = @substitute_row(n, summary, fl, r, false)
+            ro contract = @ctx.fns.safety[target]
+            // What the callee reaches, through this call's own arguments.
+            mine = @substitute_row(n, fl.req[target], fl, r, true)
+            if fl.report && contract.slots.len() > 0 {
+                ro slots = @chan.callee_slots_of(n.id_of())
+                ro recv = if @ctx.fns.rows[target].has_recv { 1 } else { 0 }
+                for i in 0..contract.slots.len() {
+                    mut ban = contract.slots[i]
+                    mut crosses = false
+                    for source in fl.crossed[target].sources {
+                        if source != i + recv { continue }
+                        crosses = true
+                        break
+                    }
+                    ro nested = contract.factory_results[i]
+                    if (!fl.pool[target] && !crosses && !has_marks(ban) && !has_marks(nested)) ||
+                        i + recv >= slots.len() { continue }
+                    ro at = slots[i + recv].arg_row - recv
+                    if at < 0 { continue }
+                    ro from = if k == NodeKind.MethodCall { 3 } else { 1 }
+                    ro arg = call_arg_at(kids, from, at)
+                    // A callable crosses the pool boundary even when stored
+                    // without an invocation in this body.
+                    if fl.pool[target] && @fn_slot(@tail_type_of(arg, TypeRead.Recorded)) {
+                        ro sent = @row_value(arg, fl, r)
+                        if has_marks(@upper(sent, r)) {
+                            @report_first_leaf_kind([]Node.of(arg), "blocking transfer requires proof excluding Exclusive and SameThread (D493)",
+                                DiagKind.UnsafeCall)
+                            continue
+                        }
+                    }
+                    // The extra capture diagnostic belongs to closure arguments.
+                    // Named declarations are checked at the remote call and
+                    // against the written contract, as in cpp_check_call.
+                    if crosses && @closure_actual(arg, fl) {
+                        ban = no_marks().possible()
+                    } else {
+                        // The written slot contract suffices for this argument.
+                    }
+                    if has_marks(nested) {
+                        @row_store(arg, nested, @factory_ban(arg, fl).possible())
+                    } else {
+                        // No factory result constraint applies.
+                    }
+                    if !has_marks(ban) { continue }
+                    ro val = @row_value(arg, fl, r)
+                    @row_store(arg, ban, @upper(val, r))
+                }
+            } else {
+                // No slot obligations to report during this pass.
+            }
+        } else {
+            ro id = @chan.binding_read(n.id_of())
+            if id >= 0 {
+                out = fl.read_slot(id)
+                mine = fl.req_slot(id)
+            } else {
+                // There is no local binding. A field call is handled below.
+            }
+            if k == NodeKind.MethodCall && @chan.has_callee(n.id_of()) {
+                match @chan.callee_of(n.id_of()).target {
+                    CalleeLocal(_) => { out = term(@chan.field_bans[raw_node(n.id_of())].possible()) }
+                    CalleeFn(_) | CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) => {}
+                }
+            } else {
+                // A local call has no field contract.
+            }
+        }
+        // Preserve the parameter positions invoked on a different fiber.
+        // The call site must also reject a known marked actual (D493).
+        if remote && !fl.report && out.sources.len() > 0 {
+            ro old = fl.crossed[r]
+            ro next = old.union_term(RowTerm { fixed: no_marks(), sources: out.sources })
+            if next.grew(old) {
+                fl.crossed[r] = next
+                fl.changed = true
+            } else {
+                // The remote source set is already stable.
+            }
+        } else {
+            // No new remote parameter dependencies to propagate.
+        }
+        // A boundary refuses the row's marks and what the call reaches; the
+        // callee's open parameters are bounded by this call's arguments.
+        mut unproven = has_marks(@upper(out, r)) || has_marks(@upper(mine, r))
+        if remote && fl.report && unproven {
+            mut reason = "fiber call requires proof excluding Exclusive and SameThread (D493)"
+            if target >= 0 {
+                ro fd = @ctx.fns.rows[target]
+                if fd.handed_from != "" {
+                    reason = "call to `${fd.name}` requires proof excluding Exclusive and SameThread (D493)"
+                } else {
+                    // A local target needs no imported declaration name.
+                }
+            } else {
+                // A dynamic call has no single source declaration.
+            }
+            @report_first_leaf_kind(kids, reason, DiagKind.UnsafeCall)
+            mute = true
+        } else {
+            // Local calls propagate marks without crossing a fiber boundary.
+        }
+    } else {
+        // Only call nodes contribute a direct invocation.
+    }
+    if k == NodeKind.BindStmt || k == NodeKind.AssignStmt {
+        ro bind = k == NodeKind.BindStmt
+        ro id = if bind { @chan.binding_site_first(n.id_of(), @chan.source_name_id(leaf_text(kids[1]))) }
+            else { @chan.binding_read(kids[0].id_of()) }
+        if id >= 0 {
+            if bind {
+                fl.bans[id] = slot_forbids(kids, []Node.new())
+                fl.result_bans[id] = result_forbids(kids, []Node.new())
+            } else {
+                // Reassignment retains the declared constraints.
+            }
+            ro init = kids[kids.len() - 1]
+            if fl.report && has_marks(fl.result_bans[id]) {
+                @row_store(n, fl.result_bans[id], @factory_ban(init, fl).possible())
+            } else {
+                // No factory result check is due at this site.
+            }
+            if bind && !@fn_slot(@tail_type_of(init, TypeRead.Recorded)) && !has_marks(fl.bans[id]) {
+                fl.bans[id] = @place_ban(init, fl)
+                return @row_walk(init, fl, remote, r)
+            }
+            fl.closure_binding[id] = fl.closure_binding[id] || @closure_actual(init, fl)
+            ro value = @row_value(init, fl, r)
+            // The binding's calls reach what its values reach, by identity.
+            ro reach = fl.reqv[id].union_term(fl.vreq)
+            if reach.grew(fl.reqv[id]) {
+                fl.reqv[id] = reach
+                fl.changed = true
+            } else {
+                // This value reaches nothing new.
+            }
+            fl.known[id] = true
+            if fl.report {
+                @row_store(n, fl.bans[id], @upper(value, r))
+            } else {
+                // Wait for all possible source values before judging the store.
+            }
+            ro old = fl.values[id]
+            ro next = old.union_term(value)
+            if next.grew(old) {
+                fl.changed = true
+                fl.values[id] = next
+            } else {
+                // This value adds no marks or sources.
+            }
+        } else {
+            // Projection stores are checked against the destination above.
+        }
+    } else {
+        // Only declarations and assignments update local binding summaries.
+    }
+    if (k == NodeKind.RetStmt || k == NodeKind.FnExprBody) && @fn_slot(@ctx.fns.rows[r].ret_id) {
+        @row_result(n, kids[kids.len() - 1], fl, r)
+    } else {
+        // Other values do not contribute to a callable result.
+    }
+    if detached(n) && fl.report && !fl.detach_allowed {
+        @report_first_leaf_kind(kids, "detach requires Detach in the effect row or an enclosing handler",
+            DiagKind.MissingDetach)
+    } else {
+        // Ordinary launches and authorized detaches need no diagnostic.
+    }
+    ro allowed = fl.detach_allowed
+    ro reporting = fl.report
+    if mute {
+        fl.report = false
+    } else {
+        // The node was not refused: its children report for themselves.
+    }
+    for child in kids {
+        fl.detach_allowed = allowed ||
+            (k == NodeKind.WithStmt && child.kind_of() == NodeKind.Block && admits_detach(kids))
+        // A consume initializer runs in the launching frame.
+        ro launch = k == NodeKind.SpawnStmt && child.kind_of() == NodeKind.Block
+        ro marks = @row_walk(child, fl, remote || launch, r)
+        ro child_req = fl.node_req
+        fl.detach_allowed = allowed
+        if k == NodeKind.ClosureLit || k == NodeKind.SpawnStmt { continue }
+        out = out.union_term(marks)
+        // A closure's body and a spawn are frames of their own: what they
+        // reach is the closure value's fact, never the creating frame's.
+        mine = mine.union_term(child_req)
+    }
+    fl.report = reporting
+    fl.node_req = mine
+    out
+}
+
+/// Compare source positions using binding identity. A later read by the
+/// creating frame keeps a reference shared even for a read-only parameter.
+fn Checker @note_row_reads(n Node, mut fl RowFlow) -> () {
+    if n.kind_of() == NodeKind.LeafNode { return }
+    ro id = @chan.binding_read(n.id_of())
+    if id >= 0 {
+        fl.passed[id] = fl.passed[id] || n.kind_of() == NodeKind.Name
+        fl.last_read[id] = fl.last_read[id].max(@first_leaf_offset(n))
+    } else {
+        // No local binding is read at this node.
+    }
+    for c in branch_children(n) { @note_row_reads(c, fl) }
+}
+
+// A pool job carries no handler snapshot. Require a closed chain of local
+// scalar expression bodies. Recursion and indirect targets stay unsupported.
+/// Prove a scalar call graph safe to offload within the traversal budget.
+fn Checker @pool_callable(r int, decls []Node, fuel int, mut proven []bool) -> bool {
+    if r < 0 || fuel <= 0 { return false }
+    if proven[r] { return true }
+    ro fd = @ctx.fns.rows[r]
+    if fd.extern_c || fd.has_recv || fd.tparam_cnt != 0 || !is_ty(fd.ret_id) { return false }
+    if !is_int_prim(@ctx.tys, fd.ret_id) { return false }
+    for j in 0..fd.param_cnt {
+        ro p = @ctx.fns.params[fd.param_off + j]
+        if p.mode != ParamMode.ModeRo || !is_int_prim(@ctx.tys, p.type_id) { return false }
+    }
+    for d in decls {
+        if d.kind_of() != NodeKind.FnDecl { continue }
+        if Some(row) = decl_fn_row(d, @ctx) {
+            if raw_row(row) != r { continue }
+            if effect_names_of(d).len() != 0 { return false }
+            for c in branch_children(d) {
+                if c.kind_of() == NodeKind.FnExprBody {
+                    ro accepted = @pool_expr(c, decls, fuel, proven)
+                    proven[r] = accepted
+                    return accepted
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Check the operations reachable from a pool expression.
+fn Checker @pool_expr(n Node, decls []Node, fuel int, mut proven []bool) -> bool {
+    ro k = n.kind_of()
+    if k == NodeKind.LeafNode || k == NodeKind.Lit || k == NodeKind.Name { return true }
+    if k == NodeKind.Call {
+        if !@pool_callable(@safety_target(n), decls, fuel - 1, proven) { return false }
+    } else if k != NodeKind.FnExprBody && k != NodeKind.Paren && k != NodeKind.Bin && k != NodeKind.Unary {
+        return false
+    }
+    for c in branch_children(n) {
+        if !@pool_expr(c, decls, fuel, proven) { return false }
+    }
+    true
+}

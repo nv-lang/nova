@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_TRAILING_NON_FUNCTION
+// D43 rule 3: a trailing block binds the last parameter only when that
+// parameter is a function without parameters. Otherwise the call is an error;
+// the block is not dropped and the parameter is not left unsupplied.
+module neg.d43_trailing_block_not_fn
+
+type Text { label str }
+type Box { kids []Text }
+
+fn mk(n int) -> Text => { label: "t" }
+fn Column(items []Text) -> Box => { kids: items }
+fn Padded(pad int, items []Text) -> Box => { kids: items }
+fn zero() -> int => 0
+
+fn main() -> () {
+    // nova:expect E_TRAILING_NON_FUNCTION -- the last parameter is a slice
+    ro a = Column() { mk(1) }
+    // nova:expect E_TRAILING_NON_FUNCTION -- the last parameter after an argument is a slice
+    ro b = Padded(1) { mk(1) }
+    // nova:expect E_TRAILING_NON_FUNCTION -- the function takes no parameters
+    ro c = zero() { mk(1) }
+}

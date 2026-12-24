@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_TUPLE_RECEIVER_AMBIGUOUS
+module neg.p301_receiver_tuple_ambiguous_neg
+
+// Two declarations each fix one element of `(int, int)`: neither is more specific.
+fn (gen[T], int) @tie() -> int => 1
+fn (int, gen[U]) @tie() -> int => 2
+
+fn main() Io -> () {
+    ro p = (1, 2)
+    // nova:expect E_TUPLE_RECEIVER_AMBIGUOUS -- `(gen[T], int)` and `(int, gen[U])` each fix one element of this receiver; fix an element type or remove one declaration
+    ro r = p.tie()
+    println("${r}")
+}

@@ -43,11 +43,9 @@ type Shield consume {
 fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
     // `ready` goes out under the mask: the cancel cannot land before it.
     self.ready.send(1)
-    ro got = self.rw.write_for(10.to_seconds())
-    if !got {
-        self.timed_out.store(true)
-    } else {
-        self.rw.write_unlock()
+    match self.rw.write_for(10.to_seconds()) {
+        Some(consume acquired) => acquired.unlock()
+        None => self.timed_out.store(true)
     }
     if !self.released.load() {
         self.early.store(true)
@@ -155,11 +153,12 @@ fn main() {
         println("VIOLATION 2: the lock is not free with every fiber done")
         ok = false
     }
-    if !rw.try_write() {
-        println("VIOLATION 2: the write lock is still held with every fiber done")
-        ok = false
-    } else {
-        rw.write_unlock()
+    match rw.try_write() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION 2: the write lock is still held with every fiber done")
+            ok = false
+        }
     }
     if ok {
         println("masked cancel rwlock write for ok")

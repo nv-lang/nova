@@ -51,7 +51,7 @@ export type Secret consume {
 // D133 refuses a consume type with no consume-method at all; without this the
 // forms below would fail on THAT instead, and the control would be measuring a
 // different question.
-export fn Secret consume @into_secret() -> str => @secret
+export fn Secret consume @into_secret() -> str { ro result = @secret; consume @; result }
 
 export fn Secret.of(secret str) -> Secret => { secret }
 

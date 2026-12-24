@@ -27,7 +27,7 @@ module novac.check
 import ../lex.{Token, TokenKind}
 import ../tree.{Node, NodeKind, BinOp, bin_op_of, un_op_of, raw_node}
 import ../diag.{ice_at}
-import ../builtins.{ENTRY_FN, TypeKind, is_bool_literal, RECV_BINDING, LITERAL_CTOR, LITERAL_PUSH, SLICE_HEAD}
+import ../builtins.{TypeKind, is_bool_literal, RECV_BINDING, LITERAL_CTOR, LITERAL_PUSH, SLICE_HEAD}
 import ../builtins.{EQUAL_METHOD, DISPLAY_PROTO}
 import ../sem.{gate_names, field_range_of, raw_frow}
 import ../sem.{c_method_symbol}
@@ -37,7 +37,8 @@ import ../sem.{raw_crow}
 import ../sem.{variant_range_of, VariantRow, variant_named_in}
 import ../resolve.{FnLookup}
 import ../names.{NameTable, NamespaceId}
-import ../sem.{CallForm, CalleeTarget, ty_of_decl, decl_fn_row, declares_receiver, generic_names, arm_body_at}
+import ../sem.{identity_slots, CallForm, CalleeTarget, ty_of_decl, decl_fn_row, declares_receiver, generic_names}
+import ../sem.{arm_body_at}
 import ../sem.{decl_of_ty}
 import ../sem.{Ctx, CheckOut, param_name_at, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name, subst_type, decl_name_at, coerce_row, param_mode_at, bind_mode_at, carrier_of}
@@ -395,11 +396,7 @@ fn Checker mut @type_expr(e Node) -> () {
                         }
                     }
                 }
-                Some(row) => {
-                    if row.family == PrimFamily.PfInt && !row.signed && row.bits == 64 {
-                        @report_first_leaf_of(ikids, INTERP_U64_MSG)
-                        return
-                    }
+                Some(_) => {
                     @record(c, st)
                 }
             }
@@ -505,7 +502,7 @@ fn Checker mut @type_expr(e Node) -> () {
                     // SILENT-OK: a module value whose initializer was refused;
                     // that refusal is the one cause, and a read of it saying
                     // "unknown name" as well would be a cascade.
-                } else if @const_type_of(t.text) != no_ty() {
+                } else if @named_const_type(t.text) != no_ty() {
                     // A constant: BOTH decisions are recorded here -- the type
                     // from its initializer, and WHICH constant it is, so the
                     // emitter substitutes the initializer instead of resolving
@@ -518,11 +515,11 @@ fn Checker mut @type_expr(e Node) -> () {
                                 @refuse(t, INTERP_CONST_MSG)
                                 return
                             }
-                            @record(e, @const_type_of(t.text))
+                            @record(e, @named_const_type(t.text))
                             @chan.record_const(e.id_of(), row)
                         }
                         None => ice_at(
-                            "novac/src/check/exprs.nv:524",
+                            "novac/src/check/exprs.nv:521",
                             "check: a constant typed by name that the registry does not carry")
                     }
                 } else {
@@ -564,7 +561,19 @@ fn Checker mut @type_expr(e Node) -> () {
                     } else {
                         // Not a variant: decided below as an unknown name.
                     }
-                    if !is_variant {
+                    if !is_variant && !@named_fn_value(e, t.text) {
+                        // A renamed selection does not also introduce its old spelling.
+                        // A direct import or a local would already have resolved above.
+                        mut link = @ctx.fns.originals.find(t.text)
+                        while link >= 0 {
+                            ro m = @ctx.fns.relative[link]
+                            link = @ctx.fns.original_prev[link]
+                            if !@alias_in_file(e, m.qualifier) { continue }
+                            if @ctx.defs.const_in(m.home, m.original).is_some() {
+                                @reject(t, "the original constant name is not visible after a renamed import (D29)")
+                                return
+                            }
+                        }
                         @refuse(t, "unknown name: nothing with this name is bound at this point")
                     } else {
                         // The variant branch above already decided this
@@ -593,8 +602,10 @@ fn Checker mut @type_expr(e Node) -> () {
             match kids[1] {
                 Leaf(t) => {
                     ro owner = @scope.type_of_name(RECV_BINDING)
-                    if @fres.has_field(@ctx.fields, @field_owner(owner), t.text) {
-                        @record(e, @field_under(owner, @fres.field_type(@ctx.fields, @field_owner(owner), t.text)))
+                    ro base = @field_owner(owner)
+                    if @fres.has_field(@ctx.fields, base, t.text) {
+                        @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, t.text)
+                        @record(e, @field_under(owner, @fres.field_type(@ctx.fields, base, t.text)))
                     } else {
                         @refuse(t, "unknown field: this type has no field with this name")
                     }
@@ -626,6 +637,7 @@ fn Checker mut @type_expr(e Node) -> () {
         // visible. The name walk below would say "nothing is bound" -- true
         // about values and silent about types, which is half the answer when
         // the author meant a type (registry #1150).
+        if @qualified_value(e, kids) { return }
         if @report_if_path_head_unknown(kids) { return }
         if @judge_type_head_variant(e, kids, -1) { return }
         ro before = @out.len()
@@ -706,6 +718,7 @@ fn Checker mut @type_expr(e Node) -> () {
                     // step 3): recorded here, read by everyone. Until this
                     // wave the lattice re-resolved the field NAME on every
                     // ask -- the same second door the method calls had.
+                    @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, @field_owner(owner), t.text)
                     @record(e, @field_under(owner, @fres.field_type(@ctx.fields, @field_owner(owner), t.text)))
                 }
             }
@@ -896,13 +909,13 @@ fn Checker mut @type_expr(e Node) -> () {
         // this typist, the match precedent).
         @type_handler_lit(e)
     } else if k == NodeKind.ClosureLit {
-        // A CLOSURE LITERAL reaches this dispatcher only when NO door with a
-        // signature claimed it (E.11 wave): the call's argument slot is typed
-        // by `@type_arg_expecting` before this chain runs, and `on_timeout:`
-        // by `@type_supervised_value`. Refuse by name here -- the `Try`
-        // precedent: a form admitted by `is_expr_kind` must have its own
-        // refusal door, or the walk that gates on that list never reaches it.
-        @report_first_leaf_of(branch_children(e), CLOSURE_LIT_POSITION_MSG)
+        // A written function type constrains the literal. Without one only
+        // a nullary closure has all parameter types available here.
+        if @fn_slot(@value_expect) {
+            @type_closure_lit(e, @value_expect)
+        } else {
+            @type_local_closure(e)
+        }
     } else {
         // The kinds `is_expr_kind` admits and this chain does not name are
         // Lit and MatchExpr, and neither has work HERE: a literal's type is

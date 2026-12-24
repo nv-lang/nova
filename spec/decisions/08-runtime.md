@@ -1633,6 +1633,8 @@ case для `gc.<method>()` member-call'ов).
 
 ## D41. Static-функции есть, static-состояния нет
 
+**Э6 плана 279.** Исключения для переменных модуля исчерпывающе перечислены в D518. Статических полей у типа это не вводит.
+
 ### Что
 У типа есть **static-функции** (`fn Type.name(...)`), но **нет
 static-полей**, **нет static-переменных**, **нет static initializer'ов**.
@@ -1859,7 +1861,7 @@ fn main() {
 > `str.from_debug(v)` как legal bootstrap-конверсию (D35) — asymmetric с (в):
 > `char @to_str()` уже существовал РЯДОМ с `str.from(char)`, давая ДВА входа для
 > одной операции («скаляр → строка»), нарушая D9. Plan 174.2 закрывает разрыв:
-> единственный публичный вход — bare-T blanket `fn[T] T @to_str() -> str =>
+> единственный публичный вход — bare-T blanket `fn gen[T] @to_str() -> str =>
 > "${@}"` (std/runtime/string/core.nv), специализируемый конкретными
 > перегрузками (`[]u8 @to_str() -> Result[str, Utf8Error]` — decode, другая
 > arity/семантика; `char`/`str` — покрыты blanket'ом без явного override).
@@ -2394,7 +2396,7 @@ ro n = magnitude.abs()
 
 > **Амендмент (Plan 200 Step 0, 2026-07-16, владелец): `@clamp` — бланкет над
 > `Ints`.** Конкретный `int @clamp(lo int, hi int)` retracted; заменён на
-> `fn[T Ints] T @clamp(lo T, hi T) -> T` (std/src/prelude/protocols.nv, тот же
+> `fn gen[T Ints] @clamp(lo T, hi T) -> T` (std/src/prelude/protocols.nv, тот же
 > D310 type-set `Ints`, что и Plan 206 `@checked_*`/`@saturating_*`/
 > `@wrapping_*` — D423) — один бланкет вместо per-width конкретных методов,
 > покрывает i8..i64/u8..u64/int/uint. Контракт байт-идентичен старому: `@ <
@@ -3157,6 +3159,11 @@ runtime реализует zero-cost `debug_assert` в release; bootstrap
 ---
 
 ## D82. `external fn` — функции с runtime-implementation
+<a name="current-d82"></a>
+<!-- feature: runtime; revised-by: D282; revises: - -->
+
+> Синтаксис объявлений функций ниже исторический. По [D282](#current-d282)
+> для функций рантайма действует только `extern "nova" fn`.
 
 ### Что
 
@@ -8100,7 +8107,7 @@ str-метод НЕ видит priv-поля **Vec** (другой тип) — �
 | Метод | Сигнатура | Роль |
 |-------|-----------|------|
 | `from_raw_parts` (см. поправку ниже) | `Vec[T].from_raw_parts(ptr *T, len int, cap int) -> Self` | строит `Vec` из сырого `(ptr,len,cap)` триплета; единственный sanctioned вход (priv-поля закрыты для чужих модулей) |
-| `as_ptr` | `Vec[T] @as_ptr() -> *T` / `mut @as_ptr() -> *mut T` | публичный data-ptr геттер (recv-mut overload отдаёт writable `*mut T`) |
+| `ptr` | `Vec[T] @ptr() -> *T` / `mut @ptr() -> *mut T` | публичный data-ptr геттер (recv-mut overload отдаёт writable `*mut T`) |
 | `into_raw` | `Vec[T] consume @into_raw() -> *mut T` | инверс `from_raw_parts`: потребляет Vec-обёртку (D133), отдаёт writable raw-буфер для zero-copy reuse |
 
 > **ПОПРАВКА (D372-amend1, форс-фикс 2026-07-12, `[M-vec-new-static-arity-overload]` закрыт).**
@@ -8674,13 +8681,15 @@ Dedicated `E_INFINITE_TYPE`-диагностика для genuinely-infinite val
 ---
 
 ## D282 (NEW) — `extern "nova" fn` / `extern "C" fn` — двух-ABI синтаксис для FFI (Plan 91.12 Ф.-1)
+<a name="current-d282"></a>
+<!-- feature: runtime; revised-by: -; revises: D82 -->
 
 **Source:** Plan 91.12 Ф.-1, 2026-06-15. **Status:** ✅ ACTIVE.
 **Связь:** [D82](#d82-external-fn--функции-с-runtime-implementation), [D126](03-syntax.md#d126), [Plan 91.12](../../docs/plans/91.12-net-effect-and-hardening.md).
 
 ### Мотивация
 
-`external fn` (D82) всегда добавляет `nova_fn_` prefix к C-имени — это правильно для
+Прежняя форма `external fn` (D82) добавляла `nova_fn_` prefix к C-имени — это правильно для
 runtime-функций (они живут в `nova_rt/*.h` под именем `nova_fn_<name>`), но неприемлемо для
 функций из сторонних C-библиотек, где нужен вызов `foo()` напрямую без оберток.
 
@@ -8689,7 +8698,7 @@ runtime-функций (они живут в `nova_rt/*.h` под именем `
 ### Синтаксис
 
 ```
-ExternFnDecl ::= ['export'] ('extern' AbiStr | 'external') ['unsafe'] 'fn' FnSig
+ExternFnDecl ::= ['export'] 'extern' AbiStr ['unsafe'] 'fn' FnSig
 AbiStr       ::= '"nova"' | '"C"'
 ```
 
@@ -8697,11 +8706,12 @@ AbiStr       ::= '"nova"' | '"C"'
   идентична старому `external fn`. Предназначен для функций в `nova_rt/*.h`.
 - `extern "C" fn bar()` — C library fn; codegen генерирует вызов `bar` (литеральное имя).
   Предназначен для подключения функций из внешних C-библиотек без оберток.
-- `external fn` — legacy alias для `extern "nova" fn`, остаётся валидным.
+- Форма `external fn` из D82 снята. Компилятор отклоняет её с
+  `E_EXTERNAL_FN_RETRACTED`. Для функции рантайма пишут `extern "nova" fn`.
 
 ### Правила
 
-1. Обе формы — bodyless declaration (как `external fn`). Тело запрещено.
+1. Обе формы `extern` объявляют функцию без тела.
 2. **Типы параметров И возврата** `extern "C" fn` должны быть **C-ABI-совместимы**
    (Plan 174.6 M0 amend, 2026-07-04 — прежний список был занижен и местами неверен: `str`, туплы и
    value-records **уже** использует `std/net/ffi.nv`, а `str` ошибочно числился ABI-mismatch).
@@ -9878,3 +9888,12 @@ D442 с амендментом 2026-11-29 (CANCEL на безопасном вы
 после callback — урок №2086), std (`std/src/net/effect.nv`), тесты на loopback
 (неслушающий адрес → `TimedOut` за срок; слушающий → успех; нулевая
 длительность; отмена областью → CANCEL по D442), паритет Карины.
+
+---
+
+## D518. Состояние модуля и локальные хранилища потоков
+<a name="current-d518"></a>
+<!-- feature: runtime; revised-by: -; revises: D184 -->
+
+На переменной модуля `#thread(main)` задаёт один экземпляр с созданием, доступом и очисткой на главном потоке. Для типа `#thread(main)` это следует из типа. `#thread(local)` задаёт по экземпляру на поток ОС и несовместим с типом главного потока. Значение типа `#thread(same)` требует установленного владельца каждого слота. Первый читатель не выбирает владельца общей переменной.
+После миграции чтение обращается к новому слоту. Адрес локального слота не переживает смену потока или разрушение слота. Повторный вход и приостановка не допускают пересекающихся изменяемых заимствований. Обычный разделяемый изменяемый слот запрещён. Внутренняя синхронизация значения сама по себе не разрешает замену слота.

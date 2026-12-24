@@ -184,7 +184,7 @@ impl<'a> Analyzer<'a> {
                 for e in lhs { self.walk_expr(cur, recv, e); }
                 for e in rhs { self.walk_expr(cur, recv, e); }
             }
-            Stmt::Return { value: Some(v), .. } => self.walk_expr(cur, recv, v),
+            Stmt::Return { value: Some(v), .. } | Stmt::Break { value: Some(v), .. } => self.walk_expr(cur, recv, v),
             Stmt::Return { value: None, .. } => {}
             Stmt::Throw { value, .. } => self.walk_expr(cur, recv, value),
             Stmt::Defer { body, .. } => self.walk_expr(cur, recv, body),
@@ -201,7 +201,7 @@ impl<'a> Analyzer<'a> {
             Stmt::Calc { steps, .. } => {
                 for st in steps { self.walk_expr(cur, recv, &st.expr); }
             }
-            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+            Stmt::Break { .. } | Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         }
     }
 

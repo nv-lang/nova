@@ -1,0 +1,16 @@
+// EXPECT_STDOUT none ok
+module standalone.rc6_callback_none
+import std.fs.{Fs}
+import std.os.{Proc}
+
+fn probe(cb fn() Fs Proc -> Option[str]) Fs Proc -> bool {
+    match cb() {
+        Some(_) => false
+        None => true
+    }
+}
+
+fn main() Fs Proc Io -> () {
+    assert(probe(fn() Fs Proc -> Option[str] { None }))
+    println("none ok")
+}

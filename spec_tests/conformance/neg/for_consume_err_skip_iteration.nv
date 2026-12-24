@@ -7,7 +7,7 @@ module neg.for_consume_err_skip_iteration
 type Transaction consume {
     id int,
 }
-fn Transaction consume @commit() -> () { () }
+fn Transaction consume @commit() -> () { consume @ }
 
 test "for consume — skip consume in arm → D156-iter-not-consumed" {
     ro txs = [Transaction { id: 1 }, Transaction { id: 2 }]

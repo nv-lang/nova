@@ -1,3 +1,9 @@
+# 2026-12-20: Rows 2600 and 2601 block Oracle 0.1.19 pending inferred Result and partial handler acceptance (218 -> 220).
+# 2026-12-20: Rows 2595-2598 cover record-literal ownership and three Carina safety gaps. Four additional blockers pending acceptance.
+# 2026-12-20: Row 2594 blocks the tag pending HTTP and handler acceptance (213 -> 214).
+# 2026-12-20: Row 2593 blocks 0.1.19 pending D485 contextual typing (212 -> 213).
+# 2026-12-20: Row 2592 blocks the tag until joint CI verifies nested ownership transfer (211 -> 212).
+# 2026-12-20: Oracle 0.1.19: 2572-2577 and 2583 await joint CI, 2590 awaits nested Result and SDL acceptance. Blockers 203 -> 211, no waiver.
 # 2026-12-15: rows 2307-2309, nested JSON objects, invalid array output and nvchan count mismatch. Open blockers 123 -> 126 pending acceptance.
 # 2026-12-14: reg 2197 closed by exact 0.1.15 released-package checks and six flagship builds; measured blockers 124 -> 123. No inherited waiver.
 # 2026-12-14: reg 2229 records late deadline registration and hidden active ancestor; measured blockers 123 -> 124 pending unified gate.
@@ -1757,7 +1763,36 @@ no_caveat=0
 # 2343: late contender in the park mutex test.
 # 2344: generic substitution mismatch.
 # 2344: C field type checked in both orders, 380 pipeline checks passed.
-blockers=123
+# Oracle 0.1.19: measured 123 -> 133. Count D119, D497, D199, callback and D214
+# integration blockers explicitly (2432, 2434, 2436-2437, 2443, 2445, 2448-2452).
+# Two additional open integration blockers, 2456 and 2457, cover associated types and protocol resolution.
+# Row 2458 blocks the tag until the combined D119 and D264 native checks pass.
+# RC8: row 2483, incomplete match in statement position (136 -> 137).
+# RC8: row 2486, D216 local storage lifetime (137 -> 138).
+# RC8: row 2486 closed by ca48ca045 (138 -> 137).
+# RC8: close 2483 and open 2488 for inferred generic sums (137 unchanged).
+# RC8: close 2488 after the generic constructor fix (137 -> 136).
+# RC8: D381 module identity and dispatch, 2490 and 2491.
+# RC8: supervised differential findings 2492 and 2493.
+# RC8: close 2491, 2492 and 2493 after integrated checks.
+# RC8: close 2490 after checking both C paths.
+# 136 -> 159: count existing lowercase verdicts 2423-2425, 2428-2430, 2453, 2499 (+8).
+# Oracle 2500-2501, 2505-2509, 2511-2518 (+15). Carina-only 2502-2504 and 2510 excluded.
+# 019 rows 2541-2543 await joint CI: D478 owner, scoped handlers and the callable field fixture.
+# Rows 2544-2546: callable fields, unit results and rejected close submission await CI.
+# 2547-2548: owner propagation and Exclusive boundary, both pending acceptance.
+# 2550: generic receiver arguments. 2549: handler cursor checks.
+# 2551-2553: nested spawn and two blanket method C generation cases.
+# 2554-2555: compiler replacement cache and anonymous record emission.
+# 2556 reproduced on Oracle before D514. 2557 tracks Carina Result provenance.
+# 2562: Oracle accepts incompatible primitive throw payloads.
+# 2563 Oracle default method blocks release. 2564 Carina module collision tracked separately.
+# 2566 and 2567: aggregator gate, integer intrinsics and callable effects.
+# 2568-2570: owner payload, constant imports and Carina indexed writes.
+# 2571: MSVC rejects a GNU expression in throw payload boxing.
+# 0.1.19: 219 plus 2637 (lost D511 items pending CI) and 2638 (wrong generic arguments).
+# Row 2640: POSIX detached stack lifetime awaits integrated CI.
+blockers=222
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed

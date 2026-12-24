@@ -1,0 +1,36 @@
+// EXPECT_STDOUT 18446744073709551614 9223372036854775807 9223372036854775808 255 1 255 18446744073709551614 1 ok
+module standalone.d485_const_wide
+// A computed constant is the exact value it names: a lexeme above i64::MAX is
+// read as the u64 it was written as, and only the value takes the position.
+fn u64_minus_one() -> u64 {
+    loop { break 18446744073709551615 - 1 }
+}
+fn u64_half() -> u64 => loop { break 18446744073709551615 / 2 }
+fn u64_above_i64() -> u64 {
+    loop { break 9223372036854775807 + 1 }
+}
+fn chain(f bool) -> u8 {
+    loop { break if f { 300 - 45 } else { 1 } }
+}
+fn nested(f bool) -> u8 {
+    loop { break if f { loop { break 255 + 0 } } else { 1 } }
+}
+fn wide_payload() -> Option[u64] {
+    loop { break Some(18446744073709551615 - 1) }
+}
+fn main() Io -> () {
+    ro a = u64_minus_one()
+    ro b = u64_half()
+    ro c = u64_above_i64()
+    ro d1 = chain(true)
+    ro d2 = chain(false)
+    ro e = nested(true)
+    ro f = wide_payload()
+    assert(a == 18446744073709551614)
+    assert(a > 9223372036854775807 && a < 18446744073709551615)
+    assert(b == 9223372036854775807 && c == 9223372036854775808)
+    assert(c > 9223372036854775807 && !(c < 0))
+    assert(d1 == 255 && d2 == 1 && e == 255)
+    assert(f == Some(18446744073709551614))
+    println("${a} ${b} ${c} ${d1} ${d2} ${e} ${f ?? 0} ${u64_minus_one() - 18446744073709551613} ok")
+}

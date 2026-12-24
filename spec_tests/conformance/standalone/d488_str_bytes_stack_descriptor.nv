@@ -90,7 +90,7 @@ fn d488_take(b []u8) -> int => b.len()
 fn d488_generic[T](b []u8, x T) -> int => b.len()
 
 // The view is the second parameter: it arrives by name.
-fn d488_named(first int, view []u8) -> int => view.len() + first - 1
+fn d488_named(first int = 0, view []u8 = []) -> int => view.len() + first - 1
 
 // Reads its argument on place. Its name is also a local closure's, in one frame.
 fn d488_keep(b []u8) -> () { assert(b.len() > 0) }
@@ -102,7 +102,7 @@ fn D488Box mut @keep(b []u8) -> () { @kept = b }
 fn d488_relay(mut box D488Box, b []u8) -> () { box.keep(b) }
 
 // Keeps its parameter in the receiver; the view arrives by name.
-fn D488Box mut @keep_named(b []u8) -> () { @kept = b }
+fn D488Box mut @keep_named(b []u8 = []) -> () { @kept = b }
 
 fn d488_frame_byname(mut box D488Box, s str) -> () { box.keep_named(b: s.bytes()) }
 

@@ -319,9 +319,8 @@ fn instance_body(ctx Ctx, t TyId) -> str {
 /// record's instance body, and a generic sum's in a STATIC symbol
 /// (`c_static_symbol`), the one place the oracle spells a sum that way.
 fn applied_body_text(ctx Ctx, t TyId) -> str {
-    ro head = decl_of_ty(ctx, t)
     consume s = StringBuilder.new(cap: 64)
-    s.append(head.name)
+    s.append(program_head_name(ctx, t))
     s.append("____")
     for i in 0..ctx.tys.arg_count(t) {
         if i > 0 {
@@ -379,14 +378,15 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         // used to be the second answer, an ice after a green check.
         TkNewtype => instance_arg_spelling(ctx, representation_of(ctx, a))
         TkTuple => ice_at(
-            "novac/src/sem/mangle_instance.nv:381",
+            "novac/src/sem/mangle_instance.nv:380",
             "mangle: a structural term as an instance argument — its in-name spelling is not measured on the shell")
         TkPtr => ice_at(
-            "novac/src/sem/mangle_instance.nv:384",
+            "novac/src/sem/mangle_instance.nv:383",
             "mangle: a POINTER as an instance argument — its in-name spelling is not measured on the shell")
-        TkFn => ice_at(
-            "novac/src/sem/mangle_instance.nv:387",
-            "mangle: a FUNCTION type as an instance argument — its in-name spelling is not measured on the shell (task 134)")
+        // A closure travels as NovaClosBase*, but that layout erases both
+        // parameter and result types. This case previously iced (#2504).
+        // Use the callable tag for the new Carina-only specialization.
+        TkFn => fn_tag(ctx, a, []TyId.new())
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). An effect has no in-name spelling.
         TkEffect => ice_at(

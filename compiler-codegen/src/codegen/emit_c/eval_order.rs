@@ -104,6 +104,28 @@ fn is_hoistable(e: &Expr) -> bool {
 }
 
 impl super::CEmitter {
+    /// A call can live entirely in a C expression, with no emitted statements.
+    /// C may evaluate it after its siblings. Look through eager operands only:
+    /// a closure body does not execute at the point where the closure is made.
+    pub(super) fn inline_call(&self, e: &Expr) -> bool {
+        match &e.kind {
+            // A captured precondition value has already been evaluated.
+            ExprKind::Call { .. } => !self.old_snapshots.contains_key(&(e as *const Expr as usize)),
+            ExprKind::Member { obj, .. } | ExprKind::TurboFish { base: obj, .. }
+            | ExprKind::As(obj, _) | ExprKind::Is(obj, _)
+            | ExprKind::Unary { operand: obj, .. } => self.inline_call(obj),
+            ExprKind::Index { obj, index } => self.inline_call(obj) || self.inline_call(index),
+            ExprKind::Binary { left, right, .. } => self.inline_call(left) || self.inline_call(right),
+            _ => false,
+        }
+    }
+
+    fn is_scalar_read(&self, op: &Expr) -> bool {
+        let ty = self.infer_expr_c_type(op);
+        Self::is_typed_integer(&ty) || matches!(ty.as_str(),
+            "nova_int" | "int64_t" | "nova_bool" | "nova_float" | "float" | "double" | "nova_str")
+    }
+
     /// #1627, the door for a call. Operands in evaluation order: the receiver
     /// of a method call, then the arguments. When an operand after the first
     /// may write statements, every hoistable operand up to and including the
@@ -128,14 +150,41 @@ impl super::CEmitter {
         for a in args {
             ops.push(a.expr());
         }
-        let Some(last) = ops.iter().rposition(|o| may_write_statements(o)) else { return Ok(None) };
-        if last == 0 {
+        // #685 (D484). Even a plain identifier can observe a preceding
+        // call's effect (a counter copied by value). Finish such calls
+        // before the next observable operand, including another inline call.
+        let statement = ops.iter().rposition(|o| may_write_statements(o)).filter(|i| *i != 0);
+        // A resolved nullary constructor or a literal has no storage to
+        // read. Keep earlier payloads in their contextual type until there
+        // is a real ordering boundary (e.g. Some(None) before None).
+        let last_read = ops.iter().rposition(|o| match &o.kind {
+            ExprKind::Ident(name) => self.var_types.contains_key(name)
+                || self.current_fn_param_typerefs.contains_key(name),
+            _ => !is_literal(o),
+        }).unwrap_or(0);
+        let last_call = ops.iter().rposition(|o| self.inline_call(o)).unwrap_or(0);
+        if statement.is_none() && last_call == 0 && !(last_read > 0 && self.inline_call(ops[0])) {
             return Ok(None);
         }
+        // Read scalar arguments before a later call can change their
+        // source. Reuse the normal by-reference lowering: mut parameters
+        // need the original place, as do method receivers.
+        let refs = if last_call > offset {
+            let wrapped = self.synthesize_inout_refargs(func, args, e.id);
+            self.synthesize_method_byref_at_callsite(func, wrapped.as_deref().unwrap_or(args))
+                .or(wrapped)
+        } else {
+            None
+        };
         let mut hoisted: Vec<Option<Expr>> = vec![None; ops.len()];
-        for (i, op) in ops.iter().enumerate().take(last + 1) {
-            if is_hoistable(op) {
-                hoisted[i] = Some(self.hoist_operand(op)?);
+        for (i, op) in ops.iter().enumerate() {
+            let before_read = i < last_read && self.inline_call(op);
+            let snapshot = i >= offset && i < last_call
+                && op.id.is_set() && is_place(op)
+                && !matches!(refs.as_deref().unwrap_or(args)[i - offset].expr().kind, ExprKind::RefArg(_))
+                && self.is_scalar_read(op);
+            if snapshot || ((before_read || statement.is_some_and(|last| i <= last)) && is_hoistable(op)) {
+                hoisted[i] = Some(self.hoist_operand(op, i < offset)?);
             }
         }
         // Nothing moved: the call is unchanged, and rebuilding it would only
@@ -173,9 +222,40 @@ impl super::CEmitter {
     }
 
     /// Evaluate `op` now into a temporary and return the name as an expression.
-    fn hoist_operand(&mut self, op: &Expr) -> Result<Expr, String> {
+    fn hoist_operand(&mut self, op: &Expr, receiver: bool) -> Result<Expr, String> {
         let c = self.emit_expr(op)?;
-        let ty = self.infer_expr_c_type(op);
+        // A nominal callback is a closure pointer with a distinct method
+        // set. Its checked identity survives staging even when several
+        // imports declare a factory with the same spelling (D484, #90).
+        let mut checked = self.channel_arg_rt(op);
+        while let Some(crate::types::ResolvedType::Readonly(inner)) = checked {
+            checked = Some(*inner);
+        }
+        let nominal = match &checked {
+            Some(crate::types::ResolvedType::Named { name, .. }) => {
+                // A factory need not export the name of the type it returns.
+                // Resolve the name in the chosen declaration's file (P27/P35).
+                let fid = self.resolved_callees.get(&op.id)
+                    .map(|decl| decl.file_id).or_else(|| self.ref_file());
+                self.fn_newtype_sigs.get(&self.type_key_in(fid, name)).cloned()
+            }
+            _ => None,
+        };
+        let ty = if nominal.is_some() {
+            "void*".to_string()
+        } else if let ExprKind::Call { func, args, trailing } = &op.kind {
+            if let Some(constructor) = self.qualified_variant_ctor_as_bare(func) {
+                // Use the same constructor spelling as emit_call (#716).
+                let mut bare = op.clone();
+                bare.kind = ExprKind::Call { func: Box::new(constructor),
+                    args: args.clone(), trailing: trailing.clone() };
+                self.infer_expr_c_type(&bare)
+            } else {
+                self.infer_expr_c_type(op)
+            }
+        } else {
+            self.infer_expr_c_type(op)
+        };
         if ty.trim().is_empty() || ty.trim() == "void" {
             return Err(format!(
                 "internal: #1627 evaluation order -- an operand precedes a form that \
@@ -183,24 +263,51 @@ impl super::CEmitter {
                 ty
             ));
         }
-        // A value-record fluent `-> @` call yields a pointer to its receiver
-        // (`NovaValue_X*`) while its Nova type is the value: reading it is a
-        // dereference (Р5), the same conversion a `ro` binding applies.
-        let c = if self.is_fluent_value_ptr_for_target(op, &ty) { format!("(*({}))", c) } else { c };
+        // A fluent value call returns the receiver's address even when
+        // its inferred type is the record. Keep the address for another
+        // method. A by-value argument reads the record at this point.
+        let value_ty = if self.starred_value_is_place(op, &ty) {
+            ty.strip_suffix('*').unwrap_or(&ty)
+        } else {
+            &ty
+        };
+        let (ty, c) = if self.is_fluent_value_ptr_for_target(op, value_ty) {
+            if receiver {
+                (format!("{value_ty}*"), c)
+            } else {
+                (value_ty.to_owned(), format!("(*({c}))"))
+            }
+        } else {
+            (ty, c)
+        };
         let tmp = self.fresh_tmp();
         self.line(&format!("{} {} = {};", ty, tmp, c));
+        // A temporary has no source ExprId. Keep a returned callback's
+        // declared signature: its C closure alone erases protocol adapters.
+        let nominal_callback = nominal.is_some();
+        if let Some(signature) = nominal.or_else(|| self.callback_expr_type(op)) {
+            self.current_fn_param_typerefs.insert(tmp.clone(), signature);
+        }
+        // A fluent value call can be staged before a later read (#685).
+        // Keep its checked place distinct from a raw pointer with the
+        // same C spelling. Later calls may still mutate that place.
+        let value_place = self.starred_value_is_place(op, &ty);
         self.var_types.insert(tmp.clone(), ty);
-        Ok(Expr::new(ExprKind::Ident(tmp), op.span))
+        let mut value = Expr::new(ExprKind::Ident(tmp), op.span);
+        if nominal_callback || value_place {
+            value.id = op.id;
+        }
+        Ok(value)
     }
 
     /// #1627, the door for `obj[index]`: the index arm emits the index BEFORE
     /// the base, so statements the index writes ran before a base with an
     /// effect. Such a base is evaluated first, into a temporary.
     fn order_index_operands(&mut self, e: &Expr, obj: &Expr, index: &Expr) -> Result<Option<Expr>, String> {
-        if !may_write_statements(index) || !is_hoistable(obj) {
+        if !(may_write_statements(index) || self.inline_call(obj) && !is_literal(index)) || !is_hoistable(obj) {
             return Ok(None);
         }
-        let base = self.hoist_operand(obj)?;
+        let base = self.hoist_operand(obj, false)?;
         Ok(Some(Expr {
             kind: ExprKind::Index { obj: Box::new(base), index: Box::new(index.clone()) },
             span: e.span,
@@ -313,7 +420,7 @@ mod tests {
         assert!(!may_write_statements(&call("f", vec![id("x"), e(ExprKind::IntLit(1))])));
         assert!(!may_write_statements(&id("x")));
         // A kind the predicate does not name answers "yes" (over-approximation).
-        assert!(may_write_statements(&e(ExprKind::Block(crate::ast::Block { stmts: vec![], trailing: None, span: Span::default(), is_unsafe: false }))));
+        assert!(may_write_statements(&e(ExprKind::Block(crate::ast::Block { stmts: vec![], trailing: None, span: Span::default(), placement: None, is_unsafe: false }))));
     }
 
     #[test]

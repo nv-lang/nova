@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D441 and D493, p279_origin/p2547_receiver_cross and p2547_receiver_return.
+// Role: exercise the static receiver proof with complementary field origins.
+// Used by: the novac.check module tests.
+// Guarded by: check-novac-module-tests.
+module novac.check
+
+import ../source.{SourceText}
+import ../lex.{lex}
+import ../parse.{parse}
+import ../sem.{collect, InteropTable}
+import ../tree.{Node}
+
+/// Exercise the static proof independently of the scalar entry ABI.
+fn receiver_verdict(method str, body str) -> str {
+    ro header = "module m\n#owner_create(current)\nextern \"C\" fn make() SameThread -> i32\n"
+    ro contract = "#owner_use(h)\nextern \"C\" fn touch(h i32) SameThread -> ()\nextern \"C\" fn raw() -> i32\n"
+    ro entry = "#os_thread\nfn work(x i32) -> () => ()\ntype Pair value { ro h i32, ro other i32 }\n"
+    ro start = "fn main() -> () {\n    ro b = Pair{ other: raw(), h: make() }\n"
+    ro prefix = "${header}${contract}${entry}${method}\n${start}    "
+    ro text = "${prefix}${body}\n}\n"
+    ro tree = parse(lex(text))
+    ro ctx = collect(tree, []Node.new(), InteropTable.new())
+    ro (diags, _) = check(tree, SourceText { text }, ctx, static_only: true)
+    if diags.len() == 0 { return "" }
+    assert(diags.len() == 1, "one failed obligation should have one diagnostic")
+    assert(diags[0].lo >= prefix.byte_len(), "a receiver obligation belongs to the calling expression")
+    diags[0].code
+}
+
+test "a receiver field carries its own origin through returns and transfers" {
+    ro pass = "fn Pair @go(x i32) -> () => work(x)"
+    assert(receiver_verdict(pass, "b.go(raw())") == "")
+    assert(receiver_verdict(pass, "b.go(make())") == "E_OWNER_PROOF")
+    assert(receiver_verdict("fn Pair @go() -> () => work(@h)", "b.go()") == "E_OWNER_PROOF")
+    assert(receiver_verdict("fn Pair @take() -> i32 => @h", "work(b.take())") == "E_OWNER_PROOF")
+    assert(receiver_verdict("fn Pair @take() -> i32 => @other", "work(b.take())") == "")
+    assert(receiver_verdict("fn Pair @read() SameThread -> () => touch(@h)", "b.read()") == "")
+    assert(receiver_verdict("fn Pair @read() SameThread -> () => touch(@other)", "b.read()") == "E_OWNER_PROOF")
+}
+
+test "a method visited on a proven receiver must also check a factory result" {
+    ro choose = "fn choose(a Pair, b Pair) -> Pair { if true { a } else { b } }"
+    ro methods = "${choose}\nfn Pair @visit() SameThread -> () => touch(@h)"
+    ro mixed = "b.visit()\n    ro a = Pair{ other: make(), h: raw() }\n    choose(a, b).visit()"
+    assert(receiver_verdict(methods, mixed) == "E_OWNER_PROOF")
+}
+
+/// Supply the prelude sum and no C shell. Only a static proof may use this instance.
+fn result_verdict(expr str, body str, static_only bool) -> str {
+    ro prelude = parse(lex("module prelude\nexport type Result[T consume, E consume] enum Ok(T) | Err(E)\n"))
+    ro header = "module m\n#owner_create(current)\nextern \"C\" fn make() SameThread -> i32\n"
+    ro contract = "#owner_use(h)\nextern \"C\" fn touch(h i32) SameThread -> ()\nextern \"C\" fn raw() -> i32\n"
+    ro entry = "#os_thread\nfn work(x i32) -> () => ()\n"
+    ro open = "fn open(x bool) SameThread -> Result[i32, i32] {\n    ${expr}\n}\n"
+    ro text = "${header}${contract}${entry}${open}fn main() -> () {\n    ro h = raw()\n    ${body}\n}\n"
+    ro tree = parse(lex(text))
+    ro ctx = collect(tree, []Node.of(prelude), InteropTable.new())
+    ro (diags, _) = check(tree, SourceText { text }, ctx, static_only: static_only)
+    if diags.len() == 0 { return "" }
+    diags[0].code
+}
+
+test "Result payloads stay local to the selected variant and its arm" {
+    ro good = "if x { Ok(make()) } else { Err(raw()) }"
+    ro visit = "match open(true) {\n        Ok(h) => { touch(h) }\n        Err(_) => {}\n    }"
+    ro send = "match open(true) {\n        Ok(h) => { work(h) }\n        Err(_) => {}\n    }"
+    assert(result_verdict(good, visit, true) == "")
+    assert(result_verdict(good, visit, false) == "E_NOVAC_SUBSET")
+    assert(result_verdict(good, send, true) == "E_OWNER_PROOF")
+    assert(result_verdict(good, "${visit}\n    touch(h)", true) == "E_OWNER_PROOF")
+    assert(result_verdict("if x { Ok(raw()) } else { Err(make()) }", visit, true) == "E_OWNER_PROOF")
+    assert(result_verdict("if x { return Ok(raw()) }\n    Ok(make())", visit, true) == "E_OWNER_PROOF")
+}

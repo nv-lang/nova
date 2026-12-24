@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2638_default_result_neg
+
+type Signal[T] { v T }
+type Attributes { mut count int }
+
+fn Attributes mut @signal(initial str, name str = "") -> Signal[str] => { v: initial }
+fn Attributes mut @signal(initial bool, name str = "") -> Signal[bool] => { v: initial }
+
+fn take(s Signal[bool]) -> bool => s.v
+
+fn main() Io {
+    mut editor Attributes = { count: 0 }
+    ro title = editor.signal("x")
+    // nova:expect E7301 -- the default does not change the result to Signal[bool]
+    println("${take(title)}")
+}

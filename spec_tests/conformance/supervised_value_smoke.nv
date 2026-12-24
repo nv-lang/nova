@@ -1,5 +1,6 @@
 // Plan 173.1 Ф.1 smoke: supervised{} — value-expression.
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 
 import std.concurrency.nvchan.{Chan}
 import std.time.duration

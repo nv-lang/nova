@@ -1,0 +1,17 @@
+// EXPECT_STDOUT aborted
+module p279_parallel.token
+
+fn main() Io -> () {
+    ro token = CancelToken.new()
+    ro result = supervised(cancel: token) {
+        ro values = parallel for i in 0..64 {
+            if i == 0 { token.cancel() }
+            i
+        }
+        values.len()
+    }
+    match result {
+        Finished(n) => print("unexpected ${n}")
+        Aborted => print("aborted")
+    }
+}

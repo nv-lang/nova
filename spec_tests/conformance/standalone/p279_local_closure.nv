@@ -1,0 +1,7 @@
+// EXPECT_STDOUT 42
+module standalone.p279_local_closure
+
+fn main() Io -> () {
+    ro f = || 42
+    println(f())
+}

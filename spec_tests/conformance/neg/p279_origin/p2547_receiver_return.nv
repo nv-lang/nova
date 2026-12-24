@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] transfer
+module p279_origin.p2547_receiver_return
+
+#thread(create, same)
+extern "C" fn make() SameThread -> i32
+#thread(use, h)
+extern "C" fn touch(h i32) SameThread -> ()
+extern "C" fn raw() -> i32
+type Boxed value { ro h i32 }
+
+fn Boxed @handle() -> i32 => @h
+#thread(new)
+fn work(x i32) -> () => ()
+fn main() -> () {
+    ro b = Boxed{ h: make() }
+    // nova:expect E_OWNER_PROOF -- returning a field preserves its owner
+    work(b.handle())
+}

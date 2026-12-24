@@ -6,7 +6,7 @@ module neg.d188_v3_closure_capture_neg
 
 type MoRes4 consume { id int }
 fn MoRes4 consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn MoRes4 consume @dispose() -> () { }
+fn MoRes4 consume @dispose() -> () { consume @ }
 
 fn mo4_call_closure(f fn() -> int) -> int => f()
 

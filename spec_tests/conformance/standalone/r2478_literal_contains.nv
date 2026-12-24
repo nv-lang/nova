@@ -1,0 +1,50 @@
+// EXPECT_STDOUT ABC ok
+module standalone.r2478_literal_contains
+
+import std.prelude.protocols.{Equal}
+
+type OtherKey value { id int }
+
+type LiteralKey value {
+    id int
+    tag str
+}
+
+// Deliberately different from field-wise equality.
+fn LiteralKey @equal(other LiteralKey) -> bool => @id == other.id
+
+fn has_key(k LiteralKey) -> bool =>
+    [LiteralKey { tag: "x", id: 8 }, LiteralKey { id: 3, tag: "y" }].contains(k)
+
+fn has_dynamic_key(k LiteralKey) -> bool =>
+    [LiteralKey { id: 8, tag: "x" }, k].contains(LiteralKey { id: 4, tag: "z" })
+
+fn mark(s str) Io -> str {
+    print(s)
+    s
+}
+
+fn has_word(v str, needle str) -> bool =>
+    ["", "keep", "drop", v, "sel", "bool"].contains(needle)
+
+fn main() Io {
+    ro before = Mem.alloc_count()
+    assert(has_key(LiteralKey { id: 3, tag: "other" }))
+    assert(!has_key(LiteralKey { id: 4, tag: "y" }))
+    assert(has_dynamic_key(LiteralKey { id: 4, tag: "x" }))
+    assert(["", "keep", "drop"].contains("drop"))
+    assert([-7, 9, 13].contains(-7))
+    assert(![1.25, 2.5].contains(1.5))
+    assert(has_word("extra", "extra"))
+    assert(!has_word("extra", "absent"))
+    assert(Mem.alloc_count() == before)
+
+    // Even a hit on the first element evaluates the entire receiver first.
+    assert(["C", mark("A"), mark("B")].contains(mark("C")))
+    // First use of Vec[OtherKey] must register its receiver for other methods too.
+    assert([OtherKey { id: 2 }].len() == 1)
+    mut owned = [7, 9, 13]
+    owned[0] = 4
+    assert(!owned.contains(7))
+    println(" ok")
+}

@@ -1,0 +1,5 @@
+// no-marker: Imported by the parent fixture.
+module osvalue.leaf
+
+#thread(new)
+export fn relay(x int) -> int => x + 1

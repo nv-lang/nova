@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT a
+// EXPECT_STDOUT column
+// EXPECT_STDOUT c1
+// EXPECT_STDOUT row
+// EXPECT_STDOUT r1
+// EXPECT_STDOUT r2
+// EXPECT_STDOUT c2
+// EXPECT_STDOUT b
+
+// D511 (spec/decisions/03-syntax.md) §2 item 3: a parameter typed as a
+// function returning a marked type is a slot. The block after `)` (D43) is
+// the items body of that closure, taken from the parameter's declared type;
+// slots nest.
+
+module standalone.d511_from_items_slot
+
+#from_items
+type View {
+    label str
+    kids []View
+}
+
+fn View.new(cap int = 0) -> View => { label: "", kids: Vec[View].new(cap: cap) }
+
+fn View mut @push(elem View) -> @ { @kids.push(elem) }
+
+fn Text(s str) -> View => { label: s, kids: [] }
+
+fn Column(children fn() -> View) -> View => { label: "column", kids: children().kids }
+
+fn Row(children fn() -> View) -> View => { label: "row", kids: children().kids }
+
+fn show(v View) Io {
+    println(v.label)
+    for k in v.kids { show(k) }
+}
+
+fn App() -> View {
+    Text("a")
+    Column() {
+        Text("c1")
+        Row() { Text("r1"); Text("r2") }
+        Text("c2")
+    }
+    Text("b")
+}
+
+fn main() Io -> () {
+    show(App())
+}

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: one callee, clean and affine actuals on different calls; the
+// requirement belongs to the call, never to the callee's declaration
+module p2500_transitive_return.clean_actuals_mixed
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn store(task fn() -> ()) -> () { ro _kept = task }
+fn pass_hold(task fn() -> ()) -> () { store(task) }
+fn wrap_clean() -> () { relay(clean) }
+fn via_local() -> () { ro r = relay; r(clean) }
+fn wrap_pinned() -> () { relay(pinned) }
+fn main() Io -> () {
+    supervised {
+        // the callee that refuses `pinned` accepts `clean`
+        spawn { relay(clean) }
+        // through a named wrapper
+        spawn { wrap_clean() }
+        // the callee read through a local name
+        spawn { via_local() }
+        // the affine actual stays in the calling fn: this is its home
+        relay(pinned)
+        wrap_pinned()
+    }
+    print("ok")
+}

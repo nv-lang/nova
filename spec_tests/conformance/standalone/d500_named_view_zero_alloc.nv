@@ -1,0 +1,23 @@
+// EXPECT_STDOUT 0
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d500_named_view_zero_alloc
+
+// D500 norm point 1 ("вид, а не копия"): coercing a fixed array to the
+// read-only `[]T` view allocates NOTHING. The window between the two
+// counter readings (read into bindings, per the 2026-12-06 conventions
+// rule) contains only the view coercion itself; the reader call sits
+// outside the window.
+
+fn reader(xs []int) -> int => xs.len()
+
+fn main() Io {
+    ro a [3]int = [1, 2, 3]
+    ro before = Mem.alloc_count()
+    ro v []int = a
+    ro after = Mem.alloc_count()
+    ro n = reader(v)
+    ro delta = after - before
+    println("${delta}")
+    assert(n == 3)
+    assert(v.len() == 3)
+}

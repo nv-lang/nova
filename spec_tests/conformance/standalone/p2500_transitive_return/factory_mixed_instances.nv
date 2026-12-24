@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: the requirement is the INSTANCE's, not the factory's: an affine
+// consumer elsewhere does not mark the clean instance's returned value.
+module p2500_transitive_return.factory_mixed_instances
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn through(task fn() -> ()) -> fn() -> () {
+    return || { relay(task) }
+}
+fn use_p() -> () {
+    ro g = through(pinned)
+    g()
+}
+fn main() Io -> () {
+    // the affine instance at home
+    supervised { spawn { through(clean)() } }
+    use_p()
+    supervised {
+        // the clean instance: must stay clean
+        spawn { through(clean)() }
+    }
+    print("ok")
+}

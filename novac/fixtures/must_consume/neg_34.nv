@@ -13,10 +13,12 @@ type Tx consume {
 
 fn Tx consume @commit() -> () {
     println("commit ${@id}")
+    consume @
 }
 
 fn Tx consume @rollback() -> () {
     println("rollback ${@id}")
+    consume @
 }
 
 fn Tx @peek() -> int => @id
@@ -29,6 +31,7 @@ type Box consume {
 fn Box consume @close() -> () {
     println(@n)
     @t.commit()
+    consume @
 }
 
 fn main() {

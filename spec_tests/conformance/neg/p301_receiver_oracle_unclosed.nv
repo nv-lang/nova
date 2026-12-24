@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_PARSE
+module neg.p301_receiver_oracle_unclosed
+
+// An unfinished declaration must not leave its parameter behind for the
+// next declaration in the file.
+// nova:expect E_PARSE -- close the declaration before the method name
+fn []gen[T @first() -> int => 1
+fn []gen[U] @second() -> int => 2

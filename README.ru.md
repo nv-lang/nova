@@ -265,9 +265,8 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 
 ## Статус
 
-Оба компилятора публикуются как предварительные выпуски для Windows
-и Linux. Синтаксис и API могут меняться между версиями; шаги миграции
-описаны в заметках о каждом выпуске.
+Oracle доступен для Windows и Linux на x86-64 и macOS на Apple Silicon (ARM64) и Intel (x86-64).
+Предварительные сборки Carina доступны для Windows и Linux. Синтаксис и API могут меняться между версиями.
 
 | Компилятор | Для чего использовать | Выпуск |
 |---|---|---|
@@ -306,10 +305,10 @@ Oracle реализован на Rust. Парсер, проверка типов
 
 ## Установка
 
-1. Скачайте архив Oracle 0.1.19 для Windows x86-64 или Linux x86-64 и
+1. Скачайте архив Oracle 0.1.19 для Windows x86-64, Linux x86-64 или macOS (ARM64 или x86-64) и
    распакуйте его. [Файлы выпуска](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19)
 2. Откройте каталог распакованного архива. В Windows выполните
-   `. .\setup-env.ps1` в PowerShell. В Linux выполните
+   `. .\setup-env.ps1` в PowerShell. В Linux и macOS выполните
    `source ./setup-env.sh` в Bash.
 3. Выполните `nova --version`. Команда должна вывести `nova 0.1.19`.
 4. Для сборки программ установите C-компилятор. Подготовьте первую
@@ -379,7 +378,7 @@ nova doc src/api.nv --test         # run doc-tests
 nova doc src/api.nv --check        # validate (broken links, missing summaries)
 ```
 
-Полный user guide: [docs/nova-doc.md](docs/nova-doc.md).
+Полный user guide: [nova doc](docs/guide/nova-cli.md#nova-doc).
 
 ## SMT-верификация + настройка Z3
 

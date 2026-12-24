@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+// D493 §3: «Локальный вызов на доказанном владельце разрешён без полного
+// запрета». The body of a `#thread(new)` entry owns one dedicated thread:
+// a wrapper carrying `SameThread` is a local call there, and the entry is
+// callable from anywhere (D441 Э5: the entry owns its thread regardless of
+// the caller).
+module standalone.p2500_transitive_unit_os_thread
+
+fn pinned2500() SameThread -> () {}
+fn relay2500(task fn() -> ()) -> () { task() }
+fn wrap2500() -> () { relay2500(pinned2500) }
+
+#thread(new)
+fn work2500() -> () { wrap2500() }
+
+fn main() Io {
+    work2500()
+    supervised {
+        spawn { work2500() }
+    }
+    print("ok")
+}

@@ -21,7 +21,7 @@ type D180MatchTailListener consume {
     id int,
 }
 
-fn D180MatchTailListener consume @close() -> () { () }
+fn D180MatchTailListener consume @close() -> () { consume @ }
 
 fn bind_tail(v int) -> Result[D180MatchTailListener, str] =>
     Ok(D180MatchTailListener { id: v })

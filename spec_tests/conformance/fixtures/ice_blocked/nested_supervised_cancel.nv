@@ -8,6 +8,7 @@
 // when cooperative resume is used on worker thread.
 
 module ice_blocked.nested_supervised_cancel
+import std.runtime.sync.{AtomicBool, AtomicInt}
 test "nested supervised with cancel token — cancel propagates" {
     ro tok = CancelToken.new()
     // Plan 173.3 (D415 §2): Atomic* вместо mut-захвата (E_CONCURRENT_MUT_CAPTURE).

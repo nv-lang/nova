@@ -1,0 +1,25 @@
+// As neg_1, with the boundary deeper: under an `if` in the handled block. The search is lexical.
+
+// NOVAC_EXPECT the handler installed by `with` captures the `mut` binding
+
+module d493_capture_table.neg_2
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn main() Io -> () {
+    mut count = 0
+    ro flag = true
+    supervised {
+        with Counter = effect Counter {
+            read() -> int => { count += 1; count }
+        } {
+            if flag {
+                spawn {
+                    println("${Counter.read()}")
+                }
+            }
+        }
+    }
+}

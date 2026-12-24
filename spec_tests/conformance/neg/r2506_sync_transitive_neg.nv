@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+module neg.r2506_sync_transitive_neg
+import std.concurrency.nvchan.{Chan}
+
+// nova:expect E_UNKNOWN_TYPE -- nvchan imports Mutex for its own implementation
+fn probe(lock Mutex) {}
+
+fn main() {}

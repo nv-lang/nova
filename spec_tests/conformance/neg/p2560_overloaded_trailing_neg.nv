@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_NO_MATCHING_OVERLOAD
+module neg.p2560_overloaded_trailing_neg
+
+fn run(tag int, body fn() -> int) -> int => body()
+fn run(tag str, body fn() -> int) -> int => body()
+
+fn main() -> () {
+    // nova:expect E_NO_MATCHING_OVERLOAD -- the block cannot make a bool tag applicable
+    ro bad = run(true) { 1 }
+}

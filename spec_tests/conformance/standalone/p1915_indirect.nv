@@ -1,0 +1,22 @@
+// EXPECT_STDOUT indirect 7 7 7 7
+module standalone.p1915_indirect
+
+type Measured protocol { @size() -> int }
+type Detailed protocol { @extra() -> int; @size() -> int }
+type Box { width int }
+fn Box @size() -> int => @width
+fn Box @extra() -> int => 5
+
+fn size(x Measured) -> int => x.size()
+fn apply(f fn(Detailed) -> int, x Detailed) -> int => f(x)
+fn maker() -> fn(fn(Detailed) -> int, Detailed) -> int => apply
+fn call(h fn(fn(Detailed) -> int, Detailed) -> int, x Detailed) -> int => h(size, x)
+fn probe(x Detailed) Io -> () {
+    ro h = apply
+    ro f fn(Detailed) -> int = size
+    println("indirect ${h(size, x)} ${maker()(size, x)} ${call(apply, x)} ${f(x)}")
+}
+
+fn main() Io -> () {
+    probe(Box { width: 7 })
+}

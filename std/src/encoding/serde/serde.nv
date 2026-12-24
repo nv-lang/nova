@@ -316,7 +316,7 @@ export fn deser_option[T Deserialize, D Deserializer](mut d D) -> Result[Option[
 
 /// []T → data-model Seq. Deser: length + a per-index sub-cursor.
 #unstable
-fn[T Serialize] []T @serialize[S Serializer](mut s S) -> Result[(), SerError] {
+fn []gen[Serialize] @serialize[S Serializer](mut s S) -> Result[(), SerError] {
     s.begin_seq(@len())?
     for v in @ {
         v.serialize(s)?
@@ -325,7 +325,7 @@ fn[T Serialize] []T @serialize[S Serializer](mut s S) -> Result[(), SerError] {
 }
 
 #unstable
-fn[T Deserialize] []T.deserialize[D Deserializer](mut d D) -> Result[[]T, DeError] {
+fn []gen[T Deserialize].deserialize[D Deserializer](mut d D) -> Result[[]T, DeError] {
     ro n = d.seq_len()?
     mut out []T = []
     for i in 0..n {
@@ -366,9 +366,9 @@ fn HashMap[str, V Deserialize].deserialize[D Deserializer](mut d D) -> Result[Ha
 #unstable
 export type IntString value { ro value int }
 
-fn IntString @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
+export fn IntString @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
 
-fn IntString.deserialize[D Deserializer](mut d D) -> Result[IntString, DeError] {
+export fn IntString.deserialize[D Deserializer](mut d D) -> Result[IntString, DeError] {
     ro text = d.deser_str()?
     if Ok(n) = text.to_int() {
         if n.to_str() == text { return Ok(IntString{ value: n }) }
@@ -380,9 +380,9 @@ fn IntString.deserialize[D Deserializer](mut d D) -> Result[IntString, DeError] 
 #unstable
 export type U64String value { ro value u64 }
 
-fn U64String @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
+export fn U64String @serialize[S Serializer](mut s S) -> Result[(), SerError] => s.serialize_str(@value.to_str())
 
-fn U64String.deserialize[D Deserializer](mut d D) -> Result[U64String, DeError] {
+export fn U64String.deserialize[D Deserializer](mut d D) -> Result[U64String, DeError] {
     ro text = d.deser_str()?
     if Ok(n) = text.to_u64() {
         if n.to_str() == text { return Ok(U64String{ value: n }) }

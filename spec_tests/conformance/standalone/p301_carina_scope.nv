@@ -1,0 +1,34 @@
+// EXPECT_STDOUT 18
+module standalone.p301_carina_scope
+
+type View protocol {
+    @size() -> int
+}
+
+type Label {
+    n int
+}
+
+fn Label @size() -> int => @n
+fn measure(x gen[T View]) -> int {
+    assert(size_of[T]() > 0)
+    x.size()
+}
+
+fn checked(x gen[T View]) -> int
+    requires size_of[T]() > 0 {
+    x.size()
+}
+
+fn gen(gen []int) -> int => gen[0]
+fn gen[View] @touch() -> @ { @size() }
+fn gen[View] @rank() -> int => 0
+fn Label @rank() -> int => 3
+fn gen[View] @add_same(other Self) -> int => @size() + other.size()
+
+fn main() {
+    ro a = Label { n: 3 }
+    ro b = a.touch()
+    assert(gen([7]) == 7)
+    println(measure(a) + checked(b) + b.size() + a.rank() + a.add_same(b))
+}

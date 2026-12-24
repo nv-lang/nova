@@ -1,7 +1,7 @@
 // notslow.nv — Plan 156 slow-lane EDGE fixture.
 // The stem ends with the substring "slow" but NOT with the `_slow`
 // suffix, so it is classified as a NORMAL test: runs by default and
-// under --include-slow, EXCLUDED under --slow-only.
+// under --slow, included under --full.
 
 module spec_tests.conformance
 test "notslow is a normal test" {

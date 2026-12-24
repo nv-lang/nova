@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT b
+// EXPECT_STDOUT d
+// EXPECT_STDOUT d
+
+// D511 (spec/decisions/03-syntax.md), form 2: `#from_items(B)` names a
+// builder. The items go to `B`, and `consume @finish()` yields the value on
+// every normal exit -- here once, for three items collected in a loop.
+
+module standalone.spec_from_items_builder_example
+
+#from_items(ListB)
+type List {
+    items []str
+}
+
+type ListB consume { items []str }
+
+fn ListB.new(cap int = 0) -> Self => { items: Vec[str].new(cap: cap) }
+
+fn ListB mut @push(elem str) -> @ { @items.push(elem) }
+
+// nova:allow W_CONSUME_NAKED_NAME -- D511 requires the builder method named finish
+fn ListB consume @finish() -> List {
+    ro items = @items
+    consume @
+    return List { items }
+}
+
+fn words(flags []bool) -> List {
+    for i in 0..flags.len() {
+        if flags[i] { "b" } else { "d" }
+    }
+}
+
+fn main() Io -> () {
+    ro list = words([true, false, false])
+    println(list.items.len())
+    for w in list.items { println(w) }
+}

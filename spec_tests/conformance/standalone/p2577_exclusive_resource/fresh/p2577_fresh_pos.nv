@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// No. 2577, D493 (0.1.19, No. 2548). A cross-module wrapper declares no
+// marker and is called in two spawn bodies: each call creates its own
+// object (`#exclusive_fresh()`), checks the success, uses and releases it;
+// no other child or the parent continuation touches it before the join, so
+// exclusive access is proven and the call is allowed. The negative side of
+// the same shape over a shared object is `p2577_overlap_neg`.
+//
+// EXPECT_STDOUT ok
+module p2577_exclusive_resource.fresh
+
+import ./leaf
+
+fn main() Io -> () {
+    ro done = Channel[bool].new(2)
+    supervised {
+        spawn { done.tx.send(leaf.relay()) }
+        spawn { done.tx.send(leaf.relay()) }
+    }
+    // The join has happened: both objects are created and released.
+    ro first = done.rx.recv()
+    ro second = done.rx.recv()
+    if !first.unwrap() || !second.unwrap() { panic("object was not released") }
+    print("ok")
+}

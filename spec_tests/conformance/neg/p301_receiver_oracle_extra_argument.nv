@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E_GEN_ARGUMENT_COUNT
+module neg.p301_receiver_oracle_extra_argument
+
+fn []gen[T] @pmap[U](f fn(T) -> U) -> []U => {
+    mut out []U = []U.new(cap: @len())
+    for x in @ { out.push(f(x)) }
+    out
+}
+
+// The element parameter is bound by the receiver and takes no explicit slot.
+fn main() Io -> () {
+    ro xs = [1, 2, 3]
+    // nova:expect E_GEN_ARGUMENT_COUNT -- a receiver parameter takes no explicit slot
+    ro ys = xs.pmap[int, str](fn(x int) -> int => x * 10)
+    println("${ys[1]}")
+}

@@ -29,7 +29,7 @@
 
 module standalone.condvar_state_after_cancel
 
-import std.runtime.sync.{Mutex, Condvar}
+import std.runtime.sync.{AtomicBoolCell, Condvar, Mutex, WaitResult}
 import std.concurrency.nvchan.{Chan}
 import std.time.duration
 

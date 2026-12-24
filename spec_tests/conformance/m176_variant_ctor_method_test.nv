@@ -17,16 +17,10 @@
 // `infer_call_ret_c` and `emit_call`, routing concrete / colliding / generic
 // receivers through the existing Member machinery.
 //
-// SCOPE NOTE — the value produced by a variant-chain method call when the sum
-// NAME COLLIDES (D381) *and* the method name is shared across types is governed
-// by the SEPARATE, PRE-EXISTING defect [M-176-collision-variant-method-dispatch]
-// (backlog-followups.md): the qualified receiver C-type misses `method_overloads`
-// (bare-name-keyed) and falls to a name-keyed last-wins that can pick a foreign
-// same-named method. That defect affects the `ro`-bound form IDENTICALLY —
-// proven flat≡ro (2026-07-14 diagnosis) — so it is NOT introduced by this
-// wave's chain rewrite. Accordingly the colliding axis below locks the invariant
-// this wave OWNS (no P67 panic + flat ≡ ro), while the NON-colliding axes assert
-// full value-correctness.
+// [M-176-collision-variant-method-dispatch] (D381, 2490/2491): both
+// forms used to agree on a foreign method when a qualified unit variant
+// lost its declaring module. Check the exact labels, tag and payload below
+// as well as equality of the two calls.
 //
 // Peer file of the `spec_tests.conformance` folder-module (like
 // `xmodule_struct_variant_ctor_test.nv`); the colliding `Kind` co-exists with
@@ -79,11 +73,7 @@ test "[M-176-variant-ctor-method]: generic sum — flat NULLARY chain resolves t
 }
 
 test "[M-176-variant-ctor-method]: colliding sum name (D381) — flat chain RUNS (no P67 panic) and equals the ro-bound form" {
-    // `Kind` collides with the co-present `xmodule_struct_variant_ctor_{a,b}`
-    // `Kind`s. The value here is governed by
-    // [M-176-collision-variant-method-dispatch] (pre-existing, affects ro too);
-    // this wave guarantees only: (1) the chain compiles + runs = no P67 panic,
-    // (2) the flat chain is byte-equivalent to the ro-bound form.
+    // The separate value checks below also catch two equally wrong calls.
     ro xe = Kind.Empty
     assert(Kind.Empty.label() == xe.label())     // flat ≡ ro (nullary chain — the rewrite's target)
     ro xi = Kind.Info(5)
@@ -95,4 +85,48 @@ test "[M-176-variant-ctor-method]: control — ro-bound non-colliding variant th
     assert(t.m176_show() == "wrap:9")
     ro n = M176Tok.Alpha
     assert(n.m176_show() == "alpha")
+}
+
+// Registry 221.1, follow-up to No. 2483: a local bound from a QUALIFIED unit
+// variant now has a type in the checker scope (that is what lets the D65
+// exhaustiveness check see `match xe { ... }`), and that type reaches codegen
+// through the checker's channels. For a name two modules declare (D381) a
+// bare `Kind` in a channel named no module: which `label` the ro-bound
+// receiver dispatched to changed under it, and line 88 above went red in CI
+// (154532050252). The type now carries its declaring module. The value
+// here is checked by the variant TAG through a `match`, not through a method
+// call.
+// TAG, payload and both call forms carry their value.
+test "[M-176-variant-ctor-method]: ro-bound colliding variant keeps its own module's identity (registry No. 2483 follow-up)" {
+    ro xe = Kind.Empty
+    ro xe_tag = match xe {
+        Empty   => 1
+        Full    => 2
+        _       => 3
+    }
+    assert(xe_tag == 1)
+    ro xf = Kind.Full
+    ro xf_tag = match xf {
+        Empty   => 1
+        Full    => 2
+        _       => 3
+    }
+    assert(xf_tag == 2)
+    ro xi = Kind.Info(7)
+    ro xi_tag = match xi {
+        Empty   => 1
+        Full    => 2
+        Info(n) => n
+    }
+    assert(xi_tag == 7)
+    // The call forms carry their value, payload included.
+    assert(Kind.Empty.label() == "empty")
+    assert(xe.label() == "empty")
+    assert(Kind.Full.label() == "full")
+    assert(xf.label() == "full")
+    ro five = Kind.Info(5)
+    assert(Kind.Info(5).label() == "info:5")
+    assert(five.label() == "info:5")
+    assert(Kind.Info(7).label() == "info:?")
+    assert(xi.label() == "info:?")
 }

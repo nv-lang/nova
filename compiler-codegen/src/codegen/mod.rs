@@ -1,5 +1,6 @@
 pub mod assoc_ro;
 pub mod const_fold;
+mod const_owner;
 pub mod emit_c;
 pub mod external_registry;
 pub mod gc_layout;

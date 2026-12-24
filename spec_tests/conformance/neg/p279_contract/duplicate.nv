@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_CONTRACT] only one owner
+module p279_contract.duplicate
+
+// nova:expect E_OWNER_CONTRACT -- invalid owner declaration
+#thread(use, handle)
+#thread(create, same)
+extern "C" fn take(handle int) SameThread -> int

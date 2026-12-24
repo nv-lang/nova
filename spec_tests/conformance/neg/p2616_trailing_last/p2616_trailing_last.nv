@@ -1,0 +1,26 @@
+// EXPECT_COMPILE_ERROR E_TRAILING_NON_FUNCTION
+module neg.p2616_trailing_last
+import ./leaf
+
+type Frame { n int }
+fn one() -> int => 1
+fn local(body fn() -> int = one, where CallerLoc = caller_loc()) -> int => body()
+fn Frame @read_at(body fn() -> int = one, where CallerLoc = caller_loc()) -> int => body() + @n
+
+fn main() -> () {
+    // nova:expect E_TRAILING_NON_FUNCTION -- never skip an imported defaulted CallerLoc
+    ro _a = leaf.loc() { 1 }
+    // nova:expect E_TRAILING_NON_FUNCTION -- a trailing fn follows the same rule
+    ro _b = leaf.loc() fn() -> int { 2 }
+    // nova:expect E_TRAILING_NON_FUNCTION -- imported nullary function
+    ro _c = leaf.zero() { 3 }
+    // nova:expect E_TRAILING_NON_FUNCTION -- a defaulted integer is not a callback
+    ro _d = leaf.num() { 4 }
+    // nova:expect E_TRAILING_BLOCK_ARITY -- the block must accept exactly zero parameters
+    ro _arity = leaf.unary() { 8 }
+    // nova:expect E_TRAILING_NON_FUNCTION -- same signature declared here
+    ro _e = local() { 5 }
+    ro frame = Frame { n: 6 }
+    // nova:expect E_TRAILING_NON_FUNCTION -- an instance method cannot skip its last slot either
+    ro _f = frame.read_at() { 6 }
+}

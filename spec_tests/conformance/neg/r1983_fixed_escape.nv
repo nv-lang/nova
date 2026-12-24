@@ -1,0 +1,25 @@
+// EXPECT_COMPILE_ERROR E7301
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.r1983_fixed_escape
+
+fn fixed() -> [3]int => [1, 2, 3]
+fn leak(xs []int) -> ro []int => xs
+fn forward(xs []int) -> ro []int => leak(xs)
+fn write(mut xs []int) -> int => xs.len()
+fn take(consume xs []int) -> []int => xs
+fn other(xs []u8) -> int => xs.len()
+
+fn main() {
+    // nova:expect E7301
+    ro a = leak(fixed())
+    // nova:expect E7301
+    ro b = forward(fixed())
+    // nova:expect E7301
+    ro c = write(fixed())
+    // nova:expect E7301
+    ro d = take(fixed())
+    // nova:expect E7301
+    ro e = other(fixed())
+    // nova:expect E7301
+    ro f []int = fixed()
+}

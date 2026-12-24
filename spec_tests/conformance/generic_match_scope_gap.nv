@@ -49,7 +49,7 @@ fn GmsgIter mut @next() -> Option[GmsgBox] {
 /// (generic `I Next[T], T Compare`, `match @next() { Some(x) => ... }` with a
 /// BARE (deliberately non-renamed) bind name) — the shape that originally
 /// surfaced the scope-gap.
-export fn[I Next[T], T Compare] I mut @gmsg_min() -> Option[T] {
+export fn gen[Next[T]] mut @gmsg_min[T Compare]() -> Option[T] {
     // `match @next() { Some(x) => ... }` on a generic-param receiver bound
     // to Next[T] IS the exact scope-gap shape this fixture pins (see header)
     // — `@next() ?? return None` would route through Coalesce codegen

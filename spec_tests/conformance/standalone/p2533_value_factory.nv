@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 2
+module standalone.p2533_value_factory
+
+type Text2533 value { ro t str }
+type Column2533 value { ro kids []Text2533 }
+
+fn Text2533(n int) -> Text2533 => { t: n.to_str() }
+fn Column2533(kids []Text2533) -> Column2533 => { kids }
+fn count2533(c Column2533) -> int => c.kids.len()
+
+fn main() Io -> () {
+    ro c Column2533 = Column2533([Text2533(1), Text2533(2)])
+    assert(Text2533(42).t == "42")
+    print(count2533(c))
+}

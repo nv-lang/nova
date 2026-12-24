@@ -26,16 +26,17 @@
 
 module novac
 
-import ./sem.{InteropTable}
+import ./sem.{InteropTable, module_dotted}
 import ./sem.{EmbedTable, embed_literals, embed_lit_path, embed_dir_of, embed_join, embed_normalize}
 import ./sem.{embed_inside, embed_is_absolute, EMBED_READ, EMBED_NOT_FOUND, EMBED_IS_A_DIR, EMBED_OUTSIDE}
 import ./pipeline.{compile_with_embeds, compile_to_c_with_embeds, parse_decls, interop_surface, mark_program}
-import ./pipeline.{cfg_file_active, target_peer_active}
+import ./pipeline.{cfg_file_active, target_peer_active, mark_standard}
 import ./pipeline.{Unit, unit_of, same_dir, path_base}
 import ./pipeline.{compile_program_to_c, named_by_file}
-import ./diag.{to_json, json_escape}
+import ./diag.{to_json, json_escape, Diagnostic, Severity}
 import std.fs.{read, read_dir, real_fs, canonicalize}
 import std.os.{args, env, exit_process, host_os, real_os}
+import std.runtime.sync.{AtomicInt}
 
 /// How one file ended. The process exit code is a VIEW of this outcome
 /// (see @code), never the value passed around: §7 fixes the legal set at
@@ -78,11 +79,11 @@ fn emit_one(text str, file str, decls []Node, interop InteropTable, embeds Embed
 }
 
 /// Emit the PROGRAM whose entry is `entry` (274.11 E.10 step 2b): the files of
-/// the program's root, grouped into modules -- a directory's files are one unit,
+/// the program's root, grouped into modules -- peers share a directory and module,
 /// as `check` groups them -- and handed to the pipeline with the entry's unit
 /// named. One C file on stdout, or every unit's diagnostics, each named by its
 /// file. An entry outside the root is a unit of its own.
-fn emit_program(entry str, paths []str, texts []str, decls []Node, interop InteropTable,
+fn emit_program(entry str, paths []str, texts []str, modules []str, decls []Node, interop InteropTable,
                 mut embeds EmbedTable, target_os str) Fs -> Verdict {
     if !target_peer_active(entry, target_os) { return Verdict.Clean }
     mut units = []Unit.new()
@@ -96,7 +97,8 @@ fn emit_program(entry str, paths []str, texts []str, decls []Node, interop Inter
         mut gp = []str.new()
         mut gt = []str.new()
         for j in i..paths.len() {
-            if !used[j] && same_dir(paths[i], paths[j]) {
+            if !used[j] && same_dir(paths[i], paths[j]) && modules[i] == modules[j] {
+                at = if embed_normalize(paths[j]) == embed_normalize(entry) { units.len() } else { at }
                 // Not a copy: the push is CONDITIONAL, and no slice picks some
                 // elements and not others.
                 // nova:allow W_MANUAL_SLICE_COPY -- conditional push, no slice expresses it
@@ -107,11 +109,6 @@ fn emit_program(entry str, paths []str, texts []str, decls []Node, interop Inter
             } else {
                 // Another directory's file, or one taken already.
             }
-        }
-        if same_dir(paths[i], entry) {
-            at = units.len()
-        } else {
-            // A module beside the entry's.
         }
         units.push(unit_of(gp, gt))
     }
@@ -177,8 +174,14 @@ fn compile_one(text str, file str, decls []Node, interop InteropTable, embeds Em
 /// where that run began in its file, so the printed line names a real file
 /// and a real position. Nothing in the tree or the channel knows about
 /// several files -- only this door does.
-fn compile_unit(u Unit, decls []Node, interop InteropTable, embeds EmbedTable,
+fn compile_unit(u Unit, decls []Node, interop InteropTable, mut embeds EmbedTable,
                 target_os str) -> Verdict {
+    embeds.file_starts = []int.new()
+    embeds.file_paths = []str.new()
+    for file in u.files {
+        embeds.file_starts.push(file.at)
+        embeds.file_paths.push(file.path)
+    }
     ro diags = compile_with_embeds(u.text, decls, interop, embeds, target_os: target_os)
     mut i = 0
     for d in diags {
@@ -307,6 +310,84 @@ fn canon_text(p str) Fs -> Option[str] {
         // nova:allow W_RESULT_DISCARDED -- no such path: the caller's finding
         Err(_) => None
     }
+}
+
+/// Bind the program to its nearest manifest. Do not borrow the name of
+/// an enclosing workspace when a nested manifest has no package table.
+fn describe_package(dir str, mut link InteropTable) Fs -> () {
+    mut d = embed_normalize(dir)
+    for _ in 0..64 {
+        ro here = if d == "" { "." } else { d }
+        match read("${here}/nova.toml".to_path()) {
+            Ok(bytes) => {
+                ro text = bytes.to_str() ?? ""
+                ro (name, source) = package_fields(text)
+                if name != "" && source != "." && source != "src" {
+                    link.invalid_manifest = "${here}/nova.toml"
+                    return
+                }
+                if name == "" { return }
+                ro root = embed_join(here, source)
+                if root != d && !embed_inside(root, d) { return }
+                link.package_name = name
+                link.package_root = root
+                return
+            }
+            // nova:allow W_RESULT_DISCARDED -- no manifest at this level
+            Err(_) => {}
+        }
+        if d == "" || d == "/" { return }
+        d = embed_normalize(embed_dir_of(d))
+    }
+}
+
+/// Read the two D78 path keys only. Unrecognized string syntax and repeated
+/// keys cannot establish an import root.
+fn package_fields(text str) -> (str, str) {
+    mut name = ""
+    mut source = "."
+    mut seen = false
+    mut table = ""
+    for line in text.split("\n") {
+        ro l = line.trim_ascii()
+        if l.starts_with("[") {
+            table = l
+            continue
+        }
+        if table != "[package]" && table != "[lib]" { continue }
+        ro b = l.bytes()
+        for i in 0..b.len() {
+            if b[i] != 0x3D { continue }
+            ro key = l[..i].trim_ascii()
+            if key == "name" && table == "[package]" {
+                if name != "" { return ("", "") }
+                name = manifest_string(l[i + 1..].trim_ascii()) ?? ""
+                if name == "" { return ("", "") }
+            } else if key == "src" && table == "[lib]" {
+                if seen { return ("", "") }
+                seen = true
+                source = manifest_string(l[i + 1..].trim_ascii()) ?? ""
+            } else {
+                // A key outside the module address.
+            }
+            break
+        }
+    }
+    (name, source)
+}
+
+/// A simple literal or basic string followed by an optional TOML comment.
+fn manifest_string(s str) -> Option[str] {
+    ro b = s.bytes()
+    if b.len() < 2 || (b[0] != 0x22 && b[0] != 0x27) { return None }
+    for i in 1..b.len() {
+        if b[i] == 0x5C { return None }
+        if b[i] != b[0] { continue }
+        ro tail = s[i + 1..].trim_ascii()
+        if tail != "" && !tail.starts_with("#") { return None }
+        return Some(s[1..i])
+    }
+    None
 }
 
 /// THE PROJECT a file of the canonical directory `dir` belongs to, as the
@@ -638,8 +719,10 @@ fn run(a []str) -> int {
         // The interop surface, lifted from the embedded shell ONCE -- the second
         // input of every compile beside the declarations (sub-plan L).
         mut interop = interop_surface()
+        mark_standard(interop, decls)
         // The program's own files, path and text, kept for `emit`: under
         // NOVAC_SELF_PATH it prints the whole program (274.11 E.10 step 2b).
+        mut modules = []str.new()
         mut self_paths = []str.new()
         mut self_texts = []str.new()
         mut in_program = false
@@ -653,7 +736,16 @@ fn run(a []str) -> int {
                 decl_names.append(self_paths)
                 ro self_decls = parse_decls(self_texts, target_os: target_os)
                 decl_texts.append(self_texts)
+                describe_package(self_dir, interop)
+                if interop.invalid_manifest != "" {
+                    ro invalid = Diagnostic { code: "E_NOVAC_LANG", severity: Severity.ErrorSev, lo: 0, hi: 0,
+                        message: "[lib] src must be `.` or `src` (E_MANIFEST_SRC_VALUE, D78)",
+                        file: interop.invalid_manifest }
+                    println(to_json(invalid, 0, interop.invalid_manifest))
+                    return Verdict.Refused.code()
+                }
                 mark_program(interop, self_decls)
+                for d in self_decls { modules.push(module_dotted(d)) }
                 decls.append(self_decls)
             }
             None => {}
@@ -751,7 +843,7 @@ fn run(a []str) -> int {
                 println("novac: NOVAC_SELF_PATH emits ONE program; a file list is not a batch here")
                 return Verdict.DoorError.code()
             }
-            return emit_program(path, self_paths, self_texts, decls, interop, embeds, target_os).code()
+            return emit_program(path, self_paths, self_texts, modules, decls, interop, embeds, target_os).code()
         } else {
             // One unit: the file alone, as before programs existed.
         }

@@ -1,0 +1,22 @@
+// EXPECT_STDOUT ok
+module p279_rows.row_local
+
+fn clean() -> () {}
+fn affine() SameThread -> () {}
+fn exclusive() Exclusive -> () {}
+fn unrestricted(f fn() -> ()) -> () { f() }
+fn local_a(f fn() forbid Exclusive -> ()) -> () { f() }
+fn local_b(f fn() forbid SameThread -> ()) -> () { f() }
+fn local_e[E effects](f fn() E -> ()) E -> () { f() }
+fn cross(f fn() forbid Exclusive SameThread -> ()) -> () {
+    supervised { spawn { f() } }
+}
+
+fn main() Io -> () {
+    unrestricted(clean)
+    local_a(affine)
+    local_b(exclusive)
+    local_e(clean)
+    cross(clean)
+    print("ok")
+}

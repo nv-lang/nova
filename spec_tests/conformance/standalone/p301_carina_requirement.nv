@@ -1,0 +1,30 @@
+// EXPECT_STDOUT 23
+module standalone.p301_carina_requirement
+
+type View protocol {
+    @size() -> int
+}
+
+type Producer protocol {
+    @create() -> gen[View]
+}
+
+type Label {
+    n int
+}
+
+type Factory {
+    n int
+}
+
+fn Label @size() -> int => @n
+
+#impl(Producer)
+fn Factory @create() -> gen[View] => Label { @n }
+
+fn produce(x gen[Producer]) -> gen[View] => x.create()
+
+fn main() {
+    ro a = Factory { n: 23 }
+    println(produce(a).size())
+}

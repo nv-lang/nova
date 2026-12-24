@@ -1,0 +1,16 @@
+// EXPECT_STDOUT ok
+module p279_rows.row_actual_clean
+
+fn clean() -> () {}
+fn make() -> fn() -> () => clean
+fn invoke(task fn() -> ()) -> () { task() }
+fn relay(task fn() -> ()) -> () { invoke(task) }
+
+fn main() Io -> () {
+    ro task = make()
+    supervised {
+        spawn { relay(clean) }
+        spawn { task() }
+    }
+    print("ok")
+}

@@ -5,7 +5,7 @@ import std.prelude.collections.{Next}
 import std.collections.vec_iter.{MapIter, FilterIter}
 
 // Blanket count — just counts elements, return type `int` has no type vars
-fn[I Next[T]] I mut @bcount() -> int {
+fn gen[Next[T]] mut @bcount() -> int {
     mut n = 0
     while true {
         match @next() {

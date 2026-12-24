@@ -15,7 +15,7 @@ import std.net.{SocketAddr, TcpStream, real_net}
 import std.time.duration
 
 fn now_ms() -> int {
-    Timestamp.now().unix_millis()
+    Timestamp.now().unix_millis() as int
 }
 
 fn main() Io Net Time -> () {

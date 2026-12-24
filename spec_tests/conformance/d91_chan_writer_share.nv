@@ -7,6 +7,7 @@
 // docs/guide/channels.md §«share — multi-writer».
 // Part of the SINGLE `spec_tests.conformance` folder-module.
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 
 test "chan: fan-in — два writer'а через share(), закрывает последний" {
     ro { tx, rx } = Channel[int].new(8)

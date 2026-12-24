@@ -1,0 +1,7 @@
+// no-marker: Imported by use_neg.nv.
+module p2606_return_call.leaf
+
+export fn add(x int) -> fn(int) -> int => |y| x + y
+export fn zero() -> int => 0
+export fn make(task fn() -> int = zero) -> fn() -> int => || task()
+export fn outer() -> fn() -> fn() -> int => || { || 7 }

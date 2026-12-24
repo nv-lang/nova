@@ -1,0 +1,31 @@
+ordinary build 0
+nova: libuv not built, building (one-time, ~30 sec)...
+nova: libuv.a built (36 files)
+nova: libnova_rt archive not built for this config, building (one-time, ~5-7 sec)...
+nova: libnova_rt.a built (14 files)
+nova: libnova_rt archive built (REPO/target/rt-archive-cache/f104573d3f571665/libnova_rt.a)
+nova: reusing 0 of 31 module objects
+built: PROBE_DIR/ordinary/probe/app (12.44s)
+ordinary run 0
+timed build 0
+[W_REALTIME_TRY_LOCK_FOR_TIMER] `Mutex.lock_for()` uses a libuv timer. Use `try_lock()` or move outside `#realtime`.
+nova: reusing 0 of 31 module objects
+built: PROBE_DIR/timed/probe/app (5.63s)
+timed run 0
+reader build 1
+error: codegen error: D172 synchronization restriction
+PROBE_DIR/reader/probe/attempt.nv:7:5: error: [E_REALTIME_SYNC_PARK] `RwLock.read_for()` may park the fiber inside `#realtime`. Move the call outside this context.
+boolean build 1
+error: PROBE_DIR/boolean/probe/attempt.nv:7:5: error: [E7301] cannot return value of type `Option[MutexGuard]` from a function declared `-> bool`
+7 |     lock.lock_for(1.to_millis())
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+block build 1
+error: PROBE_DIR/block/probe/attempt.nv:7:5: error: [D172-block-form-removed] `realtime { }` block-form has been removed (Plan 113). Extract the body into a `#realtime fn` (callee guarantee) and call it instead. See spec/decisions/06-concurrency.md §D172.
+7 |     realtime { lock.lock_for(1.to_millis()) }
+  |     ^^^^^^^^
+unspent build 1
+error: PROBE_DIR/unspent/probe/attempt.nv:12:9: error: [D133-not-consumed] `MutexGuard` from package 'std' v0.1.0. Consume via unlock / cleanup. Binding `held` was not consumed before scope exit.
+12 |         Some(consume held) => ()
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^
+  note: происхождение биндинга: биндинг из паттерна — авто-`@cleanup` (D432 §2) ставится ТОЛЬКО на bare-биндинг `consume X = e` с ident-паттерном, эта форма его не получает
+  help: consume `held` via method (D133-not-consumed quick fix) --> PROBE_DIR/unspent/probe/attempt.nv:12:9 [maybe-incorrect]

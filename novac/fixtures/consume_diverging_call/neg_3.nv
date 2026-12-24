@@ -11,7 +11,11 @@ type Pair consume {
     consume b StringBuilder
 }
 
-fn Pair consume @join() -> str => "${@a.into_str()}${@b.into_str()}"
+fn Pair consume @join() -> str {
+    ro text = "${@a.into_str()}${@b.into_str()}"
+    consume @
+    text
+}
 
 type Outer consume {
     consume inner Pair
@@ -25,7 +29,7 @@ fn boom(msg str) -> never {
 
 fn Outer consume @close() -> str {
     ro head = @inner.a.into_str()
-    boom(head) // the one refusal: line 28
+    boom(head) // the one refusal: line 32
     @inner.b.into_str()
 }
 

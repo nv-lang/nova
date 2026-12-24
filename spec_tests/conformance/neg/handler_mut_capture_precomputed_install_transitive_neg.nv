@@ -15,9 +15,15 @@
 // Plan 279 П29: the old S1a write-site check (`E_CONCURRENT_MUT_CAPTURE` at
 // the store into the field) is gone. D493 judges the row of the slot where
 // its value is READ inside the boundary — `E_FIBER_UNSAFE_CALL` (Д4).
+// D523 (the owner's decision of 2026-12-24): a handler parameter is passed
+// as `Effect[Fail[int]]` -- a fn-typed parameter is not a handler
+// (`neg/d523_handler_value_param_neg.nv`). The refusal below is the capture
+// rule's own: the parameter has no row, so the install is judged at the call
+// with the row of the actual written there (`check_handler_arguments`).
+
 module neg.handler_mut_capture_precomputed_install_transitive_neg
 
-fn install_and_run(h fn(int) -> never, n int) {
+fn install_and_run(h Effect[Fail[int]], n int) {
     supervised {
 // nova:expect E_FIBER_UNSAFE_CALL -- D493: the handler is installed around a body with a boundary
         with Fail[int] = h {
@@ -32,6 +38,6 @@ fn install_and_run(h fn(int) -> never, n int) {
 
 fn main() {
     mut count = 0
-    ro handler = fn(e int) -> never { count = count + 1; panic("boom: {e}") }
+    ro handler = effect Fail[int] { fail(e) -> never { count = count + 1; panic("boom: {e}") } }
     install_and_run(handler, 4)
 }

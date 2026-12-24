@@ -1,0 +1,18 @@
+// EXPECT_STDOUT closed
+module standalone.d191_cleanup_boundaries
+
+fn keep(_callback fn() -> ()) -> () {}
+fn cleanup(_outcome ScopeOutcome) -> () { supervised { () } }
+type Other { id int }
+fn Other consume @cleanup() -> () { supervised { () } }
+
+type Sample { id int }
+fn Sample consume @cleanup(_outcome ScopeOutcome) Io -> () {
+    keep(fn() -> () { supervised { () } })
+    keep(|| { supervised { () } })
+    keep() { supervised { () } }
+    println("closed")
+}
+fn main() Io -> () {
+    consume item = Sample { id: 1 } { assert(item.id == 1) }
+}

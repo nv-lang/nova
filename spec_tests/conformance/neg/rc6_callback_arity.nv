@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E_FN_VALUE_CALL_ARITY
+module neg.rc6_callback_arity
+
+fn run() -> int => 42
+
+fn invoke(run fn(int) -> int) -> int {
+    // nova:expect E_FN_VALUE_CALL_ARITY -- the local callback requires an argument
+    run()
+}
+
+fn main() Io -> () {
+    assert(invoke(fn(x int) -> int { x }) == 42)
+}

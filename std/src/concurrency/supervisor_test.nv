@@ -2,6 +2,7 @@
 // (Plan 173.2). Семантические матрицы — в nova_tests/err173_2/.
 
 module concurrency.supervisor_test
+import std.runtime.sync.{AtomicBool, AtomicInt}
 
 import std.concurrency.supervisor as sup
 

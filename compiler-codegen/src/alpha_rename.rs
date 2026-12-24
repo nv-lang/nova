@@ -419,13 +419,13 @@ impl<'t> Renamer<'t> {
                     self.expr(e);
                 }
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value {
                     self.expr(v);
                 }
             }
             Stmt::Throw { value, .. } => self.expr(value),
-            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Defer { body, .. } => self.expr(body),
             Stmt::ConsumeScope { binding, init, body, result, .. } => {
                 // init evaluated in the enclosing scope (R3 order).
@@ -909,13 +909,13 @@ fn collect_names_stmt(s: &Stmt, out: &mut HashSet<String>) {
                 collect_names_expr(e, out);
             }
         }
-        Stmt::Return { value, .. } => {
+        Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
             if let Some(v) = value {
                 collect_names_expr(v, out);
             }
         }
         Stmt::Throw { value, .. } => collect_names_expr(value, out),
-        Stmt::Break(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
+        Stmt::ConsumeReceiver(_) | Stmt::Continue(_) | Stmt::Reveal { .. } => {}
         Stmt::Defer { body, .. } => collect_names_expr(body, out),
         Stmt::ConsumeScope { binding, init, body, result, .. } => {
             out.insert(binding.clone());

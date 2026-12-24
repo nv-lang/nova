@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 22 17
+module standalone.p301_slice_nominal_choice
+
+// The selected Vec method retains its Option result and its behavior.
+// One same-named slice extension and one distinct extension share this CU.
+fn []gen[T] @first() -> Option[T] => None
+fn []gen[U] @get_front() -> U => @[0]
+
+fn main() Io -> () {
+    ro nums = [22, 36]
+    ro other = [17]
+    if Some(x) = nums.first() {
+        println("${x} ${other.get_front()}")
+    }
+}

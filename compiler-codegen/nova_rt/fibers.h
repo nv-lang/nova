@@ -463,6 +463,7 @@ typedef struct NovaFiberQueue {
      *     wait) + drain_main_scope, acquire loads.
      * Single-thread baseline: stays 0 forever, behaviour identical. */
     nova_atomic_int pending_sweeps;
+    int join_owner; /* immutable, published with the scope */
     /* Plan 44.5 Layer 5: atomic first_error для cross-worker error
      * propagation. Worker fiber на throw делает CAS (NULL → err_msg);
      * первый wins. После CAS — sets cancel_requested = true для
@@ -1070,6 +1071,7 @@ static inline void nova_scope_init(NovaFiberQueue* q) {
     /* Plan 44.5 Layer 5: atomic counters для M:N integration.
      * Single-thread baseline (без runtime.init) — оба остаются нулевыми
      * forever, behaviour identical. */
+    q->join_owner = nova_owner_join_target();
     nova_aint_init(&q->pending_remote, 0);
     nova_aint_init(&q->pending_sweeps, 0);   /* [196.6 / D466 §6 class] */
     nova_aptr_init(&q->first_error_atomic, NULL);
@@ -1675,7 +1677,14 @@ typedef struct NovaPreCancel {
  * with the resource's own natural completion path). */
 typedef void (*NovaCancelResourceCb)(void* handle);
 
+typedef struct NovaRequestWait {
+    struct NovaRequestWait *next, **link;
+    void (*notify)(struct NovaRequestWait*);
+} NovaRequestWait;
+
 typedef struct NovaCancelToken {
+    NovaRequestWait* request_waiters; /* stack nodes protected by _cancel_lock */
+    struct NovaCancelToken* sources[2]; /* keep weakly subscribed merge inputs live */
     /* Plan 83.4.3/B5: atomic intent-flag — cancel() пишет (любой поток),
      * is_cancelled() читает. ACQUIRE-load + RELEASE-store. */
     nova_atomic_bool          cancel_requested;
@@ -1973,6 +1982,7 @@ static inline void nova_cancel_token_cancel_reason(NovaCancelToken* t, void* rea
     t->cleanup_count   = 0;
     t->cleanup_cap     = 0;
     nova_abool_store(&t->cancel_requested, true);
+    for (NovaRequestWait* w = t->request_waiters; w; w = w->next) w->notify(w);
     nova_mutex_unlock(&t->_cancel_lock);
     /* Plan 65 Ф.10: invoke registered cancel-resource cleanup callbacks
      * (timers, FDs, etc.) BEFORE waking parked fibers — так resource
@@ -2133,6 +2143,15 @@ static inline void* nova_cancel_box_copy_raw(const void* src, int64_t size) {
 static inline void nova_cancel_token_bind_cascade(NovaCancelToken* tok,
                                                   NovaCancelToken* other) {
     if (!tok || !other) return;
+    /* Serialize insertion with first publication. After publication the
+     * source list is immutable. Never cascade under the source lock. */
+    nova_mutex_lock(&other->_cancel_lock);
+    if (nova_abool_load(&other->cancel_requested)) {
+        void* reason = other->reason_ptr;
+        nova_mutex_unlock(&other->_cancel_lock);
+        nova_cancel_token_cancel_reason(tok, reason);
+        return;
+    }
     if (other->linked_count >= other->linked_cap) {
         int new_cap = other->linked_cap > 0 ? other->linked_cap * 2 : 4;
         NovaCancelToken** grown = (NovaCancelToken**)nova_alloc(
@@ -2159,10 +2178,7 @@ static inline void nova_cancel_token_bind_cascade(NovaCancelToken* tok,
         other->linked_converters[other->linked_count] = NULL;
     }
     other->linked_count++;
-    /* Если other уже отменён — пробрасываем немедленно (same-type). */
-    if (nova_abool_load(&other->cancel_requested)) {
-        nova_cancel_token_cancel_reason(tok, other->reason_ptr);
-    }
+    nova_mutex_unlock(&other->_cancel_lock);
 }
 
 /* Plan 49 Ф.6 cross-type cascade: `child.cancelled_by(parent)` где типы
@@ -2183,6 +2199,16 @@ static inline void nova_cancel_token_bind_cascade_typed(
     void* (*converter)(void*))
 {
     if (!tok || !other) return;
+    /* Serialize insertion with first publication. After publication the
+     * source list is immutable. Never cascade under the source lock. */
+    nova_mutex_lock(&other->_cancel_lock);
+    if (nova_abool_load(&other->cancel_requested)) {
+        void* reason = other->reason_ptr;
+        nova_mutex_unlock(&other->_cancel_lock);
+        if (converter && reason) reason = converter(reason);
+        nova_cancel_token_cancel_reason(tok, reason);
+        return;
+    }
     /* Grow linked[] + linked_converters[] параллельно. */
     if (other->linked_count >= other->linked_cap) {
         int new_cap = other->linked_cap > 0 ? other->linked_cap * 2 : 4;
@@ -2211,14 +2237,7 @@ static inline void nova_cancel_token_bind_cascade_typed(
     other->linked[other->linked_count] = tok;
     other->linked_converters[other->linked_count] = converter;
     other->linked_count++;
-    /* Если other уже отменён — applied конвертер немедленно. */
-    if (nova_abool_load(&other->cancel_requested)) {
-        void* converted = other->reason_ptr;
-        if (converter && other->reason_ptr) {
-            converted = converter(other->reason_ptr);
-        }
-        nova_cancel_token_cancel_reason(tok, converted);
-    }
+    nova_mutex_unlock(&other->_cancel_lock);
 }
 
 /* Plan 49 P3: `tok = tok1.merge(tok2)` — композиция токенов. Возвращает
@@ -2243,6 +2262,8 @@ static inline NovaCancelToken* nova_cancel_token_merge2(
     NovaCancelToken* a, NovaCancelToken* b)
 {
     NovaCancelToken* merged = nova_cancel_token_new();
+    merged->sources[0] = a;
+    merged->sources[1] = b;
     if (a) nova_cancel_token_bind_cascade(merged, a);
     if (b) nova_cancel_token_bind_cascade(merged, b);
     return merged;
@@ -2345,10 +2366,8 @@ static inline NovaCancelToken* nova_cancel_token_merge2(
  * now "IDLE in a deque", which the readers treat the same way), READY = a
  * token on a fiber that has not reached its park, DESC = descheduled.
  *
- * `_nova_fiber_state` below is NOT read or written any more: the field
- * stays in the struct because the code generator mirrors this layout
- * byte for byte (emit_c.rs, emit_detach.rs), and the word here is what
- * nova_fiber_state_load/cas/store act on. */
+ * The legacy mirror word now stores an immutable owner generation.
+ * Park transitions still use only _nova_park_state. */
 
 #define NOVA_FIBER_STATE_IDLE    0  /* suspended, NOT in any deque/wake-queue */
 #define NOVA_FIBER_STATE_RUNNING 1  /* mco_resume in-progress on some thread */
@@ -2400,8 +2419,7 @@ typedef struct {
      * fiber_effect_snapshot[slot]. NULL для single-thread spawn path
      * (nova_fiber_spawn_into сам save'ит). */
     NovaEffectSnapshot*  _nova_init_snapshot;
-    /* Vela В1: kept ONLY for the code generator's mirror of this layout;
-     * never read or written. The fiber's state is _nova_park_state (below). */
+    /* ABI mirror name. Zero for migratable fibers, positive for local roots. */
     nova_atomic_int      _nova_fiber_state;
     /* Plan 83.6 (2026-05-24): allocation size — used by free path для
      * routing ctx обратно в P-local SpawnCtx pool. 0 means не из pool
@@ -2469,6 +2487,49 @@ typedef struct {
      * the fields above. LAST base field. */
     void*                _nova_select_pool;
 } NovaSpawnCtxBase;
+
+typedef struct {
+    uintptr_t slot;
+    int generation;
+    uint64_t wait;
+} NovaOwnerTicket;
+
+void nova_owner_enter(NovaSpawnCtxBase *root, bool main_thread);
+void nova_owner_leave(void);
+int nova_owner_reserve(bool main_thread);
+void nova_pin_current(bool constructing);
+void nova_pin_cleaned(void);
+NovaFailFrame *nova_pin_begin(void);
+static inline void nova_pin_commit(NovaFailFrame *frame) {
+    if (frame) --frame->pending_pins;
+}
+typedef void (*NovaSlotFn)(void *);
+void *nova_thread_slot(const void *key, size_t size, NovaSlotFn init, NovaSlotFn cleanup);
+void nova_thread_slot_register(void *value, NovaSlotFn cleanup);
+void nova_thread_slots_close(void);
+void nova_pool_slot_enter(void);
+void nova_pool_slots_shutdown(void);
+void nova_owner_ready(int generation, mco_coro *co);
+void nova_owner_pump(void);
+bool nova_owner_in_step(void);
+void nova_placed_call(int target, void (*body)(void *), void *args);
+void nova_os_thread_call(void (*body)(void *), void *args);
+bool nova_owner_is_current(int generation);
+void nova_owner_assert_current(int generation);
+NovaOwnerTicket nova_owner_arm(int generation);
+void nova_owner_disarm(NovaOwnerTicket ticket);
+bool nova_owner_notify(NovaOwnerTicket ticket);
+
+/* Publish before the root is runnable or from the running fiber before construction.
+ * Its acquire reader also sees the initialized context. The independent
+ * park word continues to carry the resumer CAS and wake token. */
+static inline void nova_owner_publish_generation(NovaSpawnCtxBase *base, int generation) {
+    nova_aint_store(&base->_nova_fiber_state, generation);
+}
+
+static inline int nova_owner_generation(NovaSpawnCtxBase *base) {
+    return base ? nova_aint_load(&base->_nova_fiber_state) : 0;
+}
 
 /* Plan 83.4.5.7: helper — CAS fiber state. Returns true if CAS succeeded.
  * Safe для co без NovaSpawnCtxBase (legacy nova_fiber_run): base==NULL
@@ -2951,6 +3012,8 @@ static inline NovaResumeOutcome nova_resume_fiber(mco_coro* co, void* tls_ctx,
         nova_diag656_count_first_run();
     }
 
+    int owner = nova_owner_generation((NovaSpawnCtxBase*)mco_get_user_data(co));
+    if (owner) nova_owner_assert_current(owner);
     /* Save the caller's ("outer") TLS, install the fiber's own. */
     NovaFiberQueue*      outer_scope     = _nova_active_scope;
     int                  outer_slot      = _nova_active_slot;
@@ -3433,7 +3496,9 @@ static inline void nova_scope_sweep_dead_child(NovaSpawnCtxBase* dead_ctx) {
         nova_spawn_pool_release(dead_ctx, dead_ctx->_nova_pool_size);
     }
     if (parent_snapshot) {
+        int owner = parent_snapshot->join_owner;
         (void)nova_aint_fetch_sub_release(&parent_snapshot->pending_sweeps);
+        if (owner) nova_owner_notify((NovaOwnerTicket){0, owner, 0});
     }
 }
 
@@ -3524,6 +3589,7 @@ static void _nova_resume_save_step_tls(void* vctx) {
  * never cross fiber boundaries.
  */
 static inline int nova_supervised_step(NovaFiberQueue* q) {
+    nova_owner_pump();
     int alive = 0;
     /* Plan 22 Ф.3/Ф.4: lookup sched-state (если есть parked fiber'ы).
      * NULL значит никто не park'ился — старая логика unchanged. */
@@ -3687,6 +3753,22 @@ static inline void _nova_pump_wait_once(uv_loop_t* loop, int64_t deadline_ns) {
  * nova_runtime_drain_orphans): declared here, before its one caller -- the
  * generated TU includes this header on its own, without runtime.h. */
 void nova_runtime_main_epilogue_note(void);
+
+/* D92: the main join consumes structural cancellation but leaves its
+ * report in the queue. After the sweeps, compare both sources by D414
+ * rank before deciding whether there is a failure to print. */
+static inline const char* nova_main_drain_error(NovaFiberQueue* q) {
+    NovaThrowKind kind = NOVA_THROW_USER;
+    void* payload;
+    NovaTypeId tid;
+    const char* err = nova_scope_first_error_snapshot(q, &kind, &payload, &tid);
+    if (q->first_error && (!err ||
+            nova_throw_kind_precedence(q->first_error_kind) >= nova_throw_kind_precedence(kind))) {
+        err = q->first_error;
+        kind = q->first_error_kind;
+    }
+    return kind == NOVA_THROW_CANCEL ? NULL : err;
+}
 
 static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
     /* Rule V5 + V8: this drain is the epilogue of main (its only caller,
@@ -3914,11 +3996,13 @@ static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
      * orphan stops above); the latch those deliveries counted on the
      * owner's slot must not outlive the drain. */
     nova_scope_release_pre_cancel(q);
-    /* Plan 44.5 Layer 5: cross-worker first_error_atomic check. */
-    const char* atomic_err = (const char*)nova_aptr_load(&q->first_error_atomic);
-    const char* err = q->first_error ? q->first_error : atomic_err;
-    if (err) {
-        fprintf(stderr, "nova: detach-fiber error after main: %s\n", err);
+    if (_ods_is_orphan) {
+        const char* err = q->first_error ? q->first_error
+            : (const char*)nova_aptr_load(&q->first_error_atomic);
+        if (err) fprintf(stderr, "nova: detach-fiber error after main: %s\n", err);
+    } else {
+        const char* err = nova_main_drain_error(q);
+        if (err) fprintf(stderr, "nova: main scope error: %s\n", err);
     }
     q->count = 0;
 }
@@ -4416,10 +4500,9 @@ static inline void nova_supervised_process_decisions(NovaFiberQueue* q) {
  * "составить цепочку" и "бросить" структурно не может её потерять/подменить
  * — компилятору/ревьюеру нечего инспектировать вручную.
  *
- * Диспетчеризует на explicit-suppressed вариант throw-пути по `kind`
- * (единственный вызывающий — хвост `nova_supervised_run_impl` ниже, где
- * kind уже классифицирован: USER_TYPED cross-worker / PANIC / USER-иначе). */
-static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind kind,
+ * Supervised scopes and dedicated joins share dispatch by kind. The latter
+ * already has a length-delimited message that need not be NUL-terminated. */
+static inline void nova_rethrow_scope_message(nova_str msg, NovaThrowKind kind,
                                            void* payload, NovaTypeId tid,
                                            NovaErrorChain* suppressed,
                                            const NovaThrowSite* site,
@@ -4432,7 +4515,6 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
         _nova_throw_site  = *site;
         if (trace) _nova_throw_trace = *trace;
     }
-    nova_str msg = nova_str_from_cstr(err_cstr);
     if (kind == NOVA_THROW_USER_TYPED) {
         nova_throw_typed_ex(msg, payload, tid, suppressed);
         return;  /* unreachable */
@@ -4444,6 +4526,15 @@ static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind k
     /* D414: a child string throw reaches its matching Fail only here,
      * just like the typed path above. Cleanup landings defer dispatch. */
     nova_fail_string_ex(msg, suppressed);
+}
+
+static inline void nova_rethrow_scope_diag(const char* err_cstr, NovaThrowKind kind,
+                                           void* payload, NovaTypeId tid,
+                                           NovaErrorChain* suppressed,
+                                           const NovaThrowSite* site,
+                                           const NovaThrowTrace* trace) {
+    nova_rethrow_scope_message(nova_str_from_cstr(err_cstr), kind, payload, tid,
+                               suppressed, site, trace);
 }
 
 /* Re-throw a scope's primary error out of the scope WITH its kind, its
@@ -4831,7 +4922,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
              * pump_scope polls with UV_RUN_NOWAIT + uv_sleep(1) (1ms); no
              * broadcast needed — outer loop re-checks pending_remote. */
             /* Let the inline resumer progress before waiting on children. */
-            if (nova_fiber_has_resumer()) {
+            if (nova_fiber_has_resumer() || nova_owner_in_step()) {
                 nova_join_yield_to_resumer(&_watchdog_idle_state);
                 continue;
             }
@@ -4847,7 +4938,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
         int parked = nova_sched_count_parked(q);
         if (parked > 0 && parked == alive) {
             /* The local-parked wait must also let an inline resumer progress. */
-            if (nova_fiber_has_resumer()) {
+            if (nova_fiber_has_resumer() || nova_owner_in_step()) {
                 nova_join_yield_to_resumer(&_watchdog_idle_state);
                 continue;
             }
@@ -5498,7 +5589,7 @@ typedef struct NovaSleepState {
 
     /* Plan 83.11 Ф.3: driver-path specific fields. */
     int                       wait_mark;       /* deadline count at sleep entry */
-    int                       home_worker_id;  /* worker that armed; wake target */
+    NovaOwnerTicket           owner;
     NovaFiberQueue*           cancel_scope;    /* supervised scope (для armed_list) */
     struct NovaSleepState*    next_in_scope;   /* singly-linked, driver-only */
     struct NovaSleepState**   pprev_in_scope;  /* O(1) unlink — pointer to predecessor's next */
@@ -5813,6 +5904,7 @@ typedef struct NovaBlockingState {
 /* Выполняется на потоке libuv threadpool. НЕ Boehm-registered, НЕ fiber.
  * V1: `fn` обязан быть leaf (см. контракт выше). */
 static void _nova_blocking_work_cb(uv_work_t* req) {
+    nova_pool_slot_enter();
     NovaBlockingState* st = (NovaBlockingState*)req->data;
     st->fn(st->arg);
 }
@@ -5861,8 +5953,8 @@ static NovaStopMode _nova_blocking_stop_cb(void* handle) {
  *
  * Wake-before-park race covered by park_until fast-path predicate check:
  * if done=true before park_until is reached, returns immediately. */
-static inline void nova_blocking_offload(NovaFiberQueue* scope, int slot,
-                                          void (*fn)(void*), void* arg) {
+static inline void nova_blocking_offload_impl(NovaFiberQueue* scope, int slot,
+        void (*fn)(void*), void* arg, bool interruptible) {
     NovaBlockingState st = { .scope = scope, .slot = slot, .fn = fn, .arg = arg };
     st.waiter = mco_running();
     nova_abool_init(&st.done, false);
@@ -5908,12 +6000,17 @@ static inline void nova_blocking_offload(NovaFiberQueue* scope, int slot,
 
     /* Register для cancel-wake (D93). uv_cancel is thread-safe for work
      * requests; works for both driver-loop and worker-loop paths. */
-    nova_sched_register_pending(scope, slot, &st.work, _nova_blocking_stop_cb);
+    if (interruptible) nova_sched_register_pending(scope, slot, &st.work, _nova_blocking_stop_cb);
     /* Plan 83.4.1: park-until — возвращается только когда after_work_cb
      * установил done=true. Fast-path predicate check handles wake-before-park
      * race (if done=true already, returns immediately without yielding). */
     nova_sched_park_until(scope, slot, _nova_blocking_is_done, &st);
-    nova_sched_unregister_pending(scope, slot);
+    if (interruptible) nova_sched_unregister_pending(scope, slot);
+}
+
+static inline void nova_blocking_offload(NovaFiberQueue* scope, int slot,
+                                          void (*fn)(void*), void* arg) {
+    nova_blocking_offload_impl(scope, slot, fn, arg, true);
 }
 
 /* Plan 83.11 Ф.3: predicate для park_until — Acquire-load packed_state.
@@ -5993,13 +6090,6 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
     st.slot = slot;
     st.cancel_scope = cancel_scope;
     st.wait_mark = _nv_wm;
-    /* home_worker_id captured here — wake target. Cross-thread atomic read OK.
-     * Через публичный аксессор, а не raw `extern __declspec(thread)`: тот был
-     * (а) непортируем — `__declspec` не включён на Linux clang без -fdeclspec,
-     * ронял компиляцию всего рантайма (fibers.h:2356); (б) extern к `static`
-     * TLS из runtime.c — линковочный хазард. nova_runtime_current_worker_id()
-     * читает ту же TLS внутри своего TU. */
-    st.home_worker_id = nova_runtime_current_worker_id();
     nova_aint_init(&st.stage, NOVA_SLEEP_DRV_NEW);
 
     /* Plan 83.11 Phase A fix: pre-initialize SchedState BEFORE ARM_SLEEP submission.
@@ -6027,10 +6117,13 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
         fprintf(stderr, "nova: _nova_sleep_via_driver: malloc job failed\n");
         return;  /* sleep skipped — fiber wakes immediately */
     }
+    st.owner = nova_owner_arm(nova_owner_generation(
+        (NovaSpawnCtxBase*)mco_get_user_data(st.expected_co)));
     job->kind = NOVA_DRV_JOB_ARM_SLEEP;
     job->u.arm_sleep.st = &st;
     job->u.arm_sleep.ms = (uint64_t)ms;
     if (nova_driver_submit_job(job) != 0) {
+        nova_owner_disarm(st.owner);
         /* Driver not started or shutting down — degrade gracefully. */
         free(job);
         return;
@@ -6109,6 +6202,7 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
     /* Plan 83.11 Ф.3.A v3 (Option A): use generic nova_sched_park_until.
      * Race-free now thanks к pending_wake[] integration в nova_sched.h. */
     nova_sched_park_until(scope, slot, _nova_sleep_drv_state_is_closed, &st);
+    nova_owner_disarm(st.owner);
     /* [221.1 №2060] interrupted by the cancel or the deadline of a
      * `supervised` block this sleep is written directly in the body of. */
     if (nova_abool_load(&cancel_scope->cancel_requested)) {

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: imported by p300_names_qualified.nv.
+module p300_names_qualified.shapes
+
+export type Shape enum
+    | Pair(int, int)
+    | Point(int)
+
+export fn pair(a int, b int) -> Shape => Shape.Pair(a, b)
+export fn point(x int) -> Shape => Shape.Point(x)
+
+export fn total(s Shape) -> int => match s {
+    Pair(a, b) => a + b
+    Point(x) => x
+}

@@ -42,16 +42,18 @@ type Probe consume {
     got    AtomicIntCell,
 }
 
-fn Probe consume @cleanup(_outcome ScopeOutcome) -> () => {
+fn Probe consume @cleanup(_outcome ScopeOutcome) Net -> () {
+    consume stream = @stream
     mut buf []u8 = []u8.new()
     buf.resize(16, 0 as u8)
-    match self.stream.read(buf) {
-        Ok(n) => self.got.store(n)
-        Err(_) => self.got.store(-1)
+    match stream.read(buf) {
+        Ok(n) => @got.store(n)
+        Err(_) => @got.store(-1)
     }
+    consume @
 }
 
-fn reader(consume stream TcpStream, ready ChanTx[int], gate ChanRx[int], got AtomicIntCell) -> () {
+fn reader(consume stream TcpStream, ready ChanTx[int], gate ChanRx[int], got AtomicIntCell) Net -> () {
     consume p = Probe { stream, got }
     ready.send(1)
     match gate.recv() {

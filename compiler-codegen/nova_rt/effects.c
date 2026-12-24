@@ -346,7 +346,7 @@ void nova_interrupt(nova_int value) {
             _nova_land680->error_msg = nova_str_of(
                  "__nova_interrupt__",  18
             );
-            longjmp(_nova_land680->jmp, 1);
+            nova_fail_jump(_nova_land680);
             /* unreachable */
         }
         /* No fail-frame either — should not happen (spawn-entry always
@@ -408,7 +408,7 @@ void nova_interrupt_ptr(void* value) {
             _nova_land680->error_msg = nova_str_of(
                  "__nova_interrupt__",  18
             );
-            longjmp(_nova_land680->jmp, 1);
+            nova_fail_jump(_nova_land680);
             /* unreachable */
         }
     }
@@ -709,7 +709,10 @@ int nova_forbid_blocked(const char* effect_name) {
 }
 
 void nova_forbid_fail(const char* effect_name) {
-    char buf[160];
-    snprintf(buf, sizeof(buf), "effect %s is forbidden in current scope (D63 `forbid`)", effect_name);
+    /* The landing frame reads the borrowed string after longjmp. */
+    static const char format[] = "effect %s is forbidden in current scope (D63 `forbid`)";
+    const size_t capacity = sizeof(format) - 2 + strlen(effect_name);
+    char* buf = (char*)nova_alloc(capacity);
+    snprintf(buf, capacity, format, effect_name);
     nv_panic(nova_str_from_cstr(buf));
 }

@@ -1,12 +1,11 @@
-// EXPECT_COMPILE_ERROR D133
-//
-// Plan 103.9 (D174) — Negative: Permit not released at scope exit.
-// `consume p = sem.acquire()` without p.release() → D133.
-
+// EXPECT_COMPILE_ERROR D133-not-consumed
+// D432 rev-2 form 2 and M-D174-5. A successful attempt transfers
+// one guard on every iteration. Bare bindings are tested in r2506_guard_cleanup.
 module neg.permit_leak_neg
+import std.runtime.sync.{Semaphore}
 test "forget Permit release → compile error" {
     mut sem = Semaphore.new(2)
-    consume p = sem.acquire()
-    // MISSING: p.release()
-    // D133: p is Live at scope exit
+    // nova:expect D133-not-consumed -- the iteration must consume the guard on every path
+    while Some(consume p) = sem.try_acquire() {
+    }
 }

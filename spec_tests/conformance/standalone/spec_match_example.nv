@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT weekend
+
+module standalone.spec_match_example
+
+fn main() Io -> () {
+    ro day = 7
+    ro kind = match day {
+        6 => "weekend"
+        7 => "weekend"
+        _ => "weekday"
+    }
+    println(kind)
+}

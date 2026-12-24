@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT timer closed
+// A Time handler without sleep leaves close_after on the real timer path.
+module standalone.p2601_partial_time
+
+import std.time.duration
+import std.testing.handlers as clocks2601
+
+fn main() Io -> () {
+    with Time = effect Time {
+        now() -> Timestamp => 0.to_unix_millis()
+    } {
+        ro before = TimerMetrics.timer_alloc_total()
+        ro reader = ChanReader.close_after(1.to_millis())
+        ro _ = reader.recv()
+        assert(TimerMetrics.timer_alloc_total() > before)
+    }
+    with Time = clocks2601.mut_clock(0 as u64) {
+        ro start = Monotonic.now()
+        ro virtual = ChanReader.close_after(17.to_millis())
+        ro _ = virtual.recv()
+        assert(Monotonic.now().elapsed_since(start) == 17.to_millis())
+    }
+    print("timer closed")
+}

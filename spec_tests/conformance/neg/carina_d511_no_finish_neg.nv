@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_NO_FINISH
+module neg.carina_d511_no_finish_neg
+
+#from_items(Digits)
+// nova:expect E_FROM_ITEMS_NO_FINISH -- the consuming finish method must return the required type
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits => { n: cap }
+fn Digits mut @push(x int) -> () { @n += x }
+fn Digits @finish() -> Digits => { n: @n }
+fn main() -> () {}

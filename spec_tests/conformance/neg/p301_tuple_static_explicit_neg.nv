@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_TUPLE_RECEIVER_MISMATCH
+module neg.p301_tuple_static_explicit_neg
+
+type Source[K] protocol { @read() -> K }
+type Counter { x int }
+#impl(Source[int])
+fn Counter @read() -> int => @x
+fn (gen[T Source[K]], K).left[K](x T) -> K => x.read()
+
+fn main() Io -> () {
+    // nova:expect E_TUPLE_RECEIVER_MISMATCH -- the written tuple fixes K before the explicit argument
+    ro n = (Counter, int).left[str](Counter { x: 17 })
+    println(n)
+}

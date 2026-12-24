@@ -1,13 +1,11 @@
-// EXPECT_COMPILE_ERROR D133
-//
-// Plan 103.9 (D174) — Negative: MutexGuard not consumed at scope exit.
-// `consume g = mu.lock()` creates obligation; scope exit without unlock →
-// E_CONSUME_NOT_CONSUMED (D133).
-
+// EXPECT_COMPILE_ERROR D133-not-consumed
+// D432 rev-2 form 2 and M-D174-5. A successful attempt transfers
+// one guard on every iteration. Bare bindings are tested in r2506_guard_cleanup.
 module neg.mutexguard_leak_neg
+import std.runtime.sync.{Mutex}
 test "forget to unlock guard → compile error" {
     mut mu = Mutex.new()
-    consume g = mu.lock()
-    // MISSING: g.unlock()
-    // D133: g is Live at scope exit — E_CONSUME_NOT_CONSUMED
+    // nova:expect D133-not-consumed -- the iteration must consume the guard on every path
+    while Some(consume g) = mu.try_lock() {
+    }
 }

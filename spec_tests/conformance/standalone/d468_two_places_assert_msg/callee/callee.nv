@@ -1,0 +1,7 @@
+module d468_two_places_assert_msg.callee
+// no-marker: Imported helper. The parent D468 program checks stderr and both coordinates.
+// Line 5 is the check point.
+fn checked(n int, loc CallerLoc = caller_loc()) -> int {
+    assert(n > 0, "checked wants positive")
+    n
+}

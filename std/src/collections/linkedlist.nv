@@ -192,7 +192,7 @@ export fn LinkedList[T] @filter(pred fn(T) -> bool) -> Self =>
 /// assert(l.fold(0, |acc, x| acc + x) == 10)
 /// ```
 #stable(since = "0.1")
-export fn LinkedList[T] @fold[Acc](init Acc, f fn(Acc, T) -> Acc) -> Acc =>
+export fn LinkedList[T] @fold[A](init A, f fn(A, T) -> A) -> A =>
     match @ {
         Empty       => init
         Cons(h, t)  => t.fold(f(init, h), f)

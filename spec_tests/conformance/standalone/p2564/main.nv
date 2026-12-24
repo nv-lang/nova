@@ -1,0 +1,13 @@
+// EXPECT_STDOUT 43
+// D381: only functions cross the module boundary. All three Count
+// declarations still share one C translation unit.
+module standalone.p2564
+import ./a_b.{amount}
+import ./a.{total}
+
+type Count { local int }
+
+fn main() Io -> () {
+    ro here = Count { local: 1 }
+    println(amount() + total() + here.local)
+}

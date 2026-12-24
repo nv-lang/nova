@@ -18,7 +18,7 @@ type M672Wv consume { id int }
 
 fn M672Wv consume @cleanup(_outcome ScopeOutcome) -> () { @close() }
 
-fn M672Wv consume @close() -> () { () }
+fn M672Wv consume @close() -> () { consume @ }
 
 fn m672_wv_on_upgrade(cb fn(M672Wv) -> ()) -> () {
     cb(M672Wv { id: 1 })

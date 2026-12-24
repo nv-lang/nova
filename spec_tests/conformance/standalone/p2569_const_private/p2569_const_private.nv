@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 42 100
+module standalone.p2569_const_private
+
+import ./leaf.{ANSWER}
+
+const N = 100
+
+fn main() Io -> () {
+    println("${ANSWER} ${N}")
+}

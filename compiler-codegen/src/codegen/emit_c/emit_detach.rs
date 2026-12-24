@@ -7,7 +7,7 @@
 //! privacy rule (a child module sees its ancestors' private items).
 
 use super::{CEmitter, ConsumePolicy};
-use crate::ast::{Block, ExprKind, Stmt};
+use crate::ast::{Block, ExprKind, Stmt, TaskPlacement};
 use std::collections::HashSet;
 use std::fmt::Write as FmtWrite;
 
@@ -294,6 +294,9 @@ impl CEmitter {
         // [221.1 №431 остаток] Fiber-exit anchor — LAST base field. Same
         // FATAL-if-omitted property as schedlink; see emit_spawn's helper.
         self.emit_spawn_ctx_anchor_field();
+        if matches!(body.placement, Some(TaskPlacement::Main | TaskPlacement::Same)) {
+            self.lambda_forward_decls.push_str("    int _nova_target_owner;\n");
+        }
         for (cap, ty, by_value) in &captures {
             if *by_value {
                 let _ = writeln!(self.lambda_forward_decls, "    {} {};", ty, Self::mangle_field_name(cap));
@@ -374,6 +377,7 @@ impl CEmitter {
         self.line("if (setjmp(_ff.jmp) == 0) {");
         self.indent += 1;
 
+        let placement_offset = self.out.len();
         let block_id = self.enter_defer_scope(body, false);
         // Registry 221.1 No.2146: a detached body owns its scope the way a
         // spawned child does -- an interrupted wait in it returns by its
@@ -385,6 +389,7 @@ impl CEmitter {
         }
         self.leave_defer_scope(block_id);
 
+        self.place_task_body(body.placement, &detach_id, &ctx_ty, placement_offset)?;
         self.line("nova_fail_pop();");
         self.indent -= 1;
         self.line("} else {");
@@ -465,6 +470,11 @@ impl CEmitter {
         self.line(&format!(
             "{ctx_ty}* {ctx_var} = ({ctx_ty}*)(_nova_is_init_detach_{ctr} ? nova_spawn_pool_acquire(sizeof({ctx_ty})) : nova_alloc(sizeof({ctx_ty})));",
             ctr = self.detach_counter - 1));
+        let placement = body.placement;
+        if matches!(placement, Some(TaskPlacement::Main | TaskPlacement::Same)) {
+            self.line(&format!("{ctx_var}->_nova_target_owner = nova_owner_reserve({});",
+                               placement == Some(TaskPlacement::Main)));
+        }
         // Plan 83.4.5.8 (2026-05-24): под armed M:N orphan tracked через
         // _nova_orphan_scope.pending_remote — drain_orphans ждёт worker-pool
         // orphan'ов. Под bootstrap: parent_scope = NULL (orphan_scope handles
@@ -865,6 +875,7 @@ impl CEmitter {
             c_binding.to_string()
         };
         let policy = ConsumePolicy {
+            volatile_value_type: None,
             type_name,
             c_binding: c_binding_arg,
             prev_deadline_var,

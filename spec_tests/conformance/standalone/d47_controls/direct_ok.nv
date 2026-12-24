@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 7 8
+module d47_controls.direct_ok
+import d47_store.items.{Ticket, open_session}
+
+fn main() Io -> () {
+    consume s = open_session()
+    ro t = Ticket { token: 8 }
+    ro pick fn(Ticket, str) -> int = Ticket.@pick
+    ro value_read = pick(t, "ok")
+    println("${s.close()} ${value_read}")
+}

@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN_TYPE
+module neg.p2507_forward_loop_neg
+
+fn p2507_before() {
+    // nova:expect E_MISSING_RETURN_TYPE
+    return p2507_number()
+}
+
+fn p2507_number() => loop { break 42 }
+
+fn p2507_before_branch(flag bool) {
+    // nova:expect E_MISSING_RETURN_TYPE
+    return p2507_branch(flag)
+}
+
+fn p2507_branch(flag bool) => if flag { loop { break 42 } } else { loop { break 1 } }

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module neg.polaris_factory_forged
+
+type Handler[E forbid Exclusive SameThread] fn(int) E -> int
+fn marked(x int) Exclusive -> int => x
+fn install(f fn() -> Handler) {}
+fn main() {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the annotation cannot certify a marked result
+    install(fn() -> Handler => marked)
+}

@@ -14,11 +14,13 @@
 
 module novac.check
 
+import ../sem.{is_never_ty}
+
 import ../lex.{Token, TokenKind}
 import ../source.{Span}
 import ../tree.{Node, NodeKind, BinOp, bin_op_of, un_op_of, raw_node}
 import ../diag.{ice_at}
-import ../builtins.{ENTRY_FN, TypeKind, is_bool_literal, RECV_BINDING, LITERAL_CTOR, LITERAL_PUSH, SLICE_HEAD}
+import ../builtins.{TypeKind, is_bool_literal, RECV_BINDING, LITERAL_CTOR, LITERAL_PUSH, SLICE_HEAD}
 import ../builtins.{EQUAL_METHOD, is_print_fn}
 import ../sem.{LitArg, field_range_of, decl_of_ty, no_frow}
 import ../resolve.{FnLookup}
@@ -123,6 +125,12 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
         @enter_loop()
         @type_loop_body(kids[1])
         @leave_loop()
+    } else if k == NodeKind.DeferStmt {
+        @type_block(branch_children(st)[1])
+    } else if k == NodeKind.ConsumeReceiver {
+        @record(st, @ctx.prims.unit_id)
+    } else if k == NodeKind.ThrowStmt {
+        @type_throw(st)
     } else if k == NodeKind.RetStmt {
         ro kids = branch_children(st)
         // A `return` inside a SPLIT supervised-value body cannot leave the
@@ -174,7 +182,12 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
             // Not an expression tail: the subset walk already refused this form.
         }
         if @out.len() == rmark {
-            @judge_return(rv, @tail_type_of(rv))
+            ro value = @tail_type_of(rv, TypeRead.Tail)
+            if @ret_unit && is_ty(value) && value != @ctx.prims.unit_id && !is_never_ty(@ctx.tys, value) {
+                @reject_first_leaf_of(kids, "a unit function cannot return a value of type `${ty_source_name(@ctx, value)}` (D20)")
+            } else {
+                @judge_return(rv, value)
+            }
         } else {
             // The operand was refused: the walk already spoke.
         }
@@ -207,7 +220,7 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
         @type_expr(kids[0])
         if @out.len() > before { return }
         // An ELEMENT target writes through its own overload (registry 1524).
-        @judge_index_store(kids[0])
+        @judge_index_store(@chan.store_base(@ctx, kids[0]))
         if @out.len() > before { return }
         // THE TARGET'S ROW DECIDES A COMPOUND ASSIGNMENT (274.7 B7, #932): the
         // door in assign_rules.nv answers the type the operation runs in, or

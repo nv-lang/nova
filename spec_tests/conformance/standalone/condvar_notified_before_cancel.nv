@@ -147,17 +147,19 @@ fn main() {
         println("VIOLATION 3: a waiter is left in a queue when every fiber is done")
         ok = false
     }
-    if !m1.try_lock() {
-        println("VIOLATION 3: m1 is held with every fiber done")
-        ok = false
-    } else {
-        m1.unlock()
+    match m1.try_lock() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION 3: m1 is held with every fiber done")
+            ok = false
+        }
     }
-    if !m2.try_lock() {
-        println("VIOLATION 3: m2 is held with every fiber done")
-        ok = false
-    } else {
-        m2.unlock()
+    match m2.try_lock() {
+        Some(consume probe) => probe.unlock()
+        None => {
+            println("VIOLATION 3: m2 is held with every fiber done")
+            ok = false
+        }
     }
     if ok {
         println("condvar notified before cancel ok")

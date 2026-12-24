@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 42
+module p279_cells.within
+
+fn main() Io -> () {
+    mut n = 40
+    ro inc = || { n += 1 }
+    inc()
+    inc()
+    print("${n}")
+}

@@ -5,7 +5,7 @@ module standalone.r2335_owner_sleep
 
 import std.time.duration
 
-fn now_ms() -> int { Timestamp.now().unix_millis() }
+fn now_ms() -> int { Timestamp.now().unix_millis() as int }
 
 fn uninterrupted() Time -> () {
     ro start = now_ms()

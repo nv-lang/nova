@@ -379,11 +379,31 @@ test "unknown method is an honest subset refusal at the name" {
     assert(n_diags("fn main() { println(\"s\".reverse()) }") == 1)
 }
 
-test "no silent type defaults: fn without a return type is refused (#652 class)" {
-    // The owner's rule 2026-08-14: a quiet nova_int fallback bred a bug
-    // family in the current compiler — the boundary falls in check, the
-    // emitter's ice is only the second floor.
-    assert(n_diags("fn helper() { println(\"x\") }\nfn main() { }") == 1)
+test "D20 omitted block result is unit with no integer fallback (#652)" {
+    ro (a, implicit) = compile_to_c("fn helper() Io { println(\"x\") }\nfn main() Io -> () { helper() }", std_decls())
+    ro (b, explicit) = compile_to_c(
+        "fn helper() Io -> () { println(\"x\") }\nfn main() Io -> () { helper() }", std_decls())
+    assert(a.len() == 0, messages(a))
+    assert(b.len() == 0, messages(b))
+    assert(implicit.contains("nova_unit novac_fn_helper__to_nova_unit("), implicit)
+    assert(!implicit.contains("nova_int novac_fn_helper"), implicit)
+    assert(implicit == explicit)
+    // Plain mode accepts this missing Io annotation. Strict effects are
+    // checked separately from the result type.
+    assert(n_diags("fn helper() { println(\"x\") }\nfn main() { }") == 0)
+    assert(n_diags("fn helper() { 7 }") == 1)
+    assert(n_diags("fn helper() -> () { 7 }") == 0)
+    assert(n_diags("fn helper() { return 7 }") == 1)
+    assert(n_diags("fn helper() -> () { return 7 }") == 1)
+    assert(n_diags("fn helper(b bool) { if b { if b { return 7 } } }") == 1)
+    assert(n_diags("fn helper() {}\nfn main() { ro n int = helper() }") == 1)
+    assert(n_diags("fn helper() -> () {}\nfn main() { ro n int = helper() }") == 1)
+}
+
+test "D45 a later expression body supplies its result to a block caller" {
+    ro (d, c) = compile_to_c("fn main() Io -> () { println(double(21)) }\nfn double(x int) => x * 2", std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("nova_int novac_fn_double__nova_int__to_nova_int("), c)
 }
 
 test "E2 match surface is clean: sum decl, arms, guards, expression fn" {
@@ -419,26 +439,20 @@ test "a static method on a GENERIC type is refused by name, never iced" {
     // held by THIS test and by the gate step that runs it, not by anyone's
     // memory: revert the door and this file fails. That is a property of
     // novac alone -- exactly what a module test is for.
-    ro src = "type Pg[A] { fst A }\n\
-fn Pg[A].mk(a A) -> int => 1\n\
-fn main() { println(1) }"
+    ro declaration = "type Pg[A] { fst A }\n"
+    ro main_body = "fn main() { println(1) }"
+    ro (record_diags, record_c) = compile_to_c("${declaration}${main_body}", std_decls())
+    assert(record_diags.len() == 0)
+    assert(record_c != "")
+
+    ro receiver = "fn Pg"
+    ro src = "${declaration}${receiver}[A].mk(a A) -> int => 1\n${main_body}"
     ro (diags, _) = compile_to_c(src, std_decls())
-    // Named, and named per FORM: an ice would be `E_NOVAC_ICE`, and a
-    // cascade would be a SECOND diagnostic about the SAME form. `type P[A]`'s
-    // own generic declaration and `fn P[A].mk`'s generic receiver are two
-    // distinct forms, each refused once -- `type P[A]` alone (no method)
-    // already produces its own diagnostic, confirmed by isolating it.
-    // Before registry #1249's fix (each declaration's own gate threads its
-    // own `before` mark instead of comparing against an absolute
-    // `@out.len() > 0`), the type's diagnostic firing first silently
-    // swallowed the method's -- this test's old count of 1 was pinning that
-    // swallow, not the ICE guard the comment above describes; #1249 restored
-    // the method's own diagnostic without reintroducing the ICE.
-    assert(diags.len() == 2)
-    for d in diags {
-        assert(!d.message.contains("internal compiler error"))
-        assert(d.message.contains("generic parameters are not compiled yet"))
-    }
+    // The declaration is accepted. The receiver still needs its own refusal.
+    assert(diags.len() == 1)
+    assert(diags[0].code == "E_NOVAC_SUBSET")
+    assert(diags[0].message.contains("generic parameters are not compiled yet"))
+    assert(diags[0].lo == declaration.byte_len() + receiver.byte_len())
 }
 
 test "a handed-over type is KNOWN, and the file's own declaration of that name wins" {
@@ -968,4 +982,11 @@ export fn Vec[T] @nope() -> int => 0")
     assert(d5.len() >= 1)
     assert(d5[0].message.contains("Opt[int]"))
     assert(d5[0].message.contains("instance of a sum"))
+}
+
+test "D45 a forward expression chain resolves before its block caller" {
+    ro (d, c) = compile_to_c("fn outer(x int) => inner(x)\nfn inner(x int) => x + 1\nfn main() Io -> () { println(outer(41)) }", std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("nova_int novac_fn_outer__nova_int__to_nova_int("), c)
+    assert(n_diags("fn first(x int) => second(x)\nfn second(x int) => first(x)") > 0)
 }

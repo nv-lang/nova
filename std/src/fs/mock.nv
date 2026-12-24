@@ -24,6 +24,8 @@
 
 module std.fs
 
+import std.io.{IoError, ErrorKind}
+
 // POSIX errno codes returned (negated) by the mock; kind_from_errno maps them.
 const EN_NOTFOUND = 2
 const EN_ISDIR = 21
@@ -493,6 +495,7 @@ fn child_name(childkey str, dirkey str) -> str {
 #stable(since = "0.1")
 export fn mock_fs(mut fs MemFs) -> Effect[Fs] {
     effect Fs {
+        open_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, IoError] => Err(IoError.new(ErrorKind.Unsupported, "virtual input"))
         open(path []u8, flags int, mode int) -> int => fs.mem_open(path, flags, mode)
         close(fd int) -> int => fs.mem_close(fd)
         read(fd int, mut buf []u8) -> int => fs.mem_read(fd, buf)

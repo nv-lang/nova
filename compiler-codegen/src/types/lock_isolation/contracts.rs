@@ -258,7 +258,7 @@ impl Body<'_, '_, '_> {
                         self.store(origins, value.span);
                     }
                 }
-                Stmt::Return { value: Some(e), .. } => {
+                Stmt::Return { value: Some(e), .. } | Stmt::Break { value: Some(e), .. } => {
                     let origins = self.expr(e, &mut inner);
                     if Self::contains_local_view(&origins) {
                         self.view_errors.push(e.span);
@@ -267,7 +267,8 @@ impl Body<'_, '_, '_> {
                     reaches_tail = false;
                     break;
                 }
-                Stmt::Return { value: None, .. } | Stmt::Break(_) | Stmt::Continue(_) => {
+                Stmt::ConsumeReceiver(_) => {}
+                Stmt::Return { value: None, .. } | Stmt::Break { .. } | Stmt::Continue(_) => {
                     reaches_tail = false;
                     break;
                 }
@@ -1719,6 +1720,34 @@ fn infer(program: &Program<'_, '_>) -> HashMap<Span, Summary> {
     }
 }
 
+// D446 uses the same declaration identities for lock origins and fiber calls.
+pub(in crate::types) fn std_copy(module: &Module, fd: &FnDecl) -> Option<Span> {
+    let path = module.stdlib_files.get(&fd.span.file_id)?;
+    let receiver = fd.receiver.as_ref()?.type_name.as_str();
+    let std_source = match receiver {
+        "Vec" => "collections/vec/protocols.nv",
+        "HashMap" => "collections/hash_map/core.nv",
+        _ => return None,
+    };
+    (fd.name == "clone" && path == std::path::Path::new(std_source)).then_some(fd.span)
+}
+
+pub(in crate::types) fn std_allocation(module: &Module, fd: &FnDecl) -> Option<Span> {
+    let path = module.stdlib_files.get(&fd.span.file_id)?;
+    let receiver = fd.receiver.as_ref()?;
+    let source = match receiver.type_name.as_str() {
+        "Vec" => "collections/vec/core.nv",
+        "HashMap" => "collections/hash_map/core.nv",
+        "Set" => "collections/set/core.nv",
+        _ => return None,
+    };
+    let capacity = matches!(fd.params.as_slice(), [p]
+        if matches!(&p.ty, crate::ast::TypeRef::Named { path, .. }
+            if path.as_slice() == ["int"]));
+    (fd.name == "new" && capacity && path.as_path() == std::path::Path::new(source))
+        .then_some(fd.span)
+}
+
 pub(in crate::types) fn check_contracts(
     module: &Module,
     callees: &HashMap<ExprId, Span>,
@@ -1769,31 +1798,8 @@ pub(in crate::types) fn check_contracts(
         let receiver = fd.receiver.as_ref()?;
         (receiver.type_name == type_name && fd.name == name).then_some(fd.span)
     }).collect();
-    let std_copies = declarations.values().filter_map(|fd| {
-        let path = module.stdlib_files.get(&fd.span.file_id)?;
-        let receiver = fd.receiver.as_ref()?.type_name.as_str();
-        let std_source = match receiver {
-            "Vec" => "collections/vec/protocols.nv",
-            "HashMap" => "collections/hash_map/core.nv",
-            _ => return None,
-        };
-        (fd.name == "clone" && path == std::path::Path::new(std_source)).then_some(fd.span)
-    }).collect();
-    let std_allocations = declarations.values().filter_map(|fd| {
-        let path = module.stdlib_files.get(&fd.span.file_id)?;
-        let receiver = fd.receiver.as_ref()?;
-        let source = match receiver.type_name.as_str() {
-            "Vec" => "collections/vec/core.nv",
-            "HashMap" => "collections/hash_map/core.nv",
-            "Set" => "collections/set/core.nv",
-            _ => return None,
-        };
-        let capacity = matches!(fd.params.as_slice(), [p]
-            if matches!(&p.ty, crate::ast::TypeRef::Named { path, .. }
-                if path.as_slice() == ["int"]));
-        (fd.name == "new" && capacity && path.as_path() == std::path::Path::new(source))
-            .then_some(fd.span)
-    }).collect();
+    let std_copies = declarations.values().filter_map(|fd| std_copy(module, fd)).collect();
+    let std_allocations = declarations.values().filter_map(|fd| std_allocation(module, fd)).collect();
     let std_container_access = declarations.values().filter_map(|fd| {
         let path = module.stdlib_files.get(&fd.span.file_id)?;
         let receiver = fd.receiver.as_ref()?.type_name.as_str();

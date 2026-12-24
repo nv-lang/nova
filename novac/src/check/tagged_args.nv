@@ -57,6 +57,8 @@ fn is_closure_arg_slot(kind NodeKind, c Node) -> bool =>
 /// `=` leaf, registry 1312), and the fn-typed call argument slot. Syntax only --
 /// the callee's parameter TYPE is judged by `@type_arg_expecting`, never here.
 fn closure_pos_of(kind NodeKind, c Node, at int, children []Node, inherited bool) -> bool =>
+    (kind == NodeKind.CtorField && at == children.len() - 1) ||
+    (kind == NodeKind.Block && c.kind_of() == NodeKind.ClosureLit && at == last_branch_of(children)) ||
     (kind == NodeKind.SupervisedStmt && named_arg_is(c, "on_timeout")) ||
     (kind == NodeKind.NamedArg && inherited && at == 2) ||
     (kind == NodeKind.WithStmt && at > 0 && children[at - 1].kind_of() == NodeKind.LeafNode &&

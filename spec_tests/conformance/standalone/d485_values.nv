@@ -1,0 +1,34 @@
+// EXPECT_STDOUT 42
+module standalone.d485_values
+fn identity(n int) -> int => n
+fn byte(n u8) -> u8 => n
+fn tail(b bool) -> int {
+    loop {
+        if b { break 42 }
+        break 0
+    }
+}
+fn explicit() -> str { return loop { break "ok" } }
+fn main() Io -> () {
+    ro answer = loop { break 6 * 7 }
+    assert(tail(true) == answer && tail(false) == 0)
+    assert(explicit() == "ok")
+    assert(identity(loop { break 42 }) == answer)
+    assert(40 + loop { break 2 } == answer)
+    ro small u8 = loop { break 1 }
+    assert(byte(loop { break 1 }) == small)
+    mut i = 0
+    ro first = loop {
+        i += 1
+        if i < 3 { continue }
+        ro inner = loop { break "ok" }
+        assert(inner == explicit())
+        break i * 14
+    }
+    assert(first == answer)
+    loop {
+        break
+        println(0)
+    }
+    println(answer)
+}

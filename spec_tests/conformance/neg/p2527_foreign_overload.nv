@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECV_METHOD_MISMATCH
+module neg.p2527_foreign_overload
+
+type Settings { mut key Option[str] }
+type Widget { settings Settings }
+fn Widget mut @key(v str) -> @ { @settings.key = Some(v) }
+fn Widget @key() -> Option[str] => @settings.key
+fn settings() -> Settings => { key: None }
+
+test "neither overload applies to the result of a foreign constructor" {
+    // nova:expect E_RECV_METHOD_MISMATCH -- no key method on Settings
+    ro m = settings().key("a")
+    assert(m.key == Some("a"))
+}

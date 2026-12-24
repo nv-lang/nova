@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_CLEANUP_FORBIDDEN_OPERATION
+module neg.d191_cleanup_restore
+
+type Sample { id int }
+fn Sample consume @cleanup(_outcome ScopeOutcome) Io -> () {
+    ro later = fn() -> () { supervised { () } }
+    if true {
+        // nova:expect E_CLEANUP_FORBIDDEN_OPERATION -- D191 applies to the enclosing cleanup body
+        supervised { println("closed") }
+    }
+}
+fn main() Io -> () {
+    consume item = Sample { id: 1 } { println(item.id) }
+}

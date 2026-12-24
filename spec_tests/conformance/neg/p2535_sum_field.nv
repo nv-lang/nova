@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7320
+module neg.p2535_sum_field
+
+type View {
+    label str
+    kids []View
+}
+
+// nova:expect E7320 -- get returns Option[View], not View
+fn pick(v View, i int) -> str => v.kids.get(i).label
+
+// nova:expect E7320 -- a Result must also be unpacked
+fn read(r Result[View, str]) -> str => r.label
+
+fn main() -> () => ()

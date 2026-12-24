@@ -14,14 +14,14 @@ type D157RecReqPayload consume {
     id int,
 }
 
-fn D157RecReqPayload consume @close() -> () { () }
+fn D157RecReqPayload consume @close() -> () { consume @ }
 
 type D157RecReqPair consume {
     consume a D157RecReqPayload,
     b int,
 }
 
-fn D157RecReqPair consume @close() -> () { () }
+fn D157RecReqPair consume @close() -> () { consume @ }
 
 fn dial() -> Result[D157RecReqPair, str] =>
     Ok(D157RecReqPair { a: D157RecReqPayload { id: 1 }, b: 2 })

@@ -25,13 +25,14 @@
 // EXPECT_TIMEOUT_MS 20000
 
 module standalone.m667_arm_binding_and_variant_ctor_ownership
+import std.runtime.sync.{AtomicInt}
 
 /// Carries `@cleanup` -- the D432 auto-cleanup shape (bare bindings only).
 type M667Res consume { tag int }
 
 fn M667Res consume @cleanup(_outcome ScopeOutcome) -> () { () }
 
-fn M667Res consume @close() -> () { () }
+fn M667Res consume @close() -> () { consume @ }
 
 fn m667_make(tag int) -> M667Res => { tag }
 
@@ -40,7 +41,7 @@ fn m667_make(tag int) -> M667Res => { tag }
 /// did not compile at all.
 type M667Strict consume { tag int }
 
-fn M667Strict consume @close() -> () { () }
+fn M667Strict consume @close() -> () { consume @ }
 
 fn m667_strict(tag int) -> M667Strict => { tag }
 

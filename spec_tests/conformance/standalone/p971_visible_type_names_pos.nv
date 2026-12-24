@@ -8,7 +8,7 @@
 //   * prelude types with no import (`Option`, `Result`, `Vec`, `str`);
 //   * a type brought in by `import` (`Duration`);
 //   * a generic parameter (`[T]`);
-//   * a type variable a BOUND introduces, D355 §1 (`T` in `fn[I Next[T]]`,
+//   * a type variable a BOUND introduces, D355 §1 (`T` in `fn gen[Next[T]]`,
 //     not declared anywhere and forbidden to be);
 //   * a D91 language type with no `.nv` declaration (`ChanReader`);
 //   * every primitive name, `uint` included.
@@ -42,7 +42,7 @@ fn P971Counter mut @next() -> Option[int] {
 
 // `T` is introduced by the bound `Next[T]` (D355 §1) and named in the body's
 // annotation below -- an annotation position the check judges.
-fn[I Next[T]] I mut @p971_sum_with(f fn(T) -> int) -> int {
+fn gen[Next[T]] mut @p971_sum_with(f fn(T) -> int) -> int {
     mut total = 0
     while true {
         match @next() {

@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_ARRAY_PATTERN_DUPLICATE_REST
+module neg.p296_109_loop
+
+fn select_num(xs []int) -> int {
+    // nova:expect E_ARRAY_PATTERN_DUPLICATE_REST
+    while [.., ..tail] = xs { return 1 }
+    0
+}
+
+fn main() {}

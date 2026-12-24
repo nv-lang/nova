@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 8
+// EXPECT_STDOUT 8
+// EXPECT_STDOUT 7
+
+module standalone.spec_assignment_example
+
+fn main() Io -> () {
+    mut count = 7
+    count += 1
+    println(count)
+
+    ro price = 7
+    if count > 0 {
+        ro price = price + 1
+        println(price)
+    }
+    println(price)
+}

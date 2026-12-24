@@ -53,6 +53,7 @@
 // `-Dnear= -Dfar= -Dinterface=struct -DIN= -DOUT= -DVOID=void -Dsmall=char
 // -DERROR=0` added to the C compiler (report p1440).
 module standalone.p1440_c_name_hygiene
+import std.runtime.sync.{AtomicInt}
 
 type Geo protocol {
     @near(other Self) -> bool

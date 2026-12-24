@@ -6,7 +6,7 @@ import std.runtime.sync.{AtomicIntCell}
 
 type Ticket consume { hits AtomicIntCell }
 fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(1) }
-fn Ticket consume @release() -> () { @hits.fetch_add(10) }
+fn Ticket consume @release() -> () { @hits.fetch_add(10); consume @ }
 
 type Probe effect { fn inspect(x Ticket) -> int }
 

@@ -1,0 +1,27 @@
+// EXPECT_STDOUT wrapped 9 now 21
+module p2614_expression_result.p2614_expression_result
+import ./clock.{Sample, caption}
+import std.time.duration
+import std.encoding.json.{JsonObject, JsonValue}
+
+type Reading { count int }
+fn Reading @amount() => @count
+
+fn main() Io Time -> () {
+    ro now = Time.now().unix_seconds() as int
+    ro local = Reading { count: 21 }
+    ro sample = Sample { count: 18, label: "now" }
+    ro n = sample.amount()
+    ro label = sample.text()
+    ro title = caption(sample)
+    ro row JsonObject = { title, checked_at: now, value: n, label, local: local.amount() }
+    assert(row.get("checked_at").unwrap().int().unwrap() == now)
+    ro nested JsonObject = { row, }
+    ro inner = nested.get("row").unwrap().object().unwrap()
+    ro text = inner.get("label").unwrap().str().unwrap()
+    assert(inner.get("title").unwrap().str().unwrap() == text)
+    ro num = inner.get("value").unwrap().int().unwrap()
+    ro value = inner.get("local").unwrap().int().unwrap()
+    assert(JsonValue.object(inner).to_str() == JsonValue.object(row).to_str())
+    println("wrapped ${num} ${text} ${value}")
+}

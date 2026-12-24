@@ -1,0 +1,28 @@
+// EXPECT_STDOUT forward ok
+module standalone.r2467_handler_forward
+
+import std.runtime.sync.{AtomicIntCell}
+
+type Ticket consume { hits AtomicIntCell }
+fn Ticket consume @cleanup(_outcome ScopeOutcome) -> () { @hits.fetch_add(10) }
+fn Ticket consume @close() -> () { @hits.fetch_add(1); consume @ }
+fn release(consume v Ticket) -> int { v.close(); 7 }
+
+type Sink effect { fn take(label int, consume input Ticket) -> int }
+
+fn drive(hits AtomicIntCell) -> () {
+    consume r = Ticket { hits }
+    ro h = effect Sink {
+        take(n int, t) -> int { release(t) }
+    }
+    ro v = with Sink = h { Sink.take(3, r) }
+    assert(v == 7)
+    assert(hits.load() == 1)
+}
+
+fn main() Io -> () {
+    ro hits = AtomicIntCell.new(0)
+    drive(hits)
+    assert(hits.load() == 1)
+    println("forward ok")
+}

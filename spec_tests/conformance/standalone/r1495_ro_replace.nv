@@ -1,0 +1,12 @@
+// EXPECT_STDOUT 4 5 6
+module standalone.r1495_ro_replace
+
+type Inner { n int }
+type Outer { inner ro Inner, mut other ro Inner, plain Inner }
+fn main() Io -> () {
+    mut o = Outer { inner: Inner { n: 1 }, other: Inner { n: 2 }, plain: Inner { n: 3 } }
+    o.inner = Inner { n: 4 }
+    o.other = Inner { n: 5 }
+    o.plain.n = 6
+    println("${o.inner.n} ${o.other.n} ${o.plain.n}")
+}

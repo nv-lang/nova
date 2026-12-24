@@ -42,6 +42,8 @@
 #include <sys/stat.h>
 #if !defined(_WIN32)
 #  include <fcntl.h>
+#  include <unistd.h>
+#  include <errno.h>
 #endif
 
 /* ─── UV error → POSIX errno (kind_from_errno-stable) ───────────────── */
@@ -120,6 +122,15 @@ static void _fs_discard_close_cb(uv_fs_t* req) {
     free(req);
 }
 
+/* Only for a rejected submission: no callback or worker owns the fd.
+ * Never retry a completed close, even on error: the number may be reused. */
+static int _fs_close_sync(uv_file fd) {
+    uv_fs_t fallback;
+    int rc = uv_fs_close(NULL, &fallback, fd, NULL);
+    uv_fs_req_cleanup(&fallback);
+    return rc;
+}
+
 /* A cancelled request that completes anyway leaves no resource behind: an
  * open that went through in the pool thread produced a descriptor nobody
  * will close -- close it here, on the loop thread, after the callback. */
@@ -133,9 +144,7 @@ static void _fs_discard(_NovaFsReq* fr) {
             free(creq);
         }
         /* No callback owns the descriptor if allocation or submission failed. */
-        uv_fs_t fallback;
-        (void)uv_fs_close(NULL, &fallback, fd, NULL);
-        uv_fs_req_cleanup(&fallback);
+        (void)_fs_close_sync(fd);
     }
 }
 
@@ -277,7 +286,49 @@ nova_int fs_close(nova_int fd) {
     int rc = uv_fs_close(nova_current_loop(), &fr->req, (uv_file)fd, _fs_cb);
     ssize_t r = _fs_wait(fr, rc);
     _fs_done(fr);
+    if (rc < 0) r = _fs_close_sync((uv_file)fd);
     return _fs_ret(r);
+}
+
+/* The open object, not its path, is checked. Never occupy a missing
+ * standard descriptor across spawn. A FIFO with no writer cannot park us. */
+nova_int fs_open_checked(const uint8_t* path, nova_bool regular, nova_bool no_follow_final) {
+#ifdef __linux__
+    _NovaFsReq* fr = _fs_begin(NULL);
+    int rc = uv_fs_open(nova_current_loop(), &fr->req, (const char*)path,
+                        O_RDONLY | O_CLOEXEC | (no_follow_final ? O_NOFOLLOW : 0) | O_NONBLOCK | O_NOCTTY, 0, _fs_cb);
+    ssize_t opened = _fs_wait(fr, rc);
+    _fs_done(fr);
+    if (opened < 0) return _fs_ret(opened);
+    int fd = (int)opened;
+    struct stat st;
+    int err = fstat(fd, &st) < 0 ? errno : 0;
+    if (!err && !S_ISREG(st.st_mode)) {
+        if (regular) err = EINVAL;
+        else if (!S_ISDIR(st.st_mode)) err = ENOTSUP;
+    }
+    if (!err && fcntl(fd, F_SETFL, 0) < 0) err = errno;
+    if (err) { close(fd); return -err; }
+    if (fd < 3) {
+        int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+        err = errno;
+        close(fd);
+        return copy < 0 ? -err : copy;
+    }
+    return fd;
+#else
+    (void)path; (void)regular; (void)no_follow_final;
+    return -95; /* Unsupported */
+#endif
+}
+
+void proc_close_input(nova_int fd) {
+#ifdef __linux__
+    /* UV_FS_CLOSE is a protected operation in _fs_wait. */
+    if (fd >= 3) (void)fs_close(fd);
+#else
+    (void)fd;
+#endif
 }
 
 nova_int fs_read(nova_int fd, uint8_t* buf, nova_int len) {
@@ -520,10 +571,7 @@ nova_int fs_fsync_dir(const uint8_t* path) {
     int rc2 = uv_fs_fsync(nova_current_loop(), &fsn->req, dfd, _fs_cb);
     (void)_fs_wait(fsn, rc2);
     _fs_done(fsn);
-    _NovaFsReq* fc = _fs_begin(NULL);
-    int rc3 = uv_fs_close(nova_current_loop(), &fc->req, dfd, _fs_cb);
-    (void)_fs_wait(fc, rc3);
-    _fs_done(fc);
+    (void)fs_close(dfd);
     return 0;
 #endif
 }

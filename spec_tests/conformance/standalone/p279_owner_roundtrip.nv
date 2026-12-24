@@ -1,0 +1,30 @@
+// EXPECT_STDOUT 42
+module standalone.p279_owner_roundtrip
+import std.time.duration
+
+#thread(main)
+mut e6_frame int = 0
+
+#thread(local)
+mut e6_lane int = 0
+
+#thread(new)
+fn render_frame() Time -> () {
+    assert(e6_lane == 0)
+    e6_lane = 7
+    supervised {
+        #thread(main)
+        spawn {
+            assert(e6_lane == 42)
+            1.to_millis().sleep()
+            e6_frame += e6_lane
+        }
+    }
+    assert(e6_lane == 7)
+}
+
+fn main() Io Time -> () {
+    e6_lane = 42
+    render_frame()
+    print("${e6_frame}")
+}

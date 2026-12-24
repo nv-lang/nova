@@ -1,0 +1,18 @@
+// EXPECT_STDOUT 7 11 13 17
+module standalone.d119_carrier_bound
+
+type Gives[V] protocol { @give() -> V }
+type Source { n int }
+fn Source @give() -> int => @n
+type Frame[A, B] { src A, fallback B }
+fn Frame[A Gives[B], B] @read() -> B => (@src).give()
+type Checked[A Gives[B], B] { src A, fallback B }
+fn Checked[A, B].new(a A, b B) -> Self => { src: a, fallback: b }
+
+fn main() Io -> () {
+    ro frame Frame[Source, int] = { src: Source { n: 7 }, fallback: 0 }
+    ro first Checked[Source, int] = { src: Source { n: 11 }, fallback: 0 }
+    ro second = Checked { src: Source { n: 13 }, fallback: 0 }
+    ro third = Checked[Source, int].new(Source { n: 17 }, 0)
+    println("${frame.read()} ${first.src.give()} ${second.src.give()} ${third.src.give()}")
+}

@@ -12,6 +12,13 @@
 // fiber's OWN stack; the cross-stack inherited-handler case keeps the old
 // fallback. Twelve detached workers on NOVA_MAXPROCS=4.
 //
+// The arm is written in the handler itself: D61 §6 admits `interrupt` inside
+// a handler operation only (`E_INTERRUPT_OUTSIDE_HANDLER`, registry №2650).
+// Until 2026-12-24 the arm was a function (`outer_arm`, a sleep and an
+// `interrupt "from-arm"`) that the lambda called as the value of its own
+// `interrupt`; with the arm in place the route is the same one -- the
+// with-frames of the fiber, not the call frames, decide where it lands.
+//
 // ENV NOVA_MAXPROCS=4
 // EXPECT_STDOUT all routed
 
@@ -26,11 +33,6 @@ fn lower() Fail[LowErr] -> int {
     throw LowReason("low")
 }
 
-fn outer_arm() Time -> str {
-    for _ in 0..20 { 1.to_millis().sleep() }
-    interrupt "from-arm"
-}
-
 fn run_one() Time Fail[UpErr] -> str {
     ro _inner = with Fail[LowErr] = |_e| throw UpReason("from-inner") {
         ro _ = lower()
@@ -40,7 +42,10 @@ fn run_one() Time Fail[UpErr] -> str {
 }
 
 fn worker(id int, done ChanTx[int]) Time -> () {
-    ro r = with Fail[UpErr] = |_e| interrupt outer_arm() {
+    ro r = with Fail[UpErr] = |_e| {
+        for _ in 0..20 { 1.to_millis().sleep() }
+        interrupt "from-arm"
+    } {
         run_one()
     }
     if r == "from-arm" {

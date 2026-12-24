@@ -4,7 +4,7 @@
 module spec_tests.conformance
 // "Package A":
 export type Transaction_crosspkgconsumereexportok consume { id int }
-export fn Transaction_crosspkgconsumereexportok consume @commit() -> () { () }
+export fn Transaction_crosspkgconsumereexportok consume @commit() -> () { consume @ }
 export fn begin_crosspkgconsumereexportok() -> Transaction_crosspkgconsumereexportok => { id: 1 }
 
 // "Package B" — re-exports от A:

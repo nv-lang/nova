@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D102 / D493 §3: a default that calls a factory of another module hands its value across the boundary like a written argument.
+module p2500_default_reflect_call.use_neg
+
+import ./leaf
+
+fn wrap2500(task fn() -> () = leaf.factory2500()) -> () { task() }
+
+fn main() Io {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the default's call hands a value that requires SameThread
+        spawn { wrap2500() }
+    }
+}

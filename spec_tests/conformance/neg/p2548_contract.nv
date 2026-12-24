@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EXCLUSIVE_CONTRACT
+module neg.p2548_contract
+
+// nova:expect E_EXCLUSIVE_CONTRACT
+#exclusive_use(missing)
+extern "C" fn touch(h int) Exclusive -> int
+fn main() {}

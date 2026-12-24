@@ -21,6 +21,7 @@ mod build_cache;
 #[allow(dead_code)] // compatibility build path superseded by cmd_build_oracle (task 092); kept for reference
 mod carina_build;
 mod daemon;
+mod features_args;
 
 // ---------- Plan 36 R7: structured CLI error types ----------
 
@@ -87,6 +88,13 @@ struct Cli {
     #[arg(long, global = true, default_value = "auto",
           value_parser = ["auto", "always", "never"])]
     color: String,
+
+    /// D99 amendment 2026-12-15: the enabled feature set for `feature.<name>`
+    /// in `#cfg`. The list replaces `NOVA_FEATURES` outright -- it does not
+    /// add to it. Comma-separated; `--features=` is the empty set. Without the
+    /// flag the variable is used as inherited.
+    #[arg(long = "features", global = true, value_name = "LIST[,LIST...]")]
+    features: Vec<String>,
 
     /// Plan 197 (EXPERIMENTAL, owner-approved): opt-in strict effect
     /// checking. Adds one diagnostic on top of the normal checker:
@@ -595,15 +603,9 @@ enum Cmd {
         /// via env var NOVA_MONO_DEPTH.
         #[arg(long = "mono-depth", value_name = "N")]
         mono_depth: Option<usize>,
-        /// Plan 156: include *_slow.nv tests in addition to normal tests. Backward-compat alias for --slow.
-        #[arg(long = "include-slow")]
-        include_slow: bool,
-        /// Include slow tests (*_slow.nv). Same as --include-slow.
+        /// Include slow tests (*_slow.nv) in the selected categories.
         #[arg(long)]
         slow: bool,
-        /// Deprecated: use default (no flags) for positive, --slow for slow. Kept for compat.
-        #[arg(long = "slow-only", hide = true)]
-        slow_only: bool,
         /// Select positive (no EXPECT_*) tests [default when no type flag given].
         #[arg(long)]
         positive: bool,
@@ -1743,8 +1745,7 @@ fn cmd_check_explain_cache(
         nova_codegen::desugar::desugar_module(&mut module);
         nova_codegen::types::infer_effects(&mut module);
         nova_codegen::callnorm::normalize_module(&mut module, &check_env.resolved_callees);
-        nova_codegen::chain_norm::normalize_chains_module(
-            &mut module, &check_env.resolved_types);
+        nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &check_env);
         let report = nova_codegen::field_cache::analyze_module(&module, &cfg);
         if !report.per_fn.is_empty() {
             println!("=== {} ===", file.display());
@@ -1855,8 +1856,7 @@ fn cmd_check_telemetry_cache(
         nova_codegen::desugar::desugar_module(&mut module);
         nova_codegen::types::infer_effects(&mut module);
         nova_codegen::callnorm::normalize_module(&mut module, &check_env.resolved_callees);
-        nova_codegen::chain_norm::normalize_chains_module(
-            &mut module, &check_env.resolved_types);
+        nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &check_env);
         let report = nova_codegen::field_cache::analyze_module(&module, &cfg);
         // Count total instance methods in module for ratio.
         let module_methods_count: usize = count_instance_methods(&module);
@@ -2422,6 +2422,26 @@ struct CheckResult {
     elapsed_ms: u64,
 }
 
+/// D199 validation is part of rewriting. Keep the same order as test-build
+/// and avoid planning layouts for units without any const functions.
+fn lower_const_functions(
+    module: &mut nova_codegen::ast::Module,
+    env: &nova_codegen::types::ModuleEnv,
+) -> Result<(), Vec<nova_codegen::diag::Diagnostic>> {
+    if !module.items.iter().any(|item| matches!(item,
+        nova_codegen::ast::Item::Fn(f) if f.return_is_const || f.params.iter().any(|p| p.is_const)
+    )) {
+        return Ok(());
+    }
+    let plan = nova_codegen::codegen::CEmitter::plan_value_sums(module, &env.resolved_types);
+    let errors = nova_codegen::const_fn_eval::rewrite_const_fn_calls_with_layout(module, &plan);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let errors = nova_codegen::const_fn_mono::specialize_mixed_const_fns(module);
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
+}
+
 /// Single-file check — full pipeline (Plan 36 Ф.0 correctness fix).
 /// Phases:
 ///   1. parse
@@ -2451,8 +2471,7 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
     let path_str = path.to_string_lossy();
 
     // 1. parse
-    // The parser currently emits no warnings (Plan 118.5 / D216 V2).
-    let (mut module, _parser_warnings) =
+    let (mut module, parser_warnings) =
         match nova_codegen::parser::parse_collecting_warnings(&src) {
             Ok(pair) => pair,
             Err(d) => return CheckResult {
@@ -2554,6 +2573,20 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
                             elapsed_ms: measure(t0),
                         };
                     }
+                    Err(nova_codegen::check_pipeline::PrepareError::FromItems(diags)) => {
+                        return CheckResult {
+                            file: path.to_path_buf(),
+                            error: Some(
+                                diags
+                                    .iter()
+                                    .map(|d| d.render(&src, &path.to_string_lossy()))
+                                    .collect::<Vec<_>>()
+                                    .join("\n"),
+                            ),
+                            warnings: Vec::new(),
+                            elapsed_ms: measure(t0),
+                        };
+                    }
                     Err(nova_codegen::check_pipeline::PrepareError::Embed(diags)) => {
                         return CheckResult {
                             file: path.to_path_buf(),
@@ -2597,20 +2630,24 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
         Some(sig_table) => nova_codegen::types::check_module_with_sig_table(&module, sig_table),
         None => nova_codegen::types::check_module(&module),
     };
-    if let Err(errs) = check_result {
-        // Plan 81 Ф.8.1: cross-file рендер — ошибка из импортированного
-        // модуля показывается в правильном файле (через SourceMap по
-        // file_id), а не byte-offset'ом в entry-исходнике.
-        let smap = build_source_map(&module, &src, path);
-        let msgs: Vec<String> =
-            errs.iter().map(|d| d.render_with_map(&smap)).collect();
-        return CheckResult {
-            file: path.to_path_buf(),
-            error: Some(msgs.join("\n")),
-            warnings: Vec::new(),
-            elapsed_ms: measure(t0),
-        };
-    }
+    // Lint the original source before dropping const declarations.
+    let check_env = match check_result {
+        Ok(env) => env,
+        Err(errs) => {
+            // Plan 81 Ф.8.1: cross-file рендер — ошибка из импортированного
+            // модуля показывается в правильном файле (через SourceMap по
+            // file_id), а не byte-offset'ом в entry-исходнике.
+            let smap = build_source_map(&module, &src, path);
+            let msgs: Vec<String> =
+                errs.iter().map(|d| d.render_with_map(&smap)).collect();
+            return CheckResult {
+                file: path.to_path_buf(),
+                error: Some(msgs.join("\n")),
+                warnings: Vec::new(),
+                elapsed_ms: measure(t0),
+            };
+        }
+    };
 
     // 4. infer_effects (D28) — fills in inferred effects on private fn.
     nova_codegen::types::infer_effects(&mut module);
@@ -2656,6 +2693,10 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
     // Plan 210: embed_dir's W_EMBED_DIR_* (captured earlier, before
     // lint_warnings existed) join the same reported-warnings surface.
     lint_warnings.extend(embed_warnings);
+    for warning in parser_warnings {
+        let (line, col) = nova_codegen::diag::byte_to_line_col(&src, warning.span.start);
+        lint_warnings.push(format!("{}:{}:{}: {}", path.display(), line, col, warning.message));
+    }
 
     // 6. Plan 185: `--lint` — конвенционные W_*-правила поверх ТОГО ЖЕ
     // реестра, что и `nova lint`. Прогоняем по СВЕЖЕМУ per-file parse
@@ -2676,9 +2717,13 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
         }
     }
 
+    let error = lower_const_functions(&mut module, &check_env).err().map(|errs| {
+        let smap = build_source_map(&module, &src, path);
+        errs.iter().map(|d| d.render_with_map(&smap)).collect::<Vec<_>>().join("\n")
+    });
     CheckResult {
         file: path.to_path_buf(),
-        error: None,
+        error,
         warnings: lint_warnings,
         elapsed_ms: measure(t0),
     }
@@ -2896,7 +2941,24 @@ fn cmd_lint(
         // Per-file parse без import-resolution: правила синтаксические,
         // span'ы file-local. Parse-fail → текст-правила всё равно работают.
         let module = match nova_codegen::parser::parse_collecting_warnings(&src) {
-            Ok((m, _)) => Some(m),
+            Ok((m, warnings)) => {
+                // Parser warnings are independent of the optional convention
+                // registry. A filtered lint run reports only requested rules.
+                if enabled.is_none() {
+                    for warning in warnings {
+                        let (line, col) = nova_codegen::diag::byte_to_line_col(&src, warning.span.start);
+                        if nova_codegen::lints::parser_style_allowed(&src, line, &warning.message) {
+                            continue;
+                        }
+                        let denied = matches!(deny_mode, DenyMode::All);
+                        if denied { deny_hits += 1; }
+                        findings += 1;
+                        let level = if denied { "error" } else { "warning" };
+                        println!("{}:{}:{}: {}: {}", f.display(), line, col, level, warning.message);
+                    }
+                }
+                Some(m)
+            }
             Err(d) => {
                 // Файл не парсится — это дело `nova check`, не lint.
                 // Прогоняем только текст-правила, прогон не валим.
@@ -3167,7 +3229,7 @@ fn cmd_doc(path: &Path, format: &str, json_schema: bool, include_private: bool, 
     }
     let src = read_file(path)?;
     let path_str = path.to_string_lossy();
-    let mut module = nova_codegen::parser::parse(&src)
+    let (mut module, parser_warnings) = nova_codegen::parser::parse_collecting_warnings(&src)
         .map_err(|d| anyhow!("{}", d.render(&src, &path_str)))?;
     check_module_path(path, &module, find_repo_root().ok().as_deref())?;
     // Plan 45 MVP: для single-file mode `nova doc <file>` НЕ резолвим
@@ -3188,6 +3250,12 @@ fn cmd_doc(path: &Path, format: &str, json_schema: bool, include_private: bool, 
     // fixture-detection lints. Без resolve_imports_inline peer_files empty.
     ensure_entry_peer_path(&mut module, path);
     let mut tree = nova_codegen::doc::build(&module);
+    for warning in parser_warnings {
+        let (rule, message) = warning.message.split_once(": ").unwrap_or(("parser", &warning.message));
+        tree.warnings.push(nova_codegen::doc::doctree::DocWarning {
+            rule: rule.into(), item_id: "<module>".into(), message: message.into(),
+        });
+    }
     // Plan 45 Ф.26.2 / Ф.23.4: populate handler matrix (Effect.handlers).
     nova_codegen::doc::populate_handler_matrix(&mut tree, &src);
     // Plan 45 Ф.22.3 / D107: source_root = parent dir файла, relative
@@ -5242,7 +5310,9 @@ fn cmd_build_oracle(
         )
         .map_err(|e| match e {
             nova_codegen::check_pipeline::PrepareError::Import(e) => e,
-            nova_codegen::check_pipeline::PrepareError::Embed(diags) => {
+            nova_codegen::check_pipeline::PrepareError::FromItems(diags)
+            // D511: rendered like embed diagnostics.
+            | nova_codegen::check_pipeline::PrepareError::Embed(diags) => {
                 // [M-diag-dep-file-span-misattribution]: same file_id-aware
                 // fix as the type-check error path below — an `embed(...)`
                 // diagnostic's span may belong to a peer/dependency file,
@@ -5420,6 +5490,11 @@ fn cmd_build_oracle(
                     }
                 }
             }
+            lower_const_functions(&mut module, &build_env).map_err(|errs| {
+                let smap = build_source_map(&module, &src, &path);
+                anyhow!("{}", errs.iter().map(|d| d.render_with_map(&smap))
+                    .collect::<Vec<_>>().join("\n"))
+            })?;
             // Plan 126.2 Ф.2 (bugfix A-Q3, 2026-07-21): inject the NON-serde
             // synthesized built-in protocol methods (Equal/Hash/Clone/Compare/
             // Display/Debug) into module.items so codegen emits real C bodies
@@ -5455,8 +5530,7 @@ fn cmd_build_oracle(
                 nova_codegen::callnorm::normalize_module(&mut module, &build_env.resolved_callees);
                 // Plan 184 (Р7): REAL resolved_types — the value-root guard must
                 // be live on `nova build` (defect-B fix), not just `nova test`.
-                nova_codegen::chain_norm::normalize_chains_module(
-                    &mut module, &build_env.resolved_types);
+                nova_codegen::chain_norm::normalize_checked_chains_module(&mut module, &build_env);
             }
             // Plan 123.1 (D217) / 221.1 №304: method-local receiver field
             // caching. `cmd_build` (`nova build`) NEVER called this —
@@ -5578,7 +5652,11 @@ fn cmd_build_oracle(
                 emitter.set_proven_index_sites_contract(&build_env.proven_index_sites_contract);
                 emitter.set_resolved_types(&build_env.resolved_types);
                 emitter.set_select_endpoints(&build_env.select_endpoints);
+                emitter.set_trailing_results(&build_env.trailing_results);
                 emitter.set_resolved_callees(&build_env.resolved_callees);
+                emitter.set_tuple_call_choices(&build_env.tuple_call_choices);
+                emitter.fixed_views.clone_from(&build_env.fixed_views);
+                emitter.array_clones.clone_from(&build_env.array_clones);
                 emitter.set_lock_codegen_facts(&build_env.lock_transfer_calls, &build_env.lock_synchronous_callbacks);
                 // #669 (2026-08-15, third occurrence of the F.4c class): the two
                 // OTHER checker channels the test/standalone drivers feed were still
@@ -5590,6 +5668,8 @@ fn cmd_build_oracle(
                 // this list in lockstep with test_runner.rs.
                 emitter.set_pattern_variant_types(&build_env.pattern_variant_types);
                 emitter.set_resolved_variant_ctors(&build_env.resolved_variant_ctors);
+                // №2593: feed the proven-constant channel the checker populated.
+                emitter.set_proven_const_values(&build_env.proven_const_values);
                 // Plan 196.5 subst channel -- same omission, same fix.
                 emitter.set_node_substs(&build_env.node_substs);
                 // Окно p401b-p67-class: same per-unit panic net test_runner.rs
@@ -5849,9 +5929,7 @@ fn cmd_test(
     shuffle: Option<Option<u64>>,
     skip: &[String],
     mono_depth: Option<usize>,
-    include_slow: bool,
     slow: bool,
-    slow_only: bool,
     positive: bool,
     compile_error: bool,
     panic: bool,
@@ -6001,8 +6079,7 @@ fn cmd_test(
         // Plan 169.1.1: type + slow selection.
         selection: {
             use test_runner::{TestSelection, TestType};
-            if full || slow_only {
-                // --full or legacy --slow-only: all types + slow
+            if full {
                 let mut sel = TestSelection::full();
                 if exclude_slow {
                     sel.include_slow = false;
@@ -6018,7 +6095,7 @@ fn cmd_test(
                 if exit                  { types.insert(TestType::Exit); }
                 TestSelection {
                     types,
-                    include_slow: include_slow || slow,
+                    include_slow: slow,
                 }
             }
         },
@@ -7105,7 +7182,7 @@ fn run() -> ExitCode {
         if let Some(n) = cli.field_cache_ipa_iter { std::env::set_var("NOVA_FIELD_CACHE_IPA_ITER", n.to_string()); }
     }
 
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|err| test_flag_error(err).exit());
 
     // Plan 36 R10: apply --color setting before any output.
     match ColorMode::parse(&cli.color) {
@@ -7120,6 +7197,9 @@ fn run() -> ExitCode {
     // so codegen pipeline picks them up. CLI flags override env vars
     // when present.
     apply_field_cache_cli_flags(&cli);
+    // D99: one feature set for the parser, the import loader, the build
+    // cache key and every child process.
+    features_args::apply(&cli.features);
 
     // Plan 197 (EXPERIMENTAL, --strict-effects): translate to env var, same
     // idiom as the field-cache flags above — `nova-codegen::strict_effects`
@@ -7217,7 +7297,7 @@ fn run() -> ExitCode {
             verbose, quiet, results_file, rerun_failed, retries,
             keep_artifacts, gc,
             list, filter_from, shuffle, skip, mono_depth,
-            include_slow, slow, slow_only, positive, compile_error, panic, timeout_type, exit, full,
+            slow, positive, compile_error, panic, timeout_type, exit, full,
             exclude_slow,
             max_test_ms, report_cc_leaks,
         } => cmd_test(
@@ -7242,9 +7322,7 @@ fn run() -> ExitCode {
             shuffle,
             &skip,
             mono_depth,
-            include_slow,
             slow,
-            slow_only,
             positive,
             compile_error,
             panic,
@@ -7292,6 +7370,33 @@ fn run() -> ExitCode {
                 ExitCode::FAILURE  // = 1
             }
         }
+    }
+}
+
+// Only redirect flags rejected by clap. Never scan positional paths or values.
+fn test_flag_error(err: clap::Error) -> clap::Error {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    if err.kind() == ErrorKind::UnknownArgument {
+        if let Some(ContextValue::String(flag)) = err.get(ContextKind::InvalidArg) {
+            let replacement = match flag.as_str() {
+                "--include-slow" => "--slow",
+                "--slow-only" => "--full",
+                _ => return err,
+            };
+            return clap::Error::raw(ErrorKind::UnknownArgument,
+                format!("removed test flag `{flag}`, use `{replacement}` instead\n"));
+        }
+    }
+    err
+}
+
+#[test]
+fn retired_test_flags() {
+    for (old, new) in [("--include-slow", "--slow"), ("--slow-only", "--full")] {
+        let err = Cli::try_parse_from(["nova", "test", "spec_tests", old]).err().unwrap();
+        assert!(test_flag_error(err).to_string().contains(&format!("use `{new}`")));
+        assert!(Cli::try_parse_from(["nova", "test", "spec_tests", new]).is_ok());
+        assert!(Cli::try_parse_from(["nova", "test", "--", old]).is_ok());
     }
 }
 

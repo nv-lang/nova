@@ -1,0 +1,74 @@
+// EXPECT_STDOUT full=b catch=x bound=z tail=ok copy=r bare=g after=1 after=2 after=3
+//
+// Registry 221.1 No. 2483 -- the POSITIVE side of the qualified unit variant
+// fallback: a scrutinee typed through `Color.Blue` must still compile when it
+// IS exhaustive. One false rejection here would stop every program that
+// binds an enum value the ordinary way.
+//
+//   1. local from a qualified unit variant, statement position, every
+//      variant listed -- legal;
+//   2. the same with `_` closing the rest -- legal;
+//   3. the variant directly in the scrutinee, all variants -- legal;
+//   4. let-bound result of a `match` over such a local, exhaustive -- legal;
+//   5. a copy of such a local (`ro d = c`) -- legal;
+//   6. the forms that were typed BEFORE the fix still compile: a bare variant
+//      local and an annotated local;
+//   7. an open-type scrutinee (`int`) is not ours to judge.
+//
+// INV-PROPERTY: this file IS the check -- it must compile and print the line.
+module standalone.d65_match_exhaustive_qualified_pos
+type Color enum
+    | Red
+    | Green
+    | Blue
+fn num() -> int => 3
+fn full() Io -> () {
+    ro c = Color.Blue
+    match c {
+        Red   => print("full=r ")
+        Green => print("full=g ")
+        Blue  => print("full=b ")
+    }
+}
+fn catch_all() Io -> () {
+    ro c = Color.Blue
+    match c {
+        Red => print("catch=r ")
+        _   => print("catch=x ")
+    }
+}
+fn tail() Io -> () {
+    match Color.Blue {
+        Red   => print("tail=r ")
+        Green => print("tail=g ")
+        Blue  => print("tail=ok ")
+    }
+}
+fn main() Io -> () {
+    full()
+    catch_all()
+    ro s = match Color.Blue {
+        Red   => "r"
+        Green => "g"
+        Blue  => "z"
+    }
+    print("bound=", s, " ")
+    tail()
+    ro c = Color.Red
+    ro d = c
+    match d {
+        Red   => print("copy=r ")
+        Green => print("copy=g ")
+        Blue  => print("copy=b ")
+    }
+    ro b = Green
+    match b {
+        Red   => print("bare=r ")
+        Green => print("bare=g ")
+        Blue  => print("bare=b ")
+    }
+    for i in 0..num() {
+        print("after=", i + 1, " ")
+    }
+    println("")
+}

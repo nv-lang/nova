@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR mixed #cfg notation: `target_os` is the old form beside a dotted atom, write `os.<name>`
+module neg.cfg4218_old_bare_key_neg
+
+// nova:expect write `os.<name>` -- no value: the general form is named
+#cfg(target_os || os.linux)
+fn gated() -> int => 1
+
+fn main() Io -> () { println(gated()) }

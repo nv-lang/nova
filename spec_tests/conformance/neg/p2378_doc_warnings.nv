@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_WARNING empty-doc
+// EXPECT_COMPILE_WARNING orphan-doc
+// EXPECT_COMPILE_WARNING late-module-doc
+// EXPECT_COMPILE_WARNING redundant-module-doc
+#doc "Summary."
+module neg.p2378_doc_warnings
+//! Summary.
+///
+
+fn echo2378() -> int => 1
+//! Late.
+fn main() {}
+/// Orphan.

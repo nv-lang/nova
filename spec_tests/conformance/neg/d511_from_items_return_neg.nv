@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_RETURN
+
+// D511 (spec/decisions/03-syntax.md) §5: `return` is rejected inside an
+// items body -- it would leave without the collected value. A `return` in
+// a nested function belongs to that function: the light closure below is
+// not an items body and stays legal.
+
+module neg.d511_from_items_return_neg
+
+#from_items
+type View { label str, kids []View }
+
+fn View.new(cap int = 0) -> View => { label: "", kids: Vec[View].new(cap: cap) }
+
+fn View mut @push(elem View) -> @ { @kids.push(elem) }
+
+fn Text(s str) -> View => { label: s, kids: [] }
+
+fn first(f fn(int) -> int) -> int => f(1)
+
+fn App(n int) -> View {
+    println(first(|x| {
+        if x > 0 { return 10 }
+        20
+    }))
+    for i in 0..n {
+        // nova:expect E_FROM_ITEMS_RETURN -- inside the loop body too
+        if i == 2 { return Text("early") }
+        Text("i${i}")
+    }
+    Text("a")
+}
+
+fn main() Io -> () {
+    ro v = App(3)
+}

@@ -4,6 +4,10 @@ module consume_method_exit.pos_1
 // #1745; D133 "Field-aware flow": the record closes at each exit). An early `return`
 // that consumes it, a `?` and a `?? return` reached after it is consumed, and a tail.
 // Nothing is left owned at any exit; the oracle compiles it, byte for byte.
+// D432 (registry 221.1 No.672): the receiver itself owes ownership on every exit,
+// and nothing of it is readable afterwards, so each method reads what it still needs
+// and ends the ownership with an explicit `consume @` -- before the early `return`,
+// before the `?` and before the `?? return`, which are reached with it discharged.
 
 type Pad consume {
     n int
@@ -12,20 +16,27 @@ type Pad consume {
 
 fn Pad consume @take(early bool) -> str {
     ro s = @body.into_str()
-    if early { return "early:${s}" }
+    if early {
+        consume @
+        return "early:${s}"
+    }
+    consume @
     "late:${s}"
 }
 
 fn Pad consume @try_take(o Option[int]) -> Option[str] {
     ro s = @body.into_str()
+    consume @
     ro v = o?
     Some("${v}:${s}")
 }
 
 fn Pad consume @or_none(o Option[int]) -> str {
     ro s = @body.into_str()
+    ro n = @n
+    consume @
     ro v = o ?? return "none:${s}"
-    "${v}:${s}:${@n}"
+    "${v}:${s}:${n}"
 }
 
 fn mk(n int, s str) -> Pad {

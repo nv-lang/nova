@@ -620,15 +620,15 @@ export fn AsciiWhitespaceIter @step_by(n int) -> StepByIter[AsciiWhitespaceIter,
 // Terminators — drive the chain.
 //
 // Terminators that return a type with NO unresolved type-var in the return
-// position (int, bool, (), Acc) are written once as blanket methods
-// `fn[I Next[T]] I mut @t…()`.
+// position (int, bool, (), A) are written once as blanket methods
+// `fn gen[Next[T]] mut @t…()`.
 //
 // Terminators whose return type or parameter type contains the element type T
 // (Vec[T], Option[T], T) are ALSO blanket — codegen correctly substitutes T
 // at mono time.
 //
 // Blanket (O(1) definitions, all adapter types supported):
-//   @fold[Acc]      — returns Acc (additional generic)
+//   @fold[A]      — returns A (additional generic)
 //   @count          — returns int
 //   @for_each       — returns ()
 //   @any            — returns bool
@@ -641,10 +641,10 @@ export fn AsciiWhitespaceIter @step_by(n int) -> StepByIter[AsciiWhitespaceIter,
 
 // ── blanket terminators ───────────────────────────────────────────────────
 
-// `init` — `mut` (in-out): генерик `Acc` не может быть статически доказан
+// `init` — `mut` (in-out): генерик `A` не может быть статически доказан
 // value-safe (случай G: генерик может нести кучевое поле), а внутренний
 // `mut acc = init` требует mut-content-view источника.
-export fn[I Next[T]] I mut @fold[Acc](mut init Acc, f fn(Acc, T) -> Acc) -> Acc {
+export fn gen[Next[T]] mut @fold[A](mut init A, f fn(A, T) -> A) -> A {
     mut acc = init
     while true {
         match @next() {
@@ -655,7 +655,7 @@ export fn[I Next[T]] I mut @fold[Acc](mut init Acc, f fn(Acc, T) -> Acc) -> Acc 
     acc
 }
 
-export fn[I Next[T]] I mut @count() -> int {
+export fn gen[Next[T]] mut @count() -> int {
     mut n = 0
     while true {
         match @next() {
@@ -666,7 +666,7 @@ export fn[I Next[T]] I mut @count() -> int {
     n
 }
 
-export fn[I Next[T]] I mut @for_each(f fn(T) -> ()) -> () {
+export fn gen[Next[T]] mut @for_each(f fn(T) -> ()) -> () {
     while true {
         match @next() {
             Some(x) => f(x)
@@ -675,7 +675,7 @@ export fn[I Next[T]] I mut @for_each(f fn(T) -> ()) -> () {
     }
 }
 
-export fn[I Next[T]] I mut @any(pred fn(T) -> bool) -> bool {
+export fn gen[Next[T]] mut @any(pred fn(T) -> bool) -> bool {
     while true {
         match @next() {
             Some(x) => { if pred(x) { return true } }
@@ -685,7 +685,7 @@ export fn[I Next[T]] I mut @any(pred fn(T) -> bool) -> bool {
     false
 }
 
-export fn[I Next[T]] I mut @all(pred fn(T) -> bool) -> bool {
+export fn gen[Next[T]] mut @all(pred fn(T) -> bool) -> bool {
     while true {
         match @next() {
             Some(x) => { if !pred(x) { return false } }
@@ -701,7 +701,7 @@ export fn[I Next[T]] I mut @all(pred fn(T) -> bool) -> bool {
 // / T-params at monomorphization time.
 
 /// Collect all elements into a new `Vec[T]`.
-export fn[I Next[T]] I mut @collect() -> Vec[T] {
+export fn gen[Next[T]] mut @collect() -> Vec[T] {
     mut out = Vec[T].new()
     while true {
         match @next() {
@@ -715,7 +715,7 @@ export fn[I Next[T]] I mut @collect() -> Vec[T] {
 /// Drain the chain into a CALLER-PROVIDED, reusable buffer `out`. APPENDS
 /// to `out` (does not clear it first).
 /// Amortizes to ZERO `nova_alloc` when `out` is reused across calls.
-export fn[I Next[T]] I mut @collect_into(mut out Vec[T]) -> () {
+export fn gen[Next[T]] mut @collect_into(mut out Vec[T]) -> () {
     while true {
         match @next() {
             Some(x) => out.push(x)
@@ -726,7 +726,7 @@ export fn[I Next[T]] I mut @collect_into(mut out Vec[T]) -> () {
 
 /// Sum all elements starting from `zero`. Requires `T` to support `+`.
 // `zero` — `mut` (in-out): `T` не статически value-safe.
-export fn[I Next[T]] I mut @sum(mut zero T) -> T {
+export fn gen[Next[T]] mut @sum(mut zero T) -> T {
     mut acc = zero
     while true {
         match @next() {
@@ -738,7 +738,7 @@ export fn[I Next[T]] I mut @sum(mut zero T) -> T {
 }
 
 /// Return the first element satisfying `pred`, or `None`.
-export fn[I Next[T]] I mut @find(pred fn(T) -> bool) -> Option[T] {
+export fn gen[Next[T]] mut @find(pred fn(T) -> bool) -> Option[T] {
     while true {
         match @next() {
             Some(x) => { if pred(x) { return Some(x) } }
@@ -749,7 +749,7 @@ export fn[I Next[T]] I mut @find(pred fn(T) -> bool) -> Option[T] {
 }
 
 /// Reduce without a seed: `None` when empty, else fold from the first element.
-export fn[I Next[T]] I mut @reduce(f fn(T, T) -> T) -> Option[T] {
+export fn gen[Next[T]] mut @reduce(f fn(T, T) -> T) -> Option[T] {
     mut acc = @next()?
     while true {
         match @next() {
@@ -763,7 +763,7 @@ export fn[I Next[T]] I mut @reduce(f fn(T, T) -> T) -> Option[T] {
 /// Smallest element by `T`'s `Compare`, or `None` if empty.
 /// Match-arm bind named `cand` (not bare `x`) to avoid colliding with a
 /// user-imported module whose last path segment is `x`.
-export fn[I Next[T], T Compare] I mut @min() -> Option[T] {
+export fn gen[Next[T]] mut @min[T Compare]() -> Option[T] {
     mut best = @next()?
     while true {
         match @next() {
@@ -777,7 +777,7 @@ export fn[I Next[T], T Compare] I mut @min() -> Option[T] {
 /// Largest element by `T`'s `Compare`, or `None` if empty.
 /// Match-arm bind named `cand` (not bare `x`): see `@min` above (same
 /// module-alias collision avoidance).
-export fn[I Next[T], T Compare] I mut @max() -> Option[T] {
+export fn gen[Next[T]] mut @max[T Compare]() -> Option[T] {
     mut best = @next()?
     while true {
         match @next() {
@@ -789,7 +789,7 @@ export fn[I Next[T], T Compare] I mut @max() -> Option[T] {
 }
 
 /// 0-based `n`-th element (consumes first `n`), or `None`.
-export fn[I Next[T]] I mut @nth(n int) -> Option[T] {
+export fn gen[Next[T]] mut @nth(n int) -> Option[T] {
     mut k = n
     while true {
         match @next() {
@@ -804,7 +804,7 @@ export fn[I Next[T]] I mut @nth(n int) -> Option[T] {
 }
 
 /// Last element, or `None` if empty (drains the iterator).
-export fn[I Next[T]] I mut @last() -> Option[T] {
+export fn gen[Next[T]] mut @last() -> Option[T] {
     mut result Option[T] = None
     while true {
         match @next() {
@@ -816,7 +816,7 @@ export fn[I Next[T]] I mut @last() -> Option[T] {
 }
 
 /// Drain into a fresh `Set[T]`, deduplicating elements. Requires `T Hash`.
-export fn[I Next[T], T Hash] I mut @collect_set() -> Set[T] {
+export fn gen[Next[T]] mut @collect_set[T Hash]() -> Set[T] {
     mut out = Set[T].new()
     while true {
         match @next() {
@@ -859,27 +859,27 @@ export fn[I Next[T], T Hash] I mut @collect_set() -> Set[T] {
 /// Collect a container's elements into a `Vec[T]` without an explicit
 /// `.iter()` call — `xs.collect()` on `xs: Vec[T]`/`Range`/anything with
 /// `@iter() -> I Next[T]`.
-export fn[C Iter[I], I Next[T]] C @collect() -> Vec[T] {
+export fn gen[Iter[I]] @collect[I Next[T]]() -> Vec[T] {
     mut it = @iter()
     it.collect()
 }
 
 /// Reduce a container's elements without an explicit `.iter()` call.
-export fn[C Iter[I], I Next[T]] C @reduce(f fn(T, T) -> T) -> Option[T] {
+export fn gen[Iter[I]] @reduce[I Next[T]](f fn(T, T) -> T) -> Option[T] {
     mut it = @iter()
     it.reduce(f)
 }
 
 /// Smallest element of a container by `T`'s `Compare`, without an explicit
 /// `.iter()` call.
-export fn[C Iter[I], I Next[T], T Compare] C @min() -> Option[T] {
+export fn gen[Iter[I]] @min[I Next[T], T Compare]() -> Option[T] {
     mut it = @iter()
     it.min()
 }
 
 /// Largest element of a container by `T`'s `Compare`, without an explicit
 /// `.iter()` call.
-export fn[C Iter[I], I Next[T], T Compare] C @max() -> Option[T] {
+export fn gen[Iter[I]] @max[I Next[T], T Compare]() -> Option[T] {
     mut it = @iter()
     it.max()
 }

@@ -1,0 +1,11 @@
+// EXPECT_STDOUT true
+module standalone.p296_114_bound
+
+// A declared protocol takes precedence over a historical spelling.
+type Printable protocol { @show() -> str }
+fn show_value[T Printable](x T) -> str => x.show()
+
+#impl(Hash)
+type Example { x int }
+fn digest[T Hash](x T) -> u64 => x.hash()
+fn main() Io -> () { println(digest(3) == digest(3)) }

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_STMT_SEP_MISSING
+// D512 condition 4: a block that opens with an expression is not a call without parentheses; write `Column() { 1 }`. The text keeps its former parsing.
+module neg.d512_call_no_parens_expression
+
+type Text { label str }
+type Box { kids []Text }
+type Rec { label str }
+
+fn mk(n int) -> Text => { label: "t" }
+fn Column(body fn() -> Text) -> Box => { kids: [body()] }
+
+fn main() -> () {
+    // nova:expect E_STMT_SEP_MISSING -- expression
+    Column { 1 }
+}

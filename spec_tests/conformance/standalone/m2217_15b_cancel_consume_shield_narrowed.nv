@@ -27,6 +27,7 @@
 // EXPECT_TIMEOUT_MS 20000
 
 module standalone.m2217_15b_cancel_consume_shield_narrowed
+import std.runtime.sync.{AtomicInt}
 
 import std.time.duration
 

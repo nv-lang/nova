@@ -1,0 +1,29 @@
+// EXPECT_STDOUT 6 14 14
+module standalone.d119_bound_argument
+
+import std.collections.vec.{Vec, VecIter}
+
+type Provider[R] protocol { @result() -> R }
+type Sized protocol { @size() -> int }
+type Parcel { width int }
+type Source { width int }
+fn Parcel @size() -> int => @width
+fn Source @result() -> Parcel => { @width }
+
+type Meter[T] { bias T }
+fn Meter[T].new(v T) -> Meter[T] => { bias: v }
+fn Meter[T] @read[S Provider[R], R Sized](source S) -> int {
+    ro item R = source.result()
+    return item.size() + item.size()
+}
+
+fn main() Io -> () {
+    ro src Vec[int] = [1, 2]
+    mut acc []int = []int.new()
+    acc.extend(src)
+    acc.extend[Vec[int]](src)
+    acc.extend[Vec[int], VecIter[int]](src)
+    ro meter = Meter[str].new("ignored")
+    ro source = Source { width: 7 }
+    println("${acc.len()} ${meter.read(source)} ${meter.read[Source](source)}")
+}

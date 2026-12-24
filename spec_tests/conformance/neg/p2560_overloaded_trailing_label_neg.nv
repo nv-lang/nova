@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_REQUIRED_POSITIONAL
+module neg.p2560_overloaded_trailing_label_neg
+
+fn collect(tag int, body fn() -> int) -> int => body()
+fn collect(tag str, body fn() -> int) -> int => body()
+
+fn main() -> () {
+    ro key = "score"
+    // nova:expect E_REQUIRED_POSITIONAL -- D102 also applies before a trailing callback
+    ro bad = collect(tag: key) { 17 }
+}

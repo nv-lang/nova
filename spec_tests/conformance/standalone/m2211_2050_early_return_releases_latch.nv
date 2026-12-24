@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// D75 skips pre-bound cancellations (see d75_prebound_entry). Request
+// cancellation inside the block so the original wait/exit stays reachable.
 // EXPECT_STDOUT return: released
 // EXPECT_STDOUT value return: 42, released
 // EXPECT_STDOUT break: released
 //
-// Registry 221.1 №2050 — an early exit from the body of a pre-cancelled
+// Registry 221.1 №2050 — an early exit from the body of a cancelled
 // `supervised(cancel:)` block must not leave its cancel behind. The block's
 // exit code (token unbind, latch release) runs after the body; a `return`,
 // a `return` of the block's own value, or a `break` to a loop outside the
@@ -13,8 +15,7 @@
 // latch). The early-exit paths now run the block's exit lines.
 //
 // Each form is followed by a real sleep on the same coroutine, and the
-// second `inner` call rebinds the same token — it could not while the first
-// exit left it bound.
+// next call uses a fresh token. Rebinding is checked by d75_prebound_entry.
 // EXPECT_TIMEOUT_MS 60000
 //
 // Timing instrument (registry 221.1 №2026, same class as the flakes of
@@ -36,7 +37,7 @@ module standalone.m2211_2050_early_return_releases_latch
 
 import std.time.duration
 
-fn now_ms() -> int => Timestamp.now().unix_millis()
+fn now_ms() -> int => Timestamp.now().unix_millis() as int
 
 fn sleeps_for_real(label str) -> () {
     ro m0 = Monotonic.now().nanos()
@@ -54,6 +55,7 @@ fn sleeps_for_real(label str) -> () {
 
 fn leaves_by_return(tok CancelToken) -> () {
     supervised(cancel: tok) {
+        tok.cancel()
         return
     }
     println("NOT REACHED")
@@ -61,6 +63,7 @@ fn leaves_by_return(tok CancelToken) -> () {
 
 fn leaves_by_value(tok CancelToken) -> int {
     ro v = supervised(cancel: tok) {
+        tok.cancel()
         return 42
         0
     }
@@ -69,19 +72,19 @@ fn leaves_by_value(tok CancelToken) -> int {
 }
 
 fn main() {
-    ro tok = CancelToken.new()
-    tok.cancel()
 
     print("return: ")
-    leaves_by_return(tok)
+    leaves_by_return(CancelToken.new())
     sleeps_for_real("ret")
 
-    print("value return: ${leaves_by_value(tok)}, ")
+    print("value return: ${leaves_by_value(CancelToken.new())}, ")
     sleeps_for_real("val")
 
     // A break out of the loop that encloses the block leaves the block.
+    ro tok = CancelToken.new()
     for _i in 0..3 {
         supervised(cancel: tok) {
+            tok.cancel()
             break
         }
     }

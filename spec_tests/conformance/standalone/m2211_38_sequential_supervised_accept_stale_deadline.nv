@@ -24,6 +24,7 @@
 // container scopes (worker pool `w->scope`, orphan scope): no ambient
 // deadline inheritance, no captured `saved_active_scope`.
 module standalone.m2211_38_sequential_supervised_accept_stale_deadline
+import std.runtime.sync.{AtomicBool}
 
 import std.net.{TcpListener, TcpStream, SocketAddr, real_net}
 import std.time.duration

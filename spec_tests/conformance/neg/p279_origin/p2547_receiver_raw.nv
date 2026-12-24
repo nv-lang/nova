@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] owner
+module p279_origin.p2547_receiver_raw
+
+#thread(create, same)
+extern "C" fn make() SameThread -> i32
+#thread(use, h)
+extern "C" fn touch(h i32) SameThread -> ()
+extern "C" fn raw() -> i32
+type Boxed value { ro h i32 }
+
+fn Boxed @visit() SameThread -> () => touch(@h)
+fn main() -> () {
+    ro b = Boxed{ h: raw() }
+    // nova:expect E_OWNER_PROOF -- the receiver is untrusted
+    b.visit()
+}

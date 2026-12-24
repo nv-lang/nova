@@ -5,6 +5,7 @@
 // _MemOrdering (explicit) overload.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicBool, MemOrdering}
 test "AtomicBool load with explicit ordering" {
     mut a = AtomicBool.new(true)
     assert(a.load(Acquire))

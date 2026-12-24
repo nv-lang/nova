@@ -10,7 +10,7 @@ type CacheHandle2 consume {
     id int,
 }
 
-fn CacheHandle2 consume @invalidate() -> () { () }
+fn CacheHandle2 consume @invalidate() -> () { consume @ }
 fn CacheHandle_make(id int) -> CacheHandle2 => { id }
 fn CacheHandle_acquire(id int) -> CacheHandle2 => CacheHandle_make(id)
 
@@ -21,6 +21,7 @@ export type CacheService consume {
 
 export fn CacheService consume @shutdown() -> () {
     @handle.invalidate()
+    consume @
 }
 
 export fn CacheService_new(id int) -> CacheService => {

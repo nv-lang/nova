@@ -1,0 +1,27 @@
+// EXPECT_COMPILE_ERROR E_MATCH_NON_EXHAUSTIVE
+//
+// Registry 221.1 No. 2483, second form of the same class: the qualified unit
+// variant stands directly in the scrutinee (`match Color.Blue { ... }`). No
+// local, so the binding-side half of the fix cannot help here; the match site
+// reads the variant's owner itself. Before the fix this compiled clean and
+// did nothing for `Blue`.
+
+module neg.d65_match_non_exhaustive_qualified_direct_neg
+
+type Color enum
+    | Red
+    | Green
+    | Blue
+
+fn show() Io -> () {
+    // nova:expect E_MATCH_NON_EXHAUSTIVE -- the scrutinee is a qualified unit variant itself; `Blue` is not covered (registry No. 2483)
+    match Color.Blue {
+        Red   => println("r")
+        Green => println("g")
+    }
+    println("after")
+}
+
+fn main() Io -> () {
+    show()
+}

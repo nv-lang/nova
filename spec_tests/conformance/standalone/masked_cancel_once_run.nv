@@ -43,10 +43,9 @@ type Shield consume {
 fn Shield consume @cleanup(_outcome ScopeOutcome) -> () => {
     // `ready` goes out under the mask: the cancel cannot land before it.
     self.ready.send(1)
-    ro ran_it = self.once.run()
-    if ran_it {
-        self.won.store(true)
-        self.once.done()
+    match self.once.start() {
+        Some(consume winner) => { self.won.store(true); winner.commit() }
+        None => ()
     }
     if !self.released.load() {
         self.early.store(true)

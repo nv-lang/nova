@@ -15,6 +15,7 @@
 // runs, and the caller observes it after drain_orphans().
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt}
 
 fn dmc_kick(mut n AtomicInt) Detach Time -> () {
     detach {

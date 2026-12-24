@@ -77,7 +77,7 @@ pub enum Flow {
     /// `return v` — выходит из функции.
     Return(Value),
     /// `break` / `continue`.
-    Break,
+    Break(Value),
     Continue,
     /// `throw err` — поднимается до Fail-handler'а (D65).
     Throw(Value),
@@ -159,7 +159,7 @@ impl Interpreter {
         match self.eval_expr(expr, &self.globals)? {
             Flow::Value(v) => Ok(v),
             Flow::Return(_) => Err(Diagnostic::new("`return` outside function", expr.span)),
-            Flow::Break => Err(Diagnostic::new("`break` outside loop", expr.span)),
+            Flow::Break(_) => Err(Diagnostic::new("`break` outside loop", expr.span)),
             Flow::Continue => Err(Diagnostic::new("`continue` outside loop", expr.span)),
             Flow::Throw(_) => Err(Diagnostic::new("uncaught throw", expr.span)),
             Flow::Interrupt(_) => Err(Diagnostic::new(
@@ -231,7 +231,7 @@ impl Interpreter {
                 "`interrupt` escaped handler-method",
                 span,
             )),
-            Flow::Break | Flow::Continue => Err(Diagnostic::new(
+            Flow::Break(_) | Flow::Continue => Err(Diagnostic::new(
                 "break/continue outside loop",
                 span,
             )),
@@ -711,7 +711,7 @@ impl Interpreter {
                     break Ok(Flow::Value(Value::Unit));
                 }
                 match self.exec_block_flow(body, env)? {
-                    Flow::Break => break Ok(Flow::Value(Value::Unit)),
+                    Flow::Break(v) => break Ok(Flow::Value(v)),
                     Flow::Continue | Flow::Value(_) => continue,
                     other => break Ok(other),
                 }
@@ -736,14 +736,14 @@ impl Interpreter {
                     }
                 }
                 match self.exec_block_flow(body, &local)? {
-                    Flow::Break => break Ok(Flow::Value(Value::Unit)),
+                    Flow::Break(v) => break Ok(Flow::Value(v)),
                     Flow::Continue | Flow::Value(_) => continue,
                     other => break Ok(other),
                 }
             },
             ExprKind::Loop { body, .. } => loop {
                 match self.exec_block_flow(body, env)? {
-                    Flow::Break => break Ok(Flow::Value(Value::Unit)),
+                    Flow::Break(v) => break Ok(Flow::Value(v)),
                     Flow::Continue | Flow::Value(_) => continue,
                     other => break Ok(other),
                 }
@@ -1046,7 +1046,7 @@ impl Interpreter {
         match self.eval_expr(expr, env)? {
             Flow::Value(v) => Ok(v),
             Flow::Return(_) => Err(Diagnostic::new("`return` in expression context", expr.span)),
-            Flow::Break => Err(Diagnostic::new("`break` in expression context", expr.span)),
+            Flow::Break(_) => Err(Diagnostic::new("`break` in expression context", expr.span)),
             Flow::Continue => Err(Diagnostic::new(
                 "`continue` in expression context",
                 expr.span,
@@ -1736,7 +1736,7 @@ impl Interpreter {
                         return Err(Diagnostic::new("for-pattern did not match", span));
                     }
                     match self.exec_block_flow(body, &local)? {
-                        Flow::Break => return Ok(Flow::Value(Value::Unit)),
+                        Flow::Break(_) => return Ok(Flow::Value(Value::Unit)),
                         Flow::Continue | Flow::Value(_) => {}
                         other => return Ok(other),
                     }
@@ -1753,7 +1753,7 @@ impl Interpreter {
                         return Err(Diagnostic::new("for-pattern did not match", span));
                     }
                     match self.exec_block_flow(body, &local)? {
-                        Flow::Break => return Ok(Flow::Value(Value::Unit)),
+                        Flow::Break(_) => return Ok(Flow::Value(Value::Unit)),
                         Flow::Continue | Flow::Value(_) => {}
                         other => return Ok(other),
                     }
@@ -1958,7 +1958,7 @@ impl Interpreter {
         match self.exec_block_flow(block, env)? {
             Flow::Value(v) => Ok(v),
             Flow::Return(_) => Err(Diagnostic::new("`return` not allowed here", block.span)),
-            Flow::Break => Err(Diagnostic::new("`break` not allowed here", block.span)),
+            Flow::Break(_) => Err(Diagnostic::new("`break` not allowed here", block.span)),
             Flow::Continue => Err(Diagnostic::new("`continue` not allowed here", block.span)),
             Flow::Throw(_) => Err(Diagnostic::new("uncaught throw", block.span)),
             Flow::Interrupt(_) => Err(Diagnostic::new(
@@ -2102,7 +2102,11 @@ impl Interpreter {
                 }
                 Ok(Flow::Value(Value::Unit))
             }
-            Stmt::Break(_) => Ok(Flow::Break),
+            Stmt::Break { value, .. } => Ok(Flow::Break(match value {
+                Some(e) => self.eval_expr_value(e, env)?,
+                None => Value::Unit,
+            })),
+            Stmt::ConsumeReceiver(_) => Ok(Flow::Value(Value::Unit)),
             Stmt::Continue(_) => Ok(Flow::Continue),
             Stmt::Throw { value, .. } => {
                 let v = self.eval_expr_value(value, env)?;

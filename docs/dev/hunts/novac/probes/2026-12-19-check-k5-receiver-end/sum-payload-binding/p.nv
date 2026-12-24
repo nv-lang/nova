@@ -1,0 +1,12 @@
+// `match consume @` binds the payload and drops it. Expected: refused (payload not discharged).
+module hunt.p09
+type Leaf consume { id int }
+fn Leaf consume @drop() -> () { consume @ }
+type Sum consume enum Full(Leaf) | Empty
+fn Sum consume @forget() -> () {
+    match consume @ {
+        Full(l) => { ro _ = l.id; () }
+        Empty => ()
+    }
+}
+fn main() Io -> () { consume s = Sum.Full(Leaf { id: 1 }); s.forget() }

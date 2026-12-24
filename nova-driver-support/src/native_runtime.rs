@@ -36,6 +36,11 @@ pub fn runtime_define_args(runtime: Option<&RuntimeConfig>, prefix: &str) -> Vec
     let Some(runtime) = runtime else {
         return args;
     };
+    match runtime.shutdown.as_deref() {
+        None | Some("default") => {}
+        Some("managed") => args.push(format!("{prefix}NOVA_MANAGED_SHUTDOWN=1")),
+        Some(_) => args.push(format!("{prefix}NOVA_INVALID_SHUTDOWN=1")),
+    }
     if let Some(value) = &runtime.fiber_stack {
         match parse_size_to_bytes(value) {
             Some(bytes) => args.push(format!("{}NOVA_FIBER_STACK_DEFAULT={}", prefix, bytes)),
@@ -1979,8 +1984,24 @@ mod tests {
     }
 
     #[test]
+    fn shutdown_policy_keeps_default_builds_unchanged_and_rejects_typos() {
+        let flags = |policy: &str, prefix: &str| {
+            let config = RuntimeConfig {
+                shutdown: Some(policy.to_owned()),
+                ..RuntimeConfig::default()
+            };
+            runtime_define_args(Some(&config), prefix)
+        };
+        assert_eq!(flags("default", "-D"), runtime_define_args(None, "-D"));
+        assert_eq!(flags("managed", "-D"), ["-DNOVA_MANAGED_SHUTDOWN=1"]);
+        assert_eq!(flags("managed", "/D"), ["/DNOVA_MANAGED_SHUTDOWN=1"]);
+        assert_eq!(flags("manage", "-D"), ["-DNOVA_INVALID_SHUTDOWN=1"]);
+    }
+
+    #[test]
     fn runtime_build_defines_keep_valid_values_and_skip_invalid() {
         let config = RuntimeConfig {
+            shutdown: None,
             fiber_stack: Some("4MB".into()),
             fibers_per_worker: Some("bad".into()),
         };

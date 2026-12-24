@@ -1,9 +1,9 @@
 // №129: legitimate cases that must NOT trigger E_MONO_METHOD_KEY_COLLISION
 // (mono_method_decls, emit_c.rs). Companion to
 // `spec_tests/conformance/neg/mono_method_decl_collision_neg.nv`.
-//  1. Ordinary D145 prefix-generic bare-typevar-receiver method (`fn[T] T
-//     @method()`, same registration path as a blanket but with no protocol
-//     bound) — single declaration, no collision.
+//  1. Ordinary bare-typevar-receiver method (`fn gen[T] @method()`, D514;
+//     same registration path as a blanket but with no protocol bound) —
+//     single declaration, no collision.
 //  2. Two blanket terminators for the SAME protocol but DIFFERENT method
 //     names (mirrors `d355_blanket_protocol.nv`'s `@d355_drain`/
 //     `@d355_is_empty` pair) — distinct keys, no collision.
@@ -31,9 +31,9 @@ fn M129B mut @pull() -> Option[int] {
     else { @n -= 1; Some(@n) }
 }
 
-fn[T] T @m129_self() -> T => @
+fn gen[T] @m129_self() -> T => @
 
-fn[I M129Src[T]] I mut @drain() -> int {
+fn gen[M129Src[T]] mut @drain() -> int {
     mut count = 0
     while true {
         match @pull() {
@@ -44,7 +44,7 @@ fn[I M129Src[T]] I mut @drain() -> int {
     count
 }
 
-fn[I M129Src[T]] I mut @is_empty() -> bool {
+fn gen[M129Src[T]] mut @is_empty() -> bool {
     match @pull() {
         Some(_) => false
         None => true
@@ -80,9 +80,9 @@ fn M129A mut @pull_b() -> Option[int] {
     if @n <= 0 { None } else { @n -= 1; Some(@n) }
 }
 
-fn[I M129Src[T]] I @probe129() -> int => 111
+fn gen[M129Src[T]] @probe129() -> int => 111
 
-fn[I M129SrcB[T]] I mut @probe129() -> int => 222
+fn gen[M129SrcB[T]] mut @probe129() -> int => 222
 
 test "cross-protocol mut-axis overload pair registers cleanly (129 refined)" {
     mut bait = M129A { n: 1 }

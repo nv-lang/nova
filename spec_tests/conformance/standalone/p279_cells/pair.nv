@@ -1,0 +1,17 @@
+// EXPECT_STDOUT 110
+module p279_cells.pair
+
+type Pair { inc fn() -> int, read fn() -> int }
+fn make() -> Pair {
+    mut n = 0
+    return Pair { inc: || { n += 1; n }, read: || { n } }
+}
+fn main() Io -> () {
+    ro a = make()
+    ro b = make()
+    ro { inc, read } = a
+    ro other = b.read
+    print("${inc()}")
+    print("${read()}")
+    print("${other()}")
+}

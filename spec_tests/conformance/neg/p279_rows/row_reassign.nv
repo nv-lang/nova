@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_rows.row_reassign
+
+fn affine() SameThread -> () {}
+fn clean() -> () {}
+fn store() -> () {
+    mut task fn() forbid SameThread -> () = clean
+    // nova:expect E_FIBER_UNSAFE_ARG -- reassignment cannot erase SameThread
+    task = affine
+    task()
+}

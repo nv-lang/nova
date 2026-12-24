@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_BREAK_VALUE_OUTSIDE_LOOP_EXPR
+module neg.d485_while
+fn bad(b bool) -> () {
+    loop {
+        while b {
+            // nova:expect E_BREAK_VALUE_OUTSIDE_LOOP_EXPR -- the nearest loop is while even inside a value-producing loop
+            break 2
+        }
+        break
+    }
+}

@@ -120,7 +120,7 @@ impl<'a> Walk<'a> {
             Stmt::TupleAssign { lhs, rhs, .. } => {
                 for e in lhs.iter().chain(rhs) { self.expr(e); }
             }
-            Stmt::Return { value, .. } => { if let Some(v) = value { self.expr(v); } }
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => { if let Some(v) = value { self.expr(v); } }
             Stmt::Throw { value, .. } | Stmt::AssertStatic { expr: value, .. }
             | Stmt::Assume { expr: value, .. } => self.expr(value),
             Stmt::Defer { outcome_binding, body, .. } => {
@@ -372,7 +372,7 @@ impl CEmitter {
         if !self.eager_detach_boxes.contains(name) || self.var_boxed.contains_key(name) {
             return false;
         }
-        let bv = format!("_nova_ebox_{}", Self::mangle_field_name(name));
+        let bv = format!("_nova_ebox_{}", self.fresh_tmp());
         // The declaration goes to the function's top (#240, #1559); with no
         // anchor `hoist_box_decl` declares it here, initialised right below.
         self.hoist_box_decl(ty, &bv);

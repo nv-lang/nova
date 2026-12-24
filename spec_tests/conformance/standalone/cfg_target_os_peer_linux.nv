@@ -1,5 +1,5 @@
 // EXPECT_STDOUT cfg-peer
-#cfg(target_os = "linux")
+#cfg(os.linux)
 module standalone.cfg_target_os_peer_linux
 
 fn main() Io -> () {

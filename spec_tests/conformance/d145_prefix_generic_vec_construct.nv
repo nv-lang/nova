@@ -1,4 +1,4 @@
-// D145 prefix-generic slice-ext method (`fn[T] []T @method`) whose body CONSTRUCTS a
+// D145 prefix-generic slice-ext method (`fn []gen[T] @method`) whose body CONSTRUCTS a
 // fresh container of the receiver's element type (`Vec[T].new()`), not just echoing the
 // receiver. Regression guard for the Plan 196.5 record_schemas gap (found as a B11x
 // side-note, see 196.5-producers-widen-notes.md §B11x): the legacy ERASED single
@@ -9,11 +9,11 @@
 // expected struct 'Vec____Nova_T_p' not in record_schemas". Fixed by making
 // INSTANCE prefix-generic slice-ext methods mono-only in emit_fn (the erased body was
 // dead weight — call-sites route through the Plan 101.1 mono sentinel); the STATIC
-// `fn[T] []T.m(...)` family keeps its load-bearing erased base
+// `fn []gen[T].m(...)` family keeps its load-bearing erased base
 // (slice_static_generic_method.nv).
 module spec_tests.conformance
 
-fn[T] []T @d145vc_reversed() -> []T {
+fn []gen[T] @d145vc_reversed() -> []T {
     mut out = Vec[T].new()
     mut i = @len()
     loop {

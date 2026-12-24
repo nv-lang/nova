@@ -35,6 +35,7 @@ module std.os
 import std.io.{IoError, ErrorKind}
 import std.io.{read_to_end}
 import std.time.duration.{Duration}
+import std.fs.{File}
 
 // ─── Stdio selection ──
 
@@ -77,6 +78,8 @@ export type Tree enum
 #stable(since = "0.1")
 export type Proc effect {
     fn launch(cmd Command) -> Result[Child, IoError]
+    fn accepts_file_input() -> bool
+    fn launch_ports(cmd Command, ports Ports) -> Result[Child, IoError]
     // Each pipe is handed out once, and only for a stream configured `Stdio.Piped`.
     fn take_stdin(child Child) -> Option[ChildPipe]
     fn take_stdout(child Child) -> Option[ChildPipe]
@@ -165,6 +168,95 @@ export fn Command mut @stderr(s Stdio) -> @ { @stderr_mode = s }
 /// The same argument / environment / directory rules as `Command.run()`.
 #stable(since = "0.1")
 export fn Command @start() Proc -> Result[Child, IoError] => Proc.launch(@)
+
+export type ShutdownReason enum
+    | Interrupt | Terminate
+
+/// Application-level events are separate from authority to launch or kill a child.
+export type AppEvents effect {
+    // First success activates process-wide delivery until exit on Linux with Boehm.
+    // A fresh token per caller. Local cancellation never signals the process.
+    fn shutdown_token() -> Result[CancelToken, IoError]
+    // Return the first request without blocking, or None if none was received.
+    fn shutdown_reason() -> Option[ShutdownReason]
+    // Wait for a shutdown request. Returns Unsupported before activation.
+    fn wait_shutdown_request() -> Result[ShutdownReason, IoError]
+}
+
+fn decode_shutdown_reason(code int) -> Option[ShutdownReason] {
+    match code {
+        2 => Some(ShutdownReason.Interrupt)
+        15 => Some(ShutdownReason.Terminate)
+        _ => None
+    }
+}
+
+#default_handler
+export fn real_app_events() -> Effect[AppEvents] {
+    effect AppEvents {
+        shutdown_token() -> Result[CancelToken, IoError] {
+            ro token = CancelToken.new()
+            if app_shutdown_subscribe(token) { return Ok(token) }
+            Err(IoError.new(ErrorKind.Unsupported, "shutdown token"))
+        }
+        shutdown_reason() -> Option[ShutdownReason] => decode_shutdown_reason(app_shutdown_reason())
+        wait_shutdown_request() -> Result[ShutdownReason, IoError] {
+            ro code = app_shutdown_wait()
+            if code == -95 { return Err(IoError.new(ErrorKind.Unsupported, "managed shutdown")) }
+            match decode_shutdown_reason(code) {
+                Some(reason) => Ok(reason)
+                None => Err(IoError.new(ErrorKind.Interrupted, "shutdown wait"))
+            }
+        }
+    }
+}
+
+/// One launch owns all attached endpoints. An empty set preserves Command defaults.
+export type Ports consume value priv { input_fd int }
+
+export fn Ports.new() -> Ports => { input_fd: -1 }
+
+export type RejectedFile consume {
+    error IoError
+    priv consume file File
+}
+
+export fn RejectedFile consume @into_file() -> File {
+    consume result = @file
+    consume @
+    result
+}
+
+export fn Ports mut @stdin(consume source File) -> Result[(), RejectedFile] {
+    if @input_fd >= 0 {
+        return Err(RejectedFile { error: IoError.new(ErrorKind.InvalidInput, "duplicate stdin"), file: source })
+    }
+    ro prepared = unsafe { source.prepare_stdin() }
+    match prepared {
+        Err(e) => return Err(RejectedFile { error: e, file: source })
+        Ok(_) => ()
+    }
+    @input_fd = unsafe { source.into_input_fd() }
+    Ok(())
+}
+
+export fn Ports consume @cleanup(_outcome ScopeOutcome) -> () {
+    if @input_fd >= 0 { proc_close_input(@input_fd) }
+}
+
+/// The provider borrows the ports only during synchronous launch.
+export fn Command @start_with(consume ports Ports) Proc -> Result[Child, IoError] {
+    consume active = ports {
+        if active.input_fd < 0 { return Proc.launch(@) }
+        if stdio_code(@stdin_mode) != 0 {
+            return Err(IoError.new(ErrorKind.InvalidInput, "conflicting stdin"))
+        }
+        if !Proc.accepts_file_input() {
+            return Err(IoError.new(ErrorKind.Unsupported, "incompatible input provider"))
+        }
+        return Proc.launch_ports(@, active)
+    }
+}
 
 // ─── Child ──
 
@@ -263,7 +355,7 @@ export fn Child consume @cleanup(_outcome ScopeOutcome) Proc -> () { @release() 
 // Raw effect ops need `Proc` declared (D62). `@cleanup` declares `Proc` too: its effects are
 // DIRECT effects of the function the compiler inserts it into (D432, amendment of 2026-08-04),
 // the same as `@close` of TcpStream declaring `Net`.
-fn Child consume @release() Proc { Proc.child_release(@) }
+fn Child consume @release() Proc { Proc.child_release(@); consume @ }
 
 // ─── ChildStdin (io.Write) ──
 
@@ -278,7 +370,7 @@ export fn ChildStdin mut @flush() -> Result[(), IoError] => Ok(())
 
 /// Close the pipe: the child sees end-of-input. Idempotent by ownership (`consume`).
 #stable(since = "0.1")
-export fn ChildStdin consume @close() Proc { Proc.pipe_close(@pipe) }
+export fn ChildStdin consume @close() Proc { Proc.pipe_close(@pipe); consume @ }
 
 #stable(since = "0.1")
 export fn ChildStdin consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
@@ -293,7 +385,7 @@ export fn ChildStdout mut @read(mut buf []u8) Proc -> Result[int, IoError] => Pr
 /// Close our end. A still-running child that writes more gets a broken pipe;
 /// the process itself is untouched — `wait()` still waits for it.
 #stable(since = "0.1")
-export fn ChildStdout consume @close() Proc { Proc.pipe_close(@pipe) }
+export fn ChildStdout consume @close() Proc { Proc.pipe_close(@pipe); consume @ }
 
 #stable(since = "0.1")
 export fn ChildStdout consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
@@ -303,7 +395,7 @@ export fn ChildStdout consume @cleanup(_outcome ScopeOutcome) Proc -> () { @clos
 export fn ChildStderr mut @read(mut buf []u8) Proc -> Result[int, IoError] => Proc.pipe_read(@pipe, buf)
 
 #stable(since = "0.1")
-export fn ChildStderr consume @close() Proc { Proc.pipe_close(@pipe) }
+export fn ChildStderr consume @close() Proc { Proc.pipe_close(@pipe); consume @ }
 
 #stable(since = "0.1")
 export fn ChildStderr consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
@@ -412,7 +504,7 @@ fn exit_status_of(code int, sig int) -> ExitStatus {
     if sig != 0 { ExitStatus { code: 128 + sig, sig } } else { ExitStatus { code, sig: 0 } }
 }
 
-fn real_launch(cmd Command) -> Result[Child, IoError] {
+fn real_launch(cmd Command, input_fd int) -> Result[Child, IoError] {
     ro argv = join_nul(cmd.args)?
     ro use_env = cmd.clear_env || !cmd.envs.is_empty()
     ro deduped = dedupe_envs(cmd.envs)
@@ -428,8 +520,9 @@ fn real_launch(cmd Command) -> Result[Child, IoError] {
     ro h = unsafe {
         proc_spawn(program.ptr(), program.len(), argv.ptr(), argv.len(), cmd.args.len(),
                    env_blob.ptr(), env_blob.len(), deduped.len(), use_env,
-                   cwd_bytes.ptr(), cwd_bytes.len(), modes, &err)
+                   cwd_bytes.ptr(), cwd_bytes.len(), modes, input_fd, &err)
     }
+    if err == PROCESS_CANCELLED { return Err(IoError.new(ErrorKind.Interrupted, "spawn")) }
     if err < 0 { Err(proc_io_err(err, "spawn")) } else { Ok(Child { handle: h }) }
 }
 
@@ -487,7 +580,9 @@ fn real_pipe_write(pipe ChildPipe, data []u8) -> Result[int, IoError] {
 #default_handler
 export fn real_proc() -> Effect[Proc] {
     effect Proc {
-        launch(cmd Command) -> Result[Child, IoError] => real_launch(cmd)
+        launch(cmd Command) -> Result[Child, IoError] => real_launch(cmd, -1)
+        accepts_file_input() -> bool => true
+        launch_ports(cmd Command, ports Ports) -> Result[Child, IoError] => real_launch(cmd, ports.input_fd)
         take_stdin(child Child) -> Option[ChildPipe] => real_take_pipe(child, 0)
         take_stdout(child Child) -> Option[ChildPipe] => real_take_pipe(child, 1)
         take_stderr(child Child) -> Option[ChildPipe] => real_take_pipe(child, 2)

@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 42
+module p279_parallel.late_timeout
+
+import std.time.duration
+
+fn slow(n int) -> int {
+    if n == 0 { 5000.to_millis().sleep() }
+    n
+}
+fn probe() -> int {
+    supervised(timeout: 300.to_millis(), on_timeout: |_e| 42) {
+        ro values = parallel for i in 0..64 { slow(i) }
+        values.len()
+    }
+}
+fn main() Io -> () { print("${probe()}") }

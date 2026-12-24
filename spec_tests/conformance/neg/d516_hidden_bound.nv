@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d516_hidden_bound
+
+type Renderable protocol { @size() -> int }
+
+type Total { n int }
+fn Total.new(cap int = 0) -> Self => { n: 0 }
+fn Total mut @push(x int) -> () { @n += x }
+fn Total consume @finish() -> Self => { @n }
+
+type Content protocol {
+    // nova:expect E_BOUND_NOT_SATISFIED -- the implementation does not supply the required protocol signature
+    #from_items(Total)
+    @content() -> gen[Renderable]
+}
+
+fn main() -> () {}

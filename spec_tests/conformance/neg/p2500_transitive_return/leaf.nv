@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Callee module of the family: `relay` invokes its parameter.
+module p2500_transitive_return.leaf
+
+export fn pinned() SameThread -> () {}
+export fn clean() -> () {}
+export fn relay(task fn() -> ()) -> () { task() }
+export fn ignore(task fn() -> ()) -> () {}
+export fn wrap_leaf() -> fn() -> () {
+    return || { relay(pinned) }
+}

@@ -1,0 +1,6 @@
+// no-marker: Imported by both record and variant declaration order fixtures.
+module p2514.phase
+
+export type OwnershipPhase enum
+    | Idle
+    | Waiting

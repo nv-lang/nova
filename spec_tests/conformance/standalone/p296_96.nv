@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 2
+module standalone.p296_96
+
+import std.collections.vec.{Vec}
+
+fn main() {
+    mut a []int = Vec.new()
+    a.push(2)
+    ro n = a[0]
+    println(n)
+}

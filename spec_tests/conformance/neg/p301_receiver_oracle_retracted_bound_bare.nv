@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_RETRACTED_RECEIVER_PREFIX
+// Required hint: fn gen[T Alpha + Beta]
+module neg.p301_receiver_oracle_retracted_bound_bare
+
+type Alpha protocol { @a() -> int }
+type Beta protocol { @b() -> int }
+
+// D514: every bound of the prefix survives in the replacement.
+// nova:expect E_RETRACTED_RECEIVER_PREFIX -- declare the receiver parameters in the receiver type
+fn[T Alpha + Beta] T @both() -> int => @a() + @b()
+fn main() {}

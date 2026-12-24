@@ -1,0 +1,31 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.d515_gen_result_opacity_neg
+
+type View protocol { @read() -> int }
+type Label { n int }
+fn Label @read() -> int => @n
+fn Label @extra() -> int => @n
+fn first() -> gen[View] => Label { n: 1 }
+fn second() -> gen[View] => Label { n: 2 }
+fn both[T View](x T, y T) -> int => x.read() + y.read()
+fn fixed[T](x T) -> gen[View] => Label { n: 1 }
+fn main() -> () {
+    ro a = first()
+    ro b = second()
+    // nova:expect E7320 -- the bound does not expose extra
+    ro c = a.extra()
+    // nova:expect E7320 -- fields are hidden
+    ro d = a.n
+    // nova:expect E7301 -- the representation cannot be named by the caller
+    ro e Label = first()
+    // nova:expect E7301 -- distinct declarations have distinct hidden types
+    ro f = both(a, b)
+    // nova:expect E7320 -- direct calls also hide extra
+    ro g = first().extra()
+    // nova:expect E7320 -- direct calls also hide fields
+    ro h = first().n
+    ro x = fixed(1)
+    ro y = fixed("one")
+    // nova:expect E7301 -- different specializations are distinct even with one representation
+    ro z = both(x, y)
+}

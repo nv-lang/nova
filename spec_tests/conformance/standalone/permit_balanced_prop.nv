@@ -6,6 +6,7 @@
 // EXPECT_TIMEOUT_MS 30000
 
 module standalone.permit_balanced_prop
+import std.runtime.sync.{AtomicInt, Semaphore, WaitGroup}
 test "Semaphore: acquire M times, release M times — sequential" {
     ro k = 5
     mut sem = Semaphore.new(k)

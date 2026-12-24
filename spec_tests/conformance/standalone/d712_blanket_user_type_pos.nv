@@ -1,7 +1,7 @@
 // EXPECT_STDOUT tag=tag size=7 rec=tag recsize=7 ok
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
-// Реестр 221.1 №712, СЛУЧАЙ (A). Blanket-метод (`fn[T] T @m(...)`), чей тип
+// Реестр 221.1 №712, СЛУЧАЙ (A). Blanket-метод (`fn gen[T] @m(...)`), чей тип
 // возврата НЕ зависит от собственных generic-параметров метода, на
 // ПОЛЬЗОВАТЕЛЬСКОМ типе ронял кодоген в `[INTERNAL-PANIC]
 // [E_CODEGEN_TYPE_UNKNOWN] method call `.m` return type unknown`, тогда как
@@ -36,9 +36,9 @@ type D712Kind enum A | B | C
 
 type D712Rec { x int }
 
-fn[T] T @d712_tag() -> str => "tag"
+fn gen[T] @d712_tag() -> str => "tag"
 
-fn[T] T @d712_size() -> int => 7
+fn gen[T] @d712_size() -> int => 7
 
 fn main() Io -> () {
     ro k = D712Kind.A

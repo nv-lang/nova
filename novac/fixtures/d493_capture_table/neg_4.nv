@@ -1,0 +1,21 @@
+// Plan 279 P12 (D493 §4): the creating frame WRITES the name after the closure exists -- the frame keeps a holder.
+
+// NOVAC_EXPECT fiber call requires proof excluding Exclusive and SameThread
+
+module d493_capture_table.neg_4
+
+fn mk() -> fn() -> int {
+    mut c = 0
+    ro a = || { c += 1; c }
+    c += 5
+    return a
+}
+
+fn main() {
+    ro f = mk()
+    supervised {
+        spawn {
+            ro _ = f()
+        }
+    }
+}

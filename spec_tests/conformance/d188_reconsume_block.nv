@@ -10,7 +10,7 @@ module spec_tests.conformance
 type D201Res consume { id int }
 
 fn D201Res consume @cleanup(_outcome ScopeOutcome) -> () { }
-fn D201Res consume @dispose() -> () { }
+fn D201Res consume @dispose() -> () { consume @ }
 
 fn d201_make(v int) -> D201Res => { id: v }
 
@@ -21,7 +21,7 @@ type D201Boom consume { id int }
 fn D201Boom consume @cleanup(_outcome ScopeOutcome) -> () {
     panic("D201Boom.cleanup must be disarmed on tail/return escape")
 }
-fn D201Boom consume @defuse() -> () { }
+fn D201Boom consume @defuse() -> () { consume @ }
 
 fn d201_boom(v int) -> D201Boom => { id: v }
 
@@ -105,7 +105,7 @@ type D201BoomBox consume {
     consume boom D201Boom,
     box_tag int,
 }
-fn D201BoomBox consume @unbox() -> () { @boom.defuse() }
+fn D201BoomBox consume @unbox() -> () { @boom.defuse(); consume @ }
 
 test "D188 v3 × M-178: tail record-литерал с consume-полем дизармит cleanup" {
     consume b = d201_boom(11)

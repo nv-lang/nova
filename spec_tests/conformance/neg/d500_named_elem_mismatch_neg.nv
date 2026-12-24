@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR E7301
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d500_named_elem_mismatch_neg
+
+// The D500 view is a slice of the SAME element type: a `[3]u8` named array
+// into a `[]int` parameter is rejected, exactly like the bound-side rule
+// №2642 enforces for `[S Contiguous[int]]` (the synthesized `@ptr()` of
+// `[3]u8` yields `*u8`, the view needs `*int`).
+
+fn total(xs []int) -> int => xs[1] + xs.len()
+
+fn main() {
+    ro b [3]u8 = [1, 2, 3]
+    // nova:expect E7301 -- element type must match: [3]u8 cannot feed a []int view (cf. №2642)
+    ro w = total(b)
+    println("${w}")
+}

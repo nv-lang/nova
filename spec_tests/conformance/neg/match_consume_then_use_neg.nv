@@ -13,7 +13,7 @@ type Res consume {
     id int
 }
 
-fn Res consume @close() -> () { () }
+fn Res consume @close() -> () { consume @ }
 
 fn main() -> () {
     consume o = Some(Res { id: 1 })

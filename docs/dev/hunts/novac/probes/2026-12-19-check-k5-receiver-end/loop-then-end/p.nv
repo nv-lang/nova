@@ -1,0 +1,11 @@
+// The receiver ends on some iterations only; the loop exit joins a live path. Expected: refused.
+module hunt.p07
+type Ticket consume { id int }
+fn Ticket consume @close() -> () { consume @ }
+fn Ticket consume @repeat(flag bool) -> () {
+    while flag {
+        if flag { consume @ }
+    }
+    consume @
+}
+fn main() Io -> () { consume t = Ticket { id: 1 }; t.repeat(false) }

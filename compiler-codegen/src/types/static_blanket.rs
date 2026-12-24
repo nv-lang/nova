@@ -43,10 +43,15 @@ impl<'a> TypeCheckCtx<'a> {
                     continue;
                 }
                 let span = f.span;
-                let mut subst = HashMap::new();
-                subst.insert(recv_key.clone(), TypeRef::Named {
+                // D66: a static result can name the receiver through its
+                // parameter or through Self, including inside a type argument.
+                let receiver = TypeRef::Named {
                     path: vec![concrete.to_string()], generics: vec![], span,
-                });
+                };
+                let subst = HashMap::from([
+                    (recv_key.clone(), receiver.clone()),
+                    ("Self".into(), receiver),
+                ]);
                 let ret = f.return_type.as_ref()
                     .map(|r| subst_typeref(r, &subst))
                     .unwrap_or(TypeRef::Unit(span));

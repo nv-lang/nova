@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 97
+module standalone.p2568_caught
+
+#thread(create, same)
+extern "C" fn abs(x i32) SameThread -> i32
+#thread(use, h)
+extern "C" fn tolower(h i32) SameThread -> i32
+
+fn raise(h i32) Fail[i32] -> int => throw h
+
+fn main() Io -> () {
+    with Fail[i32] = |err| {
+        println(tolower(err))
+        interrupt ()
+    } {
+        ro _n = raise(abs(-65))
+        panic("lost failure")
+    }
+}

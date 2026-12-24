@@ -108,6 +108,9 @@ pub enum PrepareError {
     Import(anyhow::Error),
     /// `resolve_embeds` failed (bad `embed(...)`/`embed_dir(...)` call).
     Embed(Vec<Diagnostic>),
+    /// D511: a `#from_items` type breaks its contract, or an items body
+    /// has a `return` or a statement that is not an item.
+    FromItems(Vec<Diagnostic>),
 }
 
 /// Run every pass a parsed `Module` needs before
@@ -163,6 +166,20 @@ pub fn prepare_module_for_check_with(
     include_test_peers: bool,
     between_embed_and_rename: impl FnOnce(&mut Module),
 ) -> Result<PreparedModule, PrepareError> {
+    // When checking std's own peers, the entry package supplies the entire
+    // std graph, including prelude and signatures. A separately installed
+    // copy has distinct physical module keys even at the same version.
+    let entry_std = if include_test_peers {
+        crate::manifest::find_manifest(entry_path)
+            .filter(|m| m.package_name == "std")
+            .and_then(|m| crate::source_index::canonicalize(&m.source_root))
+            .filter(|root| crate::source_index::canonicalize(entry_path)
+                .is_some_and(|entry| entry.starts_with(root)))
+    } else {
+        None
+    };
+    let stdlib_dir = entry_std.as_deref().unwrap_or(stdlib_dir);
+
     crate::imports::resolve_imports_inline_ex(
         entry_path, module, repo, stdlib_dir, include_test_peers,
     )
@@ -177,7 +194,19 @@ pub fn prepare_module_for_check_with(
     between_embed_and_rename(module);
 
     crate::alpha_rename::alpha_rename(module);
-    let resolved_types_seed = crate::number_exprs::number_exprs(module);
+    let mut resolved_types_seed = crate::number_exprs::number_exprs(module);
+
+    // D511 (plan 300): items bodies. After numbering, so candidate statements
+    // carry the ids the probe's types are keyed by. No-op without a marked
+    // type; a changed module is numbered again and its new seed replaces the
+    // first one.
+    let (seed, from_items_errors) = crate::from_items::lower_module(module);
+    if !from_items_errors.is_empty() {
+        return Err(PrepareError::FromItems(from_items_errors));
+    }
+    if let Some(seed) = seed {
+        resolved_types_seed = seed;
+    }
 
     Ok(PreparedModule {
         sig_table: Some(sig_table),

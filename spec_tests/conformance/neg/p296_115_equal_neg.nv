@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR [E_UNKNOWN_METHOD] no method `equal` on primitive type `int`
+module neg.p296_115_equal_neg
+
+fn main() Io -> () {
+    ro a = 5
+    // nova:expect E_UNKNOWN_METHOD
+    println(a.equal(5))
+}

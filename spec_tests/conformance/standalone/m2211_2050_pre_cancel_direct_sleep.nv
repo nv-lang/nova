@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// D75 skips pre-bound cancellations (see d75_prebound_entry). Request
+// cancellation inside the block so the original wait/exit stays reachable.
 //
 // Registry 221.1 №2050 — a cancel delivered to `supervised(cancel: tok)`
 // BEFORE the body registered a wait was dropped, and the first wait then
@@ -11,11 +13,8 @@
 // cancellation lands on its first suspension point, and on every later
 // one while the block lives.
 //
-// Carrier: `tok.cancel()` before the block, `Time.sleep(3000)` directly
-// in the body. Measured before the fix: 3.02-3.04 s (Oracle 0.1.9, Linux);
-// the same output, a full term later. The second sleep pins that the
-// latch is not spent by the first wait, the sleep after the block that
-// the scope took its delivery back on exit.
+// Cancel inside the bound body before registering its direct sleep.
+// The fresh sleep after the block must not inherit the cancellation.
 // [221.1 №2060] A direct wait interrupted by its block's cancel now ends the
 // body with a CANCEL throw (D442), so nothing after it in the body runs. The
 // lines this fixture used to print AFTER an interrupted wait moved out of
@@ -28,15 +27,15 @@ module standalone.m2211_2050_pre_cancel_direct_sleep
 import std.time.duration
 
 fn now_ms() -> int {
-    Timestamp.now().unix_millis()
+    Timestamp.now().unix_millis() as int
 }
 
 fn main() {
     ro tok = CancelToken.new()
-    tok.cancel()
     ro t0 = now_ms()
     mut trace = ""
     supervised(cancel: tok) {
+        tok.cancel()
         trace = "${trace}body entered\n"
         3000.to_millis().sleep()
         trace = "${trace}BODY RAN PAST THE WAIT\n"

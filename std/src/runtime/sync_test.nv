@@ -113,9 +113,13 @@ test "Mutex: lock/unlock guard + with_lock" {
     guard.unlock()
     assert(!mu.is_locked())
 
-    assert(mu.try_lock())
-    assert(mu.is_locked())
-    mu.unlock()
+    match mu.try_lock() {
+        Some(consume held) => {
+            assert(mu.is_locked())
+            held.unlock()
+        }
+        None => assert(false)
+    }
 
     ro doubled = mu.with_lock(|| 21 * 2)
     assert(doubled == 42)

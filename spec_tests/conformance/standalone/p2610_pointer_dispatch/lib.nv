@@ -1,0 +1,8 @@
+// no-marker: Defines the target and its aliases in a different module.
+module p2610_pointer_dispatch.lib
+export type Ticket { token int }
+export type Alias2610 alias Ticket
+export type Own2610 alias Ticket
+export fn Ticket @get() -> int => @token
+export fn Ticket @get(delta int) -> int => @token + delta
+export fn Own2610 @get() -> int => 41

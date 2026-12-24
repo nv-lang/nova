@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] owner
+module p279_origin.p2568_mixed
+#thread(create, same)
+extern "C" fn abs(x i32) SameThread -> i32
+#thread(use, h)
+extern "C" fn tolower(h i32) SameThread -> i32
+fn main() -> () {
+    with Fail[i32] = |err| {
+        // nova:expect E_OWNER_PROOF -- one alternative has no creation proof
+        ro _x = tolower(err)
+        interrupt ()
+    } {
+        if true { throw abs(-65) }
+        throw 65
+    }
+}

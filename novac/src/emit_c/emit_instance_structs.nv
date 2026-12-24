@@ -26,7 +26,9 @@ import ../builtins.{TypeKind}
 /// takes or returns, when the shell does not define it -- once each.
 fn Emitter mut @emit_instance_structs(insts []Instantiation) -> () {
     mut done = []TyId.new()
+    for err in @out.error_types { @emit_error_layout(err, done) }
     for inst in insts {
+        for err in inst.chan.error_types { @emit_error_layout(err, done) }
         for p in inst.ptypes {
             @emit_instance_struct_of(p.type_id, done)
         }
@@ -112,3 +114,12 @@ fn Emitter mut @instance_forward_of(t TyId, mut done []str) -> () {
     @body.append("typedef struct ${sn} ${sn};\n")
 }
 
+
+/// A handler can be the sole use of a nested instance. Its arguments
+/// must be declared before the record whose fields mention them.
+fn Emitter mut @emit_error_layout(t TyId, mut done []TyId) -> () {
+    for k in 0..@ctx.tys.arg_count(t) {
+        @emit_error_layout(@ctx.tys.arg(t, k), done)
+    }
+    @emit_instance_struct_of(t, done)
+}

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+
+module standalone.spec_ticket_example
+
+type Ticket consume { number int }
+
+fn Ticket consume @into_number() -> int { ro result = @number; consume @; result }
+
+fn main() Io -> () {
+    consume ticket = Ticket { number: 42 }
+    println(ticket.into_number())
+}

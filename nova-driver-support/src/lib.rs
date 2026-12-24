@@ -45,6 +45,8 @@ pub fn find_package_dir(file: &Path) -> Option<PathBuf> {
 /// integer the C `#define` consumes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RuntimeConfig {
+    /// Root executable signal policy (D92).
+    pub shutdown: Option<String>,
     /// "4MB" | "4194304" — per-fiber stack slot size.
     pub fiber_stack: Option<String>,
     /// "16384" — max concurrent fibers per worker.

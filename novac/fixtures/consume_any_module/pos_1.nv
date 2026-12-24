@@ -20,7 +20,9 @@ fn Pad mut @add(s str) -> () {
 fn Pad consume @finish() -> str {
     ro len = @body.byte_len()
     ro s = @body.into_str()
-    "${s}/${len}/${@n}"
+    ro result = "${s}/${len}/${@n}"
+    consume @
+    result
 }
 
 type Outer consume {
@@ -30,7 +32,9 @@ type Outer consume {
 
 fn Outer consume @close() -> str {
     ro s = @inner.body.into_str()
-    "${s}:${@inner.n}:${@k}"
+    ro result = "${s}:${@inner.n}:${@k}"
+    consume @
+    result
 }
 
 fn seal(consume sb StringBuilder) -> str {

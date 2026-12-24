@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_RESERVED_NAME
+module neg.p301_gen_reserved
+
+type View protocol { @size() -> int }
+// nova:expect E_RESERVED_NAME -- the reserved namespace is checked before name length
+fn size(x gen[__T View]) -> int => x.size()

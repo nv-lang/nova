@@ -1,0 +1,21 @@
+// EXPECT_COMPILE_ERROR [E_OWNER_PROOF] transfer
+module p279_origin.ptr
+
+#thread(create, same)
+extern "C" fn abs(x i32) SameThread -> i32
+#thread(create, main)
+extern "C" fn toupper(x i32) SameThread -> i32
+#thread(use, handle)
+extern "C" fn tolower(handle i32) SameThread -> i32
+extern "C" fn raw(x i32) -> i32
+extern "C" fn getchar() SameThread -> i32
+
+fn relay(x i32) -> i32 => x
+
+#thread(new)
+fn work(x *i32) -> int => 1
+fn main() -> () {
+    ro h = abs(1)
+    // nova:expect E_OWNER_PROOF -- preserve the contract on this path
+    ro _r = work(&h)
+}

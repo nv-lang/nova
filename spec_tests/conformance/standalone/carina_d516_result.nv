@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+
+module standalone.carina_d516_result
+type Renderable protocol { @size() -> int }
+type Total { n int }
+fn Total @size() -> int => @n
+type Collector { n int }
+fn Collector.new(cap int = 0) -> Self => { n: 0 }
+fn Collector mut @push(x int) -> () { @n += x }
+// nova:allow W_CONSUME_NAKED_NAME -- D511 and D516 call the builder method by its required name finish
+fn Collector consume @finish() -> Total => { @n }
+type Content protocol {
+    #from_items(Collector)
+    @content() -> gen[Renderable]
+}
+#impl(Content)
+type Panel { n int }
+fn Panel @content() -> gen[Renderable] { @n; 5 }
+fn main() Io -> () {
+    ro panel = Panel { n: 2 }
+    println(panel.content().size())
+}

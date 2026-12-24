@@ -19,7 +19,7 @@ module proc_streams.proc_streams_test
 import std.os.{Command, Child, ChildStdin, ChildStdout, ChildStderr, Stdio, Os, real_os, temp_dir}
 import std.io.{IoError, ErrorKind, read_to_end, write_all}
 import std.fs.{Path}
-import std.runtime.sync.{AtomicIntCell}
+import std.runtime.sync.{AtomicInt, AtomicIntCell}
 import std.time.duration
 
 // A 64-byte block: 63 visible characters + '\n'. `emit_cmd(n)` prints n of them.
@@ -73,84 +73,84 @@ fn must_stdin(o Option[ChildStdin]) -> ChildStdin {
 
 // ─── Platform helpers ──
 
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn ps(script str) -> Command =>
     Command.new("powershell").arg("-NoProfile").arg("-NonInteractive").arg("-Command").arg(script)
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn sh(script str) -> Command => Command.new("sh").arg("-c").arg(script)
 
 // stdin -> stdout, byte for byte.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn echo_cmd() -> Command =>
     ps("$i=[Console]::OpenStandardInput();$o=[Console]::OpenStandardOutput();$i.CopyTo($o);$o.Flush()")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn echo_cmd() -> Command => Command.new("cat")
 
 // n blocks of BLOCK63 + "\n" on stdout, as fast as the reader lets it.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn emit_cmd(n int) -> Command =>
     ps("$b=[Text.Encoding]::ASCII.GetBytes('${BLOCK63}'+[char]10);$o=[Console]::OpenStandardOutput();for($i=0;$i -lt ${n};$i++){$o.Write($b,0,64)}")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn emit_cmd(n int) -> Command => sh("yes ${BLOCK63} | head -c ${n * 64}")
 
 // "chunk0\n" .. "chunk4\n", 100 ms apart.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn chunks_cmd() -> Command =>
     ps("$o=[Console]::OpenStandardOutput();for($i=0;$i -lt 5;$i++){$b=[Text.Encoding]::ASCII.GetBytes('chunk'+$i+[char]10);$o.Write($b,0,$b.Length);$o.Flush();Start-Sleep -Milliseconds 100}")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn chunks_cmd() -> Command =>
     sh("i=0; while [ $i -lt 5 ]; do echo chunk$i; sleep 0.1; i=$((i+1)); done")
 
 // Writes "hi\n", CLOSES its stdout, stays alive ~1.5 s, exits with 7.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn close_stdout_cmd() -> Command =>
     ps("Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern bool CloseHandle(IntPtr h); [DllImport(\"kernel32.dll\")] public static extern IntPtr GetStdHandle(int n);' -Name K -Namespace W;$o=[Console]::OpenStandardOutput();$b=[Text.Encoding]::ASCII.GetBytes('hi'+[char]10);$o.Write($b,0,3);$o.Flush();[void][W.K]::CloseHandle([W.K]::GetStdHandle(-11));Start-Sleep -Milliseconds 1500;exit 7")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn close_stdout_cmd() -> Command => sh("echo hi; exec 1>&-; sleep 1.5; exit 7")
 
 // Can this OS fixture make the child close stdout while it stays alive? POSIX: `exec 1>&-`. Windows: the
 // PowerShell host keeps another copy of the pipe handle (Stream.Close and CloseHandle(GetStdHandle) both
 // leave the reader without EOF until the process ends - measured), so there S4a checks only the part that
 // holds regardless: the bytes arrive, wait() reports the code.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn eof_precedes_exit() -> bool => false
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn eof_precedes_exit() -> bool => true
 
 // 512 KiB on stderr, then 512 KiB on stdout (a serial reader deadlocks on this).
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn both_streams_cmd() -> Command =>
     ps("$b=New-Object byte[] 64;$e=[Console]::OpenStandardError();$o=[Console]::OpenStandardOutput();for($i=0;$i -lt 8192;$i++){$e.Write($b,0,64)};for($i=0;$i -lt 8192;$i++){$o.Write($b,0,64)}")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn both_streams_cmd() -> Command => sh("head -c 524288 /dev/zero >&2; head -c 524288 /dev/zero")
 
 // Never reads stdin and exits at once.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn quick_exit_cmd() -> Command => Command.new("cmd").arg("/c").arg("exit").arg("0")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn quick_exit_cmd() -> Command => Command.new("sh").arg("-c").arg("exit 0")
 
 // Sleeps `seconds`, writes nothing.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn sleep_cmd(seconds int) -> Command => Command.new("ping").arg("-n").arg("${seconds + 1}").arg("127.0.0.1")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn sleep_cmd(seconds int) -> Command => Command.new("sleep").arg("${seconds}")
 
 // Prints the variable P294_VAR, then the current directory, then exits 5.
-#cfg(target_os = "windows")
+#cfg(os.windows)
 fn env_cwd_cmd() -> Command =>
     ps("[Console]::Out.Write($env:P294_VAR+'|'+(Get-Location).Path);exit 5")
 
-#cfg(!target_os = "windows")
+#cfg(!os.windows)
 fn env_cwd_cmd() -> Command => sh("printf '%s|%s' \"$P294_VAR\" \"$(pwd)\"; exit 5")
 
 // ─── S1: stdin -> stdout -> exit code 0 ──
@@ -338,7 +338,10 @@ test "p294 S6b: output() of a failing program is Err, of a non-zero exit is Ok" 
 
 test "p294 F1: no such program -> Err(NotFound) with a raw OS code" {
     match Command.new("nova-p294-no-such-program-xyz").start() {
-        Ok(consume c) => { c.release(); panic("expected Err") }
+        Ok(consume c) => {
+            consume _owner = c {}
+            panic("expected Err")
+        }
         Err(e) => {
             assert(e.kind == ErrorKind.NotFound)
             assert(e.raw_os == 2)
@@ -348,7 +351,10 @@ test "p294 F1: no such program -> Err(NotFound) with a raw OS code" {
 
 test "p294 F2: a directory is not runnable -> Err (PermissionDenied or the platform's equivalent)" {
     match Command.new(os_temp_dir_for_test().display()).start() {
-        Ok(consume c) => { c.release(); panic("expected Err: a directory ran") }
+        Ok(consume c) => {
+            consume _owner = c {}
+            panic("expected Err: a directory ran")
+        }
         Err(e) => assert(e.raw_os != 0)
     }
 }
@@ -357,7 +363,10 @@ test "p294 F3: a directory that does not exist -> Err(NotFound) or Err(NotADirec
     ro bad_bytes = "nova-p294-no-such-dir-xyz/inner".bytes()   // see #1850: no literal argument
     ro bad = Path.from_bytes(bad_bytes)
     match echo_cmd().dir(bad).start() {
-        Ok(consume c) => { c.release(); panic("expected Err") }
+        Ok(consume c) => {
+            consume _owner = c {}
+            panic("expected Err")
+        }
         Err(e) => {
             assert(e.kind == ErrorKind.NotFound || e.kind == ErrorKind.NotADirectory)
         }
@@ -498,12 +507,11 @@ test "p294 N9: a cancel token cuts Command.run() in a SPAWNED fiber - the fiber 
 
 test "p294 C2: releasing the handle without wait() kills the child (no orphan outlives its owner)" {
     // The child sleeps 20 s and holds the write end of the stdout pipe, so `read_to_end` can only
-    // return before ~20 s if the process is really dead. `release` is what `Child.cleanup` runs.
+    // return before ~20 s if the process is really dead. The consume block must end before the read.
     ro t0 = Timestamp.now().unix_millis()
     consume child = must_child(sleep_cmd(20).stdout(Stdio.Piped).start(), "start")
     consume rx = must_stdout(child.take_stdout())
-    assert(child.pid() > 0)
-    child.release()
+    consume child { assert(child.pid() > 0) }
     ro got = must_io(read_to_end(rx), "read")
     assert(got.len() == 0)
     ro elapsed = Timestamp.now().unix_millis() - t0

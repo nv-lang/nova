@@ -1,0 +1,64 @@
+// EXPECT_STDOUT ok
+module standalone.r2501_guard_attempts
+import std.time.duration
+import std.runtime.sync.{Mutex, RwLock, Semaphore}
+
+fn leave_early(m Mutex) -> int {
+    match m.try_lock() {
+        Some(consume g) => {
+            defer g.unlock()
+            return 42
+        }
+        None => 0
+    }
+}
+
+fn main() Io {
+    ro m = Mutex.new()
+    assert(leave_early(m) == 42)
+    match m.try_lock() {
+        Some(consume g) => {
+            match m.lock_for(0.to_millis()) {
+                Some(consume extra) => { extra.unlock(); assert(false) }
+                None => ()
+            }
+            g.unlock()
+        }
+        None => assert(false)
+    }
+    match m.lock_for(100.to_millis()) {
+        Some(consume g) => g.unlock()
+        None => assert(false)
+    }
+    ro rw = RwLock.new()
+    match rw.read_for(100.to_millis()) {
+        Some(consume r) => {
+            match rw.try_write() {
+                Some(consume w) => { w.unlock(); assert(false) }
+                None => ()
+            }
+            r.unlock()
+        }
+        None => assert(false)
+    }
+    match rw.write_for(100.to_millis()) {
+        Some(consume w) => {
+            match rw.try_read() {
+                Some(consume r) => { r.unlock(); assert(false) }
+                None => ()
+            }
+            w.unlock()
+        }
+        None => assert(false)
+    }
+    mut sem = Semaphore.new(1)
+    match sem.acquire_for(100.to_millis()) {
+        Some(consume p) => {
+            assert(sem.available_permits() == 0)
+            p.release()
+        }
+        None => assert(false)
+    }
+    assert(sem.available_permits() == 1)
+    println("ok")
+}

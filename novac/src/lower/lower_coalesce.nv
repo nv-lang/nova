@@ -31,7 +31,7 @@ import ../types.{is_ty}
 /// the same reason: a temporary only conditionally written would otherwise
 /// answer whatever the stack held. Both branches always write here; the
 /// initialiser costs one C token and removes the question.
-fn Lowerer mut @lower_coalesce(e Node) -> Local {
+export fn Lowerer mut @lower_coalesce(e Node) -> Local {
     ro qk = branch_children(e)
     ro ot = @out.type_of(qk[0].id_of())
     ro res_t = @out.type_of(e.id_of())
@@ -117,7 +117,7 @@ fn Lowerer mut @lower_coalesce(e Node) -> Local {
 /// operand itself is not it -- and leaves the body. The checker admitted only an Option in
 /// a body returning an Option and a Result in a body returning a Result of the same error
 /// or of `any` (check/try_rules.nv).
-fn Lowerer mut @lower_try(e Node) -> Local {
+export fn Lowerer mut @lower_try(e Node) -> Local {
     ro tk = branch_children(e)
     ro ot = @out.type_of(tk[0].id_of())
     ro lo = @ir.temp(ot)

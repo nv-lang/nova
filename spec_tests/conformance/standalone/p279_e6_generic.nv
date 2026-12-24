@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 42
+module standalone.p279_e6_generic
+import std.time.duration
+
+#thread(same)
+type BoundValue[T] { ro data T }
+
+fn main() Io Time -> () {
+    supervised {
+        spawn {
+            ro value = BoundValue { data: 42 }
+            1.to_millis().sleep()
+            print("${value.data}")
+        }
+    }
+}

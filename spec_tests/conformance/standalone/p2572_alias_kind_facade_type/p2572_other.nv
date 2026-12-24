@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: The parent calls the export; it shares its name with a type.
+module p2572_alias_kind_facade_type.p2572_other
+
+export fn Box() -> int => 9

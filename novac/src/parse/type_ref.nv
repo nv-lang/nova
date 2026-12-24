@@ -32,7 +32,7 @@ import ../tree.{Node, NodeKind, BinOp, branch, leaf, is_binop, bin_op_of, is_uno
 /// signatures fell into the junk bucket and harvest never saw it -- the
 /// method table was missing them and calls got "no such method", which is a
 /// refusal that names the wrong cause.
-fn Cursor mut @type_ref() -> []Node {
+fn Cursor mut @type_ref(qualified bool = false) -> []Node {
     mut out = []Node.new()
     // EVERY qualifier is read HERE, in every position, and WHICH of them is
     // legal WHERE is the checker's judgement (owner 2026-08-17; it is plan 9.4
@@ -66,7 +66,7 @@ fn Cursor mut @type_ref() -> []Node {
     // `*mut []T` and `*Vec[T]` need no second rule.
     if @peek() == TokenKind.Star {
         out.push(@take())
-        out.append(@type_ref())
+        out.append(@type_ref(qualified: qualified))
         return out
     } else {
         // Not a pointer: the shapes below answer.
@@ -102,9 +102,16 @@ fn Cursor mut @type_ref() -> []Node {
             // keyword leaf is already in `out`; refusing what follows is the
             // caller's grammar, not this reader's job.
         }
-        if @peek() == TokenKind.Arrow {
+        // A row belongs to this function type only when the arrow
+        // follows it. Keep the written row for D493 contract checks.
+        mut ahead = 0
+        while @peek(skip: ahead) == TokenKind.Ident {
+            ahead += 1
+        }
+        if @peek(skip: ahead) == TokenKind.Arrow {
+            for _ in 0..ahead { out.push(@take()) }
             out.push(@take())
-            out.append(@type_ref())
+            out.append(@type_ref(qualified: qualified))
         } else {
             // No arrow: the function type yields unit, and unit is written by
             // omission in Nova -- there is no result part to read.
@@ -126,6 +133,12 @@ fn Cursor mut @type_ref() -> []Node {
     }
     if @peek() == TokenKind.Ident {
         out.push(@take())
+        // A type in a declaration can have an absolute module path. In a
+        // receiver or cast the dot may instead start a method or a field.
+        while qualified && @peek() == TokenKind.Dot && @peek(skip: 1) == TokenKind.Ident {
+            out.push(@take())
+            out.push(@take())
+        }
         if @peek() == TokenKind.LBracket {
             out.push(@generics())
         } else {

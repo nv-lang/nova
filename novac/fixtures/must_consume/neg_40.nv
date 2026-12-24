@@ -13,10 +13,12 @@ type Lk consume {
 
 fn Lk consume @release() -> () {
     println("release ${@id}")
+    consume @
 }
 
 fn Lk consume @cleanup(outcome ScopeOutcome) -> () {
     println("cleanup ${@id}")
+    consume @
 }
 
 fn Lk @peek() -> int => @id

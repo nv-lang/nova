@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 7
+module standalone.process_input_visibility
+import std.fs.{Path}
+type EventKind enum
+    | Input | OtherValue | File
+fn show(k EventKind) -> int => match k { EventKind.Input => 7, EventKind.OtherValue => 0, EventKind.File => 9 }
+fn main() Io -> () {
+    ro _ = Path.from_bytes(".")
+    assert(show(File) == 9)
+    println(show(Input))
+}

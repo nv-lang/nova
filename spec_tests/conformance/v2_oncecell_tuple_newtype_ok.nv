@@ -5,6 +5,7 @@
 // неизменён — get/set/get_or_init/take/is_initialized.
 
 module spec_tests.conformance
+import std.runtime.sync.{AtomicInt, OnceCell}
 test "OnceCell[int]: new + set + get round-trip" {
     mut cell = OnceCell[int].new()
     assert(cell.is_initialized() == false)

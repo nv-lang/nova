@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_FROM_ITEMS_DUP
+module neg.carina_d511_dup_neg
+
+#from_items
+// nova:expect E_FROM_ITEMS_DUP -- only one builder can be selected for this declaration
+#from_items
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits => { n: cap }
+fn Digits mut @push(x int) -> () { @n += x }
+fn main() -> () {}
