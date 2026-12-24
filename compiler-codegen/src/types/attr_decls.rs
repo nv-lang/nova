@@ -278,13 +278,8 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         for (name, group) in by_name {
-            // Name.
-            if crate::ast::DIRECTIVE_NAMES.contains(&name.as_str()) {
-                errors.push(Diagnostic::new(format!(
-                    "[E_ATTR_NAME_RESERVED] `#{name}` is a directive of the compiler, not an attribute (D520)."
-                ), group[0].span));
-                continue;
-            }
+            // Name. A directive's name never reaches here: the parser leaves it
+            // to its own parsers. `E_ATTR_NAME_RESERVED` is the declaration's.
             let found: Vec<&DeclaredAttr> = attrs.iter().filter(|a| attr_name_of(&a.type_name) == name).collect();
             let [attr] = found.as_slice() else {
                 let hint = nearest(&name, names.iter());
