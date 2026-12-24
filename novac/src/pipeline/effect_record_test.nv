@@ -234,3 +234,30 @@ test "D61 handler constructs an imported error and the caller reads its payload"
         assert(messages(bad).contains(reason), messages(bad))
     }
 }
+
+test "D239: handed value records embed the exact shell vector before their Result" {
+    ro head = "import std.sensor.{Packet}\ntype Fetch effect { fn get(n int) -> Result[Packet, int] }\nfn main() {}\n"
+    for elem in ["u8", "int", "str"] {
+        mut decls = result_vec_std("mut data *mut T, mut len int, mut cap int")
+        decls.push("module std.sensor\nexport type Packet value priv { raw []${elem} }\n")
+        ro (ds, c) = compile_to_c(head, decls)
+        assert(ds.len() == 0, messages(ds))
+        ro start = c.find("struct NovaValue_Packet {") ?? -1
+        ro result = c.find("struct NovaRes_NovaValue_Packet_nova_int {") ?? -1
+        assert(start >= 0 && result > start)
+        ro suffix = if elem == "u8" { "byte" } else { elem }
+        assert(c.contains("struct NovaValue_Packet {\n    Nova_Vec____nova_${suffix}* raw;\n};"))
+    }
+}
+
+test "D239: a missing specialization or malformed storage blocks the containing record" {
+    ro head = "import std.sensor.{Packet}\ntype Fetch effect { fn get(n int) -> Result[Packet, int] }\nfn main() {}\n"
+    for elem in ["u8", "u32"] {
+        ro cap = if elem == "u8" { "u32" } else { "int" }
+        mut decls = result_vec_std("mut data *mut T, mut len int, mut cap ${cap}")
+        decls.push("module std.sensor\nexport type Packet value priv { raw []${elem} }\n")
+        ro (ds, c) = compile_to_c(head, decls)
+        assert(ds.len() == 1 && c == "", messages(ds))
+        assert(messages(ds).contains("has no runtime pieces"), messages(ds))
+    }
+}
