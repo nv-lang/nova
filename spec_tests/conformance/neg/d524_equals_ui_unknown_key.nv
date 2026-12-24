@@ -7,7 +7,7 @@ module neg.d524_equals_ui_unknown_key
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
-    // nova:expect E_ATTR_ARGUMENT_EQUALS
+    // nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 4: the `=` is judged before the name of the argument
     #ui(orde = 2)
     title str
 }

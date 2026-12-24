@@ -7,7 +7,7 @@ module neg.d524_equals_ui_order
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
-    // nova:expect E_ATTR_ARGUMENT_EQUALS
+    // nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 5: the former spelling of a named argument of a declared attribute
     #ui(order = 2)
     title str
 }

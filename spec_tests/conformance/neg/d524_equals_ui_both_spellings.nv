@@ -7,7 +7,7 @@ module neg.d524_equals_ui_both_spellings
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
-    // nova:expect E_ATTR_ARGUMENT_EQUALS
+    // nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 5: the first `=` is the error, the second is its note
     #ui(order = 2, label = "x")
     title str
 }

@@ -4,7 +4,7 @@
 // name in the former spelling is told the spelling first.
 module neg.d524_equals_stable_wrong_key
 
-// nova:expect E_ATTR_ARGUMENT_EQUALS
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 4: the `=` is judged before the name of the argument
 #stable(snce = "1.0")
 type First {
     a int

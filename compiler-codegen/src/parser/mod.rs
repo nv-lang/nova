@@ -632,6 +632,23 @@ impl Parser {
         ))
     }
 
+    /// D524 section 5 item 2, the single point of the priority. Every parse
+    /// of one application of an attribute leaves through here. A `=` that was
+    /// recorded on the way is told first: before the error of a name, a type,
+    /// a value or a closing bracket, and before a successful return. So no
+    /// other diagnostic can take its place, and none is kept past the
+    /// application it was written in.
+    fn attr_application<R>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<R, Diagnostic>,
+    ) -> Result<R, Diagnostic> {
+        let parsed = parse(self);
+        if let Some(d) = self.attr_equals_error() {
+            return Err(d);
+        }
+        parsed
+    }
+
     /// D524. The recorded `=`-separators end the parse: the first is the
     /// error, the others are its notes, so one run names every argument.
     fn attr_equals_error(&mut self) -> Option<Diagnostic> {
@@ -1419,34 +1436,7 @@ impl Parser {
                 let mut timeout_ms: Option<u32> = None;
                 let mut vc_count_max: Option<u32> = None;
                 if matches!(self.peek().kind, TokenKind::LParen) {
-                    self.bump(); // (
-                    loop {
-                        if matches!(self.peek().kind, TokenKind::RParen) { break; }
-                        let (key, key_span) = self.parse_ident()?;
-                        self.attr_arg_colon(&key)?;
-                        let val_span = self.peek().span;
-                        let val = if let TokenKind::Int(n) = self.peek().kind {
-                            let v = n as u32;
-                            self.bump();
-                            v
-                        } else {
-                            return Err(Diagnostic::new(
-                                "`#proof_budget` value must be integer literal", val_span));
-                        };
-                        match key.as_str() {
-                            "timeout_ms" => timeout_ms = Some(val),
-                            "vc_count_max" => vc_count_max = Some(val),
-                            _ => return Err(Diagnostic::new(
-                                format!("unknown `#proof_budget` key `{}`; \
-                                         expected `timeout_ms` or `vc_count_max`", key),
-                                key_span)),
-                        }
-                        if matches!(self.peek().kind, TokenKind::Comma) { self.bump(); }
-                    }
-                    if !matches!(self.peek().kind, TokenKind::RParen) {
-                        return Err(Diagnostic::new("expected `)` to close `#proof_budget(...)`", self.peek().span));
-                    }
-                    self.bump(); // )
+                    self.parse_proof_budget_args(&mut timeout_ms, &mut vc_count_max)?;
                 }
                 self.expect_newline_or_eof()?;
                 let attr_end = self.tokens[self.pos.saturating_sub(1)].span;
@@ -3018,7 +3008,14 @@ impl Parser {
 
     /// `#deprecated(since: "X", note: "Y", until: "Z"?)` — парсит
     /// 1-3 named-args. Все опциональны.
+    /// D524: the arguments of `#deprecated`, through the single point.
     fn parse_deprecated_args(
+        &mut self,
+    ) -> Result<(Option<String>, Option<String>, Option<String>), Diagnostic> {
+        self.attr_application(Self::parse_deprecated_args_args)
+    }
+
+    fn parse_deprecated_args_args(
         &mut self,
     ) -> Result<(Option<String>, Option<String>, Option<String>), Diagnostic> {
         let mut since = None;
@@ -3070,7 +3067,12 @@ impl Parser {
     /// `#name("value")` или `#name(key = "value")` — поддерживает обе
     /// формы для single-string attrs (e.g. `#since("0.1.0")` или
     /// `#since(version = "0.1.0")`).
+    /// D524: `#since(...)`, through the single point.
     fn parse_doc_attr_single_string(&mut self, attr_name: &str) -> Result<String, Diagnostic> {
+        self.attr_application(|this| this.parse_doc_attr_single_string_args(attr_name))
+    }
+
+    fn parse_doc_attr_single_string_args(&mut self, attr_name: &str) -> Result<String, Diagnostic> {
         if !matches!(self.peek().kind, TokenKind::LParen) {
             return Err(Diagnostic::new(
                 format!("expected `(\"...\")` after `#{}`", attr_name),
@@ -3118,7 +3120,12 @@ impl Parser {
     }
 
     /// `#name(key = "value")` — парсит ровно одну named-pair.
+    /// D524: `#stable(since: ...)`, `#unstable`, `#experimental`, through the single point.
     fn parse_doc_attr_kv_string(&mut self, expected_key: &str) -> Result<String, Diagnostic> {
+        self.attr_application(|this| this.parse_doc_attr_kv_string_args(expected_key))
+    }
+
+    fn parse_doc_attr_kv_string_args(&mut self, expected_key: &str) -> Result<String, Diagnostic> {
         if !matches!(self.peek().kind, TokenKind::LParen) {
             return Err(Diagnostic::new("expected `(`", self.peek().span));
         }
@@ -3134,10 +3141,8 @@ impl Parser {
         let after_key = self.pos;
         if matches!(self.peek_at(1).kind, TokenKind::Eq) {
             self.bump(); // key
+            // The single point of `attr_application` tells it before the name.
             self.attr_arg_colon(expected_key)?;
-            if let Some(d) = self.attr_equals_error() {
-                return Err(d);
-            }
         }
         if key != expected_key {
             return Err(Diagnostic::new(
@@ -3192,7 +3197,12 @@ impl Parser {
 
     /// `#doc(inline)` / `#doc(no_inline)` / `#doc(summary: "...")` /
     /// `#doc(section: "...")` / `#doc(test_handlers: "...")`.
+    /// D524: `#doc(...)`, through the single point.
     fn parse_doc_attr_doc_variant(&mut self) -> Result<crate::ast::DocAttr, Diagnostic> {
+        self.attr_application(Self::parse_doc_attr_doc_variant_args)
+    }
+
+    fn parse_doc_attr_doc_variant_args(&mut self) -> Result<crate::ast::DocAttr, Diagnostic> {
         use crate::ast::DocAttr;
         if !matches!(self.peek().kind, TokenKind::LParen) {
             return Err(Diagnostic::new(
@@ -3207,6 +3217,13 @@ impl Parser {
             )),
         };
         self.bump(); // key
+        // The arms of a value record it themselves through `attr_arg_colon`;
+        // a flag or an unknown name has no arm that would.
+        if matches!(self.peek().kind, TokenKind::Eq)
+            && !matches!(key.as_str(), "summary" | "section" | "test_handlers")
+        {
+            self.attr_arg_colon(&key)?;
+        }
         let attr = match key.as_str() {
             "inline" => DocAttr::DocInline,
             "no_inline" => DocAttr::DocNoInline,
@@ -3227,10 +3244,14 @@ impl Parser {
             }
             // D524: the `=` is judged before the name of the variant, as for
             // every attribute.
+            // D524: a `=` after the name is recorded whatever the name is;
+            // the single point of `attr_application` tells it first.
             k if matches!(self.peek().kind, TokenKind::Eq) => {
                 self.attr_arg_colon(k)?;
-                return Err(self.attr_equals_error()
-                    .expect("`=` after the variant name is recorded"));
+                return Err(Diagnostic::new(
+                    format!("unknown `#doc(...)` variant `{}`; expected inline/no_inline/summary/section/test_handlers", key),
+                    self.peek().span,
+                ));
             }
             _ => return Err(Diagnostic::new(
                 format!("unknown `#doc(...)` variant `{}`; expected inline/no_inline/summary/section/test_handlers", key),
@@ -3827,7 +3848,12 @@ impl Parser {
     /// attributes rename/skip/… are a separate followup
     /// [M-180-serde-field-attributes]; the AST/grammar are general so adding
     /// them later is trivial).
+    /// D524: `#serde(...)`, through the single point.
     fn parse_serde_attr(&mut self, out: &mut Vec<crate::ast::SerdeArg>) -> Result<(), Diagnostic> {
+        self.attr_application(|this| this.parse_serde_attr_args(out))
+    }
+
+    fn parse_serde_attr_args(&mut self, out: &mut Vec<crate::ast::SerdeArg>) -> Result<(), Diagnostic> {
         use crate::ast::SerdeArg;
         self.bump(); // #
         self.bump(); // serde
@@ -3856,6 +3882,15 @@ impl Parser {
                 )),
             };
             self.bump(); // key
+            // D524: a `=` after the name is recorded whatever the name is;
+            // the single point of `attr_application` tells it first.
+            // The arms of a value record it themselves through `attr_arg_colon`;
+            // a flag or an unknown name has no arm that would.
+            if matches!(self.peek().kind, TokenKind::Eq)
+                && !matches!(key.as_str(), "default" | "tag" | "content" | "rename" | "rename_all" | "skip_serializing_if" | "alias")
+            {
+                self.attr_arg_colon(&key)?;
+            }
             match key.as_str() {
                 "untagged" => out.push(SerdeArg::Untagged),
                 "skip" => out.push(SerdeArg::Skip),
@@ -5173,7 +5208,57 @@ impl Parser {
     }
 
     /// D520, D524. One application: `#name`, `#name(flag, name: value)`.
+    /// D524: the arguments of `#proof_budget(...)`, through the single point.
+    fn parse_proof_budget_args(
+        &mut self,
+        timeout_ms: &mut Option<u32>,
+        vc_count_max: &mut Option<u32>,
+    ) -> Result<(), Diagnostic> {
+        self.attr_application(|this| this.parse_proof_budget_args_args(timeout_ms, vc_count_max))
+    }
+
+    fn parse_proof_budget_args_args(
+        &mut self,
+        timeout_ms: &mut Option<u32>,
+        vc_count_max: &mut Option<u32>,
+    ) -> Result<(), Diagnostic> {
+        self.bump(); // (
+        loop {
+            if matches!(self.peek().kind, TokenKind::RParen) { break; }
+            let (key, key_span) = self.parse_ident()?;
+            self.attr_arg_colon(&key)?;
+            let val_span = self.peek().span;
+            let val = if let TokenKind::Int(n) = self.peek().kind {
+                let v = n as u32;
+                self.bump();
+                v
+            } else {
+                return Err(Diagnostic::new(
+                    "`#proof_budget` value must be integer literal", val_span));
+            };
+            match key.as_str() {
+                "timeout_ms" => *timeout_ms = Some(val),
+                "vc_count_max" => *vc_count_max = Some(val),
+                _ => return Err(Diagnostic::new(
+                    format!("unknown `#proof_budget` key `{}`; \
+                             expected `timeout_ms` or `vc_count_max`", key),
+                    key_span)),
+            }
+            if matches!(self.peek().kind, TokenKind::Comma) { self.bump(); }
+        }
+        if !matches!(self.peek().kind, TokenKind::RParen) {
+            return Err(Diagnostic::new("expected `)` to close `#proof_budget(...)`", self.peek().span));
+        }
+        self.bump(); // )
+        Ok(())
+    }
+
+    /// D524: one application of a declared attribute, through the single point.
     fn parse_attr_use(&mut self) -> Result<crate::ast::AttrUse, Diagnostic> {
+        self.attr_application(Self::parse_attr_use_args)
+    }
+
+    fn parse_attr_use_args(&mut self) -> Result<crate::ast::AttrUse, Diagnostic> {
         let start = self.peek().span;
         let TokenKind::Ident(name) = &self.peek_at(1).kind else {
             return Err(Diagnostic::new("expected an attribute name after `#`", start));

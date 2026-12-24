@@ -4,7 +4,7 @@
 module neg.d524_equals_doc_test_handlers
 
 /// Summary line here.
-// nova:expect E_ATTR_ARGUMENT_EQUALS
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 3: the former spelling of the named argument of `#doc`
 #doc(test_handlers = "spec_tests.conformance")
 type Handlers {
     a int

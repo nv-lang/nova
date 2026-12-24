@@ -4,7 +4,7 @@
 module neg.d524_equals_doc_section
 
 /// Summary line here.
-// nova:expect E_ATTR_ARGUMENT_EQUALS
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 3: the former spelling of the named argument of `#doc`
 #doc(section = "Misc")
 type Misc {
     a int

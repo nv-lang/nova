@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// D524 section 5 item 2: a flag in the former spelling is told the spelling.
+module neg.d524_equals_serde_flag
+
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 5 item 2: the flag `untagged` of `#serde`; the former spelling is told before any other diagnostic of the argument
+#serde(untagged = 1)
+type Rec {
+    title str
+}
+
+fn main() -> () {}

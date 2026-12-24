@@ -5,7 +5,7 @@
 module neg.d524_equals_doc_wrong_key
 
 /// Summary line here.
-// nova:expect E_ATTR_ARGUMENT_EQUALS
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 4: the `=` is judged before the name of the variant
 #doc(titel = "override")
 type Documented {
     a int
