@@ -755,7 +755,7 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
                 return
             }
         }
-        @record(e, @ctx.tys.tuple(comps))
+        @record_product(e, comps)
     } else if k == NodeKind.Paren {
         // The parser builds `( expr )` with three children ALWAYS (the
         // closing paren is a zero-width MissingToken when absent), so a

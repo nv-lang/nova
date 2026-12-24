@@ -15,9 +15,9 @@
 module novac.check
 
 import ../tree.{Node, NodeKind}
-import ../builtins.{is_ptr_write, PTR_OFFSET, is_ptr_distance, is_ptr_method, TypeKind}
+import ../builtins.{is_ptr_write, PTR_OFFSET, is_ptr_distance, TypeKind}
 import ../builtins.{PTR_COPY_FROM, PTR_COPY_TO, PTR_ZERO_ELEMENTS, PTR_FILL_BYTES, PTR_COMPARE_BYTES}
-import ../builtins.{is_bulk_ptr_method, bulk_ptr_writes, bulk_ptr_is_bytes, BYTE_C_NAME}
+import ../builtins.{primitive_method, PrimitiveMethod, bulk_ptr_writes, bulk_ptr_is_bytes, BYTE_C_NAME}
 import ../sem.{ArgClass, branch_children, leaf_text, is_expr_kind, c_type, is_int_prim}
 import ../types.{TyId, is_ty}
 
@@ -60,7 +60,7 @@ fn Checker mut @type_unsafe(e Node) -> () {
 fn Checker mut @type_ptr_method(e Node, kids []Node, recv_t TyId) -> () {
     // The bulk memory operations (D216, Oracle 0.1.12) have their own count
     // and operand: a walk of their own, `@type_ptr_bulk_method` below.
-    if is_bulk_ptr_method(leaf_text(kids[2])) {
+    if primitive_method(leaf_text(kids[2])) == PrimitiveMethod.PointerBulk {
         @type_ptr_bulk_method(e, kids, recv_t)
     } else {
         @type_ptr_intrinsic_method(e, kids, recv_t)
@@ -79,7 +79,7 @@ fn Checker mut @type_ptr_intrinsic_method(e Node, kids []Node, recv_t TyId) -> (
     // `dist(q) -> int` (D216): the signed element count between two pointers
     // to the same pointee -- the one method whose argument is a POINTER.
     ro dists = is_ptr_distance(leaf_text(kids[2]))
-    if !is_ptr_method(leaf_text(kids[2])) {
+    if primitive_method(leaf_text(kids[2])) != PrimitiveMethod.PointerAccess {
         // A pointer method IS an operation that needs the context, compiled
         // or not: without the count the enclosing block was also called
         // unused -- a second diagnostic, and a false one, for one cause.
@@ -165,7 +165,7 @@ fn Checker mut @type_ptr_intrinsic_method(e Node, kids []Node, recv_t TyId) -> (
 }
 
 /// A bulk memory operation of a raw pointer (D216, Oracle 0.1.12; the names
-/// and shapes are `builtins.is_bulk_ptr_method`'s): inside `unsafe { }` only,
+/// and shapes are `builtins.primitive_method`'s): inside `unsafe { }` only,
 /// writing through a `*mut T` receiver only. `copy_from` / `copy_to` take a
 /// pointer to the SAME element and an element count; `zero_elements` the count
 /// alone; `fill_bytes` a `u8` and a byte count; `compare_bytes` a byte pointer

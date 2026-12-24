@@ -15,13 +15,14 @@
 // K-C wave together pushed that file past a thousand lines.
 
 module novac.check
+import ../builtins.{primitive_method, PrimitiveMethod}
 
 import ../names.{raw_decl}
 import ../source.{SourceText}
 import ../lex.{Token, TokenKind, spelling_of}
 import ../tree.{Node, NodeKind, NodeId, no_node, bin_op_of, un_op_of, raw_node}
 import ../diag.{Diagnostic, Severity, ice}
-import ../builtins.{caller_loc_name, is_bool_literal, is_ptr_method, is_reserved_word}
+import ../builtins.{caller_loc_name, is_bool_literal, is_reserved_word}
 import ../builtins.{is_field_visibility_word}
 import ../sem.{ty_of_type_ref}
 import ../sem.{Ctx, CheckOut, declares_receiver, generics_have_consume, generics_have_protocol_bound, param_type_at}
@@ -861,10 +862,9 @@ fn Checker @method_name_unknown(kids []Node) -> bool {
                     if @effect_is_local(ef.name) || @can_import_dispatch(ef.name) { return false }
                 }
             }
-            // A RAW POINTER's method (D216) is the language's, not a
-            // declaration's: the typing walk judges it on the receiver's type
-            // (check/unsafe.nv), which this walk does not know (#1539).
-            if is_ptr_method(t.text) { return false }
+            // Primitive methods (D216, D423) have no declaration row. The
+            // typing walk checks the receiver and arguments (#1539).
+            if primitive_method(t.text) != PrimitiveMethod.OrdinaryMethod { return false }
             return true
         }
         Branch { .. } => {

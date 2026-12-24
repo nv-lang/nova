@@ -14,7 +14,7 @@ module novac.emit_c
 import ../tree.{Node}
 import ../builtins.{TypeKind, is_ptr_write, PTR_OFFSET, is_ptr_distance}
 import ../builtins.{PTR_COPY_FROM, PTR_COPY_FROM_NONOVERLAPPING, PTR_COPY_TO, PTR_COPY_TO_NONOVERLAPPING}
-import ../builtins.{PTR_ZERO_ELEMENTS, PTR_FILL_BYTES, is_bulk_ptr_method, BYTE_C_NAME}
+import ../builtins.{PTR_ZERO_ELEMENTS, PTR_FILL_BYTES, primitive_method, PrimitiveMethod, BYTE_C_NAME}
 import ../sem.{call_arg_at, leaf_text, sole_expr_of_unsafe, c_type}
 import ../diag.{ice}
 import ../types.{is_ty}
@@ -28,7 +28,7 @@ fn Emitter @is_ptr_receiver(recv Node) -> bool {
 /// `p.read_at(i)` as `(*((p) + (i)))` -- the one pointer method the checker admits.
 fn Emitter mut @emit_ptr_op(kids []Node) -> () {
     // A bulk memory operation is printed by its own walk below.
-    if is_bulk_ptr_method(leaf_text(kids[2])) {
+    if primitive_method(leaf_text(kids[2])) == PrimitiveMethod.PointerBulk {
         @emit_ptr_bulk_op(kids)
         return
     } else {

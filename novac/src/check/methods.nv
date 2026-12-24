@@ -958,6 +958,7 @@ fn args_read_poisoned(kids []Node, from int, scope Scope) -> bool {
 fn Checker mut @callable_member(e Node, kids []Node, call []Node) -> bool {
     ro owner = @tail_type_of(kids[0], TypeRead.Expression)
     if !is_ty(owner) { return false }
+    if @overflow_call(e, kids, owner) { return true }
     ro eff = handled_effect_name(@ctx, owner)
     @request_dispatch(eff)
     if eff != "" && @effect_is_local(eff) {

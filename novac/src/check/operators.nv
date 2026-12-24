@@ -12,6 +12,8 @@
 // novac/src/check/operators.nv -- the operator-to-callable decision.
 
 module novac.check
+import ../builtins.{primitive_method, PrimitiveMethod}
+import ../sem.{arg_count, arg_name_of, arg_expr_of, is_arg_node}
 
 import ../tree.{Node, BinOp, bin_op_of, un_op_of}
 import ../sem.{LitArg, leaf_kind, leaf_text}
@@ -453,4 +455,47 @@ fn Checker mut @try_record_arithmetic(e Node, kids []Node, lt TyId, rt TyId) -> 
             true
         }
     }
+}
+
+/// An expression producing a structural product shares the literal's type.
+fn Checker mut @record_product(e Node, comps []TyId) -> () {
+    @record(e, @ctx.tys.tuple(comps))
+}
+
+/// D423. Only concrete integer receivers have the intrinsic. All other
+/// receivers keep ordinary method resolution, including same-name methods.
+fn Checker mut @overflow_call(e Node, kids []Node, owner TyId) -> bool {
+    if !is_int_prim(@ctx.tys, owner) { return false }
+    ro method = primitive_method(leaf_text(kids[2]))
+    match method {
+        OverflowAdd | OverflowSub | OverflowMul => {}
+        OrdinaryMethod | PointerAccess | PointerBulk => { return false }
+    }
+    if arg_count(kids, 3) != 1 {
+        @reject_first_leaf_of(kids, "an overflowing operation needs one integer argument (D423)")
+        return true
+    }
+    ro before = @out.len()
+    for i in 3..kids.len() {
+        ro c = kids[i]
+        if !is_arg_node(c) { continue }
+        ro label = arg_name_of(c)
+        if label != "" {
+            @reject_first_leaf_of(kids, "the mandatory operand of an overflowing operation is positional (D102, D423)")
+            return true
+        }
+        ro arg = arg_expr_of(c)
+        @type_arg_expecting(arg, owner)
+        // SILENT-OK: the argument already carries its own diagnostic.
+        if @out.len() != before { return true }
+        ro got = @tail_type_of(arg, TypeRead.Tail)
+        if got != owner {
+            @reject_first_leaf_of(kids, "an overflowing operation requires the receiver's integer type (D423)")
+            return true
+        }
+        @record(arg, owner)
+    }
+    @record(kids[0], owner)
+    @record_product(e, []TyId.of(owner, @ctx.prims.bool_id))
+    true
 }

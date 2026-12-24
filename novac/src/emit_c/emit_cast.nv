@@ -16,6 +16,8 @@
 //   nova test novac/src/pipeline/cast_test.nv.
 
 module novac.emit_c
+import ../builtins.{primitive_method, PrimitiveMethod}
+import ../sem.{leaf_text, call_arg_at}
 
 import ../tree.{Node}
 import ../sem.{branch_children, c_type, prim_row_of, is_int_prim, carrier_of}
@@ -150,5 +152,41 @@ fn Emitter mut @emit_folded_constant(e Node) -> bool {
     @body.append("((${row.c_name})")
     @body.append("${v}")
     @body.append(if row.signed { "LL)" } else { "ULL)" })
+    true
+}
+
+/// D423. Emit one portable inline wrapper per operation and width. Its
+/// output pointer selects the exact result width, even for narrow operands.
+fn Emitter mut @emit_overflow(e Node, kids []Node) -> bool {
+    ro op = match primitive_method(leaf_text(kids[2])) {
+        OverflowAdd => "add"
+        OverflowSub => "sub"
+        OverflowMul => "mul"
+        OrdinaryMethod | PointerAccess | PointerBulk => { return false }
+    }
+    ro t = @out.type_of(kids[0].id_of())
+    ro scalar = c_type(@ctx, t)
+    ro pair = c_type(@ctx, @out.type_of(e.id_of()))
+    ro name = "_novac_${@tag}${op}_overflow_${scalar}"
+    ro head = "static inline ${pair} ${name}(${scalar} a, ${scalar} b)"
+    ro body = "${pair} r; r.f1 = __builtin_${op}_overflow(a, b, &r.f0); return r;"
+    ro helper = "${head} { ${body} }\n"
+    mut seen = false
+    for prior in @helpers {
+        if prior == helper {
+            seen = true
+            break
+        } else { continue }
+    }
+    if !seen {
+        @helpers.push(helper)
+    } else {
+        // The same operation already has its definition.
+    }
+    @body.append("${name}(")
+    @emit_expr(kids[0])
+    @body.append(", ")
+    @emit_expr(call_arg_at(kids, 3, 0))
+    @body.append(")")
     true
 }

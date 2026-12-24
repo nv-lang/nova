@@ -247,17 +247,10 @@ export fn is_ptr_write(name str) -> bool => name == PTR_WRITE_AT || name == PTR_
 /// Both spellings measure a signed distance in elements (D216).
 export fn is_ptr_distance(name str) -> bool => name == PTR_DIST || name == PTR_OFFSET_FROM
 
-/// Is `name` one of the raw-pointer methods of D216 -- `read_at`,
-/// `read_consume_at`, `write_at`, `write_consume_at`, `offset`, `dist`, and
-/// the bulk memory operations? ONE answer for the two walks that ask it
-/// (registry 221.1 #1539): the typing of a pointer's method (check/unsafe.nv)
-/// and the subset walk's "is this a method novac knows" (check/rules.nv). The
-/// second knew only the names std DECLARES, and passed `read_at`/`offset` by
-/// coincidence (std has `File @read_at`, `ZonedDateTime @offset`) while
-/// refusing `write_at` -- unseen while an instance skipped that walk.
-export fn is_ptr_method(name str) -> bool =>
+/// Scalar pointer operations. Bulk memory methods have a distinct lowering.
+fn is_ptr_method(name str) -> bool =>
     name == PTR_READ_AT || name == PTR_READ_CONSUME_AT || is_ptr_write(name) ||
-        name == PTR_OFFSET || is_ptr_distance(name) || is_bulk_ptr_method(name)
+        name == PTR_OFFSET || is_ptr_distance(name)
 
 /// The bulk memory operations of a raw pointer (D216, the amendment of Oracle
 /// 0.1.12, plan 174.5): `dst.copy_from(src, n)` copies `n` elements into the
@@ -278,7 +271,7 @@ export const PTR_FILL_BYTES = "fill_bytes"
 export const PTR_COMPARE_BYTES = "compare_bytes"
 
 /// Is `name` one of the seven bulk memory operations?
-export fn is_bulk_ptr_method(name str) -> bool =>
+fn is_bulk_ptr_method(name str) -> bool =>
     name == PTR_COPY_FROM || name == PTR_COPY_FROM_NONOVERLAPPING || name == PTR_COPY_TO ||
         name == PTR_COPY_TO_NONOVERLAPPING || name == PTR_ZERO_ELEMENTS || name == PTR_FILL_BYTES ||
         name == PTR_COMPARE_BYTES
@@ -912,4 +905,24 @@ export fn is_reserved_word(text str) -> bool {
         if w == text { return true }
     }
     false
+}
+
+/// Method names that the language supplies without a callable row.
+#impl(Equal)
+export type PrimitiveMethod enum
+    | OrdinaryMethod
+    | PointerAccess
+    | PointerBulk
+    | OverflowAdd
+    | OverflowSub
+    | OverflowMul
+
+/// D216 and D423. Classify the spelling before checking its receiver.
+export fn primitive_method(name str) -> PrimitiveMethod {
+    if is_bulk_ptr_method(name) { return PointerBulk }
+    if is_ptr_method(name) { return PointerAccess }
+    if name == "overflowing_add" { return OverflowAdd }
+    if name == "overflowing_sub" { return OverflowSub }
+    if name == "overflowing_mul" { return OverflowMul }
+    OrdinaryMethod
 }

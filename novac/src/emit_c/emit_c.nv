@@ -194,7 +194,7 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
                           // here would not be a compile error -- it would be an
                           // empty pool found at runtime or never. Measured on
                           // this very field the day the pool was added.
-                          pool: LitPool.new(), blobs: []int.new(), infos: []TyId.new(), restores: []str.new(),
+                          pool: LitPool.new(), blobs: []int.new(), infos: []TyId.new(), helpers: []str.new(),
                           tag, program, skip, made: []str.new(), tid_base }
     mut layouts = []TyId.new()
     mut effects = []str.new()
@@ -258,16 +258,16 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
     ro infos = type_info_defs(e.ctx, e.infos, tag, tid_base)
     ro ninfos = e.infos.len()
     consume callbacks = StringBuilder.new()
-    for c in e.restores {
+    for c in e.helpers {
         callbacks.append(c)
     }
     ro sites = e.location_defs()
-    ro restores = callbacks.into_str()
+    ro helpers = callbacks.into_str()
     ro (lits, code, made) = e.into_unit_parts()
     UnitC { local_effects: effects, lits: strlit_defs(lits, tag),
             types: "${blobs}${infos}${code[..at_protos]}",
             protos: code[at_protos..at_bodies],
-            bodies: "${sites}${restores}${code[at_bodies..]}", init, made, infos: ninfos }
+            bodies: "${sites}${helpers}${code[at_bodies..]}", init, made, infos: ninfos }
 }
 
 /// The C file of a PROGRAM (274.11 E.10 step 2b): the shell once, every unit's

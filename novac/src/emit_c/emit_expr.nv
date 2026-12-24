@@ -470,6 +470,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // The C receiver prefix follows the oracle's mono naming: str ->
         // Nova_str_method_, []int -> Vec____nova_int_method_.
         ro kids = branch_children(e)
+        if !@out.has_callee(e.id_of()) && @emit_overflow(e, kids) { return }
         // A RAW POINTER's method is the language's own (emit_ptr.nv, D216).
         if @is_ptr_receiver(kids[0]) {
             @emit_ptr_op(kids)
