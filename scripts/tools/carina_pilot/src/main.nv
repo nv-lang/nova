@@ -166,6 +166,7 @@ fn review_input(mut host Host, path str) Fs Os Io -> () {
 
 fn main() Os Fs Io -> () {
     ro a = args()
+    ro checkpoint = a.len() >= 7 && a[1] == "--checkpoint"
     ro cycle = a.len() > 1 && a[1] == "--cycle"
     ro native = a.len() > 1 && a[1] == "--native"
     ro publish = a.len() > 1 && a[1] == "--publish"
@@ -175,7 +176,7 @@ fn main() Os Fs Io -> () {
     ro storage = a.len() > 1 && a[1] == "--storage"
     ro width = if native { 10 } else if receipt || storage || (cycle && a.len() == 8) { 8 } else if cycle || review { 6 } else if series { 5 } else { 7 }
     ro bad_width = a.len() != width && (native || storage || cycle || review || a.len() != width + 1)
-    if (publish && (a.len() < 7 || a.len() % 2 == 0)) || (!publish && bad_width) {
+    if (publish && (a.len() < 7 || a.len() % 2 == 0)) || (!publish && !checkpoint && bad_width) {
         println("Usage: pilot --native MACHINE REGISTRY MANIFEST OLD_DIR OLD_TSV DIR TSV FOCUS")
         println("Usage: pilot --storage MACHINE REGISTRY HOME OWNER SESSION REPOSITORY")
         println("Usage: pilot --review MACHINE REGISTRY REPORT SHA256")
@@ -186,9 +187,9 @@ fn main() Os Fs Io -> () {
         println("Usage: pilot MACHINE REGISTRY MANIFEST PREVIOUS_TSV CURRENT_DIR FACTS [RUNNER]")
         exit_process(2)
     }
-    ro runner = if cycle || (!publish && a.len() > width) { a[a.len() - 1] } else { "" }
+    ro runner = if !checkpoint && cycle || (!checkpoint && !publish && a.len() > width) { a[a.len() - 1] } else { "" }
     ro count = if cycle { a[4].to_int() ?? 0 } else { -1 }
-    ro offset = if native || storage || review || cycle || series { 1 } else { 0 }
+    ro offset = if checkpoint || native || storage || review || cycle || series { 1 } else { 0 }
     ro report = translate_report(source(a[1 + offset]))
     for e in report.errors { println("${e.line} ${e.message}") }
     if report.errors.len() > 0 { exit_process(2) }
@@ -213,7 +214,10 @@ fn main() Os Fs Io -> () {
                 if tool.name == "probe_status" && series && !publish { host.bind_acting(tool.name, probe_status) }
             }
             if runner != "" { host.world_put("runner", Text(runner)) }
-            if native {
+            if checkpoint {
+                checkpoint_input(host, a)
+                host.bind_acting("git_step", checkpoint_step)
+            } else if native {
                 native_input(host, a)
                 host.bind_volatile("native_snapshot", read_rows)
                 host.bind_volatile("previous_snapshot", read_prior)
@@ -268,7 +272,7 @@ fn main() Os Fs Io -> () {
                     return
                 }
             }
-            mut rc = if cycle || native { 2 } else { 0 }
+            mut rc = if checkpoint || cycle || native { 2 } else { 0 }
             match state.data {
                 Record { fields } => {
                     for field in fields {

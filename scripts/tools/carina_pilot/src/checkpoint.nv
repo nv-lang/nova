@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.os.{Command, Stdio, Tree, real_proc}
+import alula.machine.{Value, Int, List}
+import alula.host.{Host, ActEnv}
+
+/// Only explicit files in a reviewed task, never directory or pathspec expansion.
+fn checkpoint_input(mut host Host, a []str) Fs Os Io -> () {
+    ro branch = a[5]
+    validate(branch.starts_with("bb/") && full_oid(a[6]), "expected bb branch and full HEAD")
+    host.world_put("input/mode", Text(a[4]))
+    host.world_put("branch", Text(branch))
+    host.world_put("base", Text(a[6]))
+    if a[4] == "retry" {
+        validate(a.len() == 7, "retry takes no files")
+        return
+    }
+    validate(a.len() >= 9 && a[7].starts_with("/") && present(a[7]), "absolute message file and paths required")
+    host.world_put("message", Text(a[7]))
+    mut paths = []Value.new()
+    for i in 8..a.len() {
+        ro path = a[i]
+        validate(!path.starts_with("/") && !path.contains("..") && !path.contains(":") &&
+                 !path.starts_with("-") && present(path), "expected repository file")
+        paths.push(Text(path))
+    }
+    host.world_put("paths", List(paths))
+}
+
+/// Only fixed local metadata queries, with one line of output.
+fn git_line(op str, refname str) Proc -> str {
+    mut cmd = Command.new("/usr/bin/git")
+    cmd.arg(op).arg(refname)
+    match cmd.output() {
+        Ok(out) => if out.status.code == 0 && out.status.sig == 0 { out.stdout.to_str_lossy().trim() } else { "" }
+        Err(_) => ""
+    }
+}
+
+fn checkpoint_step(mut env ActEnv, argv []Value) -> Value {
+    with Proc = real_proc() { Int(git_action(env, argv)) }
+}
+
+/// A changed branch or revision invalidates the operator's authority.
+/// A push uses the recorded object even if the checkout moves in transit.
+fn git_action(mut env ActEnv, argv []Value) Proc -> int {
+    ro op = match argv[0] { Text(s) => s, _ => return 257 }
+    ro mode = match env.read("input/mode") { Text(s) => s, _ => return 257 }
+    if op == "push" && mode != "save" && mode != "retry" { return 257 }
+    if op == "commit" && mode != "save" && mode != "local" { return 257 }
+    ro branch = match env.read("branch") { Text(s) => s, _ => return 257 }
+    ro base = match env.read("base") { Text(s) => s, _ => return 257 }
+    if git_line("symbolic-ref", "HEAD") != "refs/heads/${branch}" || git_line("rev-parse", "HEAD") != base {
+        return 257
+    }
+    if op == "verify" { return 0 }
+    mut cmd = Command.new("/usr/bin/git")
+    cmd.stdin(Stdio.Null).stdout(Stdio.Null).stderr(Stdio.Inherit).tree(Tree.Group)
+    cmd.arg("-c").arg("credential.interactive=false")
+    if op == "push" {
+        mut remote = Command.new("/usr/bin/git")
+        remote.arg("remote").arg("get-url").arg("--push").arg("origin")
+        remote.stdin(Stdio.Null).stdout(Stdio.Null).stderr(Stdio.Null).tree(Tree.Group)
+        ro found = bounded_status(remote)
+        if found == 2 { return 258 }
+        if found != 0 { return 257 }
+        cmd.arg("push").arg("--no-follow-tags").arg("origin").arg("${base}:refs/heads/${branch}")
+        return bounded_status(cmd)
+    }
+    if op != "commit" || !env.has("paths") { return 257 }
+    ro msg = match env.read("message") { Text(s) => s, _ => return 257 }
+    cmd.arg("--literal-pathspecs").arg("commit").arg("-s").arg("-F").arg(msg).arg("--only").arg("--")
+    if List(paths) = env.read("paths") {
+        for path in paths { if Text(s) = path { cmd.arg(s) } }
+    } else { return 257 }
+    ro status = bounded_status(cmd)
+    if status != 0 { return status }
+    ro head = git_line("rev-parse", "HEAD")
+    if !full_oid(head) || git_line("rev-parse", "${head}^") != base { return 257 }
+    env.write("base", Text(head))
+    0
+}
