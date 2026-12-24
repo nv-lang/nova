@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.os.{Command, Stdio, Tree, real_proc}
+import alula.machine.{Value, Int}
+import alula.host.{Host, ActEnv}
+
+fn prepare_input(mut host Host, a []str) Os Io -> () {
+    validate(full_oid(a[4]), "expected reviewed tree ID")
+    validate(a[5].starts_with("/") && a[6].starts_with("/") && a[7].starts_with("/"), "absolute paths required")
+    host.world_put("oid", Text(a[4]))
+    host.world_put("archive", Text(a[5]))
+    host.world_put("seed", Text(a[6]))
+    host.world_put("dest", Text(a[7]))
+}
+
+/// Fixed executables and argument vectors. Never evaluate command text.
+fn archive_command(exe str, params []str) Proc -> int {
+    mut cmd = Command.new("/usr/bin/${exe}")
+    cmd.env_clear().env("PATH", "/usr/bin:/bin")
+    for param in params { cmd.arg(param) }
+    cmd.stdin(Stdio.Null).stdout(Stdio.Null).stderr(Stdio.Null).tree(Tree.Group)
+    bounded_status(cmd)
+}
+
+fn archive_step(mut env ActEnv, argv []Value) -> Value {
+    with Proc = real_proc() { Int(archive_action(env, argv)) }
+}
+
+fn archive_action(mut env ActEnv, argv []Value) Proc -> int {
+    ro op = match argv[0] { Text(s) => s, _ => return 257 }
+    ro oid = match env.read("oid") { Text(s) => s, _ => return 257 }
+    ro dir = match env.read("dest") { Text(s) => s, _ => return 257 }
+    ro rt = "compiler-codegen/nova_rt"
+    if op == "pins" {
+        if git_line("rev-parse", "${oid}^{tree}") != oid ||
+           git_line("rev-parse", "${oid}:${rt}/gc") != "ee59af3722e56de8404de6cd0c21c2493cc4d855" ||
+           git_line("rev-parse", "${oid}:${rt}/libatomic_ops") != "4c00f978cbafe4eb76929dace4ba8f456e800fec" ||
+           git_line("rev-parse", "${oid}:${rt}/libuv") != "1cfa32ff59c076ffb6ed735bbc8c18361558661f" { return 257 }
+        return 0
+    }
+    if op == "reserve" {
+        ro rc = archive_command("mkdir", ["-m", "700", dir])
+        if rc == 0 { env.write("owned", Int(1)) }
+        return rc
+    }
+    if !env.has("owned") { return 257 }
+    if op == "archive" || op == "seed" {
+        ro path = match env.read(op) { Text(s) => s, _ => return 257 }
+        ro copy = "${dir}/${op}.tgz"
+        ro rc = archive_command("cp", ["--", path, copy])
+        if rc != 0 { return rc }
+        mut hash = Command.new("/usr/bin/sha256sum")
+        hash.arg(copy)
+        ro expected = if op == "archive" { "65e53c8c4235b507a34d4559caee34a7b40d6fdbd78188dbc6f9ee9df231a90a" }
+            else { "51fa1843a4d4d6ba1fef007fe12192ebc6aa420e89e6545e2188f6c73d750b6f" }
+        match hash.output() {
+            Ok(out) => if out.status.code == 0 && out.stdout.to_str_lossy().starts_with("${expected}  ") {
+                env.write("${op}_ok", Int(1))
+                return 0
+            }
+            Err(_) => return 257
+        }
+        return 257
+    }
+    ro src = "${dir}/source"
+    if op == "export" { return archive_command("git", ["archive", "--format=tar", "--output=${dir}/tree.tar", oid]) }
+    if op == "mkdir" { return archive_command("mkdir", [src]) }
+    if op == "extract" { return archive_command("tar", ["-xf", "${dir}/tree.tar", "-C", src]) }
+    if op == "deps" && env.has("archive_ok") {
+        ro base = "nova-carina-0.2.4-src/${rt}"
+        return archive_command("tar", ["-xzf", "${dir}/archive.tgz", "--strip-components=1", "-C", src,
+            "${base}/gc", "${base}/libatomic_ops", "${base}/libuv"])
+    }
+    if op == "verify" && env.has("seed_ok") {
+        for name in ["novac/src/main.nv", "std/nova.toml", "${rt}/gc/extra/gc.c",
+                     "${rt}/libatomic_ops/src/atomic_ops.h", "${rt}/libuv/include/uv.h"] {
+            if archive_command("test", ["-s", "${src}/${name}"]) != 0 { return 257 }
+        }
+        return 0
+    }
+    257
+}

@@ -166,6 +166,8 @@ fn review_input(mut host Host, path str) Fs Os Io -> () {
 
 fn main() Os Fs Io -> () {
     ro a = args()
+    ro prepare = a.len() == 8 && a[1] == "--prepare"
+    if a.len() > 1 && a[1] == "--prepare" { validate(prepare, "expected MACHINE REGISTRY TREE SOURCE SEED DEST") }
     ro checkpoint = a.len() >= 7 && a[1] == "--checkpoint"
     ro cycle = a.len() > 1 && a[1] == "--cycle"
     ro native = a.len() > 1 && a[1] == "--native"
@@ -187,9 +189,9 @@ fn main() Os Fs Io -> () {
         println("Usage: pilot MACHINE REGISTRY MANIFEST PREVIOUS_TSV CURRENT_DIR FACTS [RUNNER]")
         exit_process(2)
     }
-    ro runner = if !checkpoint && cycle || (!checkpoint && !publish && a.len() > width) { a[a.len() - 1] } else { "" }
+    ro runner = if !prepare && (!checkpoint && cycle || (!checkpoint && !publish && a.len() > width)) { a[a.len() - 1] } else { "" }
     ro count = if cycle { a[4].to_int() ?? 0 } else { -1 }
-    ro offset = if checkpoint || native || storage || review || cycle || series { 1 } else { 0 }
+    ro offset = if prepare || checkpoint || native || storage || review || cycle || series { 1 } else { 0 }
     ro report = translate_report(source(a[1 + offset]))
     for e in report.errors { println("${e.line} ${e.message}") }
     if report.errors.len() > 0 { exit_process(2) }
@@ -214,7 +216,10 @@ fn main() Os Fs Io -> () {
                 if tool.name == "probe_status" && series && !publish { host.bind_acting(tool.name, probe_status) }
             }
             if runner != "" { host.world_put("runner", Text(runner)) }
-            if checkpoint {
+            if prepare {
+                prepare_input(host, a)
+                host.bind_acting("archive_step", archive_step)
+            } else if checkpoint {
                 checkpoint_input(host, a)
                 host.bind_acting("git_step", checkpoint_step)
             } else if native {
@@ -272,7 +277,7 @@ fn main() Os Fs Io -> () {
                     return
                 }
             }
-            mut rc = if checkpoint || cycle || native { 2 } else { 0 }
+            mut rc = if prepare || checkpoint || cycle || native { 2 } else { 0 }
             match state.data {
                 Record { fields } => {
                     for field in fields {
