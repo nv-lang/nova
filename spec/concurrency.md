@@ -316,6 +316,8 @@ the argument's aliases after the call. The same checked retention effect
 applies on the ready and parked paths. A protected view that retention could
 carry past its guard is rejected. An independent copy made under the guard
 can be sent.
+A handler that a callee installs from an `Effect[E]`
+argument is judged for capture at every call.
 [D446](decisions/06-concurrency.md#current-d446)
 
 ## Parallel loops
