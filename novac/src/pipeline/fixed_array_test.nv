@@ -6,10 +6,14 @@
 //   answer) and of the refusals of D27 on `[N]T` -- a literal of the wrong
 //   length, a spread, a wrong element type, a write through `ro`, a store
 //   into a non-place, another length at a typed position, and the forms D440
-//   and the pattern/loop doors keep refused (methods, a slice, `for`, an
-//   array pattern). Every refusal is paired with the accepted program it
+//   and the pattern/loop doors keep refused (methods, `for`, an array
+//   pattern). Every refusal is paired with the accepted program it
 //   differs from where the stub std can carry one, and must NOT be the
-//   former blanket refusal of the subset.
+//   former blanket refusal of the subset. The same for a SLICE of `[N]T`
+//   (D470, spec/decisions/03-syntax.md §6.3: `[N]T` is a separate type with
+//   a copy slice): closed and open bounds and a bound past the length are
+//   ACCEPTED, and the C copies through `nova_fixarr_slice_copy`; refused are
+//   a std without `Vec[T]`, a bound of another type and a store into a range.
 // Used by: check-novac-module-tests (the one batch runner); nothing imports it.
 // Guarded by: the same guards as every test file.
 // novac/src/pipeline/fixed_array_test.nv -- `[N]T` is inline C or a refusal.
@@ -227,17 +231,229 @@ test "D27: an instance of a generic value record as the element is inline" {
     assert_inline("import std.v.{Pair}\nfn main() {\n ro x Pair[int] = { a: 1 }\n ro y Pair[int] = { a: 2 }\n ro a [2]Pair[int] = [x, y]\n println(a[1].a)\n}", 2)
 }
 
-test "D27: D440 methods, a slice, `for` and an array pattern stay refused on [N]T" {
+test "D27: D440 methods, `for` and an array pattern stay refused on [N]T" {
     fixed_pair(fixed_std(),
         "fn main() {\n ro xs []int = [1, 2]\n println(xs.len())\n}",
         "fn main() {\n ro a [2]int = [1, 2]\n println(a.len())\n}")
-    fixed_pair(slice_std(),
-        "import std.v.{Range}\nfn main() {\n ro v = [1, 2, 3]\n ro s = v[1..3]\n println(s.len())\n}",
-        "import std.v.{Range}\nfn main() {\n ro a [3]int = [1, 2, 3]\n ro s = a[1..3]\n println(s.len())\n}")
     // No vector pair: this file's stub std carries no iterator and no slice
     // pattern arm; what is pinned is the refusal, and not the blanket one.
     assert_refused("fn main() {\n ro a [2]int = [1, 2]\n println(a.ptr()[0])\n}")
-    assert_refused("fn main() {\n ro a [2]int = [1, 2]\n ro s = a[0..1]\n println(1)\n}")
     assert_refused("fn main() {\n ro a [2]int = [1, 2]\n for x in a {\n  println(x)\n }\n}")
     assert_refused("fn main() {\n ro a [2]int = [1, 2]\n match a {\n  [x, y] => println(x + y)\n  _ => println(0)\n }\n}")
+}
+
+/// The run-time helper of a slice of `[N]T` (nova_rt/array.h): a COPY of the
+/// range in a fresh vector -- value semantics, a view into stack storage
+/// would dangle. The oracle's call (emit_c.rs
+/// `[M-fixed-array-value-semantics]`):
+/// `nova_fixarr_slice_copy((const void*)(a.data), ((nova_int)NLL), from, to, sizeof(elem))`.
+const SLICE_COPY = "nova_fixarr_slice_copy("
+
+/// The program is accepted, and its ONE call copies through the helper: its
+/// arguments in this order -- the array's own `data`, the length, the two
+/// bounds, the element's size -- are one exact fragment of the C.
+fn assert_slice_copy(src str, std []str, n int, lo str, hi str, elem str = "nova_int") {
+    ro (d, c) = compile_to_c(src, std)
+    assert(d.len() == 0, messages(d))
+    assert(count_of(c, SLICE_COPY) == 1, "not ONE ${SLICE_COPY}) in the C:\n${c}")
+    ro tail = ".data), ((nova_int)${n}LL), (${lo}), (${hi}), sizeof(${elem}))"
+    assert(c.contains(tail), "the copy is not `.data), N, ${lo}, ${hi}, ${elem}`:\n${c}")
+}
+
+/// A slice of `[N]T` under both stub stds that carry a `Vec[T]`: `fixed_std()`
+/// (no `Range`, no vector `index` -- the copy asks std for nothing) and
+/// `slice_std()`.
+fn assert_fixed_slice(src str, n int, lo str, hi str, elem str = "nova_int") {
+    assert_slice_copy(src, fixed_std(), n, lo, hi, elem: elem)
+    assert_slice_copy(src, slice_std(), n, lo, hi, elem: elem)
+}
+
+/// The PAIR: the same `bounds` slice a vector under `slice_std` (a literal
+/// pushed into, as a program builds one).
+fn assert_vec_slice(bounds str) {
+    mut std = slice_std()
+    std.push("module std.v\nexport fn Vec[T consume] @end_index() -> int => @n\n")
+    ro (d, _) = compile_to_c("import std.v.{Range}\nfn main() {\n mut v = [1, 2, 3, 4]\n v.push(5)\n ro s = v[${bounds}]\n println(s.len())\n}", std)
+    assert(d.len() == 0, messages(d))
+}
+
+/// A fixed source of four elements cut by `bounds`, its slice used.
+fn fixed_cut(bounds str) -> str =>
+    "fn main() {\n ro a [4]int = [1, 2, 3, 4]\n ro s = a[${bounds}]\n println(s.len())\n}"
+
+/// The bounds as a source text, with the two arguments as the C prints them.
+fn cut_rows() -> [][]str =>
+    [
+        // Closed.
+        []str.of("1..3", "((nova_int)1LL)", "((nova_int)3LL)"),
+        []str.of("0..4", "((nova_int)0LL)", "((nova_int)4LL)"),
+        []str.of("4..4", "((nova_int)4LL)", "((nova_int)4LL)"),
+        // Open: the lower side is `0`, the upper side the array's own end.
+        []str.of("..3", "((nova_int)0LL)", "((nova_int)3LL)"),
+        []str.of("1..", "((nova_int)1LL)", "((nova_int)4LL)"),
+        []str.of("..", "((nova_int)0LL)", "((nova_int)4LL)"),
+        []str.of("..4", "((nova_int)0LL)", "((nova_int)4LL)"),
+        []str.of("0..", "((nova_int)0LL)", "((nova_int)4LL)"),
+        // Past the length, reversed: no diagnostic, the helper's run-time panic.
+        []str.of("1..5", "((nova_int)1LL)", "((nova_int)5LL)"),
+        []str.of("..5", "((nova_int)0LL)", "((nova_int)5LL)"),
+        []str.of("5..", "((nova_int)5LL)", "((nova_int)4LL)"),
+        []str.of("3..1", "((nova_int)3LL)", "((nova_int)1LL)")]
+
+test "D470: closed and open bounds copy a fixed array into a vector" {
+    for row in cut_rows() {
+        assert_vec_slice(row[0])
+        assert_fixed_slice(fixed_cut(row[0]), 4, row[1], row[2])
+    }
+    // Another length, and bounds through names, not only literals.
+    assert_fixed_slice("fn main() {\n ro a [2]int = [1, 2]\n ro s = a[0..1]\n println(1)\n}", 2, "((nova_int)0LL)", "((nova_int)1LL)")
+    assert_fixed_slice("fn main() {\n ro a [4]int = [1, 2, 3, 4]\n ro lo = 1\n ro hi = 3\n ro s = a[lo..hi]\n println(s.len())\n}", 4, "lo", "hi")
+    // Another element type: its own size in the call.
+    assert_slice_copy("fn main() {\n ro b [4]u8 = [1, 2, 3, 4]\n ro s = b[1..3]\n println(s.len())\n}", fixed_std(), 4, "((nova_int)1LL)", "((nova_int)3LL)", elem: "nova_byte")
+    // The copy is a VECTOR: `push` and the element read answer on it.
+    assert_slice_copy("fn main() {\n ro a [4]int = [1, 2, 3, 4]\n mut s = a[1..3]\n s.push(9)\n println(s[0] + s.len())\n}", slice_std(), 4, "((nova_int)1LL)", "((nova_int)3LL)")
+}
+
+/// The copy reads the lowering's TEMPORARY, not the receiver's own name: the
+/// head of the copy call, where the emitter prints the receiver.
+const SNAP_HEAD = "nova_fixarr_slice_copy((const void*)((_novac_l"
+
+/// The declared range method on a vector: the receiver is its first argument.
+const VEC_RANGE_HEAD = "novac_fn_std_v_index__Vec_of_nova_int__Range__to_Vec_of_nova_int__nova_int("
+
+/// A fixed slice whose bound CALLS. `tail` is the whole copy call from the
+/// receiver's `data` -- the receiver and the hoisted bounds are temporaries
+/// (`lower_hoist.nv`), the bound that is not hoisted is the call itself.
+fn assert_snapshotted(src str, tail str) {
+    for std in [fixed_std(), slice_std()] {
+        ro (d, c) = compile_to_c(src, std)
+        assert(d.len() == 0, messages(d))
+        assert(count_of(c, SLICE_COPY) == 1, "not ONE ${SLICE_COPY}) in the C:\n${c}")
+        assert(c.contains(SNAP_HEAD), "the copy reads the name, not a temporary:\n${c}")
+        assert(c.contains(tail), "the copy is not `${tail}`:\n${c}")
+    }
+}
+
+/// The CONTROL of `assert_snapshotted`: no call in the bounds -- no
+/// temporary, the copy reads the receiver's own name.
+fn assert_not_snapshotted(src str, end int) {
+    for std in [fixed_std(), slice_std()] {
+        ro (d, c) = compile_to_c(src, std)
+        assert(d.len() == 0, messages(d))
+        assert(count_of(c, SLICE_COPY) == 1, "not ONE ${SLICE_COPY}) in the C:\n${c}")
+        assert(c.contains(".data), ((nova_int)4LL), (((nova_int)1LL)), (((nova_int)${end}LL)), sizeof(nova_int))"),
+            "the copy of ${src}:\n${c}")
+        assert(!c.contains(SNAP_HEAD), "a temporary without a call:\n${c}")
+    }
+}
+
+test "D470: a call in a bound snapshots the receiver before the copy" {
+    // A name receiver, a call in the UPPER bound of a closed slice: the
+    // receiver and the lower bound are temporaries, the call runs in place,
+    // after both.
+    assert_snapshotted("fn hi() -> int => 3\nfn main() {\n ro a [4]int = [1, 2, 3, 4]\n ro s = a[1..hi()]\n println(s.len())\n}",
+        ".data), ((nova_int)4LL), (_novac_l4), (novac_fn_hi__to_nova_int()), sizeof(nova_int))")
+    // A call in the LOWER bound of an open-ended slice: the receiver is a
+    // temporary, the call runs in place.
+    assert_snapshotted("fn lo() -> int => 1\nfn main() {\n ro a [4]int = [1, 2, 3, 4]\n ro s = a[lo()..]\n println(s.len())\n}",
+        ".data), ((nova_int)4LL), (novac_fn_lo__to_nova_int()), (((nova_int)4LL)), sizeof(nova_int))")
+    // CONTROL: the same slices without a call.
+    assert_not_snapshotted(fixed_cut("1..3"), 3)
+    assert_not_snapshotted(fixed_cut("1.."), 4)
+}
+
+test "D470: a computed receiver is read before the copy, with and without a bound call" {
+    // Closed bounds: no call in them, the receiver is printed where it stands.
+    assert_fixed_slice("fn mk() -> [4]int => [1, 2, 3, 4]\nfn main() {\n ro s = mk()[1..3]\n println(s.len())\n}", 4, "((nova_int)1LL)", "((nova_int)3LL)")
+    // The open upper side reads the receiver TWICE in the vector door (D470):
+    // a computed receiver is a temporary. On a fixed array the same lowering
+    // lays it down before the copy.
+    for std in [fixed_std(), slice_std()] {
+        ro (d, c) = compile_to_c("fn mk() -> [4]int => [1, 2, 3, 4]\nfn main() {\n ro s = mk()[1..]\n println(s.len())\n}", std)
+        assert(d.len() == 0, messages(d))
+        assert(count_of(c, SLICE_COPY) == 1, "not ONE ${SLICE_COPY}) in the C:\n${c}")
+        assert(c.contains(SNAP_HEAD), "the copy reads the call, not a temporary:\n${c}")
+    }
+}
+
+// The vector door `index(v, Range)` with a CALL in a closed bound: the same
+// lowering as the fixed copy -- the receiver and the lower bound are
+// temporaries before the call.
+test "D470: a call in a closed bound snapshots a vector receiver too" {
+    mut std = slice_std()
+    std.push("module std.v\nexport fn Vec[T consume] @end_index() -> int => @n\n")
+    // CONTROL: no call, the receiver is its own name, the bounds are literals.
+    ro (d0, c0) = compile_to_c("import std.v.{Range}\nfn main() {\n ro v = [1, 2, 3, 4]\n ro s = v[1..3]\n println(s.len())\n}", std)
+    assert(d0.len() == 0, messages(d0))
+    assert(c0.contains("${VEC_RANGE_HEAD}v, ((NovaValue_Range){ ((nova_int)1LL), ((nova_int)3LL) }))"),
+        "the vector door without a call:\n${c0}")
+    // A call in the upper bound: temporaries stand before it.
+    ro (d, c) = compile_to_c("import std.v.{Range}\nfn hi() -> int => 3\nfn main() {\n ro v = [1, 2, 3, 4]\n ro s = v[1..hi()]\n println(s.len())\n}", std)
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("${VEC_RANGE_HEAD}_novac_l"), "the vector door reads the name, not a temporary:\n${c}")
+    assert(c.contains("_novac_l4, novac_fn_hi__to_nova_int() })"), "the lower bound is not laid down first:\n${c}")
+    assert(!c.contains("${VEC_RANGE_HEAD}v, ("), "the vector door reads the name:\n${c}")
+}
+
+test "D470: a slice of a fixed array is refused where std carries no Vec" {
+    // The copy's result is a vector: without `Vec[T]` there is nothing to
+    // build -- refused by name, and not by the blanket refusal, nor an ICE.
+    ro (d, _) = compile_to_c("fn main() {\n ro a [4]int = [1,2,3,4]\n ro s = a[1..3]\n}", std_decls())
+    assert(d.len() > 0, "accepted without a Vec:\n${messages(d)}")
+    assert(!messages(d).contains(LAYOUT_REFUSAL), messages(d))
+    assert(!messages(d).contains("ICE"), messages(d))
+    assert(messages(d).contains(NO_SLICE_HEAD), messages(d))
+}
+
+/// The copy's result `[]T` has no head to build it from (check/bind_array.nv
+/// `no_slice_head_msg`): the refusal of a slice of `[N]T` without a `Vec`.
+const NO_SLICE_HEAD = "the slice head `Vec` is not among the declarations novac was handed"
+
+/// A slice bound of a type other than `int` (check/messages.nv `INT_INDEX_MSG`).
+const WRONG_BOUND = "an index is an `int`"
+
+/// The program is refused BY the bound's own text, and without an ICE.
+fn assert_refused_by_bound(src str) {
+    ro (d, _) = compile_to_c(src, slice_std())
+    assert(d.len() > 0, "accepted: ${src}")
+    assert(!messages(d).contains("ICE"), messages(d))
+    assert(messages(d).contains(WRONG_BOUND), messages(d))
+}
+
+test "D470: a slice bound of another type is refused by name on a vector and on a fixed array" {
+    // A `u8` is not an `int` (D405, D52).
+    assert_refused_by_bound("import std.v.{Range}\nfn main() {\n ro v = [1, 2, 3, 4]\n ro k u8 = 1\n ro s = v[k..3]\n println(s.len())\n}")
+    assert_refused_by_bound("import std.v.{Range}\nfn main() {\n ro v = [1, 2, 3, 4]\n ro s = v[1..\"x\"]\n println(s.len())\n}")
+    // The SAME bounds on a fixed array: one rule for every slice.
+    assert_refused_by_bound("fn main() {\n ro a [4]int = [1, 2, 3, 4]\n ro k u8 = 1\n ro s = a[k..3]\n println(s.len())\n}")
+    assert_refused_by_bound("fn main() {\n ro a [4]int = [1, 2, 3, 4]\n ro s = a[1..\"x\"]\n println(s.len())\n}")
+    assert_refused_by_bound("fn main() {\n ro a [4]int = [1, 2, 3, 4]\n ro s = a[\"x\"..]\n println(s.len())\n}")
+    assert_refused_by_bound("fn main() {\n ro a [4]int = [1, 2, 3, 4]\n ro s = a[..\"x\"]\n println(s.len())\n}")
+    // PAIR: the same names as `int`.
+    assert_fixed_slice("fn main() {\n ro a [4]int = [1, 2, 3, 4]\n ro k int = 1\n ro s = a[k..3]\n println(s.len())\n}", 4, "k", "((nova_int)3LL)")
+}
+
+/// The range door a fixed array does not carry (check/index_typing.nv
+/// `judge_index_store`: one text with the missing shell method).
+const RANGE_STORE_MSG = "carries no `index(Range, v)` for"
+
+test "D470: a store into a range of a fixed array is refused" {
+    // The slice is a COPY: a range assignment has no door on `[N]T` (D27,
+    // an element store is `a[i] = v`). Refused by the missing range door's
+    // own text (check/index_typing.nv `judge_index_store`), not by the blanket
+    // refusal, nor an ICE.
+    ro src = "fn main() {\n mut a [4]int = [1, 2, 3, 4]\n a[1..3] = a[0..2]\n println(a[1])\n}"
+    for std in [fixed_std(), slice_std()] {
+        ro (d, _) = compile_to_c(src, std)
+        assert(d.len() > 0, "accepted: a[1..3] = a[0..2]")
+        assert(!messages(d).contains(LAYOUT_REFUSAL), messages(d))
+        assert(!messages(d).contains("ICE"), messages(d))
+        assert(messages(d).contains(RANGE_STORE_MSG), messages(d))
+    }
+    // PAIR: an ELEMENT store through the same door is accepted.
+    assert_inline("fn main() {\n mut a [4]int = [1, 2, 3, 4]\n a[1] = a[0]\n println(a[1])\n}", 4)
+    // A COMPOUND store into a range: the same door, the same text.
+    ro (d, _) = compile_to_c("fn main() {\n mut a [4]int = [1, 2, 3, 4]\n a[1..3] += a[0..2]\n println(a[1])\n}", fixed_std())
+    assert(d.len() > 0, "accepted: a[1..3] += a[0..2]")
+    assert(messages(d).contains(RANGE_STORE_MSG), messages(d))
 }
