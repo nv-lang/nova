@@ -72,24 +72,29 @@ fn Checker @reaches_effect(root int, decls []Node, where_fn []int) -> bool {
     mut seen = []bool.new()
     for _ in where_fn { seen.push(false) }
     mut pending = []int.of(root)
-    mut next = 0
-    while next < pending.len() {
-        ro r = pending[next]
-        next += 1
-        if seen[r] { continue }
-        seen[r] = true
-        ro i = where_fn[r]
-        if i < 0 {
-            // A foreign body has separate node ids. Its written effects
-            // are visible without asking this unit's channel about them.
-            if Some(foreign) = @ctx.handed.decl_of(FnRow(r)) {
-                if effect_names_of(foreign).len() > 0 { return true }
-            } else {
-                // A synthetic row has no declaration to inspect.
+    mut at = 0
+    while at < pending.len() {
+        // The queue grows while it is read: each round walks only the part
+        // that exists now, so one row is visited at most once.
+        ro stop = pending.len()
+        for next in at..stop {
+            ro r = pending[next]
+            if seen[r] { continue }
+            seen[r] = true
+            ro i = where_fn[r]
+            if i < 0 {
+                // A foreign body has separate node ids. Its written effects
+                // are visible without asking this unit's channel about them.
+                if Some(foreign) = @ctx.handed.decl_of(FnRow(r)) {
+                    if effect_names_of(foreign).len() > 0 { return true }
+                } else {
+                    // A synthetic row has no declaration to inspect.
+                }
+                continue
             }
-            continue
+            if @collect_effect_calls(decls[i], pending) { return true }
         }
-        if @collect_effect_calls(decls[i], pending) { return true }
+        at = stop
     }
     false
 }

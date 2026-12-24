@@ -137,29 +137,34 @@ fn ProgramFiles @reachable_files(trees []Node, texts []str, entry int, mut link 
     } else {
         // An external entry or a batch retains the declared interface.
     }
-    mut at = 0
-    while at < queue.len() {
-        ro k = queue[at]
-        at += 1
-        for i in 0..@paths.len() {
-            if @owners[i] != k { continue }
-            for imp in file_decls(trees[i]) {
-                if imp.kind_of() != NodeKind.ImportDecl { continue }
-                ro (t, problem) = @target(imp, @dirs[k], link)
-                if problem != "" {
-                    diags.push(import_diagnostic(imp, @paths[i], texts[i], problem))
-                    continue
+    // FIFO. Each round freezes the tail present at its start, so a unit
+    // enqueued by this round is visited by the next one, in arrival order.
+    mut done = 0
+    while done < queue.len() {
+        ro end = queue.len()
+        for at in done..end {
+            ro k = queue[at]
+            for i in 0..@paths.len() {
+                if @owners[i] != k { continue }
+                for imp in file_decls(trees[i]) {
+                    if imp.kind_of() != NodeKind.ImportDecl { continue }
+                    ro (t, problem) = @target(imp, @dirs[k], link)
+                    if problem != "" {
+                        diags.push(import_diagnostic(imp, @paths[i], texts[i], problem))
+                        continue
+                    }
+                    if t < 0 { continue }
+                    // Reachability can be transitive, extension visibility cannot.
+                    // Keep even the edges to units already enqueued via another path.
+                    link.import_from.push(@mods[k])
+                    link.import_to.push(@mods[t])
+                    if live[t] { continue }
+                    live[t] = true
+                    queue.push(t)
                 }
-                if t < 0 { continue }
-                // Reachability can be transitive, extension visibility cannot.
-                // Keep even the edges to units already enqueued via another path.
-                link.import_from.push(@mods[k])
-                link.import_to.push(@mods[t])
-                if live[t] { continue }
-                live[t] = true
-                queue.push(t)
             }
         }
+        done = end
     }
     live
 }

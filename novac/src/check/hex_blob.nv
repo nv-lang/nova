@@ -66,9 +66,8 @@ fn hex_blob_of(text str) -> HexBlob {
     mut digits = 0
     mut bad_at = 0 - 1
     mut hi = 0 - 1
-    mut k = 2
     ro end = b.len() - 1
-    while k < end {
+    for k in 2..end {
         ro c = b[k]
         ro v = hex_digit_value(c)
         if v >= 0 {
@@ -84,7 +83,6 @@ fn hex_blob_of(text str) -> HexBlob {
         } else {
             bad_at = k
         }
-        k += 1
     }
     HexBlob { bytes: out, digits, bad_at }
 }

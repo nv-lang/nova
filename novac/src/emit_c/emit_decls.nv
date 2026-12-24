@@ -319,32 +319,37 @@ fn Emitter mut @emit_structural_typedefs(insts []Instantiation, results []TyId) 
             terms.push(@ctx.tys.arg(result, j))
         }
     }
+    // FIFO. Each round freezes the tail present at its start; a component
+    // appended by this round is visited by the next one, in arrival order.
     mut cursor = 0
     while cursor < terms.len() {
-        ro t = terms[cursor]
-        cursor += 1
-        if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkTuple { continue }
-        ro rid = raw_ty(t)
-        mut dup = false
-        for seen in ids {
-            if seen == rid {
-                dup = true
-            } else {
-                // Not this one; the flag only ever turns on (P31).
+        ro end = terms.len()
+        for pos in cursor..end {
+            ro t = terms[pos]
+            if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkTuple { continue }
+            ro rid = raw_ty(t)
+            mut dup = false
+            for seen in ids {
+                if seen == rid {
+                    dup = true
+                } else {
+                    // Not this one; the flag only ever turns on (P31).
+                }
             }
-        }
-        if dup { continue }
-        for j in 0..@ctx.tys.arg_count(t) { terms.push(@ctx.tys.arg(t, j)) }
-        // Interned components precede their containing tuple.
-        mut at = ids.len()
-        for j in 0..ids.len() {
-            if ids[j] > rid && at == ids.len() {
-                at = j
-            } else {
-                // Either still below rid, or the slot is already found (P31).
+            if dup { continue }
+            for j in 0..@ctx.tys.arg_count(t) { terms.push(@ctx.tys.arg(t, j)) }
+            // Interned components precede their containing tuple.
+            mut at = ids.len()
+            for j in 0..ids.len() {
+                if ids[j] > rid && at == ids.len() {
+                    at = j
+                } else {
+                    // Either still below rid, or the slot is already found (P31).
+                }
             }
+            ids.insert(at, rid)
         }
-        ids.insert(at, rid)
+        cursor = end
     }
     // A COMPONENT'S INSTANCE STRUCT NEEDS ITS NAME FIRST (274.11 E.10 step 2b):
     // `(Vec[Diagnostic], Vec[Instantiation])` names `Nova_Vec____Nova_Instantiation_p`,

@@ -107,15 +107,20 @@ fn Checker mut @check_fail_reach() -> () {
     }
     mut at = 0
     while at < fl.needs.len() {
-        ro need = fl.needs[at]
-        at += 1
-        mut i = head[need.row]
-        while i >= 0 {
-            ro edge = fl.calls[i]
-            i = prev[i]
-            if !edge.passes(need.err) { continue }
-            @fail_reach.require_key(edge.caller, need.err)
+        // The queue grows while it is read: each round walks only the part
+        // that exists now, so one (row, error) is propagated at most once.
+        ro stop = fl.needs.len()
+        for k in at..stop {
+            ro need = fl.needs[k]
+            mut i = head[need.row]
+            while i >= 0 {
+                ro edge = fl.calls[i]
+                i = prev[i]
+                if !edge.passes(need.err) { continue }
+                @fail_reach.require_key(edge.caller, need.err)
+            }
         }
+        at = stop
     }
     mut pending = []bool.new()
     for _ in 0..@ctx.fns.own_cnt { pending.push(false) }

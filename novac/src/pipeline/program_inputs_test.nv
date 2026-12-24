@@ -69,6 +69,54 @@ test "D291: enter peers together, follow a cycle once, ignore imports outside th
     assert(!link.has_module("p.unused"), "a neighbour leaked its interface")
 }
 
+test "D291: a diamond is followed three imports deep against the file order, a side branch stays out" {
+    ro main = "module p\nimport ./a.{w}\nimport ./side.{s}\nexport fn run() -> int => 0\n"
+    ro a = "module p.a\nimport ../mid.{m}\nexport fn w() -> int => m()\n"
+    ro mid = "module p.mid\nimport ../deep.{v}\nexport fn m() -> int => v()\n"
+    ro deep = "module p.deep\nexport fn v() -> int => 7\n"
+    ro side = "module p.side\nimport ../deep.{v}\nexport fn s() -> int => v()\n"
+    ro island = "module p.island\nimport ./part.{q}\nexport fn w() -> int => 1\n"
+    ro part = "module p.island.part\nexport fn q() -> int => 1\n"
+    ro names = []str.of("p/main.nv", "p/a/a.nv", "p/mid/b.nv", "p/deep/leaf.nv", "p/island/iso.nv",
+                        "p/island/part/part.nv", "p/side/s.nv")
+    ro texts = []str.of(main, a, mid, deep, island, part, side)
+    // Every link of both paths sits before its importer in the file list, so
+    // one pass over the files cannot reach the second or third import.
+    ro orders = []int.of(3, 4, 2, 1, 6, 5, 0, 2, 0, 5, 6, 3, 1, 4)
+    ro entries = []int.of(6, 1)
+    for round in 0..2 {
+        mut paths = []str.new()
+        mut files = []str.new()
+        for k in 0..7 {
+            ro source = orders[round * 7 + k]
+            paths.push(names[source])
+            files.push(texts[source])
+        }
+        ro entry = entries[round]
+        assert(paths[entry] == "p/main.nv", "the entry moved with the files")
+        mut link = InteropTable.new()
+        mut ds = []Diagnostic.new()
+        ro live = select_program(link, parse_decls(files), paths, files, entry, ds)
+        assert(ds.len() == 0, messages(ds))
+        assert(live.len() == 7, "one flag per handed file")
+        for k in 0..7 {
+            ro stray = orders[round * 7 + k] == 4 || orders[round * 7 + k] == 5
+            assert(live[k] != stray, "the flag of ${paths[k]} is wrong")
+        }
+        assert(link.has_module("p") && link.has_module("p.a") && link.has_module("p.mid")
+               && link.has_module("p.deep") && link.has_module("p.side"), "a link of the diamond is missing")
+        assert(link.has_public("p.a", "w") && link.has_public("p.mid", "m") && link.has_public("p.side", "s")
+               && link.has_public("p.deep", "v"), "a transitively imported interface is missing")
+        assert(!link.has_module("p.island") && !link.has_module("p.island.part")
+               && !link.has_public("p.island", "w"), "an unreachable module entered the interface")
+        // Both paths reach the shared descendant: five edges, each unit once.
+        assert(link.import_to.contains("p.a") && link.import_to.contains("p.mid")
+               && link.import_to.contains("p.side") && link.import_to.contains("p.deep")
+               && link.import_from.len() == 5 && link.import_to.len() == 5,
+            "an edge of the diamond was lost or repeated")
+    }
+}
+
 test "D78: a foreign declaration at the requested path reports the importer and the expected spelling" {
     ro paths = []str.of("app/src/d/start.nv", "app/src/d/x/answer.nv")
     ro entry = "module app.d\nimport ./x.{answer}\n"
