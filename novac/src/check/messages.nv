@@ -378,6 +378,23 @@ const ATTR_MSG = "outside the subset: an effect attribute is read but not compil
 /// whose body reads a cursor per field (D341), a synthesis of its own.
 const IMPL_DEFERRED_MSG = "outside the subset: `#impl` of this protocol is derived only for `Display`, `Equal` and `Serialize` -- the derived methods of the others (`Deserialize`, D341; `Hash`, `Clone`, `Compare`, `Debug`) are not synthesized yet (E2-b3)"
 
+/// D268: `#impl(P)` on a METHOD declaration binds that explicit method to the
+/// contract -- the three codes of its table, said at the attribute. A LANGUAGE
+/// error and not subset debt: the oracle refuses the same form, and nothing
+/// will make it compile later.
+fn impl_not_method_msg(proto str, name str) -> str =>
+    "`#impl(${proto})` on `${name}`: the protocol declares no method `${name}` -- the annotation binds an explicit method to a contract that requires it by that name (E_IMPL_NOT_A_PROTOCOL_METHOD, D268)"
+
+/// The same code for a declaration that is no method at all (D268: "or the fn
+/// has no receiver").
+fn impl_on_free_fn_msg(proto str, name str) -> str =>
+    "`#impl(${proto})` on `fn ${name}`: the annotation stands on a method -- `fn T @m(..)` or `fn T.m(..)`, whose type it binds -- not on a free function (E_IMPL_NOT_A_PROTOCOL_METHOD, D268)"
+
+/// The signature of the marked method against the contract's: both spelled as
+/// the source writes them, the difference named last.
+fn impl_sig_mismatch_msg(proto str, method str, have str, want str, why str) -> str =>
+    "`#impl(${proto})` on `${method}`: its signature `${have}` does not match the protocol's `${want}` -- ${why} (E_IMPL_SIGNATURE_MISMATCH, D268)"
+
 /// `#impl(Serialize)` over a shape the synthesis does not spell yet: a generic
 /// type (its method would hang on `T[A]` with the type's own parameters) or a
 /// positional tuple record (no field name to put on the wire). Named so the

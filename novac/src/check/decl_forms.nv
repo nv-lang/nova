@@ -19,8 +19,13 @@ import ../builtins.{BLOCKING_ATTR, caller_loc_name}
 import ../tree.{Node, NodeKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
+import ../resolve.{mode_word}
+import ../builtins.{is_derived_proto}
+import ../builtins.{TypeKind}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
-import ../sem.{FnRow, no_row, raw_row, leaf_kind}
+import ../sem.{FnRow, no_row, raw_row, leaf_kind, FnDef}
+import ../sem.{ProtoSig, ParamMode, attr_arg_names, ty_source_name}
+import ../types.{TyId, is_ty, no_ty}
 import ../lex.{TokenKind}
 
 /// An `import` declaration, judged by the subset walk.
@@ -138,6 +143,227 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
     }
 }
 
+/// Is THIS attribute an `#impl(..)` standing right before a METHOD
+/// declaration, and was it judged there (D268)? The walk's generic loop asks
+/// it of two NEIGHBOURS, which a single node cannot see. False for any other
+/// attribute, any other neighbour, an inactive function (D495 skips its
+/// semantic judgments). The type-level `#impl` (D186) is NOT this door's: it
+/// stays with `@judge_attr` as before.
+fn Checker mut @impl_attr_judged(attr Node, next Node) -> bool {
+    if attr.kind_of() != NodeKind.AttrDecl { return false }
+    if !attr_kids_name(branch_children(attr), IMPL_ATTR) { return false }
+    // `#impl(P)` then `export fn T @m(..)`: the wrapper is no declaration of
+    // its own, the method under it is what the attribute binds.
+    if next.kind_of() == NodeKind.ExportDecl {
+        for w in branch_children(next) {
+            if w.kind_of() == NodeKind.FnDecl { return @impl_on_fn(attr, w) }
+        }
+        return false
+    }
+    if next.kind_of() != NodeKind.FnDecl { return false }
+    @impl_on_fn(attr, next)
+}
+
+/// The judgment of one method declaration; false for any other node and for
+/// an inactive function (D495 skips its semantic judgments).
+fn Checker mut @impl_on_fn(attr Node, decl Node) -> bool {
+    if decl.kind_of() != NodeKind.FnDecl { return false }
+    if @is_inactive_fn_node(decl.id_of()) { return false }
+    @judge_impl_on_method(attr, decl)
+}
+
+/// D268: `#impl(P1 + ...)` on a METHOD -- `fn T @m(..)` or the static
+/// `fn T.m(..)` -- binds that explicit method to the contracts it names.
+///
+/// Answers whether the attribute is JUDGED: true, and the walk's own attribute
+/// arm keeps silent -- every contract the annotation names was verified here
+/// or refused here. False, and `@judge_attr` says what it said before.
+///
+/// ONE POLICY for the whole list, so no name is ever dropped in silence: the
+/// annotation is this door's only when EVERY name it lists is a contract the
+/// registry holds. A derived protocol (`Display`, `Hash`, ...) -- alone or
+/// beside a contract, `#impl(P + Hash)` -- an unknown name, an empty list:
+/// the list is not judged, and the refusal stays the one `@judge_attr` gave
+/// before. A MIXED list is thus never accepted here.
+///
+/// A LANGUAGE error and not subset debt: the oracle refuses the same forms at
+/// the same place (the table of D268), so the door is `@reject_*`. Every name
+/// is looked up before any is refused.
+fn Checker mut @judge_impl_on_method(attr Node, decl Node) -> bool {
+    ro kids = branch_children(attr)
+    ro row = if Some(r) = decl_fn_row(decl, @ctx) { r } else { return false }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    mut judged = []str.new()
+    for p in attr_arg_names(kids) {
+        if is_derived_proto(p) {
+            return false
+        } else if @ctx.protos.def_of(p).is_some() {
+            judged.push(p)
+        } else {
+            return false
+        }
+    }
+    if judged.len() == 0 { return false }
+    // A free function has no type to bind. Read off the ROW and not the tree:
+    // the first child of a `FnDecl` is `fn` or a modifier, never the receiver.
+    if !fd.has_recv && !is_ty(fd.owner) {
+        @reject_first_leaf_of(kids, impl_on_free_fn_msg(judged[0], fd.name))
+        return true
+    }
+    // A generic row's signature is a scheme and not a term to compare.
+    ro t = @bound_owner(fd)
+    if !is_ty(t) { return false }
+    // The name: every contract is asked before any signature is.
+    for p in judged {
+        if @required_sig_of(p, fd.name).is_none() {
+            @reject_first_leaf_of(kids, impl_not_method_msg(p, fd.name))
+            return true
+        }
+    }
+    for p in judged {
+        // Resolved by the loop above; the placeholder is gone.
+        ro sig = if Some(s) = @required_sig_of(p, fd.name) { s } else { return false }
+        if Some(why) = @sig_gap(fd, sig, t) {
+            if why == "" { return false }
+            @reject_first_leaf_of(kids, impl_sig_mismatch_msg(p, @method_spelling(fd, t),
+                @sig_spelling(!fd.has_recv, @recv_mode_of(fd), @param_types_of(fd), fd.ret_id, fd.name),
+                @sig_spelling(sig.is_static, sig.mode, @sig_param_types(sig), sig.ret_id, sig.name), why))
+            return true
+        }
+    }
+    true
+}
+
+/// The type the method binds: the receiver's for `fn T @m`, the named owner
+/// for `fn T.m`. `no_ty()` for a generic row (its signature is a scheme) and
+/// for an owner that is not a concrete type.
+fn Checker @bound_owner(fd FnDef) -> TyId {
+    if fd.tparam_cnt != 0 { return no_ty() }
+    ro t = if fd.has_recv { @ctx.fns.params[fd.param_off].type_id } else { fd.owner }
+    if !is_ty(t) || !@ctx.tys.is_concrete(t) { return no_ty() }
+    t
+}
+
+
+/// The receiver's mode; `ro` for a row without a receiver (D209: the mode
+/// is read only behind `has_recv`).
+fn Checker @recv_mode_of(fd FnDef) -> ParamMode =>
+    if fd.has_recv { @ctx.fns.params[fd.param_off].mode } else { ParamMode.ModeRo }
+
+/// Why the method `fd` on `t` does NOT meet the required `sig`: `None` when it
+/// does. An EMPTY text is "not judged" -- a position the registry did not
+/// resolve (`no_ty()`, a type parameter: a contract signature mentioning
+/// `Self`) -- and no refusal is built on it.
+///
+/// Compared per D268: the FORM (static against instance), the receiver's mode
+/// (D209), the parameter count, every parameter type and the return type.
+fn Checker @sig_gap(fd FnDef, sig ProtoSig, t TyId) -> Option[str] {
+    ro first = if fd.has_recv { 1 } else { 0 }
+    if sig.is_static != (!fd.has_recv) {
+        return Some(if sig.is_static {
+            "the protocol requires the static `.${sig.name}` and this method takes a receiver"
+        } else {
+            "the protocol requires the instance `@${sig.name}` and this method is static"
+        })
+    }
+    if sig.is_static {
+        if fd.owner != t { return Some("") }
+    } else {
+        ro recv = @ctx.fns.params[fd.param_off]
+        if recv.type_id != t { return Some("") }
+        if recv.mode != sig.mode {
+            return Some("the receiver is `${mode_word(recv.mode)}` where the contract requires `${mode_word(sig.mode)}`")
+        }
+    }
+    if fd.param_cnt - first != sig.param_cnt {
+        return Some("the contract takes ${sig.param_cnt} parameter(s) and the method ${fd.param_cnt - first}")
+    }
+    for i in 0..sig.param_cnt {
+        ro want = @ctx.protos.sig_params[sig.param_off + i]
+        ro have = @ctx.fns.params[fd.param_off + first + i].type_id
+        if !@term_known(want) || !@term_known(have) { return Some("") }
+        if have != want {
+            return Some("parameter ${i + 1} is `${ty_source_name(@ctx, have)}` where the contract requires `${ty_source_name(@ctx, want)}`")
+        }
+    }
+    if !@term_known(sig.ret_id) || !@term_known(fd.ret_id) { return Some("") }
+    if fd.ret_id != sig.ret_id {
+        return Some("the return type is `${ty_source_name(@ctx, fd.ret_id)}` where the contract requires `${ty_source_name(@ctx, sig.ret_id)}`")
+    }
+    None
+}
+
+/// Is this a RESOLVED term: a type and not a type parameter?
+fn Checker @term_known(t TyId) -> bool =>
+    is_ty(t) && @ctx.tys.kind_of(t) != TypeKind.TkParam
+
+/// `fn T @m` / `fn T.m` / `fn T mut @m` as the reader wrote the method's head.
+fn Checker @method_spelling(fd FnDef, t TyId) -> str {
+    if fd.has_recv {
+        ro prefix = if @recv_mode_of(fd) == ParamMode.ModeRo { "" } else { "${mode_word(@recv_mode_of(fd))} " }
+        "fn ${ty_source_name(@ctx, t)} ${prefix}@${fd.name}"
+    } else {
+        "fn ${ty_source_name(@ctx, t)}.${fd.name}"
+    }
+}
+
+/// The parameter types of the method row, the receiver excluded.
+fn Checker @param_types_of(fd FnDef) -> []TyId {
+    mut out = []TyId.new()
+    ro first = if fd.has_recv { 1 } else { 0 }
+    for i in first..fd.param_cnt {
+        out.push(@ctx.fns.params[fd.param_off + i].type_id)
+    }
+    out
+}
+
+/// The parameter types the registry resolved for `sig`.
+fn Checker @sig_param_types(sig ProtoSig) -> []TyId {
+    mut out = []TyId.new()
+    for i in 0..sig.param_cnt {
+        out.push(@ctx.protos.sig_params[sig.param_off + i])
+    }
+    out
+}
+
+/// One signature as a person reads it: `@m(int) -> str`, `mut @m(int)`,
+/// `.m(int, str)`. A BUILDER, as `render_sig` does it in the resolver (that
+/// one is private to its module); an unresolved position is spelled `_`.
+/// `mode` is read only for an instance signature; a static one passes any.
+fn Checker @sig_spelling(is_static bool, mode ParamMode, params []TyId, ret TyId, name str) -> str {
+    consume sb = StringBuilder.new()
+    if is_static {
+        sb.append(".")
+    } else {
+        if mode != ParamMode.ModeRo {
+            sb.append(mode_word(mode))
+            sb.append(" ")
+        } else { // No modifier for a read-only receiver.
+        }
+        sb.append("@")
+    }
+    sb.append(name)
+    sb.append("(")
+    for i in 0..params.len() {
+        sb.append(if i > 0 { ", " } else { "" })
+        sb.append(@term_spelling(params[i]))
+    }
+    sb.append(")")
+    if is_ty(ret) {
+        sb.append(" -> ")
+        sb.append(@term_spelling(ret))
+    } else { // No resolved result to render.
+    }
+    sb
+}
+
+/// A type of a signature for the reader; `_` where the registry holds none.
+fn Checker @term_spelling(t TyId) -> str {
+    if !is_ty(t) { return "_" }
+    ty_source_name(@ctx, t)
+}
+
+
 /// D468 selects a unique source location from the declared parameters,
 /// even without a contract or a default. The receiver is not a parameter.
 fn Checker mut @judge_location_params(row FnRow, children []Node) -> () {
@@ -237,4 +463,17 @@ fn stable_doc_attr(kids []Node) -> bool {
     kids.len() == 7 && leaf_kind(kids[2]) == TokenKind.LParen &&
         leaf_text(kids[3]) == "since" && leaf_kind(kids[4]) == TokenKind.Assign &&
         leaf_kind(kids[5]) == TokenKind.StrLit && leaf_kind(kids[6]) == TokenKind.RParen
+}
+
+/// Resolve a name once, then restrict its chain to this contract's rows.
+#realtime nogc
+fn Checker @required_sig_of(proto str, name str) -> Option[ProtoSig] {
+    ro pd = if Some(p) = @ctx.protos.def_of(proto) { p } else { return None }
+    mut i = @ctx.protos.sig_names.find(name)
+    while i >= pd.sig_off {
+        ro sig = @ctx.protos.sigs[i]
+        if i < pd.sig_off + pd.sig_cnt { return Some(sig) }
+        i = sig.previous
+    }
+    None
 }

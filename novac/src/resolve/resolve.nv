@@ -854,7 +854,7 @@ fn mode_code(want ParamMode, has ParamMode) -> str {
 }
 
 /// The spelling of a receiver mode as the source writes it.
-fn mode_word(m ParamMode) -> str {
+export fn mode_word(m ParamMode) -> str {
     match m {
         ModeRo => "ro"
         ModeMut => "mut"
@@ -905,7 +905,7 @@ fn render_sig(ctx Ctx, sig ProtoSig) -> str {
 /// protocols entered the registry no bound naming one was ever judged, and the
 /// literal receiver comparison answered "missing" for every generic method.
 /// Not `#realtime nogc` any more: the substitution is a vector.
-export fn FnIndex @has_method_for(t TyId, ctx Ctx, sig ProtoSig) -> bool =>
+fn FnIndex @has_method_for(t TyId, ctx Ctx, sig ProtoSig) -> bool =>
     @method_mode_for(t, ctx, sig, true).is_some()
 
 /// The receiver MODE of the first candidate on `t` meeting the signature, or

@@ -25,6 +25,7 @@ module novac.sem
 import ../types.{TyId, no_ty, is_ty, Interner}
 import ../names.{NameTable, NamespaceId}
 import ../tree.{Node, NodeKind}
+import ../lex.{TokenKind}
 import ../diag.{ice}
 
 /// ONE required signature of a protocol: `@size() -> int`.
@@ -40,6 +41,8 @@ export type ProtoSig value {
     param_off int /// first parameter type of this signature in ProtoTable.sig_params
     param_cnt int /// how many parameters, receiver EXCLUDED (the receiver is the candidate type)
     mode ParamMode /// the receiver's mode the contract requires (`mut @put`, D209; `ro` when unwritten) -- a candidate's must be the same
+    previous int /// previous signature of this name across contracts, or -1
+    is_static bool /// the signature's form: true for the static mark `.m` (`.deserialize`, `.from_request`), false for the instance `@m` -- read by the D268 binding of an explicit method to a contract (check/decl_forms.nv), which refuses one form standing for the other
 }
 
 /// One protocol declaration: a NAME and the range of signatures it requires.
@@ -63,7 +66,7 @@ export type ProtoTable {
     rows []ProtoDef /// one row per declared protocol
     sigs []ProtoSig /// signatures of every protocol, grouped by ProtoDef.sig_off/cnt
     sig_params []TyId /// parameter types of every signature, grouped by ProtoSig.param_off/cnt
-    sig_names NameTable /// method name -> 1 for every name some protocol requires: `@requires_method` asks it in O(1) (NsProtocols)
+    sig_names NameTable /// method name -> newest signature position (NsProtocols)
 }
 
 /// Empty protocol registry with its own namespace.
@@ -107,13 +110,27 @@ fn proto_recv_mode(mk []Node) -> ParamMode {
     mode_of_leaf(mk[0]) ?? ParamMode.ModeRo
 }
 
+/// The FORM a protocol signature is written in: the static mark `.` before
+/// the name (`.deserialize`, `.from_request`) against the instance `@`. Read
+/// off the node's first leaf, before any receiver MODE word -- `mut @m` opens
+/// with its mode and `@m` with the mark, and only the static form opens with
+/// the dot.
+fn proto_sig_is_static(m Node) -> bool {
+    ro mk = branch_children(m)
+    mk.len() > 0 && leaf_kind(mk[0]) == TokenKind.Dot
+}
+
 /// Does any protocol of the registry require a method of this NAME? Asked by
 /// the shape walk, which knows names and not types (check/rules.nv): a method
 /// called on a bounded parameter is the contract's even where no type of the
 /// unit declares it. A scan of the signature pool, reached only on the walk's
 /// refusal path (the name is in no callable's chain), never per call.
 #realtime nogc
-export fn ProtoTable @requires_method(name str) -> bool => @sig_names.find(name) >= 0
+export fn ProtoTable @requires_method(name str) -> bool => @signature_head(name) >= 0
+
+/// Head of the signature chain for a bare method name.
+#realtime nogc
+fn ProtoTable @signature_head(name str) -> int => @sig_names.find(name)
 
 /// Register ONE protocol declaration: its NAME, a row per signature (named,
 /// typed in pass 2 by `fill_proto_sigs`), and each required method name. The
@@ -132,9 +149,9 @@ fn register_proto(mut protos ProtoTable, decl Node, tname str) -> () {
         // refuses the declaration by name, so the empty row is never read.
         ro nm = proto_method_name(m) ?? ""
         protos.sigs.push(ProtoSig { name: nm, output_id: no_ty(), ret_id: no_ty(), param_off: 0, param_cnt: 0,
-                                    mode: ParamMode.ModeRo })
+                                    mode: ParamMode.ModeRo, is_static: false, previous: protos.signature_head(nm) })
         if nm != "" {
-            protos.sig_names.put(nm, 1)
+            protos.sig_names.put(nm, protos.sigs.len() - 1)
         } else {
             // Nothing to require by an empty name.
         }
@@ -201,7 +218,8 @@ fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
                                      output_id: output,
                                      ret_id: ty_of_ret_node(mk, tps, types, defs, tys),
                                      param_off: poff, param_cnt: pcnt,
-                                     mode: proto_recv_mode(mk) }
+                                     mode: proto_recv_mode(mk),
+                                     is_static: proto_sig_is_static(m), previous: protos.sigs[si].previous }
         si += 1
     }
 }

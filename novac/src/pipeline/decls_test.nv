@@ -12,6 +12,8 @@
 
 module novac.pipeline
 
+import ../diag.{Diagnostic}
+
 test "a shadowing type carries the module in its C name; a primitive's name is closed" {
     // Both halves are the NORM's, found by the owner's question (2026-09-01;
     // both probes passed check in silence before): D35 closes a primitive's
@@ -119,4 +121,99 @@ fn main() {\n\
     assert(body_point >= 0)
     assert(body_inline >= 0)
     assert(body_point < body_inline)
+}
+
+/// D268: a program with an `#impl(P)` on a method, and the trivial entry.
+fn impl_prog(decls str) -> str => "${decls}\nfn main() {\n    println(1)\n}"
+
+/// D268's refusal of an `#impl(P)` that is not this door's to judge: the
+/// subset's own one, once (its text is chosen by `@judge_attr`).
+fn assert_not_judged(d []Diagnostic) {
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains("outside the subset"), messages(d))
+}
+
+test "#impl(P) on a method binds it to the contract: met, or refused by D268's codes" {
+    ro std = std_decls()
+    ro sized = "type Sized protocol {\n    @size(n int) -> int\n}\ntype Box { n int }\n"
+    // Met: an instance method and a static one, each against its contract's form.
+    ro (d1, _) = compile_to_c(impl_prog("${sized}#impl(Sized)\nfn Box @size(n int) -> int => @n"), std)
+    assert(d1.len() == 0, messages(d1))
+    ro (d2, _) = compile_to_c(impl_prog("type Mk protocol {\n    .base(n int) -> int\n}\ntype Box { n int }\n#impl(Mk)\nfn Box.base(n int) -> int => n\nfn Box @size(n int) -> int => @n"), std)
+    assert(d2.len() == 0, messages(d2))
+    // Inside the export wrapper too.
+    ro (d3, _) = compile_to_c(impl_prog("${sized}#impl(Sized)\nexport fn Box @size(n int) -> int => @n"), std)
+    assert(d3.len() == 0, messages(d3))
+    // Several contracts on ONE method: met when every one of them is.
+    ro both = "type Sized protocol {\n    @size(n int) -> int\n}\ntype Measured protocol {\n    @size(n int) -> int\n}\ntype Box { n int }\n"
+    ro (dm, _) = compile_to_c(impl_prog("${both}#impl(Sized + Measured)\nfn Box @size(n int) -> int => @n"), std)
+    assert(dm.len() == 0, messages(dm))
+    // ... and refused by name of the one that is not.
+    ro (dn, _) = compile_to_c(impl_prog("${both}type Measured2 protocol {\n    @size(n str) -> int\n}\n#impl(Sized + Measured2)\nfn Box @size(n int) -> int => @n"), std)
+    assert(dn.len() == 1, messages(dn))
+    assert(messages(dn).contains("#impl(Measured2)"), messages(dn))
+    assert(messages(dn).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(dn))
+    // A `consume` receiver, as the contracts of `@into_str` and the response of
+    // an HTTP error are written: met with the same mode,
+    ro resp = "type Box { n int }\ntype Resp protocol {\n    consume @into_self() -> Box\n}\n"
+    ro (dc, _) = compile_to_c(impl_prog("${resp}#impl(Resp)\nexport fn Box consume @into_self() -> Box => @"), std)
+    assert(dc.len() == 0, messages(dc))
+    // The name is not one the contract requires.
+    ro (d4, _) = compile_to_c(impl_prog("${sized}#impl(Sized)\nfn Box @twice(n int) -> int => @n * 2"), std)
+    assert(d4.len() == 1, messages(d4))
+    assert(messages(d4).contains("E_IMPL_NOT_A_PROTOCOL_METHOD"), messages(d4))
+    // A free function has no type to bind.
+    ro (d5, _) = compile_to_c(impl_prog("${sized}#impl(Sized)\nfn size(n int) -> int => n"), std)
+    assert(d5.len() == 1, messages(d5))
+    assert(messages(d5).contains("E_IMPL_NOT_A_PROTOCOL_METHOD"), messages(d5))
+    // The signature: a parameter type, the count, the return, the form both ways, the receiver mode.
+    ro (d6, _) = compile_to_c(impl_prog("${sized}#impl(Sized)\nfn Box @size(n str) -> int => 0"), std)
+    assert(d6.len() == 1, messages(d6))
+    assert(messages(d6).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(d6))
+    assert(messages(d6).contains("parameter 1 is `str` where the contract requires `int`"), messages(d6))
+    assert(messages(d6).contains("`#impl(Sized)` on `fn Box @size`"), messages(d6))
+    assert(messages(d6).contains("its signature `@size(str) -> int` does not match the protocol's `@size(int) -> int`"), messages(d6))
+    ro (dcnt, _) = compile_to_c(impl_prog("${sized}#impl(Sized)\nfn Box @size(n int, m int) -> int => n"), std)
+    assert(dcnt.len() == 1, messages(dcnt))
+    assert(messages(dcnt).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(dcnt))
+    assert(messages(dcnt).contains("the contract takes 1 parameter(s) and the method 2"), messages(dcnt))
+    ro (d7, _) = compile_to_c(impl_prog("${sized}#impl(Sized)\nfn Box @size(n int) -> str => \"a\""), std)
+    assert(d7.len() == 1, messages(d7))
+    assert(messages(d7).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(d7))
+    assert(messages(d7).contains("the return type is `str` where the contract requires `int`"), messages(d7))
+    ro (d8, _) = compile_to_c(impl_prog("${sized}#impl(Sized)\nfn Box.size(n int) -> int => n"), std)
+    assert(d8.len() == 1, messages(d8))
+    assert(messages(d8).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(d8))
+    assert(messages(d8).contains("requires the instance `@size` and this method is static"), messages(d8))
+    // The reverse: a static contract on a method WITH a receiver.
+    ro (d8b, _) = compile_to_c(impl_prog("type Mk protocol {\n    .base(n int) -> int\n}\ntype Box { n int }\n#impl(Mk)\nfn Box @base(n int) -> int => @n"), std)
+    assert(d8b.len() == 1, messages(d8b))
+    assert(messages(d8b).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(d8b))
+    assert(messages(d8b).contains("requires the static `.base` and this method takes a receiver"), messages(d8b))
+    // The static form is spelled with its dot, in both signatures.
+    ro (d8c, _) = compile_to_c(impl_prog("type Mk protocol {\n    .base(n int) -> int\n}\ntype Box { n int }\n#impl(Mk)\nfn Box.base(n str) -> int => n"), std)
+    assert(d8c.len() == 1, messages(d8c))
+    assert(messages(d8c).contains("`#impl(Mk)` on `fn Box.base`"), messages(d8c))
+    assert(messages(d8c).contains("its signature `.base(str) -> int` does not match the protocol's `.base(int) -> int`"), messages(d8c))
+    ro (d9, _) = compile_to_c(impl_prog("type Sized protocol {\n    mut @size(n int) -> int\n}\ntype Box { n int }\n#impl(Sized)\nfn Box @size(n int) -> int => @n"), std)
+    assert(d9.len() == 1, messages(d9))
+    assert(messages(d9).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(d9))
+    assert(messages(d9).contains("the receiver is `ro` where the contract requires `mut`"), messages(d9))
+    ro (d9b, _) = compile_to_c(impl_prog("${resp}#impl(Resp)\nfn Box @into_self() -> Box => Box { n: @n }"), std)
+    assert(d9b.len() == 1, messages(d9b))
+    assert(messages(d9b).contains("the receiver is `ro` where the contract requires `consume`"), messages(d9b))
+    // A MIXED list is never this door's: the derived name takes the whole list
+    // back to the refusal it had, however well the method meets its contract.
+    ro (dx1, _) = compile_to_c(impl_prog("${sized}#impl(Sized + Hash)\nfn Box @size(n int) -> int => @n"), std)
+    assert_not_judged(dx1)
+    ro (dx2, _) = compile_to_c(impl_prog("${sized}#impl(Display + Sized)\nfn Box @size(n int) -> int => @n"), std)
+    assert_not_judged(dx2)
+    // A contract the registry does not hold.
+    ro (d10, _) = compile_to_c(impl_prog("${sized}#impl(Nope)\nfn Box @size(n int) -> int => @n"), std)
+    assert_not_judged(d10)
+    // A contract signature mentioning `Self` is NOT resolved by the registry
+    // (the substitution of D268 is not read here): not compared, not accepted --
+    // the refusal is the subset's; its TEXT is `@judge_attr`'s deferred one.
+    ro (d11, _) = compile_to_c(impl_prog("type From protocol {\n    .from(n int) -> Self\n}\ntype Box { n int }\n#impl(From)\nfn Box.from(n int) -> Box => Box { n: n }"), std)
+    assert_not_judged(d11)
 }
