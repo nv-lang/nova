@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR got end of file
+// №2655: the file ends after one target.
+module neg.d520_eof_attr_word
+
+#attr(field
+// nova:expect expected `)` closing the targets of `#attr` -- №2655: the list of attributes is bounded by the end of the input

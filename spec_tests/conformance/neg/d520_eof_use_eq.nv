@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR unexpected end of file in expression
+// №2655: the file ends after the `=` of an argument.
+module neg.d520_eof_use_eq
+
+#ui(a =
+// nova:expect unexpected end of file in expression -- №2655: the value of an argument is an expression
