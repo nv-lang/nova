@@ -36,7 +36,7 @@ module text.markdown_minimal
 /// ro html = Markdown.to_html("# Title\n\n**bold** text")
 /// assert(html.contains("<h1>Title</h1>"))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Markdown.to_html(md str) -> str {
     if md.is_empty() { return md }
     consume buf = StringBuilder.new(cap: md.byte_len() * 2)

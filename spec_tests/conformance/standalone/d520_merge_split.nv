@@ -12,15 +12,15 @@ import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
     #tag(hidden)
-    #tag(name = "task")
+    #tag(name: "task")
     title str
-    #ui(order = 2, label = "one line")
+    #ui(order: 2, label: "one line")
     note str
-    #ui(label = "reversed")
-    #ui(order = 3)
+    #ui(label: "reversed")
+    #ui(order: 3)
     body str
     // `Badge.stamp` has a default that is not static; it is not taken here.
-    #badge(stamp = 3)
+    #badge(stamp: 3)
     stamp int
 }
 

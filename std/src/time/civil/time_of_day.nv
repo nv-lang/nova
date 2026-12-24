@@ -13,7 +13,7 @@ import std.time.duration
 
 /// Time of day (wall-clock, no date/zone) — a value-record, nanoseconds
 /// from midnight. A D319 plain type: NOT a point on the axis.
-#stable(since = "0.1")
+#stable(since: "0.1")
 #impl(Equal)
 export type TimeOfDay value {
     ro nanos_of_day i64
@@ -28,7 +28,7 @@ fn nanos_per_day() -> i64 => 86_400_000_000_000
 
 /// Midnight (00:00:00.0). Const form `TimeOfDay.MIDNIGHT` —
 /// [M-175-value-record-const-ref] (workaround §4а: static fn).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay.midnight() -> TimeOfDay => { nanos_of_day: 0 }
 
 /// Build a time of day with validation → `Result` (Q6).
@@ -41,7 +41,7 @@ export fn TimeOfDay.midnight() -> TimeOfDay => { nanos_of_day: 0 }
 /// ro t = TimeOfDay.new(14, 30)!!
 /// assert(t.hour() == 14)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay.new(h int, m int, s int = 0, ns int = 0) -> Result[TimeOfDay, DateError] {
     if h < 0 || h > 23 { return Err(InvalidField(FieldKind.Hour, h as i64, 0, 23)) }
     if m < 0 || m > 59 { return Err(InvalidField(FieldKind.Minute, m as i64, 0, 59)) }
@@ -57,7 +57,7 @@ export fn TimeOfDay.new(h int, m int, s int = 0, ns int = 0) -> Result[TimeOfDay
 }
 
 /// From raw nanoseconds since midnight → `Result` (outside [0, 86400s) — `Err`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay.from_nanos_of_day(n i64) -> Result[TimeOfDay, DateError] =>
     if n < 0 || n >= nanos_per_day() {
         Err(InvalidField(FieldKind.Nano, n, 0, nanos_per_day() - 1))
@@ -70,25 +70,25 @@ export fn TimeOfDay.from_nanos_of_day(n i64) -> Result[TimeOfDay, DateError] =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Hour (0..23).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @hour() -> int => (@nanos_of_day / 3_600_000_000_000) as int
 
 /// Minute (0..59).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @minute() -> int =>
     ((@nanos_of_day / 60_000_000_000) % 60) as int
 
 /// Second (0..59).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @second() -> int =>
     ((@nanos_of_day / 1_000_000_000) % 60) as int
 
 /// Nanosecond within the second (0..999_999_999).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @nano() -> int => (@nanos_of_day % 1_000_000_000) as int
 
 /// Raw nanoseconds since midnight.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @nanos_of_day() -> i64 => @nanos_of_day
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -105,7 +105,7 @@ export fn TimeOfDay @nanos_of_day() -> i64 => @nanos_of_day
 /// ro (t, carry) = TimeOfDay.new(23, 30)!!.plus(1.to_hours())
 /// assert(t.hour() == 0 && carry == 1)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @plus(d Duration) -> (TimeOfDay, i64) {
     ro total = @nanos_of_day + d.nanos()
     ro nd = nanos_per_day()
@@ -118,12 +118,12 @@ export fn TimeOfDay @plus(d Duration) -> (TimeOfDay, i64) {
 }
 
 /// Shift backward — equivalent to `@plus(-d)`; the same explicit day-carry.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @minus(d Duration) -> (TimeOfDay, i64) =>
     @plus(0.to_nanos() - d)
 
 /// Duration from `self` to `other` within the day (signed).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @duration_until(other TimeOfDay) -> Duration =>
     (other.nanos_of_day - @nanos_of_day).to_nanos()
 
@@ -132,7 +132,7 @@ export fn TimeOfDay @duration_until(other TimeOfDay) -> Duration =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Compare by nanoseconds since midnight.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @compare(other TimeOfDay) -> int =>
     if @nanos_of_day < other.nanos_of_day { -1 }
     else if @nanos_of_day > other.nanos_of_day { 1 }
@@ -160,12 +160,12 @@ fn format_frac(ns i64) -> str {
 }
 
 /// ISO-8601 form `HH:MM:SS[.fff]` (nanoseconds — 3/6/9 digits by magnitude).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @to_iso() -> str =>
     "${pad2_i64(@hour() as i64)}:${pad2_i64(@minute() as i64)}:${pad2_i64(@second() as i64)}${format_frac(@nano() as i64)}"
 
 /// Display = the ISO form.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @to_str() -> str => @to_iso()
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -178,7 +178,7 @@ export fn TimeOfDay @to_str() -> str => @to_iso()
 
 /// Calendar date+time without a zone — a value-record of two value fields.
 /// A D319 plain type: NOT a point on the axis. Methods — datetime.nv.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type DateTime value {
     ro date Date
     ro time TimeOfDay

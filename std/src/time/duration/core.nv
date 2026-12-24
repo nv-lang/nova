@@ -68,7 +68,7 @@ module time.duration
 /// constructors below (`T.to_nanos()`/`to_millis()`/etc.) — all of which
 /// live in THIS module and keep working unchanged. Reading the raw value is
 /// still public via the `@nanos()` accessor (a method, not field access).
-#stable(since = "0.1")
+#stable(since: "0.1")
 #impl(Equal)
 export type Duration value {
     priv nanos i64
@@ -83,19 +83,19 @@ export type Duration value {
 /// below) never actually resolved to it (assoc-const lookup expects the
 /// qualified `Duration_ZERO` C-symbol). `Duration.ZERO` now genuinely
 /// resolves.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const Duration.ZERO Duration = { nanos: 0 }
 
 /// One second.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const Duration.SECOND Duration = { nanos: 1_000_000_000 }
 
 /// One minute (60 seconds).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const Duration.MINUTE Duration = { nanos: 60_000_000_000 }
 
 /// One hour (3600 seconds).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const Duration.HOUR   Duration = { nanos: 3_600_000_000_000 }
 
 // Saturation boundaries are ±(2⁶³−1) ns ≈ ±292 years (symmetric; the
@@ -120,11 +120,11 @@ export const Duration.HOUR   Duration = { nanos: 3_600_000_000_000 }
 /// ro d = 1_000_000.to_nanos()
 /// assert(d.micros() == 1000)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_nanos() -> Duration => { nanos: @ as i64 }
 
 /// `T.to_micros()` — construct Duration from microseconds (1 μs = 1000 ns).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_micros() -> Duration => { nanos: (@ as i64) * 1_000 }
 
 /// `T.to_millis()` — construct Duration from milliseconds (1 ms = 1_000_000 ns).
@@ -134,27 +134,27 @@ export fn gen[Ints] @to_micros() -> Duration => { nanos: (@ as i64) * 1_000 }
 /// ro d = 500.to_millis()
 /// assert(d.millis() == 500)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_millis() -> Duration => { nanos: (@ as i64) * 1_000_000 }
 
 /// `T.to_seconds()` — construct Duration from seconds.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_seconds() -> Duration => { nanos: (@ as i64) * 1_000_000_000 }
 
 /// `T.to_minutes()` — construct Duration from minutes (60 seconds per minute).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_minutes() -> Duration => { nanos: (@ as i64) * 60 * 1_000_000_000 }
 
 /// `T.to_hours()` — construct Duration from hours (3600 seconds per hour).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_hours() -> Duration => { nanos: (@ as i64) * 3_600 * 1_000_000_000 }
 
 /// `T.to_days()` — construct Duration from days (86400 seconds per day).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_days() -> Duration => { nanos: (@ as i64) * 86_400 * 1_000_000_000 }
 
 /// `T.to_weeks()` — construct Duration from weeks (7 days per week).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_weeks() -> Duration => { nanos: (@ as i64) * 7 * 86_400 * 1_000_000_000 }
 
 /// `f64.to_seconds()` — construct Duration from fractional seconds (e.g.
@@ -168,7 +168,7 @@ export fn gen[Ints] @to_weeks() -> Duration => { nanos: (@ as i64) * 7 * 86_400 
 /// **Plan 175 Ф.1c (D317):** traps on `NaN`/`±inf`/out-of-`i64`-range input
 /// (Rust `Duration::from_secs_f64` panics; never a silent junk cast). For a
 /// non-trapping variant use [`checked_to_seconds`].
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn f64 @to_seconds() -> Duration =>
     { nanos: f64_nanos_or_trap(@ * 1_000_000_000.0) }
 
@@ -176,7 +176,7 @@ export fn f64 @to_seconds() -> Duration =>
 /// `i64`-range fractional seconds instead of a trap.
 /// Receiver form on the source (`f64`), matching `@checked_mul_f64`/
 /// `@checked_div_f64` on `Duration` — not a static constructor on the target.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn f64 @checked_to_seconds() -> Option[Duration] =>
     match f64_nanos_checked(@ * 1_000_000_000.0) {
         Some(n) => Some(n.to_nanos())
@@ -188,11 +188,11 @@ export fn f64 @checked_to_seconds() -> Option[Duration] =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Total duration in nanoseconds (raw underlying value).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @nanos() => @nanos
 
 /// Total duration in microseconds (truncating division — sub-μs nanoseconds dropped).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @micros() => @nanos / 1_000
 
 /// Total duration in milliseconds (truncating — sub-ms nanoseconds dropped).
@@ -201,23 +201,23 @@ export fn Duration @micros() => @nanos / 1_000
 /// ```nova
 /// assert(2.to_seconds().millis() == 2000)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @millis() => @nanos / 1_000_000
 
 /// Total duration in whole seconds (truncating).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @seconds() => @nanos / 1_000_000_000
 
 /// Total duration in whole minutes (truncating).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @minutes() => @nanos / 60_000_000_000
 
 /// Total duration in whole hours (truncating).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @hours() => @nanos / 3_600_000_000_000
 
 /// Total duration in whole days (truncating).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @days() => @nanos / 86_400_000_000_000
 
 /// Total duration as fractional seconds (`f64`).
@@ -228,11 +228,11 @@ export fn Duration @days() => @nanos / 86_400_000_000_000
 /// ```nova
 /// assert(1500.to_millis().seconds_f64() == 1.5)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @seconds_f64() -> f64 => (@nanos as f64) / 1_000_000_000.0
 
 /// Total duration as fractional milliseconds (`f64`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @millis_f64() => (@nanos as f64) / 1_000_000.0
 
 /// Sleep for this duration via the ambient `Time` effect.
@@ -249,7 +249,7 @@ export fn Duration @millis_f64() => (@nanos as f64) / 1_000_000.0
 /// ```nova
 /// 5.to_seconds().sleep()
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @sleep() Time -> () => Time.sleep(@)
 
 // Free `sleep(Duration)`/`sleep_until(Monotonic)` — canonical form is
@@ -262,17 +262,17 @@ export fn Duration @sleep() Time -> () => Time.sleep(@)
 // ──────────────────────────────────────────────────────────────────────────
 
 /// True if the duration is zero (`nanos == 0`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @is_zero() => @nanos == 0
 
 /// True if the duration is negative (`nanos < 0`).
 ///
 /// Used to check that `ts2 - ts1` produced an "in the past" result.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @is_negative() => @nanos < 0
 
 /// True if the duration is strictly positive (`nanos > 0`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @is_positive() => @nanos > 0
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -283,7 +283,7 @@ export fn Duration @is_positive() => @nanos > 0
 ///
 /// Always non-negative (for signed durations see `Duration.is_negative()`
 /// plus this decomposition of the magnitude).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type DurationParts {
     ro days int
     ro hours int
@@ -307,7 +307,7 @@ export type DurationParts {
 /// assert(p.minutes == 1)
 /// assert(p.seconds == 1)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @parts() -> DurationParts {
     ro total = if @nanos < 0 { -@nanos } else { @nanos }
     ro days = (total / 86_400_000_000_000) as int
@@ -418,24 +418,24 @@ fn f64_nanos_or_trap(x f64) -> i64 =>
 /// ```nova
 /// assert(1.to_hours() + 30.to_minutes() == 90.to_minutes())
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @plus(other Duration) -> Duration =>
     add_or_trap(@nanos, other.nanos).to_nanos()
 
 /// Subtraction of durations (operator `-`). May yield a negative result.
 /// **Traps on overflow** (D317).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @minus(other Duration) -> Duration =>
     sub_or_trap(@nanos, other.nanos).to_nanos()
 
 /// Unary minus (operator `-`). Equivalent to `0 - self`.
 /// **Traps on `i64::MIN`** (two's-complement asymmetry, D317).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @neg() -> Duration =>
     neg_or_trap(@nanos).to_nanos()
 
 /// Scalar multiplication by integer (`Duration * i64`). **Traps on overflow**.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @times(n i64) -> Duration =>
     mul_or_trap(@nanos, n).to_nanos()
 
@@ -444,26 +444,26 @@ export fn Duration @times(n i64) -> Duration =>
 /// **Traps on `NaN`/`±inf`/out-of-range** (D317) — never a silent junk cast.
 /// For a non-trapping variant — [`checked_mul_f64`]. For financial math compute
 /// in i64 nanoseconds manually to avoid FP rounding.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @times(n f64) -> Duration =>
     f64_nanos_or_trap((@nanos as f64) * n).to_nanos()
 
 /// Integer division (`Duration / i64`). Truncating.
 /// **Traps on `/0` and on `i64::MIN / -1`** (D317).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @div(n i64) -> Duration =>
     div_or_trap(@nanos, n).to_nanos()
 
 /// Float division (`Duration / f64`).
 /// **Traps on `NaN`/`±inf`/out-of-range** (incl. `/0.0` → `±inf`, D317).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @div(n f64) -> Duration =>
     f64_nanos_or_trap((@nanos as f64) / n).to_nanos()
 
 // ── checked_* → Option[Duration] (None on overflow) ──
 
 /// Checked add — `None` on overflow.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @checked_add(other Duration) -> Option[Duration] =>
     match @nanos.checked_add(other.nanos) {
         Some(r) => Some(r.to_nanos())
@@ -471,7 +471,7 @@ export fn Duration @checked_add(other Duration) -> Option[Duration] =>
     }
 
 /// Checked sub — `None` on overflow.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @checked_sub(other Duration) -> Option[Duration] =>
     match @nanos.checked_sub(other.nanos) {
         Some(r) => Some(r.to_nanos())
@@ -479,7 +479,7 @@ export fn Duration @checked_sub(other Duration) -> Option[Duration] =>
     }
 
 /// Checked scalar multiply — `None` on overflow.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @checked_mul(n i64) -> Option[Duration] =>
     match @nanos.checked_mul(n) {
         Some(r) => Some(r.to_nanos())
@@ -487,7 +487,7 @@ export fn Duration @checked_mul(n i64) -> Option[Duration] =>
     }
 
 /// Checked integer divide — `None` on `/0` or `i64::MIN / -1`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @checked_div(n i64) -> Option[Duration] =>
     match checked_div_i64(@nanos, n) {
         Some(r) => Some(r.to_nanos())
@@ -495,7 +495,7 @@ export fn Duration @checked_div(n i64) -> Option[Duration] =>
     }
 
 /// Checked float multiply — `None` on `NaN`/`±inf`/out-of-range.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @checked_mul_f64(n f64) -> Option[Duration] =>
     match f64_nanos_checked((@nanos as f64) * n) {
         Some(r) => Some(r.to_nanos())
@@ -503,7 +503,7 @@ export fn Duration @checked_mul_f64(n f64) -> Option[Duration] =>
     }
 
 /// Checked float divide — `None` on `NaN`/`±inf`/out-of-range.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @checked_div_f64(n f64) -> Option[Duration] =>
     match f64_nanos_checked((@nanos as f64) / n) {
         Some(r) => Some(r.to_nanos())
@@ -513,17 +513,17 @@ export fn Duration @checked_div_f64(n f64) -> Option[Duration] =>
 // ── saturating_* → Duration (clamp к ±Duration.MAX = ±(2⁶³−1)) ──
 
 /// Saturating add — clamps to `±Duration.MAX`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @saturating_add(other Duration) -> Duration =>
     sat_add_i64(@nanos, other.nanos, -i64.MAX, i64.MAX).to_nanos()
 
 /// Saturating sub — clamps to `±Duration.MAX`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @saturating_sub(other Duration) -> Duration =>
     sat_sub_i64(@nanos, other.nanos, -i64.MAX, i64.MAX).to_nanos()
 
 /// Saturating scalar multiply — clamps to `±Duration.MAX`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @saturating_mul(n i64) -> Duration =>
     sat_mul_i64(@nanos, n, -i64.MAX, i64.MAX).to_nanos()
 
@@ -533,7 +533,7 @@ export fn Duration @saturating_mul(n i64) -> Duration =>
 /// ```nova
 /// assert(30.to_seconds().ratio(1.to_minutes()) == 0.5)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @ratio(other Duration) -> f64 =>
     (@nanos as f64) / (other.nanos as f64)
 
@@ -541,19 +541,19 @@ export fn Duration @ratio(other Duration) -> f64 =>
 ///
 /// **Plan 175 Ф.1c (D317):** `@abs(i64::MIN)` is NOT UB/wrap — saturates to
 /// `i64::MAX`; two's-complement asymmetry (`|i64::MIN| > i64::MAX`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @abs() -> Duration =>
     if @nanos == i64.MIN { i64.MAX.to_nanos() }
     else if @nanos < 0 { (-@nanos).to_nanos() }
     else { @ }
 
 /// Minimum of two durations.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @min(other Duration) -> Duration =>
     if @nanos < other.nanos { @ } else { other }
 
 /// Maximum of two durations.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @max(other Duration) -> Duration =>
     if @nanos > other.nanos { @ } else { other }
 
@@ -564,7 +564,7 @@ export fn Duration @max(other Duration) -> Duration =>
 
 /// Compare.compare — memcmp-style int return.
 /// `==`, `!=`, `<`, `<=`, `>`, `>=` operators synthesized via @compare.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @compare(other Duration) -> int =>
     if @nanos < other.nanos { -1 }
     else if @nanos > other.nanos { 1 }
@@ -584,7 +584,7 @@ export fn Duration @compare(other Duration) -> int =>
 /// assert(500.to_nanos().to_str() == "500ns")
 /// assert(2.to_hours().to_str() == "2h")
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @to_str() -> str {
     ro n = @nanos
     ro abs = if n < 0 { -n } else { n }
@@ -609,13 +609,13 @@ export fn Duration @to_str() -> str {
 
 /// Display — delegates to [`to_str`] (ASCII auto-scale short form, e.g.
 /// `"2s"`/`"500ns"`/`"150us"`). **Byte-exact ASCII** — no bytes > 0x7F.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @display(mut f Fmt) -> () { f.write(@to_str()) }
 
 /// Debug — diagnostic form showing the exact raw nanoseconds alongside the
 /// human short form (unambiguous for overflow/precision debugging, unlike the
 /// auto-scaled `@display`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @debug(mut f Fmt) -> () {
     f.write("Duration(")
     f.write(@to_str())
@@ -635,7 +635,7 @@ export fn Duration @debug(mut f Fmt) -> () {
 /// ro d = 1.to_days() + 2.to_hours() + 30.to_minutes()
 /// assert(d.to_human().contains("1d"))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Duration @to_human() -> str {
     if @is_zero() { return "0s" }
 
@@ -702,7 +702,7 @@ export fn Duration @to_human() -> str {
 /// inflated `elapsed` — exactly the Go/Rust/Java convention: `time.Since`/`Instant`
 /// for measurements are always monotonic). The signature does not change
 /// (`Duration` — a clock-agnostic result).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn measure[T](action fn() -> T) Time -> (T, Duration) {
     ro start = Monotonic.now()
     ro result = action()
@@ -721,6 +721,6 @@ export fn measure[T](action fn() -> T) Time -> (T, Duration) {
 /// committed wall-clock return type). For monotonic deadlines (timer/scope-deadline,
 /// 173 §3a `supervised(timeout:)`) use `Monotonic.now() + d` directly —
 /// THIS pattern, not `deadline_in`, is the canon for `deadline:` parameters.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn deadline_in(d Duration) Time -> Timestamp =>
     Timestamp.now() + d

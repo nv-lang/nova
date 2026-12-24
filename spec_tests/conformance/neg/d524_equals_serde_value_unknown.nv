@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// D524 section 5 item 2: a value that is not a string, in the former spelling,
+// is told the spelling first.
+module neg.d524_equals_serde_value_unknown
+
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 5 item 2: a value that is no string; the former spelling is told before any other diagnostic of the argument
+#serde(rename = a, bad = b)
+type Rec {
+    title str
+}
+
+fn main() -> () {}

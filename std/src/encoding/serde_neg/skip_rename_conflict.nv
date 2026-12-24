@@ -9,6 +9,6 @@ import std.encoding.serde.{Serialize, Deserialize, Serializer, Deserializer, Ser
 #impl(Serialize + Deserialize)
 type Bad value {
     ro a int
-    #serde(skip, rename = "b")
+    #serde(skip, rename: "b")
     ro b int
 }

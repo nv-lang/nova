@@ -20,7 +20,7 @@ module std.io
 /// (`read_in` fills a caller buffer and returns an `int` rather than returning a
 /// `[]u8`: a `Result[[]u8, _]` Ok-payload is erased to `nova_int` through the
 /// effect vtable — the buffer-fill shape sidesteps that, and matches `io.Read`.)
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Io effect {
     fn read_in(mut buf []u8) -> Result[int, IoError]
     fn write_out(data []u8) -> Result[int, IoError]
@@ -30,54 +30,54 @@ export type Io effect {
 // ─── stdin / stdout / stderr handles (io.Read / io.Write over Io) ───
 
 /// `io.Read` handle for standard input — reads through the ambient `Io` effect.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Stdin { priv unit int }
 
 /// The standard-input reader.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn stdin() -> Stdin => { unit: 0 }
 
 /// io.Read: pull up to `buf.len()` bytes from stdin. `Ok(0)` (non-empty buf) = EOF.
 /// `Io` is explicit — `io.Read` is effect-agnostic BY DESIGN (core.nv module
 /// doc): the conformer carries its OWN plumbing effect. The raw `Io.read_in` op
 /// call below is the explicit dispatch to it.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Stdin mut @read(mut buf []u8) Io -> Result[int, IoError] => Io.read_in(buf)
 
 /// `io.Write` handle for standard output — writes through the ambient `Io` effect.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Stdout { priv unit int }
 
 /// The standard-output writer.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn stdout() -> Stdout => { unit: 0 }
 
 /// io.Write: write `data` to stdout.
 /// `Io` is explicit — see `Stdin @read` doc.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Stdout mut @write(data []u8) Io -> Result[int, IoError] => Io.write_out(data)
 
 /// io.Write: nothing left to push -- every `write` (and every `print`/`println`)
 /// reaches the fd before it returns, a file or a pipe included (registry 221.1
 /// #1655). Wrap in `BufWriter` to batch.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Stdout mut @flush() -> Result[(), IoError] => Ok(())
 
 /// `io.Write` handle for standard error — writes through the ambient `Io` effect.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Stderr { priv unit int }
 
 /// The standard-error writer.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn stderr() -> Stderr => { unit: 0 }
 
 /// io.Write: write `data` to stderr.
 /// `Io` is explicit — see `Stdin @read` doc.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Stderr mut @write(data []u8) Io -> Result[int, IoError] => Io.write_err(data)
 
 /// io.Write: no-op.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Stderr mut @flush() -> Result[(), IoError] => Ok(())
 
 // ─── mock_io — capturing / scripting handler (the Io-mock deliverable) ───
@@ -86,7 +86,7 @@ export fn Stderr mut @flush() -> Result[(), IoError] => Ok(())
 /// feeds scripted bytes to stdin. Heap record → the same instance the test holds
 /// is mutated by the handler, so after a `with Io = mock_io(cap) { … }` block the
 /// test inspects `cap.out_bytes()` / `cap.err_bytes()`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type IoCapture {
     ro input []u8
     mut in_pos int
@@ -95,21 +95,21 @@ export type IoCapture {
 }
 
 /// A fresh capture with `input` as the scripted stdin content.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IoCapture.new(input []u8) -> Self => { input, in_pos: 0, out: []u8.new(), err: []u8.new() }
 
 /// Bytes captured from stdout.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IoCapture @out_bytes() -> ro []u8 => @out
 
 /// Bytes captured from stderr.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IoCapture @err_bytes() -> ro []u8 => @err
 
 /// Mock `Io` handler bound to `cap`: `write_out`/`write_err` append to the
 /// capture; `read_in` serves the scripted `input` (`[]` once exhausted = EOF).
 /// Deterministic console tests without a real terminal.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn mock_io(mut cap IoCapture) -> Effect[Io] {
     // Explicit param types on the handler ops: the effect schema erases them to
     // `nova_int`, so `data.len()` would be typed on `int` without the annotation
@@ -153,7 +153,7 @@ extern "C" fn io_read_fd(fd int, buf *mut u8, len int) -> int
 /// `#default_handler` (bare form) — `Io` auto-constructs (lazily, once per
 /// thread) on first transitive use with no enclosing `with Io = …`, consistent
 /// with `Time`/`real_time()`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 #default_handler
 export fn real_io() -> Effect[Io] {
     effect Io {

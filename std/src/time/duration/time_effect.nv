@@ -94,7 +94,7 @@ module time.duration
 /// offset — not an implicit zone: `ZonedDateTime`/civil-API still require an
 /// explicit `TimeZone`/`Offset` (D319 R1). Stays a plain `int` (not
 /// `Duration`) — an offset, not a duration/instant.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Time effect {
     fn sleep(d Duration) -> ()
     fn now() -> Timestamp

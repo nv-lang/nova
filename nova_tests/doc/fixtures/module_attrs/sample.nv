@@ -3,7 +3,7 @@
 //! Проверяет: `#stable` / `#deprecated` на уровне модуля,
 //! propagation stability → items без явного override.
 
-#stable(since = "1.0.0")
+#stable(since: "1.0.0")
 
 module module_attrs.sample
 
@@ -11,5 +11,5 @@ module module_attrs.sample
 export fn foo(x int) -> int => x
 
 /// Экспериментальная функция — overrides module-stable.
-#experimental(note = "may change")
+#experimental(note: "may change")
 export fn bar(x int) -> int => x

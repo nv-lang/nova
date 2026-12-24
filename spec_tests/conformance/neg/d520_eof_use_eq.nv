@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// EXPECT_COMPILE_ERROR unexpected end of file in expression
-// №2655: the file ends after the `=` of an argument.
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// №2655: the file ends after the `=` of an argument; D524 section 5 tells
+// the former spelling first, on the sign.
 module neg.d520_eof_use_eq
 
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- 2655: the file ends after the `=` of an argument, and D524 tells the former spelling first
 #ui(a =
-// nova:expect unexpected end of file in expression -- №2655: the value of an argument is an expression

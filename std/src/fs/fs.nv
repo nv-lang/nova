@@ -126,7 +126,7 @@ fn c_path(path []u8) -> Result[[]u8, IoError] {
 
 /// Builder for opening a `File` with a precise access/creation policy (Rust
 /// `OpenOptions`). A `value` — each setter returns a modified copy.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type OpenOptions value {
     mut rd bool
     mut wr bool
@@ -141,7 +141,7 @@ export type OpenOptions value {
 
 /// Fresh options: nothing enabled, default create-mode `0o666` (`& ~umask` at
 /// the OS).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn OpenOptions.new() -> OpenOptions =>
     { rd: false, wr: false, ap: false, tr: false, cr: false, cn: false, regular_flag: false, no_follow: false, md: 0o666 }
 
@@ -152,38 +152,38 @@ export fn OpenOptions mut @regular(v bool) -> @ { @regular_flag = v }
 export fn OpenOptions mut @no_follow_final(v bool) -> @ { @no_follow = v }
 
 /// Open for reading.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn OpenOptions mut @read(v bool) -> @ { @rd = v }
 
 /// Open for writing.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn OpenOptions mut @write(v bool) -> @ { @wr = v }
 
 /// Append: every write goes to end-of-file (implies write).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn OpenOptions mut @append(v bool) -> @ { @ap = v }
 
 /// Truncate to zero length on open (requires write).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn OpenOptions mut @truncate(v bool) -> @ { @tr = v }
 
 /// Create the file if it does not exist.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn OpenOptions mut @create(v bool) -> @ { @cr = v }
 
 /// Create the file, failing if it already exists (`O_EXCL`, anti-TOCTOU).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn OpenOptions mut @create_new(v bool) -> @ { @cn = v }
 
 /// Unix create-mode escape hatch (`0o600`, …); ignored on Windows.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn OpenOptions mut @mode(v int) -> @ { @md = v }
 
 /// Open `path` under these options. Validates the combination, computes the
 /// portable flag set, and dispatches to the ambient `Fs`.
 ///   - `append + truncate` → `InvalidInput`.
 ///   - `create`/`create_new` without any write access → `InvalidInput`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn OpenOptions @open(path Path) Fs -> Result[File, IoError] {
     if @regular_flag || @no_follow {
         if !@rd || @wr || @ap || @tr || @cr || @cn {
@@ -241,7 +241,7 @@ export fn OpenOptions @open(path Path) Fs -> Result[File, IoError] {
 /// Regression guards: std/src/fs/d323_file_must_consume_test.nv (explicit
 /// close, unaffected), spec_tests/conformance/d315_fallible_cleanup_effects.nv
 /// (auto-cleanup + effect enforcement, general mechanism).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type File consume {
     priv fd int
     priv readable bool
@@ -255,27 +255,27 @@ export type File consume {
 fn File._of(fd int, readable bool, writable bool, pos int) -> File => { fd, readable, writable, pos, native_checked: false, stdin_ready: false }
 
 /// Open `path` read-only.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File.open(path Path) Fs -> Result[File, IoError] =>
     OpenOptions.new().read(true).open(path)
 
 /// Create (or truncate) `path` for writing.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File.create(path Path) Fs -> Result[File, IoError] =>
     OpenOptions.new().write(true).create(true).truncate(true).open(path)
 
 /// Create `path` for writing, failing if it already exists (`O_EXCL`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File.create_new(path Path) Fs -> Result[File, IoError] =>
     OpenOptions.new().write(true).create_new(true).open(path)
 
 /// Open `path` for appending (creating it if needed).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File.append(path Path) Fs -> Result[File, IoError] =>
     OpenOptions.new().append(true).create(true).open(path)
 
 /// A fresh `OpenOptions` builder.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File.options() -> OpenOptions => OpenOptions.new()
 
 fn File @file_read_at(mut buf []u8, offset int) Fs -> int {
@@ -286,14 +286,14 @@ fn File @file_read_at(mut buf []u8, offset int) Fs -> int {
 
 /// io.Read: read into `buf` at the file's tracked position, advancing it. Uses
 /// positioned reads (portable — no reliance on the OS "current offset" mode).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File mut @read(mut buf []u8) Fs -> Result[int, IoError] {
     ro rc = @file_read_at(buf, @pos)
     if rc < 0 { Err(IoError.from_os(0 - rc, "read")) } else { @pos += rc; Ok(rc) }
 }
 
 /// io.Write: write `data` at the file's tracked position, advancing it.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File mut @write(data []u8) Fs -> Result[int, IoError] {
     if @native_checked { return Err(IoError.new(ErrorKind.InvalidInput, "read-only file")) }
     ro rc = Fs.write_at(@fd, data, @pos)
@@ -302,13 +302,13 @@ export fn File mut @write(data []u8) Fs -> Result[int, IoError] {
 
 /// io.Write: no-op — a `File` is unbuffered on the Nova side (wrap in `BufWriter`
 /// to batch). Durability is `sync_all`/`sync_data`, NOT flush.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File mut @flush() Fs -> Result[(), IoError] => Ok(())
 
 /// io.Seek: reposition the file cursor. `Start(neg)`/any negative resolved
 /// position → `InvalidInput`. `End(n)` resolves against the current size.
 /// Returns the new absolute offset.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File mut @seek(pos SeekFrom) Fs -> Result[int, IoError] {
     ro newpos = match pos {
         SeekFrom.Start(n)   => n
@@ -326,25 +326,25 @@ export fn File mut @seek(pos SeekFrom) Fs -> Result[int, IoError] {
 
 /// Positioned read at `offset` — does NOT move the file cursor (Rust `read_at`,
 /// POSIX `pread`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File @read_at(mut buf []u8, offset int) Fs -> Result[int, IoError] =>
     wrap_int(@file_read_at(buf, offset), "read_at")
 
 /// Positioned write at `offset` — does NOT move the file cursor (`pwrite`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File @write_at(data []u8, offset int) Fs -> Result[int, IoError] =>
     if @native_checked { Err(IoError.new(ErrorKind.InvalidInput, "read-only file")) } else { wrap_int(Fs.write_at(@fd, data, offset), "write_at") }
 
 /// Flush all data AND metadata to disk (`fsync`) — the durability primitive.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File @sync_all() Fs -> Result[(), IoError] => wrap_unit(if @native_checked { fs_fsync(@fd) } else { Fs.sync_all(@fd) }, "sync_all")
 
 /// Flush file data (not necessarily metadata) to disk (`fdatasync`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File @sync_data() Fs -> Result[(), IoError] => wrap_unit(if @native_checked { fs_fdatasync(@fd) } else { Fs.sync_data(@fd) }, "sync_data")
 
 /// Metadata for the open file (`fstat`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File @metadata() Fs -> Result[Metadata, IoError] {
     mut img = stat_image()
     ro rc = if @native_checked { unsafe { fs_fstat_into(@fd, img.ptr()) } } else { Fs.fstat(@fd, img) }
@@ -356,7 +356,7 @@ export fn File @metadata() Fs -> Result[Metadata, IoError] {
 /// site rather than propagating it through the caller's signature). The
 /// close error is returned (never swallowed). Double-close is a compile
 /// error.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File consume @close() Fs -> Result[(), IoError] {
     ro result = wrap_unit(if @native_checked { fs_close(@fd) } else { Fs.close(@fd) }, "close")
     consume @
@@ -375,7 +375,7 @@ export fn File consume @close() Fs -> Result[(), IoError] {
 /// (`outcome` = `Failure`/`Panic`), the close failure ATTACHES to that
 /// original cause instead of replacing it (suppressed-pocket, D158-D162 —
 /// the same machinery `defer`+`Fail` already use, not new here).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn File consume @cleanup(_outcome ScopeOutcome) Fs Fail[IoError] -> () {
     @close()!!
 }
@@ -392,7 +392,7 @@ export fn File consume @cleanup(_outcome ScopeOutcome) Fs Fail[IoError] -> () {
 /// `#default_handler` (bare form) — `Fs` now auto-constructs (lazily, once
 /// per thread) on first transitive use with no enclosing `with Fs = …`,
 /// consistent with `Time`/`real_time()`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 #default_handler
 export fn real_fs() -> Effect[Fs] {
     effect Fs {
@@ -490,7 +490,7 @@ export fn real_fs() -> Effect[Fs] {
 /// reads to EOF, and always closes; a close error surfaces if the read was OK.
 /// The temporary read buffer defaults to 8192 bytes.
 /// (Read loop inlined over `File` — avoids the effectful-generic forward path.)
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn read(path Path, buffer_size int = 8192) Fs -> Result[[]u8, IoError] {
     if buffer_size <= 0 { return Err(IoError.new(ErrorKind.InvalidInput, "read: buffer_size must be positive")) }
     consume f = match File.open(path) { Ok(consume x) => x, Err(e) => return Err(e) }
@@ -524,7 +524,7 @@ export fn read(path Path, buffer_size int = 8192) Fs -> Result[[]u8, IoError] {
 
 /// Read the whole file at `path` and decode as UTF-8. Invalid UTF-8 →
 /// `IoError{InvalidData}` (fallible, no silent replacement).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn read_text(path Path) Fs -> Result[str, IoError] {
     match read(path) {
         Err(e) => Err(e)
@@ -537,7 +537,7 @@ export fn read_text(path Path) Fs -> Result[str, IoError] {
 
 /// Write `data` to `path`, creating/truncating it (Go `os.WriteFile`). Always
 /// closes; a close error surfaces if the write was OK.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn write(path Path, data []u8) Fs -> Result[(), IoError] {
     consume f = match File.create(path) { Ok(consume x) => x, Err(e) => return Err(e) }
     mut werr Option[IoError] = None
@@ -562,11 +562,11 @@ export fn write(path Path, data []u8) Fs -> Result[(), IoError] {
 }
 
 /// Write `s` (UTF-8) to `path`, creating/truncating it.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn write_text(path Path, s str) Fs -> Result[(), IoError] => write(path, s.bytes())
 
 /// Metadata for `path`, following symlinks (`stat`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn metadata(path Path) Fs -> Result[Metadata, IoError] {
     mut img = stat_image()
     ro rc = Fs.stat(path.os_bytes(), img)
@@ -574,7 +574,7 @@ export fn metadata(path Path) Fs -> Result[Metadata, IoError] {
 }
 
 /// Metadata for `path` WITHOUT following symlinks (`lstat`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn symlink_metadata(path Path) Fs -> Result[Metadata, IoError] {
     mut img = stat_image()
     ro rc = Fs.lstat(path.os_bytes(), img)
@@ -585,7 +585,7 @@ export fn symlink_metadata(path Path) Fs -> Result[Metadata, IoError] {
 /// failure (Rust `try_exists`). **Racy** (TOCTOU): prefer open-and-match-
 /// `NotFound` over `try_exists`-then-open. (`exists`/`forall` are reserved
 /// quantifier keywords, so this cannot be named `exists`.)
-#stable(since = "0.1")
+#stable(since: "0.1")
 // nova:allow W_TRY_WITHOUT_SIBLING -- `exists`/`forall` are reserved quantifier keywords, cannot name the infallible sibling `exists`
 export fn try_exists(path Path) Fs -> Result[bool, IoError] {
     mut img = stat_image()
@@ -596,13 +596,13 @@ export fn try_exists(path Path) Fs -> Result[bool, IoError] {
 }
 
 /// Create a single directory (Unix mode `0o777 & ~umask`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn create_dir(path Path) Fs -> Result[(), IoError] =>
     wrap_unit(Fs.mkdir(path.os_bytes(), 0o777), "create_dir")
 
 /// Create `path` and every missing parent (Rust `create_dir_all`). Already-exists
 /// is not an error.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn create_dir_all(path Path) Fs -> Result[(), IoError] {
     ro rc = Fs.mkdir(path.os_bytes(), 0o777)
     if rc >= 0 { return Ok(()) }
@@ -628,19 +628,19 @@ export fn create_dir_all(path Path) Fs -> Result[(), IoError] {
 }
 
 /// Remove a file (`unlink`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn remove_file(path Path) Fs -> Result[(), IoError] =>
     wrap_unit(Fs.remove_file(path.os_bytes()), "remove_file")
 
 /// Remove an empty directory (`rmdir`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn remove_dir(path Path) Fs -> Result[(), IoError] =>
     wrap_unit(Fs.remove_dir(path.os_bytes()), "remove_dir")
 
 /// Recursively remove a directory and all of its contents (Rust
 /// `remove_dir_all`). (Symlink-hardened `openat`/`unlinkat` traversal is a
 /// followup — `[M-176-dir-scoped-ops]`.)
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn remove_dir_all(path Path) Fs -> Result[(), IoError] {
     ro entries = read_dir(path)?
     for e in entries {
@@ -656,13 +656,13 @@ export fn remove_dir_all(path Path) Fs -> Result[(), IoError] {
 
 /// Rename/move `src` to `dst` (atomic where the platform supports it). `EXDEV`
 /// (cross-device) surfaces as `CrossesDevices`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn rename(src Path, dst Path) Fs -> Result[(), IoError] =>
     wrap_unit(Fs.rename(src.os_bytes(), dst.os_bytes()), "rename")
 
 /// Copy the file `src` to `dst`, returning the byte count (uv_fs_copyfile —
 /// gets copy_file_range/CopyFileEx acceleration for free).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn copy_file(src Path, dst Path) Fs -> Result[int, IoError] =>
     wrap_int(Fs.copy_file(src.os_bytes(), dst.os_bytes()), "copy")
 
@@ -673,7 +673,7 @@ export fn copy_file(src Path, dst Path) Fs -> Result[int, IoError] =>
 /// loop (idempotent: a no-op if the loop already drained the stream to EOF).
 /// There is no public streaming iterator over `scandir` — `read_dir` always
 /// fully drains it, so there is no early-break path that could leak the handle.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn read_dir(path Path) Fs -> Result[[]DirEntry, IoError] {
     ro h = Fs.scandir_open(path.os_bytes())
     if h < 0 { return Err(IoError.from_os(0 - h, "read_dir")) }
@@ -691,7 +691,7 @@ export fn read_dir(path Path) Fs -> Result[[]DirEntry, IoError] {
 ///
 /// The canonical path is returned directly from this ONE call (no TLS, no
 /// follow-up accessor call to race against).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn canonicalize(path Path) Fs -> Result[Path, IoError] {
     ro (rc, data) = Fs.realpath(path.os_bytes())
     if rc < 0 { Err(IoError.from_os(0 - rc, "realpath")) }
@@ -699,13 +699,13 @@ export fn canonicalize(path Path) Fs -> Result[Path, IoError] {
 }
 
 /// Create a symbolic link at `link` pointing to `target`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn symlink(target Path, link Path) Fs -> Result[(), IoError] =>
     wrap_unit(Fs.symlink(target.os_bytes(), link.os_bytes()), "symlink")
 
 /// Apply portable permissions to `path` (Unix mode via chmod; on Windows only
 /// the readonly bit is honoured).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn set_permissions(path Path, perms Permissions) Fs -> Result[(), IoError] =>
     wrap_unit(Fs.chmod(path.os_bytes(), perms.mode()), "chmod")
 
@@ -732,7 +732,7 @@ fn temp_name(path Path) -> str {
 /// WITHOUT fsync), this survives power loss, not just concurrent readers.
 /// (Unique temp names — `[M-176-create-temp]`; the sibling name collides only
 /// under concurrent atomic writes of the same target.)
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn write_atomic(path Path, data []u8) Fs -> Result[(), IoError] {
     ro tmp = temp_sibling(path)
     consume f = OpenOptions.new().write(true).create_new(true).open(tmp)?

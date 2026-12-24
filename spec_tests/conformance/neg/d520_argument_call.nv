@@ -13,16 +13,16 @@ export type Card {
 
 export type Task {
     // nova:expect E7301 -- §2 item 5: `twice("x")` has an argument the const fn does not take, judged by the rules of `const fn`
-    #card(n = twice("x"))
+    #card(n: twice("x"))
     title str
     // nova:expect E_ATTR_ARGUMENT_NOT_STATIC -- §2 item 5: `twice()` is a call of a function that is not a `const fn`
-    #card(n = twice())
+    #card(n: twice())
     note str
     // nova:expect E_ATTR_ARGUMENT_NOT_STATIC -- §2 item 5: `1 / 0` is not computed by the rules of `const fn` (D199 keeps the refusal)
-    #card(n = 1 / 0)
+    #card(n: 1 / 0)
     body str
     // nova:expect E_ATTR_ARGUMENT_NOT_STATIC -- §2 item 5: an argument that is not computed makes the call not computed
-    #card(n = twice(1 / 0))
+    #card(n: twice(1 / 0))
     foot str
 }
 

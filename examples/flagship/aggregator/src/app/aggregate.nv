@@ -110,7 +110,7 @@ fn fetch_guarded(source Source, shared_deadline Monotonic, idx int) Net Time Emi
 /// `budget`, 0 leaks. The budget is enforced as a real
 /// `supervised(deadline:)` cancellation — one absolute `Monotonic` point
 /// shared across every lane.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn aggregate(sources []Source, budget Duration) Net Time Emit -> Report {
     ro t0 = Monotonic.now()
     ro shared_deadline Monotonic = t0 + budget

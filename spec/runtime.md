@@ -507,3 +507,5 @@ Use `extern "C" fn` to refer to a C symbol by its literal name.
 Both declarations omit the body. The compiler rejects the former
 spelling `external fn` with `E_EXTERNAL_FN_RETRACTED`.
 [D82](decisions/08-runtime.md#current-d82) → [D282](decisions/08-runtime.md#current-d282)
+
+The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.

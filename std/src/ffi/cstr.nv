@@ -36,7 +36,7 @@ import std.runtime.raw_mem.{RawMem}
 /// the caller's `buf`, valid for exactly as long as the caller keeps it
 /// alive. Pass directly to a C-call or keep the owner alive across the call;
 /// do not extract and outlive the raw `*u8`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type CStr(*u8)
 
 // str → CStr conversions (both COPY — a `str` is a pure `ptr[len]` view with

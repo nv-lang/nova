@@ -34,7 +34,7 @@ module std.os
 ///   - `cwd`/`set_cwd`        — current working directory (empty == error; 0/-errno).
 ///   - `temp_dir`/`home_dir`  — well-known directories (home empty == none).
 ///   - `exit`/`pid`/`hostname`— process exit (flush + terminate), pid, host name.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Os effect {
     // Program arguments.
     fn arg_count() -> int

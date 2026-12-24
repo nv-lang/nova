@@ -6452,7 +6452,7 @@ has been removed — parser now fully supports `@`-prefix.
 
 ```nova
 // std/net/effect.nv
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type DnsNet effect {
     lookup(host str, port u16) -> Result[[]SocketAddr, NetError]
 }
@@ -6462,7 +6462,7 @@ export type DnsNet effect {
 
 ```nova
 // std/net/dns.nv
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr.lookup(host str, port u16) DnsNet -> Result[[]SocketAddr, NetError] {
     DnsNet.lookup(host, port)
 }
@@ -6750,7 +6750,7 @@ human-readable описание каждого варианта. `IoError(msg)` 
 ### Совместимость
 
 Breaking для пользователей `host_str()` и для кода, полагавшегося на `Ok("")` как
-EOF-сигнал. `std/net` ещё `#stable(since = "0.1")`, но не зарелижен — миграция в
+EOF-сигнал. `std/net` ещё `#stable(since: "0.1")`, но не зарелижен — миграция в
 рамках pre-release окна.
 
 ### Дополнение — `PermissionDenied` / `ConnectionReset` (Plan 91.15 P2, 2026-06-17)
@@ -6912,7 +6912,7 @@ owning-loop-thread через defer-op-очередь, обобщение `nova_
 Фазная (план 183): Ф.1 новый `net2.c` рядом со старым; Ф.2 namespaced .nv-обвязка;
 Ф.3 миграция потребителей (`std/http`, тесты, examples) + удаление `net.c`/`ffi.nv`/
 `str`-опов/`NovaRt_*_method_*` атомарно. Breaking внутри pre-release-окна (`std/net`
-ещё `#stable(since="0.1")`, не зарелижен). Критерии приёмки — план §4 (grep-инварианты
+ещё `#stable(since: "0.1")`, не зарелижен). Критерии приёмки — план §4 (grep-инварианты
 =0, live-socket M:N-smoke детерминированно зелёный, эхо-замер не хуже старого слоя).
 
 **Ф.5-факт (2026-07-06):** Ф.1-Ф.4 SHIPPED как описано выше (мотивация/решение — не
@@ -8046,7 +8046,7 @@ Amends [D423](#d423) (§R6 явно выносил div/neg за рамки — �
 
 ### Правило
 
-**(R1) `RangeError` — новый unit-тип** (`std/prelude/errors.nv`), НЕ переиспользование `ParseIntError` (str-parse-специфичный: варианты `Empty`/`InvalidDigit`/`InvalidRadix` не имеют смысла для число→число, только `Overflow` был бы релевантен — навязывать вызывающему матчить нерелевантные варианты хуже, чем завести узкий тип) и НЕ `CharFromError`/`TryFromCharError` (char-конверсия, другой домен). Прецедент формы — ТЕ ЖЕ unit-типы («факт без данных»), `#stable(since = "0.1")`, re-exported через `std/prelude.nv` facade (`PRELUDE_VERSION` 18→19).
+**(R1) `RangeError` — новый unit-тип** (`std/prelude/errors.nv`), НЕ переиспользование `ParseIntError` (str-parse-специфичный: варианты `Empty`/`InvalidDigit`/`InvalidRadix` не имеют смысла для число→число, только `Overflow` был бы релевантен — навязывать вызывающему матчить нерелевантные варианты хуже, чем завести узкий тип) и НЕ `CharFromError`/`TryFromCharError` (char-конверсия, другой домен). Прецедент формы — ТЕ ЖЕ unit-типы («факт без данных»), `#stable(since: "0.1")`, re-exported через `std/prelude.nv` facade (`PRELUDE_VERSION` 18→19).
 
 **(R2) Бланкет-стратегия — ОДИН `fn gen[Ints] @to_<T>()` на целевой тип `<T>` (10 бланкетов: i8/i16/i32/i64/int/u8/u16/u32/u64/uint), НЕ N²=100 ручных методов и НЕ два SignedInts/UnsignedInts-бланкета на одно имя** (в файле нет прецедента двух одноимённых бланкетов над непересекающимися type-set — решено НЕ открывать этот вопрос, единый `Ints`-бланкет с sign-agnostic `if @ < 0 {...} else {...}` веткой, та же форма что `@saturating_pow` уже использует, закрывает и signed, и unsigned источники одним телом). Каждый бланкет покрывает ВСЮ матрицу 10 источников × 1 цель (мономорфизация per член `Ints`) — 10 бланкетов = полные 100 пар источник×цель, включая 10 identity-пар (`i8.to_i8()`) и same-signedness WIDENING-пары (`i8.to_i64()`) — те тривиально всегда `Ok`, включены НЕ как scope creep, а потому что Nova type-sets не имеют width-based исключающего механизма: ручное выкусывание ~45 «безопасных» пар из `Ints` означало бы возврат к N² ручным методам — именно то, что бланкет-форма призвана избежать. Тот же выбор, что у Rust `TryFrom` numeric impls (тоже полная матрица, widening-плечи документированы как «never fails», не опущены).
 

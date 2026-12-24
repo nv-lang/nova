@@ -161,7 +161,7 @@ fn expect_end(s str, pos int) -> Result[(), ParseDateTimeError] =>
 /// ```nova
 /// assert("2026-07-10".to_date()!! == Date.new(2026, Jul, 10)!!)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_date() -> Result[Date, ParseDateTimeError] {
     ro (d, pos) = date_at(@, 0)?
     expect_end(@, pos)?
@@ -170,7 +170,7 @@ export fn str @to_date() -> Result[Date, ParseDateTimeError] {
 
 /// `"14:30:05.250".to_time_of_day()` — ISO-8601 time of day (strict;
 /// `:60` → clamp `:59`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_time_of_day() -> Result[TimeOfDay, ParseDateTimeError] {
     ro (t, pos) = time_at(@, 0)?
     expect_end(@, pos)?
@@ -179,7 +179,7 @@ export fn str @to_time_of_day() -> Result[TimeOfDay, ParseDateTimeError] {
 
 /// `"2026-07-10T14:30:00".to_datetime()` — plain ISO-8601 (strict, NO
 /// offset/zone: the plain type is not a point on the axis, D319 R1).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_datetime() -> Result[DateTime, ParseDateTimeError] {
     ro (d, p1) = date_at(@, 0)?
     ro p2 = expect_at(@, p1, "T")?
@@ -190,7 +190,7 @@ export fn str @to_datetime() -> Result[DateTime, ParseDateTimeError] {
 
 /// `"2026-07-10T11:30:00Z".to_timestamp()` — an RFC-3339 instant (strict).
 /// Outside the ±292y window → `InvalidValue(Year)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_timestamp() -> Result[Timestamp, ParseDateTimeError] {
     ro (d, p1) = date_at(@, 0)?
     // RFC-3339 разделитель: 'T' (каноничный; 't'/' ' — lenient, не strict)
@@ -212,12 +212,12 @@ export fn str @to_timestamp() -> Result[Timestamp, ParseDateTimeError] {
 /// mismatch between offset↔zone rules → `Err` (default `RejectMismatch`).
 /// The Use/Prefer/Ignore policies — an overload with an explicit
 /// `OffsetConflict`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_zoned_datetime() -> Result[ZonedDateTime, ParseDateTimeError] =>
     @to_zoned_datetime(RejectMismatch)
 
 /// Full form with the `OffsetConflict` policy (D321 R2).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_zoned_datetime(conflict OffsetConflict) -> Result[ZonedDateTime, ParseDateTimeError] {
     ro (d, p1) = date_at(@, 0)?
     ro p2 = expect_at(@, p1, "T")?
@@ -273,7 +273,7 @@ export fn str @to_zoned_datetime(conflict OffsetConflict) -> Result[ZonedDateTim
 
 /// `"P1Y2M3D".to_period()` — ISO-8601 period (+ `PnW` weeks; the sign of
 /// components: `P-1M`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_period() -> Result[Period, ParseDateTimeError] {
     mut pos = expect_at(@, 0, "P")?
     mut years i64 = 0
@@ -315,7 +315,7 @@ export fn str @to_period() -> Result[Period, ParseDateTimeError] {
 
 /// RFC-3339 canonical form (UTC): `2026-07-10T11:30:00Z` /
 /// with a fraction `...T11:30:00.250Z`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Timestamp @to_rfc3339() -> str {
     ro z = @to_zoned(Utc)
     "${z.datetime().to_iso()}Z"

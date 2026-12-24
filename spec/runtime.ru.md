@@ -525,3 +525,5 @@ fn main() Io -> () {
 Обе формы записывают без тела. Прежнюю запись `external fn`
 компилятор отклоняет с `E_EXTERNAL_FN_RETRACTED`.
 [D82](decisions/08-runtime.md#current-d82) → [D282](decisions/08-runtime.md#current-d282)
+
+Примеры решений этой главы пишут именованный аргумент атрибута как `имя: значение` ([D524](decisions/03-syntax.md#current-d524)); прежнюю запись с `=` Oracle отвергает.

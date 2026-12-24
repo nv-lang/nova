@@ -1,14 +1,14 @@
 // Plan 180 Ф.6 (D382) — serde enum tagging modes selected by `#serde(...)`
 // declaration attributes. Peer test of `module encoding.serde` (json.nv +
-// serde.nv). Covers internally-tagged (`#serde(tag="k")`) and adjacently-tagged
-// (`#serde(tag="t", content="c")`); externally-tagged (no attribute, default)
+// serde.nv). Covers internally-tagged (`#serde(tag: "k")`) and adjacently-tagged
+// (`#serde(tag: "t", content: "c")`); externally-tagged (no attribute, default)
 // is covered by sum_autoderive.nv. Untagged (`#serde(untagged)`) is gated
 // ([M-180-untagged-codegen-mono]) — see the neg fixtures. Each mode: round-trip
 // + wire-contract (decode hand-written JSON, key-order-independent).
 module encoding.serde
 
 // ── Internally-tagged: unit + record variants (tuple rejected at compile) ──
-#serde(tag = "kind")
+#serde(tag: "kind")
 #impl(Serialize + Deserialize + Equal)
 type Shape enum
     | Nil
@@ -44,7 +44,7 @@ test "internal: unknown tag -> Err(UnknownVariant)" {
 }
 
 // ── Adjacently-tagged: every variant shape ──
-#serde(tag = "t", content = "c")
+#serde(tag: "t", content: "c")
 #impl(Serialize + Deserialize + Equal)
 type Node enum
     | Leaf

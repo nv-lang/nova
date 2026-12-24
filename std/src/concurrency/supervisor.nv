@@ -29,7 +29,7 @@ module concurrency.supervisor
 /// the error of the first failed child becomes primary, siblings cooperatively
 /// get cancelled, the scope rethrows outward. Useful as an explicit baseline
 /// (or an outer layer, on top of which a different policy is set locally).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn escalate() -> Effect[Supervisor] {
     effect Supervisor {
         on_child_fail(idx int, err any) -> Decision => Decision.Escalate
@@ -40,7 +40,7 @@ export fn escalate() -> Effect[Supervisor] {
 /// cancel siblings: the scope keeps running as if the failed child
 /// just finished without a result (its error stays retained per-slot,
 /// 173.0 — not silently lost). Analog of an Erlang `temporary` child.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn stop() -> Effect[Supervisor] {
     effect Supervisor {
         on_child_fail(idx int, err any) -> Decision => Decision.Stop

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// D524 section 3: the former spelling in the directive.
+module neg.d524_equals_serde_default
+
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 3: `default =` is the former spelling of `default:`
+#serde(default = "make_rec")
+type Rec {
+    a int
+}
+
+fn main() -> () {}

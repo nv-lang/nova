@@ -41,7 +41,7 @@ module path.path
 /// assert(Path.join(...["usr", "bin"]) == "usr/bin")    // spread
 /// assert(Path.join("a", "/b") == "a/b")                // strip leading /
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path.join(...parts []str) -> str {
     consume buf = StringBuilder.new(cap: 0)
     mut first = ""
@@ -73,7 +73,7 @@ export fn Path.join(...parts []str) -> str {
 /// assert(Path.parent("/") == None)
 /// assert(Path.parent("file.txt") == None)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path.parent(p str) -> Option[str] {
     if p == "" || p == "/" { return None }
     ro trimmed = if p.ends_with("/") { p[..p.byte_len() - 1] } else { p }
@@ -95,7 +95,7 @@ export fn Path.parent(p str) -> Option[str] {
 /// assert(Path.basename("file.txt") == "file.txt")
 /// assert(Path.basename("/dir/") == "dir")
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path.basename(p str) -> str {
     ro trimmed = if p.ends_with("/") && p.byte_len() > 1 {
         p[..p.byte_len() - 1]
@@ -124,7 +124,7 @@ export fn Path.basename(p str) -> str {
 /// assert(Path.extension("archive.tar.gz") == Some("gz"))
 /// assert(Path.extension(".bashrc") == None)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path.extension(p str) -> Option[str] {
     ro base = Path.basename(p)
     if base == "" || base == "." || base == ".." { return None }
@@ -142,7 +142,7 @@ export fn Path.extension(p str) -> Option[str] {
 /// assert(Path.is_absolute("/usr/bin"))
 /// assert(!Path.is_absolute("relative/path"))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path.is_absolute(p str) -> bool =>
     p.starts_with("/")
 
@@ -163,7 +163,7 @@ export fn Path.is_absolute(p str) -> bool =>
 /// assert(Path.normalize("//a//b//") == "/a/b")
 /// assert(Path.normalize("a/b/..") == "a")
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path.normalize(p str) -> str {
     ro absolute = p.starts_with("/")
     ro parts = p.split("/")

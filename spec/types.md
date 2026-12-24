@@ -204,11 +204,16 @@ Import `Serialize` and `Deserialize` from `std.encoding.serde`.
 Use `#impl(Serialize + Deserialize)` to request both generated methods.
 Place `#serde(...)` before a type, variant or field ([D382](decisions/02-types.md#current-d382)). A library may also declare an attribute of its own ([D520](decisions/03-syntax.md#current-d520)): an ordinary record marked `#attr`. Separate keys
 with commas. Repeated annotations accumulate. Unknown keys are errors
-(`E_SERDE_BAD_ATTRIBUTE`). On a sum, `#serde(tag = "kind")` puts the tag
+(`E_SERDE_BAD_ATTRIBUTE`). On a sum, `#serde(tag: "kind")` puts the tag
 inside the object and excludes tuple variants. Add `content = "data"` to
 put the payload in a separate field. The two names must differ. A content
 key requires a tag. Neither key can accompany `untagged`, whose automatic
 derivation is gated.
+
+[D524](decisions/03-syntax.md#current-d524) writes a named argument as
+`name: value`: `#serde(tag: "kind")`, `content: "data"`, `rename: "id"`.
+The spelling with `=` is the former one and is refused with
+`E_ATTR_ARGUMENT_EQUALS`; the flags (`untagged`, `default`) do not change.
 
 For records, `rename_all` sets the naming convention (D435). A field's
 `rename = "id"` overrides it. On input, try the resulting name first,

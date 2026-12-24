@@ -56,7 +56,7 @@ import std.prelude.errors.{RangeError}
 /// fn UserId @hash() -> u64 => @value
 /// // UserId now satisfies Hash structurally.
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Hash protocol {
     @hash() -> u64
 }
@@ -79,7 +79,7 @@ export type Hash protocol {
 /// fn Money @compare(other Money) -> int => @cents - other.cents
 /// // @equal synthesized via Equal.equal default body
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Equal protocol {
     @equal(other Self) -> bool => @compare(other) == 0
 }
@@ -99,7 +99,7 @@ export type Equal protocol {
 ///     else if @cents > other.cents { 1 }
 ///     else { 0 }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Compare protocol {
     @compare(other Self) -> int
 }
@@ -131,7 +131,7 @@ export type Compare protocol {
 /// fn Vec3 @clone() -> Vec3 =>
 ///     Vec3 { x: @x, y: @y, z: @z }   // shallow copy (primitives)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Clone protocol {
     @clone() -> Self
 }
@@ -161,7 +161,7 @@ export type Clone protocol {
 /// consume sb = StringBuilder.new()
 /// sb.write("hello".bytes())
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Write protocol {
     mut @write(bytes []u8) -> ()
 }
@@ -183,7 +183,7 @@ export type Write protocol {
 ///     if f.alternate() { f.write(">".bytes()) }
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Fmt protocol {
     use Write
     @width()     -> Option[int]
@@ -206,7 +206,7 @@ export type Fmt protocol {
 /// `@debug` body runs, needed by `@pad_in_place`.
 /// `pad_consumed` flips true when the type calls `@pad` itself (compiler
 /// then skips its own auto-pad).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type FmtCtx {
     sink Write
     mark int
@@ -310,7 +310,7 @@ export fn FmtCtx mut @pad(bytes []u8) -> () {
 ///     f.write(")".bytes())
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Display protocol { @display(mut f Fmt) -> () }
 
 /// Protocol for the debug representation — sibling of Display.
@@ -338,7 +338,7 @@ export type Display protocol { @display(mut f Fmt) -> () }
 ///     f.write(")".bytes())
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Debug protocol { @debug(mut f Fmt) -> () }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -379,7 +379,7 @@ export type Debug protocol { @debug(mut f Fmt) -> () }
 ///     // tx.cleanup called exactly once; commit/rollback by outcome.
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Cleanup[E] protocol {
     consume @cleanup(outcome ScopeOutcome) Fail[E] -> ()
 }
@@ -402,7 +402,7 @@ export type Cleanup[E] protocol {
 /// ```nova
 /// fn Transaction @exit_timeout_ms() -> int => 30_000   // 30 seconds
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type WithExitTimeout protocol {
     @exit_timeout_ms() -> int
 }
@@ -431,7 +431,7 @@ export type WithExitTimeout protocol {
 /// type MyMap { ... }
 /// fn MyMap @index(key str) -> int { ... }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Index[K, V] protocol {
     @index(key K) -> V
 }
@@ -450,7 +450,7 @@ export type Index[K, V] protocol {
 /// v[0] = 99  // v.@index(0, 99)
 /// assert(v[0] == 99)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type MutIndex[K, V] protocol {
     mut @index(key K, val V)
 }
@@ -473,7 +473,7 @@ export type MutIndex[K, V] protocol {
 /// a.append(b)           // []T implements Contiguous[T]
 /// assert(a == [1, 2, 3, 4, 5])
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Contiguous[T consume] protocol {
     @ptr() -> *T
     @len() -> int
@@ -703,42 +703,42 @@ type Floats set f32 | f64
 // `unchecked_*` отложен.
 
 /// `checked_add` — `None` on overflow, else `Some(a + b)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @checked_add(rhs T) -> Option[T] {
     ro (wrapped, overflowed) = @overflowing_add(rhs)
     if overflowed { None } else { Some(wrapped) }
 }
 
 /// `checked_sub` — `None` on overflow, else `Some(a - b)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @checked_sub(rhs T) -> Option[T] {
     ro (wrapped, overflowed) = @overflowing_sub(rhs)
     if overflowed { None } else { Some(wrapped) }
 }
 
 /// `checked_mul` — `None` on overflow, else `Some(a * b)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @checked_mul(rhs T) -> Option[T] {
     ro (wrapped, overflowed) = @overflowing_mul(rhs)
     if overflowed { None } else { Some(wrapped) }
 }
 
 /// `wrapping_add` — modular arithmetic (2^n wraparound); the overflow flag is ignored.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @wrapping_add(rhs T) -> T {
     ro (wrapped, _overflowed) = @overflowing_add(rhs)
     wrapped
 }
 
 /// `wrapping_sub` — modular arithmetic (2^n wraparound); the overflow flag is ignored.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @wrapping_sub(rhs T) -> T {
     ro (wrapped, _overflowed) = @overflowing_sub(rhs)
     wrapped
 }
 
 /// `wrapping_mul` — modular arithmetic (2^n wraparound); the overflow flag is ignored.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @wrapping_mul(rhs T) -> T {
     ro (wrapped, _overflowed) = @overflowing_mul(rhs)
     wrapped
@@ -746,7 +746,7 @@ export fn gen[T Ints] @wrapping_mul(rhs T) -> T {
 
 /// `saturating_add` — on overflow clamps to `T.MAX`/`T.MIN` (direction
 /// by the sign of `rhs`: added a positive -> overflowed up -> `MAX`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @saturating_add(rhs T) -> T {
     ro (wrapped, overflowed) = @overflowing_add(rhs)
     if overflowed {
@@ -759,7 +759,7 @@ export fn gen[T Ints] @saturating_add(rhs T) -> T {
 /// `saturating_sub` — on overflow clamps to `T.MAX`/`T.MIN` (direction by
 /// the sign of `rhs`: subtracted a negative -> overflowed up -> `MAX`;
 /// unsigned underflow -> `MIN` = 0).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @saturating_sub(rhs T) -> T {
     ro (wrapped, overflowed) = @overflowing_sub(rhs)
     if overflowed {
@@ -772,7 +772,7 @@ export fn gen[T Ints] @saturating_sub(rhs T) -> T {
 /// `saturating_mul` — on overflow clamps to `T.MAX`/`T.MIN` (direction by
 /// the operands' sign: same sign -> positive product -> overflowed up ->
 /// `MAX`; different sign -> down -> `MIN`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @saturating_mul(rhs T) -> T {
     ro (wrapped, overflowed) = @overflowing_mul(rhs)
     if overflowed {
@@ -793,7 +793,7 @@ export fn gen[T Ints] @saturating_mul(rhs T) -> T {
 /// error, not an overflow) or when `@ == T.MIN && rhs == -1` (the one
 /// quotient-overflow case), else `Some(@ / rhs)`. Unsigned `T` only ever
 /// hits the `rhs == 0` arm — division can never overflow for unsigned.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @checked_div(rhs T) -> Option[T] {
     if rhs == 0 { return None }
     if @ == T.MIN {
@@ -808,7 +808,7 @@ export fn gen[T Ints] @checked_div(rhs T) -> Option[T] {
 /// conditions): on x86 `idiv` computes quotient AND remainder together and
 /// faults on quotient overflow regardless, so `%` needs the same guard as
 /// `/` even though the true mathematical remainder for `MIN % -1` is 0.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @checked_rem(rhs T) -> Option[T] {
     if rhs == 0 { return None }
     if @ == T.MIN {
@@ -822,7 +822,7 @@ export fn gen[T Ints] @checked_rem(rhs T) -> Option[T] {
 /// `wrapping_div` — **panics on `rhs == 0`** (division by zero has no wrap
 /// semantics); the one overflow case (`T.MIN / -1`) wraps to `T.MIN` instead
 /// of trapping.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @wrapping_div(rhs T) -> T {
     if @ == T.MIN {
         ro zero = 0 as T
@@ -834,7 +834,7 @@ export fn gen[T Ints] @wrapping_div(rhs T) -> T {
 
 /// `wrapping_rem` — **panics on `rhs == 0`**; `T.MIN % -1` wraps to `0`
 /// (the true mathematical remainder, short-circuited).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @wrapping_rem(rhs T) -> T {
     if @ == T.MIN {
         ro zero = 0 as T
@@ -847,7 +847,7 @@ export fn gen[T Ints] @wrapping_rem(rhs T) -> T {
 /// `checked_neg` — signed: `None` iff `@ == T.MIN` (two's-complement
 /// asymmetry). Unsigned: `None` unless `@ == 0`. One body sound for both
 /// signednesses via `@overflowing_sub`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @checked_neg() -> Option[T] {
     ro zero = 0 as T
     ro (wrapped, overflowed) = zero.overflowing_sub(@)
@@ -857,7 +857,7 @@ export fn gen[T Ints] @checked_neg() -> Option[T] {
 /// `wrapping_neg` — modular negation, never panics (unlike raw unary `-`).
 /// Signed `T.MIN` maps to itself; unsigned negation is `(2ⁿ − x) mod 2ⁿ`
 /// wraparound. Same `0 - @` computation as `checked_neg`, flag ignored.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @wrapping_neg() -> T {
     ro zero = 0 as T
     ro (wrapped, _overflowed) = zero.overflowing_sub(@)
@@ -873,7 +873,7 @@ export fn gen[T Ints] @wrapping_neg() -> T {
 /// `lo > hi` the method does NOT panic — it just follows the same formula:
 /// `lo > hi` → the result is always `lo` (if `@ < lo`) or `hi` (otherwise);
 /// `@` itself is never returned for an inverted range (empirics 2026-07-17).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @clamp(lo T, hi T) -> T =>
     if @ < lo { lo } else if @ > hi { hi } else { @ }
 
@@ -881,21 +881,21 @@ export fn gen[T Ints] @clamp(lo T, hi T) -> T =>
 // concrete methods. `UnsignedInts` не входит (Rust-паритет).
 
 /// `signum` — the value's sign: `-1` if `@ < 0`; `1` if `@ > 0`; else `0`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T SignedInts] @signum() -> T =>
     if @ < 0 { -1 } else if @ > 0 { 1 } else { 0 }
 
 /// `is_negative` — strict sign check: `true` iff `@ < 0`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[SignedInts] @is_negative() -> bool => @ < 0
 
 /// `is_positive` — strict sign check: `true` iff `@ > 0`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[SignedInts] @is_positive() -> bool => @ > 0
 
 // `saturating_neg` над `SignedInts` — clamp `T.MIN` to `T.MAX`.
 /// `saturating_neg` — clamps `T.MIN` to `T.MAX`, otherwise `-@`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T SignedInts] @saturating_neg() -> T =>
     if @ == T.MIN { T.MAX } else { -@ }
 
@@ -904,26 +904,26 @@ export fn gen[T SignedInts] @saturating_neg() -> T =>
 
 /// `abs` — absolute value; traps on `T.MIN` ("negation overflow" — the
 /// same trap as bare unary `-@`, NOT a new policy).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T SignedInts] @abs() -> T =>
     if @ < 0 { -@ } else { @ }
 
 /// `checked_abs` — `None` iff `@ == T.MIN` (the only unrepresentable case —
 /// `|T.MIN|` does not fit in `T`), else `Some(|@|)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T SignedInts] @checked_abs() -> Option[T] {
     if @ == T.MIN { return None }
     Some(if @ < 0 { -@ } else { @ })
 }
 
 /// `saturating_abs` — clamps `T.MIN` to `T.MAX`, otherwise `|@|`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T SignedInts] @saturating_abs() -> T =>
     if @ == T.MIN { T.MAX } else if @ < 0 { -@ } else { @ }
 
 /// `wrapping_abs` — modular: `T.MIN` maps to itself (the same
 /// two's-complement effect as `wrapping_neg(T.MIN) == T.MIN`), else `|@|`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T SignedInts] @wrapping_abs() -> T =>
     if @ == T.MIN { T.MIN } else if @ < 0 { -@ } else { @ }
 
@@ -936,7 +936,7 @@ export fn gen[T SignedInts] @wrapping_abs() -> T =>
 /// overflow (raw `*`, D423 §R3 trap default). `exp` — `u32` (Rust parity:
 /// no negative powers for integers). `pow(0) == 1` (including
 /// `0.pow(0) == 1`, the mathematical convention).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @pow(exp u32) -> T {
     if exp == 0 { return 1 as T }
     mut base = @
@@ -955,7 +955,7 @@ export fn gen[T Ints] @pow(exp u32) -> T {
 
 /// `checked_pow` — `None` if overflow on any squaring step, otherwise
 /// `Some(result)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @checked_pow(exp u32) -> Option[T] {
     if exp == 0 { return Some(1 as T) }
     mut base = @
@@ -980,7 +980,7 @@ export fn gen[T Ints] @checked_pow(exp u32) -> Option[T] {
 /// of the TRUE (non-overflowed) result: `@ < 0 && exp` odd ->
 /// `T.MIN`, else `T.MAX` (Rust parity of the formula). For unsigned,
 /// `@ < 0` is constantly `false` -> always `T.MAX`, correct.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @saturating_pow(exp u32) -> T {
     if exp == 0 { return 1 as T }
     mut base = @
@@ -1007,7 +1007,7 @@ export fn gen[T Ints] @saturating_pow(exp u32) -> T {
 
 /// `wrapping_pow` — modular arithmetic on each squaring step, the
 /// overflow flag is ignored; never panics.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[T Ints] @wrapping_pow(exp u32) -> T {
     if exp == 0 { return 1 as T }
     mut base = @
@@ -1038,7 +1038,7 @@ export fn gen[T Ints] @wrapping_pow(exp u32) -> T {
 /// `to_i8` — checked narrowing conversion into `i8` (range
 /// `[-128, 127]`). `Err(AboveMax)`/`Err(BelowMin)` if `@` does not fit; `Ok(@ as i8)`
 /// otherwise.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_i8() -> Result[i8, RangeError] {
     if @ < 0 {
         ro w = @ as i64
@@ -1052,7 +1052,7 @@ export fn gen[Ints] @to_i8() -> Result[i8, RangeError] {
 /// `to_i16` — checked narrowing conversion into `i16` (range
 /// `[-32768, 32767]`). `Err(AboveMax)`/`Err(BelowMin)` if `@` does not fit; `Ok(@ as
 /// i16)` otherwise.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_i16() -> Result[i16, RangeError] {
     if @ < 0 {
         ro w = @ as i64
@@ -1065,7 +1065,7 @@ export fn gen[Ints] @to_i16() -> Result[i16, RangeError] {
 
 /// `to_i32` — checked narrowing conversion into `i32`. `Err
 /// (RangeError)` if `@` does not fit; `Ok(@ as i32)` otherwise.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_i32() -> Result[i32, RangeError] {
     if @ < 0 {
         ro w = @ as i64
@@ -1081,7 +1081,7 @@ export fn gen[Ints] @to_i32() -> Result[i32, RangeError] {
 /// no signed source can overflow `i64`, it is the platform's widest
 /// signed type. `Err(AboveMax)`/`Err(BelowMin)` if `@` does not fit; `Ok(@ as i64)`
 /// otherwise.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_i64() -> Result[i64, RangeError] {
     if @ < 0 {
         ro w = @ as i64
@@ -1095,7 +1095,7 @@ export fn gen[Ints] @to_i64() -> Result[i64, RangeError] {
 /// `to_int` — checked narrowing conversion into `int` (same width as
 /// `i64` on this platform). Same contract as `@to_i64`, distinct
 /// C type. `Err(AboveMax)`/`Err(BelowMin)` if `@` does not fit; `Ok(@ as int)` otherwise.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_int() -> Result[int, RangeError] {
     if @ < 0 {
         ro w = @ as i64
@@ -1109,7 +1109,7 @@ export fn gen[Ints] @to_int() -> Result[int, RangeError] {
 /// `to_u8` — checked narrowing conversion into `u8` (range
 /// `[0, 255]`). Negative sources always `Err(AboveMax)`/`Err(BelowMin)`; otherwise `Err`
 /// if `@ > 255`, else `Ok(@ as u8)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_u8() -> Result[u8, RangeError] {
     if @ < 0 {
         Err(BelowMin)
@@ -1122,7 +1122,7 @@ export fn gen[Ints] @to_u8() -> Result[u8, RangeError] {
 /// `to_u16` — checked narrowing conversion into `u16` (range
 /// `[0, 65535]`). Negative sources always `Err(AboveMax)`/`Err(BelowMin)`; otherwise
 /// `Err` if `@ > 65535`, else `Ok(@ as u16)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_u16() -> Result[u16, RangeError] {
     if @ < 0 {
         Err(BelowMin)
@@ -1135,7 +1135,7 @@ export fn gen[Ints] @to_u16() -> Result[u16, RangeError] {
 /// `to_u32` — checked narrowing conversion into `u32`. Negative
 /// sources always `Err(AboveMax)`/`Err(BelowMin)`; otherwise `Err` if `@ > u32.MAX`,
 /// else `Ok(@ as u32)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_u32() -> Result[u32, RangeError] {
     if @ < 0 {
         Err(BelowMin)
@@ -1149,7 +1149,7 @@ export fn gen[Ints] @to_u32() -> Result[u32, RangeError] {
 /// for a negative signed source — `u64` is the platform's widest unsigned
 /// type, so no non-negative source can overflow it. `Err(AboveMax)`/`Err(BelowMin)` if
 /// `@ < 0`; `Ok(@ as u64)` otherwise.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_u64() -> Result[u64, RangeError] {
     if @ < 0 {
         Err(BelowMin)
@@ -1162,7 +1162,7 @@ export fn gen[Ints] @to_u64() -> Result[u64, RangeError] {
 /// `to_uint` — checked narrowing conversion into `uint` (same width as
 /// `u64` on this platform). Same contract as `@to_u64`, distinct C
 /// type. `Err(AboveMax)`/`Err(BelowMin)` if `@ < 0`; `Ok(@ as uint)` otherwise.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn gen[Ints] @to_uint() -> Result[uint, RangeError] {
     if @ < 0 {
         Err(BelowMin)

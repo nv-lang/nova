@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 3
+// D524 section 1: what is not a named argument of an attribute is not
+// touched: a record literal, a named field default (D521) and a flag.
+module standalone.d524_unchanged
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    #ui(hidden)
+    title str = ""
+}
+
+fn main() -> () {
+    ro t = Task { }
+    ro u = Ui { hidden: true }
+    ro n int = 3
+    print(n)
+}

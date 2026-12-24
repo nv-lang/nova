@@ -48,5 +48,5 @@ export import std.prelude.effects.{Fail, Time, Mem}
 /// Edition pin marker to verify that the resolver picked the edition
 /// facade instead of the rolling one. Snapshot version = 5 (matches
 /// rolling on 2026-05-18, post Plan 62.F.bis Ф.3 — Time/Mem added).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const PRELUDE_EDITION_2026_05 = 5

@@ -29,8 +29,8 @@ export type Frame {
 export type Task {
     title str
     #card
-    #card(n = 1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1)
-    #card(style = Style { tone: "blue" }, n = twice(Base) + 1)
+    #card(n: 1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1)
+    #card(style: Style { tone: "blue" }, n: twice(Base) + 1)
     #frame
     note str
 }

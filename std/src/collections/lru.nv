@@ -29,7 +29,7 @@ import std.collections.hash_map.{HashMap}
 /// assert(cache.get("a") == None)
 /// assert(cache.get("b") == Some(2))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Lru[K Hash, V] {
     ro capacity int        // public config
     mut order []K               // internal: index 0 = most recent
@@ -37,7 +37,7 @@ export type Lru[K Hash, V] {
 }
 
 /// Create an empty LRU cache with the given capacity.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Lru[K, V].new(capacity int) -> Self =>
     {
         capacity,
@@ -46,19 +46,19 @@ export fn Lru[K, V].new(capacity int) -> Self =>
     }
 
 /// Number of elements in the cache.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Lru[K, V] @len() -> int => @store.len()
 
 /// Returns `true` if the cache is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Lru[K, V] @is_empty() -> bool => @store.len() == 0
 
 /// Check whether the key is present without refreshing recency.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Lru[K, V] @contains(k K) -> bool => @store.contains(k)
 
 /// Get the value by key and refresh recency (move-to-front).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Lru[K, V] mut @get(k K) -> Option[V] {
     match @store.get(k) {
         None => None
@@ -71,7 +71,7 @@ export fn Lru[K, V] mut @get(k K) -> Option[V] {
 }
 
 /// Insert or update a pair. If the cache is full — evicts the LRU element.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Lru[K, V] mut @put(k K, v V) -> () {
     if @store.contains(k) {
         @store.insert(k, v)

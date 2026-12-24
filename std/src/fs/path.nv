@@ -32,7 +32,7 @@ const B_DOT       u8 = 46   // '.'
 const B_COLON     u8 = 58   // ':'
 
 /// Which platform's lexical rules a `Path` follows.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type PathStyle enum
     | Posix
     | Windows
@@ -70,7 +70,7 @@ fn is_ascii_letter(b u8) -> bool {
 // ─── Path value type ──
 
 /// A filesystem path as raw OS bytes plus a lexical `style`. Cheap to copy.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Path value {
     ro bytes []u8
     ro style PathStyle
@@ -82,38 +82,38 @@ export type Path value {
 /// any `str` is a valid raw-byte path (validity is a filesystem-time concern,
 /// not a lexical one). Canon `x.to_*()` conversion from a `ro`-source (a
 /// static-door twin was considered and retracted).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_path() -> Path => { bytes: @bytes(), style: host_style() }
 
 /// Path from raw OS bytes, HOST style (preserves non-UTF-8 bytes verbatim).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path.from_bytes(b []u8) -> Path => { bytes: b, style: host_style() }
 
 /// Path with an explicitly pinned style (for cross-platform lexical logic/tests).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path.styled(s str, style PathStyle) -> Path => { bytes: s.bytes(), style }
 
 /// POSIX-style path (`/` separators, `\` is an ordinary byte).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path.posix(s str) -> Path => { bytes: s.bytes(), style: Posix }
 
 /// Windows-style path (`/`+`\` separators, drive/UNC prefixes).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path.windows(s str) -> Path => { bytes: s.bytes(), style: Windows }
 
 // ─── Byte / string views ──
 
 /// The raw OS bytes (lossless; the FFI path surface).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @os_bytes() -> []u8 => @bytes
 
 /// The lexical style of this path.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @path_style() -> PathStyle => @style
 
 /// Lossless UTF-8 decode. `None` when the bytes are not valid UTF-8 (e.g. a
 /// non-UTF-8 Unix name or a WTF-8 lone surrogate) — never lossy corruption.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @to_str() -> Option[str] {
     match @bytes.to_str() {
         Ok(s)  => Some(s)
@@ -123,19 +123,19 @@ export fn Path @to_str() -> Option[str] {
 
 /// Lossy display string (invalid bytes → U+FFFD). **Print-only** — never feed
 /// this back to the filesystem (round-trip would corrupt non-UTF-8 names).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @display() -> str => @bytes.to_str_lossy()
 
 /// Number of bytes in the path.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @len() -> int => @bytes.len()
 
 /// True when the path is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @is_empty() -> bool => @bytes.len() == 0
 
 /// Byte-exact equality (same bytes AND same style).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @equals(other Path) -> bool {
     if @bytes.len() != other.bytes.len() { return false }
     mut i = 0
@@ -232,7 +232,7 @@ fn bytes_to_str(b []u8) -> Option[str] {
 ///   - Windows: `C:\…` (drive + root) or `\\server\share…` (UNC). NOTE `C:foo`
 ///     (drive-relative) and `\foo` (rooted on the current drive) are NOT
 ///     absolute — they still depend on ambient state.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @is_absolute() -> bool {
     ro n = @bytes.len()
     match @style {
@@ -251,7 +251,7 @@ export fn Path @is_absolute() -> bool {
 }
 
 /// True when the path is not absolute.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @is_relative() -> bool => !@is_absolute()
 
 // ─── Component queries ──
@@ -259,7 +259,7 @@ export fn Path @is_relative() -> bool => !@is_absolute()
 /// The final component (file or directory name), or `None` for a path that
 /// ends in a root/prefix or has no normal final component. Non-UTF-8 names
 /// decode to `None` — use `file_name_bytes()` to keep them faithfully.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @file_name() -> Option[str] {
     match @file_name_bytes() {
         Some(b) => bytes_to_str(b)
@@ -268,7 +268,7 @@ export fn Path @file_name() -> Option[str] {
 }
 
 /// The final component as raw bytes (byte-faithful; never lossy).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @file_name_bytes() -> Option[[]u8] {
     ro d = decompose(@bytes, @style)
     if d.comps.len() == 0 { return None }
@@ -284,7 +284,7 @@ fn is_dotdot(b []u8) -> bool => b.len() == 2 && b[0] == B_DOT && b[1] == B_DOT
 
 /// The parent path (everything but the final component). `None` for a bare root
 /// (`/`, `C:\`) or an empty path. Purely lexical (no `..` resolution).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @parent() -> Option[Path] {
     mut d = decompose(@bytes, @style)
     if d.comps.len() == 0 {
@@ -298,7 +298,7 @@ export fn Path @parent() -> Option[Path] {
 /// The file extension (after the final `.` of the file name), without the dot.
 /// `None` for no extension, a dotfile (`.bashrc`), or `.`/`..`. Multi-dot names
 /// yield only the last extension (`archive.tar.gz` → `gz`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @extension() -> Option[str] {
     match @file_name_bytes() {
         None    => None
@@ -314,7 +314,7 @@ export fn Path @extension() -> Option[str] {
 
 /// The file stem — the file name without its final extension (`foo.tar.gz` →
 /// `foo.tar`, `.bashrc` → `.bashrc`). `None` when there is no file name.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @stem() -> Option[str] {
     match @file_name_bytes() {
         None    => None
@@ -344,7 +344,7 @@ fn slice_to(b []u8, end int) -> []u8 => b[..end]
 
 /// The path's normal components, decoded lossily for inspection (root/prefix
 /// excluded). For byte-faithful iteration use `decompose` internally.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @components() -> []str {
     ro d = decompose(@bytes, @style)
     mut out []str = []
@@ -358,11 +358,11 @@ export fn Path @components() -> []str {
 
 /// Append a single component. If `name` is absolute it replaces `self`
 /// (Rust `Path::join` semantics); otherwise a separator is inserted as needed.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @join(name str) -> Path => @join_path(Path.styled(name, @style))
 
 /// Append another path (Rust `Path::join`). Absolute `other` replaces `self`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @join_path(other Path) -> Path {
     ro tail = Path { bytes: other.bytes, @style }
     if tail.is_absolute() { return tail }
@@ -378,7 +378,7 @@ export fn Path @join_path(other Path) -> Path {
 
 /// Return a copy with the file extension set to `ext` (no leading dot). Replaces
 /// an existing extension; appends one when absent.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @with_extension(ext str) -> Path {
     mut d = decompose(@bytes, @style)
     if d.comps.len() == 0 { return Path { @bytes, @style } }
@@ -402,7 +402,7 @@ export fn Path @with_extension(ext str) -> Path {
 /// Lexically normalise: collapse `.`, resolve `..` against prior components
 /// (never above a root), and use the canonical separator. Purely textual — for
 /// symlink-aware resolution use `Fs.realpath` (TOCTOU note).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Path @normalize() -> Path {
     ro d = decompose(@bytes, @style)
     mut stack [][]u8 = []

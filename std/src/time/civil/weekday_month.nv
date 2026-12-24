@@ -10,7 +10,7 @@ module time.civil
 // ──────────────────────────────────────────────────────────────────────────
 
 /// A day of the week, ISO-8601: Mon=1 .. Sun=7.
-#stable(since = "0.1")
+#stable(since: "0.1")
 #impl(Equal)
 export type Weekday enum
     | Mon
@@ -22,14 +22,14 @@ export type Weekday enum
     | Sun
 
 /// The ISO weekday number (Mon=1 .. Sun=7).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Weekday @number() -> int =>
     match @ {
         Mon => 1, Tue => 2, Wed => 3, Thu => 4, Fri => 5, Sat => 6, Sun => 7
     }
 
 /// A Weekday from an ISO number 1..7 → `Err(InvalidField(Weekday, ...))` outside the range.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Weekday.from_number(n int) -> Result[Weekday, DateError] =>
     match n {
         1 => Ok(Mon), 2 => Ok(Tue), 3 => Ok(Wed), 4 => Ok(Thu)
@@ -38,7 +38,7 @@ export fn Weekday.from_number(n int) -> Result[Weekday, DateError] =>
     }
 
 /// The next weekday (cyclically: Sun → Mon).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Weekday @next() -> Weekday =>
     match @ {
         Mon => Tue, Tue => Wed, Wed => Thu, Thu => Fri
@@ -46,7 +46,7 @@ export fn Weekday @next() -> Weekday =>
     }
 
 /// The previous weekday (cyclically: Mon → Sun).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Weekday @prev() -> Weekday =>
     match @ {
         Mon => Sun, Tue => Mon, Wed => Tue, Thu => Wed
@@ -54,7 +54,7 @@ export fn Weekday @prev() -> Weekday =>
     }
 
 /// English three-letter name ("Mon".."Sun") — ASCII, locale out of scope (i18n followup).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Weekday @to_str() -> str =>
     match @ {
         Mon => "Mon", Tue => "Tue", Wed => "Wed", Thu => "Thu"
@@ -62,7 +62,7 @@ export fn Weekday @to_str() -> str =>
     }
 
 /// Compare by ISO number (Mon < Sun).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Weekday @compare(other Weekday) -> int {
     ro a = @number()
     ro b = other.number()
@@ -74,7 +74,7 @@ export fn Weekday @compare(other Weekday) -> int {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// A month of the Gregorian calendar: Jan=1 .. Dec=12.
-#stable(since = "0.1")
+#stable(since: "0.1")
 #impl(Equal)
 export type Month enum
     | Jan
@@ -91,7 +91,7 @@ export type Month enum
     | Dec
 
 /// The month number (Jan=1 .. Dec=12).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Month @number() -> int =>
     match @ {
         Jan => 1,  Feb => 2,  Mar => 3,  Apr => 4,  May => 5,  Jun => 6
@@ -99,7 +99,7 @@ export fn Month @number() -> int =>
     }
 
 /// A Month from a number 1..12 → `Err(InvalidField(Month, ...))` outside the range.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Month.from_number(n int) -> Result[Month, DateError] =>
     match n {
         1 => Ok(Jan),  2 => Ok(Feb),  3 => Ok(Mar),  4 => Ok(Apr)
@@ -109,7 +109,7 @@ export fn Month.from_number(n int) -> Result[Month, DateError] =>
     }
 
 /// The next month (cyclically: Dec → Jan).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Month @next() -> Month =>
     match @ {
         Jan => Feb, Feb => Mar, Mar => Apr, Apr => May, May => Jun, Jun => Jul
@@ -117,7 +117,7 @@ export fn Month @next() -> Month =>
     }
 
 /// The previous month (cyclically: Jan → Dec).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Month @prev() -> Month =>
     match @ {
         Jan => Dec, Feb => Jan, Mar => Feb, Apr => Mar, May => Apr, Jun => May
@@ -125,7 +125,7 @@ export fn Month @prev() -> Month =>
     }
 
 /// Length of the month in days; `leap` — whether the year is a leap year (relevant only for Feb).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Month @length(leap bool) -> int =>
     match @ {
         Jan => 31, Feb => if leap { 29 } else { 28 }, Mar => 31
@@ -135,7 +135,7 @@ export fn Month @length(leap bool) -> int =>
     }
 
 /// English three-letter name ("Jan".."Dec") — ASCII, locale out of scope.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Month @to_str() -> str =>
     match @ {
         Jan => "Jan", Feb => "Feb", Mar => "Mar", Apr => "Apr"
@@ -144,7 +144,7 @@ export fn Month @to_str() -> str =>
     }
 
 /// Compare by number (Jan < Dec).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Month @compare(other Month) -> int {
     ro a = @number()
     ro b = other.number()

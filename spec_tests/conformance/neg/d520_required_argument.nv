@@ -7,7 +7,7 @@ module neg.d520_required_argument
 import spec_tests.conformance.d520_support.route.{Route}
 
 // nova:expect E_ATTR_REQUIRED_ARGUMENT -- §3 item 4: `path` has no default and is not given
-#route(method = "GET")
+#route(method: "GET")
 fn task() -> int {
     1
 }

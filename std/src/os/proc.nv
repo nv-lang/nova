@@ -43,14 +43,14 @@ import std.fs.{File}
 ///   * `Null`    — the OS null device (the default, as in D453).
 ///   * `Inherit` — the parent's own descriptor.
 ///   * `Piped`   — a pipe whose parent end is taken with `Child.take_*`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Stdio enum
     | Null | Inherit | Piped
 
 /// A signal to deliver to a child (`Child.kill`, `kill_pid`). POSIX sends the real signal;
 /// Windows has none: `Kill` and `Terminate` both end the process at once, every other value
 /// is `Err(Unsupported)` there (plan 294, table 3.4), never silently mapped to something else.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Signal enum
     | Interrupt | Terminate | Kill | Hangup | Other(int)
 
@@ -62,7 +62,7 @@ export type Signal enum
 ///     by itself with code 0) the members left are killed at once. A grandchild the
 ///     leader left running as a "daemon" therefore does not keep the pipes open.
 ///     POSIX note: a `Group` child loses the parent's controlling terminal.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Tree enum
     | Single | Group
 
@@ -75,7 +75,7 @@ export type Tree enum
 /// handles are named types (`Child`, `ChildPipe`), failures are `IoError` values. The C forms
 /// (NUL-joined argv, counts, negative errno, raw pointers) live in `proc_ffi.nv` and inside
 /// `real_proc` only — a handler is a translator, so a test handler never sees them.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Proc effect {
     fn launch(cmd Command) -> Result[Child, IoError]
     fn accepts_file_input() -> bool
@@ -119,46 +119,46 @@ export type Proc effect {
 /// A running (or finished) child process. `consume`: leaving the scope without waiting
 /// KILLS a still-running child (no orphan outlives its owner, D492 rule 6) and closes
 /// every pipe that was never taken.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Child consume value priv { handle *() }
 
 /// One parent-side pipe end of a child, as the `Proc` effect sees it. Opaque: user code
 /// holds `ChildStdin` / `ChildStdout` / `ChildStderr`, which own one each.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ChildPipe value priv { handle *() }
 
 /// The write end of the child's stdin (`io.Write`). `close()` delivers end-of-input.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ChildStdin consume value priv { pipe ChildPipe }
 
 /// The read end of the child's stdout (`io.Read`); `Ok(0)` = end of stream.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ChildStdout consume value priv { pipe ChildPipe }
 
 /// The read end of the child's stderr (`io.Read`); `Ok(0)` = end of stream.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ChildStderr consume value priv { pipe ChildPipe }
 
 /// Everything a finished child produced: see `Command.output()`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Output value { ro status ExitStatus, ro stdout []u8, ro stderr []u8 }
 
 // ─── Command: stream configuration + spawn ──
 
 /// How far kill / cancellation reach (default `Tree.Single`). See `Tree`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command mut @tree(t Tree) -> @ { @tree_mode = t }
 
 /// Connect the child's stdin (default `Stdio.Null`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command mut @stdin(s Stdio) -> @ { @stdin_mode = s }
 
 /// Connect the child's stdout (default `Stdio.Null`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command mut @stdout(s Stdio) -> @ { @stdout_mode = s }
 
 /// Connect the child's stderr (default `Stdio.Null`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command mut @stderr(s Stdio) -> @ { @stderr_mode = s }
 
 /// Start the child and return its live handle without waiting.
@@ -166,7 +166,7 @@ export fn Command mut @stderr(s Stdio) -> @ { @stderr_mode = s }
 /// `Err` means the process never started: `NotFound` (no such program, or a bad
 /// `dir`), `PermissionDenied`, `NotADirectory`, ... with the raw OS code in `raw_os`.
 /// The same argument / environment / directory rules as `Command.run()`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command @start() Proc -> Result[Child, IoError] => Proc.launch(@)
 
 export type ShutdownReason enum
@@ -261,11 +261,11 @@ export fn Command @start_with(consume ports Ports) Proc -> Result[Child, IoError
 // ─── Child ──
 
 /// The OS process id.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Child @pid() Proc -> int => Proc.child_pid(@)
 
 /// The child's stdin writer. `Some` once, and only when spawned with `Stdio.Piped`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Child mut @take_stdin() Proc -> Option[ChildStdin] {
     match Proc.take_stdin(@) {
         Some(p) => Some(ChildStdin { pipe: p })
@@ -274,7 +274,7 @@ export fn Child mut @take_stdin() Proc -> Option[ChildStdin] {
 }
 
 /// The child's stdout reader. `Some` once, and only when spawned with `Stdio.Piped`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Child mut @take_stdout() Proc -> Option[ChildStdout] {
     match Proc.take_stdout(@) {
         Some(p) => Some(ChildStdout { pipe: p })
@@ -283,7 +283,7 @@ export fn Child mut @take_stdout() Proc -> Option[ChildStdout] {
 }
 
 /// The child's stderr reader. `Some` once, and only when spawned with `Stdio.Piped`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Child mut @take_stderr() Proc -> Option[ChildStderr] {
     match Proc.take_stderr(@) {
         Some(p) => Some(ChildStderr { pipe: p })
@@ -296,11 +296,11 @@ export fn Child mut @take_stderr() Proc -> Option[ChildStderr] {
 /// `supervised(timeout:)` / `(cancel:)` fires first, the child is killed and a structural
 /// cancellation ends the caller's wait with the scope's CANCEL before anything after it runs
 /// (D442, No.2361); under the cancel mask (a cleanup) it is `Err(Interrupted)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Child mut @wait() Proc -> Result[ExitStatus, IoError] => Proc.child_wait(@)
 
 /// Non-blocking: `Ok(Some(status))` if the child has exited, `Ok(None)` while it runs.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Child mut @try_wait() Proc -> Result[Option[ExitStatus], IoError] => Proc.child_try_wait(@)
 
 /// Send `sig` to the child, to its whole tree after `Command.tree(Tree.Group)`. `Ok` also for a
@@ -308,21 +308,21 @@ export fn Child mut @try_wait() Proc -> Result[Option[ExitStatus], IoError] => P
 /// process (or group) may belong to an unrelated one by now. Does not wait and does not mark the child as
 /// cancelled: `wait()` afterwards reports the real status (`signal() == Some(9)` after `Kill`).
 /// Windows: only `Kill` / `Terminate`; anything else is `Err(Unsupported)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Child mut @kill(sig Signal) Proc -> Result[(), IoError] => Proc.child_kill(@, sig)
 
 /// Wait up to `d` for the child to exit. `Ok(None)` = the time ran out and the child is STILL
 /// RUNNING: this never kills (the caller decides). Parks the fiber in short steps (a few
 /// milliseconds), so an exit is noticed within that granularity. A cancelled scope unwinds
 /// the wait like any sleep.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Child mut @wait_timeout(d Duration) Proc -> Result[Option[ExitStatus], IoError] => Proc.child_wait_timeout(@, d)
 
 /// Graceful stop: `Terminate`, wait up to `grace`, then `Kill`, then wait for the exit. A child
 /// that leaves on `Terminate` reports its own status; one that ignores it dies by signal 9
 /// (`signal() == Some(9)`). Windows has no gentler signal: `Terminate` ends the process at
 /// once and `grace` is never spent. With `Tree.Group` both steps reach the whole tree.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Child mut @stop(grace Duration) Proc -> Result[ExitStatus, IoError] {
     @kill(Signal.Terminate)?
     match @wait_timeout(grace)? {
@@ -342,14 +342,14 @@ export fn Child mut @stop(grace Duration) Proc -> Result[ExitStatus, IoError] {
 /// `Child.kill` whenever you still hold the `Child`. On Windows every process of the tree is killed
 /// through an open handle and only if it was created before the snapshot (a descendant: not before
 /// its parent), so a number reused while the call runs is never hit.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn kill_pid(pid int, sig Signal, tree bool) Proc -> Result[(), IoError] => Proc.kill_pid(pid, sig, tree)
 
 /// `Cleanup[never]` (D188): a child still running when its scope ends gets `Terminate`, a short
 /// grace (500 ms) and then `Kill` (the whole tree with `Tree.Group`), and the call returns only
 /// once the process is gone; pipes never taken are closed. After the child exited this only
 /// releases the handle and signals nothing (a group's stragglers died with its leader).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Child consume @cleanup(_outcome ScopeOutcome) Proc -> () { @release() }
 
 // Raw effect ops need `Proc` declared (D62). `@cleanup` declares `Proc` too: its effects are
@@ -361,43 +361,43 @@ fn Child consume @release() Proc { Proc.child_release(@); consume @ }
 
 /// Write `data`; returns `Ok(n)` bytes accepted (the whole buffer on success). A child that
 /// has closed its stdin or exited yields `Err(BrokenPipe)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChildStdin mut @write(data []u8) Proc -> Result[int, IoError] => Proc.pipe_write(@pipe, data)
 
 /// `io.Write` conformance: writes reach the pipe directly — `flush` is a no-op.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChildStdin mut @flush() -> Result[(), IoError] => Ok(())
 
 /// Close the pipe: the child sees end-of-input. Idempotent by ownership (`consume`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChildStdin consume @close() Proc { Proc.pipe_close(@pipe); consume @ }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChildStdin consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
 
 // ─── ChildStdout / ChildStderr (io.Read) ──
 
 /// Read up to `buf.len()` bytes. `Ok(0)` = the child closed its end (it exited or closed
 /// stdout); data is never lost to it. Parks the fiber until bytes arrive.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChildStdout mut @read(mut buf []u8) Proc -> Result[int, IoError] => Proc.pipe_read(@pipe, buf)
 
 /// Close our end. A still-running child that writes more gets a broken pipe;
 /// the process itself is untouched — `wait()` still waits for it.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChildStdout consume @close() Proc { Proc.pipe_close(@pipe); consume @ }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChildStdout consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
 
 /// See `ChildStdout.read`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChildStderr mut @read(mut buf []u8) Proc -> Result[int, IoError] => Proc.pipe_read(@pipe, buf)
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChildStderr consume @close() Proc { Proc.pipe_close(@pipe); consume @ }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChildStderr consume @cleanup(_outcome ScopeOutcome) Proc -> () { @close() }
 
 // ─── output(): run to completion, collect both streams ──
@@ -407,7 +407,7 @@ fn output_missing(what str) -> IoError => IoError.new(ErrorKind.InvalidInput, wh
 /// Run the command to completion and collect stdout and stderr (stdin is the null
 /// device). The two streams are drained by TWO fibers in parallel, so a child filling
 /// stderr while you wait on stdout cannot deadlock.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command @output() Proc -> Result[Output, IoError] {
     ro piped Command = { @program, @args, @envs, @clear_env, @dir,
                          stdin_mode: Stdio.Null, stdout_mode: Stdio.Piped, stderr_mode: Stdio.Piped,
@@ -576,7 +576,7 @@ fn real_pipe_write(pipe ChildPipe, data []u8) -> Result[int, IoError] {
 
 /// Concrete `Proc` handler dispatching to the native libuv-backed child-process layer.
 /// `#default_handler`: `Proc` auto-constructs on first use with no enclosing `with Proc = …`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 #default_handler
 export fn real_proc() -> Effect[Proc] {
     effect Proc {

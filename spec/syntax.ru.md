@@ -1619,6 +1619,16 @@ fn main() Io -> () {
 Оператор `!` перегрузить нельзя.
 
 [D519](decisions/03-syntax.md#current-d519) задаёт проверку вхождения.
+[D524](decisions/03-syntax.md#current-d524) меняет запись именованного
+аргумента атрибута: `имя: значение`, как в именованном аргументе вызова, —
+`#ui(order: 1)`, `#stable(since: "1.0")`, `#serde(rename: "x")`. Правило одно
+для объявленного атрибута и для директивы компилятора с именованными
+аргументами, в том числе doc-атрибутов из [D105](decisions/09-tooling.md#current-d105). Флаги остаются (`#ui(hidden)`), позиционные аргументы остаются
+(`#since("1.0")`), а `=` вне скобок атрибута сохраняет свой смысл (умолчание
+поля `x int = 1`, присваивание). Прежняя запись `имя = значение` отвергается
+`E_ATTR_ARGUMENT_EQUALS`. `#cfg(...)` — предикат, его D524 не касается.
+Примеры D520 ниже несут аргументы в записи D524.
+
 [D520](decisions/03-syntax.md#current-d520) позволяет библиотеке объявлять атрибут.
 Атрибут — обычная запись с пометкой `#attr` и целями `field` или `fn`:
 
@@ -1646,8 +1656,8 @@ module standalone.d520_field_example
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
-    #ui(label = "task.title", order = 1)
-    #ui(hidden = false)
+    #ui(label: "task.title", order: 1)
+    #ui(hidden: false)
     title str
     #ui
     internal str
@@ -1678,7 +1688,7 @@ import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
     #ui
-    #ui(order = 2)
+    #ui(order: 2)
     title str
 }
 
@@ -1706,7 +1716,7 @@ type Mark {
 }
 
 type Task {
-    #mark(note = "later")
+    #mark(note: "later")
     title str
 }
 
@@ -1734,8 +1744,8 @@ module standalone.d520_fn_example
 
 import spec_tests.conformance.d520_support.route.{Route}
 
-#route(method = "GET", path = "/tasks")
-#route(method = "GET", path = "/items")
+#route(method: "GET", path: "/tasks")
+#route(method: "GET", path: "/items")
 fn tasks() -> int {
     1
 }

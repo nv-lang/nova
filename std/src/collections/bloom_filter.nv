@@ -37,7 +37,7 @@ module collections.bloom_filter
 /// # See Also
 ///
 /// - `[BloomFilter.optimal]` — create with a target false-positive rate
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type BloomFilter {
     ro bits_size int          // public config
     ro num_hashes int         // public config (k)
@@ -56,7 +56,7 @@ export type BloomFilter {
 /// bf.insert("test")
 /// assert(bf.contains("test"))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BloomFilter.new(bits_size int, num_hashes int) -> Self {
     ro byte_size = (bits_size + 7) / 8
     mut bits []u8 = []
@@ -82,7 +82,7 @@ export fn BloomFilter.new(bits_size int, num_hashes int) -> Self {
 /// bf.insert("item")
 /// assert(bf.contains("item"))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BloomFilter.optimal(expected_n int, false_pos_rate f64) -> Self {
     // m = -n * ln(p) / ln(2)^2
     ro n = expected_n as f64
@@ -95,7 +95,7 @@ export fn BloomFilter.optimal(expected_n int, false_pos_rate f64) -> Self {
 }
 
 /// Add a string to the filter. After this, `contains(s)` is guaranteed to return `true`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BloomFilter mut @insert(s str) -> () {
     ro h1 = hash1(s)
     ro h2 = hash2(s)
@@ -110,7 +110,7 @@ export fn BloomFilter mut @insert(s str) -> () {
 }
 
 /// Check the probable presence of a string. `false` — definitely absent. `true` — probably present.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BloomFilter @contains(s str) -> bool {
     ro h1 = hash1(s)
     ro h2 = hash2(s)

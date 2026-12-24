@@ -35,7 +35,7 @@ module std.net
 /// (std/src/net/addr.nv): a `u16` parameter would let an out-of-range value
 /// truncate silently. `requires` fails loudly at the call site instead; for a
 /// literal port the contract is proved statically, zero runtime cost.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn resolve(host str, port int) Net -> Result[[]SocketAddr, NetError]
     requires port >= 0 && port <= 0xffff
 {

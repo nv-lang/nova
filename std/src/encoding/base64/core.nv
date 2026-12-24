@@ -34,7 +34,7 @@ module encoding.base64
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Errors while decoding base64. Coverage: bad length, invalid char, bad padding.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Base64Error enum
     | InvalidLength { actual int }
     | InvalidChar { position int, char char }
@@ -105,13 +105,13 @@ fn decode_char(c char) -> Option[u8] {
 
 // Standard encoding с `=` padding.
 /// Standard base64 encoding (RFC 4648 § 4). Alphabet `A-Z a-z 0-9 + /` + padding `=`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Base64.encode(data []u8) -> str =>
     encode_with(data, encode_char_std, true)
 
 // URL-safe encoding без padding (как в JWT, OAuth tokens).
 /// URL-safe base64 encoding (RFC 4648 § 5). `+`→`-`, `/`→`_`, no padding.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Base64.encode_url(data []u8) -> str =>
     encode_with(data, encode_char_url, false)
 
@@ -169,12 +169,12 @@ fn encode_with(data []u8, alphabet fn(u8) -> char, with_padding bool) -> str {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Decode standard base64 (with mandatory `=` padding to a multiple of 4).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Base64.decode(s str) -> Result[[]u8, Base64Error] =>
     decode_with(s, true)
 
 /// Decode URL-safe base64 (padding optional).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Base64.decode_url(s str) -> Result[[]u8, Base64Error] =>
     decode_with(s, false)
 

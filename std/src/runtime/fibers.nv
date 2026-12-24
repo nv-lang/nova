@@ -54,7 +54,7 @@ module runtime.fibers
 ///
 /// - `[fibers.slot_count]` — number of slots
 /// - `[fibers.compact]` — force returning physical pages
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn fibers.virtual_reserved() -> int
 
 /// Total number of slots in the fiber arena (slot = 1 fiber stack).
@@ -66,7 +66,7 @@ export extern "nova" fn fibers.virtual_reserved() -> int
 ///
 /// - `[fibers.slots_active]` — how many are currently in use
 /// - `[fibers.high_water]` — the peak value
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn fibers.slot_count() -> int
 
 /// The number of currently-allocated slots (active fibers).
@@ -78,7 +78,7 @@ export extern "nova" fn fibers.slot_count() -> int
 /// # See Also
 ///
 /// - `[fibers.high_water]` — peak concurrent slots
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn fibers.slots_active() -> int
 
 /// Peak concurrent slot count since process start.
@@ -90,7 +90,7 @@ export extern "nova" fn fibers.slots_active() -> int
 ///
 /// - `[fibers.slot_count]` — total arena capacity
 /// - `[fibers.slots_active]` — current value
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn fibers.high_water() -> int
 
 /// Forcefully return the physical pages of all free slots to the OS.
@@ -107,5 +107,5 @@ export extern "nova" fn fibers.high_water() -> int
 /// # Effects
 ///
 /// A `madvise`/`MADV_DONTNEED` system call on Linux/macOS.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn fibers.compact() -> ()

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// D524 section 5: a flag next to the former spelling; the error stands on
+// the `=`.
+module neg.d524_equals_ui_flag_mix
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    // nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 5: a flag next to the former spelling; the error stands on the `=`
+    #ui(hidden, order = 2)
+    title str
+}
+
+fn main() -> () {}

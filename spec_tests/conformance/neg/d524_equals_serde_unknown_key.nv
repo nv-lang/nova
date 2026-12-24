@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// D524 section 5 item 2: an unknown name in the former spelling is told the
+// spelling, not that the name is unknown.
+module neg.d524_equals_serde_unknown_key
+
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 5 item 2: an unknown name of `#serde`; the former spelling is told before any other diagnostic of the argument
+#serde(nope = a)
+type Rec {
+    title str
+}
+
+fn main() -> () {}

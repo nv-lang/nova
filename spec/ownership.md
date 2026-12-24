@@ -336,3 +336,5 @@ The program prints one line.
   reports `E_READONLY_COERCE`. Use `(ro []int, int)` as the result type.
   The check accepts a `ro` element, a fresh value, or a wholly stack
   value. [D246](decisions/02-types.md#current-d246)
+
+The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.

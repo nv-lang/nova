@@ -25,7 +25,7 @@ module std.net
 ///     }
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn mock_net() -> Effect[Net] => effect Net {
     // ── TCP ──────────────────────────────────────────────────────────────────
     tcp_bind(_addr SocketAddr) -> Result[TcpListener, NetError] => listener_ok(1 as *())

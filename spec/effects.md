@@ -597,3 +597,5 @@ are currently rejected. The compiler reports
 `E_EFFECT_GENERIC_UNSUPPORTED` or `E_EFFECT_OP_GENERIC_UNSUPPORTED`.
 The built-in `Fail[E]` has its own support.
 [D456](decisions/04-effects.md#current-d456)
+
+The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.

@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// D524 section 3: `#proof_budget` is a module attribute; the form of its
+// arguments is the table of D524.
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 3: `timeout_ms =` is the former spelling; a module attribute too
+#proof_budget(timeout_ms = 5000, vc_count_max: 100)
+module neg.d524_equals_proof_budget
+
+fn main() -> () {}

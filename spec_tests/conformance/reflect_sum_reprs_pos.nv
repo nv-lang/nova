@@ -5,13 +5,13 @@ module spec_tests.conformance
 
 import std.reflect.{Reflect}
 
-#serde(tag = "kind")
+#serde(tag: "kind")
 #impl(Reflect)
 type ReflShape enum
     | ReflNil
     | ReflCircle { r int }
 
-#serde(tag = "t", content = "c")
+#serde(tag: "t", content: "c")
 #impl(Reflect)
 type ReflNode enum
     | ReflLeaf

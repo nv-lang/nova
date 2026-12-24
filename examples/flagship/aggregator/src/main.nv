@@ -225,8 +225,8 @@ type EmitRecord {
     ro kind       str    // "lane_started" | "lane_done" | "lane_failed" | "lane_cancelled"
     ro id         str
     ro elapsed_ms int
-    #serde(rename = "error")
-    #serde(skip_serializing_if = "is_empty")
+    #serde(rename: "error")
+    #serde(skip_serializing_if: "is_empty")
     ro err        str    // "" unless kind == "lane_failed"
     ro t_ms       int
 }

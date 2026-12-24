@@ -870,3 +870,5 @@ true
 строке именованной функции запрет не пишется.
 [Эффекты](effects.ru.md) · [D63](decisions/04-effects.md#current-d63) ·
 [D448](decisions/04-effects.md#current-d448) → [D493](decisions/04-effects.md#current-d493)
+
+Примеры решений этой главы пишут именованный аргумент атрибута как `имя: значение` ([D524](decisions/03-syntax.md#current-d524)); прежнюю запись с `=` Oracle отвергает.

@@ -112,7 +112,7 @@ export type ParseBoolError enum Empty | Invalid
 /// distinguishable-from-generic-garbage split as `@to_f64`/`@to_int` above;
 /// anything else that isn't exactly `"true"` or `"false"` → `Err(Invalid)`
 /// (mirrors `@to_f64`'s `Invalid` for "well-formed-but-not-this" garbage).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_bool() -> Result[bool, ParseBoolError] {
     if @is_empty() { return Err(ParseIntError.Empty) }
     if @ == "true" { return Ok(true) }
@@ -139,7 +139,7 @@ export type ParseCharError enum Empty | TooManyChars
 /// succeeds even though `é` is 2 UTF-8 bytes; `"🎈".to_char()` succeeds as
 /// one 4-byte codepoint). Empty string → `Err(Empty)`. More than one
 /// codepoint → `Err(TooManyChars)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_char() -> Result[char, ParseCharError] {
     mut it = @chars()
     ro c = it.next().ok_or(Empty)?
@@ -162,24 +162,24 @@ export fn str @to_char() -> Result[char, ParseCharError] {
 // `@parse_uint_core` engine itself, no narrowing at all).
 
 /// Decimal (default) or radix-N (`radix: 2..=36`) parse into `int`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_int(radix int = 10) -> Result[int, ParseIntError] => @parse_int_core(radix)
 
 /// Decimal (default) or radix-N parse into `i64`. Same 64-bit range as
 /// `int` on this platform — no range-check needed beyond the engine's own.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_i64(radix int = 10) -> Result[i64, ParseIntError] =>
     @parse_int_core(radix).map{|v| v as i64}
 
 /// Decimal (default) or radix-N parse into `u64`. Same range as `uint` on
 /// this platform — no range-check needed beyond the engine's own.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_u64(radix int = 10) -> Result[u64, ParseIntError] =>
     @parse_uint_core(radix).map{|v| v as u64}
 
 /// Decimal (default) or radix-N parse into `u32`, range-checked (unsigned:
 /// a leading `-` is `Err(InvalidDigit { at: 0 })`, not negation).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_u32(radix int = 10) -> Result[u32, ParseIntError] {
     ro v = @parse_uint_core(radix)?
     if v > (u32.MAX as uint) { return Err(ParseIntError.AboveMax) }
@@ -187,7 +187,7 @@ export fn str @to_u32(radix int = 10) -> Result[u32, ParseIntError] {
 }
 
 /// Decimal (default) or radix-N parse into `u8`, range-checked.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_u8(radix int = 10) -> Result[u8, ParseIntError] {
     ro v = @parse_uint_core(radix)?
     if v > (u8.MAX as uint) { return Err(ParseIntError.AboveMax) }
@@ -199,7 +199,7 @@ export fn str @to_u8(radix int = 10) -> Result[u8, ParseIntError] {
 // паттерн, что `to_u32`/`to_u8`.
 
 /// Decimal (default) or radix-N parse into `i8`, range-checked.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_i8(radix int = 10) -> Result[i8, ParseIntError] {
     ro v = @parse_int_core(radix)?
     if v > (i8.MAX as int) { return Err(ParseIntError.AboveMax) }
@@ -208,7 +208,7 @@ export fn str @to_i8(radix int = 10) -> Result[i8, ParseIntError] {
 }
 
 /// Decimal (default) or radix-N parse into `i16`, range-checked.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_i16(radix int = 10) -> Result[i16, ParseIntError] {
     ro v = @parse_int_core(radix)?
     if v > (i16.MAX as int) { return Err(ParseIntError.AboveMax) }
@@ -217,7 +217,7 @@ export fn str @to_i16(radix int = 10) -> Result[i16, ParseIntError] {
 }
 
 /// Decimal (default) or radix-N parse into `i32`, range-checked.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_i32(radix int = 10) -> Result[i32, ParseIntError] {
     ro v = @parse_int_core(radix)?
     if v > (i32.MAX as int) { return Err(ParseIntError.AboveMax) }
@@ -227,7 +227,7 @@ export fn str @to_i32(radix int = 10) -> Result[i32, ParseIntError] {
 
 /// Decimal (default) or radix-N parse into `u16`, range-checked (unsigned:
 /// a leading `-` is `Err(InvalidDigit { at: 0 })`, not negation).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_u16(radix int = 10) -> Result[u16, ParseIntError] {
     ro v = @parse_uint_core(radix)?
     if v > (u16.MAX as uint) { return Err(ParseIntError.AboveMax) }
@@ -237,5 +237,5 @@ export fn str @to_u16(radix int = 10) -> Result[u16, ParseIntError] {
 /// Decimal (default) or radix-N parse into `uint`. Same range as the
 /// `@parse_uint_core` engine itself (`uint` IS that engine's domain) — no
 /// range-check needed, mirrors `@to_int` above.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_uint(radix int = 10) -> Result[uint, ParseIntError] => @parse_uint_core(radix)

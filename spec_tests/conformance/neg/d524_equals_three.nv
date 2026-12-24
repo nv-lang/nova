@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// D524 section 5 items 1 and 3: three old spellings in one application are one
+// error on the first `=` and two notes on the others. The sign, the notes and
+// the replacement are checked by tests/d524_attribute_equals.rs.
+module neg.d524_equals_three
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    // nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 5 item 2: the first of three `=`; the other two are its notes; the former spelling is told before any other diagnostic of the argument
+    #ui(order = 1, label = "x", hidden = true)
+    title str
+}
+
+fn main() -> () {}

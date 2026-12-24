@@ -5,11 +5,11 @@ module spec_tests.conformance
 
 import std.reflect.{Reflect}
 
-#serde(rename_all = "camelCase")
+#serde(rename_all: "camelCase")
 #impl(Reflect)
 type ReflAccount {
     user_id int
-    #serde(rename = "displayName")
+    #serde(rename: "displayName")
     full_name str
     #serde(skip)
     cache_token str

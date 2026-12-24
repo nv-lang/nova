@@ -44,7 +44,7 @@ module prelude.effects
 /// **Auto-inference:** if a function contains `throw` and `Fail` is absent
 /// from the effect row, the compiler automatically adds `Fail`. Applies
 /// only to non-exported functions; exported ones require explicit `Fail[E]`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Fail[E] effect {
     fn fail(e E) -> never
 }
@@ -70,7 +70,7 @@ export type Fail[E] effect {
 ///   - `timer_longest_pending_ms()` — rolling-max wait (ms).
 ///
 /// **Default handler:** runtime hooks, read-only — not a suspend effect.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type TimerMetrics effect {
     fn timer_alloc_total() -> int
     fn timer_alloc_active() -> int
@@ -107,7 +107,7 @@ export type TimerMetrics effect {
 ///   - `live() -> int` — `alloc_count() - free_count()`, a rough estimate
 ///     of live allocations.
 ///   - `reset() -> ()` — zero stats counters (per-test isolation).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Mem
 
 /// `nova_rt/alloc.h` — GC allocator stat counters (literal-name `extern
@@ -154,7 +154,7 @@ export fn Mem.reset() -> () {
 /// (uuid, ulid, retry) had no `effect_schemas["Random"]`, and codegen hit
 /// the «Path call return type unknown» ICE. The prelude is the single
 /// source of the schema; emitted as a regular user effect (no RUNTIME_DEFINED_TYPES).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Random effect {
     fn u64() -> u64                        // 64 случайных бита
     fn bytes(n int) -> []u8                // массовая генерация
@@ -204,7 +204,7 @@ extern "C" fn random_secure_u64() -> u64
 /// th.seeded(seed)` (`std/testing/handlers/core.nv`) still fully overrides
 /// it — `seeded()` remains a deliberate, unchanged opt-out for
 /// deterministic tests.
-#stable(since = "0.1")
+#stable(since: "0.1")
 #default_handler
 export fn real_random() -> Effect[Random] {
     effect Random {
@@ -251,7 +251,7 @@ export fn real_random() -> Effect[Random] {
 ///   - A handler cannot `throw` (observability must be idempotent).
 ///   - A handler cannot `suspend` (sync-only).
 ///   - Return type `()` (observability-only, not value-returning).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ResourceTrace effect {
     fn on_resource_enter(label str) -> ()
     fn on_resource_exit(label str, outcome ScopeOutcome, duration_ms int, overrun bool) -> ()
@@ -273,7 +273,7 @@ export type ResourceTrace effect {
 ///
 /// The `Restart` family was retracted: restart is an actor-system idiom,
 /// while `supervised` is structured concurrency; retrying lives in the child body — `std/concurrency/retry`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Decision enum Escalate | Stop
 
 /// **Supervisor effect** — a swappable policy for reacting to a child
@@ -306,7 +306,7 @@ export type Decision enum Escalate | Stop
 ///
 /// **Handler restrictions:** `throw`/`Fail` allowed (Escalate-with-error);
 /// `interrupt` and suspend operations (`Time.sleep`) forbidden.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Supervisor effect {
     fn on_child_fail(idx int, err any) -> Decision
 }
@@ -337,7 +337,7 @@ export type Supervisor effect {
 ///   - Default exit_timeout NOT inherited.
 ///   - Cross-fiber: a spawned child sees the parent's Application via the effect snapshot.
 ///   - abort/SIGKILL do not fire finalizers (OS limitation).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Application effect {
     fn register_finalizer(f fn() -> ()) -> ()
     fn default_exit_timeout_ms() -> int

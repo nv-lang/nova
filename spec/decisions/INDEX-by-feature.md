@@ -160,8 +160,9 @@ This index covers decisions tagged for the consolidated specification.
 | [D53](02-types.md#current-d53) | [D497](02-types.md#current-d497) | — |
 | [D66](02-types.md#current-d66) | — | — |
 | [D72](02-types.md#current-d72) | [D497](02-types.md#current-d497), [D514](02-types.md#current-d514), [D515](02-types.md#current-d515) | — |
-| [D96](09-tooling.md#current-d96) | [D520](03-syntax.md#current-d520) | — |
+| [D96](09-tooling.md#current-d96) | [D520](03-syntax.md#current-d520), [D524](03-syntax.md#current-d524) | — |
 | [D102](03-syntax.md#current-d102) | [D482](02-types.md#current-d482) | — |
+| [D105](09-tooling.md#current-d105) | [D524](03-syntax.md#current-d524) | — |
 | [D108](03-syntax.md#current-d108) | [D450](02-types.md#current-d450) | — |
 | [D145](02-types.md#current-d145) | [D514](02-types.md#current-d514) | — |
 | [D156](02-types.md#current-d156) | — | — |
@@ -181,7 +182,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D355](02-types.md#current-d355) | [D514](02-types.md#current-d514) | — |
 | [D363](03-syntax.md#current-d363) | — | [D46](03-syntax.md#current-d46) |
 | [D372](02-types.md#current-d372) | — | — |
-| [D382](02-types.md#current-d382) | [D520](03-syntax.md#current-d520) | — |
+| [D382](02-types.md#current-d382) | [D520](03-syntax.md#current-d520), [D524](03-syntax.md#current-d524) | — |
 | [D421](09-tooling.md#current-d421) | — | [D24](09-tooling.md#current-d24) |
 | [D422](02-types.md#current-d422) | — | [D237](02-types.md#current-d237) |
 | [D447](02-types.md#current-d447) | — | — |
@@ -210,5 +211,6 @@ This index covers decisions tagged for the consolidated specification.
 | [D515](02-types.md#current-d515) | — | [D72](02-types.md#current-d72) |
 | [D516](03-syntax.md#current-d516) | — | [D40](03-syntax.md#current-d40), [D511](03-syntax.md#current-d511) |
 | [D519](03-syntax.md#current-d519) | — | [D46](03-syntax.md#current-d46), [D484](03-syntax.md#current-d484) |
-| [D520](03-syntax.md#current-d520) | — | [D96](09-tooling.md#current-d96), [D382](02-types.md#current-d382) |
+| [D520](03-syntax.md#current-d520) | [D524](03-syntax.md#current-d524) | [D96](09-tooling.md#current-d96), [D382](02-types.md#current-d382) |
 | [D521](02-types.md#current-d521) | — | [D62](04-effects.md#current-d62), [D482](02-types.md#current-d482), [D485](03-syntax.md#current-d485), [D512](03-syntax.md#current-d512) |
+| [D524](03-syntax.md#current-d524) | — | [D96](09-tooling.md#current-d96), [D105](09-tooling.md#current-d105), [D382](02-types.md#current-d382), [D520](03-syntax.md#current-d520) |

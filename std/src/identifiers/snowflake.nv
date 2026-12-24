@@ -21,7 +21,7 @@ const TWITTER_EPOCH_MS i64 = 1577836800000
 ///
 /// - `InvalidMachineId` — `machine_id` outside the range `0..1023`
 /// - `ClockBackwards` — system clock moved backwards
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type SnowflakeError enum
     | InvalidMachineId { value int }
     | ClockBackwards { now i64, last i64 }
@@ -50,7 +50,7 @@ export type SnowflakeError enum
 ///
 /// - `[Ulid]` — alternative sortable random ID
 /// - `[Uuid]` — random UUID
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type SnowflakeGen {
     ro machine_id i64                  // public config: 0..1023
     mut last_ms i64                         // internal: ms прошлой генерации
@@ -60,7 +60,7 @@ export type SnowflakeGen {
 /// Create a generator for the given `machine_id` (0..1023).
 ///
 /// `Err(InvalidMachineId)` if `machine_id` is outside the range.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SnowflakeGen.new(machine_id int) -> Result[Self, SnowflakeError] {
     if machine_id < 0 || machine_id > 1023 {
         return Err(InvalidMachineId { value: machine_id })
@@ -80,7 +80,7 @@ export fn SnowflakeGen.new(machine_id int) -> Result[Self, SnowflakeError] {
 /// # Effects
 ///
 /// Uses the `Time` effect to get the current time.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SnowflakeGen mut @next() Time -> Result[i64, SnowflakeError] {
     ro now = Timestamp.now().unix_millis() as i64
 
@@ -109,7 +109,7 @@ export fn SnowflakeGen mut @next() Time -> Result[i64, SnowflakeError] {
 }
 
 /// Components of a Snowflake ID after decoding.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type SnowflakeParts {
     ro timestamp_ms i64           // Unix ms (с epoch)
     ro machine_id int
@@ -135,7 +135,7 @@ export type SnowflakeParts {
 ///
 /// - `[SnowflakeGen.next]` — ID generation
 /// - `[SnowflakeParts]` — result structure
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Snowflake.parse(id i64) -> SnowflakeParts { // [M-lint-findings-static-conversion]
     ro sequence = (id & 0xFFF) as int
     ro machine_id = ((id >> 12) & 0x3FF) as int

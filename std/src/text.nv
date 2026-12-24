@@ -29,7 +29,7 @@ import std.runtime.string_builder.{StringBuilder}
 /// assert([].join(",") == "")
 /// assert(["x"].join(",") == "x")
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn []str @join(sep str) -> str {
     ro n = @len()
     if n == 0 { return "" }

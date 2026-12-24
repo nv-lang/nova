@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR expected `:` after the argument name
+// D524 section 2: between the name of an argument and its value stands a
+// separator; a name without one is not an argument.
+module neg.d524_no_separator
+
+// nova:expect expected `:` after the argument name -- D524 section 2: a name without a separator is not an argument
+#stable(since "1.0")
+type First {
+    a int
+}
+
+fn main() -> () {}

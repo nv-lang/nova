@@ -23,7 +23,7 @@ import std.time.duration
 /// Zone rules: transition instants (unix seconds) + offsets.
 /// `offsets.len() == transitions.len() + 1`: `offsets[0]` applies until the
 /// first transition, `offsets[i+1]` — from `transitions[i]`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ZoneRules {
     ro transitions []i64
     ro offsets []i32
@@ -31,14 +31,14 @@ export type ZoneRules {
 
 /// A named IANA zone: id ("Europe/Moscow") + transition rules.
 /// Reference type (rules are shared, not copied).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type IanaZone {
     ro id str
     ro rules ZoneRules
 }
 
 /// Rules with a single fixed offset (no transitions).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZoneRules.fixed(off i32) -> ZoneRules =>
     { transitions: [], offsets: [off] }
 
@@ -62,14 +62,14 @@ fn rules_offset_at(rules ZoneRules, instant_sec i64) -> i32 {
 /// Time zone: `Utc` | `Fixed(Offset)` — value-weight, no DST;
 /// `Iana(IanaZone)` — a named zone with rules (Ф.4).
 /// No separate OffsetDateTime: `ZonedDateTime{zone: Fixed}` covers it.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type TimeZone enum
     | Utc
     | Fixed(Offset)
     | Iana(IanaZone)
 
 /// Human-readable zone identity ("UTC", "+05:30", "Europe/Moscow").
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeZone @to_str() -> str =>
     match @ {
         Utc => "UTC"
@@ -78,7 +78,7 @@ export fn TimeZone @to_str() -> str =>
     }
 
 /// Zone offset at the given instant.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeZone @offset_at(ts Timestamp) -> Offset =>
     match @ {
         Utc => Offset.utc()
@@ -93,19 +93,19 @@ export fn TimeZone @offset_at(ts Timestamp) -> Offset =>
 
 /// Result of resolving local wall-time in a zone: unique / in a DST gap /
 /// in a DST overlap. The offsets — (before, after) around the transition.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type LocalResolution enum
     | Unique(Offset)
     | Gap(Offset, Offset)
     | Overlap(Offset, Offset)
 
 /// Wall-time landed in a DST gap (spring-forward, does not exist).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LocalResolution @is_gap() -> bool =>
     match @ { Gap(_, _) => true, _ => false }
 
 /// Wall-time landed in a DST overlap (fall-back, occurs twice).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LocalResolution @is_overlap() -> bool =>
     match @ { Overlap(_, _) => true, _ => false }
 
@@ -114,7 +114,7 @@ fn local_seconds(dt DateTime) -> i64 =>
     dt.date().epoch_day() * 86_400 + dt.time().nanos_of_day() / 1_000_000_000
 
 /// Resolve local wall-time in a zone — the ambiguity surface as a value.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeZone @resolve_local(dt DateTime) -> LocalResolution {
     match @ {
         Utc => return Unique(Offset.utc())
@@ -171,7 +171,7 @@ export fn TimeZone @resolve_local(dt DateTime) -> LocalResolution {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// An instant of time with a calendar representation in a zone.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ZonedDateTime value {
     ro dt DateTime
     ro offset Offset
@@ -179,23 +179,23 @@ export type ZonedDateTime value {
 }
 
 /// The wall component (plain DateTime in the zone).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @datetime() -> DateTime => @dt
 
 /// The resolved offset of this instant.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @offset() -> Offset => @offset
 
 /// The zone (identity; for the RFC-9557 round-trip).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @zone() -> TimeZone => @zone
 
 /// The Date component.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @date() -> Date => @dt.date()
 
 /// The TimeOfDay component.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @time() -> TimeOfDay => @dt.time()
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -215,14 +215,14 @@ export fn ZonedDateTime @time() -> TimeOfDay => @dt.time()
 /// ro z = dt.to_zoned(Utc)!!
 /// ro m = dt.to_zoned(Fixed(Offset.from_hm(3, 0)!!))!!
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @to_zoned(tz TimeZone) -> Result[ZonedDateTime, DateError] =>
     @to_zoned(tz, Compatible)
 
 /// Full form with an explicit policy (arity overload: a default enum-variant
 /// value is not emitted at the call site — [M-175.1-enum-default-param];
 /// the split precedent — D324 `env(k)`/`env(k,v)`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @to_zoned(tz TimeZone, disamb Disambiguation) -> Result[ZonedDateTime, DateError] {
     match tz.resolve_local(@) {
         Unique(off) => Ok({ dt: @, offset: off, zone: tz })
@@ -254,12 +254,12 @@ export fn DateTime @to_zoned(tz TimeZone, disamb Disambiguation) -> Result[Zoned
 }
 
 /// Today's date in zone `tz` (ambient `Time`, mockable).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Date.today(tz TimeZone) Time -> Date =>
     Timestamp.now().to_zoned(tz).date()
 
 /// The current instant in zone `tz` (ambient `Time`, mockable).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime.now(tz TimeZone) Time -> ZonedDateTime =>
     Timestamp.now().to_zoned(tz)
 
@@ -271,7 +271,7 @@ export fn ZonedDateTime.now(tz TimeZone) Time -> ZonedDateTime =>
 /// Instant → calendar representation in the zone. Infallible: the Timestamp
 /// window (±292y from the epoch) with any ±18h offset lies deep inside the
 /// civil range (±999999y) — Q4.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Timestamp @to_zoned(tz TimeZone) -> ZonedDateTime {
     ro off = tz.offset_at(@)
     ro total_ns = @unix_nanos()
@@ -292,7 +292,7 @@ export fn Timestamp @to_zoned(tz TimeZone) -> ZonedDateTime {
 
 /// Calendar instant → Timestamp. `Err(RangeOverflow)` outside the ±292y window (Q4).
 /// The instant is determined by the value itself (the offset is stored) — no zone resolve needed.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @to_timestamp() -> Result[Timestamp, DateError] {
     ro l = local_seconds(@dt)
     ro inst_sec = l - (@offset.seconds() as i64)
@@ -305,7 +305,7 @@ export fn ZonedDateTime @to_timestamp() -> Result[Timestamp, DateError] {
 }
 
 /// The same instant in another zone → `Result` (Err outside the Timestamp window).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @with_zone(tz TimeZone) -> Result[ZonedDateTime, DateError] =>
     match @to_timestamp() {
         Ok(ts) => Ok(ts.to_zoned(tz))
@@ -320,14 +320,14 @@ export fn ZonedDateTime @with_zone(tz TimeZone) -> Result[ZonedDateTime, DateErr
 
 /// Calendar shift: `zoned + Period(days:1)` across DST — the same wall-time
 /// (23/25h elapsed). Re-resolve with `Compatible`. **Trap** outside the range.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @plus(p Period) -> ZonedDateTime {
     ro moved = @dt + p
     moved.to_zoned(@zone, Compatible) ?? panic("ZonedDateTime arithmetic: + Period out of range")
 }
 
 /// Calendar shift backward.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @minus(p Period) -> ZonedDateTime {
     ro moved = @dt - p
     moved.to_zoned(@zone, Compatible) ?? panic("ZonedDateTime arithmetic: - Period out of range")
@@ -335,7 +335,7 @@ export fn ZonedDateTime @minus(p Period) -> ZonedDateTime {
 
 /// Elapsed shift: `zoned + Duration(24h)` — exactly 24h on the axis (the
 /// wall-time across DST will shift). **Trap** outside the Timestamp window (D317).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @plus_duration(d Duration) -> ZonedDateTime =>
     match @to_timestamp() {
         Ok(ts) => (ts + d).to_zoned(@zone)
@@ -343,7 +343,7 @@ export fn ZonedDateTime @plus_duration(d Duration) -> ZonedDateTime =>
     }
 
 /// Elapsed shift backward.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @minus_duration(d Duration) -> ZonedDateTime =>
     match @to_timestamp() {
         Ok(ts) => (ts - d).to_zoned(@zone)
@@ -356,7 +356,7 @@ export fn ZonedDateTime @minus_duration(d Duration) -> ZonedDateTime =>
 
 /// Compare BY INSTANT (not by wall-time): two ZonedDateTime are equal if
 /// they denote the same instant (regardless of the representation zone).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @compare(other ZonedDateTime) -> int {
     ro a = local_seconds(@dt) - (@offset.seconds() as i64)
     ro b = local_seconds(other.datetime()) - (other.offset().seconds() as i64)
@@ -369,7 +369,7 @@ export fn ZonedDateTime @compare(other ZonedDateTime) -> int {
 
 /// ISO/RFC-3339 style: `YYYY-MM-DDTHH:MM:SS±HH:MM`; for an Iana zone — plus an
 /// RFC-9557 suffix `[Europe/Moscow]` (lossless zone identity).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @to_iso() -> str {
     ro base = "${@dt.to_iso()}${@offset.to_iso()}"
     match @zone {
@@ -379,5 +379,5 @@ export fn ZonedDateTime @to_iso() -> str {
 }
 
 /// Display = the ISO form.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @to_str() -> str => @to_iso()

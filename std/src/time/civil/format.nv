@@ -32,61 +32,61 @@ type FmtItem enum
 
 /// Type-safe date/time format builder (Q3). Directives are methods, so the
 /// compiler catches typos at resolve time (unlike strftime/"2006").
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type DateTimeFormat {
     items []FmtItem
 }
 
 /// Empty format — filled in with fluent directives.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat.new() -> DateTimeFormat => { items: [] }
 
 /// Year, 4+ zero-padded digits (proleptic sign for negatives).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @year4() -> @ { @items.push(FYear4) }
 
 /// Month, 2 digits (01..12).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @month2() -> @ { @items.push(FMonth2) }
 
 /// Day of month, 2 digits (01..31).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @day2() -> @ { @items.push(FDay2) }
 
 /// Hour, 2 digits (00..23).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @hour2() -> @ { @items.push(FHour2) }
 
 /// Minute, 2 digits.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @minute2() -> @ { @items.push(FMinute2) }
 
 /// Second, 2 digits.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @second2() -> @ { @items.push(FSecond2) }
 
 /// Milliseconds, exactly 3 digits.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @frac3() -> @ { @items.push(FFrac3) }
 
 /// Month name ("Jan".."Dec", ASCII; localization out of scope, i18n-followup).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @month_name() -> @ { @items.push(FMonthName) }
 
 /// Weekday name ("Mon".."Sun").
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @weekday_name() -> @ { @items.push(FWeekdayName) }
 
 /// Literal (separators).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @lit(s str) -> @ { @items.push(FLit(s)) }
 
 /// Start of an optional section (parse: backtrack on non-match).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @opt_start() -> @ { @items.push(FOptStart) }
 
 /// End of an optional section.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat mut @opt_end() -> @ { @items.push(FOptEnd) }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -97,7 +97,7 @@ fn fmt_pad2(n int) -> str =>
     if n < 10 { "0${n}" } else { n.to_str() }
 
 /// Format a plain DateTime with the pattern.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat @format(dt DateTime) -> str {
     mut out = ""
     for item in @items {
@@ -125,7 +125,7 @@ export fn DateTimeFormat @format(dt DateTime) -> str {
 }
 
 /// Format a date (time directives yield midnight 00).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTimeFormat @format_date(d Date) -> str => @format(d.at_midnight())
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -191,7 +191,7 @@ fn apply_item(item FmtItem, s str, pos int, mut f FmtFields) -> Result[int, Pars
 /// Parse a string with the pattern (§1а form: `s.to_datetime_with(f)`).
 /// The collected fields go through the same strict validation as `Date.new`/
 /// `TimeOfDay.new` (Q9: «parses» == «constructs»).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_datetime_with(f DateTimeFormat) -> Result[DateTime, ParseDateTimeError] {
     mut fields FmtFields = { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, milli: 0 }
     mut pos = 0
@@ -246,7 +246,7 @@ export fn str @to_datetime_with(f DateTimeFormat) -> Result[DateTime, ParseDateT
 }
 
 /// Parse a date with the pattern (time directives allowed, discarded).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_date_with(f DateTimeFormat) -> Result[Date, ParseDateTimeError] =>
     match @to_datetime_with(f) {
         Ok(dt) => Ok(dt.date())
@@ -258,30 +258,30 @@ export fn str @to_date_with(f DateTimeFormat) -> Result[Date, ParseDateTimeError
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Display: the ISO form.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Date @display(mut f Fmt) -> () { f.write(@to_iso().bytes()) }
 
 /// Display: the ISO form.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeOfDay @display(mut f Fmt) -> () { f.write(@to_iso().bytes()) }
 
 /// Display: the ISO form.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @display(mut f Fmt) -> () { f.write(@to_iso().bytes()) }
 
 /// Display: the ISO/RFC-9557 form.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ZonedDateTime @display(mut f Fmt) -> () { f.write(@to_iso().bytes()) }
 
 /// Display: ISO PnYnMnD.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @display(mut f Fmt) -> () { f.write(@to_iso().bytes()) }
 
 /// Display: Z / ±HH:MM[:SS].
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Offset @display(mut f Fmt) -> () { f.write(@to_iso().bytes()) }
 
 /// Display: RFC-3339 UTC — the full-datetime view of `Timestamp` (closes
 /// dependency 175: no longer a raw count of nanoseconds).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Timestamp @display(mut f Fmt) -> () { f.write(@to_rfc3339().bytes()) }

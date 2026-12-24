@@ -29,7 +29,7 @@
 module time.cron
 
 /// Errors when parsing a cron expression.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ParseCronError enum
     | InvalidFieldCount { actual int }
     | InvalidValue { field str, value str }
@@ -41,7 +41,7 @@ type CronField {
 }
 
 /// Parsed cron expression — 5 fields (minute/hour/day-of-month/month/day-of-week).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type CronExpr {
     minute     CronField
     hour       CronField
@@ -51,7 +51,7 @@ export type CronExpr {
 }
 
 /// A time-point for cron matching. Usually decoded from a Timestamp.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type CronTime {
     minute    int             // 0..59
     hour      int             // 0..23
@@ -76,7 +76,7 @@ export type CronTime {
 /// ```nova
 /// ro cron = "*/15 9-17 * * 1-5".to_cron()!!  // every 15 min, 9-17h, weekdays
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_cron() -> Result[CronExpr, ParseCronError] {
     ro fields = @trim_ascii().split(" ")
     // Удалить пустые (multiple spaces)
@@ -207,7 +207,7 @@ fn dedup_sort(xs []int) -> []int {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// True if the CronTime matches the expression (all 5 fields match).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn CronExpr @matches(t CronTime) -> bool =>
     field_contains(@minute, t.minute)
     && field_contains(@hour, t.hour)

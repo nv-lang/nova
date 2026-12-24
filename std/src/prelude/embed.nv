@@ -25,7 +25,7 @@ module prelude.embed
 /// One embedded record: a relative POSIX path + file bytes (a zero-copy
 /// view over static rodata). Constructed ONLY by the compiler
 /// (`embed_dir`) — carries no invariants by itself, the field is public.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type EmbeddedEntry {
     path str      // относительный POSIX-путь от embed-корня, case-sensitive
     data []u8     // содержимое файла, нулевая копия (вид над .rodata)
@@ -34,7 +34,7 @@ export type EmbeddedEntry {
 /// Immutable embedded folder: a path→bytes map. Entries are sorted by
 /// `path` (the invariant is guarded by `EmbeddedDir.new` + the priv field —
 /// D412 amendment, Plan 210). Zero copy of the payloads.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type EmbeddedDir {
     priv entries []EmbeddedEntry   // ОТСОРТИРОВАНЫ по path (бинарный поиск); priv (D281) —
                                    // извне только через EmbeddedDir.new → инвариант ненарушим

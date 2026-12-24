@@ -22,7 +22,7 @@ export type Source value {
     ro should_fail bool     // simulated upstream failure (503/timeout-shaped)
 }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Source.new(id str, detail str, sub_count int, latency_ms int, should_fail bool) -> Source =>
     { id, detail, sub_count, latency_ms, should_fail }
 
@@ -40,7 +40,7 @@ export type AggError enum
     | Upstream(str)     // simulated/real upstream failure — carries the source id
     | Transport(str)    // Net-effect error surfaced as text (NetError.to_str())
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn AggError @to_str() -> str {
     match @ {
         Upstream(id)  => "upstream failure: ${id}"
@@ -69,15 +69,15 @@ export type TaskResult value {
     ro elapsed_ms int
 }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TaskResult @is_done() -> bool =>
     match @status { Done(_) => true, Failed(_) => false, Cancelled => false }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TaskResult @is_failed() -> bool =>
     match @status { Done(_) => false, Failed(_) => true, Cancelled => false }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TaskResult @is_cancelled() -> bool =>
     match @status { Done(_) => false, Failed(_) => false, Cancelled => true }
 
@@ -96,7 +96,7 @@ export type Report value {
 /// Build a `Report` from settled task results + measured wall time. The
 /// sequential estimate is the sum of every lane's own elapsed time — the
 /// "×N faster" HUD figure. Method on source (not static conversion).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn []TaskResult @to_report(wall_ms int) -> Report {
     mut done = 0
     mut failed = 0

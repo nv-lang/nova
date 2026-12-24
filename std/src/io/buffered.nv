@@ -30,14 +30,14 @@ const DEFAULT_BUF_CAP = 8192
 /// triggering function must declare (D432 §1) or `E_D432_CLEANUP_EFFECT_NOT_DECLARED`
 /// fires at compile time. Explicit `@close()` still works and disarms
 /// auto-cleanup (D432 §4).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type BufWriter[W Write] consume priv {
     mut inner W
     mut buf []u8
 }
 
 /// Wrap `inner` in a buffer.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BufWriter[W].new(inner W) -> Self => { inner, buf: []u8.new() }
 
 // Flush the internal buffer to the inner sink (non-consuming helper). Forwards
@@ -56,7 +56,7 @@ fn BufWriter[W Write] mut @drain() -> Result[(), IoError] {
 
 /// io.Write: buffer `data`, draining to the inner sink whenever the buffer
 /// grows past `DEFAULT_BUF_CAP`. Always accepts the whole slice.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BufWriter[W Write] mut @write(data []u8) -> Result[int, IoError] {
     @buf.append(data)
     if @buf.len() >= DEFAULT_BUF_CAP {
@@ -75,7 +75,7 @@ export fn BufWriter[W Write] mut @write(data []u8) -> Result[int, IoError] {
 // `BufWriter` is an `io.Write`, that bridges text→bytes just the same.)
 
 /// io.Write: flush the buffer, then flush the inner sink.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BufWriter[W Write] mut @flush() -> Result[(), IoError] {
     match @drain() {
         Ok(())  => @inner.flush()
@@ -88,7 +88,7 @@ export fn BufWriter[W Write] mut @flush() -> Result[(), IoError] {
 /// through the caller's signature); the flush error is returned, never lost.
 /// After `@close` the `BufWriter` cannot be used again (double-close is a
 /// compile error).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BufWriter[W Write] consume @close() -> Result[(), IoError] {
     ro result = @flush()
     consume @
@@ -102,7 +102,7 @@ export fn BufWriter[W Write] consume @close() -> Result[(), IoError] {
 /// `@close`/`@flush`/`@write` above, all effect-free in their OWN
 /// signature — the inner `W`'s effect, if any, surfaces transitively at
 /// monomorphisation, same as every other `BufWriter[W]` method).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BufWriter[W Write] consume @cleanup(_outcome ScopeOutcome) Fail[IoError] -> () {
     @close()!!
 }
@@ -112,7 +112,7 @@ export fn BufWriter[W Write] consume @cleanup(_outcome ScopeOutcome) Fail[IoErro
 /// Buffering wrapper over an inner `io.Read`. Serves reads from an internal
 /// buffer, refilling in `DEFAULT_BUF_CAP` chunks — amortises the per-`@read`
 /// cost of many small reads. Is itself an `io.Read`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type BufReader[R Read] priv {
     mut inner R
     mut buf []u8
@@ -120,7 +120,7 @@ export type BufReader[R Read] priv {
 }
 
 /// Wrap `inner` in a read buffer.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BufReader[R].new(inner R) -> Self => { inner, buf: []u8.new(), pos: 0 }
 
 // Refill the buffer from the inner reader when exhausted. Returns the number of
@@ -147,7 +147,7 @@ fn BufReader[R Read] mut @refill() -> Result[int, IoError] {
 
 /// io.Read: serve up to `buf.len()` bytes from the internal buffer, refilling
 /// from the inner reader when empty. `Ok(0)` (non-empty `buf`) = EOF.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BufReader[R Read] mut @read(mut buf []u8) -> Result[int, IoError] {
     ro want = buf.len()
     if want == 0 { return Ok(0) }

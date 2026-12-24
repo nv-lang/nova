@@ -300,5 +300,5 @@ export import std.runtime.string.{pad_left, pad_right, repeat, replace, compare,
 ///     (`Finished`/`Aborted`, not the D455 working-proposal
 ///     `Done`/`Cancelled` — both collide with existing global variant
 ///     names, see std/prelude/concurrency.nv header) pending owner amendment.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const PRELUDE_VERSION = 21

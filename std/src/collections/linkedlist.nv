@@ -39,7 +39,7 @@ module collections.linkedlist
 ///
 /// - `[Deque]` — an array-based double-ended queue
 /// - `[Queue]` — a two-array FIFO queue
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type LinkedList[T] enum
     | Empty
     | indirect Cons(T, LinkedList[T])
@@ -49,7 +49,7 @@ export type LinkedList[T] enum
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Create an empty list.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T].new() -> Self => Empty
 
 /// Build a list from an array. Order is preserved.
@@ -60,7 +60,7 @@ export fn LinkedList[T].new() -> Self => Empty
 /// ro l = LinkedList[int].from_array([1, 2, 3])
 /// assert(l.head() == Some(1))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T].from_array(xs []T) -> Self {
     mut acc = Empty
     mut i = xs.len() - 1
@@ -78,7 +78,7 @@ export fn LinkedList[T].from_array(xs []T) -> Self {
 /// protocol — the latter is erased to `void*` in a mono'd generic body, and
 /// `for-in` could not recover the iterator's C type. An array iterates
 /// correctly for any element type.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T].from_iter(items []T) -> Self {
     // Prepend каждый элемент → получаем обратный список (O(1) на шаг).
     // Затем reverse — суммарно O(n), без вспомогательного массива.
@@ -94,7 +94,7 @@ export fn LinkedList[T].from_iter(items []T) -> Self {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Length of the list. O(n).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @len() -> int =>
     match @ {
         Empty       => 0
@@ -102,7 +102,7 @@ export fn LinkedList[T] @len() -> int =>
     }
 
 /// Returns `true` if the list is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @is_empty() -> bool =>
     match @ {
         Empty    => true
@@ -110,7 +110,7 @@ export fn LinkedList[T] @is_empty() -> bool =>
     }
 
 /// The first element, or `None` for an empty list.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @head() -> Option[T] =>
     match @ {
         Empty       => None
@@ -118,7 +118,7 @@ export fn LinkedList[T] @head() -> Option[T] =>
     }
 
 /// The list without its first element. Returns `Empty` for an empty list.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @tail() -> Self =>
     match @ {
         Empty       => Empty
@@ -130,14 +130,14 @@ export fn LinkedList[T] @tail() -> Self =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Prepend an element to the list. O(1).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @prepend(x T) -> Self =>
     Cons(x, @)
 
 /// Append an element to the end of the list. O(n).
 ///
 /// For frequent appends, prefer `[]T`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @append(x T) -> Self =>
     match @ {
         Empty       => Cons(x, Empty)
@@ -149,7 +149,7 @@ export fn LinkedList[T] @append(x T) -> Self =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Reverse the element order. O(n) via an accumulator without recursion.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @reversed() -> Self {
     mut acc = Empty
     mut cur = @
@@ -167,7 +167,7 @@ export fn LinkedList[T] @reversed() -> Self {
 }
 
 /// Apply a function to each element, returning a new list. O(n).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @map[U](f fn(T) -> U) -> LinkedList[U] =>
     match @ {
         Empty       => Empty
@@ -175,7 +175,7 @@ export fn LinkedList[T] @map[U](f fn(T) -> U) -> LinkedList[U] =>
     }
 
 /// Return a list of the elements for which `pred` returns `true`. O(n).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @filter(pred fn(T) -> bool) -> Self =>
     match @ {
         Empty       => Empty
@@ -191,7 +191,7 @@ export fn LinkedList[T] @filter(pred fn(T) -> bool) -> Self =>
 /// ro l = LinkedList[int].from_array([1, 2, 3, 4])
 /// assert(l.fold(0, |acc, x| acc + x) == 10)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @fold[A](init A, f fn(A, T) -> A) -> A =>
     match @ {
         Empty       => init
@@ -203,7 +203,7 @@ export fn LinkedList[T] @fold[A](init A, f fn(A, T) -> A) -> A =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Concatenation `a + b`. O(len(a)).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn LinkedList[T] @plus(other Self) -> Self =>
     match @ {
         Empty       => other

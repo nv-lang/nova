@@ -956,10 +956,14 @@ path, file-or-dir, recurse-by-default.
 
 ## D96. Синтаксис атрибутов — `#name` без квадратных скобок
 <a name="current-d96"></a>
-<!-- feature: syntax; revised-by: D520; revises: - -->
+<!-- feature: syntax; revised-by: D520 D524; revises: - -->
 
 > **Дополнено [D520](03-syntax.md#current-d520)** (2026-12-24): атрибуты
 > разрешены также перед полем записи, и библиотека может объявить свой атрибут.
+>
+> **Дополнено [D524](03-syntax.md#current-d524)** (2026-12-24): именованный
+> аргумент атрибута пишется `имя: значение`; запись `имя = значение`
+> отвергается `E_ATTR_ARGUMENT_EQUALS`.
 
 ### Что
 
@@ -1117,6 +1121,12 @@ expressions. У Nova ни одной из этих причин нет.
 ---
 
 ## D105. Doc-атрибуты
+<a name="current-d105"></a>
+<!-- feature: syntax; revised-by: D524; revises: - -->
+
+> **Дополнено [D524](03-syntax.md#current-d524)** (2026-12-24): именованный
+> аргумент пишется `имя: значение` — `#stable(since: "1.0")`; запись с `=`
+> отвергается `E_ATTR_ARGUMENT_EQUALS`. `#since` — только `#since("X.Y")`.
 
 > **Status:** active (spec). Реализация — [Plan 45](../../docs/plans/45-nova-doc.md) Ф.3.
 >
@@ -1134,17 +1144,17 @@ runtime — игнорирует.
 
 | Атрибут | Targets | Назначение |
 |---|---|---|
-| `#deprecated(since = "X", note = "...", until = "Y"?)` | item | Помечает item как deprecated; lint на use-сайтах. |
+| `#deprecated(since: "X", note: "...", until: "Y"?)` | item | Помечает item как deprecated; lint на use-сайтах. |
 | `#since("X.Y")` | item | Записывает версию появления (информационно). |
-| `#stable(since = "X.Y"?)` | item, module | Stable API. |
-| `#unstable(feature = "name")` | item, module | Unstable за named feature-флагом. |
-| `#experimental(note = "..."?)` | item, module | Proof-of-concept; ожидайте breaking changes. |
+| `#stable(since: "X.Y"?)` | item, module | Stable API. |
+| `#unstable(feature: "name")` | item, module | Unstable за named feature-флагом. |
+| `#experimental(note: "..."?)` | item, module | Proof-of-concept; ожидайте breaking changes. |
 | `#hide_doc` | item | Item exported, но скрыт из `nova doc` output'а. |
 | `#doc_alias("alt-name", ...)` | item | Search-aliases (HTML/JSON search index). |
 | `#doc(inline)` / `#doc(no_inline)` | re-export item | Рендерить re-exported target inline у re-export site (`inline`) либо только ссылкой (`no_inline`). |
-| `#doc(summary = "...")` | item | Override автоматического first-sentence summary. |
-| `#doc(section = "Name")` | item | Поместить item в custom section module rendering (advanced; opt-in MVP). |
-| `#doc(test_handlers = "path.to.handlers")` | module, item | Зарегистрировать handler'ы, автоматически wrap'ируемые вокруг doc-test'ов. |
+| `#doc(summary: "...")` | item | Override автоматического first-sentence summary. |
+| `#doc(section: "Name")` | item | Поместить item в custom section module rendering (advanced; opt-in MVP). |
+| `#doc(test_handlers: "path.to.handlers")` | module, item | Зарегистрировать handler'ы, автоматически wrap'ируемые вокруг doc-test'ов. |
 
 ### Синтаксис
 
@@ -1153,13 +1163,13 @@ runtime — игнорирует.
 key-value форма принимает перечисленные параметры.
 
 ```nova
-#deprecated(since = "0.4.0", note = "use [open_buffered] instead")
+#deprecated(since: "0.4.0", note: "use [open_buffered] instead")
 fn open(path str) Net -> File => ...
 
-#stable(since = "1.0.0")
+#stable(since: "1.0.0")
 type Connection { ... }
 
-#unstable(feature = "channel_select")
+#unstable(feature: "channel_select")
 fn select_or_default[T](chs []ChanReader[T]) -> T = ...
 
 #hide_doc
@@ -1171,7 +1181,7 @@ fn allocate(n int) -> []u8 = ...
 #doc(inline)
 export import std.collections.range.{Range}
 
-#doc(summary = "Compute SHA-256 hash of the input bytes.")
+#doc(summary: "Compute SHA-256 hash of the input bytes.")
 fn sha256(data []u8) -> [32]u8 = ...
 ```
 
@@ -1190,7 +1200,7 @@ fn sha256(data []u8) -> [32]u8 = ...
   - `nova doc` рендерит deprecation-баннер и включает `since`, `until`,
     `note` в JSON output.
 - Поле `note` ДОЛЖНО содержать intra-doc link на замену
-  (`note = "use [foo.bar] instead"`); lint `deprecated-without-link`
+  (`note: "use [foo.bar] instead"`); lint `deprecated-without-link`
   warning'ит при отсутствии.
 
 #### `#since(version)`
@@ -1204,12 +1214,12 @@ fn sha256(data []u8) -> [32]u8 = ...
 
 Три mutually-exclusive tier'а. Item может нести **не более одного**.
 
-- `#stable(since = "...")` — committed API. `since` рекомендован;
+- `#stable(since: "...")` — committed API. `since` рекомендован;
   default `unknown`.
-- `#unstable(feature = "name")` — opt-in через feature-флаг на этапе
+- `#unstable(feature: "name")` — opt-in через feature-флаг на этапе
   билда (Plan 42.12, прецедент — `#cfg(feature.name)`). Use-сайт вне
   `#cfg(feature.name)`-скоупа — hard error.
-- `#experimental(note = "...")` — proof-of-concept. Use-сайты эмитят
+- `#experimental(note: "...")` — proof-of-concept. Use-сайты эмитят
   warning. `note` ДОЛЖЕН описывать, что может измениться.
 
 **Propagation:** module-level stability tier пропагируется на items
@@ -1242,7 +1252,7 @@ fn sha256(data []u8) -> [32]u8 = ...
 - `#doc(no_inline)` (default для cross-package re-export'ов):
   короткий стаб «re-export of `path.to.original`» с link'ом.
 
-#### `#doc(summary = "...")`
+#### `#doc(summary: "...")`
 
 - Override automatic first-sentence summary extraction.
 - Plain string; markdown — только inline-code (через backtick) и
@@ -1250,7 +1260,7 @@ fn sha256(data []u8) -> [32]u8 = ...
 - Используется, когда первое предложение doc-body — не лучший
   summary (например, начинается с setup-clause).
 
-#### `#doc(section = "Name")`
+#### `#doc(section: "Name")`
 
 - Помещает item в custom section module rendering.
 - Default-секции (`Functions`, `Types`, `Constants`, ...) узнаются;
@@ -1258,7 +1268,7 @@ fn sha256(data []u8) -> [32]u8 = ...
 - **Plan 45 MVP:** распознаётся parser'ом, игнорируется в рендеринге
   (item помещается в default-секцию). Полный рендеринг — Plan 45.A.
 
-#### `#doc(test_handlers = "path.to.handlers")`
+#### `#doc(test_handlers: "path.to.handlers")`
 
 - Module-level или item-level.
 - При присутствии все doc-test'ы в scope'е автоматически
@@ -1410,7 +1420,7 @@ Cross-module doc-test'ы на re-export'ах сохраняют privacy-scope
 
 ### Setup через `#doc(test_handlers)`
 
-[D105](#d105-doc-attributes) определяет атрибут `#doc(test_handlers =
+[D105](#d105-doc-attributes) определяет атрибут `#doc(test_handlers:
 "path")`. При применении к модулю или item'у все doc-test'ы в scope'е
 неявно оборачиваются:
 

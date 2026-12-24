@@ -31,7 +31,7 @@ module std.io
 /// Zig-style per-op error sets were considered and REJECTED: exact
 /// per-operation error unions need error-union infrastructure and fragment
 /// handling; Nova takes the Rust model — one open kind + `raw_os` + `source`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ErrorKind enum
     | NotFound | PermissionDenied | AlreadyExists | NotADirectory | IsADirectory | DirectoryNotEmpty
     | WouldBlock | Interrupted | UnexpectedEof | WriteZero | InvalidInput | InvalidData
@@ -52,7 +52,7 @@ export type ErrorKind enum
 /// form was a codegen workaround for the value-record-in-`Result`-error mono gap;
 /// that gap is now closed — the protocol vtable forward-declares the referenced
 /// `NovaRes_<ok>_NovaValue_IoError` mono, so the canonical `value` form compiles.)
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type IoError value {
     ro kind ErrorKind
     ro raw_os int
@@ -63,13 +63,13 @@ export type IoError value {
 
 /// Leaf error with a categorised kind and an operation name. `raw_os = 0`
 /// (Nova-synthesised, no OS code).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IoError.new(kind ErrorKind, op str) -> IoError =>
     { kind, raw_os: 0, op }
 
 /// Error carrying a raw OS code. `kind` is the categorised projection of
 /// `raw_os` (see `kind_from_errno`); `raw_os` is preserved for exact reporting.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IoError.from_os(raw_os int, op str) -> IoError =>
     { kind: kind_from_errno(raw_os), raw_os, op }
 
@@ -77,7 +77,7 @@ export fn IoError.from_os(raw_os int, op str) -> IoError =>
 
 /// True when this error is `Interrupted` (EINTR) — the retry signal for the std
 /// loop helpers (`read_exact`/`write_all`/`read_to_end`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IoError @is_interrupted() -> bool => match @kind { Interrupted => true, _ => false }
 
 // ─── errno → ErrorKind projection (best-effort; raw_os authoritative) ───
@@ -88,7 +88,7 @@ export fn IoError @is_interrupted() -> bool => match @kind { Interrupted => true
 /// `Other`. `raw_os` on the `IoError` stays
 /// authoritative, so a platform-specific miss only coarsens `kind`, never loses
 /// information. Mirrors Rust `sys::decode_error_kind`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn kind_from_errno(code int) -> ErrorKind {
     match code {
         1  => PermissionDenied       // EPERM
@@ -113,7 +113,7 @@ export fn kind_from_errno(code int) -> ErrorKind {
 
 /// Human-readable, lowercase description (no trailing newline). Includes the
 /// operation and raw OS code when present.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IoError @to_str() -> str {
     // The local's name is collision-proofed: a plain `base` here leaks into
     // the flat CU-wide var_types once the prelude imports std.io (task 144)
@@ -130,7 +130,7 @@ export fn IoError @to_str() -> str {
 }
 
 /// Lowercase description of a bare `ErrorKind`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn kind_to_str(k ErrorKind) -> str {
     match k {
         NotFound            => "entity not found"

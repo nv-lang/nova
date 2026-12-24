@@ -7,8 +7,8 @@ module standalone.d520_field_example
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
-    #ui(label = "task.title", order = 1)
-    #ui(hidden = false)
+    #ui(label: "task.title", order: 1)
+    #ui(hidden: false)
     title str
     #ui
     internal str

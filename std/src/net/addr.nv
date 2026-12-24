@@ -26,7 +26,7 @@ module std.net
 /// ro ap = "127.0.0.1:9090".to_socket_addr()!!
 /// ro aw = SocketAddr.any(8080)            // 0.0.0.0:8080, ALL interfaces
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type SocketAddr value priv { raw []u8 }
 
 // Byte size of the C `NovaNetAddr` POD image the value wraps:
@@ -53,7 +53,7 @@ fn SocketAddr @ptr() -> *() => @raw.ptr() as *()
 /// (`70000 as u16` == 4464 — the server comes up on the WRONG port with no
 /// diagnostic). `int` + `requires` fails loudly, at the right place; for a
 /// literal port the contract is proved statically, zero runtime cost.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr.loopback(port int) -> SocketAddr
     requires port >= 0 && port <= 0xffff
 {
@@ -64,7 +64,7 @@ export fn SocketAddr.loopback(port int) -> SocketAddr
 
 /// Create IPv6 loopback address [::1]:port. See [`SocketAddr.loopback`] for
 /// why `port` is `int`, not `u16`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr.loopback_v6(port int) -> SocketAddr
     requires port >= 0 && port <= 0xffff
 {
@@ -75,7 +75,7 @@ export fn SocketAddr.loopback_v6(port int) -> SocketAddr
 
 /// Create IPv4 address from dotted-quad octets. See [`SocketAddr.loopback`]
 /// for why `port` is `int`, not `u16`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr.v4(a u8, b u8, c u8, d u8, port int) -> SocketAddr
     requires port >= 0 && port <= 0xffff
 {
@@ -88,7 +88,7 @@ export fn SocketAddr.v4(a u8, b u8, c u8, d u8, port int) -> SocketAddr
 /// interfaces (Go `net.Listen("tcp", ":port")` / nginx convention), **NOT**
 /// loopback. Use [`SocketAddr.loopback`] for a localhost-only bind (also see
 /// there for why `port` is `int`, not `u16`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr.any(port int) -> SocketAddr
     requires port >= 0 && port <= 0xffff
 {
@@ -99,7 +99,7 @@ export fn SocketAddr.any(port int) -> SocketAddr
 
 /// Create IPv6 "any interface" address [::]:port — mirrors [`SocketAddr.any`]
 /// for IPv6; **NOT** loopback (see [`SocketAddr.loopback_v6`]).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr.any_v6(port int) -> SocketAddr
     requires port >= 0 && port <= 0xffff
 {
@@ -118,7 +118,7 @@ export fn SocketAddr.any_v6(port int) -> SocketAddr
 /// string). Pure — parses a literal, no DNS / no I/O. Canon `x.to_*()`
 /// conversion from a `ro`-source (a static-door twin was considered and
 /// retracted).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_socket_addr() -> Result[SocketAddr, NetError] {
     mut b = addr_image()
     ro code = unsafe { net_addr_parse(@ptr(), @byte_len(), b.ptr()) }
@@ -131,19 +131,19 @@ export fn str @to_socket_addr() -> Result[SocketAddr, NetError] {
 /// the port type is `int` on the whole public surface (the `u16` C image is
 /// an FFI-boundary detail, widened here on the way out; no truncation risk
 /// widening `u16` -> `int`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr @port() -> int => unsafe { net_addr_port(@ptr()) as int }
 
 /// Return `true` if this is an IPv4 address.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr @is_v4() -> bool => unsafe { net_addr_is_v4(@ptr()) }
 
 /// Return `true` if this is an IPv6 address.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr @is_v6() -> bool => unsafe { net_addr_is_v6(@ptr()) }
 
 /// Get the host IP as a human-readable string (v4 dotted-decimal / v6 hex).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr @ip() -> str {
     mut buf []u8 = []u8.new()
     buf.resize(64, 0 as u8)
@@ -157,7 +157,7 @@ export fn SocketAddr @ip() -> str {
 }
 
 /// Return a human-readable "host:port" string (v6: "[host]:port").
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SocketAddr @to_str() -> str {
     mut buf []u8 = []u8.new()
     buf.resize(128, 0 as u8)

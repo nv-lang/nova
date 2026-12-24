@@ -853,3 +853,5 @@ the guarantee. Separate effects in a type argument with spaces, as in
 own row can contain a restriction.
 [Effects](effects.md) · [D63](decisions/04-effects.md#current-d63) ·
 [D448](decisions/04-effects.md#current-d448) → [D493](decisions/04-effects.md#current-d493)
+
+The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.

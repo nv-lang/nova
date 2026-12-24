@@ -47,7 +47,7 @@ import std.time.duration.{Timestamp}
 //   - realpath returns the canonical path directly from the resolving call.
 //   - scandir is handle-based: scandir_open/next/name/kind/close all take the
 //     stream handle explicitly.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Fs effect {
     // File lifecycle + positioned/sequential I/O (n / fd / 0, or -errno).
     fn open_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, IoError]
@@ -94,7 +94,7 @@ export type Fs effect {
 /// the raw kind code rather than an enum — an enum `File` variant would collide
 /// with the `File` type in this module. `symlink` is only observed via
 /// `lstat`/`symlink_metadata` (plain `stat` follows links).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type FileType value {
     ro k int
 }
@@ -103,22 +103,22 @@ export type FileType value {
 fn file_type_of(kind int) -> FileType => { k: kind }
 
 /// True for a regular file.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn FileType @is_file() -> bool => @k == KIND_FILE
 
 /// True for a directory.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn FileType @is_dir() -> bool => @k == KIND_DIR
 
 /// True for a symbolic link.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn FileType @is_symlink() -> bool => @k == KIND_SYMLINK
 
 // ─── Permissions ──
 
 /// Portable file permissions. Everywhere: a `readonly` bit. On Unix additionally
 /// the raw `mode` bits (`@mode()`); on Windows only `readonly` is meaningful.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Permissions value {
     ro read_only bool
     ro mode int
@@ -127,21 +127,21 @@ export type Permissions value {
 /// Build permissions from a Unix mode (`0o644`, …). Read-only is derived from
 /// the absence of any owner-write bit. (`readonly` is a reserved keyword — the
 /// field is `read_only`.)
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Permissions.from_mode(mode int) -> Permissions =>
     { read_only: (mode & 0o200) == 0, mode }
 
 /// True when the file cannot be written without a permission change.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Permissions @is_readonly() -> bool => @read_only
 
 /// The raw Unix mode bits (meaningful on POSIX; on Windows only the write bit is
 /// synthesised from the read-only flag).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Permissions @mode() -> int => @mode
 
 /// A copy with the read-only flag set/cleared (toggles the owner-write bits).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Permissions @with_readonly(ro_flag bool) -> Permissions {
     ro newmode = if ro_flag { @mode & 0o577 } else { @mode | 0o200 }
     Permissions { read_only: ro_flag, mode: newmode }
@@ -152,7 +152,7 @@ export fn Permissions @with_readonly(ro_flag bool) -> Permissions {
 /// File metadata (`stat`). A heap record so it flows through the `Fs` vtable as a
 /// pointer. Timestamps are `Option[Timestamp]` — `None` on platforms that do not
 /// record a given stamp (e.g. no birth time).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Metadata {
     ro kind FileType
     ro size int
@@ -163,44 +163,44 @@ export type Metadata {
 }
 
 /// Build metadata from raw stat fields (fs.c accessors / mock node).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Metadata.new(kind int, size int, mode int, mtime_ns i64, atime_ns i64, ctime_ns i64) -> Metadata =>
     { kind: file_type_of(kind), size, mode, mtime_ns, atime_ns, ctime_ns }
 
 /// The file kind.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Metadata @file_type() -> FileType => @kind
 
 /// True for a regular file.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Metadata @is_file() -> bool => @kind.is_file()
 
 /// True for a directory.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Metadata @is_dir() -> bool => @kind.is_dir()
 
 /// True for a symbolic link (only via `symlink_metadata`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Metadata @is_symlink() -> bool => @kind.is_symlink()
 
 /// File size in bytes.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Metadata @len() -> int => @size
 
 /// Portable permissions view.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Metadata @permissions() -> Permissions => Permissions.from_mode(@mode)
 
 /// Last-modification time, or `None` when unavailable.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Metadata @modified() -> Option[Timestamp] => Some(@mtime_ns.to_unix_nanos())
 
 /// Last-access time, or `None` when unavailable.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Metadata @accessed() -> Option[Timestamp] => Some(@atime_ns.to_unix_nanos())
 
 /// Creation/birth time, or `None` when the platform does not record it.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Metadata @created() -> Option[Timestamp] {
     if @ctime_ns > (0 as i64) { Some(@ctime_ns.to_unix_nanos()) } else { None }
 }
@@ -210,41 +210,41 @@ export fn Metadata @created() -> Option[Timestamp] {
 /// One entry yielded by `read_dir`. Carries the entry `name` (a `Path` relative
 /// to the scanned directory) and its `file_type` (from the dirent, no extra
 /// `stat` — like Rust `DirEntry::file_type`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type DirEntry {
     ro name Path
     ro kind FileType
 }
 
 /// Build a DirEntry from a raw scandir name + kind code.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirEntry.new(name []u8, kind int) -> DirEntry =>
     { name: Path.from_bytes(name), kind: file_type_of(kind) }
 
 /// The bare entry name (no directory prefix).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirEntry @file_name() -> Path => @name
 
 /// The entry name as a string, or `None` if it is not valid UTF-8.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirEntry @name_str() -> Option[str] => @name.to_str()
 
 /// The entry kind.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirEntry @file_type() -> FileType => @kind
 
 /// True for a directory entry.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirEntry @is_dir() -> bool => @kind.is_dir()
 
 /// True for a regular-file entry.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirEntry @is_file() -> bool => @kind.is_file()
 
 /// True for a symlink entry.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirEntry @is_symlink() -> bool => @kind.is_symlink()
 
 /// The entry's full path, joining its name onto `dir`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirEntry @path(dir Path) -> Path => dir.join_path(@name)

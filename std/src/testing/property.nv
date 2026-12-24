@@ -33,7 +33,7 @@ module testing.property
 
 /// Property-based test config. Defaults: 100 cases, 1000 shrink steps, seed=0
 /// (use ambient Random handler).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type PropertyConfig {
     ro num_tests int
     ro max_shrink_steps int
@@ -41,7 +41,7 @@ export type PropertyConfig {
 }
 
 /// Default PropertyConfig (100 cases, 1000 shrink, seed=0).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn PropertyConfig.default() -> PropertyConfig =>
     {
         num_tests: 100,
@@ -50,20 +50,20 @@ export fn PropertyConfig.default() -> PropertyConfig =>
     }
 
 /// Thrown from `assert_prop` on failure. The runner catches it and starts shrinking.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type PropertyFailed {
     ro message str
     ro context str
 }
 
 /// Create PropertyFailed with a message. The context is filled in by the runner.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn PropertyFailed.new(msg str) -> PropertyFailed =>
     { message: msg, context: "" }
 
 /// Property-test assertion. Throws PropertyFailed on false — the runner catches it +
 /// shrinks it (vs. a plain `assert(...)` which panics without shrinking).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn assert_prop(cond bool) Fail[PropertyFailed] -> () { // [M-lint-findings-fail-public-signature]
     if !cond {
         throw PropertyFailed.new("property predicate failed")
@@ -71,7 +71,7 @@ export fn assert_prop(cond bool) Fail[PropertyFailed] -> () { // [M-lint-finding
 }
 
 /// Like `assert_prop` but with a custom message.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn assert_prop_msg(cond bool, msg str) Fail[PropertyFailed] -> () { // [M-lint-findings-fail-public-signature]
     if !cond {
         throw PropertyFailed.new(msg)
@@ -82,7 +82,7 @@ export fn assert_prop_msg(cond bool, msg str) Fail[PropertyFailed] -> () { // [M
 ///
 /// `generate()` — a pure function from the ambient Random → a value `T`.
 /// `shrink(v)` — an iterator of "smaller" variants for bisection on failure.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Generator[T] protocol {
     @generate() Random -> T
     @shrink(value T) -> []T
@@ -93,24 +93,24 @@ export type Generator[T] protocol {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Uniform int generator in the range `[min, max]`. Shrinks toward 0 / the bounds.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type IntGen {
     ro min int
     ro max int
 }
 
 /// Create IntGen with a custom range.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IntGen.new(min int, max int) -> IntGen =>
     { min, max }
 
 /// Default IntGen — `[-1000, 1000]` (typical for tests).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IntGen.default() -> IntGen =>
     IntGen.new(-1000, 1000)
 
 /// Generate a uniform int in `[min, max]`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IntGen @generate() Random -> int {
     ro range = @max - @min + 1
     ro raw = (Random.u64() as int)
@@ -118,7 +118,7 @@ export fn IntGen @generate() Random -> int {
 }
 
 /// Shrink int — towards 0, half, value±1.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IntGen @shrink(value int) -> []int {
     // Шринкаем к 0 — стандартная стратегия для интов
     mut steps []int = []
@@ -142,26 +142,26 @@ export fn IntGen @shrink(value int) -> []int {
 /// only empty record in the whole std. The `p_percent` field is an honest
 /// degree of freedom following the neighbors' pattern (IntGen min/max, StrGen max_len),
 /// an analogue of QuickCheck frequency.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type BoolGen {
     ro p_percent int
 }
 
 /// Create BoolGen — 50/50 true/false.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BoolGen.new() -> BoolGen => { p_percent: 50 }
 
 /// Create BoolGen with a given probability of true (in percent, 0..100).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BoolGen.with_percent(p int) -> BoolGen => { p_percent: p }
 
 /// Generate random bool (`p_percent`% true).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BoolGen @generate() Random -> bool =>
     (Random.u64() % 100) < (@p_percent as u64)
 
 /// Shrink bool — `true` → `false`, `false` → nothing.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn BoolGen @shrink(value bool) -> []bool {
     mut steps []bool = []
     if value { steps.push(false) }
@@ -169,23 +169,23 @@ export fn BoolGen @shrink(value bool) -> []bool {
 }
 
 /// Str generator — printable ASCII of length `[0, max_len]`. Shrinks toward "" / short prefixes.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type StrGen {
     ro max_len int
 }
 
 /// Create StrGen with a custom max length.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn StrGen.new(max_len int) -> StrGen =>
     { max_len }
 
 /// Default StrGen — max 64 chars.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn StrGen.default() -> StrGen =>
     StrGen.new(64)
 
 /// Generate random ASCII string `[0..max_len]`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn StrGen @generate() Random -> str {
     ro len = (Random.u64() as int).abs() % (@max_len + 1)
     consume buf = StringBuilder.new()
@@ -200,7 +200,7 @@ export fn StrGen @generate() Random -> str {
 }
 
 /// Shrink string — "" / half / one shorter.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn StrGen @shrink(value str) -> []str {
     mut steps []str = []
     ro len = value.byte_len()
@@ -220,24 +220,24 @@ export fn StrGen @shrink(value str) -> []str {
 /// protocol-typed values have NO runtime dispatch: `@elem.generate()`
 /// was emitted as NULL. The canon is a bounded generic (`G Generator[T]`, static
 /// dispatch on the concrete generator type, like `Vec@extend[S Iter[I], I Next[T]]`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ArrayGen[G Generator[T], T] {
     ro elem G
     ro max_len int
 }
 
 /// Create ArrayGen with a custom elem generator + max length.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ArrayGen[G, T].new(elem G, max_len int) -> ArrayGen[G, T] =>
     { elem, max_len }
 
 /// Default ArrayGen — max 32 elements.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ArrayGen[G, T].default(elem G) -> ArrayGen[G, T] =>
     ArrayGen[G, T].new(elem, 32)
 
 /// Generate a random `[]T` of length `[0, max_len]` (each elem via a nested generator).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ArrayGen[G, T] @generate() Random -> []T {
     ro len = (Random.u64() as int).abs() % (@max_len + 1)
     mut result []T = []
@@ -248,7 +248,7 @@ export fn ArrayGen[G, T] @generate() Random -> []T {
 }
 
 /// Shrink array — empty / halves / without the last.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ArrayGen[G, T] @shrink(value []T) -> [][]T {
     mut steps [][]T = []
     ro len = value.len()
@@ -350,14 +350,14 @@ fn shrink_loop[G Generator[T], T](gen G,
 ///     })
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn property[G Generator[T], T](gen G,
                       body fn(T) Fail[PropertyFailed] -> ()) Random Fail[PropertyFailed] -> () {
     property_with(gen, body, PropertyConfig.default())
 }
 
 /// Like `property` but with a custom `PropertyConfig` (num_tests/shrink_steps/seed).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn property_with[G Generator[T], T](gen G,
                             body fn(T) Fail[PropertyFailed] -> (),
                             cfg PropertyConfig) Random Fail[PropertyFailed] -> () {

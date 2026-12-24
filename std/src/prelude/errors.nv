@@ -62,7 +62,7 @@ module prelude.errors
 /// declaration MUST match exactly the 6 variants of the HardcodedBaseline
 /// entry (sum_schema_registry.rs:458-483). Extending the variant set
 /// requires an edition bump (Plan 62.F).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type RuntimeError enum
     | DivByZero
     | Overflow
@@ -91,7 +91,7 @@ export type RuntimeError enum
 /// Variants:
 ///   - `UnexpectedEnd { wanted int, available int }` — an attempt to read
 ///     `wanted` bytes when `available < wanted` remain.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ReadBufferError enum
     | UnexpectedEnd { wanted int, available int }
 
@@ -121,7 +121,7 @@ export type ReadBufferError enum
 /// fn first_word(s str) Fail[RuntimeNoneError] -> str =>
 ///     s.split(" ").next()!!
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type RuntimeNoneError
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -173,7 +173,7 @@ export type RuntimeNoneError
 ///     }
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type MultiError {
     ro primary str
     ro suppressed []str
@@ -181,16 +181,16 @@ export type MultiError {
 
 /// Returns primary (root cause) error — what was originally thrown before
 /// cleanup chain fired.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MultiError @primary() -> str => @primary
 
 /// Returns chain of suppressed errors (cleanup-fail during propagation),
 /// in LIFO order of firing (most-recently-fired first).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MultiError @suppressed() -> []str => @suppressed
 
 /// Render suppressed errors in storage order. A single error keeps its message.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MultiError @fmt_chain() -> str {
     if @suppressed.len() == 0 { return @primary }
     consume result = StringBuilder.new().append("primary: ").append(@primary)
@@ -207,7 +207,7 @@ export fn MultiError @fmt_chain() -> str {
 /// Plan 110 D193: walk over all errors in the chain in LIFO order
 /// (primary first, then suppressed[0], suppressed[1], ...).
 /// Returns []str — an array of all messages.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MultiError @walk() -> []str {
     mut result []str = []str.new(cap: @suppressed.len() + 1)
     result.push(@primary)
@@ -220,7 +220,7 @@ export fn MultiError @walk() -> []str {
 /// Plan 110 D193: find the first panic message in the chain (if any).
 /// Bootstrap: searches the "panic:" prefix in messages — full typed panic
 /// discrimination after the `any` payload migration ([M-110-multierror-any]).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MultiError @find_first_panic() -> Option[str] {
     if @primary.starts_with("panic:") {
         return Some(@primary)
@@ -264,7 +264,7 @@ export fn MultiError @find_first_panic() -> Option[str] {
 ///     }
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type CancelError {
     ro reason str
 }
@@ -300,7 +300,7 @@ export type CancelError {
 ///     }
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type TimeoutError {
     ro deadline_ns i64
 }
@@ -312,7 +312,7 @@ export type TimeoutError {
 ///
 /// **Bootstrap status (Plan 110 Ф.6.6):** declaration here; emission
 /// in `nv_compose_error` (Plan 110 Ф.6.5).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type MultiErrorTruncated {
     ro depth int
 }
@@ -345,7 +345,7 @@ export type MultiErrorTruncated {
 ///     Err(Invalid)   => // 0xD800..0xDFFF
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type CharError enum AboveMax | BelowMin | Invalid
 
 
@@ -376,5 +376,5 @@ export type CharError enum AboveMax | BelowMin | Invalid
 /// ro n = (-1i32).to_u8()
 /// assert(n == Err(BelowMin))        // negative → unsigned
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type RangeError enum AboveMax | BelowMin

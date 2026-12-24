@@ -41,7 +41,7 @@ const SHA256_OUTPUT_SIZE = 32
 /// ```nova
 /// ro mac = HmacSha256.compute("secret".bytes(), "data".bytes())
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HmacSha256.compute(key []u8, message []u8) -> [32]u8 {
     // Step 1: нормализация ключа к block_size.
     ro key_block = normalize_key_sha256(key)
@@ -68,7 +68,7 @@ export fn HmacSha256.compute(key []u8, message []u8) -> [32]u8 {
 }
 
 /// HMAC-SHA-256 in a lowercase hex string (64 chars).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HmacSha256.compute_str(key []u8, message []u8) -> str {
     ro mac = HmacSha256.compute(key, message)
     Hex.encode(mac[..SHA256_OUTPUT_SIZE])
@@ -76,7 +76,7 @@ export fn HmacSha256.compute_str(key []u8, message []u8) -> str {
 
 /// **Constant-time** MAC verification (security-critical). Do NOT use `==`
 /// for tag comparison — it leaks timing.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HmacSha256.verify(key []u8, message []u8, expected [32]u8) -> bool {
     ro computed = HmacSha256.compute(key, message)
     constant_time_eq(computed, expected)

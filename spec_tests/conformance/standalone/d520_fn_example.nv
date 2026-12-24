@@ -6,8 +6,8 @@ module standalone.d520_fn_example
 
 import spec_tests.conformance.d520_support.route.{Route}
 
-#route(method = "GET", path = "/tasks")
-#route(method = "GET", path = "/items")
+#route(method: "GET", path: "/tasks")
+#route(method: "GET", path: "/items")
 fn tasks() -> int {
     1
 }

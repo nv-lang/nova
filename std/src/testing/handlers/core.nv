@@ -167,7 +167,7 @@ fn rotl64(x u64, k int) -> u64 =>
 ///     ro u = Uuid.v4()  // deterministic
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn seeded(seed u64) -> Effect[Random] {
     // Расширяем 64-bit seed → 4×u64 state через splitmix64.
     mut z = seed
@@ -231,7 +231,7 @@ export fn seeded(seed u64) -> Effect[Random] {
 
 /// `Time` handler with a fixed timestamp. `sleep(d)` — no-op. For tests where
 /// time advancement is not needed (uuid v7, jwt exp checks).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn fixed_ms(ms u64) -> Effect[Time] {
     effect Time {
         // `now()` returns `Timestamp`
@@ -257,7 +257,7 @@ export fn fixed_ms(ms u64) -> Effect[Time] {
 /// For rate_limiter/retry/cron tests — an exact simulation of elapsed time.
 ///
 /// Sub-ms durations are rounded down (floor).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn mut_clock(start_ms u64) -> Effect[Time] {
     mut current_ms = start_ms
     effect Time {

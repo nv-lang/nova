@@ -9271,7 +9271,7 @@ Multiple `#impl` annotations не разрешены — single annotation with 
 `#impl(...)` ставится **перед** `type T` (рядом с `#stable`, `#from_fields`):
 
 ```nova
-#stable(since = "0.1")
+#stable(since: "0.1")
 #impl(Hash + Equal)
 type UserId { value u64 }
 ```
@@ -15196,7 +15196,7 @@ Result/IoError), не относящимся к #465. Проба «подсун�
 #### Protocol declaration
 
 ```nova
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Debug protocol {
     @debug(mut w Write) -> ()
     // D374 AMEND: parameter renamed sb→w, type StringBuilder→Write (decoupled sink).
@@ -15350,7 +15350,7 @@ D109 family (Equal/Hash/Compare/Display + Clone).
 #### Protocol declaration
 
 ```nova
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Clone protocol {
     @clone() -> Self
 }
@@ -18151,11 +18151,11 @@ mirroring the `.serialize?` pin.
 **Ф.5 — internal/adjacent tagging (✅ landed 2026-07-06, D382); untagged gated.**
 Now that the `#serde(...)` declaration-attribute infra exists (D382), the
 non-external tagging modes are synthesized from the type-level attributes:
-- `#serde(tag="k")` → **internally-tagged** ✅: unit `V`→`{"k":"V"}`; record
+- `#serde(tag: "k")` → **internally-tagged** ✅: unit `V`→`{"k":"V"}`; record
   `V{f}`→`{"k":"V","f":…}` (fields inlined beside the tag). Tuple/positional
   payloads are rejected — `E_SERDE_INTERNAL_TAG_NON_STRUCT` (no object to inline
   the discriminator into; serde rule).
-- `#serde(tag="t", content="c")` → **adjacently-tagged** ✅: unit→`{"t":"V"}`;
+- `#serde(tag: "t", content: "c")` → **adjacently-tagged** ✅: unit→`{"t":"V"}`;
   single→`{"t":"V","c":x}`; tuple→`{"t":"V","c":[…]}`; record→`{"t":"V","c":{…}}`.
 - `#serde(untagged)` → **untagged** 🔴 GATED (`[M-180-untagged-codegen-mono]`):
   synthesized correctly (unit→`null`; single→`x`; tuple→`[…]`; record→`{…}`;
@@ -18204,16 +18204,20 @@ Q14 depth-guard (both sides, default 128); Q15 exact-integer-check (no silent-lo
 
 ## D382 — declaration attributes `#serde(...)` (Plan 180 Ф.6) {#d382}
 <a name="current-d382"></a>
-<!-- feature: syntax; revised-by: D520; revises: - -->
+<!-- feature: syntax; revised-by: D520 D524; revises: - -->
 
 > **Дополнено [D520](03-syntax.md#current-d520)** (2026-12-24): `#serde`
 > перестаёт быть единственным признаваемым пространством имён — библиотека
 > объявляет атрибуты как обычные записи.
+>
+> **Дополнено [D524](03-syntax.md#current-d524)** (2026-12-24): ключ со
+> значением пишется `tag: "t"`, не `tag="t"`; запись с `=` отвергается
+> `E_ATTR_ARGUMENT_EQUALS`. Флаги (`untagged`, `default`) не меняются.
 
 **Grammar.** A declaration attribute is `#name(arg (`,` arg)*)`, `arg := ident
 [ `=` StrLit ]` — i.e. bare flags (`#serde(untagged)`), string-valued keys
-(`#serde(tag="type")`), and comma-separated combinations
-(`#serde(tag="t", content="c")`). Multiple `#serde(...)` annotations on one
+(`#serde(tag: "type")`), and comma-separated combinations
+(`#serde(tag: "t", content: "c")`). Multiple `#serde(...)` annotations on one
 declaration accumulate. The only recognized namespace in V1 is `#serde`. Parsed
 by `parse_serde_attr` (shared across the three positions), extending the
 `#visible_to`/`#impl` marker-parsing precedent.
@@ -21936,7 +21940,7 @@ fn main() Io -> () {
 |---|---|---|
 | Умолчание параметра функции (D102) | на месте вызова | не меняет |
 | Умолчание поля именованного кортежа (D215, D482) | на месте построения | не меняет ни синтаксис, ни порядок |
-| `#serde(default)`, `#serde(default = "fn")` (D435) | при разборе, когда поля нет в данных | **не меняет**: восстановление отсутствующего поля на входе остаётся правилом serde |
+| `#serde(default)`, `#serde(default: "fn")` (D435) | при разборе, когда поля нет в данных | **не меняет**: восстановление отсутствующего поля на входе остаётся правилом serde |
 | Вычислимый ноль для `#serde(skip)` (D435) | при разборе | не меняет |
 
 Умолчание объявления не становится запасным значением для serde: поле с

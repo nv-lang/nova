@@ -33,7 +33,7 @@ module text.regex
 // ──────────────────────────────────────────────────────────────────────────
 
 /// AST node after parsing a regex pattern (internal — usually not needed directly).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type RegexNode enum
     | NEmpty
     | NLiteral(char)
@@ -60,7 +60,7 @@ export type RegexNode enum
 // State хранится как индекс в []NfaState.
 
 /// NFA state — Thompson construction (internal). State is stored as an index into `[]NfaState`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type NfaState enum
     | SMatch
     | SChar { c char, out int }
@@ -72,7 +72,7 @@ export type NfaState enum
 
 /// Compiled regex. RE2-style NFA simulation — O(n*m) guaranteed, no catastrophic
 /// backtracking. No backreferences or lookbehind (both require backtracking).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Regex {
     ro states []NfaState
     ro start int
@@ -80,7 +80,7 @@ export type Regex {
 }
 
 /// Errors when compiling a regex pattern.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type CompileError enum
     | UnclosedGroup { position int }
     | UnclosedClass { position int }
@@ -474,7 +474,7 @@ fn Compiler mut @compile_node(node RegexNode, out_state int) -> int {
 /// ro re = Regex.compile("^[a-z]+$")!!
 /// assert(re.matches("hello"))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Regex.compile(pattern str) -> Result[Regex, CompileError] {
     with Fail[CompileError] = |e| interrupt Err(e) {
         mut p = Parser.new(pattern)
@@ -630,7 +630,7 @@ fn to_chars(s str) -> []char {
 }
 
 /// True if the regex matches anywhere in text (substring match).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Regex @matches(text str) -> bool {
     ro tchars = to_chars(text)
     ro r = try_match(@, tchars, 0)
@@ -642,7 +642,7 @@ export fn Regex @matches(text str) -> bool {
 
 // Найти первое вхождение, вернуть (start, end).
 /// Find first match — returns `Some((start, end))` byte-offsets, or `None`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Regex @find(text str) -> Option[(int, int)] {
     ro tchars = to_chars(text)
     mut start = 0
@@ -663,7 +663,7 @@ export fn Regex @find(text str) -> Option[(int, int)] {
 }
 
 /// Find all non-overlapping matches — list of `(start, end)` tuples.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Regex @find_all(text str) -> [](int, int) {
     ro tchars = to_chars(text)
     mut results [](int, int) = []

@@ -23,7 +23,7 @@ module std.net
 ///     }
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type UdpSocket consume value priv { handle *() }
 
 fn UdpSocket.from_raw(h *()) -> UdpSocket => { handle: h }
@@ -42,7 +42,7 @@ fn recv_bytes_pair(data []u8, addr SocketAddr) -> (ro []u8, ro SocketAddr) => (d
 fn recv_bytes_ok(data []u8, addr SocketAddr) -> Result[(ro []u8, ro SocketAddr), NetError] => Ok(recv_bytes_pair(data, addr))
 
 /// Bind a UDP socket to `addr`. `SocketAddr.loopback(0)` → OS-assigned port.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn UdpSocket.bind(addr SocketAddr) Net -> Result[UdpSocket, NetError] {
     Net.udp_bind(addr)
 }
@@ -51,26 +51,26 @@ export fn UdpSocket.bind(addr SocketAddr) Net -> Result[UdpSocket, NetError] {
 /// convenience). Parses `addr` via [`str @to_socket_addr`] then delegates to
 /// the `SocketAddr` form above; a malformed address surfaces as the same
 /// `NetError` the parser returns (`InvalidAddr`/`InvalidPort`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn UdpSocket.bind(addr str) Net -> Result[UdpSocket, NetError] {
     UdpSocket.bind(addr.to_socket_addr()?)
 }
 
 /// Send a datagram to `addr`; returns `Ok(n)` bytes sent (straight from `data`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn UdpSocket mut @send_to(data []u8, addr SocketAddr) Net -> Result[int, NetError] {
     Net.send_to(@, data, addr)
 }
 
 /// Send text (its UTF-8 bytes) as a datagram to `addr`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn UdpSocket mut @send_str(s str, addr SocketAddr) Net -> Result[int, NetError] {
     Net.send_to(@, s.bytes(), addr)
 }
 
 /// Receive the next datagram into `buf`; returns `Ok((n, sender))`.
 /// The bytes land straight in `buf` (zero-copy); `sender` is the peer address.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn UdpSocket mut @recv_from(mut buf []u8) Net -> Result[(int, SocketAddr), NetError] {
     mut sender = addr_image()
     match Net.recv_from(@, buf, sender) {
@@ -80,7 +80,7 @@ export fn UdpSocket mut @recv_from(mut buf []u8) Net -> Result[(int, SocketAddr)
 }
 
 /// Receive the next datagram as an owned `[]u8` plus the sender address.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn UdpSocket mut @recv_from_vec(max int) Net -> Result[([]u8, SocketAddr), NetError] {
     mut buf []u8 = []u8.new()
     buf.resize(max, 0 as u8)
@@ -94,11 +94,11 @@ export fn UdpSocket mut @recv_from_vec(max int) Net -> Result[([]u8, SocketAddr)
 /// Local port this socket is bound to. `int`, not `u16` — see
 /// [`SocketAddr.loopback`] (addr.nv) for why the port type is `int` on the
 /// whole public surface.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn UdpSocket @local_port() Net -> int { Net.socket_local_port(@) }
 
 /// Local address this socket is bound to.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn UdpSocket @local_addr() Net -> SocketAddr {
     mut b = addr_image()
     Net.socket_local_addr(@, b)
@@ -106,14 +106,14 @@ export fn UdpSocket @local_addr() Net -> SocketAddr {
 }
 
 /// Close the socket (consume).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn UdpSocket consume @close() Net { Net.close_socket(@); consume @ }
 
 /// D432/Plan 217.1 `Cleanup[never]` implementation: cleanup = `@close()`.
 /// Makes `UdpSocket` usable with auto-`@cleanup` (C hybrid, D432) — an
 /// unconsumed socket at scope end closes automatically (see
 /// `TcpStream`/`TcpListener`, std/net/tcp.nv).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn UdpSocket consume @cleanup(_outcome ScopeOutcome) Net -> () {
     @close()
 }

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// D524 section 5 item 2: a flag in the former spelling is told the spelling,
+// not the closing bracket.
+module neg.d524_equals_doc_flag
+
+/// Summary line here.
+// nova:expect E_ATTR_ARGUMENT_EQUALS -- D524 section 5 item 2: the flag `inline` of `#doc`; the former spelling is told before any other diagnostic of the argument
+#doc(inline = 1)
+type Rec {
+    title str
+}
+
+fn main() -> () {}

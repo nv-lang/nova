@@ -35,7 +35,7 @@ fn adler_base() -> u32 => 65521
 /// ro cs = adler32("Wikipedia".bytes())
 /// assert(cs == 0x11E60398)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn adler32(data []u8) -> u32 =>
     adler32_finalize(adler32_update(adler32_init(), data))
 
@@ -49,12 +49,12 @@ export fn adler32(data []u8) -> u32 =>
 /// s = adler32_update(s, chunk2)
 /// ro final = adler32_finalize(s)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn adler32_init() -> u32 => 1
 
 /// Update Adler-32 state with new bytes (packed `(b<<16)|a` in/out).
 /// Without finalization (finalization is identity, but the method exists for symmetry with `crc32`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn adler32_update(state u32, data []u8) -> u32 {
     ro m = adler_base()
     mut a = state & 0xFFFF
@@ -67,7 +67,7 @@ export fn adler32_update(state u32, data []u8) -> u32 {
 }
 
 /// Finalize the Adler-32 state — identity (the value is already in final form).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn adler32_finalize(state u32) -> u32 => state
 
 // Тесты — см. peer-файл adler32_test.nv (module checksums.adler32).

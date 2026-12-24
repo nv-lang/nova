@@ -16,7 +16,7 @@ import ../domain.{Source}
 /// Fixed demo table: 4 settle inside the budget (2 fast, 2 slow-but-ok), 1
 /// fails fast (simulated upstream error), 1 overruns the deadline and is
 /// cancelled. Pair with `WEATHER_BUDGET_MS`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn weather_demo_sources() -> []Source {
     [
         Source.new("Moscow",           "7 days",  7,  520, false),
@@ -28,14 +28,14 @@ export fn weather_demo_sources() -> []Source {
     ]
 }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const WEATHER_BUDGET_MS = 1200
 
 // ── Health-check legend (research 15 §5b) ───────────────────────────────────
 
 /// Fixed demo table — same shape as weather (4 ok / 1 fail / 1 cancel),
 /// domains instead of cities, "checks" instead of "days".
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn health_demo_sources() -> []Source {
     [
         Source.new("github.com",    "3 checks", 3, 210,  false),
@@ -47,7 +47,7 @@ export fn health_demo_sources() -> []Source {
     ]
 }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const HEALTH_BUDGET_MS = 1200
 
 // ── Chaos: perturb a demo table by a seeded PRNG ────────────────────────────
@@ -56,7 +56,7 @@ export const HEALTH_BUDGET_MS = 1200
 /// 30ms) and outcome re-rolled (~15% simulated upstream failure) by a local
 /// splitmix64 stream keyed on `seed`. Same seed → same chaos run; vary
 /// seed for a different run each time.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn chaos_variant(base []Source, seed u64) -> []Source {
     mut state = splitmix64_step(seed)
     mut out []Source = []

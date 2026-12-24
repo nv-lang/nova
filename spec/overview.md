@@ -353,12 +353,12 @@ a warning.
 
 ## What a release freezes
 
-A tag freezes exactly what carries `#stable(since = "...")` — nothing
+A tag freezes exactly what carries `#stable(since: "...")` — nothing
 more ([D460](decisions/01-philosophy.md#d460-тег-замораживает-только-помеченное-stable)).
 
 | the interface | the promise |
 |---|---|
-| marked `#stable(since = "0.1")` | shape and observable behaviour are fixed; a change needs a new major release and a spec entry |
+| marked `#stable(since: "0.1")` | shape and observable behaviour are fixed; a change needs a new major release and a spec entry |
 | not marked | works, but is not frozen — it may change in the next version without migration |
 
 The rule applies the same way to `std`, to packages, and to compiler

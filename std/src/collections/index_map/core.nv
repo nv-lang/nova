@@ -58,7 +58,7 @@ import std.collections.vec.{Vec}
 /// m.insert("a", 1)
 /// assert(m.keys().collect() == ["b", "a"])   // insertion order, NOT sorted/hash order
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 #from_fields
 #from_pairs
 export type IndexMap[K Equal + Hash, V] priv {
@@ -85,7 +85,7 @@ export type IndexMap[K Equal + Hash, V] priv {
 /// mut m = IndexMap[str, int].new()
 /// assert(m.is_empty())
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K, V].new(cap int = 0) -> IndexMap[K, V]
     requires cap >= 0
 {
@@ -96,11 +96,11 @@ export fn IndexMap[K, V].new(cap int = 0) -> IndexMap[K, V]
 }
 
 /// Number of key/value pairs in the map.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K Equal + Hash, V] @len() -> int => @entries.len()
 
 /// `true` if the map is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K Equal + Hash, V] @is_empty() -> bool => @entries.len() == 0
 
 /// Look up a value by key.
@@ -113,7 +113,7 @@ export fn IndexMap[K Equal + Hash, V] @is_empty() -> bool => @entries.len() == 0
 /// assert(m.get("x") == Some(10))
 /// assert(m.get("y") == None)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K Equal + Hash, V] @get(key K) -> Option[V] {
     match @index.get(key) {
         Some(i) => Some(@entries[i].1)
@@ -122,7 +122,7 @@ export fn IndexMap[K Equal + Hash, V] @get(key K) -> Option[V] {
 }
 
 /// Check whether a key is present without extracting its value.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K Equal + Hash, V] @contains(key K) -> bool => @index.contains(key)
 
 /// Insert/update the `(key, value)` pair.
@@ -140,7 +140,7 @@ export fn IndexMap[K Equal + Hash, V] @contains(key K) -> bool => @index.contain
 /// assert(m.insert("a", 2) == Some(1))
 /// assert(m.get("a") == Some(2))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K Equal + Hash, V] mut @insert(key K, value V) -> Option[V] {
     match @index.get(key) {
         Some(i) => {
@@ -173,7 +173,7 @@ export fn IndexMap[K Equal + Hash, V] mut @insert(key K, value V) -> Option[V] {
 /// assert(m.remove("a") == Some(1))
 /// assert(m.remove("a") == None)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K Equal + Hash, V] mut @remove(key K) -> Option[V] {
     match @index.get(key) {
         None => None
@@ -212,7 +212,7 @@ export fn IndexMap[K Equal + Hash, V] mut @remove(key K) -> Option[V] {
 /// assert(m.swap_remove("a") == Some(1))
 /// assert(m.keys().collect() == ["c", "b"])   // "c" took "a"'s slot
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K Equal + Hash, V] mut @swap_remove(key K) -> Option[V] {
     match @index.get(key) {
         None => None
@@ -232,7 +232,7 @@ export fn IndexMap[K Equal + Hash, V] mut @swap_remove(key K) -> Option[V] {
 }
 
 /// Remove all elements.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K Equal + Hash, V] mut @clear() {
     @entries.clear()
     @index.clear()
@@ -272,7 +272,7 @@ export fn IndexMap[K Equal + Hash, V] mut @clear() {
 /// m.insert("a", 1)
 /// assert(m.keys() == ["b", "a"])
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K Equal + Hash, V] @keys() -> []K {
     mut result []K = []
     for pair in @entries {
@@ -302,7 +302,7 @@ export fn IndexMap[K Equal + Hash, V] @keys() -> []K {
 /// b.insert("x", 1)
 /// assert(!a.equal(b))    // same pairs, different order — not equal
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn IndexMap[K Equal + Hash, V] @equal(other IndexMap[K, V]) -> bool =>
     @entries == other.entries
 
@@ -326,7 +326,7 @@ type IndexMapIter[K, V] { map IndexMap[K, V], pos int }
 ///     assert(v > 0)
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 #impl(Iter[IndexMapIter[K, V]])
 export fn IndexMap[K Equal + Hash, V] @iter() -> IndexMapIter[K, V] => { map: @, pos: 0 }
 

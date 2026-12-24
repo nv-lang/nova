@@ -326,3 +326,5 @@ The program prints these lines.
 7
 42
 ```
+
+The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
