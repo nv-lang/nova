@@ -19,7 +19,7 @@ module novac.sem
 import ../tree.{Node, NodeKind}
 import ../types.{TyId, is_ty, no_ty, Interner, raw_ty}
 import ../names.{NameTable, NamespaceId, raw_decl}
-import ../builtins.{VEC_LEN_METHOD}
+import ../builtins.{VEC_LEN_METHOD, END_INDEX_METHOD}
 import ../builtins.{SLICE_HEAD, EMPTY_CTOR, VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_INDEX_RANGE_OP, RANGE_TYPE}
 import ../builtins.{HOST_OS_MODULE, HOST_OS_FN, HOST_OS_C_FN, HOST_BOOTSTRAP_MODULE}
 
@@ -277,8 +277,10 @@ export fn Ctx @is_vec_op_shape(row FnRow, name str) -> bool {
     ro first = if fd.param_cnt > 0 { @fns.params[fd.param_off].type_id } else { no_ty() }
     ro on = if is_ty(fd.owner) { fd.owner } else { first }
     if !is_ty(on) || !@tys.names_a_decl(on) || decl_of_ty(@, on).name != SLICE_HEAD { return false }
-    if name == VEC_LEN_METHOD {
-        return fd.name == VEC_LEN_METHOD && fd.has_recv && fd.param_cnt == 1 &&
+    // D470 uses a distinct method with the same read-only, int-valued signature.
+    if name == VEC_LEN_METHOD || name == END_INDEX_METHOD {
+        // The callable index has already selected the name. Only the shape remains.
+        return fd.has_recv && fd.param_cnt == 1 &&
             fd.ret_id == @prims.int_id && !fd.ret_ro && !fd.ret_self &&
             @fns.params[fd.param_off].mode == ParamMode.ModeRo && !@in_program(row)
     }

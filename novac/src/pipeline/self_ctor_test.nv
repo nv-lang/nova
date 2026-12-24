@@ -73,3 +73,36 @@ export fn Vec[T] @gap(k int) -> int => unsafe { @data.offset(k).dist(@data) }\n"
     ro (d2, _) = compile_to_c("fn main() {\n ro v = [1, 2, 3]\n println(v.gap(2))\n}", bad)
     assert(messages(d2).contains("same pointee"), messages(d2))
 }
+
+test "D470: both open forms instantiate the vector end method, never len" {
+    ro src = "import std.v.{Range}\nfn main() {\n ro v = [1, 2, 3]\n ro s = v[1..]\n println(s[..].len())\n}"
+    // A closed slice is covered above with no end method. An open one
+    // needs a read-only method with no explicit parameters returning int.
+    for wrong in []str.of(
+        "",
+        "export fn Vec[T] @end_index(i int) -> int => i",
+        "export fn Vec[T] @end_index() -> bool => true",
+        "export fn Vec[T] mut @end_index() -> int => @n",
+    ) {
+        mut bad = slice_std()
+        if wrong != "" { bad.push("module std.v\n${wrong}\n") }
+        ro (ds, _) = compile_to_c(src, bad)
+        assert(messages(ds).contains("end_index"), messages(ds))
+    }
+    mut std = slice_std()
+    std.push("module std.v\nexport fn Vec[T consume] @end_index() -> int => @n\n")
+    ro (ds, c) = compile_to_c(src, std)
+    assert(ds.len() == 0, messages(ds))
+    ro end = "novac_fn_std_v_end_index__Vec_of_nova_int__"
+    assert(count_of(c, end) == 4, "expected one prototype, one definition and two calls")
+    assert(!c.contains("Vec____nova_int_method_end_index("), "called an absent shell method")
+}
+
+test "D470: an open upper bound on a vector of local records uses the handed body" {
+    mut std = slice_std()
+    std.push("module std.v\nexport fn Vec[T consume] @end_index() -> int => @n\n")
+    ro src = "import std.v.{Range}\ntype Node { value int }\n\
+fn tail(kids []Node, i int) -> []Node => kids[i..]\nfn main() {\n println(1)\n}"
+    ro (ds, _) = compile_to_c(src, std)
+    assert(ds.len() == 0, messages(ds))
+}

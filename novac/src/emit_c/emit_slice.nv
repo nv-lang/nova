@@ -18,7 +18,7 @@ module novac.emit_c
 import ../tree.{Node}
 import ../diag.{ice}
 import ../builtins.{RANGE_TYPE, END_INDEX_METHOD, VEC_INDEX_RANGE_OP}
-import ../sem.{slice_shape_of, range_index_symbol, c_method_symbol, c_type, branch_children, vec_op_c}
+import ../sem.{for_head_elem, slice_shape_of, range_index_symbol, c_method_symbol, c_type, branch_children, vec_op_c}
 import ../types.{is_ty}
 
 /// `x[lo..hi]` as the call `index(x, Range { start: lo, end: hi })`.
@@ -49,7 +49,12 @@ fn Emitter mut @emit_slice(kids []Node) -> () {
     if sh.hi_open {
         // The same local as above, including the snapshot lowering
         // made when the receiver was computed or the bound can call.
-        @body.append("${c_method_symbol(@ctx, st, END_INDEX_METHOD)}(")
+        ro end_sym = if is_ty(for_head_elem(@ctx, st, vector_only: true)) {
+            vec_op_c(@ctx, st, END_INDEX_METHOD, @out.vec_op_row(END_INDEX_METHOD))
+        } else {
+            c_method_symbol(@ctx, st, END_INDEX_METHOD)
+        }
+        @body.append("${end_sym}(")
         @emit_expr(kids[0])
         @body.append(")")
     } else {
