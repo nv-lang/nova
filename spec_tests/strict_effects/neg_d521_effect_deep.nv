@@ -178,7 +178,7 @@ type Layer0 {
 }
 
 fn readRoot() -> int {
-    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the record default is `Io`; the function declares no effect (D521)
     ro root = Layer0 {}
     root.n
 }

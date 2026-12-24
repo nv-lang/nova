@@ -6,7 +6,7 @@
 // sum, a module-level constant and a `const fn` over them (D199).
 module standalone.d520_applied_static_example
 
-const Base int = 10
+const Base = 10
 
 fn twice(const n int) -> const int => n * 2
 

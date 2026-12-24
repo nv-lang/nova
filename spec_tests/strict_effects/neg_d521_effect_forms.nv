@@ -22,13 +22,13 @@ export type Wrap {
 }
 
 fn typed_let() -> int {
-    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the record default is `Io`; the function declares no effect (D521)
     ro a Cfg = { v: 1 }
     a.n
 }
 
 fn argument() -> int {
-    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the record default is `Io`; the function declares no effect (D521)
     take({ v: 1 })
 }
 
@@ -37,24 +37,24 @@ fn take(c Cfg) -> int {
 }
 
 fn result() -> Cfg {
-    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the record default is `Io`; the function declares no effect (D521)
     { v: 1 }
 }
 
 fn array_element() -> int {
-    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the record default is `Io`; the function declares no effect (D521)
     ro a []Cfg = [{ v: 1 }]
     a[0].n
 }
 
 fn nested_field() -> int {
-    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the record default is `Io`; the function declares no effect (D521)
     ro a Wrap = { inner: { v: 1 } }
     a.inner.n
 }
 
 fn spread_donor() -> int {
-    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the record default is `Io`; the function declares no effect (D521)
     ro a = Cfg { ...Cfg { v: 1 }, v: 2 }
     a.n
 }

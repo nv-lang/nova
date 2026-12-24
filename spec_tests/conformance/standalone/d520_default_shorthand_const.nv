@@ -3,7 +3,7 @@
 // is a constant: the default that builds the record is static.
 module standalone.d520_default_shorthand_const
 
-const size int = 0
+const size = 0
 
 export type Style {
     tone str = ""

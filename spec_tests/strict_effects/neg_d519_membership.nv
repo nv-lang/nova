@@ -9,6 +9,6 @@ fn Names @contains(key str) Io -> bool {
 }
 
 fn invalid(names Names) -> bool {
-    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `in` reaches `Names.contains`, which is `Io`; the function declares no effect (D519)
     "title" in names
 }

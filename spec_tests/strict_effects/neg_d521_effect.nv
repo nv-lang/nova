@@ -14,7 +14,7 @@ export type Cfg {
 }
 
 fn invalid() -> int {
-    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the record default is `Io`; the function declares no effect (D521)
     ro c = Cfg { v: 1 }
     c.n
 }

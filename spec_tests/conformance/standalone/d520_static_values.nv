@@ -7,7 +7,7 @@ module standalone.d520_static_values
 
 import spec_tests.conformance.d520_support.ui.{Ui}
 
-const Base int = 10
+const Base = 10
 
 fn twice(const n int) -> const int => n * 2
 
