@@ -3,7 +3,7 @@
 // D520 section 1 item 4: the declared type is an ordinary record.
 module neg.d520_decl_target_protocol
 
-// nova:expect E_ATTR_DECLARATION_TARGET
+// nova:expect E_ATTR_DECLARATION_TARGET -- §1: an attribute is declared for an ordinary record, and this is a protocol
 #attr(field)
 protocol Show {
     @show() -> str

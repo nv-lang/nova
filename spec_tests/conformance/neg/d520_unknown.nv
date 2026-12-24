@@ -4,7 +4,7 @@
 module neg.d520_unknown
 
 type Task {
-    // nova:expect E_ATTR_UNKNOWN
+    // nova:expect E_ATTR_UNKNOWN -- §2 item 2: `uiu` resolves to no attribute; the nearest name is suggested
     #uiu(hidden)
     title str
 }

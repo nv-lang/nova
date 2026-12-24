@@ -7,9 +7,9 @@ module neg.d520_duplicate_argument
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
-    // nova:expect E_ATTR_DUPLICATE_ARGUMENT
+    // nova:expect E_ATTR_DUPLICATE_ARGUMENT -- §3 item 3: `hidden` is given twice, with both positions
     #ui(hidden)
-    // nova:expect E_ATTR_DUPLICATE_ARGUMENT
+    // nova:expect E_ATTR_DUPLICATE_ARGUMENT -- §3 item 3: the second position of the same parameter
     #ui(hidden = true)
     title str
 }

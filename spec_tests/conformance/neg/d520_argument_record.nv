@@ -28,13 +28,13 @@ export type Style {
 }
 
 export type Task {
-    // nova:expect E7301
+    // nova:expect E7301 -- §2 item 5: the value takes the checks of an explicit value of its type (D52): `tone: 4`
     #card(style = Style { tone: 4, size: 2 })
     title str
-    // nova:expect E7301
+    // nova:expect E7301 -- §2 item 5: a nested value takes them too: `size: "x"`
     #frame(card = Card { style: Style { tone: "red", size: "x" } })
     note str
-    // nova:expect E7301
+    // nova:expect E7301 -- §2 item 5: a record passed to a call is judged as a value first
     #arg(n = wrap(Style { tone: 4, size: 2 }))
     body str
 }

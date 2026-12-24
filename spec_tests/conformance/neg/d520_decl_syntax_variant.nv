@@ -3,7 +3,7 @@
 // D520 section 1 item 3: a reserved target next to a real one.
 module neg.d520_decl_syntax_variant
 
-// nova:expect E_ATTR_DECLARATION_SYNTAX
+// nova:expect E_ATTR_DECLARATION_SYNTAX -- §1: `variant` is a target that is not available yet
 #attr(field, variant)
 type Var {
     x int

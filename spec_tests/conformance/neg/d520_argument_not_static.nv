@@ -14,9 +14,9 @@ fn load() -> int {
 }
 
 type Task {
-    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC -- §2 item 5: `fetch()` has an effect, and a value of an attribute has none
     #ui(label = fetch())
-    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC -- §2 item 5: `load()` has an effect, and a value of an attribute has none
     #ui(order = load())
     title str
 }

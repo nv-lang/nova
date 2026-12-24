@@ -6,7 +6,7 @@ module neg.d520_unknown_argument
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
-    // nova:expect E_ATTR_UNKNOWN_ARGUMENT
+    // nova:expect E_ATTR_UNKNOWN_ARGUMENT -- §6: the name is judged first, and `colour` is not a parameter
     #ui(colour = 1)
     title str
 }

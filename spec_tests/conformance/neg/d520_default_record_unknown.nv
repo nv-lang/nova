@@ -6,7 +6,7 @@ module neg.d520_default_record_unknown
 // belongs to the record it constructs.
 #attr(field)
 export type Card {
-    // nova:expect E_RECORD_UNKNOWN_FIELD
+    // nova:expect E_RECORD_UNKNOWN_FIELD -- D52: the default builds a record with a field it does not have
     style Style = Style { tone: "red", other: 1, size: 2 }
 }
 
@@ -16,7 +16,7 @@ export type Style {
 }
 
 export type Task {
-    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC
+    // nova:expect E_ATTR_ARGUMENT_NOT_STATIC -- §3 item 5: a default that is not a value of its type is not static at the application
     #card
     title str
 }

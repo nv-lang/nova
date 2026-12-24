@@ -3,7 +3,7 @@
 // D520 section 5: a directive's name is not available to an attribute.
 module neg.d520_name_reserved
 
-// nova:expect E_ATTR_NAME_RESERVED
+// nova:expect E_ATTR_NAME_RESERVED -- §1 item 4: the name of the attribute is a directive of the compiler
 #attr(field)
 type Serde {
     x int

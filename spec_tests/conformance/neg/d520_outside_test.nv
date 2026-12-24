@@ -4,7 +4,7 @@
 // `test` the form is not recognised, as before (D96).
 module neg.d520_outside_test
 
-// nova:expect expected fn / type / let / const / test, got `#`
+// nova:expect expected -- §2 item 2: an attribute application stands before a declaration, and a test is not one
 #ui
 test "t" {
     assert(true)

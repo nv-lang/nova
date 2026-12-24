@@ -7,9 +7,9 @@ module neg.d520_repeated
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
-    // nova:expect E_ATTR_REPEATED
+    // nova:expect E_ATTR_REPEATED -- §3 item 2: two empty applications of a single attribute, with both positions
     #ui
-    // nova:expect E_ATTR_REPEATED
+    // nova:expect E_ATTR_REPEATED -- §3 item 2: the second of them
     #ui
     title str
 }
