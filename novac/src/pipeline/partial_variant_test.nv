@@ -105,3 +105,105 @@ test "D478: a deferred variant resolved in its home scope supplies the following
     assert(d.len() == 0, messages(d))
     assert(c.contains("novac_fn_pick__"), "missing function")
 }
+
+/// A receiver with the method of every case below: `@proto` takes a `str` and
+/// returns one, `@plain` takes nothing, `@pick` folds `Ok(())` and `Err(..)` into a binding no type is
+/// written for. `Other` carries a method of the same name with another
+/// parameter: a call inside `Party` must resolve to the receiver's own.
+fn partial_variant_method_decls(proto_call str, arm_order str) -> str {
+    ro types = "type Party { b bool }\ntype Other { n int }\nfn Party @proto(s str) -> str => s\nfn Other @proto(n int) -> str => \"other\"\nfn Party @plain() -> str => \"plain\"\n"
+    // `ok_first`: the `{ Ok(()) }` arm comes first, the call arm second.
+    mut arms = " true => { Ok(()) }\n${proto_call}"
+    if arm_order == "call_first" {
+        arms = "${proto_call}\n true => { Ok(()) }"
+    }
+    "${types}fn Party @pick() -> Result[(), str] {\n ro r = match @b {\n${arms}\n }\n r\n}\nfn main() {\n ro p = Party { b: false }\n ro got = p.pick()\n}\n"
+}
+
+test "a method's match joins `{ Ok(()) }` and `Err(@proto(..))` with no expected type, in both arm orders" {
+    ro std = partial_variant_decls()
+    for order in []str.of("ok_first", "call_first") {
+        ro (d, c) = compile_to_c(partial_variant_method_decls(" false => Err(@proto(\"fail\"))", order), std)
+        assert(d.len() == 0, messages(d))
+        // The call is really generated: the receiver's method is emitted and called.
+        assert(c.contains("novac_fn_pick__"), "no `pick` in the C")
+        // The real call: the receiver, then the argument.
+        assert(c.contains("novac_fn_proto__Party__nova_str__to_nova_str(_novac_self, "), "missing receiver call")
+    }
+    // A method of the same receiver that takes NO argument is its own call.
+    ro (dz, cz) = compile_to_c(partial_variant_method_decls(" false => Err(@plain())", "ok_first"), std)
+    assert(dz.len() == 0, messages(dz))
+    assert(cz.contains("novac_fn_pick__"), "no `pick` in the C")
+    assert(cz.contains("novac_fn_plain__Party__to_nova_str(_novac_self)"), "the call of `@plain` is not in the C")
+}
+
+test "a method's match: a missing argument and a type conflict are refused, with no C" {
+    ro std = partial_variant_decls()
+    ro (d0, c0) = compile_to_c(partial_variant_method_decls(" false => Err(@proto())", "ok_first"), std)
+    // `Party` has a method of no arguments (`@plain`) and this is still not it.
+    assert(d0.len() >= 1, "`@proto()` without its `str` must be refused")
+    assert(c0 == "", "C emitted for a refused call")
+    // `Err(1)` fixes `E = int`, `{ Ok(()) }` takes `E` from it: not `str`.
+    for a in []str.of(" false => Err(1)", " false => Err(@proto(7))") {
+        ro (d, c) = compile_to_c(partial_variant_method_decls(a, "ok_first"), std)
+        assert(d.len() >= 1, "an arm of another `E` in a method must be refused: ${a}")
+        assert(c == "", "C emitted for a refused match")
+    }
+}
+
+test "D84 ranks a concrete receiver method over a generic only for a fitting argument" {
+    ro std = partial_variant_decls()
+    ro defs = "type Party { n int }\nfn Party @method(x int) -> str => \"int\"\nfn Party @method[T](x T) -> int => 77\n"
+    ro end = " }\n r\n}\nfn main() {\n ro p = Party { n: 1 }\n ro got = p.pick(false)\n}\n"
+    ro start = "fn Party @pick(b bool) -> Result[(), "
+    ro body = "] {\n ro r = match b {\n true => Ok(())\n false => Err(@method("
+    ro (di, ci) = compile_to_c("${defs}${start}str${body}42))${end}", std)
+    assert(di.len() == 0, messages(di))
+    assert(ci.contains("Err(novac_fn_method__Party__nova_int__to_nova_str("))
+    ro (ds, cs) = compile_to_c("${defs}${start}int${body}\"text\"))${end}", std)
+    assert(ds.len() == 0, messages(ds))
+    assert(cs.contains("Err(novac_fn_method__Party__nova_str__to_nova_int__nova_str("))
+    assert(!cs.contains("Err(novac_fn_method__Party__nova_int__to_nova_str("), "wrong overload")
+    // The GENERIC declared first: `42` fits both, and the concrete row still wins.
+    ro generic_first = "type Party { n int }\nfn Party @method[T](x T) -> int => 77\nfn Party @method(x int) -> str => \"int\"\n"
+    ro (dg, cg) = compile_to_c("${generic_first}${start}str${body}42))${end}", std)
+    assert(dg.len() == 0, messages(dg))
+    assert(cg.contains("Err(novac_fn_method__Party__nova_int__to_nova_str("), "D84 filter 4: concrete beats generic")
+    assert(!cg.contains("Err(novac_fn_method__Party__nova_int__to_nova_int"), "wrong overload")
+}
+
+test "a method's match: the one method of the receiver behind a non-literal argument supplies the type" {
+    ro std = partial_variant_decls()
+    // `@other()` is no literal: its type is not read here, so the candidates
+    // are COUNTED on the receiver -- `Other @proto(int)` and a generic row are
+    // not its; a second fitting row ends it.
+    ro types = "type Party { b bool }\ntype Other { n int }\nfn Party @proto(s str) -> str => s\nfn Other @proto(n int) -> str => \"other\"\nfn Party @other() -> str => \"other\"\nfn Party @plain() -> str => \"plain\"\n"
+    ro tail = "\n r\n}\nfn main() {\n ro p = Party { b: false }\n ro got = p.pick()\n}\n"
+    ro call = "Err(novac_fn_proto__Party__nova_str__to_nova_str(_novac_self, novac_fn_other__Party__to_nova_str(_novac_self))"
+    for order in []str.of("ok_first", "call_first") {
+        mut arms = " true => { Ok(()) }\n false => Err(@proto(@other()))"
+        if order == "call_first" {
+            arms = " false => Err(@proto(@other()))\n true => { Ok(()) }"
+        }
+        ro (d, c) = compile_to_c(
+        "${types}fn Party @pick() -> Result[(), str] {\n ro r = match @b {\n${arms}\n }${tail}", std)
+        assert(d.len() == 0, messages(d))
+        assert(c.contains(call), "the call of `@proto` behind `@other()` is not in the C")
+    }
+    // A second row of THIS receiver fits the untyped argument: no type is
+    // fixed, `E` stays unnamed -- refused by its cause, with no C.
+    ro two = "type Party { b bool }\nfn Party @proto(s str) -> str => s\nfn Party @proto(n int) -> int => 1\nfn Party @other() -> bool => true\n"
+    // A GENERIC return names no type either: `-> T` is the parameter, not a type.
+    ro generic = "type Party { b bool }\nfn Party @proto[T](s T) -> T => s\n"
+    assert_refused_unnamed(std, two, "Err(@proto(@other()))", tail)
+    assert_refused_unnamed(std, generic, "Err(@proto(77))", tail)
+}
+
+/// `pick` with the given declarations and the `Err(..)` arm beside `{ Ok(()) }`:
+/// the call names no type, so `E` is unnamed and the match is refused by its cause.
+fn assert_refused_unnamed(std []str, src str, arm str, tail str) -> () {
+    ro (d, c) = compile_to_c("${src}fn Party @pick() -> Result[(), str] {\n ro r = match @b {\n true => { Ok(()) }\n false => ${arm}\n }${tail}", std)
+    assert(d.len() >= 1, "this call must fix no type: ${arm}")
+    assert(messages(d).contains("cannot be inferred from the payload"), messages(d))
+    assert(c == "", "C emitted for a refused match")
+}
