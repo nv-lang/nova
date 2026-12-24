@@ -927,7 +927,8 @@ static inline void* nova_blob_view(const uint8_t* p, int64_t n) {
  * dangling). Форма-прецедент — nova_blob_copy (D412). */
 static inline void* nova_fixarr_slice_copy(const void* data, nova_int total, nova_int from, nova_int to, size_t esz) {
     if (from < 0 || to < from || to > total) {
-        char buf[96];
+        /* The panic frame reads this message after longjmp. */
+        char* buf = (char*)nova_alloc(96);
         int n = snprintf(buf, 96, "fixed array: slice [%lld..%lld] out of bounds for length %lld",
                          (long long)from, (long long)to, (long long)total);
         if (n < 0) n = 0; if (n > 95) n = 95;
@@ -986,7 +987,8 @@ static inline void* nova_box_value(const void* src, size_t sz) {
 static inline void* nova_vec_slice_chk_out(void* src, nova_int from, nova_int to, size_t esz, void* out) {
     NovaArrHdr* s = (NovaArrHdr*)src;
     if (from < 0 || to < from || to > s->len) {
-        char buf[96];
+        /* The panic frame reads this message after longjmp. */
+        char* buf = (char*)nova_alloc(96);
         int n = snprintf(buf, 96, "Vec: slice [%lld..%lld] out of bounds for length %lld",
                          (long long)from, (long long)to, (long long)s->len);
         if (n < 0) n = 0; if (n > 95) n = 95;
