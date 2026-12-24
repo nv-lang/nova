@@ -97,6 +97,9 @@ NOTES_GUARD = pathlib.Path(__file__).resolve().parents[1] / "guards" / "check-re
 # The SHA a tracked note uses for a permalink written before its commit exists.
 ZERO_SHA = "0" * 40
 TAG_PREFIX = "oracle-v"
+# A decision named in the notes and a Markdown link, to skip the names already linked.
+BARE_DECISION = re.compile(r"(?<![\w/])D\d{2,4}(?![\w-])")
+NOTES_LINK = re.compile(r"(?<!!)\[[^\[\]\n]+\]\([^\s)]+\)")
 SUMS = "SHA256SUMS"
 # How long `wait` lets the sibling run take: the packaging jobs are capped at
 # 45 and 60 minutes, so this covers the slower one with a margin.
@@ -224,6 +227,41 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def link_decisions(body, source_sha, repo_root, repo):
+    """Link each bare decision name of the notes to its block at the source commit.
+
+    The notes name a decision in a heading, as `D523`, before the block has a
+    permalink. The notes guard asks that every such name be a link; the block is
+    looked up in the tree the notes belong to. A name without a block is left as
+    it is, and the guard stops on it."""
+    spans = [m.span() for m in NOTES_LINK.finditer(body)]
+    home = {}
+
+    def link(match):
+        if any(a <= match.start() < b for a, b in spans):
+            return match.group(0)
+        number = match.group(0)[1:]
+        path = home.get(number, "")
+        if not path:
+            # The home of a decision is the one file with its heading; other files
+            # may carry an anchor or a reference to it.
+            found = subprocess.run(["git", "-C", str(repo_root), "grep", "-l", "-E",
+                                    "^## D" + number + r"[ .]", source_sha, "--", "spec/decisions",
+                                   ":!*history*", ":!*rejected*"],
+                                   capture_output=True, text=True, check=False)
+            files = sorted({line.split(":", 1)[1] for line in found.stdout.splitlines()
+                            if ":" in line})
+            if len(files) != 1:
+                home[number] = ""
+                return match.group(0)
+            path = files[0]
+            home[number] = path
+        return "[%s](https://github.com/%s/blob/%s/%s#current-d%s)" % (
+            match.group(0), repo, source_sha, path, number)
+
+    return BARE_DECISION.sub(link, body)
+
+
 def notes_for(tag, source_sha, repo_root, repo):
     """Read versioned notes from the verified immutable source commit."""
     version = tag[len(TAG_PREFIX):]
@@ -252,6 +290,7 @@ def notes_for(tag, source_sha, repo_root, repo):
     if found and ZERO_SHA in found.group(0) and tag in found.group(0):
         body = placeholder.sub("", body, count=1).strip()
     body = body.replace(ZERO_SHA, source_sha)
+    body = link_decisions(body, source_sha, repo_root, repo)
     if "<!--" in body:
         raise Stopped("release notes body contains an unpublished comment: %s" % relative)
     if len(body) < 80 or not re.search(r"(?m)^## (?:Upgrading|Changed|Fixed|Added|Known issues|Artifacts)\s*$", body):

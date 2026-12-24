@@ -533,18 +533,32 @@ PINNED = ("# Nova Oracle %s (alpha)\n\n" % VER +
            "<!-- PLACEHOLDER LINKS: every blob permalink uses the zero SHA %s\n" % ("0" * 40) +
            "     because the oracle-v%s tag commit does not exist yet. -->\n\n" % VER +
            "See [the fix](https://github.com/%s/blob/%s/std/x.nv).\n\n" % (REPO, "0" * 40) +
+           "Decided in D86 and kept in [D12](https://github.com/%s/blob/%s/spec/x.md).\n\n" % (REPO, "0" * 40) +
            NOTES.split("\n\n", 1)[1])
 pinned_root = notes_root(content=PINNED)
+decisions = pinned_root / "spec" / "decisions"
+decisions.mkdir(parents=True)
+(decisions / "01-philosophy.md").write_text('## D86. A heading\n\n<a name="current-d86"></a>\n', encoding="utf-8")
+(decisions / "02-types.md").write_text('<a name="current-d12"></a>\n', encoding="utf-8")
+test_env = os.environ.copy()
+test_env.update(GIT_AUTHOR_NAME="release-test", GIT_AUTHOR_EMAIL="release-test@example.invalid",
+                GIT_COMMITTER_NAME="release-test", GIT_COMMITTER_EMAIL="release-test@example.invalid")
+subprocess.run(["git", "-C", str(pinned_root), "add", "--", "spec/decisions/01-philosophy.md",
+                "spec/decisions/02-types.md"], check=True)
+subprocess.run(["git", "-C", str(pinned_root), "commit", "-q", "--amend", "--no-edit"], check=True, env=test_env)
 gh = GitHub(); fresh_runs(gh)
 pinned_sha = subprocess.check_output(["git", "-C", str(pinned_root), "rev-parse", "HEAD"], text=True).strip()
 gh.tag_target = pinned_sha
 case("заметки с заглушкой", ATTACH[:5] + ["--source-sha", pinned_sha, "--root", str(pinned_root)], 0,
      "publication not requested", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
 draft = gh.releases[-1] if gh.releases else {}
-if rc == 0 and "blob/%s/" % pinned_sha in draft.get("body", "") and "PLACEHOLDER" not in draft.get("body", ""):
-    ok("заметки с заглушкой: ссылки приколоты к SHA источника, комментарий снят")
+want86 = "[D86](https://github.com/%s/blob/%s/spec/decisions/01-philosophy.md#current-d86)" % (REPO, pinned_sha)
+if (rc == 0 and "blob/%s/" % pinned_sha in draft.get("body", "") and "PLACEHOLDER" not in draft.get("body", "")
+        and want86 in draft.get("body", "") and draft.get("body", "").count("[D86]") == 1
+        and "[D12](https://github.com/%s/blob/%s/spec/x.md)" % (REPO, pinned_sha) in draft.get("body", "")):
+    ok("заметки с заглушкой: ссылки приколоты к SHA источника, комментарий снят, голое D86 связано с его блоком, D12 не тронуто")
 else:
-    bad("заметки с заглушкой: rc=%r, тело черновика %r" % (rc, draft.get("body", "")[:200]))
+    bad("заметки с заглушкой: rc=%r, тело черновика %r" % (rc, draft.get("body", "")[:400]))
 
 
 class WrongTitle(GitHub):
