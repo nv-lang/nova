@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// D523 §1: a parameter of a function type is a function value, not a
+// handler. A handler passed to a function is passed as `Effect[Fail[int]]`.
+//
+// EXPECT_COMPILE_ERROR E_HANDLER_VALUE_TYPE
+
+module neg.d523_handler_value_param_neg
+
+fn serve(h fn(int) -> never) {
+    // nova:expect E_HANDLER_VALUE_TYPE -- a parameter of a function type is not a handler (D523 §1)
+    with Fail[int] = h {
+        throw 42
+    }
+}
+
+fn main() Io -> () {
+    serve(fn(e int) -> never { panic("x") })
+}

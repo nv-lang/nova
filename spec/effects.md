@@ -164,16 +164,14 @@ The launch checks compatibility. Reuse the command with fresh resources.
 Custom `Fs` and `Proc` handlers must implement the new operations in D492.
 Existing calls to `cmd.start()` remain valid.
 
-A handler can also be a function value bound before the `with` block, as
-in `ro h = fn(e int) -> never { … }`. It handles an effect with exactly one
-operation, and its parameters and result must fit that operation. The
-checker rejects any other handler value before code generation: a value of
-another type (`E_HANDLER_VALUE_TYPE`), a function for an effect with a
-different number of operations (`E_HANDLER_VALUE_OP`), a mismatching
-signature (`E_HANDLER_VALUE_SIG`), or `interrupt` inside the precomputed
-function (`E_INTERRUPT_IN_HANDLER_VALUE`)
-([D523](decisions/04-effects.md#current-d523)). Each `with` install keeps its
-own link fields, so one handler value shared by two fibers works in both.
+A handler value other than a lambda or a literal must have the type
+`Effect[E]` or `Effect[E, IRT]`. A function bound before the `with` block, as
+in `ro h = fn(e int) -> never { … }`, is not a handler: write a handler
+literal `effect E { … }` and pass it as `Effect[E]`. The checker rejects
+every other handler value before code generation
+(`E_HANDLER_VALUE_TYPE`) ([D523](decisions/04-effects.md#current-d523)).
+Each `with` install keeps its own link fields, so one `Effect[Fail]` value
+shared by two fibers works in both.
 
 ## Effects in function types
 

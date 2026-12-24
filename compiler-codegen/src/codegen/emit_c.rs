@@ -14503,47 +14503,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Ok(Some((effect_path, lit_expr)))
     }
 
-    /// The C signature (parameter types, return type) of a function-typed
-    /// handler value -- what a call of the same expression is emitted with.
-    fn handler_value_fn_sig(&self, handler: &Expr) -> Option<(Vec<String>, String)> {
-        if let ExprKind::Ident(name) = &handler.kind {
-            if let Some(sig) = self.fn_param_sigs.get(name) {
-                return Some(sig.clone());
-            }
-        }
-        if let Some(sig) = self.returned_callback_sig(handler) {
-            return Some(sig);
-        }
-        self.resolved_types
-            .get(&handler.id)
-            .and_then(|rt| self.fn_value_sig_from_rt(rt))
-    }
-
-    /// Registry 221.1 №2622 (class): a handler VALUE that is a function, not
-    /// an `Effect[X]` vtable. `emit_with` writes the link fields (`prev`,
-    /// `owner_iframe`, `owner_fframe`, `handled_tid`) THROUGH the value it
-    /// installs, and a dispatch calls its operation slots -- both need the
-    /// `NovaVtable_X` layout. `ro h = fn(e int) -> never { … }` is a 16-byte
-    /// `NovaClos_ii { fn, env }` object: installed as is, every `with Fail[E]
-    /// = h { … }` wrote the link fields past the closure -- the last two
-    /// (`owner_fframe`, `handled_tid`) into the next object of the Boehm heap
-    /// (the rare SIGSEGV of the carrier) -- and a throw called the `env` word
-    /// as code. Such a value gets a real vtable whose single operation forwards
-    /// to the closure -- the value form of the lambda sugar. `Ok(None)` when
-    /// the checker recorded no function type for the value: emitted unchanged,
-    /// as before.
+    /// Registry 221.1 №2622 (class): the handler VALUE of a `with` binding
+    /// that is neither a handler literal nor a lambda. `emit_with` writes the
+    /// link fields (`prev`, `owner_iframe`, `owner_fframe`, `handled_tid`)
+    /// THROUGH the value it installs, and a dispatch calls its operation
+    /// slots -- both need the `NovaVtable_X` layout. Installed as is, a
+    /// closure object (`ro h = fn(e int) -> never { … }`, 16 bytes) took the
+    /// writes into the next object of the Boehm heap (the rare SIGSEGV of
+    /// the carrier), and a throw called its `env` word as code.
     ///
-    /// An `Effect[X]` VALUE installed for Fail gets a private copy of its
-    /// vtable instead. The link fields a Fail install writes (`prev`,
-    /// `owner_iframe`, `owner_fframe`, `handled_tid`) are state of THAT
-    /// install, and a value can be installed by two fibers at once (`ro h =
-    /// effect Fail { … }` shared by two spawns): written into the value, the
-    /// second install rewired the first -- its `owner_fframe` pointed into the
-    /// other fiber, `nova_fail_lookup` took the handler for a foreign one, and
-    /// the first fiber's throw lost its handler (its `with` yielded 0).
-    /// `Ok(None)` for a literal (a fresh object per evaluation), for a value of
-    /// an effect whose install writes nothing, and again when no function type
-    /// is known.
+    /// D523 (the owner's decision of 2026-12-24): a function is not a
+    /// handler. The checker refuses every value but a lambda, a handler
+    /// literal and a value of type `Effect[..]`, before code generation. So
+    /// the two arms below are the only ones left: a literal is a fresh
+    /// object per evaluation; a vtable value of a Fail-shaped effect gets a
+    /// private copy, because the link fields are state of THAT install and
+    /// one value can be installed by two fibers at once. Anything else that
+    /// reaches this point is a checker gap: refused here too, never written
+    /// through.
     fn emit_handler_value(
         &mut self,
         handler: &Expr,
@@ -14552,136 +14529,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if matches!(&handler.kind, ExprKind::HandlerLit { .. }) {
             return Ok(None);
         }
-        if self.infer_expr_c_type(handler).starts_with("NovaVtable_") {
-            return Ok(if eff == "Fail" {
-                Some(self.emit_handler_value_copy(handler, eff)?)
-            } else {
-                None
-            });
-        }
-        let Some((clos_params, clos_ret)) = self.handler_value_fn_sig(handler) else {
-            return Ok(None);
-        };
-        let schema = self.effect_schemas.get(eff).cloned().unwrap_or_default();
-        if schema.len() != 1 {
+        if !self.infer_expr_c_type(handler).starts_with("NovaVtable_") {
             return Err(format!(
-                "`with {eff} = …`: a function value handles an effect with exactly one \
-                 operation; `{eff}` declares {}",
-                schema.len()
+                "`with {eff} = …`: the handler value is neither an `Effect[{eff}]` value nor a \
+                 handler written at this `with` (D523 admits a lambda, a handler literal or an \
+                 `Effect[..]` value; the checker refuses the rest with `E_HANDLER_VALUE_TYPE`)"
             ));
         }
-        let (op, (wire_params, wire_ret)) = schema.iter().next().expect("one operation");
-        let (op, wire_params, wire_ret) =
-            (op.clone(), wire_params.clone(), wire_ret.clone());
-        if wire_params.len() != clos_params.len() {
-            return Err(format!(
-                "`with {eff} = …`: the handler function takes {} value(s), operation \
-                 `{eff}.{op}` passes {}",
-                clos_params.len(),
-                wire_params.len()
-            ));
-        }
-
-        // The forwarding function has the operation's WIRE signature (what the
-        // vtable slot holds) and calls the closure with the closure's own.
-        let fwd = format!("_nova_with_fwd_{}", self.tmp_counter);
-        self.tmp_counter += 1;
-        let names: Vec<String> =
-            (0..wire_params.len()).map(|i| format!("_nv_h{i}")).collect();
-        let mut decl_params = vec!["void* _ctx".to_string()];
-        for (w, n) in wire_params.iter().zip(&names) {
-            decl_params.push(format!("{} {}", w, n));
-        }
-        let args: Vec<CallArg> = names
-            .iter()
-            .cloned()
-            .map(|n| CallArg::Item(Expr::new(ExprKind::Ident(n), handler.span)))
-            .collect();
-        // Fail[E]: the slot carries the erased message; the typed payload sits
-        // in the fail frame -- the read a handler literal's `e` makes through
-        // `fail_e_map` (Plan 61 Ф.3).
-        let payload = if eff == "Fail" {
-            self.expected_fail_payload.clone()
+        Ok(if eff == "Fail" {
+            Some(self.emit_handler_value_copy(handler, eff)?)
         } else {
             None
-        }
-        .filter(|e| e != "nova_str");
-        // The parameters are known only while the call is built.
-        let saved_types: Vec<(String, Option<String>)> = wire_params
-            .iter()
-            .zip(&names)
-            .map(|(w, n)| (n.clone(), self.var_types.insert(n.clone(), w.clone())))
-            .collect();
-        let typed = payload.as_ref().zip(names.first());
-        let saved_payload = typed
-            .map(|(e, n)| (n.clone(), self.fail_e_map.insert(n.clone(), e.clone())));
-        if let Some((e, n)) = typed {
-            self.var_types.insert(n.clone(), e.clone());
-        }
-        let call = self.emit_clos_call_dispatch(
-            "(void*)_ctx",
-            Some(handler),
-            &clos_params,
-            &clos_ret,
-            &args,
-        );
-        for (n, old) in saved_types {
-            match old {
-                Some(t) => {
-                    self.var_types.insert(n, t);
-                }
-                None => {
-                    self.var_types.remove(&n);
-                }
-            }
-        }
-        if let Some((n, old)) = saved_payload {
-            match old {
-                Some(t) => {
-                    self.fail_e_map.insert(n, t);
-                }
-                None => {
-                    self.fail_e_map.remove(&n);
-                }
-            }
-        }
-        let call = call?;
-
-        let storage = self.top_level_storage();
-        let params = decl_params.join(", ");
-        let _ = writeln!(
-            self.lambda_forward_decls,
-            "{storage}{wire_ret} {fwd}({params});"
-        );
-        let _ = writeln!(
-            self.deferred_impls,
-            "{storage}{wire_ret} {fwd}({params}) {{"
-        );
-        if wire_ret == "nova_unit" {
-            let _ = writeln!(self.deferred_impls, "    (void)({call});");
-        } else {
-            let _ = writeln!(self.deferred_impls, "    return {call};");
-        }
-        let _ = writeln!(self.deferred_impls, "}}");
-        let _ = writeln!(self.deferred_impls);
-
-        // The vtable this `with` installs; emit_with fills its link fields.
-        let vt = self.fresh_tmp();
-        self.line(&format!(
-            "NovaVtable_{eff}* {vt} = (NovaVtable_{eff}*)nova_alloc(sizeof(NovaVtable_{eff})); \
-             /* a function value: forward `{op}` to it */",
-            eff = eff,
-            vt = vt,
-            op = op
-        ));
-        let value = self.emit_expr(handler)?;
-        self.line(&format!("{vt}->ctx = (void*)({value});", vt = vt, value = value));
-        self.line(&format!(
-            "{vt}->{f} = {fwd};",
-            vt = vt,
-            f = Self::mangle_field_name(&op)
-        ));
-        Ok(Some(vt))
+        })
     }
 
     /// A private vtable for one install of an `Effect[Fail]` VALUE: the

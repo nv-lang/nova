@@ -93,84 +93,6 @@ fn sites_block(
     }
 }
 
-/// D523 §4: every `interrupt` of a precomputed fn body, as spans. Unlike
-/// `sites`, recorded whether or not the value has a type: the refusal does
-/// not need it. A nested handler literal or closure is another construct's
-/// exit, so neither is entered (as in `sites`).
-fn interrupt_spans(e: &Expr, out: &mut Vec<crate::diag::Span>) {
-    match &e.kind {
-        ExprKind::Interrupt(_) => out.push(e.span),
-        ExprKind::HandlerLit { .. }
-        | ExprKind::ProtocolLit { .. }
-        | ExprKind::Lambda { .. }
-        | ExprKind::ClosureLight { .. }
-        | ExprKind::ClosureFull(_) => {}
-        ExprKind::Block(b) => interrupt_spans_block(b, out),
-        ExprKind::If { cond, then, else_, .. } => {
-            interrupt_spans(cond, out);
-            interrupt_spans_block(then, out);
-            match else_ {
-                Some(ElseBranch::Block(b)) => interrupt_spans_block(b, out),
-                Some(ElseBranch::If(x)) => interrupt_spans(x, out),
-                None => {}
-            }
-        }
-        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
-            interrupt_spans(scrutinee, out);
-            if let Some(g) = guard {
-                interrupt_spans(g, out);
-            }
-            interrupt_spans_block(then, out);
-            match else_ {
-                Some(ElseBranch::Block(b)) => interrupt_spans_block(b, out),
-                Some(ElseBranch::If(x)) => interrupt_spans(x, out),
-                None => {}
-            }
-        }
-        ExprKind::Match { scrutinee, arms, .. } => {
-            interrupt_spans(scrutinee, out);
-            for arm in arms {
-                if let Some(g) = &arm.guard {
-                    interrupt_spans(g, out);
-                }
-                match &arm.body {
-                    MatchArmBody::Expr(x) => interrupt_spans(x, out),
-                    MatchArmBody::Block(b) => interrupt_spans_block(b, out),
-                }
-            }
-        }
-        ExprKind::While { cond, body, .. } | ExprKind::WhileLet { scrutinee: cond, body, .. } => {
-            interrupt_spans(cond, out);
-            interrupt_spans_block(body, out);
-        }
-        ExprKind::For { iter, body, .. } => {
-            interrupt_spans(iter, out);
-            interrupt_spans_block(body, out);
-        }
-        ExprKind::Loop { body, .. } => interrupt_spans_block(body, out),
-        _ => {}
-    }
-}
-
-fn interrupt_spans_block(b: &Block, out: &mut Vec<crate::diag::Span>) {
-    for s in &b.stmts {
-        match s {
-            Stmt::Expr(e) => interrupt_spans(e, out),
-            Stmt::Throw { value, .. } => interrupt_spans(value, out),
-            Stmt::Let(d) => interrupt_spans(&d.value, out),
-            Stmt::Assign { target, value, .. } => {
-                interrupt_spans(target, out);
-                interrupt_spans(value, out);
-            }
-            Stmt::Return { value: Some(v), .. } => interrupt_spans(v, out),
-            _ => {}
-        }
-    }
-    if let Some(t) = &b.trailing {
-        interrupt_spans(t, out);
-    }
-}
-
 /// The op's own parameters are typed by the effect declaration (D61 §11);
 /// they are not in the outer scope, and an outer name of the same sign must
 /// not be seen. A parameter the declaration does not type stays unknown.
@@ -363,52 +285,25 @@ impl<'a> TypeCheckCtx<'a> {
         self.infer_expr_type(t, &self.scope_with_block_lets(body, scope))
     }
 
-    /// D523 §2: peel a handler value's type to the bare `fn` type it stands
-    /// for -- a `TypeRef::Func`, a fn-pointer (`*fn(...)`, D216/D353), or a
-    /// declared fn-newtype/alias chain (`type Handler = fn(int) -> str`),
-    /// instantiated (`Handler[Io]`, D493 §2). `None` when the type is not
-    /// (transitively) Func-shaped at all.
-    fn peel_handler_fn_type(&self, tr: &TypeRef, depth: u32) -> Option<TypeRef> {
-        if depth > 16 {
-            return None;
-        }
-        match tr {
-            TypeRef::Func { .. } => Some(tr.clone()),
-            TypeRef::Readonly(inner, _)
-            | TypeRef::Mut(inner, _)
-            | TypeRef::Uninit(inner, _)
-            | TypeRef::Ref(inner, _)
-            | TypeRef::Pointer(inner, _) => self.peel_handler_fn_type(inner, depth + 1),
-            TypeRef::Named { path, generics, span } if generics.is_empty() => {
-                let n = path.last()?;
-                match self.fn_type_decl_at(n, *span).map(|td| &td.kind) {
-                    Some(TypeDeclKind::Newtype(inner)) | Some(TypeDeclKind::Alias(inner)) => {
-                        self.peel_handler_fn_type(inner, depth + 1)
-                    }
-                    _ => None,
-                }
-            }
-            // Plan 279 Э1.г (D493 §2): an instantiated fn-shaped named type.
-            TypeRef::Named { .. } => {
-                let f = self.fn_alias_expand(tr, depth)?;
-                self.peel_handler_fn_type(&f, depth + 1)
-            }
-            _ => None,
-        }
-    }
-
     /// D523 §2: the handler value of a `with` binding that is neither a D31
-    /// lambda nor a handler literal. One code per cause, in the order of the
-    /// decision's table: TYPE, OP, SIG, INTERRUPT.
+    /// lambda nor a handler literal must be a value of type `Effect[..]`.
+    /// Anything else is one refusal, before code generation: a value of
+    /// another type, a function (one bound before the block, a fn-typed
+    /// parameter, a type parameter -- D523 does not admit a function as a
+    /// handler) and a value whose type was erased.
     pub(super) fn check_handler_value(
         &self,
         binding: &crate::ast::WithBinding,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        // A lambda and a literal keep their own D31/D87 diagnostics.
+        // A lambda and a literal keep their own D31/D87 diagnostics. The
+        // typed `fn(p) body` written here is a lambda too: code generation
+        // desugars a ClosureFull on this spot into a handler literal, as it
+        // does a ClosureLight.
         match &binding.handler.kind {
             ExprKind::ClosureLight { .. }
+            | ExprKind::ClosureFull(_)
             | ExprKind::Lambda { .. }
             | ExprKind::HandlerLit { .. }
             | ExprKind::ProtocolLit { .. } => return,
@@ -426,131 +321,20 @@ impl<'a> TypeCheckCtx<'a> {
         if hty.as_ref().is_some_and(|t| declared_irt(t).is_some()) {
             return;
         }
-        let Some(sig) = hty.as_ref().and_then(|t| self.peel_handler_fn_type(t, 0)) else {
-            errors.push(Diagnostic::new(
-                format!(
-                    "[E_HANDLER_VALUE_TYPE] the handler value has type `{}`, which is neither a \
-                     lambda, nor a handler literal, nor `Effect[..]`, nor a function (D523). A \
-                     `with` handler is one of: `|p| body` (D31), `effect E {{ .. }}`, a value of \
-                     type `Effect[E]` / `Effect[E, IRT]` (D87), or a function value handling an \
-                     effect with exactly one operation.",
-                    hty.as_ref().map(typeref_display).unwrap_or_else(|| "<unknown>".into())
-                ),
-                binding.handler.span,
-            ));
-            return;
-        };
-        let TypeRef::Named { path, generics, .. } = &binding.effect else { return };
-        let Some(eff) = path.last() else { return };
-        let Some(td) = self.types_get_here(eff) else { return };
-        let crate::ast::TypeDeclKind::Effect(methods) = &td.kind else { return };
-        if methods.len() != 1 {
-            errors.push(Diagnostic::new(
-                format!(
-                    "[E_HANDLER_VALUE_OP] a function value handles an effect with exactly one \
-                     operation; `{eff}` declares {} (D523). Use a handler literal \
-                     `effect {eff} {{ .. }}`.",
-                    methods.len()
-                ),
-                binding.handler.span,
-            ));
-            return;
-        }
-        let op = &methods[0];
-        // The op's signature is declared over the effect's own generic
-        // parameters; the binding instantiates them (`with Fail[int] = h`).
-        let mut subst: HashMap<String, TypeRef> = HashMap::new();
-        for (g, a) in td.generics.iter().zip(generics.iter()) {
-            subst.insert(g.name.clone(), a.clone());
-        }
-        // An arg the binding did not instantiate stays a generic parameter:
-        // `resolved_cat_of` collapses it to `Any`, so the pair stays permissive.
-        let mut gs: crate::types::GenericScope = HashMap::new();
-        for g in &td.generics {
-            gs.insert(g.name.clone(), g.clone());
-        }
-        let op_params: Vec<TypeRef> =
-            op.params.iter().map(|p| subst_typeref(&p.ty, &subst)).collect();
-        let TypeRef::Func { params: fn_params, return_type: fn_ret, .. } = &sig else { return };
-        if fn_params.len() != op_params.len() {
-            errors.push(Diagnostic::new(
-                format!(
-                    "[E_HANDLER_VALUE_SIG] the handler function takes {} parameter(s), but the \
-                     operation `{eff}.{}` passes {} (D523).",
-                    fn_params.len(),
-                    op.name,
-                    op_params.len()
-                ),
-                binding.handler.span,
-            ));
-            return;
-        }
-        for (i, (fp, opp)) in fn_params.iter().zip(op_params.iter()).enumerate() {
-            let fcat = self.resolved_cat_of(fp, &gs);
-            let ocat = self.resolved_cat_of(opp, &gs);
-            if !cat_compatible_rt(&fcat, &ocat) {
-                errors.push(Diagnostic::new(
-                    format!(
-                        "[E_HANDLER_VALUE_SIG] parameter {} of the handler function has type \
-                         `{}`, but the operation `{eff}.{}` passes `{}` (D523).",
-                        i + 1,
-                        typeref_display(fp),
-                        op.name,
-                        typeref_display(opp)
-                    ),
-                    binding.handler.span,
-                ));
-                return;
-            }
-        }
-        // The usual fn-type compatibility for results: `never` (the bottom,
-        // D26) and `any` collapse to `Any` in `resolved_cat_of`, so a
-        // never-returning handler fits any operation and vice versa.
-        let unit = TypeRef::Unit(binding.handler.span);
-        let f_ret = fn_ret.as_deref().unwrap_or(&unit);
-        let o_ret = op.return_type.as_ref().map(|t| subst_typeref(t, &subst));
-        let o_ret = o_ret.as_ref().unwrap_or(&unit);
-        if !cat_compatible_rt(&self.resolved_cat_of(f_ret, &gs), &self.resolved_cat_of(o_ret, &gs)) {
-            errors.push(Diagnostic::new(
-                format!(
-                    "[E_HANDLER_VALUE_SIG] the handler function returns `{}`, but the operation \
-                     `{eff}.{}` returns `{}` (D523).",
-                    typeref_display(f_ret),
-                    op.name,
-                    typeref_display(o_ret)
-                ),
-                binding.handler.span,
-            ));
-            return;
-        }
-        // D523 §4: `interrupt` in the body of the precomputed function. The
-        // body is judged where it is visible: the fn expression itself, or a
-        // name it is bound to (via `note_handler_binding`).
-        let spans = match &binding.handler.kind {
-            ExprKind::ClosureFull(sb) => {
-                let mut out = Vec::new();
-                match &sb.body {
-                    crate::ast::FnBody::Expr(e) => interrupt_spans(e, &mut out),
-                    crate::ast::FnBody::Block(b) => interrupt_spans_block(b, &mut out),
-                    crate::ast::FnBody::External => {}
-                }
-                out
-            }
-            ExprKind::Ident(name) => self.handler_fn_sites.borrow().iter().rev()
-                .find(|(n, _)| n == name).map(|(_, s)| s.clone()).unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        if let Some(span) = spans.first() {
-            errors.push(Diagnostic::new(
-                "[E_INTERRUPT_IN_HANDLER_VALUE] `interrupt` in the body of a precomputed \
-                 function used as a handler value (D523 §4): the function may be called \
-                 outside the `with` block, and the resume point belongs to the block. Use a \
-                 lambda or a handler literal for an interrupting handler."
-                    .to_string(),
-                *span,
-            ));
-        }
+        errors.push(Diagnostic::new(
+            format!(
+                "[E_HANDLER_VALUE_TYPE] the handler value has type `{}`, which is neither a \
+                 lambda, nor a handler literal, nor `Effect[..]` (D523). A `with` handler is \
+                 one of: `|p| body` (D31), `effect E {{ .. }}`, a value of type `Effect[E]` / \
+                 `Effect[E, IRT]` (D87). A function is not a handler: write a handler literal \
+                 and pass it as `Effect[E]`.",
+                hty.as_ref().map(typeref_display).unwrap_or_else(|| "<unknown>".into())
+            ),
+            binding.handler.span,
+        ));
     }
+
+
 
 
     /// A handler literal in the return position of a factory: the declared
@@ -620,29 +404,9 @@ impl<'a> TypeCheckCtx<'a> {
             if let Some(lit) = lit {
                 self.handler_lit_bindings.borrow_mut().push((name.clone(), lit));
             }
-            // D523 §4: the name follows a precomputed fn the way it follows
-            // a literal, so a `with` over the name judges the same body.
-            let fn_sites = self.handler_fn_sites.borrow().iter().rev()
-                .find(|(n, _)| n == from).cloned();
-            if let Some((_, spans)) = fn_sites {
-                self.handler_fn_sites.borrow_mut().push((name, spans));
-            }
             return;
         }
-        let ExprKind::HandlerLit { effect_name, methods } = &decl.value.kind else {
-            // D523 §4: the `interrupt` sites of a precomputed fn bound to a
-            // name, for the `with` that installs the name as a handler value.
-            if let ExprKind::ClosureFull(sb) = &decl.value.kind {
-                let mut spans = Vec::new();
-                match &sb.body {
-                    crate::ast::FnBody::Expr(e) => interrupt_spans(e, &mut spans),
-                    crate::ast::FnBody::Block(b) => interrupt_spans_block(b, &mut spans),
-                    crate::ast::FnBody::External => {}
-                }
-                self.handler_fn_sites.borrow_mut().push((name, spans));
-            }
-            return;
-        };
+        let ExprKind::HandlerLit { effect_name, methods } = &decl.value.kind else { return };
         // `ro h Effect[E, T] = effect E { ... interrupt v ... }`: judged as a factory is.
         if let Some(irt) = decl.ty.as_ref().and_then(declared_irt) {
             if matches!(irt.peel_view(), ResolvedType::Never) {

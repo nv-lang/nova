@@ -4892,9 +4892,6 @@ struct TypeCheckCtx<'a> {
     /// and the names `let`-bound to such literals, innermost last (cut on block exit).
     handler_lit_sites: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(ResolvedType, crate::diag::Span)>>>,
     handler_lit_bindings: std::cell::RefCell<Vec<(String, crate::ast::ExprId)>>,
-    /// D523 §4: the `interrupt` spans of a precomputed fn bound to a name
-    /// (`ro h = fn(e int) -> never { ... }`), innermost last (cut on block exit).
-    handler_fn_sites: std::cell::RefCell<Vec<(String, Vec<crate::diag::Span>)>>,
     select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
     /// Return values of the current light closure, scoped by f1_expr_expected.
     light_returns: std::cell::RefCell<Option<light_returns::LightReturns>>,
@@ -6041,7 +6038,6 @@ impl<'a> TypeCheckCtx<'a> {
             resolved_types_buf: std::cell::RefCell::new(HashMap::new()),
             handler_lit_sites: std::cell::RefCell::new(HashMap::new()),
             handler_lit_bindings: std::cell::RefCell::new(Vec::new()),
-            handler_fn_sites: std::cell::RefCell::new(Vec::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
             light_returns: Default::default(),
             light_bindings: Default::default(),
@@ -10898,8 +10894,6 @@ impl<'a> TypeCheckCtx<'a> {
         self.seed_channel_bare_send_hints(b, scope);
         // №2357: handler-literal bindings of this block end with it, like its names.
         let handler_bindings_mark = self.handler_lit_bindings.borrow().len();
-        // D523 §4: precomputed-fn bindings end with their block the same way.
-        let handler_fn_mark = self.handler_fn_sites.borrow().len();
         let light_mark = self.light_bindings.borrow().len();
         for s in &b.stmts {
             self.f1_stmt(s, gs, scope, errors);
@@ -10909,7 +10903,6 @@ impl<'a> TypeCheckCtx<'a> {
             self.f4_check_value(t, scope, errors);
         }
         self.handler_lit_bindings.borrow_mut().truncate(handler_bindings_mark);
-        self.handler_fn_sites.borrow_mut().truncate(handler_fn_mark);
         self.light_bindings.borrow_mut().truncate(light_mark);
         for (n, prev) in snapshot {
             match prev {

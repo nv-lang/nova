@@ -1,0 +1,30 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+//
+// D441 §5 №168 with D523, the default-argument member: a handler parameter left to
+// its default is written in the callee, and its row is the callee's own. The default
+// holds a `mut` capture without `#share` and is installed around a fiber boundary --
+// the same refusal as a written argument
+// (`neg/handler_mut_capture_precomputed_install_transitive_neg.nv`) and as a direct
+// install (`neg/handler_mut_capture_precomputed_neg.nv`).
+
+module neg.handler_mut_capture_install_default_neg
+
+type Counter { mut count int }
+
+fn install_and_run(mut c Counter, n int, h Effect[Fail[int]] = (effect Fail[int] { fail(e) -> never { c.count = c.count + 1; panic("boom: {e}") } })) {
+    supervised {
+// nova:expect E_FIBER_UNSAFE_CALL -- D493: the handler is installed around a body with a boundary
+        with Fail[int] = h {
+            for _ in 0..n {
+                spawn {
+                    println("child")
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    mut c = Counter { count: 0 }
+    install_and_run(c, 4)
+}
