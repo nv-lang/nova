@@ -13,6 +13,9 @@
 
 module path.glob
 
+/// Glob — namespace for the glob pattern matching functions.
+export type Glob
+
 /// Match path against glob pattern. POSIX-style:
 /// `*` (one segment), `**` (recursive), `?` (single char), `[abc]` / `[a-z]` / `[!abc]`.
 ///

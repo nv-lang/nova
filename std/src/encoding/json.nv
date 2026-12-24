@@ -1004,6 +1004,9 @@ fn Parser mut @parse_member(mut fields JsonObject) -> Result[(), ParseJsonError]
 // Public API: парсинг
 // ──────────────────────────────────────────────────────────────────────────
 
+/// Json — namespace for the JSON functions.
+export type Json
+
 /// Parse a JSON document from a string. Main entry point.
 ///
 /// Returns `Result[JsonValue, ParseJsonError]` (D325 — Result-everywhere).

@@ -103,6 +103,9 @@ fn decode_char(c char) -> Option[u8] {
 // Encoding
 // ──────────────────────────────────────────────────────────────────────────
 
+/// Base64 — namespace for the base64 encoding and decoding functions.
+export type Base64
+
 // Standard encoding с `=` padding.
 /// Standard base64 encoding (RFC 4648 § 4). Alphabet `A-Z a-z 0-9 + /` + padding `=`.
 #stable(since = "0.1")

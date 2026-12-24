@@ -101,6 +101,9 @@ export fn str @to_ini() -> Result[HashMap[str, HashMap[str, str]], ParseIniError
     Ok(result)
 }
 
+/// Ini — namespace for the INI encoding functions.
+export type Ini
+
 // Сериализация обратно в INI.
 /// Encode `HashMap[section, HashMap[key, value]]` → INI string. Default section
 /// (key `""`) is emitted without a `[section]` header above it.

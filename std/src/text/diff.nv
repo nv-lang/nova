@@ -14,6 +14,9 @@ export type DiffOp enum
     | Insert(str)
     | Delete(str)
 
+/// Diff — namespace for the diff functions.
+export type Diff
+
 /// Compute LCS-based diff between two `[]str`. O(NM) memory + time.
 ///
 /// Used for CI snapshot tests (rejected, accepted, etc.).

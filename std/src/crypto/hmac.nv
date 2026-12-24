@@ -33,6 +33,9 @@ import std.encoding.hex.{Hex}
 const SHA256_BLOCK_SIZE = 64
 const SHA256_OUTPUT_SIZE = 32
 
+/// HmacSha256 — namespace for the HMAC-SHA-256 functions.
+export type HmacSha256
+
 /// HMAC-SHA-256 (RFC 2104) — keyed message authentication. 32-byte tag.
 ///
 /// Used for JWT HS256, API signatures, session cookie integrity.

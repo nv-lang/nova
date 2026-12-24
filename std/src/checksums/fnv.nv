@@ -29,6 +29,9 @@ const FNV1A_32_PRIME  u32 = 0x01000193
 const FNV1A_64_OFFSET u64 = 0xCBF29CE484222325
 const FNV1A_64_PRIME  u64 = 0x100000001B3
 
+/// Fnv — namespace for the one-shot FNV-1a hash functions.
+export type Fnv
+
 /// FNV-1a 32-bit hash. Non-cryptographic. NOT for passwords/integrity (see SHA-256).
 ///
 /// # Examples
@@ -70,6 +73,9 @@ export fn Fnv.hash_str(s str) -> u64 =>
 export type Fnv64State {
     mut h u64    // internal accumulator
 }
+
+/// Fnv64 — namespace for constructing the streaming FNV-1a 64-bit state.
+export type Fnv64
 
 /// Init Fnv64State (offset basis per the FNV spec).
 #stable(since = "0.1")

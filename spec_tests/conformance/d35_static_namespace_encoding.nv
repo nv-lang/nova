@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 4162 QWI=
+// D35. Same method name and argument type, different namespace owners.
+module spec_tests.conformance
+
+import std.encoding.hex.{Hex}
+import std.encoding.base64.{Base64}
+
+fn main() Io -> () {
+    ro data = "Ab".bytes()
+    println("${Hex.encode(data)} ${Base64.encode(data)}")
+}

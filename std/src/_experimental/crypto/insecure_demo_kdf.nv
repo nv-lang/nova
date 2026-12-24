@@ -71,6 +71,9 @@ const FORMAT_TAG = "ndk1"
 // Public API
 // ──────────────────────────────────────────────────────────────────────────
 
+/// InsecureDemoKdf — namespace for the demo key-derivation functions.
+export type InsecureDemoKdf
+
 /// ⚠ INSECURE — demo-KDF, NOT a real bcrypt/argon2. Do NOT use
 /// for protecting real passwords (see the warning at the top of the file).
 ///
@@ -293,7 +296,7 @@ fn demo_decode_char(c Option[char]) -> Option[u32] {
     match c {
         None => None
         Some(ch) => {
-            mut idx = 0
+            mut idx u32 = 0
             for ach in DEMO_ALPHABET.chars() {
                 if ach == ch { return Some(idx) }
                 idx += 1

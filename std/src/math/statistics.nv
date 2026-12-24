@@ -28,6 +28,9 @@ export type StatsError enum
     | EmptyInput
     | InvalidPercentile { value f64 }
 
+/// Stats — namespace for the statistics functions.
+export type Stats
+
 /// Arithmetic mean. `Err(EmptyInput)` for an empty array.
 #stable(since = "0.1")
 export fn Stats.mean(xs []f64) -> Result[f64, StatsError] {

@@ -116,6 +116,9 @@ export type SnowflakeParts {
     ro sequence int
 }
 
+/// Snowflake — namespace for the Snowflake ID decoding functions.
+export type Snowflake
+
 /// Parse a Snowflake ID into its components.
 ///
 /// The reverse of `[SnowflakeGen.next]`. Returns the timestamp in Unix ms,

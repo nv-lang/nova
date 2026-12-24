@@ -29,6 +29,9 @@ export type JwtError enum
     | NotYetValid { nbf_ms u64, now_ms u64 }
     | DecodingFailed
 
+/// Jwt — namespace for the JWT functions.
+export type Jwt
+
 /// Create JWT with the HS256 algorithm (HMAC-SHA-256). `claims` — usually `Object`
 /// with iss/sub/exp/iat/... fields
 ///
