@@ -7,7 +7,8 @@
 // Role: typing of a slice `x[lo..hi]`, either side possibly open (registry
 //   #1170, plan 274.7 waves U-1..U-3): the call `x.index(Range { .. })` of
 //   D470 section 5, whose result is the receiver's own type (`str @index(r
-//   Range) -> str`, `Vec[T] @index(r Range) -> Self`). Out-of-range and a cut
+//   Range) -> str`, `Vec[T] @index(r Range) -> Self`). Fixed arrays instead yield
+//   an independent Vec copy (D27). Out-of-range and a cut
 //   through a code point are RUN-TIME panics of std's own contract, not
 //   diagnostics, so nothing here judges the numbers.
 // Used by: check/binds.nv `@type_index`, when a typed receiver stands before
@@ -18,7 +19,8 @@
 module novac.check
 
 import ../tree.{Node, NodeKind}
-import ../builtins.{END_INDEX_METHOD, VEC_INDEX_METHOD, VEC_INDEX_RANGE_OP}
+import ../sem.{slice_term_of}
+import ../builtins.{TypeKind, END_INDEX_METHOD, VEC_INDEX_METHOD, VEC_INDEX_RANGE_OP}
 import ../sem.{for_head_elem, SliceShape, range_index_symbol, c_method_symbol, branch_children, ty_source_name}
 import ../types.{TyId, no_ty, is_ty}
 
@@ -28,8 +30,9 @@ fn Checker mut @type_slice(kids []Node, recv_t TyId, sh SliceShape) -> TyId {
     // for, made from std's body like every implicit vector operation
     // (registry 1557: `@subst[a..b]` over `[]TyId` was refused here, three
     // times over novac's own source, while the body was there to make).
-    ro vector = is_ty(for_head_elem(@ctx, recv_t, vector_only: true))
-    ro carried = range_index_symbol(@ctx, recv_t).is_some() ||
+    ro fixed = @ctx.tys.kind_of(recv_t) == TypeKind.TkFixed
+    ro vector = !fixed && is_ty(for_head_elem(@ctx, recv_t, vector_only: true))
+    ro carried = fixed || range_index_symbol(@ctx, recv_t).is_some() ||
         (vector && @vec_op_carried(recv_t, VEC_INDEX_RANGE_OP))
     if !carried {
         @report_first_leaf_of(kids, no_shell_method_msg("${VEC_INDEX_METHOD}(Range)", ty_source_name(@ctx, recv_t)))
@@ -37,7 +40,7 @@ fn Checker mut @type_slice(kids []Node, recv_t TyId, sh SliceShape) -> TyId {
     } else {
         // Carried or made: the bounds decide.
     }
-    if sh.hi_open {
+    if sh.hi_open && !fixed {
         // A computed receiver is saved by lowering. Its saved value is
         // both the receiver of `index` and that of `end_index` (D470).
         ro has_end = if vector {
@@ -52,7 +55,7 @@ fn Checker mut @type_slice(kids []Node, recv_t TyId, sh SliceShape) -> TyId {
             // Carried: printed by the emitter.
         }
     } else {
-        // A written upper bound: typed below.
+        // A written upper bound, or a fixed length known at compile time.
     }
     ro bounds = branch_children(kids[2])
     if !sh.lo_open && !@slice_bound_is_int(bounds[0]) {
@@ -70,7 +73,16 @@ fn Checker mut @type_slice(kids []Node, recv_t TyId, sh SliceShape) -> TyId {
     // The emitter spells the call off the RECEIVER's type; a plain identifier
     // receiver is typed by the lattice without a recording writer of its own.
     @chan.record_type(kids[0].id_of(), recv_t)
-    recv_t
+    // SILENT-OK: the recorded receiver type is also the result for strings and vectors.
+    if !fixed { return recv_t }
+    // The runtime copies the range directly into fresh Vec storage (D27).
+    ro elem = @ctx.tys.arg(recv_t, 0)
+    ro copy_t = slice_term_of(elem, @ctx.types, @ctx.defs, @ctx.tys)
+    if !is_ty(copy_t) {
+        @report_first_leaf_of(kids, no_slice_head_msg())
+        return no_ty()
+    }
+    copy_t
 }
 
 /// Types one slice bound and says whether it is an `int`; anything else is
@@ -93,6 +105,7 @@ fn Checker mut @slice_bound_is_int(b Node) -> bool {
     } else {
         // An `int` bound.
     }
+    @chan.record_type(b.id_of(), t)
     true
 }
 

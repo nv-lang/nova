@@ -196,14 +196,23 @@ fn Checker mut @type_index(e Node) -> TyId {
 /// printed as the read's call on the left of `=`, and clang refused it --
 /// "expression is not assignable" -- after check had said yes). Carried by the
 /// shell under its own spelling, made from std's body, or refused by name.
-/// A slice target is not judged here: its refusal is the slice door's.
+/// A fixed-array slice builds a copy. Its read helper cannot be a C lvalue.
 fn Checker mut @judge_index_store(target Node) -> () {
     if target.kind_of() != NodeKind.Index { return }
     ro kids = branch_children(target)
-    if kids.len() < 3 || slice_shape_of(kids[2]).is_some() { return }
+    if kids.len() < 3 { return }
     ro recv_t = @chan.type_if_known(kids[0].id_of())
     // SILENT-OK: the read door refused the receiver already, by name.
     if !is_ty(recv_t) { return }
+    if slice_shape_of(kids[2]).is_some() {
+        if @ctx.tys.kind_of(recv_t) == TypeKind.TkFixed {
+            ro op = "${VEC_INDEX_METHOD}(Range, v)"
+            @report_first_leaf_of(kids, no_shell_method_msg(op, ty_source_name(@ctx, recv_t)))
+        } else {
+            // Other slice targets keep their existing assignment check.
+        }
+        return
+    }
     // A FIXED ARRAY element is written in place (D27): no write overload, and
     // no shell instance. The value is judged against the place's type and the
     // MODE of the root by the assignment's own doors. A receiver that is not

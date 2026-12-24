@@ -60,12 +60,13 @@ fn conditional_slot(parent NodeKind, child Node) -> bool =>
 
 /// D470 uses the same receiver for `index` and `end_index`. Even a
 /// name needs a snapshot if evaluating the lower bound could rebind it.
-/// Closed slices read their receiver only once.
+/// A call in either bound must also follow the receiver for closed slices:
+/// C does not order the arguments of the copy helper or index method.
 fn slice_snapshot(kind NodeKind, kids []Node) -> bool {
     if kind != NodeKind.Index || kids.len() < 3 { return false }
     match slice_shape_of(kids[2]) {
         None => false
-        Some(sh) => sh.hi_open && (kids[0].kind_of() != NodeKind.Name || contains_call(kids[2]))
+        Some(sh) => (sh.hi_open && kids[0].kind_of() != NodeKind.Name) || contains_call(kids[2])
     }
 }
 
@@ -163,6 +164,14 @@ fn Lowerer mut @hoist_block_forms(e Node) -> () {
     ro kids = branch_children(e)
     if slice_snapshot(e.kind_of(), kids) {
         @hoist_earlier(kids[0], true)
+        ro bounds = branch_children(kids[2])
+        if contains_call(bounds[2]) {
+            // Snapshot even a name before the upper bound can change it.
+            // The open lower side is an empty gap, not an expression.
+            @hoist_earlier(bounds[0], true)
+        } else {
+            // No later call can observe a different evaluation order.
+        }
     } else {
         // Other expressions need only the recursive walk below.
     }

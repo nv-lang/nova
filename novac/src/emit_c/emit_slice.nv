@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Donor: Rust core `ops::Index` over ranges (`impl Index<RangeFrom<usize>> for [T]`) --
 // the bracket form is sugar for ONE index method taking a range, and an open
-// side is filled from the collection itself; NOT taken: one range TYPE per
-// open side (RangeFrom/RangeTo/RangeFull) -- std has one `Range`, and the open
-// upper side is the receiver's `end_index()` (plan 284, the RangeIndex role).
+//   side is filled from the collection itself; NOT taken: one range TYPE per
+//   open side (RangeFrom/RangeTo/RangeFull) -- std has one `Range`, and the open
+//   upper side is the receiver's `end_index()` (plan 284, the RangeIndex role).
 // Role: emission of a slice `x[lo..hi]`, either side possibly open (registry
 //   #1170, plan 274.7 waves U-1..U-3): `<index(Range) symbol>(x, (Range){ lo,
 //   hi })`, an open lower side printed `0`, an open upper side printed as the
 //   receiver's `end_index()`. The symbol is `sem.range_index_symbol`'s answer,
 //   the door the checker asked before admitting the slice.
+//   A FIXED array `[N]T` (D27) has no range door: its slice is a COPY in a
+//   fresh `[]T`, the runtime's `nova_fixarr_slice_copy` (nova_rt/array.h) --
+//   the oracle's own door (emit_c.rs): the bounds are asked once, panic on
+//   failure.
 // Used by: emit_expr.nv (`@emit_expr`'s Index arm).
 // Guarded by: nova test novac/src/check/check_test.nv and the fixture
 //   novac/fixtures/slice through check-novac-differential.sh.
@@ -18,11 +22,13 @@ module novac.emit_c
 import ../tree.{Node}
 import ../diag.{ice}
 import ../builtins.{RANGE_TYPE, END_INDEX_METHOD, VEC_INDEX_RANGE_OP}
-import ../sem.{for_head_elem, slice_shape_of, range_index_symbol, c_method_symbol, c_type, branch_children, vec_op_c}
-import ../types.{is_ty}
+import ../sem.{for_head_elem, slice_shape_of, SliceShape, range_index_symbol, c_method_symbol, c_type, branch_children}
+import ../sem.{vec_op_c}
+import ../types.{TyId, is_ty}
 
-/// `x[lo..hi]` as the call `index(x, Range { start: lo, end: hi })`.
-fn Emitter mut @emit_slice(kids []Node) -> () {
+/// `x[lo..hi]` as the call `index(x, Range { start: lo, end: hi })`, or, on a
+/// fixed array, as the runtime's copy.
+fn Emitter mut @emit_slice(e Node, kids []Node) -> () {
     ro sh = slice_shape_of(kids[2]) ?? ice("emit: a slice arm reached with no slice under the brackets")
     ro st = @out.type_if_known(kids[0].id_of())
     if !is_ty(st) {
@@ -30,9 +36,11 @@ fn Emitter mut @emit_slice(kids []Node) -> () {
     } else {
         // A checked slice: printed below.
     }
-    // A FIXED array is not sliced in the subset: its term has no range door.
-    if is_ty(@fixed_of(st)) {
-        ice("emit_c: a slice of a fixed array reached emission -- D27 gives it no range index")
+    // A FIXED array (D27): a copy into a fresh `[]T`, its own door.
+    ro ft = @fixed_of(st)
+    if is_ty(ft) {
+        @emit_fixed_slice(e, kids, ft, sh)
+        return
     } else {
         // A vector or a string: the shell's door below.
     }
@@ -67,4 +75,40 @@ fn Emitter mut @emit_slice(kids []Node) -> () {
         @emit_expr(bounds[2])
     }
     @body.append(" }))")
+}
+
+/// `arr[lo..hi]` on a `[N]T` (D27): an independent copy in a fresh `[]T` -- the
+/// runtime's `nova_fixarr_slice_copy`, ONE call, so the expression stands where
+/// the slice stands: no statement expression, no temporary of its own.
+/// The receiver and each written bound are printed once, left to right, as
+/// `@emit_fixed_index` prints them: which of them the lowering laid down in a
+/// temporary, and in what order, is its decision (`lower_hoist.nv`).
+/// An open lower side is `0`, an open upper side the length of the type; the
+/// empty range, a negative bound, a reversed pair and a bound past `N` are the
+/// runtime's questions (panic, the oracle's text). The result is cast to the
+/// `[]T` the checker recorded for the node.
+fn Emitter mut @emit_fixed_slice(e Node, kids []Node, ft TyId, sh SliceShape) -> () {
+    ro vt = @out.type_if_known(e.id_of())
+    if !is_ty(vt) {
+        ice("emit: a slice of a fixed array whose result type the checker did not record reached emission")
+    } else {
+        // Recorded: the `[]T` the checker judged the slice to.
+    }
+    ro ec = c_type(@ctx, @ctx.tys.arg(ft, 0))
+    ro bounds = branch_children(kids[2])
+    @body.append("((${c_type(@ctx, vt)})nova_fixarr_slice_copy((const void*)((")
+    @emit_expr(kids[0])
+    @body.append(").data), ((nova_int)${@ctx.tys.fixed_len(ft)}LL), (")
+    if sh.lo_open {
+        @body.append("((nova_int)0LL)")
+    } else {
+        @emit_expr(bounds[0])
+    }
+    @body.append("), (")
+    if sh.hi_open {
+        @body.append("((nova_int)${@ctx.tys.fixed_len(ft)}LL)")
+    } else {
+        @emit_expr(bounds[2])
+    }
+    @body.append("), sizeof(${ec})))")
 }

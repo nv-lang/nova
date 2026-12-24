@@ -715,7 +715,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
             // The three children the checker judged.
         }
         if slice_shape_of(kids[2]).is_some() {
-            @emit_slice(kids)
+            @emit_slice(e, kids)
         } else {
             // A plain index. The receiver's recorded type decides the door.
             ro rt = @out.type_if_known(kids[0].id_of())
