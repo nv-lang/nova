@@ -49,7 +49,8 @@ def build_windows(repo: pathlib.Path, seed: pathlib.Path, out: pathlib.Path) -> 
 
     repo: checkout with novac/, std/, compiler-codegen/nova_rt/ and the build
         tool, dependencies (libuv, bdwgc, libatomic_ops) initialized.
-    seed: an already verified novac.exe (the pin is the caller's business;
+    seed: an already verified Carina executable for the target platform (the
+          pin is the caller's business;
         this function does not re-verify or change it).
     out: a new directory (absent, or present and empty); all artefacts land
         there. Paths must be absolute.

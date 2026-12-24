@@ -11,10 +11,13 @@ from pathlib import Path
 import platform
 import re
 import subprocess
+import sys
 import tarfile
 import zipfile
 
 from carina_seed_sites import seed_sources
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "guards" / "lib"))
+from novac_bin import novac_bin_name  # noqa: E402 -- #1607: the door naming Carina's binary
 
 # Independent of the historical CI bootstrap pins. Verify before unpacking.
 ARCHIVES = {
@@ -31,7 +34,7 @@ def verify_seed(archive: Path, platform: str, dest: Path) -> Path:
     data = archive.read_bytes()
     if digest(data) != ARCHIVES.get(platform):
         raise ValueError(f"Expected the official Carina 0.2.4 {platform} archive")
-    name = "novac.exe" if platform == "windows-x86_64" else "novac"
+    name = novac_bin_name(platform)
     member = f"nova-carina-0.2.4-{platform}/{name}"
     if name.endswith(".exe"):
         with zipfile.ZipFile(io.BytesIO(data)) as z:
