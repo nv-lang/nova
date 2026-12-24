@@ -306,3 +306,37 @@ test "D102, named values meet their slot even under if and grouping" {
     ro good = compile("${head} println(mix(b: 500, a: (if true { (255) } else { 0 })))\n}", std_decls())
     assert(good.len() == 0, messages(good))
 }
+
+test "a HANDED static of two namespace types: each call takes its OWN module's row (D35)" {
+    // Two handed modules, each a bodyless `export type` namespace (D35: static
+    // through `.`) with a static of the SAME name and DIFFERENT parameters.
+    // The name alone must not hand one namespace the other's row.
+    mut std = std_decls()
+    std.push("module std.crate\nexport type Crate\nexport fn Crate.wrap(n int) -> int => n + 1\n")
+    std.push("module std.shelf\nexport type Shelf\nexport fn Shelf.wrap(s str) -> str => s\n")
+    ro prog = "import std.crate.{Crate}\nimport std.shelf.{Shelf}\nfn main() {\n ro a = Crate.wrap(4)\n ro b = Shelf.wrap(\"q\")\n println(a)\n println(b)\n}"
+    ro (good, c) = compile_to_c(prog, std)
+    assert(good.len() == 0, messages(good))
+    assert(!c.contains("internal compiler error"), c)
+    // Each namespace's row is called by its OWN C name, and the two differ.
+    ro ctx = context(parse(tokens_of(prog)), parse_decls(std), InteropTable.new())
+    ro crate_rows = rows_named(prog, std, "std.crate", "wrap")
+    ro shelf_rows = rows_named(prog, std, "std.shelf", "wrap")
+    assert(crate_rows.len() == 1 && shelf_rows.len() == 1, "one `wrap` per namespace")
+    ro crate_sym = c_callable(ctx, crate_rows[0], []TyId.new())
+    ro shelf_sym = c_callable(ctx, shelf_rows[0], []TyId.new())
+    assert(crate_sym != shelf_sym, "${crate_sym}")
+    assert(c.contains("a = ${crate_sym}("), crate_sym)
+    assert(c.contains("b = ${shelf_sym}("), shelf_sym)
+    // The OTHER namespace's row is not a candidate: `Crate.wrap` takes an
+    // `int`, and a `str` is refused on Crate's own parameter -- not taken by
+    // Shelf's `str` row of the same name.
+    ro (bad, bad_c) = compile_to_c("import std.crate.{Crate}\nimport std.shelf.{Shelf}\nfn main() {\n ro a = Crate.wrap(\"q\")\n println(a)\n}", std)
+    assert(bad.len() == 1 && bad_c == "", messages(bad))
+    assert(messages(bad).contains("cannot pass `str` as argument `n` of type `int`"), messages(bad))
+    assert(!messages(bad).contains("internal compiler error"), messages(bad))
+    ro (bad_shelf, shelf_c) = compile_to_c("import std.crate.{Crate}\nimport std.shelf.{Shelf}\nfn main() {\n ro b = Shelf.wrap(4)\n println(b)\n}", std)
+    assert(bad_shelf.len() == 1 && shelf_c == "", messages(bad_shelf))
+    assert(messages(bad_shelf).contains("cannot pass `int` as argument `s` of type `str`"), messages(bad_shelf))
+    assert(!messages(bad_shelf).contains("internal compiler error"), messages(bad_shelf))
+}
