@@ -34,7 +34,7 @@ import std.collections.vec.{Vec}
 /// let v []int = [1, 2, 3]
 /// assert(v.map(|x| x * 2) == [2, 4, 6])
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn []gen[T] @map[U](f fn(T) -> U) -> []U {
     mut out []U = []U.new(cap: @len())
     for x in @ {                          // implicit iter (D58)
@@ -51,7 +51,7 @@ export fn []gen[T] @map[U](f fn(T) -> U) -> []U {
 /// let v []int = [1, 2, 3, 4, 5]
 /// assert(v.filter(|x| x % 2 == 0) == [2, 4])
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn []gen[T] @filter(pred fn(T) -> bool) -> []T {
     mut out []T = []
     for x in @ {
@@ -67,7 +67,7 @@ export fn []gen[T] @filter(pred fn(T) -> bool) -> []T {
 /// let v []int = [1, 2, 3, 4]
 /// assert(v.fold(0, |acc, x| acc + x) == 10)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 // D246-амендмент ([M-ro-launder-via-mut-binding], Ф.2 миграция, 2026-07-23):
 // `init` — `mut` (in-out; D326-ревизия §Р3) — генерик `A` не статически
 // value-safe (public API — этот `@fold` уже #stable, но параметр-mutability
@@ -90,7 +90,7 @@ export fn []gen[T] @fold[A](mut init A, f fn(A, T) -> A) -> A {
 /// assert(v.any(|x| x > 2))
 /// assert(!v.any(|x| x > 10))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn []gen[T] @any(pred fn(T) -> bool) -> bool {
     for x in @ {
         if pred(x) { return true }
@@ -106,7 +106,7 @@ export fn []gen[T] @any(pred fn(T) -> bool) -> bool {
 /// let v []int = [2, 4, 6]
 /// assert(v.all(|x| x % 2 == 0))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn []gen[T] @all(pred fn(T) -> bool) -> bool {
     for x in @ {
         if !pred(x) { return false }

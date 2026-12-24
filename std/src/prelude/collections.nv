@@ -83,7 +83,7 @@ import std.prelude.core.{Option}
 /// fn Counter @iter() -> Counter => self
 /// for x in Counter { cur: 0, end: 3 } { /* 0, 1, 2 */ }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Next[T] protocol {
     mut @next() -> Option[T]
 }
@@ -99,7 +99,7 @@ export type Next[T] protocol {
 /// ```nova
 /// fn collect[C Iter[I], I Next[T], T](c C) -> []T
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Iter[I] protocol {
     @iter() -> I
 }

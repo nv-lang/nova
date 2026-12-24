@@ -41,9 +41,9 @@ enforce-stability = true   # ← каждый export должен иметь tie
 
 | Tier | Когда использовать |
 |---|---|
-| `#stable(since = "1.0.0")` | API готов к long-term commitment. Breaking change → semver major bump. `since` рекомендован — используется changelog tooling'ом (Plan 45 Ф.12 `--since` filter). |
-| `#unstable(feature = "name")` | API в работе. Caller должен явно opt-in через `#cfg(feature = "name")` (D105 §unstable). Use-сайт вне `#cfg`-scope'а → hard error. |
-| `#experimental(note = "...")` | Proof-of-concept. Может исчезнуть в любой момент. Use-site emit'ит warning. `note` обязан описывать ожидаемые изменения. |
+| `#stable(since: "1.0.0")` | API готов к long-term commitment. Breaking change → semver major bump. `since` рекомендован — используется changelog tooling'ом (Plan 45 Ф.12 `--since` filter). |
+| `#unstable(feature: "name")` | API в работе. Caller должен явно opt-in через `#cfg(feature = "name")` (D105 §unstable). Use-сайт вне `#cfg`-scope'а → hard error. |
+| `#experimental(note: "...")` | Proof-of-concept. Может исчезнуть в любой момент. Use-site emit'ит warning. `note` обязан описывать ожидаемые изменения. |
 
 ## Module-level propagation
 
@@ -53,15 +53,15 @@ D105 §propagation: tier, заданный на module через inner-doc (`//
 ```nova
 //! Сжатие данных через DEFLATE.
 //!
-//! #stable(since = "1.0.0")
+//! #stable(since: "1.0.0")
 
 module compression.deflate
 
-// Auto-inherits `#stable(since = "1.0.0")` — не нужно повторять.
+// Auto-inherits `#stable(since: "1.0.0")` — не нужно повторять.
 export fn compress(data []u8) -> []u8 { ... }
 
 // Явный override — этот item остаётся experimental.
-#experimental(note = "API будет переработан под streaming")
+#experimental(note: "API будет переработан под streaming")
 export fn compress_with_window(data []u8, window u32) -> []u8 { ... }
 ```
 
@@ -73,7 +73,7 @@ export fn compress_with_window(data []u8, window u32) -> []u8 { ... }
 
 ### ✅ Делайте
 
-- **`#stable(since = "X.Y.Z")` с явной версией.** Changelog tooling
+- **`#stable(since: "X.Y.Z")` с явной версией.** Changelog tooling
   использует `since` для генерации.
 - **Module-level tier** если большинство items одного класса. Override
   на исключениях.
@@ -88,7 +88,7 @@ export fn compress_with_window(data []u8, window u32) -> []u8 { ... }
   Это обещание перед users — breaking change станет major release event.
 - **Не оборачивайте все exports в `#experimental` "на всякий случай".**
   Lint `experimental-overuse` (Plan 45 future) поймает этот pattern.
-- **Не миксуйте `#stable` без `since` и `#stable(since = "X")` в одном
+- **Не миксуйте `#stable` без `since` и `#stable(since: "X")` в одном
   module.** Inconsistency.
 
 ---

@@ -116,7 +116,7 @@ fn parse_tzif_block(b []u8, pos0 int, h TzifHeader, time_size int) -> Result[Zon
 
 /// Raw TZif-bytes loader (RFC 8536 v1/v2/v3): `id` — the zone identity
 /// (round-trip RFC-9557), `bytes` — the TZif file contents.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn TimeZone.from_tzif(id str, bytes []u8) -> Result[TimeZone, DateError] {
     ro h1 = parse_tzif_header(bytes, 0)?
     ro version = bytes[4]
@@ -143,7 +143,7 @@ export fn TimeZone.from_tzif(id str, bytes []u8) -> Result[TimeZone, DateError] 
 /// no OS catalog — the embedded one is used (D321 §tzdb).
 ///
 /// Effects: `Fs` (TZif read) + `Os` (env `$ZONEINFO`) — mockable.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn load_timezone(name str) Fs Os -> Result[TimeZone, DateError] {
     // 1. $ZONEINFO override
     match env("ZONEINFO") {

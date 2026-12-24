@@ -25,7 +25,7 @@ import std.io.{IoError, ErrorKind}
 /// Read-only virtual FS: a map of relative POSIX path → bytes.
 /// The key — POSIX `/`, case-sensitive, no leading `./` (a shared convention
 /// with `embed_dir`, D412 amendment §2д).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ReadFs protocol {
     // Байты файла по пути. `Err(IoError{NotFound})` — файла нет; прочие
     // `Err` — реальный сбой I/O (только у эффектных impl'ов). Чистый impl
@@ -44,7 +44,7 @@ export type ReadFs protocol {
 
 /// `ReadFs`: bytes of an embedded file. Pure (no effect) — `EmbeddedDir`
 /// conforms `ReadFs` as a pure conformer (precedent `BytesReader`/`io.Read`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn EmbeddedDir @read_file(path str) -> Result[[]u8, IoError] =>
     match @get(path) {
         Some(b) => Ok(b)
@@ -52,7 +52,7 @@ export fn EmbeddedDir @read_file(path str) -> Result[[]u8, IoError] =>
     }
 
 /// `ReadFs`: whether an embedded path exists.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn EmbeddedDir @path_exists(path str) -> Result[bool, IoError] => Ok(@has(path))
 
 // ─── DirFs — обёртка над реальной ФС с корнем-префиксом ───
@@ -63,7 +63,7 @@ export fn EmbeddedDir @path_exists(path str) -> Result[bool, IoError] => Ok(@has
 /// symlink-escape is caught by `canonicalize`. A `value` type (immutable,
 /// cheap to pass). Primary use case — dev mode (live-reload from disk), while
 /// prod = `EmbeddedDir` with the same code (§6б.4).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type DirFs value {
     priv root Path
 }
@@ -72,7 +72,7 @@ export type DirFs value {
 /// done in the ctor — it is an `Fs` effect, and we keep the ctor pure; the
 /// escape check happens on every read (root may not have existed at
 /// construction time — dev).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirFs.new(root Path) -> DirFs => { root }
 
 // Компонент-граничная prefix-проверка: `full` равен `root` ИЛИ начинается с
@@ -123,13 +123,13 @@ fn DirFs @resolve(path str) Fs -> Result[Path, IoError] {
 
 /// `ReadFs`: bytes of a file (effect `Fs` — surfaces at mono; the protocol
 /// does NOT declare it).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirFs @read_file(path str) Fs -> Result[[]u8, IoError] {
     match @resolve(path) { Ok(p) => read(p), Err(e) => Err(e) }
 }
 
 /// `ReadFs`: existence (NotFound-escape → `Ok(false)`, anything else — `Err`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DirFs @path_exists(path str) Fs -> Result[bool, IoError] {
     match @resolve(path) {
         Ok(p)  => try_exists(p)

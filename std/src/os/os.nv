@@ -48,7 +48,7 @@ fn os_wrap_unit(rc int, op str) -> Result[(), IoError] {
 /// The program's command-line arguments. `args()[0]` is the program path (as
 /// invoked), matching Go `os.Args` / Rust `env::args`. Bytes are carried
 /// verbatim (a non-UTF-8 argument is preserved).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn args() Os -> []str {
     ro n = Os.arg_count()
     mut out []str = []
@@ -66,57 +66,57 @@ export fn host_os() -> str => os_host_os()
 // ─── Environment ──
 
 /// One environment variable (a `key`/`value` pair) from `vars()`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type EnvVar value {
     ro key str
     ro value str
 }
 
 /// The key of this variable.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn EnvVar @key() -> str => @key
 
 /// The value of this variable.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn EnvVar @value() -> str => @value
 
 /// The value of environment variable `key`, or `None` if it is not set. An unset
 /// variable and an empty value are distinguished (unlike a bare lookup). Bytes
 /// are carried verbatim; use `env_bytes` for guaranteed byte-fidelity of a
 /// non-UTF-8 value.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn env(key str) Os -> Option[str] => Os.env_get(key.bytes())
 
 /// The raw value bytes of environment variable `key`, or `None` if unset —
 /// byte-correct for non-UTF-8 Unix values (Rust `var_os` precedent).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn env_bytes(key []u8) Os -> Option[[]u8] {
     match Os.env_get(key) { Some(s) => Some(s.bytes()), None => None }
 }
 
 /// Whether environment variable `key` is set.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn has_env(key str) Os -> bool => Os.env_has(key.bytes())
 
 /// Set environment variable `key` to `value` (creating or overwriting).
 /// **Racy**: mutate only during single-threaded setup.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn env(key str, value str) Os -> Result[(), IoError] =>
     env_bytes(key.bytes(), value.bytes())
 
 /// Set `key` to raw `value` bytes (byte-correct). **Racy**.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn env_bytes(key []u8, value []u8) Os -> Result[(), IoError] =>
     os_wrap_unit(Os.env_set(key, value), "env")
 
 /// Remove environment variable `key`. Removing an unset variable is not an error.
 /// **Racy**.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn remove_env(key str) Os -> Result[(), IoError] =>
     os_wrap_unit(Os.env_remove(key.bytes()), "remove_env")
 
 /// A snapshot of all environment variables (Go `os.Environ` / Rust `env::vars`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn vars() Os -> []EnvVar {
     ro n = Os.env_len()
     mut out []EnvVar = []
@@ -130,7 +130,7 @@ export fn vars() Os -> []EnvVar {
 
 /// The current working directory as an absolute `Path`, or `Err` if it cannot be
 /// determined (e.g. the directory was unlinked).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn cwd() Os -> Result[Path, IoError] {
     ro s = Os.cwd()
     // Empty == the getcwd hook failed; the effect carries no errno, so surface a
@@ -142,7 +142,7 @@ export fn cwd() Os -> Result[Path, IoError] {
 
 /// Change the current working directory to `path`. **Racy**: mutate only
 /// during single-threaded setup — a concurrent relative-path resolution races it.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn cwd(path Path) Os -> Result[(), IoError] =>
     os_wrap_unit(Os.set_cwd(path.os_bytes()), "cwd")
 
@@ -150,11 +150,11 @@ export fn cwd(path Path) Os -> Result[(), IoError] =>
 
 /// The system temporary-file directory (`TMPDIR`/`TEMP`/`TMP`, with a portable
 /// fallback). Always returns a path.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn temp_dir() Os -> Path => Path.from_bytes(Os.temp_dir().bytes())
 
 /// The current user's home directory, or `None` if it cannot be determined.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn home_dir() Os -> Option[Path] {
     ro s = Os.home_dir()
     if s.is_empty() { None } else { Some(Path.from_bytes(s.bytes())) }
@@ -167,17 +167,17 @@ export fn home_dir() Os -> Option[Path] {
 /// immediate exit (Go `os.Exit` / Rust `process::exit`). Under `real_os` this
 /// never returns. (Named `exit_process` — the bare `exit(code, msg)` is the
 /// language builtin for a message-bearing abort.)
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn exit_process(code int) Os -> () {
     ro _ = Os.exit(code)
 }
 
 /// This process's id.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn pid() Os -> int => Os.pid()
 
 /// The host name, or `Err` if it cannot be determined.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn hostname() Os -> Result[str, IoError] {
     ro s = Os.hostname()
     if s.is_empty() { Err(IoError.from_os(0, "hostname")) } else { Ok(s) }
@@ -247,21 +247,21 @@ fn env_blob_of(envs []EnvVar) -> Result[[]u8, IoError] {
 /// success on both POSIX and Windows); a process killed by a signal it did
 /// NOT receive via `supervised(timeout:)`/`(cancel:)` reports `128 + signal`
 /// (shell convention).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ExitStatus value { ro code int, ro sig int }
 
 /// The raw exit code the child returned.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ExitStatus @code() -> int => @code
 
 /// Whether the child exited with code `0`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ExitStatus @success() -> bool => @code == 0
 
 /// The POSIX signal number that terminated the child (Plan 294, D492), or `None`
 /// when it exited by itself. Always `None` on Windows (no signals there; the
 /// terminating code is in `code()`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ExitStatus @signal() -> Option[int] => if @sig == 0 { None } else { Some(@sig) }
 
 /// A subprocess to launch (Rust `Command` / Go `exec.Cmd` precedent). Build
@@ -273,7 +273,7 @@ export fn ExitStatus @signal() -> Option[int] => if @sig == 0 { None } else { So
 /// `program` is PATH-searched like a shell (`uv_spawn`'s own
 /// `execvp`/`SearchPath`): `Command.new("git")` finds `git` on `PATH`
 /// without a full path.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Command value priv {
     program str
     args []str
@@ -288,33 +288,33 @@ export type Command value priv {
 
 /// A fresh command running `program` with no arguments, inheriting the
 /// parent's environment and current working directory.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command.new(program str) -> Command =>
     { program, args: [], envs: [], clear_env: false, dir: None,
       stdin_mode: Stdio.Null, stdout_mode: Stdio.Null, stderr_mode: Stdio.Null,
       tree_mode: Tree.Single }
 
 /// Append one argument.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command mut @arg(a str) -> @ { @args.push(a) }
 
 /// Append several arguments.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command mut @args(a []str) -> @ { @args.append(a) }
 
 /// Set (or override) one environment variable for the child. Repeatable;
 /// the LAST call for a given key wins. Without `.env_clear()` the child
 /// inherits the parent's environment first, then these overrides apply.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command mut @env(key str, value str) -> @ { @envs.push(EnvVar { key, value }) }
 
 /// Start the child with an EMPTY environment (ignore the parent's) — only
 /// variables set via `.env(...)` reach it.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command mut @env_clear() -> @ { @clear_env = true }
 
 /// Run the child in `path` instead of the parent's current working directory.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command mut @dir(path Path) -> @ { @dir = Some(path) }
 
 /// Launch the child, wait for it to finish, and report its [`ExitStatus`].
@@ -324,7 +324,7 @@ export fn Command mut @dir(path Path) -> @ { @dir = Some(path) }
 /// from a successfully-run process that exited with a non-zero code, which
 /// is `Ok(ExitStatus{ code: n })`, `n != 0`. Both are typed, not string-
 /// distinguished (D453).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Command @run() Os -> Result[ExitStatus, IoError] {
     ro argv = join_nul(@args)?
     ro use_env = @clear_env || !@envs.is_empty()
@@ -353,7 +353,7 @@ export fn Command @run() Os -> Result[ExitStatus, IoError] {
 /// `#default_handler` (bare form) — `Os` auto-constructs (lazily, once per
 /// thread) on first transitive use with no enclosing `with Os = …`, consistent
 /// with `Time`/`real_time()`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 #default_handler
 export fn real_os() -> Effect[Os] {
     effect Os {

@@ -25,7 +25,7 @@ module std.net
 
 /// Unified TCP + UDP + DNS transport. All fallible operations return
 /// `Result[T, NetError]`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Net effect {
     // ── TCP ──────────────────────────────────────────────────────────────────
     fn tcp_bind(addr SocketAddr) -> Result[TcpListener, NetError]

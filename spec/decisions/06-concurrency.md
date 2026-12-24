@@ -5190,35 +5190,35 @@ module runtime.sync
 
 /// Fair FIFO fiber-aware mutex. NOT reentrant.
 /// lock() при contention: park fiber (не блокирует OS thread).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn Mutex.new() -> Self
 
 /// Unfair (LIFO-leaning) opt-in: лучший throughput на высоком contention,
 /// возможна starvation. Использовать только после benchmark.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn Mutex.new_unfair() -> Self
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn Mutex mut @lock()
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn Mutex mut @unlock()
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn Mutex mut @try_lock() -> bool
 
 /// Попытаться получить lock в течение timeout.
 /// true — acquired; false — timeout истёк.
 /// Использует libuv uv_timer_t (Plan 22 / Plan 103.3 pattern).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn Mutex mut @lock_for(timeout Duration) -> bool
 
 /// Best-effort observability. НЕ atomic test-and-set — может гонка.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn Mutex @is_locked() -> bool
 
 /// PREFERRED V1 PATTERN. Closure-form: lock + defer unlock.
 /// Unlock выполняется даже при panic в body.
 /// V2 (Plan 103.9): тонкая обёртка над MutexGuard consume — без breaking change.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Mutex mut @with_lock[R](body fn() -> R) -> R {
     self.lock()
     defer self.unlock()
@@ -5234,45 +5234,45 @@ runtime panic (через `Nova_Fail_fail + nova_throw`), не зависит о
 ```nova
 /// Fiber-aware reader-writer lock. Writer-priority default (M7):
 /// новый writer блокирует новых читателей → no writer starvation.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock.new() -> Self
 
 /// Reader-priority opt-in: читатели не блокируются ожидающим writer'ом.
 /// Риск: writer starvation на read-heavy workloads.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock.new_reader_priority() -> Self
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock mut @read()
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock mut @read_unlock()
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock mut @try_read() -> bool
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock mut @read_for(timeout Duration) -> bool
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock mut @write()
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock mut @write_unlock()
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock mut @try_write() -> bool
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock mut @write_for(timeout Duration) -> bool
 
 /// best-effort снимок (не синхронизирован с reader_count)
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock @reader_count() -> int
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn RwLock @is_write_locked() -> bool
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn RwLock mut @with_read[R](body fn() -> R) -> R {
     self.read()
     defer self.read_unlock()
     body()
 }
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn RwLock mut @with_write[R](body fn() -> R) -> R {
     self.write()
     defer self.write_unlock()
@@ -5304,23 +5304,23 @@ export fn RwLock mut @with_write[R](body fn() -> R) -> R {
 /// уровни lock (count → 0); пробуждение re-acquires с count = 1.
 /// Исходная глубина рекурсии НЕ восстанавливается.
 /// Диагностика: W_REENTRANT_CONDVAR_RECOMMEND при mix.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn ReentrantMutex.new() -> Self
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn ReentrantMutex mut @lock()
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn ReentrantMutex mut @unlock()
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn ReentrantMutex mut @try_lock() -> bool
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn ReentrantMutex mut @lock_for(timeout Duration) -> bool
 
 /// Глубина рекурсии для текущего fiber'а; 0 если не locked этим fiber'ом.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn ReentrantMutex @lock_count() -> int
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ReentrantMutex mut @with_lock[R](body fn() -> R) -> R {
     self.lock()
     defer self.unlock()
@@ -5589,7 +5589,7 @@ fn Condvar mut @notify_all()        /* wake all FIFO order */
   `realtime { }` блока (Plan 103.6 type-checker enforcement; M12).
 - **`Condvar.wait(reentrant_mutex)` warning:** `W_REENTRANT_CONDVAR_RECOMMEND`
   — рекомендует regular Mutex (Java pitfall preempted by design).
-- **Stability:** `#stable(since = "0.1")` на всё.
+- **Stability:** `#stable(since: "0.1")` на всё.
 
 ### Реализация
 
@@ -5740,15 +5740,15 @@ Plan 103.6 вводит **SyncClass attribute system**:
 
 ```nova
 #parks
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn Mutex mut @lock()
 
 #realtime
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn Mutex @try_lock() -> bool
 
 #wakes
-#stable(since = "0.1")
+#stable(since: "0.1")
 export external fn Mutex mut @unlock()
 ```
 

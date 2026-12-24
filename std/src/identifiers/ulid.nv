@@ -52,14 +52,14 @@ import std.time.duration
 /// ro s = u.to_str()            // 26-char Crockford Base32
 /// assert(s.len == 26)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Ulid {
     ro ts_part   u64     // public: старшие 48 бит timestamp + 16 бит random
     ro rand_part u64     // public: 64 бита random
 }
 
 /// Errors when parsing a ULID string.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ParseUlidError enum
     | InvalidLength { actual int, expected int }
     | InvalidChar { position int, char char }
@@ -167,7 +167,7 @@ fn decode_char(c u8) -> Option[u8] {
 /// user input is exactly what R1 governs.
 ///
 /// Registry 221.1 №852.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Ulid.new() Time Random -> Self {
     ro ms = Timestamp.now().unix_millis() as u64
     if ms >= 0x1000000000000 {                       // 2^48
@@ -188,7 +188,7 @@ export fn Ulid.new() Time Random -> Self {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Extract the Unix timestamp ms from a ULID (the upper 48 bits of ts_part).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Ulid @timestamp_ms() -> u64 =>
     @ts_part >> 16
 
@@ -197,14 +197,14 @@ export fn Ulid @timestamp_ms() -> u64 =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Equality (`==`) — structural over both parts.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Ulid @equal(other Ulid) -> bool =>
     @ts_part == other.ts_part && @rand_part == other.rand_part
 
 /// Compare — lexicographic order by timestamp, then random.
 /// Exactly like comparing ULID strings lexicographically — the key feature.
 /// Returns <0, 0, >0.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Ulid @compare(other Ulid) -> int {
     if @ts_part != other.ts_part {
         if @ts_part < other.ts_part { -1 } else { 1 }
@@ -226,7 +226,7 @@ export fn Ulid @compare(other Ulid) -> int {
 /// ro u = Ulid.new()
 /// assert(u.to_str().to_ulid() == u)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Ulid @to_str() -> str {
     consume buf = StringBuilder.new(cap: 26)
 
@@ -311,9 +311,9 @@ export fn Ulid @to_str() -> str {
 /// свою же находку `W_STATIC_CONVERSION` — то есть линт видел нарушение
 /// и молчал по уговору. Переименование снимает и долг, и уговор.
 ///
-/// Сделано ДО тега сознательно: подпись несёт `#stable(since = "0.1")`,
+/// Сделано ДО тега сознательно: подпись несёт `#stable(since: "0.1")`,
 /// и после выпуска такое переименование стало бы ломающим для чужого кода.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_ulid() -> Result[Ulid, ParseUlidError] {
     if @byte_len() != 26 {
         return Err(InvalidLength { actual: @byte_len(), expected: 26 })

@@ -17,14 +17,14 @@ export type Route {
     to str = "a"
 }
 
-#route(to = "x")
+#route(to: "x")
 fn go() -> () {}
 
 fn plain() -> () {}
 
 export type Task {
     #card
-    #card(n = 2)
+    #card(n: 2)
     t str
 }
 

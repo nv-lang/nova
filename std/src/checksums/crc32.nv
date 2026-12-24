@@ -64,7 +64,7 @@ fn lookup(i u8) -> u32 => table_value(i)
 /// ro cs = crc32("123456789".bytes())
 /// assert(cs == 0xCBF43926)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn crc32(data []u8) -> u32 {
     mut crc u32 = 0xFFFFFFFF
     for u8 in data {
@@ -86,11 +86,11 @@ export fn crc32(data []u8) -> u32 {
 /// s = crc32_update(s, chunk2)
 /// ro final = crc32_finalize(s)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn crc32_init() -> u32 => 0xFFFFFFFF
 
 /// Update CRC-32 state with new bytes. No finalization here (use `crc32_finalize`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn crc32_update(state u32, data []u8) -> u32 {
     mut crc = state
     for u8 in data {
@@ -101,7 +101,7 @@ export fn crc32_update(state u32, data []u8) -> u32 {
 }
 
 /// Finalizes the CRC-32 state — bitwise complement (IEEE 802.3 convention).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn crc32_finalize(state u32) -> u32 =>
     ~state
 

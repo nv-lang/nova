@@ -69,7 +69,7 @@ module runtime.runtime
 /// - `[runtime.shutdown]` — has no effect (the pool stops when `main` returns)
 /// - `[runtime.maxprocs]` — target number of workers
 /// - `[runtime.worker_count]` — workers actually raised
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn runtime.init(n int) -> ()
 
 /// Compatibility shell: the worker pool is stopped when `main` returns.
@@ -91,7 +91,7 @@ export extern "nova" fn runtime.init(n int) -> ()
 ///
 /// - `[runtime.init]` — start the runtime
 /// - `[runtime.is_initialized]` — check the state
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn runtime.shutdown() -> ()
 
 /// Number of currently running worker threads.
@@ -103,7 +103,7 @@ export extern "nova" fn runtime.shutdown() -> ()
 /// - `[runtime.init]` — start the runtime
 /// - `[runtime.maxprocs]` — the target (not actual) number of workers
 /// - `[runtime.is_initialized]` — bool check
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn runtime.worker_count() -> int
 
 /// Target number of worker threads (analogous to Go `runtime.GOMAXPROCS(-1)`).
@@ -119,7 +119,7 @@ export extern "nova" fn runtime.worker_count() -> int
 ///
 /// - `[runtime.worker_count]` — the workers actually raised
 /// - `[runtime.init]` — start the runtime
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn runtime.maxprocs() -> int
 
 /// Check whether the M:N runtime is active.
@@ -131,7 +131,7 @@ export extern "nova" fn runtime.maxprocs() -> int
 ///
 /// - `[runtime.init]` — start the runtime
 /// - `[runtime.worker_count]` — number of workers
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn runtime.is_initialized() -> bool
 
 /// Current worker ID (0..n_workers-1).
@@ -142,7 +142,7 @@ export extern "nova" fn runtime.is_initialized() -> bool
 /// # See Also
 ///
 /// - `[runtime.worker_count]` — total number of workers
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn runtime.current_worker_id() -> int
 
 /// Drain orphan fiber pool synchronously.
@@ -164,7 +164,7 @@ export extern "nova" fn runtime.current_worker_id() -> int
 ///
 /// - `detach { body }` — D50 fire-and-forget spawn primitive.
 /// - `[supervised]` — structured-concurrency alternative with automatic join.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn runtime.drain_orphans() -> ()
 
 /// Cooperative yield — suspend the current fiber, let others run.
@@ -179,5 +179,5 @@ export extern "nova" fn runtime.drain_orphans() -> ()
 /// # Effects
 ///
 /// Performs a cooperative context switch.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn runtime.yield() -> ()

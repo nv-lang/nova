@@ -80,7 +80,7 @@ type Slot[K, V] enum
 /// - `HashMap.new(cap: n)` — create with a preallocated capacity
 /// - `[HashMap.from]` — from an array of pairs
 /// - `[Set]` — a set built on top of HashMap
-#stable(since = "0.1")
+#stable(since: "0.1")
 #from_fields
 #from_pairs
 export type HashMap[K Hash, V] priv {
@@ -119,7 +119,7 @@ fn hashmap_bucket_count_for(min_capacity int) -> int {
 /// mut m = HashMap[str, int].new()
 /// assert(m.is_empty())
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V].new(cap int = 16) -> HashMap[K, V]
     requires cap >= 0
 {
@@ -139,7 +139,7 @@ export fn HashMap[K, V].new(cap int = 16) -> HashMap[K, V]
 /// assert(m.get("a") == Some(1))
 /// assert(m.len() == 2)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V].from(pairs [](K, V)) -> Self { // [M-lint-findings-static-conversion]
     mut m = Self.new(cap: pairs.len() * 2)
     for (k, v) in pairs {
@@ -153,11 +153,11 @@ export fn HashMap[K, V].from(pairs [](K, V)) -> Self { // [M-lint-findings-stati
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Number of elements in the map (tombstone slots not counted).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] @len() -> int => @count
 
 /// Returns `true` if the map is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] @is_empty() -> bool => @count == 0
 
 /// Total capacity of the internal bucket array.
@@ -165,7 +165,7 @@ export fn HashMap[K, V] @is_empty() -> bool => @count == 0
 /// [M-unwrap-twins-retraction] (2026-07-07): the `@capacity()` alias was
 /// RETRACTED (it duplicated the canonical `@cap()`, D9) — `@cap()` is now
 /// the single 0-arg getter of the `cap`/`cap(n)` property pair.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] @cap() -> int => @buckets.len()
 
 /// Set the capacity to guarantee at least `n` entries fit without a further
@@ -202,7 +202,7 @@ export fn HashMap[K, V] mut @cap(n int) -> @
 /// assert(m.get("x") == Some(10))
 /// assert(m.get("y") == None)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] @get(key K) -> Option[V] {
     ro idx = @find_slot(key)
     match @buckets[idx] {
@@ -212,7 +212,7 @@ export fn HashMap[K, V] @get(key K) -> Option[V] {
 }
 
 /// Check whether the key is present without extracting its value.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] @contains(key K) -> bool =>
     if Some(_) = @get(key) { true } else { false }
 
@@ -228,7 +228,7 @@ export fn HashMap[K, V] @contains(key K) -> bool =>
 /// assert(m.insert("a", 1) == None)
 /// assert(m.insert("a", 2) == Some(1))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] mut @insert(key K, value V) -> Option[V] {
     @maybe_grow()
 
@@ -267,7 +267,7 @@ export fn HashMap[K, V] mut @insert(key K, value V) -> Option[V] {
 /// // requires: the key is not present in the map
 /// // ensures: @len() == old(@len()) + 1
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] mut @insert_new(key K, value V) {
     ro idx = @find_slot(key)
     @buckets[idx] = Occupied { key, value }
@@ -295,7 +295,7 @@ export fn HashMap[K, V] mut @insert_new(key K, value V) {
 /// ro m2 = m.clone()
 /// assert(m2.get("a") == Some(1))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K Clone, V Clone] @clone() -> HashMap[K, V] {
     mut copy = HashMap[K, V].new(cap: @count)
     for (k, v) in @iter() {
@@ -322,7 +322,7 @@ export fn HashMap[K Clone, V Clone] @clone() -> HashMap[K, V] {
 /// ro b = HashMap[str, int].from([("y", 2), ("x", 1)])
 /// assert(a.equal(b))   // order-independent
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] @equal(other HashMap[K, V]) -> bool {
     if @len() != other.len() {
         return false
@@ -351,7 +351,7 @@ export fn HashMap[K, V] @equal(other HashMap[K, V]) -> bool {
 /// assert(a.get("x") == Some(99))
 /// assert(a.get("y") == Some(2))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] mut @merge_from(other HashMap[K, V]) {
     for (k, v) in other {
         @insert(k, v)
@@ -367,7 +367,7 @@ export fn HashMap[K, V] mut @merge_from(other HashMap[K, V]) {
 /// ro big = m.filter(|_, v| v > 1)
 /// assert(big.len() == 2)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] @filter(pred fn(K, V) -> bool) -> HashMap[K, V] {
     mut out = HashMap[K, V].new(cap: @count)
     for (k, v) in @iter() {
@@ -400,7 +400,7 @@ export fn HashMap[K, V] @filter(pred fn(K, V) -> bool) -> HashMap[K, V] {
 /// assert(m.remove("a") == Some(1))
 /// assert(m.remove("a") == None)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] mut @remove(key K) -> Option[V] {
     ro idx = @find_slot(key)
     match @buckets[idx] {
@@ -415,7 +415,7 @@ export fn HashMap[K, V] mut @remove(key K) -> Option[V] {
 }
 
 /// Remove all elements. Does not free the internal array (capacity is kept).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] mut @clear() {
     for i in 0..@buckets.len() {
         @buckets[i] = Empty
@@ -438,7 +438,7 @@ export fn HashMap[K, V] mut @clear() {
 /// counts.insert("foo", prev + 1)
 /// assert(counts.get("foo") == Some(1))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] mut @get_or_insert(key K, fallback fn() -> V) -> V {
     if Some(v) = @get(key) {
         return v
@@ -469,7 +469,7 @@ type HashMapIter[K, V] {
 ///     assert(v > 0)
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 #impl(Iter[HashMapIter[K, V]])
 export fn HashMap[K, V] @iter() -> HashMapIter[K, V] =>
     { map: @, pos: 0 }
@@ -490,7 +490,7 @@ export fn HashMapIter[K, V] mut @next() -> Option[(K, V)] {
 }
 
 /// Iterator over keys only, in an arbitrary order.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] @keys() -> KeysIter[K, V] =>
     { inner: @iter() }
 
@@ -504,7 +504,7 @@ export fn KeysIter[K, V] mut @next() -> Option[K] =>
     }
 
 /// Iterator over values only, in an arbitrary order.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn HashMap[K, V] @values() -> ValuesIter[K, V] =>
     { inner: @iter() }
 

@@ -5,7 +5,7 @@ module serde_neg.conflict
 import std.encoding.serde.{Serialize, Deserialize, Serializer, Deserializer, SerError, DeError}
 
 #serde(untagged)
-#serde(tag = "k")
+#serde(tag: "k")
 #impl(Serialize + Deserialize)
 type Bad enum
     | A

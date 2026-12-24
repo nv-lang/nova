@@ -1,7 +1,7 @@
 // Ф.3.4 (Plan 33.6): #proof_budget vc_count_max превышен → BudgetExceeded error.
 // EXPECT_COMPILE_ERROR BudgetExceeded
 
-#proof_budget(vc_count_max = 2)
+#proof_budget(vc_count_max: 2)
 module neg.proof_budget_vc_exceeded_fail
 
 fn f1(x int) -> int

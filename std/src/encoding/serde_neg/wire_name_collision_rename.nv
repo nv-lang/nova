@@ -8,8 +8,8 @@ import std.encoding.serde.{Serialize, Deserialize, Serializer, Deserializer, Ser
 
 #impl(Serialize + Deserialize)
 type Bad value {
-    #serde(rename = "x")
+    #serde(rename: "x")
     ro a int
-    #serde(rename = "x")
+    #serde(rename: "x")
     ro b int
 }

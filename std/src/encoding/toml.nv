@@ -30,7 +30,7 @@ module encoding.toml
 import std.collections.hash_map.{HashMap}
 
 /// TOML value variants (string/int/float/bool/array/table).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type TomlValue enum
     | TomlStr(str)
     | TomlInt(i64)
@@ -40,7 +40,7 @@ export type TomlValue enum
     | TomlTable(HashMap[str, TomlValue])
 
 /// Errors while parsing TOML.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ParseTomlError enum
     | UnexpectedChar { line int, col int, char char }
     | UnexpectedEof { line int }
@@ -110,7 +110,7 @@ fn TomlParser.new(s str) -> Self {
 /// Парная правка к `str @to_uuid()` / `@to_ulid()` / `@to_url()`.
 /// Маркер `[M-lint-findings-static-conversion]` подавлял свою же находку —
 /// линт видел нарушение и молчал по уговору; теперь и долг, и уговор сняты.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_toml() -> Result[TomlValue, ParseTomlError] {
     ro s = @
     with Fail[ParseTomlError] = |e| interrupt Err(e) {

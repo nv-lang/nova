@@ -25,7 +25,7 @@ module std.os
 /// In-memory OS state backing `mock_os`. Construct with `MockOs.new()`, seed it
 /// (`put_env`, `push_arg`, `set_cwd_str`), install it with `with Os =
 /// mock_os(state)`, and inspect it afterwards (`exit_code`, `did_exit`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type MockOs {
     // Program arguments.
     mut args []str
@@ -51,7 +51,7 @@ export type MockOs {
 
 /// A fresh mock OS: no args, empty environment, cwd `/`, temp `/tmp`, home
 /// `/home/user`, host `localhost`, pid `4242`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MockOs.new() -> MockOs => {
     args: [], env_keys: [], env_vals: [], env_live: [],
     cwd_path: "/", temp: "/tmp", home: "/home/user", host: "localhost",
@@ -67,7 +67,7 @@ export fn MockOs.new() -> MockOs => {
 type MockProcRule value { ro program str, ro found bool, ro code int }
 
 /// Script `program` to report as if it ran and exited with `code`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MockOs mut @on_process(program str, code int) -> () {
     @proc_rules.push(MockProcRule { program, found: true, code })
 }
@@ -75,7 +75,7 @@ export fn MockOs mut @on_process(program str, code int) -> () {
 /// Script `program` to report as if it could not be launched at all (spawn
 /// failure — e.g. simulating "git is not installed" without needing it to
 /// actually be absent from `PATH`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MockOs mut @on_process_not_found(program str) -> () {
     @proc_rules.push(MockProcRule { program, found: false, code: 0 })
 }
@@ -83,7 +83,7 @@ export fn MockOs mut @on_process_not_found(program str) -> () {
 /// The programs `Command.run()` invoked under this mock, in call order —
 /// asserts a tool called out to the RIGHT program (and how many times)
 /// without ever running it for real.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MockOs @process_calls() -> []str => @proc_calls
 
 fn MockOs @find_proc_rule(program str) -> Option[MockProcRule] {
@@ -109,27 +109,27 @@ fn MockOs mut @mem_process_run(program []u8) -> (int, int) {
 }
 
 /// Append a program argument (test setup).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MockOs mut @push_arg(a str) -> () { @args.push(a) }
 
 /// Set an environment variable directly (test setup).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MockOs mut @put_env(k str, v str) -> () { ro _ = @env_put(k.bytes(), v.bytes()) }
 
 /// Set the mock current working directory (test setup).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MockOs mut @set_cwd_str(p str) -> () { @cwd_path = p }
 
 /// Set the mock home directory (test setup); empty string means "no home".
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MockOs mut @set_home_str(p str) -> () { @home = p }
 
 /// Whether `os.exit` was called under this mock.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MockOs @did_exit() -> bool => @exited
 
 /// The code passed to the last `os.exit` (`0` if never called).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MockOs @exit_code() -> int => @exit_code_v
 
 // ─── Env table helpers ──
@@ -213,7 +213,7 @@ fn MockOs mut @mem_exit(code int) -> int { @exited = true; @exit_code_v = code; 
 /// In-memory `Os` handler bound to `state`. Install with `with Os =
 /// mock_os(state)`. All operations run against the `MockOs` map — no real
 /// environment, deterministic; `exit` is recorded, not executed.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn mock_os(mut state MockOs) -> Effect[Os] {
     effect Os {
         arg_count() -> int => state.mem_arg_count()

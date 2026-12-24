@@ -25,7 +25,7 @@ import std.time.duration
 ///
 /// `Fixed` — constant pause. `Exponential` — growing (initial × multiplier^n,
 /// capped at max_delay). `Linear` — initial + increment × n, capped similarly.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Backoff enum
     | Fixed { delay Duration }
     | Exponential { initial Duration, multiplier f64, max_delay Duration }
@@ -35,14 +35,14 @@ export type Backoff enum
 ///
 /// `NoJitter` — exact base delay. `FullJitter` — uniform 0..base.
 /// `EqualJitter` — base/2 + random(0..base/2).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Jitter enum
     | NoJitter
     | FullJitter
     | EqualJitter
 
 /// Retry policy: max_attempts (including the first attempt) + backoff + jitter.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type RetryPolicy {
     ro max_attempts int
     ro backoff Backoff
@@ -56,7 +56,7 @@ export type RetryPolicy {
 /// Exponential backoff with full-jitter: 100ms, 200ms, 400ms, ... (cap 30s).
 ///
 /// Sensible default for most transient failures (network / db).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn RetryPolicy.exponential(max_attempts int) -> Self =>
     {
         max_attempts,
@@ -69,7 +69,7 @@ export fn RetryPolicy.exponential(max_attempts int) -> Self =>
     }
 
 /// Fixed delay — for cases where the exact period is known (rate limiter etc.).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn RetryPolicy.fixed(max_attempts int, delay Duration) -> Self =>
     {
         max_attempts,
@@ -78,7 +78,7 @@ export fn RetryPolicy.fixed(max_attempts int, delay Duration) -> Self =>
     }
 
 /// Custom — explicit backoff + jitter.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn RetryPolicy.custom(max_attempts int, backoff Backoff, jitter Jitter) -> Self =>
     { max_attempts, backoff, jitter }
 
@@ -98,7 +98,7 @@ export fn RetryPolicy.custom(max_attempts int, backoff Backoff, jitter Jitter) -
 /// ro policy = RetryPolicy.exponential(5)
 /// ro result = policy.execute(|| http_get("https://api.example.com"))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn RetryPolicy @execute[T, E](body fn() Fail[E] -> T) Time Random Fail[E] -> T {
     mut attempt = 0
     mut result Option[T] = None

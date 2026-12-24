@@ -34,7 +34,7 @@ import std.encoding.hex.{Hex}
 
 /// SHA-256 hash state (FIPS 180-4). **Secure** for cryptographic integrity,
 /// signatures, HMAC. Preferred over MD5/SHA-1 for new code.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Sha256 {
     mut h [8]u32                       // hash state H0..H7
     mut buffer []u8                   // pending < 64 bytes
@@ -84,7 +84,7 @@ const SHA256_K [64]u32 = [
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Init SHA-256 state with FIPS 180-4 standard IVs.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sha256.new() -> Self =>
     {
         h: initial_h(),
@@ -93,7 +93,7 @@ export fn Sha256.new() -> Self =>
     }
 
 /// One-shot SHA-256 hash: bytes → 32-byte digest.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sha256.hash(data []u8) -> [32]u8 {
     mut state = Sha256.new()
     state.update(data)
@@ -101,14 +101,14 @@ export fn Sha256.hash(data []u8) -> [32]u8 {
 }
 
 /// One-shot SHA-256 hash in a lowercase hex string (64 chars).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sha256.hash_str(data []u8) -> str {
     ro digest = Sha256.hash(data)
     Hex.encode(digest[..32])
 }
 
 /// Incremental update — feed bytes into the state.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sha256 mut @update(data []u8) -> () {
     // FIPS 180-4: длина в битах mod 2^64 — модульная арифметика по спецификации.
     @total_len = @total_len.wrapping_add(data.len() as u64)
@@ -122,7 +122,7 @@ export fn Sha256 mut @update(data []u8) -> () {
 }
 
 /// Finalize hash — add padding + length, return 32-byte digest.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sha256 mut @finalize() -> [32]u8 {
     ro total_bits = @total_len.wrapping_mul(8)
 

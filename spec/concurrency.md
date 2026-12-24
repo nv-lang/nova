@@ -673,3 +673,5 @@ still alive and registered.
 reference. The underlying atomics retain their copying restrictions.
 D93 ·
 [D447](decisions/02-types.md#current-d447)
+
+The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.

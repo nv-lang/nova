@@ -50,7 +50,7 @@ test "spawn: a bare statement outside supervised is refused by name (D50, E.9 st
 /// attributes, as std/runtime/sync.nv writes it.
 fn share_fx() -> []str {
     mut std = []str.new()
-    std.push("module std.s\n#stable(since = \"0.1\")\n#share\n#no_copy\nexport type AtomicInt value priv { v int }\nexport fn mk_atomic() -> AtomicInt\n")
+    std.push("module std.s\n#stable(since: \"0.1\")\n#share\n#no_copy\nexport type AtomicInt value priv { v int }\nexport fn mk_atomic() -> AtomicInt\n")
     std
 }
 

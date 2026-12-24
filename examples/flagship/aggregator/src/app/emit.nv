@@ -14,7 +14,7 @@ module app
 /// SSE bridge). Per-lane lifecycle (`lane_*`, fired from whichever fiber is
 /// running that lane) + one swarm-level summary (`swarm_done`, fired from
 /// the orchestrating fiber after every lane settles).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Emit effect {
     // A lane began fetching (`idx` = its fan-out slot, for stable UI ordering).
     fn lane_started(id str, idx int) -> ()
@@ -34,7 +34,7 @@ export type Emit effect {
 /// No-op sink — the default ambient handler for callers who don't need
 /// progress events. Keeps `aggregate` callable without a mandatory `with
 /// Emit = ...` at every call site.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn null_emit() -> Effect[Emit] => effect Emit {
     lane_started(_id str, _idx int) -> () {}
     lane_done(_id str, _elapsed_ms int) -> () {}

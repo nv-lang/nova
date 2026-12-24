@@ -41,7 +41,7 @@ module crypto.insecure_demo_kdf
 import std.crypto.sha256.{Sha256}
 
 /// Errors in insecure-demo-KDF operations.
-#experimental(note = "демо-KDF, НЕ настоящая крипто-примитива; см. Plan 193")
+#experimental(note: "демо-KDF, НЕ настоящая крипто-примитива; см. Plan 193")
 export type InsecureDemoKdfError enum
     | InvalidCost { value int }
     | InvalidHash { reason str }
@@ -83,7 +83,7 @@ const FORMAT_TAG = "ndk1"
 ///     ro h = InsecureDemoKdf.hash("secret", 10)!!
 /// }
 /// ```
-#experimental(note = "демо-KDF, НЕ настоящий bcrypt; см. Plan 193")
+#experimental(note: "демо-KDF, НЕ настоящий bcrypt; см. Plan 193")
 export fn InsecureDemoKdf.hash(password str, cost int) Random -> Result[str, InsecureDemoKdfError] {
     if cost < MIN_COST || cost > MAX_COST {
         return Err(InvalidCost { value: cost })
@@ -104,7 +104,7 @@ export fn InsecureDemoKdf.hash(password str, cost int) Random -> Result[str, Ins
 ///
 /// Verify password against a demo-KDF hash. **Constant-time** for security.
 /// Returns `false` on any malformed input (no throw).
-#experimental(note = "демо-KDF, НЕ настоящий bcrypt; см. Plan 193")
+#experimental(note: "демо-KDF, НЕ настоящий bcrypt; см. Plan 193")
 export fn InsecureDemoKdf.verify(password str, hash_str str) -> bool {
     // Parse format
     ro parts = hash_str.split("$").collect()

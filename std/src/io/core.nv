@@ -38,7 +38,7 @@ const DEFAULT_CHUNK = 8192
 /// Byte source. `@read(buf)` fills `buf[0..n]` and returns `n`. `Ok(0)` signals
 /// EOF **only** when `buf` is non-empty — never the Go `(n>0, EOF)` footgun.
 /// The buffer must already have length (e.g. `buf.resize(cap, 0)`); `n <= buf.len()`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Read protocol {
     mut @read(mut buf []u8) -> Result[int, IoError]
 }
@@ -46,7 +46,7 @@ export type Read protocol {
 /// Byte sink. `@write(data)` writes some prefix of `data` and returns the count
 /// written (a partial write is legal — `write_all` loops). `@flush()` pushes any
 /// buffered bytes to the underlying device.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Write protocol {
     mut @write(data []u8) -> Result[int, IoError]
     mut @flush() -> Result[(), IoError]
@@ -54,7 +54,7 @@ export type Write protocol {
 
 /// Random access. `@seek(pos)` moves the cursor and returns the new absolute
 /// position (a non-negative `int`, i64). `Start(neg)` → `InvalidInput`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Seek protocol {
     mut @seek(pos SeekFrom) -> Result[int, IoError]
 }
@@ -62,7 +62,7 @@ export type Seek protocol {
 /// Seek origin. All offsets are `int` (i64, Nova convention). `Start(n)` is
 /// absolute (from the beginning); `End(n)`/`Current(n)` are relative (may be
 /// negative). `Start(<0)` (or any resolved negative position) → `InvalidInput`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type SeekFrom enum
     | Start(int)
     | End(int)
@@ -78,15 +78,15 @@ export type SeekFrom enum
 /// the error is deferred to the seek: `InvalidInput` (D322,
 /// 04-effects.md «Start(<0) → InvalidInput») — NOT a requires-trap at
 /// construction (wave 185 added the requires against the spec — reverted).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SeekFrom.start(n int) -> SeekFrom => Start(n) // [M-lint-findings-param-no-contract]
 
 /// Seek relative to the end (`n` is usually `<= 0`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SeekFrom.end(n int) -> SeekFrom => End(n) // [M-lint-findings-param-no-contract]
 
 /// Seek relative to the current position (`n` may be negative).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SeekFrom.current(n int) -> SeekFrom => Current(n) // [M-lint-findings-param-no-contract]
 
 // ─── Read loop helpers ───
@@ -94,7 +94,7 @@ export fn SeekFrom.current(n int) -> SeekFrom => Current(n) // [M-lint-findings-
 /// Read exactly `buf.len()` bytes into `buf`, looping over short reads and
 /// retrying `Interrupted`. `Ok(0)` before the buffer is full → `UnexpectedEof`.
 /// Rust `Read::read_exact`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn read_exact[R Read](mut r R, mut buf []u8) -> Result[(), IoError] {
     ro total = buf.len()
     mut filled = 0
@@ -121,7 +121,7 @@ export fn read_exact[R Read](mut r R, mut buf []u8) -> Result[(), IoError] {
 
 /// Read to EOF, returning all bytes. Grows a `[]u8`; retries `Interrupted`.
 /// Rust `Read::read_to_end`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn read_to_end[R Read](mut r R) -> Result[[]u8, IoError] {
     mut out []u8 = []u8.new()
     mut chunk []u8 = []u8.new()
@@ -141,7 +141,7 @@ export fn read_to_end[R Read](mut r R) -> Result[[]u8, IoError] {
 /// Read to EOF and decode as UTF-8. Invalid UTF-8 → `IoError{InvalidData}`
 /// (fallible, no silent `U+FFFD` like Node). Uses `[]u8 @to_str()`.
 /// Forwards to `read_to_end` (bound carries).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn read_to_string[R Read](mut r R) -> Result[str, IoError] {
     match read_to_end(r) {
         Ok(out) => match out.to_str() {
@@ -156,7 +156,7 @@ export fn read_to_string[R Read](mut r R) -> Result[str, IoError] {
 
 /// Write the whole of `data`, looping over partial writes and retrying
 /// `Interrupted`. `Ok(0)` mid-write → `WriteZero`. Rust `Write::write_all`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn write_all[W Write](mut w W, data []u8) -> Result[(), IoError] {
     ro total = data.len()
     mut done = 0
@@ -182,7 +182,7 @@ export fn write_all[W Write](mut w W, data []u8) -> Result[(), IoError] {
 /// fill-only stdio primitive (task-268 carrier: the product read stdin
 /// byte-wise for the same reason). Invalid UTF-8 mid-line → `IoError`
 /// `{InvalidData}`, mirroring `read_to_string`. Rust `BufRead::read_line`.
-#stable(since = "0.1.3")
+#stable(since: "0.1.3")
 export fn read_line[R Read](mut r R) -> Result[str, IoError] {
     mut line []u8 = []u8.new()
     mut one []u8 = []u8.new()
@@ -212,7 +212,7 @@ export fn read_line[R Read](mut r R) -> Result[str, IoError] {
 /// Write a `str` to a byte sink as UTF-8 — the explicit bridge from text to the
 /// byte world (no implicit coupling with the `@display` text-sink).
 /// Forwards to `write_all` — the bound is carried through the generic forward.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn write_str[W Write](mut w W, s str) -> Result[(), IoError] =>
     write_all(w, s.bytes())
 
@@ -221,7 +221,7 @@ export fn write_str[W Write](mut w W, s str) -> Result[(), IoError] =>
 /// Copy the whole reader into the writer, returning the total bytes moved.
 /// Reads a chunk, writes it fully (via `write_all` — the bound forwards),
 /// repeats. Rust `io::copy`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn copy[R Read, W Write](mut r R, mut w W) -> Result[int, IoError] {
     mut moved = 0
     mut chunk []u8 = []u8.new()
@@ -252,7 +252,7 @@ export fn copy[R Read, W Write](mut r R, mut w W) -> Result[int, IoError] {
 /// final line without a newline is yielded; an embedded lone `\r` is NOT a
 /// separator (delegates to `str.@lines`). Invalid UTF-8 →
 /// `IoError{InvalidData}`. Forwards to `read_to_end` (bound carries through).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn lines[R Read](mut r R) -> Result[[]str, IoError] {
     match read_to_end(r) {
         Ok(out) => match out.to_str() {
@@ -267,7 +267,7 @@ export fn lines[R Read](mut r R) -> Result[[]str, IoError] {
 /// stripping (`byte_lines`). The terminator is not included; a final segment
 /// without a trailing `\n` is yielded. Forwards to `read_to_end` (bound carries
 /// through).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn byte_lines[R Read](mut r R) -> Result[[][]u8, IoError] {
     match read_to_end(r) {
         Ok(data) => {

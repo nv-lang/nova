@@ -23,7 +23,7 @@
    the `.nv` files in `src/` (`[lib] src = "src"`, §1).
 2. Write `.nv` files — **file path = module path** (`foo/bar.nv` ⇒ `module foo.bar`).
 3. Tests go alongside, in `*_test.nv` files (or `test "…" { }` blocks inside the module).
-4. Mark the public surface with `export` + `#stable(since = "X")`.
+4. Mark the public surface with `export` + `#stable(since: "X")`.
 5. Need C artifacts — declare them in `[ffi]` (a prebuilt `.c` shim +
    optionally a prebuilt `.lib`/`.a`); they'll be built and linked
    automatically when the module is imported (§7).
@@ -110,7 +110,7 @@ directory are forbidden.
 - `export` — what's visible outside the module/package; without `export` an
   item is module-private. Cross-package import goes only through `export`
   (D216-ecosystem).
-- `#stable(since = "X")` on every public item — a semver contract. For
+- `#stable(since: "X")` on every public item — a semver contract. For
   libraries this can be made **mandatory**: `[lib] enforce-stability = true`
   turns a missing marker into an `nova doc --check` error (D127).
 - An immature API — `#unstable` / `#experimental` instead of `#stable`.
@@ -118,7 +118,7 @@ directory are forbidden.
 ```nova
 module greet
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn hello(name str) -> str => "Hello, ${name}!"
 ```
 

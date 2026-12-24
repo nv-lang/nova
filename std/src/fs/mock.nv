@@ -39,7 +39,7 @@ const EN_NOSPC = 28
 
 /// In-memory filesystem state backing `mock_fs`. Hand one to `mock_fs`, install
 /// it with `with Fs = mock_fs(fs)`, and (optionally) inspect it afterwards.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type MemFs {
     // Node storage (parallel arrays keyed by a normalised path string).
     // Removal is a tombstone (`alive[i] = false`) rather than a Vec.remove, so
@@ -72,7 +72,7 @@ export type MemFs {
 }
 
 /// A fresh, empty in-memory filesystem.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MemFs.new() -> MemFs => {
     paths: [], kinds: [], datas: [], modes: [], mtimes: [], alive: [],
     fds: [], fd_keys: [], fd_pos: [], fd_write: [], fd_live: [], next_fd: 3,
@@ -82,15 +82,15 @@ export fn MemFs.new() -> MemFs => {
 
 /// Arm the next `write` to fail with `StorageFull` (ENOSPC) — for torn-write /
 /// close-error tests.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MemFs mut @fail_writes() -> () { @inject_write_err = true }
 
 /// Arm the next `close` to fail with `StorageFull` (ENOSPC).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MemFs mut @fail_closes() -> () { @inject_close_err = true }
 
 /// Number of live nodes currently in the tree (for test assertions).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn MemFs @node_count() -> int {
     mut c = 0
     mut i = 0
@@ -492,7 +492,7 @@ fn child_name(childkey str, dirkey str) -> str {
 
 /// In-memory `Fs` handler bound to `fs`. Install with `with Fs = mock_fs(fs)`.
 /// All operations run against the `MemFs` tree — no disk, deterministic.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn mock_fs(mut fs MemFs) -> Effect[Fs] {
     effect Fs {
         open_checked(path []u8, regular bool, no_follow_final bool) -> Result[File, IoError] => Err(IoError.new(ErrorKind.Unsupported, "virtual input"))

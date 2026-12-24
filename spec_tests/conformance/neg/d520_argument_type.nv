@@ -8,12 +8,12 @@ import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
     // nova:expect E_ATTR_ARGUMENT_TYPE -- §2 item 5: `order` is `int`, and the value is a string
-    #ui(order = "1")
+    #ui(order: "1")
     title str
 }
 
 // nova:expect E_ATTR_ARGUMENT_TYPE -- §2 item 4: a flag stands only for a parameter of type `bool`
-#route(method, path = "/tasks")
+#route(method, path: "/tasks")
 fn task() -> int {
     1
 }

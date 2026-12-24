@@ -588,3 +588,5 @@ D65
 пока запрещены. Компилятор выдаёт `E_EFFECT_GENERIC_UNSUPPORTED` или
 `E_EFFECT_OP_GENERIC_UNSUPPORTED`. Встроенный `Fail[E]` имеет
 собственную поддержку. [D456](decisions/04-effects.md#current-d456)
+
+Примеры решений этой главы пишут именованный аргумент атрибута как `имя: значение` ([D524](decisions/03-syntax.md#current-d524)); прежнюю запись с `=` Oracle отвергает.

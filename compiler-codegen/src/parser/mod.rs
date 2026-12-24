@@ -140,6 +140,9 @@ pub struct Parser {
     /// (Plan 138.5: the legacy pointer-syntax grace-period warnings were
     /// dropped — prefix pointer modifiers are now hard errors.)
     pub warnings: Vec<crate::diag::Diagnostic>,
+    /// D524: every `=` found where an attribute argument's `:` stands. The
+    /// argument is still read, so one run names all of them.
+    pub attr_equals: Vec<Diagnostic>,
     /// **Plan 138.5 (2026-06-11):** set true by the `*` (Star) arm of
     /// `parse_type` immediately before it parses its pointee, then captured
     /// (and cleared) at the very start of the recursive `parse_type` call.
@@ -444,6 +447,7 @@ impl Parser {
             no_struct_lit_since: 0,
             no_trailing_block: false,
             attr_uses: Vec::new(),
+            attr_equals: Vec::new(),
             attr_decl: None,
             method_edits: None,
             src,
@@ -591,6 +595,60 @@ impl Parser {
     /// lint_module() warnings.
     pub fn into_warnings(self) -> Vec<crate::diag::Diagnostic> {
         self.warnings
+    }
+
+    /// D524. The separator between the name of an attribute's argument and
+    /// its value is `:`. An `=` there is the former spelling: it is recorded
+    /// and the argument goes on as if the `:` stood there. Anything else is
+    /// not a separator.
+    fn attr_arg_colon(&mut self, what: &str) -> Result<(), Diagnostic> {
+        if matches!(self.peek().kind, TokenKind::Colon) {
+            self.bump();
+            self.skip_newlines();
+            return Ok(());
+        }
+        if matches!(self.peek().kind, TokenKind::Eq) {
+            let at = self.peek().span;
+            self.bump();
+            self.skip_newlines();
+            self.attr_equals.push(
+                Diagnostic::new(
+                    "[E_ATTR_ARGUMENT_EQUALS] an attribute argument is written `name: value`; `=` is the \
+                     former spelling (D524).",
+                    at,
+                )
+                .with_suggestion(crate::diag::Suggestion {
+                    message: format!("write `{what}: value`"),
+                    span: at,
+                    replacement: ":".to_string(),
+                    applicability: crate::diag::Applicability::MachineApplicable,
+                }),
+            );
+            return Ok(());
+        }
+        Err(Diagnostic::new(
+            format!("expected `:` after the argument name `{what}`"),
+            self.peek().span,
+        ))
+    }
+
+    /// D524. The recorded `=`-separators end the parse: the first is the
+    /// error, the others are its notes, so one run names every argument.
+    fn attr_equals_error(&mut self) -> Option<Diagnostic> {
+        let mut rest = std::mem::take(&mut self.attr_equals).into_iter();
+        let first = rest.next()?;
+        let mut d = Diagnostic::new(first.message, first.span).with_suggestion(
+            first.suggestion.unwrap_or(crate::diag::Suggestion {
+                message: "write `name: value`".to_string(),
+                span: first.span,
+                replacement: ":".to_string(),
+                applicability: crate::diag::Applicability::MachineApplicable,
+            }),
+        );
+        for other in rest {
+            d = d.with_note_at(other.message, other.span);
+        }
+        Some(d)
     }
 
     fn src_substring(&self, span: Span) -> String {
@@ -901,6 +959,10 @@ impl Parser {
                     binding.thread_storage = Some(ThreadStorage::FromType);
                 }
             }
+        }
+        // D524: the `=` of the former spelling of an attribute argument.
+        if let Some(d) = self.attr_equals_error() {
+            return Err(d);
         }
         Ok(Module {
             name: module_name,
@@ -1352,7 +1414,7 @@ impl Parser {
             }
 
             if is_proof_budget {
-                // Ф.3.4 (Plan 33.6): `#proof_budget(timeout_ms=N, vc_count_max=M)`.
+                // Ф.3.4 (Plan 33.6): `#proof_budget(timeout_ms: N, vc_count_max: M)`.
                 self.bump(); // proof_budget
                 let mut timeout_ms: Option<u32> = None;
                 let mut vc_count_max: Option<u32> = None;
@@ -1361,11 +1423,7 @@ impl Parser {
                     loop {
                         if matches!(self.peek().kind, TokenKind::RParen) { break; }
                         let (key, key_span) = self.parse_ident()?;
-                        if !matches!(self.peek().kind, TokenKind::Eq) {
-                            return Err(Diagnostic::new(
-                                "`#proof_budget` key must be followed by `=`", key_span));
-                        }
-                        self.bump(); // =
+                        self.attr_arg_colon(&key)?;
                         let val_span = self.peek().span;
                         let val = if let TokenKind::Int(n) = self.peek().kind {
                             let v = n as u32;
@@ -2958,7 +3016,7 @@ impl Parser {
         Ok(out)
     }
 
-    /// `#deprecated(since = "X", note = "Y", until = "Z"?)` — парсит
+    /// `#deprecated(since: "X", note: "Y", until: "Z"?)` — парсит
     /// 1-3 named-args. Все опциональны.
     fn parse_deprecated_args(
         &mut self,
@@ -2981,13 +3039,8 @@ impl Parser {
                 )),
             };
             self.bump(); // key
-            // `key = "value"` (D96 named args).
-            if !matches!(self.peek().kind, TokenKind::Eq) {
-                return Err(Diagnostic::new(
-                    "expected `=` after attribute key", self.peek().span,
-                ));
-            }
-            self.bump(); // =
+            // `key: "value"` (D524); `key = "value"` is the former spelling.
+            self.attr_arg_colon(&key)?;
             let val = match self.peek().kind.clone() {
                 TokenKind::Str(s) => { self.bump(); s }
                 _ => return Err(Diagnostic::new(
@@ -3028,25 +3081,29 @@ impl Parser {
         let val = match self.peek().kind.clone() {
             TokenKind::Str(s) => { self.bump(); s }
             TokenKind::Ident(_) => {
-                // key=value форма
-                self.bump(); // ident (key — ignored — single key allowed)
+                // D524: `#since` is positional, `#since("X.Y")`. A key is the
+                // former spelling, refused with the key and its `=` to drop.
+                let key = self.peek().span;
+                self.bump(); // ident
                 if !matches!(self.peek().kind, TokenKind::Eq) {
                     return Err(Diagnostic::new(
-                        format!("expected `=` or string literal in `#{}`", attr_name),
+                        format!("expected `(\"...\")` after `#{}`: the version is positional", attr_name),
                         self.peek().span,
                     ));
                 }
-                self.bump(); // =
-                match self.peek().kind.clone() {
-                    TokenKind::Str(s) => { self.bump(); s }
-                    _ => return Err(Diagnostic::new(
-                        format!("expected string literal in `#{}`", attr_name),
-                        self.peek().span,
-                    )),
-                }
+                let eq = self.bump().span;
+                return Err(Diagnostic::new(
+                    format!("[E_ATTR_ARGUMENT_EQUALS] an attribute argument is written `name: value`; `#{attr_name}` takes its version positionally, `#{attr_name}(\"X.Y\")` (D524)."),
+                    eq,
+                ).with_suggestion(crate::diag::Suggestion {
+                    message: format!("write `#{attr_name}(\"...\")`"),
+                    span: key.merge(eq),
+                    replacement: String::new(),
+                    applicability: crate::diag::Applicability::MachineApplicable,
+                }));
             }
             _ => return Err(Diagnostic::new(
-                format!("expected string literal in `#{}`", attr_name),
+                format!("expected `(\"...\")` after `#{}`", attr_name),
                 self.peek().span,
             )),
         };
@@ -3066,23 +3123,32 @@ impl Parser {
             return Err(Diagnostic::new("expected `(`", self.peek().span));
         }
         self.bump(); // (
-        let key = match &self.peek().kind {
-            TokenKind::Ident(n) => n.clone(),
+        let (key, key_span) = match &self.peek().kind {
+            TokenKind::Ident(n) => (n.clone(), self.peek().span),
             _ => return Err(Diagnostic::new(
                 format!("expected `{}` key", expected_key), self.peek().span,
             )),
         };
+        // The `=` is judged before the key (D524): a wrong key in the former
+        // spelling is told the spelling first.
+        let after_key = self.pos;
+        if matches!(self.peek_at(1).kind, TokenKind::Eq) {
+            self.bump(); // key
+            self.attr_arg_colon(expected_key)?;
+            if let Some(d) = self.attr_equals_error() {
+                return Err(d);
+            }
+        }
         if key != expected_key {
             return Err(Diagnostic::new(
                 format!("expected `{}`, got `{}`", expected_key, key),
-                self.peek().span,
+                key_span,
             ));
         }
-        self.bump(); // key
-        if !matches!(self.peek().kind, TokenKind::Eq) {
-            return Err(Diagnostic::new("expected `=`", self.peek().span));
+        if self.pos == after_key {
+            self.bump(); // key: not consumed on the `=` road above
         }
-        self.bump(); // =
+        self.attr_arg_colon(expected_key)?;
         let val = match self.peek().kind.clone() {
             TokenKind::Str(s) => { self.bump(); s }
             _ => return Err(Diagnostic::new("expected string literal", self.peek().span)),
@@ -3124,8 +3190,8 @@ impl Parser {
         Ok(out)
     }
 
-    /// `#doc(inline)` / `#doc(no_inline)` / `#doc(summary = "...")` /
-    /// `#doc(section = "...")` / `#doc(test_handlers = "...")`.
+    /// `#doc(inline)` / `#doc(no_inline)` / `#doc(summary: "...")` /
+    /// `#doc(section: "...")` / `#doc(test_handlers: "...")`.
     fn parse_doc_attr_doc_variant(&mut self) -> Result<crate::ast::DocAttr, Diagnostic> {
         use crate::ast::DocAttr;
         if !matches!(self.peek().kind, TokenKind::LParen) {
@@ -3145,13 +3211,7 @@ impl Parser {
             "inline" => DocAttr::DocInline,
             "no_inline" => DocAttr::DocNoInline,
             "summary" | "section" | "test_handlers" => {
-                if !matches!(self.peek().kind, TokenKind::Eq) {
-                    return Err(Diagnostic::new(
-                        format!("expected `=` after `#doc({}`", key),
-                        self.peek().span,
-                    ));
-                }
-                self.bump(); // =
+                self.attr_arg_colon(&key)?;
                 let val = match self.peek().kind.clone() {
                     TokenKind::Str(s) => { self.bump(); s }
                     _ => return Err(Diagnostic::new(
@@ -3164,6 +3224,13 @@ impl Parser {
                     "test_handlers" => DocAttr::DocTestHandlers(val),
                     _ => unreachable!(),
                 }
+            }
+            // D524: the `=` is judged before the name of the variant, as for
+            // every attribute.
+            k if matches!(self.peek().kind, TokenKind::Eq) => {
+                self.attr_arg_colon(k)?;
+                return Err(self.attr_equals_error()
+                    .expect("`=` after the variant name is recorded"));
             }
             _ => return Err(Diagnostic::new(
                 format!("unknown `#doc(...)` variant `{}`; expected inline/no_inline/summary/section/test_handlers", key),
@@ -3797,14 +3864,14 @@ impl Parser {
                 "deny_unknown_fields" => out.push(SerdeArg::DenyUnknownFields),
                 "allow_unknown" => out.push(SerdeArg::AllowUnknown),
                 "default" => {
-                    // Plan 180.1 Ф.1.5: bare `default` OR `default = "fn_name"`.
-                    if matches!(self.peek().kind, TokenKind::Eq) {
-                        self.bump(); // =
+                    // Plan 180.1 Ф.1.5: bare `default` OR `default: "fn_name"` (D524).
+                    if matches!(self.peek().kind, TokenKind::Colon | TokenKind::Eq) {
+                        self.attr_arg_colon("default")?;
                         let val = match &self.peek().kind {
                             TokenKind::Str(s) => { let s = s.clone(); self.bump(); s }
                             _ => return Err(Diagnostic::new(
-                                "[E_SERDE_BAD_ATTRIBUTE] `default = ...` requires a string \
-                                 value naming a zero-arg function: `#serde(default = \"fn_name\")`",
+                                "[E_SERDE_BAD_ATTRIBUTE] `default: ...` requires a string \
+                                 value naming a zero-arg function: `#serde(default: \"fn_name\")`",
                                 self.peek().span,
                             )),
                         };
@@ -3814,12 +3881,12 @@ impl Parser {
                     }
                 }
                 "tag" | "content" | "rename" | "skip_serializing_if" | "alias" => {
-                    self.expect(&TokenKind::Eq)?;
+                    self.attr_arg_colon(key.as_str())?;
                     let val = match &self.peek().kind {
                         TokenKind::Str(s) => { let s = s.clone(); self.bump(); s }
                         _ => return Err(Diagnostic::new(
                             format!("[E_SERDE_BAD_ATTRIBUTE] `{}` requires a string value: \
-                                     `#serde({}=\"...\")`", key, key),
+                                     `#serde({}: \"...\")`", key, key),
                             self.peek().span,
                         )),
                     };
@@ -3833,7 +3900,7 @@ impl Parser {
                     }
                 }
                 "rename_all" => {
-                    self.expect(&TokenKind::Eq)?;
+                    self.attr_arg_colon(key.as_str())?;
                     let (val, val_span) = match &self.peek().kind {
                         TokenKind::Str(s) => { let s = s.clone(); let sp = self.peek().span; self.bump(); (s, sp) }
                         _ => return Err(Diagnostic::new(
@@ -5105,7 +5172,7 @@ impl Parser {
         Ok(())
     }
 
-    /// D520. One application: `#name`, `#name(flag, name = value)`.
+    /// D520, D524. One application: `#name`, `#name(flag, name: value)`.
     fn parse_attr_use(&mut self) -> Result<crate::ast::AttrUse, Diagnostic> {
         let start = self.peek().span;
         let TokenKind::Ident(name) = &self.peek_at(1).kind else {
@@ -5121,9 +5188,8 @@ impl Parser {
             while !matches!(self.peek().kind, TokenKind::RParen | TokenKind::Eof) {
                 let at = self.peek().span;
                 let (arg, _) = self.parse_ident()?;
-                let value = if matches!(self.peek().kind, TokenKind::Eq) {
-                    self.bump();
-                    self.skip_newlines();
+                let value = if matches!(self.peek().kind, TokenKind::Colon | TokenKind::Eq) {
+                    self.attr_arg_colon(&arg)?;
                     Some(self.parse_call_arg_value()?)
                 } else {
                     None

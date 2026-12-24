@@ -37,7 +37,7 @@ module collections.queue
 /// # See Also
 ///
 /// - `[Deque]` — a double-ended queue
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Queue[T] {
     mut inbox  []T   // internal: входная сторона FIFO
     mut outbox []T   // internal: выходная сторона FIFO (reversed in)
@@ -48,7 +48,7 @@ export type Queue[T] {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Create an empty queue.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Queue[T].new(cap int = 0) -> Self
     requires cap >= 0
     => { inbox: []T.new(cap: cap), outbox: [] }
@@ -58,24 +58,24 @@ export fn Queue[T].new(cap int = 0) -> Self
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Number of elements in the queue.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Queue[T] @len() -> int =>
     @inbox.len() + @outbox.len()
 
 /// Returns `true` if the queue is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Queue[T] @is_empty() -> bool =>
     @inbox.is_empty() && @outbox.is_empty()
 
 // D117 AMEND accessor-pair (vec-sweep, 2026-07-06): 0-arg getter half of the
 // `cap`/`cap(n)` property pair. Reports the inbox side's capacity (the two
 // backing arrays are sized identically by `cap(n)` below).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Queue[T] @cap() -> int => @inbox.cap()
 
 /// Reserve capacity `n` on BOTH backing arrays (replacement for the removed
 /// `Queue[T].with_capacity` static constructor: `Queue[T].new(cap: n)`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Queue[T] mut @cap(n int) -> @
     requires n >= 0
 {
@@ -88,7 +88,7 @@ export fn Queue[T] mut @cap(n int) -> @
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Append an element to the end of the queue. O(1).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Queue[T] mut @push(item T) -> () =>
     @inbox.push(item)
 
@@ -102,7 +102,7 @@ export fn Queue[T] mut @push(item T) -> () =>
 /// q.push("second")
 /// assert(q.pop() == Some("first"))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Queue[T] mut @pop() -> Option[T] {
     if @outbox.is_empty() {
         // Перелить `in` в `out` в обратном порядке.
@@ -117,7 +117,7 @@ export fn Queue[T] mut @pop() -> Option[T] {
 }
 
 /// Peek the first element without removing it. `None` if empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Queue[T] @peek() -> Option[T] {
     if !@outbox.is_empty() {
         // Голова outbox — последний элемент (pop забирает с конца).
@@ -132,7 +132,7 @@ export fn Queue[T] @peek() -> Option[T] {
 }
 
 /// Clear the queue.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Queue[T] mut @clear() -> () {
     @inbox.clear()
     @outbox.clear()

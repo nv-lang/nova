@@ -197,7 +197,7 @@ extern "C" fn brotli_dec_feed(h CBrotliHandle, p *u8, len int) -> int
 - **Тесты** ([test-conventions](test-conventions.md)): pos **и** neg в `nova_tests/<module>/{,neg/}`, классификация по `EXPECT_*`-маркеру
   (не по папке). Для эффект-модулей — **mock-handler-тест** (детерминизм без реального ресурса) обязателен. `nova test` (byte-baseline)
   — **не** гейт корректности (memory `feedback-nova-tests-not-correctness-gate`): гейт = targeted pos+neg + аргумент звучности.
-- **`#stable(since = "X")`** на публичном API; внутренние extern-примитивы — без `export`/`#stable`.
+- **`#stable(since: "X")`** на публичном API; внутренние extern-примитивы — без `export`/`#stable`.
 - **docs/**: модуль с нетривиальной моделью — свой guide (как `strings-internals.md`), с таблицей «Nova ↔ Go/Rust/…» и differentiators.
 
 ## 7. Чек-лист нового I/O/OS/ресурс-модуля

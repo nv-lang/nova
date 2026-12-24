@@ -9,7 +9,7 @@ import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
     #ui
-    #ui(order = 2)
+    #ui(order: 2)
     title str
 }
 

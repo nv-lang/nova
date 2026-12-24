@@ -9,9 +9,9 @@ import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
     // nova:expect E_ATTR_UNKNOWN_ARGUMENT -- §6: the name is judged first
-    #ui(colour = 1)
+    #ui(colour: 1)
     // nova:expect E_ATTR_UNKNOWN_ARGUMENT -- §6: the name is judged first
-    #ui(colour = 1)
+    #ui(colour: 1)
     title str
 }
 

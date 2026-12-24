@@ -589,3 +589,5 @@ when the sum `S` is represented by value. Nesting preserves `None`,
 `Option` follows the existing null-pointer optimization rules. Placement
 and passing follow D488.
 [D507](decisions/02-types.md#current-d507)
+
+The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.

@@ -472,19 +472,19 @@ pub struct LemmaDecl {
 /// `#doc(inline)` / `#doc(no_inline)`, `#doc(section="Name")`).
 #[derive(Debug, Clone)]
 pub enum DocAttr {
-    /// `#deprecated(since = "X", note = "...", until = "Y"?)`.
+    /// `#deprecated(since: "X", note: "...", until: "Y"?)` (D524).
     Deprecated {
         since: Option<String>,
         note: Option<String>,
         until: Option<String>,
     },
-    /// `#since("X.Y")` или `#since(version = "X.Y")`.
+    /// `#since("X.Y")` — позиционный (D524).
     Since(String),
-    /// `#stable` или `#stable(since = "X.Y")`.
+    /// `#stable` или `#stable(since: "X.Y")`.
     Stable { since: Option<String> },
-    /// `#unstable(feature = "name")`.
+    /// `#unstable(feature: "name")`.
     Unstable { feature: Option<String> },
-    /// `#experimental(note = "...")`.
+    /// `#experimental(note: "...")`.
     Experimental { note: Option<String> },
     /// `#hide_doc` — exported, но скрыт из nova doc output.
     HideDoc,
@@ -1519,7 +1519,7 @@ impl Default for FieldDefaultVisibility {
     }
 }
 
-/// D520. An application of a declared attribute: `#name`, `#name(a, b = v)`.
+/// D520, D524. An application of a declared attribute: `#name`, `#name(a, b: v)`.
 /// The words as written; the checker resolves the name and judges the arguments.
 #[derive(Debug, Clone, Default)]
 pub struct AttrUse {
@@ -1528,7 +1528,7 @@ pub struct AttrUse {
     pub span: Span,
 }
 
-/// D520. One argument of an application: a flag (`name`) or `name = value`.
+/// D520, D524. One argument of an application: a flag (`name`) or `name: value`.
 #[derive(Debug, Clone)]
 pub struct AttrArg {
     pub name: String,

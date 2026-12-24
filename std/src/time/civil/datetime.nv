@@ -22,7 +22,7 @@ import std.time.duration
 
 /// Build a DateTime from already-valid parts (infallibly: both parts are
 /// valid by construction).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime.new(date Date, time TimeOfDay) -> DateTime => { date, time }
 
 /// Sugar: `date.at(time)` → DateTime.
@@ -31,11 +31,11 @@ export fn DateTime.new(date Date, time TimeOfDay) -> DateTime => { date, time }
 /// ```nova
 /// ro dt = Date.new(2026, Jul, 10)!!.at(TimeOfDay.new(14, 30)!!)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Date @at(time TimeOfDay) -> DateTime => { date: @, time }
 
 /// Midnight of the given date.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Date @at_midnight() -> DateTime =>
     { date: @, time: TimeOfDay.midnight() }
 
@@ -52,7 +52,7 @@ export fn Date @at_midnight() -> DateTime =>
 /// ro midnight = DateTime.new(2026, Jun, 8)!!
 /// ro dt = DateTime.new(2026, Jun, 8, 10, 0)!!
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime.new(y i32, m Month, d i32,
                        h int = 0, min int = 0, s int = 0, ns int = 0) -> Result[DateTime, DateError] {
     ro date = Date.new(y, m, d)?
@@ -72,39 +72,39 @@ export fn DateTime.new(y i32, m Month, d i32,
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Date component.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @date() -> Date => @date
 
 /// Time component.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @time() -> TimeOfDay => @time
 
 /// Year (delegates to Date).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @year() -> i32 => @date.year()
 
 /// Month (delegates to Date).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @month() -> Month => @date.month()
 
 /// Day of month (delegates to Date).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @day() -> i32 => @date.day()
 
 /// Hour (delegates to TimeOfDay).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @hour() -> int => @time.hour()
 
 /// Minute (delegates to TimeOfDay).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @minute() -> int => @time.minute()
 
 /// Second (delegates to TimeOfDay).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @second() -> int => @time.second()
 
 /// Weekday (delegates to Date).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @weekday() -> Weekday => @date.weekday()
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -125,14 +125,14 @@ export fn DateTime @weekday() -> Weekday => @date.weekday()
 /// ro dt2 = dt.plus(1.to_hours())
 /// assert(dt2.year() == 2027 && dt2.hour() == 0)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @plus(d Duration) -> DateTime {
     ro (t, carry) = @time.plus(d)
     { date: Date.from_epoch_day(@date.epoch_day() + carry), time: t }
 }
 
 /// Shift backward by a Duration.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @minus(d Duration) -> DateTime =>
     @plus(0.to_nanos() - d)
 
@@ -141,7 +141,7 @@ export fn DateTime @minus(d Duration) -> DateTime =>
 ///
 /// ⚠ Meaningful only when both values are from the same zone with no DST
 /// transition between them — plain types know no offset jumps (D319).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @duration_until(other DateTime) -> Duration {
     ro day_diff = other.date().epoch_day() - @date.epoch_day()
     ro nano_diff = other.time().nanos_of_day() - @time.nanos_of_day()
@@ -153,16 +153,16 @@ export fn DateTime @duration_until(other DateTime) -> Duration {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Compare: date first, then time.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @compare(other DateTime) -> int {
     ro dc = @date.compare(other.date())
     if dc != 0 { dc } else { @time.compare(other.time()) }
 }
 
 /// ISO-8601 form `YYYY-MM-DDTHH:MM:SS[.fff]`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @to_iso() -> str => "${@date.to_iso()}T${@time.to_iso()}"
 
 /// Display = the ISO form.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @to_str() -> str => @to_iso()

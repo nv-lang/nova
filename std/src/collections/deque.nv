@@ -34,31 +34,31 @@ module collections.deque
 /// # See Also
 ///
 /// - `[Queue]` — a one-directional FIFO queue via two arrays
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Deque[T] {
     mut items []T   // internal storage
 }
 
 /// Create an empty `Deque`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Deque[T].new() -> Self => { items: [] }
 
 /// Number of elements in the deque.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Deque[T] @len() -> int => @items.len()
 
 /// Returns `true` if the deque is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Deque[T] @is_empty() -> bool => @items.len() == 0
 
 /// Append an element to the end. O(1) amortized.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Deque[T] mut @push_back(x T) -> () {
     @items.push(x)
 }
 
 /// Prepend an element to the front. O(n) in the current implementation; O(1) in production.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Deque[T] mut @push_front(x T) -> () {
     mut new_items []T = [x]
     new_items.append(@items)
@@ -66,11 +66,11 @@ export fn Deque[T] mut @push_front(x T) -> () {
 }
 
 /// Remove and return the last element. O(1).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Deque[T] mut @pop_back() -> Option[T] => @items.pop()
 
 /// Remove and return the first element. O(n) in the current implementation; O(1) in production.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Deque[T] mut @pop_front() -> Option[T] {
     if @items.len() == 0 { return None }
     ro value = @items[0]
@@ -79,19 +79,19 @@ export fn Deque[T] mut @pop_front() -> Option[T] {
 }
 
 /// Peek the first element without removing it. `None` if the deque is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Deque[T] @front() -> Option[T] {
     if @items.len() == 0 { None } else { Some(@items[0]) }
 }
 
 /// Peek the last element without removing it. `None` if the deque is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Deque[T] @back() -> Option[T] {
     if @items.len() == 0 { None } else { Some(@items[@items.len() - 1]) }
 }
 
 /// Get an element by index. `None` if `i` is out of range.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Deque[T] @get(i int) -> Option[T] {
     if i < 0 || i >= @items.len() { None } else { Some(@items[i]) }
 }

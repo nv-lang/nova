@@ -27,7 +27,7 @@ source_date: 2026-08-02
    `.nv`-файлы — в `src/` (`[lib] src = "src"`, §1).
 2. Пиши `.nv`-файлы — **путь файла = путь модуля** (`foo/bar.nv` ⇒ `module foo.bar`).
 3. Тесты — рядом, в файлах `*_test.nv` (или `test "…" { }`-блоки внутри модуля).
-4. Публичную поверхность помечай `export` + `#stable(since = "X")`.
+4. Публичную поверхность помечай `export` + `#stable(since: "X")`.
 5. Нужны C-артефакты — задекларируй их в `[ffi]` (готовый `.c`-шим + опционально
    готовая `.lib`/`.a`); при импорте модуля они соберутся и слинкуются
    автоматически (§7).
@@ -110,7 +110,7 @@ remote   = { git = "https://github.com/…", tag = "v1" } # git (Plan 03.1/03.2)
 
 - `export` — то, что видно снаружи модуля/пакета; без `export` элемент
   module-private. Межпакетный импорт — только через `export` (D216-ecosystem).
-- `#stable(since = "X")` на каждом публичном элементе — semver-контракт. Для
+- `#stable(since: "X")` на каждом публичном элементе — semver-контракт. Для
   библиотек это можно сделать **обязательным**: `[lib] enforce-stability = true`
   превращает отсутствие маркера в ошибку `nova doc --check` (D127).
 - Незрелый API — `#unstable` / `#experimental` вместо `#stable`.
@@ -118,7 +118,7 @@ remote   = { git = "https://github.com/…", tag = "v1" } # git (Plan 03.1/03.2)
 ```nova
 module greet
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn hello(name str) -> str => "Hello, ${name}!"
 ```
 

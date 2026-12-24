@@ -10,7 +10,7 @@ type Mark {
 }
 
 type Task {
-    #mark(note = "later")
+    #mark(note: "later")
     title str
 }
 

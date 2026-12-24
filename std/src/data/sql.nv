@@ -26,7 +26,7 @@ import std.text          // []str @join(sep) — используется в sql
 /// `F32`, `F64`), plus `Text`, `Bool`, `Bytes` and `Null`. D55 coercion: a value
 /// of an exact type wraps into its own variant (`i32` → `I32`); an untyped
 /// literal takes the default type -- `[42, "alice"]` → `[Int(42), Text("alice")]`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 // Plan 221.1 (E_DEBUG_PRINTABLE_NOT_IMPLEMENTED audit): `@expect_*` methods
 // below interpolate the receiver bare via `${@:?}` (Debug) in their error
 // messages — that requires `#impl(Debug)` same as `#impl(Display)` would
@@ -58,7 +58,7 @@ export type SqlValue enum
 /// ro q = sql`SELECT * FROM users WHERE id = ${user_id}`
 /// // q.template = "SELECT * FROM users WHERE id = ?"
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Sql {
     ro template str
     ro args     []SqlValue
@@ -74,7 +74,7 @@ export type Sql {
 // Используется query-builder'ом для динамического WHERE/ORDER BY: каждый
 // предикат — отдельный Sql, в конце всё сшивается в один.
 /// Concat two Sql fragments (space-separated). Args are chained in order.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sql @concat(other Sql) -> Sql =>
     {
         template: "${@template} ${other.template}",
@@ -82,7 +82,7 @@ export fn Sql @concat(other Sql) -> Sql =>
     }
 
 /// Concat many Sql fragments with a separator. AND-chains: `concat_many(preds, " AND ")`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sql.concat_many(parts []Sql, sep str) -> Sql {
     if parts.len() == 0 { return { template: "", args: [] } }
 
@@ -107,7 +107,7 @@ export fn Sql.concat_many(parts []Sql, sep str) -> Sql {
 // здесь — упрощённо ради читаемости.
 /// Append `AND (<predicate>)` to the WHERE clause. Used by handler decorators
 /// (soft-delete, multi-tenancy) for transparent filtering.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sql @with_filter(predicate Sql) -> Sql =>
     {
         template: "${@template} AND (${predicate.template})",
@@ -126,7 +126,7 @@ export fn Sql @with_filter(predicate Sql) -> Sql =>
 // проходят как параметры запроса.
 /// D48 tag function for the `sql` template literal. The `parts` segments are joined
 /// with `?` placeholders. Args are passed as query parameters.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn sql(parts []str, args []SqlValue) -> Sql =>
     { template: parts.join("?"), args }
 
@@ -140,7 +140,7 @@ export fn sql(parts []str, args []SqlValue) -> Sql =>
 // В тестах handler заменяется на in-memory; никаких mock-библиотек.
 /// `Db` effect — the standard handler for database operations. In tests
 /// it is replaced with in-memory; no mock libraries.
-#stable(since = "0.1")
+#stable(since: "0.1")
 // `in_transaction[T, E](body fn() Db Fail[E] -> T) Db Fail[E] -> T` — REMOVED
 // 2026-08-12 (owner decision, реестр 221.1 №570): a generic effect operation
 // (rank-2 through a single-signature vtable slot) is now a named checker
@@ -158,7 +158,7 @@ export type Db effect {
 }
 
 /// Errors when running DB operations.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type DbError enum Connection | Constraint(str) | Timeout | Other(str)
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -169,14 +169,14 @@ export type DbError enum Connection | Constraint(str) | Timeout | Other(str)
 // колонкам. Реальный stdlib даст больше методов (typed get'ы и т.п.),
 // здесь — каркас для demo.
 /// Database row — columns + values, name-addressable.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type DbRow {
     ro columns []str
     ro values  []SqlValue
 }
 
 /// Get column value by name. `None` if the column is missing.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DbRow @get(name str) -> Option[SqlValue] {
     mut i = 0
     for col in @columns {
@@ -187,7 +187,7 @@ export fn DbRow @get(name str) -> Option[SqlValue] {
 }
 
 /// Get column value by positional index.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DbRow @at(i int) -> Option[SqlValue] => @values.get(i)
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -202,7 +202,7 @@ export fn DbRow @at(i int) -> Option[SqlValue] => @values.get(i)
 
 /// Extract an integer of any integer variant as i64 (an explicit widening --
 /// every variant fits, there is no `u64` one) or `Err(Constraint)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlValue @expect_int() -> Result[i64, DbError] =>
     match @as_int() {
         Some(n) => Ok(n)
@@ -216,7 +216,7 @@ export fn SqlValue @expect_int() -> Result[i64, DbError] =>
     }
 
 /// Extract str or `Err(Constraint)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlValue @expect_str() -> Result[str, DbError] =>
     match @ {
         Text(s) => Ok(s)
@@ -224,7 +224,7 @@ export fn SqlValue @expect_str() -> Result[str, DbError] =>
     }
 
 /// Extract bool or `Err(Constraint)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlValue @expect_bool() -> Result[bool, DbError] =>
     match @ {
         Bool(b) => Ok(b)
@@ -235,7 +235,7 @@ export fn SqlValue @expect_bool() -> Result[bool, DbError] =>
 /// variant only when f64 holds it EXACTLY (|v| <= 2^53) -- a larger one would
 /// lose precision silently, which D491 forbids, so it is refused like a
 /// mismatch.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlValue @expect_f64() -> Result[f64, DbError] =>
     match @ {
         F64(x) => Ok(x)
@@ -251,7 +251,7 @@ export fn SqlValue @expect_f64() -> Result[f64, DbError] =>
     }
 
 /// Extract i64 into an `Option` (NULL → None) — for NULL-able columns.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlValue @as_int() -> Option[i64] => // [M-d410-as-to-migration]
     match @ {
         Int(n) => Some(n as i64)
@@ -266,7 +266,7 @@ export fn SqlValue @as_int() -> Option[i64] => // [M-d410-as-to-migration]
     }
 
 /// Extract str into an `Option` (NULL → None).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlValue @str() -> Option[str] =>
     match @ {
         Text(s) => Some(s)
@@ -274,7 +274,7 @@ export fn SqlValue @str() -> Option[str] =>
     }
 
 /// Get column by name + expect i64. `Err(Constraint)` if column is missing/wrong type.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DbRow @get_int(name str) -> Result[i64, DbError] =>
     match @get(name) {
         Some(v) => v.expect_int()
@@ -282,7 +282,7 @@ export fn DbRow @get_int(name str) -> Result[i64, DbError] =>
     }
 
 /// Get column by name + expect str.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DbRow @get_str(name str) -> Result[str, DbError] =>
     match @get(name) {
         Some(v) => v.expect_str()
@@ -290,7 +290,7 @@ export fn DbRow @get_str(name str) -> Result[str, DbError] =>
     }
 
 /// Get column by name + expect bool.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DbRow @get_bool(name str) -> Result[bool, DbError] =>
     match @get(name) {
         Some(v) => v.expect_bool()
@@ -316,7 +316,7 @@ export fn DbRow @get_bool(name str) -> Result[bool, DbError] =>
 ///     .where_in("role", [Text("admin"), Text("editor")])
 ///     .build()
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type SqlBuilder {
     base       Sql              // SELECT ... FROM ... WHERE 1=1
     predicates []Sql            // AND-extensions
@@ -324,19 +324,19 @@ export type SqlBuilder {
 }
 
 /// Init SqlBuilder with a base SELECT fragment.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sql.builder(base Sql) -> SqlBuilder =>
     { base, predicates: [], suffix: None }
 
 /// Add `AND col = ?` predicate. Chainable.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlBuilder mut @where_eq(col str, value SqlValue) -> SqlBuilder {
     @predicates.push({ template: "${col} = ?", args: [value] })
     @
 }
 
 /// Add `AND col IN (?, ?, ...)` predicate. Empty `values` → `AND FALSE` (0 rows).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlBuilder mut @where_in(col str, values []SqlValue) -> SqlBuilder {
     if values.len() == 0 {
         // IN () — пустой набор. Чтобы запрос вернул 0 строк без
@@ -351,21 +351,21 @@ export fn SqlBuilder mut @where_in(col str, values []SqlValue) -> SqlBuilder {
 }
 
 /// Escape hatch: insert an arbitrary Sql fragment as a predicate. Chainable.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlBuilder mut @where_raw(predicate Sql) -> SqlBuilder {
     @predicates.push(predicate)
     @
 }
 
 /// Set suffix — ORDER BY / LIMIT / OFFSET in one block. Chainable.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlBuilder mut @set_suffix(s Sql) -> SqlBuilder {
     @suffix = Some(s)
     @
 }
 
 /// Build the final Sql. Joins base + AND-predicates + suffix.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn SqlBuilder @build() -> Sql {
     ro body = if @predicates.len() == 0 {
         @base

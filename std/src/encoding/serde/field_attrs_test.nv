@@ -12,21 +12,21 @@ fn default_role() -> str => "guest"
 /// schema migration, a `skip` field (never touches the wire, zero-value on
 /// read), a conditionally-omitted `Option` field (`skip_serializing_if`),
 /// and two `default` flavours (bare zero-value, `= "fn"`).
-#serde(rename_all = "camelCase")
+#serde(rename_all: "camelCase")
 #impl(Serialize + Deserialize)
 type Account value {
     ro user_id int
-    #serde(rename = "displayName")
+    #serde(rename: "displayName")
     ro full_name str
-    #serde(alias = "legacy_email")
+    #serde(alias: "legacy_email")
     ro email str
     #serde(default)
     ro retry_count int
-    #serde(default = "default_role")
+    #serde(default: "default_role")
     ro role str
     #serde(skip)
     ro cache_token str
-    #serde(skip_serializing_if = "is_none")
+    #serde(skip_serializing_if: "is_none")
     ro nickname Option[str]
 }
 

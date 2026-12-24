@@ -1146,16 +1146,16 @@ type Chan[T] {
 /// Sending half. Value type (cheap to pass/capture): the payload is a
 /// reference to the shared `Chan[T]`, so a copy of `ChanTx[T]` aliases the
 /// SAME channel, not an independent one.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ChanTx[T] value { priv ro ch Chan[T] }
 
 /// Receiving half.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ChanRx[T] value { priv ro ch Chan[T], priv ro timer bool }
 
 /// Construction result of `Chan[T].new`. PROVISIONAL shape — see the
 /// module-header "TUPLE-MONO CODEGEN BUG" note. Field access is `.tx`/`.rx`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ChanPair[T] { tx ChanTx[T], rx ChanRx[T] }
 
 // ── construction ─────────────────────────────────────────────────────────
@@ -1164,7 +1164,7 @@ export type ChanPair[T] { tx ChanTx[T], rx ChanRx[T] }
 /// channel's `channel_zero_capacity_panic.nv`: capacity 0 is a reject, not
 /// a valid degenerate case — Ф.1 keeps that boundary rather than silently
 /// reinterpreting it).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Chan[T].new(cap int) -> ChanPair[T]
     requires cap >= 1
 {
@@ -1211,7 +1211,7 @@ export fn Chan[T].new(cap int) -> ChanPair[T]
 /// a panic). Provisional signature — see the module-header gap note: `v`
 /// is a plain (copying) parameter, not `consume`, until generic
 /// consume-sinks exist.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChanTx[T] @send(v T) -> bool {
     mut ch = @ch
     // The TOKEN lane (plan 244 step 3): while no select arm is bound, the
@@ -1281,7 +1281,7 @@ export fn ChanTx[T] @send(v T) -> bool {
 
 /// Non-blocking send. `false` — buffer full OR channel closed (both are
 /// "not accepted right now"; distinguish via `is_closed()` if needed).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChanTx[T] @try_send(v T) -> bool {
     mut ch = @ch
     if ch.arms_n.load() == 0 {
@@ -1318,7 +1318,7 @@ export fn ChanTx[T] @try_send(v T) -> bool {
     ok
 }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChanTx[T] @close() -> () {
     mut ch = @ch
     // Serialize closure with slow sends and select offers. A receiver
@@ -1342,7 +1342,7 @@ export fn ChanTx[T] @close() -> () {
     ch.wake_send()
 }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChanTx[T] @is_closed() -> bool {
     ro ch = @ch
     consume guard = ch.mutex.lock()
@@ -1356,7 +1356,7 @@ export fn ChanTx[T] @is_closed() -> bool {
 /// Blocking receive. `None` — closed AND buffer empty. Buffer drains
 /// before `None` (parity with legacy channel semantics): a closed channel
 /// with buffered values still yields them via `Some` first.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChanRx[T] @recv() -> Option[T] {
     mut ch = @ch
     // The TOKEN lane: mutex-free pop; an empty ring parks on the WakeToken
@@ -1425,7 +1425,7 @@ export fn ChanRx[T] @recv() -> Option[T] {
 /// Non-blocking receive. `None` — buffer empty right now. This does NOT
 /// imply closed — check `is_closed()` separately (parity with legacy
 /// `try_recv` semantics).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChanRx[T] @try_recv() -> Option[T] {
     mut ch = @ch
     if ch.arms_n.load() == 0 {
@@ -1458,7 +1458,7 @@ export fn ChanRx[T] @try_recv() -> Option[T] {
     result
 }
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChanRx[T] @len() -> int {
     ro ch = @ch
     consume guard = ch.mutex.lock()
@@ -1468,10 +1468,10 @@ export fn ChanRx[T] @len() -> int {
 }
 
 /// Fixed at construction — no lock needed.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChanRx[T] @capacity() -> int => @ch.cap
 
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ChanRx[T] @is_closed() -> bool {
     ro ch = @ch
     consume guard = ch.mutex.lock()
@@ -1587,7 +1587,7 @@ extern "nova" fn nvchan_pool_stat_misses() -> int
 /// One shot, and single use in a `select`: an arm on this channel that does
 /// not win stops the timer and closes the channel, so a later `recv()`
 /// returns `None` instead of waiting.
-#stable(since = "0.1.12")
+#stable(since: "0.1.12")
 export fn ChanRx.close_after(d Duration) -> ChanRx[int] {
     ro pair = Chan[int].new(1)
     if d.is_zero() {

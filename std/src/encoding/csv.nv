@@ -4,7 +4,7 @@
 module encoding.csv
 
 /// Errors while parsing CSV (unterminated quote, unexpected char).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ParseCsvError enum
     | UnterminatedQuote { line int }
     | UnexpectedChar { line int, col int, char char }
@@ -21,7 +21,7 @@ export type ParseCsvError enum
 /// Парная правка к `str @to_uuid()` / `@to_ulid()` / `@to_url()`.
 /// Маркер `[M-lint-findings-static-conversion]` подавлял свою же находку —
 /// линт видел нарушение и молчал по уговору; теперь и долг, и уговор сняты.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_csv() -> Result[[][]str, ParseCsvError] {
     ro input = @
     mut records [][]str = []
@@ -100,7 +100,7 @@ export fn str @to_csv() -> Result[[][]str, ParseCsvError] {
 
 // Сериализация [][]str → str.
 /// Encode `[][]str` back into a CSV string. Auto-quotes fields with `,`/`"`/`\n`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Csv.encode(records [][]str) -> str {
     consume buf = StringBuilder.new(cap: records.len() * 64)
     for record in records {

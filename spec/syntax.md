@@ -1589,9 +1589,8 @@ arguments (the documentation attributes of [D105](decisions/09-tooling.md#curren
 (`#since("1.0")`), and `=` keeps its meaning outside an attribute's
 parentheses (a field default `x int = 1`, an assignment). The former spelling
 `name = value` is refused with `E_ATTR_ARGUMENT_EQUALS`. `#cfg(...)` is a
-predicate and is not touched. The examples of D520 below are written in the
-former spelling; read `label: …` for `label = …` until the Oracle implements
-D524.
+predicate and is not touched. The examples of D520 below carry their arguments
+as D524 writes them.
 
 [D520](decisions/03-syntax.md#current-d520) lets a library declare an
 attribute. An attribute is an ordinary record marked with `#attr` and its
@@ -1622,8 +1621,8 @@ module standalone.d520_field_example
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
-    #ui(label = "task.title", order = 1)
-    #ui(hidden = false)
+    #ui(label: "task.title", order: 1)
+    #ui(hidden: false)
     title str
     #ui
     internal str
@@ -1654,7 +1653,7 @@ import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
     #ui
-    #ui(order = 2)
+    #ui(order: 2)
     title str
 }
 
@@ -1682,7 +1681,7 @@ type Mark {
 }
 
 type Task {
-    #mark(note = "later")
+    #mark(note: "later")
     title str
 }
 
@@ -1709,8 +1708,8 @@ module standalone.d520_fn_example
 
 import spec_tests.conformance.d520_support.route.{Route}
 
-#route(method = "GET", path = "/tasks")
-#route(method = "GET", path = "/items")
+#route(method: "GET", path: "/tasks")
+#route(method: "GET", path: "/items")
 fn tasks() -> int {
     1
 }

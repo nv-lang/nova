@@ -4828,7 +4828,7 @@ export type ParseIntError | Empty | InvalidDigit | Overflow | InvalidRadix
 
 ```nova
 // Добавлено к str API (D178):
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @try_parse_int(radix int = 10) -> Result[int, ParseIntError] { ... }
 ```
 

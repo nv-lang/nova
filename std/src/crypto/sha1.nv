@@ -16,7 +16,7 @@ import std.encoding.hex.{Hex}
 /// SHA-1 hash state (FIPS 180-4). **Insecure** for cryptographic signatures
 /// (collision attacks since 2017). OK for Git commit hashes, legacy compatibility.
 /// Use [`Sha256`] for security.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Sha1 {
     mut h [5]u32
     mut buffer []u8
@@ -24,7 +24,7 @@ export type Sha1 {
 }
 
 /// Init SHA-1 state with FIPS 180-4 standard IVs.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sha1.new() -> Self =>
     {
         h: [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0],
@@ -33,7 +33,7 @@ export fn Sha1.new() -> Self =>
     }
 
 /// One-shot SHA-1 hash: bytes → 20-byte digest.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sha1.hash(data []u8) -> [20]u8 {
     mut state = Sha1.new()
     state.update(data)
@@ -41,14 +41,14 @@ export fn Sha1.hash(data []u8) -> [20]u8 {
 }
 
 /// One-shot SHA-1 hash in a lowercase hex string.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sha1.hash_str(data []u8) -> str {
     ro digest = Sha1.hash(data)
     Hex.encode(digest[..20])
 }
 
 /// Incremental update — feed bytes into the state.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sha1 mut @update(data []u8) -> () {
     // FIPS 180-4: длина в битах mod 2^64 — модульная арифметика по спецификации.
     @total_len = @total_len.wrapping_add(data.len() as u64)
@@ -62,7 +62,7 @@ export fn Sha1 mut @update(data []u8) -> () {
 }
 
 /// Finalize hash — add padding + length, return 20-byte digest.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Sha1 mut @finalize() -> [20]u8 {
     ro total_bits = @total_len.wrapping_mul(8)
     @buffer.push(0x80)

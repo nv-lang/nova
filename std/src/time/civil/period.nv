@@ -21,7 +21,7 @@ module time.civil
 /// A calendar quantity: years/months/days. NOT a duration: `Period.of_days(1)`
 /// across DST — the same wall-time (23/25h elapsed), while `24.to_hours()` —
 /// exactly 24h (D320 R4).
-#stable(since = "0.1")
+#stable(since: "0.1")
 #impl(Equal)
 export type Period value {
     ro years i32
@@ -40,28 +40,28 @@ export type Period value {
 /// ro p = Period.new(years: 1, months: 2, days: 3)
 /// ro m = Period.new(months: 18)   // 18mo (not normalized automatically)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period.new(years i32 = 0, months i32 = 0, days i32 = 0) -> Period =>
     { years, months, days }
 
 /// Period in years.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period.of_years(y i32) -> Period => { years: y, months: 0, days: 0 }
 
 /// Period in months.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period.of_months(m i32) -> Period => { years: 0, months: m, days: 0 }
 
 /// Period in days.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period.of_days(d i32) -> Period => { years: 0, months: 0, days: d }
 
 /// Period in weeks (days = 7×w; weeks are not stored separately, ISO PnW).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period.from_weeks(w i32) -> Period => { years: 0, months: 0, days: w * 7 }
 
 /// Zero period.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period.zero() -> Period => { years: 0, months: 0, days: 0 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -69,19 +69,19 @@ export fn Period.zero() -> Period => { years: 0, months: 0, days: 0 }
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Years component.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @years() -> i32 => @years
 
 /// Months component.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @months() -> i32 => @months
 
 /// Days component.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @days() -> i32 => @days
 
 /// All components are zero.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @is_zero() -> bool => @years == 0 && @months == 0 && @days == 0
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -89,24 +89,24 @@ export fn Period @is_zero() -> bool => @years == 0 && @months == 0 && @days == 0
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Component-wise addition of periods.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @plus(other Period) -> Period =>
     { years: @years + other.years, months: @months + other.months, days: @days + other.days }
 
 /// Component-wise subtraction.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @minus(other Period) -> Period =>
     { years: @years - other.years, months: @months - other.months, days: @days - other.days }
 
 /// Unary minus (negate all components).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @neg() -> Period =>
     { years: -@years, months: -@months, days: -@days }
 
 /// Normalization: months↔years ONLY (18mo → 1y 6mo). Days are NEVER folded
 /// into months (month length is variable) — bare-verb non-mut, returns a NEW
 /// value.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @normalize() -> Period {
     ro total = (@years as i64) * 12 + (@months as i64)
     ro y = total / 12
@@ -118,7 +118,7 @@ export fn Period @normalize() -> Period {
 /// `1y != 12mo` (normalize explicitly); without a reference date the order
 /// is not defined calendrically (1mo = 28..31 days) — `<`/`>` are meaningful
 /// only as a deterministic total order for sorts/keys.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @compare(other Period) -> int {
     if @years != other.years { return if @years < other.years { -1 } else { 1 } }
     if @months != other.months { return if @months < other.months { -1 } else { 1 } }
@@ -130,7 +130,7 @@ export fn Period @compare(other Period) -> int {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// ISO-8601 period `PnYnMnD` (zero components omitted; zero → "P0D").
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @to_iso() -> str {
     if @is_zero() { return "P0D" }
     consume sb = StringBuilder.new().append("P")
@@ -141,7 +141,7 @@ export fn Period @to_iso() -> str {
 }
 
 /// Display = the ISO form.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period @to_str() -> str => @to_iso()
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -193,27 +193,27 @@ fn date_plus_period(d Date, p Period) -> Result[Date, DateError] {
 /// ro d = Date.new(2026, Jan, 31)!! + Period.of_months(1)
 /// assert(d == Date.new(2026, Feb, 28)!!)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Date @plus(p Period) -> Date =>
     date_plus_period(@, p) ?? panic("Date arithmetic overflow: + Period out of civil range")
 
 /// `Date - Period` (the `-` operator). Equivalent to `+ p.neg()`; **trap** (D317).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Date @minus(p Period) -> Date =>
     date_plus_period(@, p.neg()) ?? panic("Date arithmetic overflow: - Period out of civil range")
 
 /// Checked variant: `Err(RangeOverflow)` instead of a trap (D317 3-tier).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Date @try_plus(p Period) -> Result[Date, DateError] =>
     date_plus_period(@, p)
 
 /// Checked subtraction.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Date @try_minus(p Period) -> Result[Date, DateError] =>
     date_plus_period(@, p.neg())
 
 /// Saturating: clamp to `Date.min_value()`/`max_value()` instead of a trap.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Date @saturating_plus(p Period) -> Date =>
     date_plus_period(@, p) ?? (
         // Направление сатурации — по знаку суммарного сдвига.
@@ -225,7 +225,7 @@ export fn Date @saturating_plus(p Period) -> Date =>
     )
 
 /// Saturating subtraction.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Date @saturating_minus(p Period) -> Date => @saturating_plus(p.neg())
 
 // NB: operator-форма `Date @minus(other Date) -> Period` НЕ введена:
@@ -241,7 +241,7 @@ export fn Date @saturating_minus(p Period) -> Date => @saturating_plus(p.neg())
 /// `Period.between(2026-01-31, 2026-03-01)` = 1mo 1d (Jan31 +1mo = Feb28
 /// clamp, 1 day remainder). Invariant: `start + Period.between(start, end)
 /// == end` (for a positive difference).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Period.between(start Date, end Date) -> Period {
     if start.compare(end) == 0 { return Period.zero() }
     ro negate = start.compare(end) > 0
@@ -272,17 +272,17 @@ export fn Period.between(start Date, end Date) -> Period {
 
 /// `DateTime + Period` — a calendar shift: the date moves (clamp Q7), the
 /// wall-time is preserved. **Trap** on range-overflow (D317).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @plus(p Period) -> DateTime =>
     { date: @date() + p, time: @time() }
 
 /// `DateTime - Period`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @minus(p Period) -> DateTime =>
     { date: @date() - p, time: @time() }
 
 /// Checked variant.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @try_plus(p Period) -> Result[DateTime, DateError] =>
     match @date().try_plus(p) {
         Ok(d) => Ok({ date: d, time: @time() })
@@ -290,7 +290,7 @@ export fn DateTime @try_plus(p Period) -> Result[DateTime, DateError] =>
     }
 
 /// Checked subtraction.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateTime @try_minus(p Period) -> Result[DateTime, DateError] =>
     match @date().try_minus(p) {
         Ok(d) => Ok({ date: d, time: @time() })

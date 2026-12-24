@@ -35,7 +35,7 @@ const FNV1A_64_PRIME  u64 = 0x100000001B3
 /// ```nova
 /// assert(Fnv.hash32("a".bytes()) == 0xE40C292C)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Fnv.hash32(data []u8) -> u32 {
     mut h = FNV1A_32_OFFSET
     for b in data {
@@ -49,7 +49,7 @@ export fn Fnv.hash32(data []u8) -> u32 {
 }
 
 /// FNV-1a 64-bit hash. Non-cryptographic, fast, low collision for small/medium inputs.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Fnv.hash64(data []u8) -> u64 {
     mut h = FNV1A_64_OFFSET
     for b in data {
@@ -61,23 +61,23 @@ export fn Fnv.hash64(data []u8) -> u64 {
 }
 
 /// Convenience: hash a UTF-8 string to u64.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Fnv.hash_str(s str) -> u64 =>
     Fnv.hash64(s.bytes())
 
 /// Streaming state for FNV-1a 64-bit (incremental updates).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Fnv64State {
     mut h u64    // internal accumulator
 }
 
 /// Init Fnv64State (offset basis per the FNV spec).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Fnv64.new() -> Fnv64State =>
     { h: FNV1A_64_OFFSET }
 
 /// Update the state with the next chunk of bytes.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Fnv64State mut @update(data []u8) -> () {
     for b in data {
         @h = @h ^ (b as u64)
@@ -87,7 +87,7 @@ export fn Fnv64State mut @update(data []u8) -> () {
 }
 
 /// Finalize — return final hash.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Fnv64State @finalize() -> u64 => @h
 
 // Тесты — см. peer-файл fnv_test.nv (module checksums.fnv).

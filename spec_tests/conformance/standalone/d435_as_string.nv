@@ -9,7 +9,7 @@ import std.reflect.{Reflect}
 type AsStringDto value {
     #serde(as_string)
     ro id u64
-    #serde(as_string, rename = "offset", alias = "old", default)
+    #serde(as_string, rename: "offset", alias: "old", default)
     ro delta int
     ro count int
 }

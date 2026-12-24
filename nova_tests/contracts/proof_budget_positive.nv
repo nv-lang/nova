@@ -2,7 +2,7 @@
 // Module budget: timeout_ms=5000, vc_count_max=100.
 // Fn с простым контрактом проходит верификацию через TrivialBackend.
 
-#proof_budget(timeout_ms = 5000, vc_count_max = 100)
+#proof_budget(timeout_ms: 5000, vc_count_max: 100)
 module nova_tests.contracts
 
 fn add2(x int, y int) -> int

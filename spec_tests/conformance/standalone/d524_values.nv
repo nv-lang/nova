@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D524 section 2: a value after the colon is the value of the argument; a
+// value that is not static is refused as before (D520 section 3).
+module standalone.d524_values
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+type Task {
+    #ui(order: 7, label: "x")
+    title str
+}
+
+fn main() -> () {
+    ro t = Task { title: "" }
+    ro u = Ui { order: 1 }
+}

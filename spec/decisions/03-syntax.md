@@ -6795,7 +6795,7 @@ content-char    = любой символ, кроме NEWLINE; при этом �
 - [D101](07-modules.md#d101-doc-module-attr) — module-level `#doc`
   attribute; правила сосуществования выше.
 - [D105](09-tooling.md#d105-doc-attributes) — типизированные doc-
-  атрибуты, включая `#doc(summary = "...")`.
+  атрибуты, включая `#doc(summary: "...")`.
 - [D106](09-tooling.md#d106-doc-test-semantics) — code-блоки внутри
   doc-comment'ов являются doc-test'ами.
 - [D107](09-tooling.md#d107-json-output-schema-v1) — JSON output
@@ -15873,7 +15873,7 @@ type Task {
 > Пересматривает [D520](#current-d520) §2 п. 4 и подтверждает синтаксис
 > аргументов директив из [D96](09-tooling.md#current-d96),
 > [D105](09-tooling.md#current-d105) и [D382](02-types.md#current-d382).
-> Реализация следует за этим блоком; до неё Oracle читает прежнюю запись.
+> Реализована в Oracle тем же merge, что и миграция корпусов.
 
 ### Что меняется
 

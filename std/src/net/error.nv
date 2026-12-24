@@ -24,7 +24,7 @@ import std.io.{ErrorKind, IoError}
 /// # See Also
 ///
 /// - `[TcpListener]`, `[TcpStream]`, `[UdpSocket]`
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type NetError enum
     | ConnectionRefused
     | AddressInUse
@@ -47,7 +47,7 @@ export type NetError enum
 /// assert(NetError.ConnectionRefused.to_str() == "connection refused")
 /// assert(NetError.Eof.to_str() == "end of file")
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn NetError @to_str() -> str {
     match @ {
         ConnectionRefused   => "connection refused"
@@ -72,7 +72,7 @@ export fn NetError @to_str() -> str {
 /// Build a typed `NetError` from a libuv error code (the transport's `<0`
 /// return / `out_err` cell). The message text comes from the layer's
 /// `net_strerror`; classification is by canonical substring.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn NetError.from_code(code int) -> NetError {
     ro msg = strerror_text(code)
     classify(msg)
@@ -117,7 +117,7 @@ fn classify(msg str) -> NetError {
 /// `classify()` — not recoverable here). `@to_str()` keeps reporting via
 /// `NetError`'s own strings; this projection is for cross-domain conformance
 /// (`io.Read`/`io.Write` on `TcpStream`), not for display.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn NetError @to_error_kind() -> ErrorKind {
     match @ {
         ConnectionRefused   => ErrorKind.ConnectionRefused
@@ -142,5 +142,5 @@ export fn NetError @to_error_kind() -> ErrorKind {
 /// conformance without changing the `Net` effect's own `NetError` surface
 /// (`write_all`/`read_bytes`/`read_text`/the split halves keep returning
 /// `NetError` directly).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn NetError @to_io_error(op str) -> IoError => IoError.new(@to_error_kind(), op)

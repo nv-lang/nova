@@ -6,9 +6,9 @@ module standalone.d520_alias_example
 import spec_tests.conformance.d520_support.ui.{Ui, Ui as PanelUi}
 
 type Task {
-    #ui(order = 1)
+    #ui(order: 1)
     title str
-    #panel_ui(order = 2)
+    #panel_ui(order: 2)
     note str
 }
 

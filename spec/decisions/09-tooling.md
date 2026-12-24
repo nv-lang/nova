@@ -1420,7 +1420,7 @@ Cross-module doc-test'ы на re-export'ах сохраняют privacy-scope
 
 ### Setup через `#doc(test_handlers)`
 
-[D105](#d105-doc-attributes) определяет атрибут `#doc(test_handlers =
+[D105](#d105-doc-attributes) определяет атрибут `#doc(test_handlers:
 "path")`. При применении к модулю или item'у все doc-test'ы в scope'е
 неявно оборачиваются:
 

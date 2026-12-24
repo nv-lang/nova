@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D524 section 1: every directive of the table in section 3, an argument
+// after its name through a colon, and an application of a declared attribute.
+module standalone.d524_examples
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+
+#stable(since: "1.0")
+export type First {
+    a int
+}
+
+#deprecated(since: "0.4.0", note: "use Second", until: "1.0")
+export type Old {
+    a int
+}
+
+#unstable(feature: "chan")
+export type Lab {
+    a int
+}
+
+#experimental(note: "a demo")
+export type Demo {
+    a int
+}
+
+/// Summary line here. More text.
+#doc(summary: "override")
+export type Documented {
+    a int
+}
+
+#since("1.0")
+export type Tagged {
+    a int
+}
+
+#serde(tag: "kind", rename: "x")
+export type Ser {
+    a int
+}
+
+type Quiet {
+    #ui(hidden, label: "q")
+    title str
+}
+
+fn main() -> () {
+}

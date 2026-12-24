@@ -75,7 +75,7 @@ import std.time.duration
 /// - [`Channel.new`](#channel.new) — companion capability-split constructor.
 /// - Periodic `tick_every(Duration)` ticker + custom timer-wheel runtime
 ///   (planned).
-#stable(since = "0.6")
+#stable(since: "0.6")
 fn ChanReader_close_after_doc_marker(d Duration) -> () {
     // Marker function — body is unreachable; codegen lowers the real
     // ChanReader.close_after via compiler builtin, not via this fn.
@@ -112,7 +112,7 @@ fn ChanReader_close_after_doc_marker(d Duration) -> () {
 /// Until the Plan 66 implementation: calling this function panics with explicit
 /// guidance.
 #unstable
-#stable(since = "0.6")
+#stable(since: "0.6")
 fn ChanReader_tick_every_namespace_squat(d Duration) -> () {
     ro _ = d
     panic("ChanReader.tick_every is not yet implemented — see Plan 66 (docs/plans/66-timer-wheel-and-tick-every.md). Use ChanReader.close_after for one-shot timers in Plan 65.")

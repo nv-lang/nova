@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// D524 section 3: the former spelling in the directive.
+module neg.d524_equals_doc_test_handlers
+
+/// Summary line here.
+// nova:expect E_ATTR_ARGUMENT_EQUALS
+#doc(test_handlers = "spec_tests.conformance")
+type Handlers {
+    a int
+}
+
+fn main() -> () {}

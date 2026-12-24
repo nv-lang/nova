@@ -199,7 +199,7 @@ Add-MpPreference -ExclusionPath D:\Sources\nova-lang-p57\bench
 
 - **MVP** (этот документ): L1 wall-clock+allocs, L2 DSL, L3 stats, L4 terminal/JSON/CSV/MD, L5 diff, L6 gate, L8 corpus, L10 reproducibility.
 - **Plan 57.A** (production hardening): L7 historical orphan branch + HTML dashboard via echarts, L9 profile integration (samply flame graphs), auto noise-floor calibration runs.
-- **Plan 57.B** (advanced): L1 CPU instruction count mode (`perf_event_open` on Linux), Criterion-compatible JSON output, parameterized sweeps (`#bench(params=[...])`).
+- **Plan 57.B** (advanced): L1 CPU instruction count mode (`perf_event_open` on Linux), Criterion-compatible JSON output, parameterized sweeps (`#bench(params: [...])`).
 - **Plan 57.C–F** (closed 2026-05-17): runtime hooks (PerfTimer / GC pause / heap sampler / CPU instructions per-sample), recursive discovery, retention squash, DSL lint warnings, corpus subcommand, multi-runner CI matrix, HTML compiler-perf dashboard, dashboard drill-down (histogram + Tukey + sidebar + comparison), PELT changepoint anomaly detection, e2e shell tests, SSH distributed bench, AI regression interpretation (`--explain`), memory bandwidth measurement Linux.
 - **Plan 57.G** (audit-driven small batch, closed 2026-05-17): JSON drift slope+R² fields, defensive idioms, errno decoder для perf_event_open paths, ASCII histogram terminal output, `bench.metric(name, value, unit)` custom metrics DSL.
 - **Plan 57.H** (cross-binary + cross-platform, closed 2026-05-17): multi-group geomean (benchstat-style per-group lines), `nova bench hyperfine` cross-binary timing, `nova bench callgrind` cross-platform CPU instructions via valgrind subprocess.

@@ -58,36 +58,36 @@ import std.time.duration
 ///     assert(u.version() == V4)
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Uuid {
     ro hi u64
     ro lo u64
 }
 
 /// UUID version — the upper 4 bits of the 7th byte (bits 48..51).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type UuidVersion enum
     | V4                                // random
     | V7                                // sortable timestamp
     | Other(u8)                         // v1, v2, v3, v5, v6, v8
 
 /// Errors when parsing a UUID string.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ParseUuidError enum
     | InvalidLength { actual int, expected int }
     | InvalidHex { position int }
     | MissingDash { position int }
 
 /// Nil UUID — all zeros. Valid per RFC 4122 § 4.1.7.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const NIL Uuid = { hi: 0, lo: 0 }
 
 /// Max UUID — all ones. Used in "up to the end" filters.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const MAX Uuid = { hi: 0xFFFFFFFFFFFFFFFF, lo: 0xFFFFFFFFFFFFFFFF }
 
 /// Direct constructor from two u64s. For tests and computations.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid.new(hi u64, lo u64) -> Self =>
     { hi, lo }
 
@@ -99,7 +99,7 @@ export fn Uuid.new(hi u64, lo u64) -> Self =>
 ///
 /// Uses the Random effect — secure RNG in production, deterministic
 /// under `with Random = th.seeded(...)` in tests.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid.v4() Random -> Self {
     ro raw_hi = Random.u64()
     ro raw_lo = Random.u64()
@@ -124,7 +124,7 @@ export fn Uuid.v4() Random -> Self {
 /// 48 bits timestamp ms + 4 bits version=7 + 12 bits random + 2 bits variant=10
 /// + 62 bits random. Sorts lexicographically by creation time —
 /// great for primary keys in a DB (B-tree friendly).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid.v7() Time Random -> Self {
     ro ms = Timestamp.now().unix_millis() as u64
 
@@ -146,7 +146,7 @@ export fn Uuid.v7() Time Random -> Self {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Extract the UUID version (bits 48..51 from the MSB of hi). Returns V4/V7/Other(n).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid @version() -> UuidVersion {
     ro v = ((@hi >> 12) & 0xF) as u8
     match v {
@@ -157,18 +157,18 @@ export fn Uuid @version() -> UuidVersion {
 }
 
 /// True if the UUID has the RFC 4122 variant (bits 62..63 of lo == binary 10).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid @is_rfc4122() -> bool =>
     ((@lo >> 62) & 0x3) == 0x2
 
 /// Extract the Unix timestamp ms from a UUID v7 (the upper 48 bits of hi).
 /// For non-v7 the value is meaningless — the caller checks version() beforehand.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid @timestamp_ms() -> u64 =>
     @hi >> 16
 
 /// True if this is the NIL UUID (all zeros).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid @is_nil() -> bool =>
     @hi == 0 && @lo == 0
 
@@ -177,13 +177,13 @@ export fn Uuid @is_nil() -> bool =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Equality (`==`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid @equal(other Uuid) -> bool =>
     @hi == other.hi && @lo == other.lo
 
 /// Compare — lexicographic order. Natural for v7 timestamp sorting.
 /// Returns <0, 0, >0.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid @compare(other Uuid) -> int {
     if @hi != other.hi {
         if @hi < other.hi { -1 } else { 1 }
@@ -195,7 +195,7 @@ export fn Uuid @compare(other Uuid) -> int {
 }
 
 /// Hash — XOR of the two u64 halves. Suitable for a HashMap key (Hash protocol).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid @hash() -> u64 => @hi ^ @lo
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -206,7 +206,7 @@ export fn Uuid @hash() -> u64 => @hi ^ @lo
 /// (36 chars, lowercase hex, 4-2-2-2-6 bytes with dashes).
 ///
 /// Round-trips with `Uuid.from`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Uuid @to_str() -> str {
     consume buf = StringBuilder.new(cap: 36)
 
@@ -283,9 +283,9 @@ fn hex_digit(n u8) -> char {
 /// свою же находку `W_STATIC_CONVERSION` — то есть линт видел нарушение
 /// и молчал по уговору. Переименование снимает и долг, и уговор.
 ///
-/// Сделано ДО тега сознательно: подпись несёт `#stable(since = "0.1")`,
+/// Сделано ДО тега сознательно: подпись несёт `#stable(since: "0.1")`,
 /// и после выпуска такое переименование стало бы ломающим для чужого кода.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_uuid() -> Result[Uuid, ParseUuidError] {
     if @byte_len() != 36 {
         return Err(InvalidLength { actual: @byte_len(), expected: 36 })

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_EQUALS
+// D524 section 3: the former spelling in the directive.
+module neg.d524_equals_experimental
+
+// nova:expect E_ATTR_ARGUMENT_EQUALS
+#experimental(note = "demo")
+type Demo {
+    a int
+}
+
+fn main() -> () {}

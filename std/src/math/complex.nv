@@ -46,19 +46,19 @@ module math.complex
 /// assert(z.real() == 1.0)
 /// assert(z.imag() == 2.0)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Complex(re f64 = 0.0, im f64 = 0.0)
 
 /// Zero: 0 + 0i.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const ZERO Complex = Complex()
 
 /// One: 1 + 0i (multiplicative identity).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const ONE  Complex = Complex(re: 1.0)
 
 /// Imaginary unit: 0 + 1i. `I * I == -ONE`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export const I    Complex = Complex(im: 1.0)
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -78,7 +78,7 @@ export const I    Complex = Complex(im: 1.0)
 // и str-экстеншен `s.to_complex()` (парсинг, 174.1) ОСТАЮТСЯ — несут логику, не тривиальны.
 
 /// From polar coordinates: `r * (cos θ + i·sin θ)`. theta in radians.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex.from_polar(r f64, theta f64) -> Self =>
     Complex(re: r * theta.cos(), im: r * theta.sin())
 
@@ -87,30 +87,30 @@ export fn Complex.from_polar(r f64, theta f64) -> Self =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Real part (the a in a+bi).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @real() => @re
 
 /// Imaginary part (the b in a+bi).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @imag() => @im
 
 /// Addition: `(a+bi) + (c+di) = (a+c) + (b+d)i`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @plus(other Complex) -> Complex =>
     Complex(re: @re + other.re, im: @im + other.im)
 
 /// Subtraction.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @minus(other Complex) -> Complex =>
     Complex(re: @re - other.re, im: @im - other.im)
 
 /// Unary negation: `-(a+bi) = -a + (-b)i`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @neg() -> Complex =>
     Complex(re: -@re, im: -@im)
 
 /// Multiplication: `(a+bi)(c+di) = (ac-bd) + (ad+bc)i`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @times(other Complex) -> Complex =>
     Complex(
         re: @re * other.re - @im * other.im,
@@ -119,7 +119,7 @@ export fn Complex @times(other Complex) -> Complex =>
 
 /// Division: `(a+bi)/(c+di) = ((ac+bd) + (bc-ad)i) / (c²+d²)`.
 /// IEEE 754 behavior on zero denominator (inf/nan).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @div(other Complex) -> Complex {
     ro denom = other.re * other.re + other.im * other.im
     Complex(
@@ -136,12 +136,12 @@ export fn Complex @div(other Complex) -> Complex {
 // `z * Complex(...)` и `z * 2.0` — оба валидны через одно имя `@times`.
 
 /// Scalar multiplication: `z * f64`. D46 overload by argument type.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @times(s f64) -> Complex =>
     Complex(re: @re * s, im: @im * s)
 
 /// Scalar division: `z / f64`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @div(s f64) -> Complex =>
     Complex(re: @re / s, im: @im / s)
 
@@ -150,27 +150,27 @@ export fn Complex @div(s f64) -> Complex =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Complex conjugate: `conj(a+bi) = a-bi`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @conj() -> Complex =>
     Complex(re: @re, im: -@im)
 
 /// Squared norm: `|z|² = a² + b²`. Cheaper than [`abs`] — for comparing lengths.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @norm_sqr() -> f64 =>
     @re * @re + @im * @im
 
 /// Absolute value (modulus): `|z| = √(a² + b²)`. Via hypot — numerically stable.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @abs() -> f64 =>
     @re.hypot(@im)
 
 /// Argument (polar angle) in radians. Range (-π, π]. atan2(im, re).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @arg() -> f64 =>
     @im.atan2(@re)
 
 /// Square: `z²`. Slightly faster than `z * z` (fused formula).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @sqr() -> Complex =>
     Complex(
         re: @re * @re - @im * @im,
@@ -178,7 +178,7 @@ export fn Complex @sqr() -> Complex =>
     )
 
 /// Multiplicative inverse: `1/z = conj(z) / |z|²`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @inv() -> Complex {
     ro denom = @norm_sqr()
     Complex(re: @re / denom, im: -@im / denom)
@@ -189,23 +189,23 @@ export fn Complex @inv() -> Complex {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// True if 0 + 0i.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @is_zero() => @re == 0.0 && @im == 0.0
 
 /// True if im == 0 (purely real).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @is_real() => @im == 0.0
 
 /// True if re == 0 && im ≠ 0 (purely imaginary, not zero).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @is_imag() => @re == 0.0 && @im != 0.0
 
 /// True if both parts are finite (not NaN, not ±inf).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @is_finite() => @re.is_finite() && @im.is_finite()
 
 /// True if at least one part is NaN.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @is_nan() => @re.is_nan() || @im.is_nan()
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -213,7 +213,7 @@ export fn Complex @is_nan() => @re.is_nan() || @im.is_nan()
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Strict equality (`==`) — exact bit-equality of both components. For FP prefer [`approx_eq`].
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @equal(other Complex) -> bool =>
     @re == other.re && @im == other.im
 
@@ -225,7 +225,7 @@ export fn Complex @equal(other Complex) -> bool =>
 /// ro b = Complex(1.0 + 1e-10, 0.0)
 /// assert(a.approx_eq(b, 1e-9))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @approx_eq(other Complex, tol f64) -> bool {
     ro diff = @minus(other)
     diff.abs() < tol
@@ -242,7 +242,7 @@ export fn Complex @approx_eq(other Complex, tol f64) -> bool {
 //
 /// `to_str()` — the format `a+bi` / `a-bi` / `a` / `bi` / `0.0`.
 /// Round-trips with `s.to_complex()`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Complex @to_str() -> str {
     if @im == 0.0 {
         "${@re}"
@@ -271,7 +271,7 @@ export fn Complex @to_str() -> str {
 //
 // Возвращает Err(ParseComplexError) на невалидной строке (Result-форма, D325).
 /// Errors when parsing a Complex string.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ParseComplexError enum InvalidFormat | NotANumber
 
 /// Parse `a+bi` / `bi` / `a` formats. Round-trips with `@to_str`.
@@ -285,7 +285,7 @@ export type ParseComplexError enum InvalidFormat | NotANumber
 /// ro z = "1.0+2.0i".to_complex()!!
 /// assert(z.real() == 1.0 && z.imag() == 2.0)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_complex() -> Result[Complex, ParseComplexError] {
     ro trimmed = @trim_ascii()
     if trimmed == "" {
@@ -358,11 +358,11 @@ fn parse_f64_or_err(s str) -> Result[f64, ParseComplexError] {
 
 /// Extension: `2.0.j()` → `Complex(im: 2.0)`. Domain sugar
 /// (physics/electrical engineering, `j` = √(-1)). For purely real use `Complex(re: v)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn f64 @j() -> Complex => Complex(im: @)
 
 /// Extension: `2.j()` → `Complex(im: 2.0)` (int overload).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn int @j() -> Complex => Complex(im: @ as f64)
 
 // ──────────────────────────────────────────────────────────────────────────

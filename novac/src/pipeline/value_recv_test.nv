@@ -33,7 +33,7 @@ export fn Pl @get() -> int => @n\n\
 export type Nc value { n int }\n\
 #zero_on_move\n\
 export type Zm value { n int }\n\
-#stable(since = \"0.1\")\n\
+#stable(since: \"0.1\")\n\
 #share\n\
 export type Sh value { n int }\n\
 export type Cs consume value { n int }\n\

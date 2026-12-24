@@ -34,5 +34,5 @@ module runtime.vclock
 /// return value carrying information; callers (`mut_clock`) recompute
 /// their own absolute deadline as `current_ms` themselves after this
 /// returns.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn vclock.park_until(deadline_ms int) -> ()

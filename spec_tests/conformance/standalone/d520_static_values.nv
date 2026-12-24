@@ -12,11 +12,11 @@ const Base int = 10
 fn twice(const n int) -> const int => n * 2
 
 type Task {
-    #ui(order = Base, label = "a")
+    #ui(order: Base, label: "a")
     title str
-    #ui(order = 1 + 2)
+    #ui(order: 1 + 2)
     note str
-    #ui(order = twice(3) + 1, hidden = false)
+    #ui(order: twice(3) + 1, hidden: false)
     body str
 }
 

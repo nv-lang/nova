@@ -1320,7 +1320,7 @@ spec_tests examples` = 0.
 ```
 <пустая строка>
 /// Doc-комментарий (может быть многострочным).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Part @name() -> str => @name
 ```
 
@@ -1329,7 +1329,7 @@ export fn Part @name() -> str => @name
 ```nova
 export fn Part @name() -> str => @name
 /// The part's filename…                       // ✗ нет пустой строки — новый блок слит с предыдущим
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Part @filename() -> Option[str] => @filename
 ```
 Канон:
@@ -1337,7 +1337,7 @@ export fn Part @filename() -> Option[str] => @filename
 export fn Part @name() -> str => @name
 
 /// The part's filename…                       // ✓ пустая строка отделяет блок
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Part @filename() -> Option[str] => @filename
 ```
 

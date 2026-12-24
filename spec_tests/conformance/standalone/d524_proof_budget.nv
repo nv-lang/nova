@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D524 section 3: `#proof_budget` takes its named arguments through a colon.
+#proof_budget(timeout_ms: 5000, vc_count_max: 100)
+module standalone.d524_proof_budget
+
+fn add2(x int, y int) -> int
+    ensures result == x + y
+{
+    x + y
+}
+
+test "proof budget" {
+    assert(add2(2, 3) == 5)
+}

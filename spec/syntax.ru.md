@@ -1627,8 +1627,7 @@ fn main() Io -> () {
 (`#since("1.0")`), а `=` вне скобок атрибута сохраняет свой смысл (умолчание
 поля `x int = 1`, присваивание). Прежняя запись `имя = значение` отвергается
 `E_ATTR_ARGUMENT_EQUALS`. `#cfg(...)` — предикат, его D524 не касается.
-Примеры D520 ниже записаны прежней записью; до реализации D524 в Oracle
-читайте `label: …` вместо `label = …`.
+Примеры D520 ниже несут аргументы в записи D524.
 
 [D520](decisions/03-syntax.md#current-d520) позволяет библиотеке объявлять атрибут.
 Атрибут — обычная запись с пометкой `#attr` и целями `field` или `fn`:
@@ -1657,8 +1656,8 @@ module standalone.d520_field_example
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
-    #ui(label = "task.title", order = 1)
-    #ui(hidden = false)
+    #ui(label: "task.title", order: 1)
+    #ui(hidden: false)
     title str
     #ui
     internal str
@@ -1689,7 +1688,7 @@ import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
     #ui
-    #ui(order = 2)
+    #ui(order: 2)
     title str
 }
 
@@ -1717,7 +1716,7 @@ type Mark {
 }
 
 type Task {
-    #mark(note = "later")
+    #mark(note: "later")
     title str
 }
 
@@ -1745,8 +1744,8 @@ module standalone.d520_fn_example
 
 import spec_tests.conformance.d520_support.route.{Route}
 
-#route(method = "GET", path = "/tasks")
-#route(method = "GET", path = "/items")
+#route(method: "GET", path: "/tasks")
+#route(method: "GET", path: "/items")
 fn tasks() -> int {
     1
 }

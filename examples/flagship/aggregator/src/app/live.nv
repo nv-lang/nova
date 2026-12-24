@@ -24,14 +24,14 @@ import tls.{ClientConfig, TlsStream}
 // ── Live target tables ──────────────────────────────────────────────────────
 
 /// Real, resolvable domains for the health legend's live mode.
-#stable(since = "0.2")
+#stable(since: "0.2")
 export fn health_live_hosts() -> []str {
     ["github.com", "cloudflare.com", "wikipedia.org", "npmjs.org", "pypi.org"]
 }
 
 /// Real cities (lat/lon) for the weather legend's live mode — open-meteo
 /// forecast query, no API key.
-#stable(since = "0.2")
+#stable(since: "0.2")
 export fn weather_live_cities() -> [](str, f64, f64) {
     [
         ("Moscow",   55.75,  37.62),
@@ -187,7 +187,7 @@ fn live_lane_weather(id str, lat f64, lon f64, shared_deadline Monotonic, idx in
 
 /// Live health legend: real TCP-connect timing against `health_live_hosts()`,
 /// raced against the SAME real `supervised(deadline:)` cancel as Demo/Chaos.
-#stable(since = "0.2")
+#stable(since: "0.2")
 export fn aggregate_live_health(budget Duration) Net Time Emit -> Report {
     ro hosts = health_live_hosts()
     ro t0 Monotonic = Monotonic.now()
@@ -203,7 +203,7 @@ export fn aggregate_live_health(budget Duration) Net Time Emit -> Report {
 }
 
 /// Live weather legend: real open-meteo GETs against `weather_live_cities()`.
-#stable(since = "0.2")
+#stable(since: "0.2")
 export fn aggregate_live_weather(budget Duration) Net Time Emit -> Report {
     ro cities = weather_live_cities()
     ro t0 Monotonic = Monotonic.now()
@@ -223,7 +223,7 @@ export fn aggregate_live_weather(budget Duration) Net Time Emit -> Report {
 /// so `report_json.nv`'s `build_snapshot` (id-keyed `kind`/`probes` lookup)
 /// has something to match against for the live legend too (kind = "live",
 /// probes = 1 — there is no synthetic sub-request count for a real fetch).
-#stable(since = "0.2")
+#stable(since: "0.2")
 export fn health_live_sources() -> []Source {
     mut out []Source = []
     for h in health_live_hosts() {
@@ -233,7 +233,7 @@ export fn health_live_sources() -> []Source {
 }
 
 /// Same idea as `health_live_sources`, for the weather legend.
-#stable(since = "0.2")
+#stable(since: "0.2")
 export fn weather_live_sources() -> []Source {
     mut out []Source = []
     for c in weather_live_cities() {

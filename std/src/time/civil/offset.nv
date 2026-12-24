@@ -14,7 +14,7 @@ module time.civil
 /// Fixed offset from UTC in seconds (±18h) — a value-record.
 ///
 /// Positive — east of Greenwich (`+05:30` = 19800).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Offset value {
     ro seconds i32
 }
@@ -24,11 +24,11 @@ export type Offset value {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Zero offset (UTC).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Offset.utc() -> Offset => { seconds: 0 }
 
 /// From seconds → `Result` (±64800).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Offset.from_seconds(s i32) -> Result[Offset, DateError] =>
     if s < -64_800 || s > 64_800 {
         Err(InvalidField(FieldKind.OffsetSec, s as i64, -64_800, 64_800))
@@ -44,7 +44,7 @@ export fn Offset.from_seconds(s i32) -> Result[Offset, DateError] =>
 /// ro ist = Offset.from_hm(5, 30)!!     // +05:30
 /// ro nyc = Offset.from_hm(-5, 0)!!     // -05:00
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Offset.from_hm(h i32, m i32) -> Result[Offset, DateError] {
     if m < 0 || m > 59 { return Err(InvalidField(FieldKind.Minute, m as i64, 0, 59)) }
     ro sign = if h < 0 { -1 } else { 1 }
@@ -74,7 +74,7 @@ export fn Offset.from_hm(h i32, m i32) -> Result[Offset, DateError] {
 /// ro dt = DateTime.new(Date.new(2026, Jul, 10)!!, TimeOfDay.new(12, 0)!!)
 /// ro z = dt.to_zoned(TimeZone.Fixed(here))!!   // explicit binding — not implicit
 /// ```
-#stable(since = "0.6")
+#stable(since: "0.6")
 export fn Offset.local() Time -> Offset => { seconds: Time.local_offset_sec() as i32 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -82,15 +82,15 @@ export fn Offset.local() Time -> Offset => { seconds: Time.local_offset_sec() as
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Full offset in seconds (canon).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Offset @seconds() -> i32 => @seconds
 
 /// Whether the offset is zero (UTC).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Offset @is_utc() -> bool => @seconds == 0
 
 /// Compare by seconds.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Offset @compare(other Offset) -> int =>
     if @seconds < other.seconds { -1 }
     else if @seconds > other.seconds { 1 }
@@ -101,7 +101,7 @@ export fn Offset @compare(other Offset) -> int =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// ISO-8601/RFC-3339 form: `Z` for zero, otherwise `±HH:MM[:SS]`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Offset @to_iso() -> str {
     if @seconds == 0 { return "Z" }
     ro neg = @seconds < 0
@@ -115,5 +115,5 @@ export fn Offset @to_iso() -> str {
 }
 
 /// Display = the ISO form.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Offset @to_str() -> str => @to_iso()

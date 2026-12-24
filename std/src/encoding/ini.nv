@@ -24,7 +24,7 @@ module encoding.ini
 import std.collections.hash_map.{HashMap}
 
 /// Errors while parsing INI.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ParseIniError enum
     | InvalidLine { line int, content str }
     | UnclosedSection { line int }
@@ -40,7 +40,7 @@ export type ParseIniError enum
 /// Парная правка к `str @to_uuid()` / `@to_ulid()` / `@to_url()`.
 /// Маркер `[M-lint-findings-static-conversion]` подавлял свою же находку —
 /// линт видел нарушение и молчал по уговору; теперь и долг, и уговор сняты.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_ini() -> Result[HashMap[str, HashMap[str, str]], ParseIniError] {
     ro s = @
     mut result = HashMap[str, HashMap[str, str]].new()
@@ -104,7 +104,7 @@ export fn str @to_ini() -> Result[HashMap[str, HashMap[str, str]], ParseIniError
 // Сериализация обратно в INI.
 /// Encode `HashMap[section, HashMap[key, value]]` → INI string. Default section
 /// (key `""`) is emitted without a `[section]` header above it.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Ini.encode(data HashMap[str, HashMap[str, str]]) -> str {
     consume buf = StringBuilder.new(cap: 256)
     // Сначала top-level ("")

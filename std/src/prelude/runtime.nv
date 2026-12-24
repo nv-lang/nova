@@ -16,13 +16,13 @@ import std.prelude.core.{CallerLoc}
 /// the nearest handler, on the main flow with a test frame — to the
 /// test-runner, without a supervisor — aborts the process. `-> never`
 /// lets panic be a branch without a value (e.g., `?? panic(...)`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 extern "nova" fn panic(msg str) -> never
 
 /// Aborts the whole process with an exit code and a message. Not
 /// caught by a handler. In tests it is routed through the test-runner
 /// so that one test does not kill the whole run.
-#stable(since = "0.1")
+#stable(since: "0.1")
 extern "nova" fn exit(code int, msg str) -> never
 
 /// Marker for logically unreachable code. Fires only if an invariant is
@@ -42,7 +42,7 @@ extern "nova" fn exit(code int, msg str) -> never
 ///
 /// Works in expression position in any if/match, e.g.
 /// `let x = if cond { compute() } else { unreachable("inv broken") }`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 // extern "nova" (not a Nova body) — lowers in codegen's special-case to
 // C concat helpers, avoiding StringBuilder dependency under #no_prelude.
 extern "nova" fn unreachable(reason str) -> never
@@ -56,9 +56,9 @@ extern "nova" fn unreachable(reason str) -> never
 ///
 /// Both forms via arity overload: `assert(cond)` — no message,
 /// `assert(cond, msg)` — msg is printed before the expression in parens.
-#stable(since = "0.1")
+#stable(since: "0.1")
 extern "nova" fn assert(cond bool) -> ()
-#stable(since = "0.1")
+#stable(since: "0.1")
 extern "nova" fn assert(cond bool, msg str) -> ()
 
 /// Prints all arguments to stdout without a separator and without a
@@ -76,7 +76,7 @@ extern "nova" fn assert(cond bool, msg str) -> ()
 /// print("x = ", 42)           // → "x = 42"
 /// print("a=", 1, " b=", true) // → "a=1 b=true"
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 extern "nova" fn print(...items []any) Io -> ()
 
 /// Prints all arguments to stdout + a trailing newline ('\n'). Identical
@@ -91,7 +91,7 @@ extern "nova" fn print(...items []any) Io -> ()
 /// println(factorial(5).to_str())                     // → "120\n"
 /// println("count=", n, " total=", sum)              // mixed-type ok
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 extern "nova" fn println(...items []any) Io -> ()
 
 /// Suppressed errors that accompanied the last caught error.
@@ -116,7 +116,7 @@ extern "nova" fn println(...items []any) Io -> ()
 ///     if s is Cleanup2 { Log.warn("cleanup failed") }
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 extern "nova" fn suppressed() -> []any
 
 /// The location of THIS expression: the file and line where the
@@ -127,5 +127,5 @@ extern "nova" fn suppressed() -> []any
 /// codegen lowers every use to a constant pointer to an interned static
 /// record, one per distinct (file, line), deduplicated like string
 /// literals.
-#stable(since = "0.1")
+#stable(since: "0.1")
 extern "nova" fn caller_loc() -> ro CallerLoc

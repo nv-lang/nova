@@ -20,7 +20,7 @@ import std.encoding.json.{Json, JsonValue, JsonObject}
 import std.time.duration
 
 /// Errors in JWT operations.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type JwtError enum
     | InvalidFormat
     | UnsupportedAlgorithm { alg str }
@@ -33,7 +33,7 @@ export type JwtError enum
 /// with iss/sub/exp/iat/... fields
 ///
 /// Format: `<header_b64>.<payload_b64>.<signature_b64>` (RFC 7519).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Jwt.encode_hs256(secret []u8, claims JsonValue) -> str {
     ro header = JsonValue.Object(make_header_hs256())
     ro header_b64 = Base64.encode_url(header.to_str())
@@ -59,7 +59,7 @@ fn make_header_hs256() -> JsonObject {
 
 /// Verify HS256 signature + return payload. **Does not check** exp/nbf — that
 /// is done by `validate_hs256`. `Err(JwtError)` (Invalid format/sig/alg).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Jwt.decode_hs256(secret []u8, token str) -> Result[JsonValue, JwtError] {
     ro parts = token.split(".").collect()
     if parts.len() != 3 { return Err(InvalidFormat) }
@@ -107,7 +107,7 @@ export fn Jwt.decode_hs256(secret []u8, token str) -> Result[JsonValue, JwtError
 
 /// Full JWT validation: signature + `exp` (expiration) + `nbf` (not-before).
 /// Uses the Time effect — deterministic in tests via `th.fixed_ms(...)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Jwt.validate_hs256(secret []u8, token str) Time -> Result[JsonValue, JwtError] {
     ro claims = Jwt.decode_hs256(secret, token)?
     ro now_ms = Timestamp.now().unix_millis() as u64

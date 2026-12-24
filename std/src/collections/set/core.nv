@@ -38,7 +38,7 @@ import std.collections.hash_map.{HashMap}
 /// # See Also
 ///
 /// - `[HashMap]` — a map with keys and values
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Set[T] {
     use map HashMap[T, ()]
 }
@@ -48,7 +48,7 @@ export type Set[T] {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Create an empty set.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T].new(cap int = 16) -> Self
     requires cap >= 0
     => { map: HashMap[T, ()].new(cap: cap) }
@@ -67,7 +67,7 @@ export fn Set[T].new(cap int = 16) -> Self
 /// assert(s.len() == 3)   // duplicate 2 collapsed
 /// assert(s.contains(2))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T].from_iter(items []T) -> Self {
     mut s = Self.new(cap: items.len() * 2)
     for x in items {
@@ -81,27 +81,27 @@ export fn Set[T].from_iter(items []T) -> Self {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Number of elements in the set.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] @len() -> int => @map.len()
 
 /// Returns `true` if the set is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] @is_empty() -> bool => @map.is_empty()
 
 /// Check whether an element is present.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] @contains(item T) -> bool => @map.contains(item)
 
 /// Current capacity (bucket count of the backing `HashMap`). D117 AMEND
 /// accessor-pair — 0-arg getter half of `cap`/`cap(n)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] @cap() -> int => @map.cap()
 
 /// Guarantee capacity for at least `n` elements without rehash (delegates to
 /// `HashMap`'s own `mut @cap(n)` — same "grows only, entry-count → bucket-count"
 /// semantics). Replacement for the removed `Set[T].with_capacity` static
 /// constructor: `Set[T].new(cap: n)`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] mut @cap(n int) -> @
     requires n >= 0
 {
@@ -113,7 +113,7 @@ export fn Set[T] mut @cap(n int) -> @
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Insert an element. Returns `true` if the element is new, `false` if it was already present.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] mut @insert(item T) -> bool {
     if @map.contains(item) { return false }
     @map.insert(item, ())
@@ -121,7 +121,7 @@ export fn Set[T] mut @insert(item T) -> bool {
 }
 
 /// Remove an element. Returns `true` if the element was in the set.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] mut @remove(item T) -> bool =>
     match @map.remove(item) {
         Some(_) => true
@@ -129,7 +129,7 @@ export fn Set[T] mut @remove(item T) -> bool =>
     }
 
 /// Clear the set.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] mut @clear() -> () => @map.clear()
 
 /// Create an independent copy of the set (deep — every element is cloned).
@@ -143,7 +143,7 @@ export fn Set[T] mut @clear() -> () => @map.clear()
 /// generic `T.@clone()` now dispatches correctly (primitive T -> built-in
 /// identity, record T -> `T.@clone()`), so the delegation yields a fully
 /// deep copy.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T Clone] @clone() -> Self =>
     { map: @map.clone() }
 
@@ -154,7 +154,7 @@ export fn Set[T Clone] @clone() -> Self =>
 /// Union `a | b` — all elements from both sets.
 ///
 /// Named `@bitor` (not `@or`): `|` is the bitwise/set-union operator selector.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] @bitor(other Set[T]) -> Self {
     mut out = Self.new()
     for x in @map.keys() { out.insert(x) }
@@ -163,7 +163,7 @@ export fn Set[T] @bitor(other Set[T]) -> Self {
 }
 
 /// Intersection `a & b` — elements present in both sets.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] @bitand(other Set[T]) -> Self {
     mut out = Self.new()
     for x in @map.keys() {
@@ -173,7 +173,7 @@ export fn Set[T] @bitand(other Set[T]) -> Self {
 }
 
 /// Difference `a - b` — elements of `a` not present in `b`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] @minus(other Set[T]) -> Self {
     mut out = Self.new()
     for x in @map.keys() {
@@ -187,5 +187,5 @@ export fn Set[T] @minus(other Set[T]) -> Self {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Iterator over the set elements in arbitrary order.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Set[T] @iter() => @map.keys()

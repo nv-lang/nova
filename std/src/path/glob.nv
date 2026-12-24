@@ -22,7 +22,7 @@ module path.glob
 /// assert(Glob.matches("src/**/*.nv", "src/admin/audit.nv"))
 /// assert(!Glob.matches("*.nv", "src/hello.nv"))  // * does not cross /
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Glob.matches(pattern str, path str) -> bool =>
     match_at(collect_chars(pattern), 0, collect_chars(path), 0)
 

@@ -71,7 +71,7 @@ module runtime.gc
 ///
 /// - `[gc.live_count]` — approximate number of live objects
 /// - `[gc.alloc_count]` — monotonic allocation counter
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn gc.heap_size() -> int
 
 /// Approximate number of live objects.
@@ -84,7 +84,7 @@ export extern "nova" fn gc.heap_size() -> int
 ///
 /// - `[gc.alloc_count]` — monotonic counter
 /// - `[gc.collect]` — forced collection
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn gc.live_count() -> int
 
 /// Monotonic allocation counter since start or `gc.reset_stats()`.
@@ -99,7 +99,7 @@ export extern "nova" fn gc.live_count() -> int
 /// // ... some allocations ...
 /// assert(gc.alloc_count() > 0)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn gc.alloc_count() -> int
 
 /// Force a garbage collection.
@@ -111,14 +111,14 @@ export extern "nova" fn gc.alloc_count() -> int
 /// # Effects
 ///
 /// With Boehm runs a full mark-sweep GC cycle.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn gc.collect() -> ()
 
 /// Reset the allocation counters (`alloc_count` → 0).
 ///
 /// Used for per-test isolation. Boehm's own GC stats are not
 /// reset — Boehm does not support runtime-level reset.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn gc.reset_stats() -> ()
 
 /// Duration of the last GC cycle in nanoseconds.
@@ -130,5 +130,5 @@ export extern "nova" fn gc.reset_stats() -> ()
 /// # See Also
 ///
 /// - `[gc.collect]` — forced collection
-#stable(since = "0.1")
+#stable(since: "0.1")
 export extern "nova" fn gc.last_pause_ns() -> int

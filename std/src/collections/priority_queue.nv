@@ -25,39 +25,39 @@ module collections.priority_queue
 /// assert(pq.pop() == Some(1))
 /// assert(pq.pop() == Some(3))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type PriorityQueue[T Ord] {
     mut items []T              // internal: heap-ordered, _items[0] = min
 }
 
 /// Create an empty `PriorityQueue`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn PriorityQueue[T].new() -> Self =>
     { items: [] }
 
 /// Number of elements in the queue.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn PriorityQueue[T] @len() -> int => @items.len()
 
 /// Returns `true` if the queue is empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn PriorityQueue[T] @is_empty() -> bool => @items.len() == 0
 
 /// Peek the minimum element without removing it.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn PriorityQueue[T] @peek() -> Option[T] {
     if @items.len() == 0 { None } else { Some(@items[0]) }
 }
 
 /// Add an element to the queue. O(log n).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn PriorityQueue[T] mut @push(item T) -> () {
     @items.push(item)
     @sift_up(@items.len() - 1)
 }
 
 /// Remove and return the minimum element. O(log n). `None` if empty.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn PriorityQueue[T] mut @pop() -> Option[T] {
     if @items.len() == 0 { return None }
     ro top = @items[0]

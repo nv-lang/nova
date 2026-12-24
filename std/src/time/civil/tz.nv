@@ -18,7 +18,7 @@ module time.civil
 
 /// Version of the embedded curated table (D321 §tzdb: expose tzdb-version).
 /// A real TZif file (load_timezone) follows the OS-tzdata version.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn tzdb_version() -> str => "nova-curated-2026a"
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -140,7 +140,7 @@ fn parse_offset_str(s str) -> Option[int] {
 /// ro ny = "America/New_York".to_timezone()!!
 /// ro fx = "+05:30".to_timezone()!!
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_timezone() -> Result[TimeZone, DateError] {
     if @ == "UTC" || @ == "Etc/UTC" || @ == "Z" || @ == "utc" {
         return Ok(Utc)

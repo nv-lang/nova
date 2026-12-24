@@ -53,7 +53,7 @@ module collections.range
 /// - `[Range.reverse]` — reverse iteration
 // [M-138-range-value] Plan 138 Ф.0.3: перевести на value record после Ф.0.1 sweep.
 // Цель: export type Range { ro start int; ro end int }  — stack, 16 bytes.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Range value {
     ro start int
     ro end   int      // half-open: end НЕ включён
@@ -69,18 +69,18 @@ export type Range value {
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Number of elements in the range. Returns `0` if `start >= end`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Range @len() -> int {
     ro n = @end - @start
     n.max(0)
 }
 
 /// Returns `true` if the range contains no elements.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Range @is_empty() -> bool => @len() == 0
 
 /// Check whether a value belongs to the range (half-open: `start <= x < end`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Range @contains(x int) -> bool =>
     x >= @start && x < @end
 
@@ -96,7 +96,7 @@ export type RangeIter value {
 }
 
 /// Create an iterator over the range.
-#stable(since = "0.1")
+#stable(since: "0.1")
 #impl(Iter[RangeIter])
 export fn Range @iter() -> RangeIter =>
     { @end, cur: @start }
@@ -137,7 +137,7 @@ export type StepRangeIter value {
 ///     assert(i % 2 == 0)
 /// }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Range @step_by(step int) -> StepRangeIter
     requires step > 0
     => { @end, step, cur: @start }
@@ -173,7 +173,7 @@ export type ReverseRangeIter value {
 /// ```nova
 /// for i in (1..=3).reverse() { /* 3, 2, 1 */ }
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Range @reverse() -> ReverseRangeIter {
     ro cur = if @end > @start { @end - 1 } else { @start }
     ro done = @end <= @start

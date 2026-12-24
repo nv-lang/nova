@@ -64,7 +64,7 @@ module concurrency.cancellation
 /// fiber, so each slot forbids the `Exclusive` marker. A closure that keeps
 /// an alias of a non-`#share` value is refused at the call site; the cure is
 /// shared state (`Mutex`, atomics, channel ends) or `consume`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn race2[T](a fn() forbid Exclusive SameThread -> T, b fn() forbid Exclusive SameThread -> T) -> T {
     ro tok = CancelToken.new()
     // Победитель — через канал, НЕ mut-захват. Старый код

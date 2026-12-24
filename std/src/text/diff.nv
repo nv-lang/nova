@@ -8,7 +8,7 @@
 module text.diff
 
 /// Diff operation on one element: Equal (same), Insert (only in b), Delete (only in a).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type DiffOp enum
     | Equal(str)
     | Insert(str)
@@ -23,7 +23,7 @@ export type DiffOp enum
 /// ro ops = Diff.compute(["a", "c"], ["a", "b", "c"])
 /// // ops contains Insert("b") in the middle
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Diff.compute(a []str, b []str) -> []DiffOp {
     // Вычисляем LCS таблицу
     ro n = a.len()
@@ -72,7 +72,7 @@ export fn Diff.compute(a []str, b []str) -> []DiffOp {
 }
 
 /// Pretty-print: `+` for Insert, `-` for Delete, ` ` for Equal. Newline-separated.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Diff.format(ops []DiffOp) -> str {
     consume buf = StringBuilder.new()
     for op in ops {

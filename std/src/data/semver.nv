@@ -66,7 +66,7 @@ module data.semver
 /// assert(v.major() == 1)
 /// assert(v.is_prerelease())
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Version {
     ro major u64
     ro minor u64
@@ -76,7 +76,7 @@ export type Version {
 }
 
 /// Errors when parsing a semver string (D30 convention).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ParseVersionError enum
     | EmptyInput
     | MissingMinor
@@ -87,37 +87,37 @@ export type ParseVersionError enum
     | InvalidIdentifier { section str, value str }
 
 /// Simple constructor without pre/build. The most common case.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version.new(major u64, minor u64, patch u64) -> Self =>
     { major, minor, patch, pre: [], build: [] }
 
 /// Full constructor with pre-release and build metadata.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version.full(major u64, minor u64, patch u64, pre []str, build []str) -> Self =>
     { major, minor, patch, pre, build }
 
 /// Major version number.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version @major() => @major
 
 /// Minor version number.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version @minor() => @minor
 
 /// Patch version number.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version @patch() => @patch
 
 /// True if the version has a pre-release identifier (e.g. "1.0.0-alpha.1").
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version @is_prerelease() -> bool => @pre.len() > 0
 
 /// True if the version has build metadata (e.g. "1.0.0+sha1234").
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version @has_build() -> bool => @build.len() > 0
 
 /// True if a stable release: not pre-release, major > 0.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version @is_stable() -> bool => @pre.len() == 0 && @major > 0
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -143,7 +143,7 @@ export fn Version @is_stable() -> bool => @pre.len() == 0 && @major > 0
 /// ro v = "2.5.1".to_version()!!
 /// assert(v.major() == 2 && v.minor() == 5 && v.patch() == 1)
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_version() -> Result[Version, ParseVersionError] {
     if @is_empty() {
         return Err(EmptyInput)
@@ -300,7 +300,7 @@ fn is_ascii_ident_char(c char) -> bool {
 
 /// `to_str()` — the `MAJOR.MINOR.PATCH[-PRE][+BUILD]` format.
 /// Round-trip: `v.to_str().to_version()== v` for a valid Version.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version @to_str() -> str {
     consume sb = StringBuilder.new()
     sb.append(@major.to_str()).append(".").append(@minor.to_str()).append(".").append(@patch.to_str())
@@ -330,7 +330,7 @@ fn join_dots(parts []str) -> str {
 
 /// Strict equality (`==`) — structural over all fields (including build).
 /// For semver-precedence equality (without build) use [`eq_precedence`].
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version @equal(other Version) -> bool =>
     @major == other.major
     && @minor == other.minor
@@ -339,7 +339,7 @@ export fn Version @equal(other Version) -> bool =>
     && pre_eq(@build, other.build)
 
 /// Semver-precedence equality — build metadata is ignored (semver.org § 10).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version @eq_precedence(other Version) -> bool =>
     @major == other.major
     && @minor == other.minor
@@ -350,7 +350,7 @@ export fn Version @eq_precedence(other Version) -> bool =>
 /// 1. major/minor/patch numeric compare;
 /// 2. non-pre > pre (1.0.0 > 1.0.0-anything);
 /// 3. component-wise comparison of pre (numeric < alphanumeric).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn Version @compare(other Version) -> int {
     if @major != other.major { return if @major < other.major { -1 } else { 1 } }
     if @minor != other.minor { return if @minor < other.minor { -1 } else { 1 } }

@@ -14,7 +14,7 @@ module time.civil
 // ──────────────────────────────────────────────────────────────────────────
 
 /// Identifier of the date/time component in a structural error.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type FieldKind enum
     | Year
     | Month
@@ -27,7 +27,7 @@ export type FieldKind enum
     | Weekday
 
 /// Human-readable field name (for messages).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn FieldKind @name() -> str =>
     match @ {
         Year      => "year"
@@ -54,7 +54,7 @@ export fn FieldKind @name() -> str =>
 /// - `BadTzData(what)` — corrupt/unsupported TZif bytes (Ф.4).
 ///
 /// Shape — time-crate `ComponentRange` + java.time `getErrorIndex`.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type DateError enum
     | InvalidField(FieldKind, i64, i64, i64)
     | RangeOverflow(str)
@@ -63,7 +63,7 @@ export type DateError enum
     | BadTzData(str)
 
 /// Diagnostic message.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn DateError @to_str() -> str =>
     match @ {
         InvalidField(f, given, mn, mx) => {
@@ -83,13 +83,13 @@ export fn DateError @to_str() -> str =>
 ///
 /// - `FormatMismatch(position, expected)` — the structure did not match.
 /// - `InvalidValue(position, field, given)` — a value outside the range.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ParseDateTimeError enum
     | FormatMismatch(int, str)
     | InvalidValue(int, FieldKind, i64)
 
 /// Diagnostic message.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn ParseDateTimeError @to_str() -> str =>
     match @ {
         FormatMismatch(pos, expected) => {
@@ -118,7 +118,7 @@ export fn ParseDateTimeError @to_str() -> str =>
 /// - `Use` — trust the stored offset as-is.
 /// - `Prefer` — prefer the stored one if it is valid for the zone.
 /// - `Ignore` — ignore the stored one, recompute from the zone.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type OffsetConflict enum
     | RejectMismatch
     | Use
@@ -131,7 +131,7 @@ export type OffsetConflict enum
 ///   overlap → earlier-offset. Compatible with Temporal/jiff/RFC-5545.
 /// - `Earlier` / `Later` — explicit choice for overlap.
 /// - `Reject` — `Err(Ambiguous)` on any gap/overlap.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Disambiguation enum
     | Compatible
     | Earlier

@@ -31,7 +31,7 @@
       },
       "stability": null,
       "summary": "Plan 45 Ф.21.3 / D105 — real doc-attrs через parser.",
-      "description": "Демонстрирует все 8 атрибутов D105:\n- `#deprecated(since=..., note=..., until=?)`\n- `#since(\"X\")` или `#since(version=\"X\")`\n- `#stable[(since=...)]`\n- `#unstable(feature=...)`\n- `#experimental(note=...)`\n- `#hide_doc`\n- `#doc_alias(\"a\", \"b\", ...)`\n- `#doc(inline)` / `#doc(no_inline)` / `#doc(summary=...)` /\n  `#doc(section=...)` / `#doc(test_handlers=...)`"
+      "description": "Демонстрирует все 8 атрибутов D105:\n- `#deprecated(since: ..., note: ..., until: ?)`\n- `#since(\"X\")` или `#since(version: \"X\")`\n- `#stable(since: ...)`\n- `#unstable(feature: ...)`\n- `#experimental(note: ...)`\n- `#hide_doc`\n- `#doc_alias(\"a\", \"b\", ...)`\n- `#doc(inline)` / `#doc(no_inline)` / `#doc(summary: ...)` /\n  `#doc(section: ...)` / `#doc(test_handlers: ...)`"
     }
   ],
   "items": [

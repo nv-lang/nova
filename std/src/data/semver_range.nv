@@ -21,7 +21,7 @@ module data.semver_range
 import std.data.semver
 
 /// One comparator in a version requirement (`>=1.2.3`, `<2.0.0`, `=1.0.0`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type Comparator enum
     | Eq(Version)
     | Gt(Version)
@@ -30,7 +30,7 @@ export type Comparator enum
     | Le(Version)
 
 /// An AND-group of comparators: all must match (e.g. `>1.0.0 <2.0.0`).
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ComparatorSet {
     comparators []Comparator
 }
@@ -42,14 +42,14 @@ export type ComparatorSet {
 /// ro req = "^1.2.3".to_version_req()!!  // >=1.2.3 <2.0.0
 /// assert(req.matches("1.5.0".to_version()!!))
 /// ```
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type VersionReq {
     sets []ComparatorSet
     any_match bool
 }
 
 /// Errors when parsing a version requirement string.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export type ParseRangeError enum
     | EmptyInput
     | InvalidComparator { value str }
@@ -64,7 +64,7 @@ export type ParseRangeError enum
 /// The static `VersionReq.parse(s)` was retracted (nv-coding-style §1а,
 /// "fifth door") — conversion lives on the source (`s.to_version_req()`),
 /// like `s.to_version()` in semver.nv.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_version_req() -> Result[VersionReq, ParseRangeError] {
     ro trimmed = @trim_ascii()
     if trimmed == "" { return Err(EmptyInput) }
@@ -141,7 +141,7 @@ fn parse_version(s str) -> Result[Version, ParseRangeError] =>
 // ──────────────────────────────────────────────────────────────────────────
 
 /// True if `v` matches the requirement. Short-circuits on the first matching OR-set.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn VersionReq @matches(v Version) -> bool {
     if @any_match { return true }
     for set in @sets {

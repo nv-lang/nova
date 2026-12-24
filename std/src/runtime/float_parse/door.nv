@@ -170,7 +170,7 @@ fn parse_number(s str) -> Result[Number, ParseFloatError] {
 /// for strings very close to the midpoint between two `f32` values, so it is not done.
 /// `TooLarge` / `TooSmall` mean the literal is finite but outside `f32`; a value too small
 /// for `f32` is `0.0` (or a denormal), which is what the literal means at this precision.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_f32() -> Result[f32, ParseFloatError] {
     ro n = parse_number(@)?
     ro v = convert_number_f32(n, @)
@@ -191,7 +191,7 @@ export fn str @to_f32() -> Result[f32, ParseFloatError] {
 /// No leading/trailing whitespace, no `nan`/`inf`, no hex, no `_` separators, no locale:
 /// the decimal separator is `.` and only `.`. Accepts `"1."`, `".5"`, `"1e3"`, `"-0.0"`,
 /// `"+2.5E-3"` — the Rust/Go grammar for a float literal in a string.
-#stable(since = "0.1")
+#stable(since: "0.1")
 export fn str @to_f64() -> Result[f64, ParseFloatError] {
     // Grammar first, then Nova's own rounding (`float_convert.nv`): the exact fast path,
     // Eisel-Lemire, and the big-decimal slow path for the near-half-way cases.
