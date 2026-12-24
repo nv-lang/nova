@@ -159,9 +159,9 @@ This index covers decisions tagged for the consolidated specification.
 | [D53](02-types.md#current-d53) | [D497](02-types.md#current-d497) | — |
 | [D66](02-types.md#current-d66) | — | — |
 | [D72](02-types.md#current-d72) | [D497](02-types.md#current-d497), [D514](02-types.md#current-d514), [D515](02-types.md#current-d515) | — |
-| [D96](09-tooling.md#current-d96) | [D520](03-syntax.md#current-d520), [D524](03-syntax.md#current-d524) | — |
+| [D96](09-tooling.md#current-d96) | [D520](03-syntax.md#current-d520), [D524](03-syntax.md#current-d524) | [D105](09-tooling.md#current-d105) |
 | [D102](03-syntax.md#current-d102) | [D482](02-types.md#current-d482) | — |
-| [D105](09-tooling.md#current-d105) | [D524](03-syntax.md#current-d524) | — |
+| [D105](09-tooling.md#current-d105) | [D96](09-tooling.md#current-d96), [D524](03-syntax.md#current-d524) | — |
 | [D108](03-syntax.md#current-d108) | [D450](02-types.md#current-d450) | — |
 | [D145](02-types.md#current-d145) | [D514](02-types.md#current-d514) | — |
 | [D156](02-types.md#current-d156) | — | — |
