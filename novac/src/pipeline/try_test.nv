@@ -68,3 +68,32 @@ test "`??` over a `Result` reads the `Ok` payload and runs the fallback on `Err`
     ro (d1, _) = compile_to_c("fn get(r Result[int, str]) -> Result[int, str] {\n ro v = r?\n println(v)\n get(r)\n}\nfn main() {\n println(1)\n}", std)
     assert(!messages(d1).contains("`?`"), messages(d1))
 }
+
+/// Vary only the storage declaration while keeping the Result signature fixed.
+fn result_vec_std(fields str) -> []str {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None\nexport type Result[T,E] enum Ok(T) | Err(E)\n")
+    std.push("module std.v\nexport type Vec[T consume] { ${fields} }\n")
+    std
+}
+
+test "D85: a Result payload alone requires the concrete vector layout and both makers" {
+    ro src = "type Item { n int }\ntype Fault value { code int }\nfn f(r Result[[]Item, Fault]) -> Result[[]Item, Fault] {\n ro xs = r?\n Ok(xs)\n}\nfn main() {\n println(1)\n}"
+    ro (ds, c) = compile_to_c(src, result_vec_std("mut data *mut T, mut len int, mut cap int"))
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("struct Nova_Item {\n    nova_int n;"))
+    assert(c.contains("struct NovaValue_Fault {\n    nova_int code;"))
+    ro vec = "Nova_Vec____Nova_Item_p"
+    ro res = "NovaRes_${vec}_p_NovaValue_Fault"
+    assert(c.contains("struct ${vec} {\n    Nova_Item** data;\n    nova_int len;\n    nova_int cap;"))
+    assert(c.contains("struct ${res} { int tag; union { struct { ${vec}* _0; } Ok; struct { NovaValue_Fault _0; } Err; }"))
+    assert(c.contains("* nova_make_${res}_Ok(${vec}* x) {"))
+    assert(c.contains("* nova_make_${res}_Err(NovaValue_Fault x) {"))
+    for fields in []str.of("mut data *mut int, mut len int, mut cap int",
+                           "mut data *T, mut len int, mut cap int",
+                           "mut data *mut T, mut len u32, mut cap int",
+                           "mut data *mut T, mut len int, mut cap int, extra int") {
+        ro (bad, _) = compile_to_c(src, result_vec_std(fields))
+        assert(messages(bad).contains("a `Result` layout outside the shell needs a concrete program payload"), messages(bad))
+    }
+}
