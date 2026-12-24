@@ -394,6 +394,7 @@ fn natural_const(kids []Node, init int, expected str) -> bool {
 fn ConstFold mut @handed_constant(kids_of_decl []Node, init_at int, home str) -> Option[Node] {
     ro e = kids_of_decl[init_at]
     if e.kind_of() == NodeKind.Lit { return handed_literal(e) }
+    if e.kind_of() == NodeKind.ArrayLit { return handed_fixed_lit(kids_of_decl, init_at) }
     // A handed initializer has no typing channel here. Only substitute a new
     // value when its natural type is exact. A conversion needs the owner's proof.
     ro boolean = e.kind_of() == NodeKind.Name && is_bool_literal(expr_leaf_name(e))
@@ -403,6 +404,12 @@ fn ConstFold mut @handed_constant(kids_of_decl []Node, init_at int, home str) ->
         return Some(branch(no_node(), NodeKind.Name, branch_children(e)))
     }
     ro value = @integer(e, home)?
+    Some(int_lit(value))
+}
+
+/// An integer literal node WITHOUT AN IDENTITY: `[Minus, digits]` for a
+/// negative value, one token otherwise. The value is decimal and exact.
+fn int_lit(value int) -> Node {
     mut kids = []Node.new()
     if value < 0 {
         kids.push(leaf(Token { kind: TokenKind.Minus, leading: "", text: "-" }))
@@ -412,5 +419,36 @@ fn ConstFold mut @handed_constant(kids_of_decl []Node, init_at int, home str) ->
     ro text = "${value}"
     ro digits = if value < 0 { text[1..] } else { text }
     kids.push(leaf(Token { kind: TokenKind.IntLit, leading: "", text: digits }))
-    Some(branch(no_node(), NodeKind.Lit, kids))
+    branch(no_node(), NodeKind.Lit, kids)
+}
+
+/// Import fixed arrays of integer literals without copying node identities.
+/// Preserve the original digits so D227 can check even full-width u64 values.
+fn handed_fixed_lit(kids []Node, init_at int) -> Option[Node] {
+    ro e = kids[init_at]
+    ro ekids = branch_children(e)
+    if literal_head_name(ekids).is_some() { return None }
+    ro at = const_type_at(kids)
+    // `[`, the length, `]` at the type's head; the element type runs on to the `=`.
+    if at < 0 || at + 5 != init_at { return None }
+    ro n = fixed_len_at(kids, at)
+    if !n.is_some() { return None }
+    ro elems = literal_elems(ekids)
+    if elems.len() == 0 || elems.len() != (n ?? 0) { return None }
+    mut out = []Node.of(leaf(Token { kind: TokenKind.LBracket, leading: "", text: "[" }))
+    mut i = 0
+    for x in elems {
+        if i > 0 {
+            out.push(leaf(Token { kind: TokenKind.Comma, leading: "", text: "," }))
+        } else {
+            // The first element follows the opening bracket directly.
+        }
+        ro value = handed_literal(x)?
+        ro parts = branch_children(value)
+        if leaf_kind(parts[parts.len() - 1]) != TokenKind.IntLit { return None }
+        out.push(value)
+        i += 1
+    }
+    out.push(leaf(Token { kind: TokenKind.RBracket, leading: "", text: "]" }))
+    Some(branch(no_node(), NodeKind.ArrayLit, out))
 }

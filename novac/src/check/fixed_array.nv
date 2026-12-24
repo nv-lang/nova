@@ -22,7 +22,7 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind}
 import ../sem.{Ctx, raw_row, branch_children, leaf_kind, leaf_text, ty_source_name, ty_of_type_ref}
-import ../sem.{literal_head_name, contains_call, fixed_len_at}
+import ../sem.{literal_head_name, contains_call, fixed_len_at, literal_elems}
 import ../types.{TyId, no_ty, is_ty}
 
 /// The slot of the first fixed size in a declaration's children, or -1. The
@@ -67,6 +67,21 @@ fn fixed_place_recv(n Node) -> bool {
         return fixed_place_recv(branch_children(n)[0])
     }
     false
+}
+
+/// May a `const` initializer that is not constexpr by D184's list still be a
+/// constant: a bracket literal of integer literals under a WRITTEN `[N]T`
+/// (D27). A fixed array is a value, not an allocation -- the list's "array
+/// literal" is the vector -- so the literal is the constant, and the shape
+/// is the one the emitter prints as a typed constant (`is_int_fixed_lit`).
+/// The length, the element types and their ranges are the literal door's
+/// (`@type_fixed_lit`, through `@type_const_decl`), as for a local's.
+/// Without a written fixed type the list's refusal stands: `[1, 2]` is a
+/// vector on the heap.
+fn Checker mut @fixed_lit_const(kids []Node, at int) -> bool {
+    if !is_int_fixed_lit(kids[at]) { return false }
+    ro wt = @written_const_type(kids)
+    @is_fixed_ty(wt)
 }
 
 /// THE DECLARATION DOOR (D27): a fixed array in a local's annotation, a
@@ -169,4 +184,25 @@ fn Checker mut @type_fixed_lit(kids []Node, elems []Node, want TyId) -> TyId {
         }
     }
     want
+}
+/// Is `e` a bracket literal of INTEGER LITERAL elements -- `[1, 2, 3]`, each
+/// a decimal or hex number, negated too; no typed head (`[]T.of`), no
+/// spread, no named element, not empty, no parenthesised or folded element? The one shape of a fixed array
+/// the emitter prints as a typed constant (emit_c `@emit_fixed_const`): the
+/// only initializer check admits under a fixed type (the walk refuses every
+/// other bracket literal by D184), and the only one a handed declaration is
+/// registered in (`sem/constexpr.nv` `@handed_fixed_lit`), so the emitter
+/// needs no second copy of the question.
+fn is_int_fixed_lit(e Node) -> bool {
+    if e.kind_of() != NodeKind.ArrayLit { return false }
+    ro ekids = branch_children(e)
+    if literal_head_name(ekids).is_some() { return false }
+    ro elems = literal_elems(ekids)
+    if elems.len() == 0 { return false }
+    for x in elems {
+        if x.kind_of() != NodeKind.Lit { return false }
+        ro xk = branch_children(x)
+        if xk.len() == 0 || leaf_kind(xk[xk.len() - 1]) != TokenKind.IntLit { return false }
+    }
+    true
 }

@@ -188,9 +188,11 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
                         if @is_poisoned_module_value(qname) { return true }
                         ro ct = @named_const_type(qname)
                         if is_ty(ct) {
-                            @record(e, ct)
+                            // The lattice answered a type; the read door
+                            // records it, judges a fixed array and says WHICH
+                            // constant this is (`@read_const`, const_types.nv).
                             ro crow = @const_seen(qname) ?? ice("check: a qualified constant lost its row")
-                            @chan.record_const(e.id_of(), crow)
+                            @read_const(e, crow)
                             return true
                         } else {
                             // Registered but untypeable (a refused

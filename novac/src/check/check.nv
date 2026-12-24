@@ -179,7 +179,9 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // What the walk DOES judge is the partition (D184): a
                     // runtime initializer is not a constant at all.
                     ro at = const_init_at(children)
-                    if at >= 0 && !is_constexpr(children[at], @ctx) {
+                    // A bracket literal under a WRITTEN `[N]T` is a value, not
+                    // an allocation (D27, `@fixed_lit_const`): a constant too.
+                    if at >= 0 && !is_constexpr(children[at], @ctx) && !@fixed_lit_const(children, at) {
                         @reject_first_leaf_of(children, CONST_NOT_CONSTEXPR_MSG)
                     } else {
                         // Constexpr, or no initializer -- the parser named that.

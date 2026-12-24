@@ -25,6 +25,8 @@ import ../tree.{Node, NodeKind, is_node}
 import ../lex.{TokenKind}
 import ../sem.{ConstRow, raw_crow, const_init_at, const_type_at, ty_of_type_ref, leaf_kind, ty_source_name}
 import ../sem.{is_const_int_expr, branch_children}
+import ../sem.{literal_elems, leaf_text, prim_row_of}
+import ../diag.{ice}
 import ../types.{TyId, no_ty, is_ty}
 
 /// The TYPE of a module constant, or `no_ty()` when the name is not one.
@@ -66,6 +68,65 @@ fn Checker mut @const_type_of(row ConstRow) -> TyId {
     ro wt = @written_const_type(cd.decl)
     if is_ty(wt) { return wt }
     type_of(cd.init[0], @ctx, @scope, @chan)
+}
+
+/// A constant READ, bare or qualified: its type on the node, the fixed
+/// array's range judgement (`@judge_fixed_const`) and WHICH constant it is,
+/// so the emitter substitutes the initializer instead of resolving the name
+/// itself (274.4 rule E). One door for both read shapes.
+fn Checker mut @read_const(e Node, row ConstRow) -> () {
+    @record(e, @const_type_of(row))
+    @judge_fixed_const(e, row)
+    @chan.record_const(e.id_of(), row)
+}
+
+
+/// A read of a HANDED fixed-array constant (D27): every element of its
+/// literal must fit the element type (D227 rule 3). The declaring module's
+/// own check never reaches this file, and the registered elements are
+/// identity-less VALUES (`sem/constexpr.nv` `@handed_fixed_lit`), so the
+/// refusal stands on the READING name, in the literal door's words and under
+/// its code. The file's own declaration is left alone: the literal door
+/// judged it at the declaration, on the element's own token. Said once per
+/// checker -- a second read of a refused constant adds nothing.
+fn Checker mut @judge_fixed_const(e Node, row ConstRow) -> () {
+    ro cd = @ctx.consts.rows[raw_crow(row)]
+    if cd.init.len() == 0 || cd.init[0].kind_of() != NodeKind.ArrayLit { return }
+    // The file's own literal carries its identity; a handed one carries none.
+    if is_node(cd.init[0].id_of()) { return }
+    ro wt = @written_const_type(cd.decl)
+    if !@is_fixed_ty(wt) { return }
+    if literal_elems(branch_children(cd.init[0])).len() != @ctx.tys.fixed_len(wt) { return }
+    ro et = @ctx.tys.arg(wt, 0)
+    ro row_opt = prim_row_of(@ctx.tys, numeric_rep(@ctx.tys, et))
+    if row_opt.is_none() {
+        @reject_first_leaf_of([]Node.of(e), "an imported integer array needs a primitive numeric element type")
+        return
+    }
+    ro r = row_opt ?? ice("check: the element row of a fixed array constant vanished between two reads of one Option")
+    ro is_int = match r.family {
+        PfInt => true
+        PfFloat | PfStr | PfBool | PfChar | PfUnit | PfAny | PfNever => false
+    }
+    if !is_int {
+        @reject_first_leaf_of([]Node.of(e), "an imported integer array needs an integer element type")
+        return
+    }
+    for x in literal_elems(branch_children(cd.init[0])) {
+        ro xk = branch_children(x)
+        ro tok = xk[xk.len() - 1]
+        if leaf_kind(tok) != TokenKind.IntLit { return }
+        ro neg = xk.len() > 1
+        if int_text_fits_row(leaf_text(tok), r, neg) { continue }
+        if @fixed_judged.contains(raw_crow(row)) {
+            // Refused at an earlier read: one cause, said once.
+        } else {
+            @fixed_judged.push(raw_crow(row))
+            ro msg = "the constant `${cd.name}` holds a literal that does not fit `${r.name}` (D227 rule 3, E_LIT_OUT_OF_RANGE): the type holds at most ${int_max_text(r.bits, r.signed, neg)} on this side of zero"
+            @reject_first_leaf_of([]Node.of(e), msg)
+        }
+        return
+    }
 }
 
 /// A constant's initializer, typed ONCE at its declaration, so the channel

@@ -260,8 +260,7 @@ fn Checker mut @qualified_value(e Node, kids []Node) -> bool {
                     @report_first_leaf_of(kids, INTERP_CONST_MSG)
                     return true
                 }
-                @record(e, @const_type_of(row))
-                @chan.record_const(e.id_of(), row)
+                @read_const(e, row)
                 return true
             }
             None => {

@@ -278,17 +278,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
             ro own_ty = if lk == TokenKind.FloatLit { @ctx.prims.f64_id } else { @ctx.prims.int_id }
             ro decided = @out.type_if_known(e.id_of())
             ro row = @arith_row(if is_ty(decided) { decided } else { own_ty })
-            @body.append("((")
-            @body.append(row.c_name)
-            @body.append(")")
-            @body.append(if neg { "-" } else { "" })
-            if lk == TokenKind.IntLit {
-                @body.append(int_literal_c_text(leaf_text(t)))
-                @body.append(if row.signed { "LL" } else { "ULL" })
-            } else {
-                @body.append(literal_digits(leaf_text(t)))
-            }
-            @body.append(")")
+            @emit_numeric_token(t, neg, row)
         } else if lk == TokenKind.CharLit {
             // The codepoint through the ONE spelling door (the int literal's
             // precedent); the C form is the one the interp chain already
@@ -400,7 +390,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // recorded only its type, and this arm printed `Type->NAME`.
         match @out.const_of(e.id_of()) {
             Some(row) => {
-                @emit_const_read(row)
+                @emit_const_read(row, @out.type_of(e.id_of()))
                 return
             }
             None => {
@@ -980,4 +970,20 @@ fn is_option_equality(op BinOp) -> bool {
         Add | Sub | Mul | Div | Modulo | Less | LessEq | Greater | GreaterEq | AndAlso | OrElse => false
         BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight | Range => false
     }
+}
+
+/// Print a numeric literal in its checked position, including identity-free array elements.
+fn Emitter mut @emit_numeric_token(t Node, neg bool, row BuiltinType) -> () {
+    ro lk = leaf_kind(t)
+    @body.append("((")
+    @body.append(row.c_name)
+    @body.append(")")
+    @body.append(if neg { "-" } else { "" })
+    if lk == TokenKind.IntLit {
+        @body.append(int_literal_c_text(leaf_text(t)))
+        @body.append(if row.signed { "LL" } else { "ULL" })
+    } else {
+        @body.append(literal_digits(leaf_text(t)))
+    }
+    @body.append(")")
 }

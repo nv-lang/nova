@@ -33,7 +33,7 @@ fn Emitter mut @emit_name(e Node) -> () {
         return
     }
     match @out.const_of(e.id_of()) {
-        Some(row) => @emit_const_read(row)
+        Some(row) => @emit_const_read(row, @out.type_of(e.id_of()))
         None => {
             if @out.has_callee(e.id_of()) {
                 match @out.callee_of(e.id_of()).target {
