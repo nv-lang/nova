@@ -1,0 +1,51 @@
+// EXPECT_COMPILE_ERROR E_INTERRUPT_OUTSIDE_HANDLER
+//
+// Registry 221.1 №2650 (D61 §6): `interrupt v` is the result of a `with`
+// block, so it is valid inside a handler operation only -- a method of a
+// handler literal, or the lambda a `with` installs. In an ordinary function,
+// a method, a closure of its own or a module-level binding it has no block
+// to yield to. The checker used to pass it; the build then died in C
+// (`use of undeclared identifier`), a function never called included, and a
+// valueless `interrupt` there lost its value at run time. Each site below
+// is refused where it is written.
+
+module neg.r2650_interrupt_outside_handler_neg
+
+type Ask effect { fn ask(q str) -> int }
+
+fn plain(q str) -> int {
+// nova:expect E_INTERRUPT_OUTSIDE_HANDLER -- an ordinary function is not a handler operation
+    interrupt 42
+}
+
+fn valueless(n int) -> int {
+// nova:expect E_INTERRUPT_OUTSIDE_HANDLER -- the same without a value
+    interrupt
+    n + 1
+}
+
+fn never_called(n int) -> int {
+// nova:expect E_INTERRUPT_OUTSIDE_HANDLER -- never called: still no block to yield to
+    interrupt n
+}
+
+type Counter { mut n int }
+
+fn Counter.bump() -> int {
+// nova:expect E_INTERRUPT_OUTSIDE_HANDLER -- a method is an ordinary function
+    interrupt 7
+}
+
+// nova:expect E_INTERRUPT_OUTSIDE_HANDLER -- a module-level binding has no block to yield to
+ro answer = interrupt 1
+
+test "a closure inside a handler operation is not part of it" {
+    ro h = effect Ask {
+        ask(q) -> int {
+// nova:expect E_INTERRUPT_OUTSIDE_HANDLER -- the closure is a function of its own
+            ro f = fn(x str) -> int { interrupt 43 }
+            f(q)
+        }
+    }
+    ro v = with Ask = h { ro r = Ask.ask("x"); r + 0 }
+}

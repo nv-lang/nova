@@ -835,6 +835,10 @@ true
 `interrupt`, совместимый с результатом блока. Запись `Effect[E]`
 означает `Effect[E, never]` и исключает такой выход.
 Код ошибки для такой фабрики — `E_EFFECT_NEVER_INTERRUPTS`, для кода после выхода — `E_HANDLER_DEAD_CODE`. D87 · [D61](decisions/04-effects.md#current-d61) · [D434](decisions/04-effects.md#current-d434) ·
+`interrupt` допустим только внутри операции обработчика: в методе литерала
+обработчика или в лямбде, которую ставит сам `with`. Вне её он даёт
+`E_INTERRUPT_OUTSIDE_HANDLER`.
+
 [Исполняемый пример](effects.ru.md#объявление-эффекта-и-обработчика).
 
 ## Ограничение эффектов

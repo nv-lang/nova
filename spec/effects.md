@@ -131,6 +131,10 @@ Each interrupt value must be compatible with `IRT`. Inference applies
 to inline literals and local functions. A public function returning
 a handler that can interrupt must specify `IRT` in its signature.
 A factory returning an interrupting handler as `Effect[E]` triggers `E_EFFECT_NEVER_INTERRUPTS`. An exit incompatible with the `with` result triggers `E_INTERRUPT_WITH_TYPE`. D68 · D87
+`interrupt` belongs to a handler operation: a method of a handler literal,
+or the lambda a `with` installs. Anywhere else -- an ordinary function, a
+method, a closure of its own, a module-level binding -- it is refused with
+`E_INTERRUPT_OUTSIDE_HANDLER`. D61
 
 ## Effects in the standard library
 
