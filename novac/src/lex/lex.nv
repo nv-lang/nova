@@ -549,6 +549,8 @@ export fn lex(src str) -> []Token {
     // closing brace back into string gathering. One level only -- a nested
     // string inside a slot lexes whole (its own `${` does not re-enter).
     mut interp_mode = false
+    // Set while the resumed literal is a backtick one (D467).
+    mut backtick_mode = false
     mut slot_depth = 0
     mut i = 0
     while i < n {
@@ -575,14 +577,15 @@ export fn lex(src str) -> []Token {
             mut sfs = i
             mut open_again = false
             while i < n {
-                if b[i] == B_LF { break }
-                if b[i] == ('"' as u8) {
+                // In a backtick fragment the closing backtick ends it, not a line (D467 s7).
+                if b[i] == B_LF && !backtick_mode { break }
+                if (b[i] == BACKTICK && backtick_mode) || (b[i] == ('"' as u8) && !backtick_mode) {
                     i += 1
                     interp_mode = false
                     break
                 }
                 if b[i] == B_BACKSLASH && i + 1 < n {
-                    i += escape_len(b, i, n)
+                    i += if backtick_mode { backtick_escape_len(b, i) } else { escape_len(b, i, n) }
                 } else if b[i] == INTERP_DOLLAR_B && i + 1 < n && b[i + 1] == INTERP_LBRACE_B {
                     open_again = true
                     break
@@ -598,6 +601,7 @@ export fn lex(src str) -> []Token {
                 // The quote (or an honest line end) closed the gathering;
                 // an unterminated tail is the parser's Err to name.
                 interp_mode = false
+                backtick_mode = false
             }
             continue
         }
@@ -682,23 +686,24 @@ export fn lex(src str) -> []Token {
                 // Clean end: `kind` is already decided above.
             }
         } else if c == ('`' as u8) {
-            // D467: backticks keep their source bytes, including newlines.
-            // Only backtick, backslash and dollar are escaped. The checker
-            // owns the live-slot boundary; [INV-PROPERTY] a token must never
-            // rewrite text — a token that rewrote its source bytes would not
-            // be a typed failure this door could report.
-            i += 1
-            mut closed = false
-            while i < n && !closed {
-                if b[i] == ('`' as u8) {
-                    i += 1
-                    closed = true
-                } else if b[i] == B_BACKSLASH && i + 1 < n &&
-                    (b[i + 1] == ('`' as u8) || b[i + 1] == B_BACKSLASH || b[i + 1] == ('$' as u8)) {
-                    i += 2
-                } else {
-                    i += 1
+            // The scan is `backtick_scan`'s (lex/backtick.nv). A BARE backtick
+            // with a live slot splits like a quoted one (D467 s5); a fragment
+            // is a slice of the source, a multiline body's indentation
+            // included -- the margin is the value door's (sem/backtick.nv). A
+            // TAGGED one stays whole: its parts/args are still refused by name.
+            ro (end, closed, slot) = backtick_scan(b, n, start)
+            i = end
+            if closed && slot && !interp_mode && !backtick_tagged(toks, leading) {
+                mut j = start + 1
+                while j < end && !(b[j] == INTERP_DOLLAR_B && b[j + 1] == INTERP_LBRACE_B) {
+                    j += backtick_escape_len(b, j)
                 }
+                toks.push(Token { kind: TokenKind.StrFrag, leading, text: src[start..j] })
+                toks.push(Token { kind: TokenKind.InterpOpen, leading: src[j..j], text: src[j..j + 2] })
+                interp_mode = true
+                backtick_mode = true
+                i = j + 2
+                continue
             }
             kind = if closed { TokenKind.StrLit } else { TokenKind.ErrorTok }
         } else if c == ('"' as u8) {

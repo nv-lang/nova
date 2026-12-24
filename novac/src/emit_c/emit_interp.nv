@@ -22,6 +22,7 @@ module novac.emit_c
 
 import ../sem.{Ctx, CheckOut, branch_children, leaf_text, leaf_kind, escaped_byte_len}
 import ../sem.{quoted_fragment_c_text, is_expr_kind, prim_row_of, debug_spec_at}
+import ../sem.{backtick_pieces, BtPiece, is_backtick_literal}
 import ../builtins.{BuiltinType, FMT_BARE_C}
 import ../sem.{c_callable, decl_of_ty, field_range_of, raw_frow, raw_row, is_value_record}
 import ../sem.{c_method_symbol}
@@ -40,15 +41,41 @@ import ../diag.{ice}
 /// the slices below strip exactly those.
 fn Emitter mut @emit_interp_build(e Node) -> str {
     ro kids = branch_children(e)
+    // A BARE BACKTICK literal (D467 s5): its pieces go through the raw
+    // alphabet's own value door, which reads the WHOLE literal's fragments
+    // -- the common margin of a multiline body is asked of every line at
+    // once. The first fragment carries the opening delimiter. A tagged
+    // backtick never gets here: the lexer keeps it whole and the checker
+    // refuses it by name.
+    mut bt = []str.new()
+    if kids.len() > 0 && kids[0].kind_of() == NodeKind.LeafNode &&
+            leaf_kind(kids[0]) == TokenKind.StrFrag && is_backtick_literal(leaf_text(kids[0])) {
+        for c in kids {
+            if c.kind_of() != NodeKind.LeafNode || leaf_kind(c) != TokenKind.StrFrag { continue }
+            bt.push(leaf_text(c))
+        }
+    } else {
+        // Double-quoted fragments use their own escape rules.
+    }
+    // The values are asked of the door ONCE per literal: a multiline body
+    // is read over all its fragments, and every piece is answered together.
+    ro btp = if bt.len() > 0 { backtick_pieces(bt) } else { []BtPiece.new() }
     mut cap = 16
+    mut nf = 0
     for fi in 0..kids.len() {
         ro c = kids[fi]
         if c.kind_of() != NodeKind.LeafNode { continue }
         if leaf_kind(c) != TokenKind.StrFrag { continue }
-        cap += escaped_byte_len(frag_body(leaf_text(c), fi == 0, fi == kids.len() - 1))
+        if bt.len() > 0 {
+            cap += btp[nf].blen
+        } else {
+            cap += escaped_byte_len(frag_body(leaf_text(c), fi == 0, fi == kids.len() - 1))
+        }
+        nf += 1
     }
     ro sb = "_novac_isb_t${@fresh_uniq()}"
     @body.append("    Nova_StringBuilder* ${sb} = Nova_StringBuilder_static_new(${cap});\n")
+    nf = 0
     for fi in 0..kids.len() {
         ro c = kids[fi]
         ro ck = c.kind_of()
@@ -57,14 +84,30 @@ fn Emitter mut @emit_interp_build(e Node) -> str {
                 // The `\${` and `}` markers: punctuation of the form.
                 continue
             }
-            ro piece = frag_body(leaf_text(c), fi == 0, fi == kids.len() - 1)
-            if piece != "" {
-                @body.append("    Nova_StringBuilder_method_append(${sb}, (nova_str){.ptr=(const uint8_t*)\"")
-                @body.append(quoted_fragment_c_text(piece))
-                @body.append("\", .len=${escaped_byte_len(piece)}});\n")
+            // A backtick's piece is its decoded VALUE, spelled for C by its
+            // own door; a `"..."` one keeps its quoted spelling for the door
+            // that decodes it.
+            if bt.len() > 0 {
+                ro c_text = btp[nf].c_text
+                ro blen = btp[nf].blen
+                if blen > 0 {
+                    @body.append("    Nova_StringBuilder_method_append(${sb}, (nova_str){.ptr=(const uint8_t*)\"")
+                    @body.append(c_text)
+                    @body.append("\", .len=${blen}});\n")
+                } else {
+                    // An empty fragment appends nothing.
+                }
             } else {
-                // An empty fragment appends nothing.
+                ro piece = frag_body(leaf_text(c), fi == 0, fi == kids.len() - 1)
+                if piece != "" {
+                    @body.append("    Nova_StringBuilder_method_append(${sb}, (nova_str){.ptr=(const uint8_t*)\"")
+                    @body.append(quoted_fragment_c_text(piece))
+                    @body.append("\", .len=${escaped_byte_len(piece)}});\n")
+                } else {
+                    // An empty fragment appends nothing.
+                }
             }
+            nf += 1
         } else if is_expr_kind(ck) {
             // THE SLOT'S OWN CONSTRUCTIONS FIRST: the hoist walk stops at this
             // literal (H2), so what a slot builds -- `[]T.new()`, `[a, b]`, a

@@ -93,8 +93,8 @@ test "unknown byte becomes ErrorTok, not a panic, and keeps its text" {
 }
 
 test "backtick lexes as one text literal, lossless (task 137, D467)" {
-    // A backtick run is a StrLit carrying its delimiters verbatim: the lexer
-    // never interprets D467 escapes or live slots, it only finds the end.
+    // A backtick run without a live slot is a StrLit carrying its delimiters
+    // verbatim: the lexer never interprets D467 escapes, it only finds the end.
     ro src = "a `hi` b"
     ro toks = lex(src)
     assert(toks[1].kind == TokenKind.StrLit)
@@ -106,6 +106,86 @@ test "backtick lexes as one text literal, lossless (task 137, D467)" {
     ro mt = lex(multi)
     assert(mt[1].kind == TokenKind.StrLit)
     assert(reserialize(mt) == multi)
+}
+
+test "a BARE backtick with a live slot splits into fragments; a TAGGED one stays whole (D467 s5)" {
+    // The split is the quoted literal's (wave I2): the opening backtick rides
+    // the first fragment, the closing one the last, and the slot's expression
+    // is real tokens between them.
+    ro src = "f(`a=\${x} \\\${y} b=\${z} \\` end`)"
+    ro toks = lex(src)
+    assert(toks[2].kind == TokenKind.StrFrag)
+    assert(toks[2].text == "`a=")
+    assert(toks[3].kind == TokenKind.InterpOpen)
+    assert(toks[4].kind == TokenKind.Ident)
+    assert(toks[5].kind == TokenKind.InterpClose)
+    // `\$` and `\`` are two of the three escapes (s6): neither a slot nor an end.
+    assert(toks[6].kind == TokenKind.StrFrag)
+    assert(toks[6].text == " \\\${y} b=")
+    assert(toks[7].kind == TokenKind.InterpOpen)
+    assert(toks[10].kind == TokenKind.StrFrag)
+    assert(toks[10].text == " \\` end`")
+    assert(toks[11].kind == TokenKind.RParen)
+    assert(reserialize(toks) == src)
+
+    // A MULTILINE body: no line ends a fragment, and the indentation of every
+    // line stays in the token WHOLE -- the common margin is the value door's
+    // question (sem/backtick.nv), asked of all the fragments at once.
+    ro block = "f(`\n  a \${x}\n  b\n  `)"
+    ro bt = lex(block)
+    assert(bt[2].kind == TokenKind.StrFrag)
+    assert(bt[2].text == "`\n  a ")
+    assert(bt[6].kind == TokenKind.StrFrag)
+    assert(bt[6].text == "\n  b\n  `")
+    assert(reserialize(bt) == block)
+
+    // CRLF is source spelling like any other byte: kept, lossless (s7 rule 4
+    // is the value door's).
+    ro crlf_src = "f(`a\r\n \${x}\r\n`)"
+    ro crlf = lex(crlf_src)
+    assert(crlf[6].kind == TokenKind.StrFrag)
+    assert(crlf[6].text == "\r\n`")
+    assert(reserialize(crlf) == crlf_src)
+
+    // A double quote is TEXT inside a backtick: it ends no fragment.
+    ro quoted_src = "f(`he said \"hi\" \${x}`)"
+    ro quoted = lex(quoted_src)
+    assert(quoted[2].text == "`he said \"hi\" ")
+    assert(reserialize(quoted) == quoted_src)
+
+    // A backtick any other byte follows -- `\d` is two characters (s6).
+    ro regex_src = "f(`\\d{3}-\${x}`)"
+    ro regex = lex(regex_src)
+    assert(regex[2].text == "`\\d{3}-")
+    assert(regex[6].text == "`")
+    assert(reserialize(regex) == regex_src)
+
+    // THE TAG: an identifier right before, on the same line, keeps the literal
+    // WHOLE -- the parts and args are the tag's to receive, and a whole token
+    // is what the checker's named refusal reads. The parser's own rule.
+    ro tag = lex("sql`a=\${x}`")
+    assert(tag[0].kind == TokenKind.Ident)
+    assert(tag[1].kind == TokenKind.StrLit)
+    assert(tag[1].text == "`a=\${x}`")
+    assert(reserialize(tag) == "sql`a=\${x}`")
+    // The same name on the line ABOVE is no tag: the literal is bare.
+    ro apart = lex("sql\n`a=\${x}`")
+    assert(apart[1].kind == TokenKind.StrFrag)
+    assert(reserialize(apart) == "sql\n`a=\${x}`")
+
+    // ONE LEVEL ONLY: a backtick inside a slot lexes whole, nested.
+    ro nested_src = "f(\"\${g(`a=\${x}`)}\")"
+    ro nested = lex(nested_src)
+    assert(nested[6].kind == TokenKind.StrLit)
+    assert(nested[6].text == "`a=\${x}`")
+    assert(reserialize(nested) == nested_src)
+
+    // An unterminated tail after a slot is still the parser's to name: the
+    // bytes are ours either way.
+    ro open_src = "f(`a=\${x} b"
+    ro open = lex(open_src)
+    assert(open[2].kind == TokenKind.ErrorTok)
+    assert(reserialize(open) == open_src)
 }
 
 test "positions derive by prefix sum, no span is stored (owner 2026-08-14)" {

@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: lex/hex_blob.nv -- a co-equal file of this module holding one
+//   literal form's END. NOT taken: decoding -- a token keeps its source bytes
+//   verbatim (the tree is lossless), so what an escape means is the value
+//   door's question (sem/backtick.nv).
+// Role: layer 1 (lex) -- where a backtick literal (D467 s5-s7) ends, whether
+//   it carries a live `${`, and which backslash pairs its body reads.
+//   Nothing is exported: the one reader is lex/lex.nv, this module.
+// Used by: lex/lex.nv (the backtick branch of `lex`).
+// Guarded by: check-novac-surface.py, check-novac-file-size.py (this file
+//   exists because that guard's limit found lex.nv at 995 lines),
+//   check-novac-line-length.py; lex_test.nv.
+// novac/src/lex/backtick.nv -- the backtick literal (D467): its end.
+
+module novac.lex
+
+const BACKTICK u8 = 0x60  // `
+
+/// The scan of a backtick literal opening at `start`: (the index just past
+/// its closing backtick, whether it closed, whether a LIVE slot stands in
+/// its body). Multiline by D467 s7: no line ends the search, so an unclosed
+/// run is the rest of the file and `closed` says so.
+///
+/// The body escapes exactly three characters (D467 s6) -- the backtick, the
+/// backslash and the dollar -- so `\${` is literal text and never a slot.
+/// Anything else after `\` passes through as TWO characters: `\d` in a regex
+/// is a backslash and a letter, and a lone backslash before a line break
+/// hides nothing. [INV-PROPERTY] no byte is rewritten here.
+fn backtick_scan(b []u8, n int, start int) -> (int, bool, bool) {
+    mut i = start + 1
+    mut closed = false
+    mut slot = false
+    while i < n && !closed {
+        if b[i] == BACKTICK {
+            i += 1
+            closed = true
+        } else if b[i] == B_BACKSLASH && i + 1 < n && backtick_escapes(b[i + 1]) {
+            i += 2
+        } else {
+            // Detected, not consumed: the split is decided once the literal
+            // closed, the way the quoted branch of `lex` decides it.
+            slot = slot || (b[i] == INTERP_DOLLAR_B && i + 1 < n && b[i + 1] == INTERP_LBRACE_B)
+            i += 1
+        }
+    }
+    (i, closed, slot)
+}
+
+/// D467 s6: does the byte after a backslash close one of the three escapes?
+fn backtick_escapes(next u8) -> bool =>
+    next == BACKTICK || next == B_BACKSLASH || next == INTERP_DOLLAR_B
+
+/// How many bytes a backslash at `b[i]` covers inside a backtick body: the
+/// pair when it is one of the three escapes, the lone backslash otherwise
+/// (the sibling of `escape_len`, which reads the quoted alphabet).
+fn backtick_escape_len(b []u8, i int) -> int =>
+    if b[i] == B_BACKSLASH && i + 1 < b.len() && backtick_escapes(b[i + 1]) { 2 } else { 1 }
+
+/// Is the backtick TAGGED -- an identifier right before it on the same line?
+/// The lexer's spelling of the parser's own tag rule (`parse/expr.nv`: a
+/// name, then a backtick literal, `@peek_same_line`), read from the token
+/// just made and the trivia between them: that trivia carries no line break.
+fn backtick_tagged(toks []Token, leading str) -> bool =>
+    toks.len() > 0 && toks[toks.len() - 1].kind == TokenKind.Ident && !leading.contains("\n")

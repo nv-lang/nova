@@ -189,7 +189,7 @@ export fn shape_of_record_decl(decl Node) -> RecordShape {
 /// 2026-08-21 the parser did not read this tail at all and `type Row int` came
 /// back "this is not a form of the language" -- about a form the language has
 /// and the oracle compiles.
-export fn repr_of_decl(decl Node, defs DefTable) -> Option[ReprSpec] {
+fn repr_of_decl(decl Node, defs DefTable) -> Option[ReprSpec] {
     // A POINTER is read as the representation (D214).
     if is_ptr_repr_tail(branch_children(decl)) {
         return Some(ReprSpec { under_decl: no_decl(), is_alias: false, is_ptr: true })
@@ -446,7 +446,7 @@ export fn const_init_at(kids []Node) -> int {
 /// by. An absent name answers `None`: `@` with nothing after it is broken input,
 /// and the checker refuses it by name instead of the registry holding a
 /// signature nobody can require.
-export fn proto_method_name(m Node) -> Option[str] {
+fn proto_method_name(m Node) -> Option[str] {
     mut seen_at = false
     for c in branch_children(m) {
         if c.kind_of() != NodeKind.LeafNode { continue }

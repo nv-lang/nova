@@ -204,7 +204,7 @@ export type BindFault enum
 /// to know whether it was filled positionally — which is what makes the whole
 /// binding answerable per slot, with no buffer.
 #realtime nogc
-export fn positional_run(args []ArgSpec) -> int {
+fn positional_run(args []ArgSpec) -> int {
     mut run = 0
     mut seen_named = false
     for a in args {

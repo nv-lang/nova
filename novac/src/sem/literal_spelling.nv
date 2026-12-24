@@ -111,6 +111,33 @@ export fn literal_as_c_text(s str) -> str {
     quoted_fragment_c_text(s)
 }
 
+/// One piece of a split bare backtick literal, ready for the C chain: the
+/// value's spelling as the inside of a C string literal (quotes not
+/// included) and that value's byte length.
+export type BtPiece value {
+    c_text str /// C literal body
+    blen int /// decoded byte count
+}
+
+/// Every FRAGMENT of a split bare backtick literal (D467 s5-s7), in source
+/// order -- the pieces the interpolation chain appends and the `.len` it
+/// prints. The whole literal's fragments travel together: a multiline body
+/// is read over all of its lines at once, and ONE call answers all pieces.
+export fn backtick_pieces(frags []str) -> []BtPiece {
+    mut out = []BtPiece.new()
+    for v in backtick_values(frags) {
+        out.push(BtPiece { c_text: value_as_c_body(v), blen: v.byte_len() })
+    }
+    out
+}
+
+/// A decoded backtick value as the inside of a C string literal.
+fn value_as_c_body(value str) -> str {
+    consume out = StringBuilder.new()
+    append_c_body(out, value)
+    out
+}
+
 /// A double-quoted interpolation fragment has no delimiters. Its first byte
 /// may itself be a backtick: only a whole token can select D467's raw alphabet.
 export fn quoted_fragment_c_text(s str) -> str =>

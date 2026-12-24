@@ -26,7 +26,7 @@ import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../sem.{leaf_kind, leaf_text, interp_slices, unicode_escape_end, is_backtick_literal}
 
-const BACKTICK_SLOTS_MSG = "outside the subset: live interpolation slots in backtick literals are not compiled yet (D467, 274.14 F1); text-only backticks are compiled"
+const BACKTICK_SLOTS_MSG = "outside the subset: live interpolation slots in a TAGGED backtick literal, or in a backtick nested inside another slot, are not compiled yet (D467 s5, 274.14 F1); a bare backtick is compiled"
 
 /// The escapes the subset knows. Everything else is REFUSED rather than
 /// copied into the C.
@@ -37,6 +37,11 @@ const BACKTICK_SLOTS_MSG = "outside the subset: live interpolation slots in back
 /// spellings, so novac was not free to stay silent: it either translates them
 /// or names them. Naming is what the stage allows, and it is honest.
 fn Checker mut @report_if_bad_escape(kids []Node) -> () {
+    // A BARE BACKTICK split by live slots (D467 s5): every piece of it reads
+    // the raw alphabet (s6), where any byte after a backslash is text -- the
+    // first fragment's opening delimiter speaks for the whole literal. Its
+    // refusals are none; the value door (`sem/backtick.nv`) does the rest.
+    ro raw = is_backtick_interp(kids)
     for c in kids {
         if c.kind_of() != NodeKind.LeafNode { continue }
         // StrFrag (registry #TBD): an interpolated string's literal pieces
@@ -47,7 +52,7 @@ fn Checker mut @report_if_bad_escape(kids []Node) -> () {
         if leaf_kind(c) != TokenKind.StrLit && leaf_kind(c) != TokenKind.StrFrag { continue }
         // D467's raw form has a different, closed escape set. Unknown pairs
         // are literal text there, not invalid double-quoted string escapes.
-        if is_backtick_literal(leaf_text(c)) { continue }
+        if raw || (leaf_kind(c) == TokenKind.StrLit && is_backtick_literal(leaf_text(c))) { continue }
         // D249: a `str` has three diverging lengths, so bytes are asked for
         // through the byte lens -- the same door the lexer uses on the source.
         ro b = leaf_text(c).bytes()
@@ -164,13 +169,21 @@ fn Checker mut @report_if_interpolated(kids []Node) -> () {
             @report_first_leaf_of(kids, BACKTICK_SLOTS_MSG)
             return
         }
-        // Since I2 the lexer splits every top-level interpolation, so a
-        // WHOLE literal with a live slot is a string nested inside another
-        // slot -- one refusal, one name (typing's judge is the backstop).
+        // The lexer splits every top-level BARE interpolation (I2; a bare
+        // backtick since D467 s5), so a WHOLE literal with a live slot is a
+        // TAGGED backtick or a string nested inside another slot -- one
+        // refusal, one name (typing's judge is the backstop).
         @report_first_leaf_of(kids, NESTED_INTERP_MSG)
         return
     }
 }
+
+/// Is this InterpStr a BARE backtick literal? Its first fragment is the one
+/// that carries the opening delimiter. A tagged backtick never gets here:
+/// the lexer keeps it whole.
+fn is_backtick_interp(kids []Node) -> bool =>
+    kids.len() > 0 && kids[0].kind_of() == NodeKind.LeafNode &&
+            leaf_kind(kids[0]) == TokenKind.StrFrag && is_backtick_literal(leaf_text(kids[0]))
 
 /// The brace that opens an interpolation, as a byte.
 const LBRACE u8 = 0x7B     // {

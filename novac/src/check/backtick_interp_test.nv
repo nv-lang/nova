@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/check/backtick_interp_test.nv -- live slots in a backtick.
+//
+// Donor: none -- the tests pin the checker's own reading of D467 s5-s6: a
+//        bare backtick is the default tag and its slots are live; the tag's
+//        parts/args vectors are not compiled yet. No oracle behaviour is
+//        copied here; the runtime values are spec_tests' (standalone/
+//        d467_bare_backtick_interp.nv).
+// Role: check (layer 7) -- module tests for the backtick form at the string
+//       judge: what is compiled, what stays refused and by what name. The
+//       lexer's split is lex_test.nv's; the value door (sem/backtick.nv) is
+//       read here by its exported values, and by the runtime fixture.
+// Used by: scripts/guards/check-novac-module-tests.sh (one batched run).
+// Guarded by: check-novac-module-tests, check-novac-file-size.
+//
+// The helpers (diagnose / diagnose_first_msg) live in check_test.nv, the
+// same module's peer -- module tests compile the folder as one unit. This
+// file exists because that one stood at 998 lines.
+
+module novac.check
+
+import ../sem.{backtick_values}
+
+test "a BARE backtick with live slots is compiled, its raw alphabet untouched (D467 s5-s6)" {
+    // The bare backtick is the default tag (D467 s5): its slots are live and
+    // it glues through Display, exactly like `"..."`. The lexer splits it
+    // into fragments; the string judge reads a fragment by the RAW alphabet
+    // (s6), where any byte after a backslash is text -- `\d` and `\n`
+    // written in a backtick are two characters each, not escapes to refuse.
+    ro bare = "module m\n\nfn f(i int) -> str {\n    `a=\${i} \\d{3} \\n \\\${i} \\\\`\n}\n"
+    assert(diagnose(bare) == 0, "a bare backtick with a live slot must be compiled -- got: ${diagnose_first_msg(bare)}")
+
+    // THE SAME BYTES between double quotes are the quoted alphabet's: `\d`
+    // is an unknown escape there, and the control above must not sweep it in.
+    ro quoted = "module m\n\nfn f(i int) -> str {\n    \"a\\d\${i}\"\n}\n"
+    assert(
+        diagnose_first_msg(quoted).contains("this string escape is not compiled yet"),
+        "the quoted alphabet must still refuse `\\d`, with or without a slot",
+    )
+
+    // The block form with a slot on an indented line: clean here; the margin
+    // is the value door's (sem/backtick.nv), read over every fragment.
+    ro block = "module m\n\nfn f(i int) -> str {\n    `\n        x=\${i}\n          y\n    `\n}\n"
+    assert(diagnose(block) == 0, "a block backtick with a live slot must be compiled -- got: ${diagnose_first_msg(block)}")
+
+    // A Debug slot (D229) inside a bare backtick takes its own route, as in a
+    // quoted literal.
+    ro debug = "module m\n\nfn f(s str) -> str {\n    `v=\${s:?}`\n}\n"
+    assert(diagnose(debug) == 0, "a Debug slot in a bare backtick must be compiled -- got: ${diagnose_first_msg(debug)}")
+
+    // A text-only backtick: no slot, nothing new -- must not regress.
+    ro text_only = "module m\n\nfn f() -> str {\n    `C:\\new\\table \\\${x}`\n}\n"
+    assert(diagnose(text_only) == 0, "a text-only backtick must stay clean -- got: ${diagnose_first_msg(text_only)}")
+}
+
+test "live slots in a TAGGED backtick, and in a backtick NESTED in a slot, stay refused by name (D467 s5)" {
+    // The tag receives two vectors, parts and args; that form is not compiled
+    // yet. The lexer keeps a tagged literal WHOLE, and the whole token is
+    // what this refusal reads -- so compiling the bare form took no refusal
+    // away: the message still names the form and its stage.
+    ro tagged = "module m\n\nfn sql(parts []str, args []int) -> str {\n    parts[0]\n}\n\nfn f(i int) -> str {\n    sql`a=\${i}`\n}\n"
+    assert(diagnose(tagged) > 0, "a tagged backtick with a live slot must stay refused")
+    assert(
+        diagnose_first_msg(tagged).contains("backtick"),
+        "the refusal must still name the form -- got: ${diagnose_first_msg(tagged)}",
+    )
+
+    // One level only: a backtick inside another literal's slot lexes whole
+    // and is refused as nested, bare or not.
+    ro nested = "module m\n\nfn g(s str) -> str {\n    s\n}\n\nfn f(i int) -> str {\n    \"\${g(`a=\${i}`)}\"\n}\n"
+    assert(diagnose(nested) > 0, "a backtick nested in a slot must stay refused")
+    assert(
+        diagnose_first_msg(nested).contains("backtick"),
+        "the nested refusal must still name the form -- got: ${diagnose_first_msg(nested)}",
+    )
+
+    // THE CONTROL: the same nesting with a quoted inner literal and NO slot
+    // in it was and stays legal -- the refusal above is about the slots.
+    ro plain_inner = "module m\n\nfn g(s str) -> str {\n    s\n}\n\nfn f() -> str {\n    \"\${g(\"a\")}\"\n}\n"
+    assert(diagnose(plain_inner) == 0, "a quoted literal without slots nested in a slot must stay clean")
+}
+
+test "the VALUE door of a split block backtick: a whole-line slot keeps its break, a blank line stays, the margin (D467 s6-s7)" {
+    // Read by the door itself (sem/backtick.nv), on the fragments the lexer
+    // makes; the strings below are VALUES, so `\n` here is a real break.
+    // A slot on a line of its own: the break after it belongs to that line.
+    ro solo = backtick_values(["`\n  a\n  ", "\n  b\n  `"])
+    assert(solo.len() == 2 && solo[0] == "a\n" && solo[1] == "\nb\n", "a whole-line slot keeps its break")
+
+    // A blank line inside the block stays, as in the text-only door.
+    ro gap = backtick_values(["`\n  a\n\n  ", "\n  b\n  `"])
+    assert(gap.len() == 2 && gap[0] == "a\n\n" && gap[1] == "\nb\n", "a blank line inside a split block stays")
+
+    // A line that holds only a slot is a CONTENT line: its indent is asked
+    // of the margin (min over the non-blank lines and the closing one).
+    ro mid = backtick_values(["`\n    a\n  ", "\n    b\n    `"])
+    assert(mid.len() == 2 && mid[0] == "  a\n" && mid[1] == "\n  b\n", "a slot's line sets the margin")
+
+    // ... blank line after the slot included, and a closing line shifted
+    // left widens the field, exactly as without a slot.
+    ro wide = backtick_values(["`\n    a\n  ", "\n\n    b\n    `"])
+    assert(wide.len() == 2 && wide[0] == "  a\n" && wide[1] == "\n\n  b\n", "a blank line after a slot stays")
+
+    // The closing backtick right after the content: no trailing break (the
+    // last fragment is the bare closing delimiter).
+    ro tight = backtick_values(["`\n  a\n  b", "`"])
+    assert(tight.len() == 2 && tight[0] == "a\nb" && tight[1] == "", "a tight closing gives no tail")
+
+    // s6: `\``, `\\` and `\$` are one character, any other byte after a
+    // backslash passes as two.
+    ro esc = backtick_values(["`a\\`b\\\\c\\$d\\e", "`"])
+    assert(esc.len() == 2 && esc[0] == "a`b\\c$d\\e" && esc[1] == "", "the three escapes decode, the rest passes")
+
+    // The one-line form: nothing is trimmed and no break is dropped.
+    ro flat = backtick_values(["`a\n b ", " ", "`"])
+    assert(flat.len() == 3 && flat[0] == "a\n b " && flat[1] == " " && flat[2] == "",
+        "a one-line backtick stays as written")
+}
