@@ -11,6 +11,6 @@
       "reviewed": true, "release": false, "repair": false,
       "elapsed_s": 446, "prior_build_s": 189, "prior_checks_s": 258
     }},
-    "expect": {"state":"Gather","outcome":"answer:Gather","data":{"result_code":3,"notice":"Добавить first. Совместимых задач 2. Прошло 446 с, предыдущая сборка 189 с, проверки 258 с."},"open":[],"sent":[]}
+    "expect": {"state":"Gather","outcome":"answer:Gather","data":{"result_code":3,"notice":"Добавить first, second. Совместимых задач 2. Прошло 446 с, предыдущая сборка 189 с, проверки 258 с."},"open":[],"sent":[]}
   }]
 }

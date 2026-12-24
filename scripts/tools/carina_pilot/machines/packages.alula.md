@@ -1,7 +1,7 @@
 # Machine: CarinaPackages
 
 - machine: CarinaPackages
-- revision: 1
+- revision: 2
 - alula_version: 0.35
 - language: en
 
@@ -46,6 +46,8 @@ first_key(keys []str) -> str => keys.fold("", |prev, k| if prev == "" { k } else
 | rows | []PackageRow | [] | — |
 | prior | []PackageRow | [] | — |
 | pending | []PackageRow | [] | — |
+| compiler | []PackageRow | [] | — |
+| progressing | []PackageRow | [] | — |
 | generated | []str | [] | — |
 | built | []str | [] | — |
 | linked | []str | [] | — |
@@ -94,7 +96,13 @@ first_key(keys []str) -> str => keys.fold("", |prev, k| if prev == "" { k } else
 
 | Actions | To |
 |---|---|
-| emitted = length(generated)<br>objects = length(built)<br>links = length(linked)<br>executions = length(ran)<br>correct = length(rows.filter{\|r\| passed(r)})<br>refusals = length(rows.filter{\|r\| clean(r)})<br>mixed = length(found) - refusals<br>qualified = length(completed)<br>closest = pending.fold(-1, \|n, r\| if n < 0 \|\| length(r.codes) < n { length(r.codes) } else { n })<br>lost = prior.filter{\|r\| (r.status != "-" && !listed(ran, r.key)) \|\| (accepted(r) && !listed(completed, r.key)) \|\| (matched(r) && !listed(found, r.key)) \|\| (r.link == "ok" && !listed(linked, r.key)) \|\| (r.obj == "ok" && !listed(built, r.key)) \|\| (r.emit == "c" && !listed(generated, r.key))}.map{\|r\| r.key} | Decide |
+| emitted = length(generated)<br>objects = length(built)<br>links = length(linked)<br>executions = length(ran)<br>correct = length(rows.filter{\|r\| passed(r)})<br>refusals = length(rows.filter{\|r\| clean(r)})<br>mixed = length(found) - refusals<br>qualified = length(completed)<br>closest = pending.fold(-1, \|n, r\| if n < 0 \|\| length(r.codes) < n { length(r.codes) } else { n })<br>lost = prior.filter{\|r\| (r.status != "-" && !listed(ran, r.key)) \|\| (accepted(r) && !listed(completed, r.key)) \|\| (matched(r) && !listed(found, r.key)) \|\| (r.link == "ok" && !listed(linked, r.key)) \|\| (r.obj == "ok" && !listed(built, r.key)) \|\| (r.emit == "c" && !listed(generated, r.key))}.map{\|r\| r.key} | Candidates |
+
+### Candidates — operation
+
+| Actions | To |
+|---|---|
+| compiler = pending.filter{\|r\| listed(r.codes, "E_NOVAC_SUBSET")}<br>progressing = compiler.filter{\|r\| prior.any{\|old\| old.key == r.key && length(old.codes) > length(r.codes)}} | Decide |
 
 ### Decide — fork
 
@@ -103,6 +111,8 @@ first_key(keys []str) -> str => keys.fold("", |prev, k| if prev == "" { k } else
 | length(lost) > 0 | regressions = length(lost)<br>notice = first_key(lost) | Regression |
 | rows.any{\|r\| r.expect != "run" && r.emit == "c"} | notice = first_key(rows.filter{\|r\| r.expect != "run" && r.emit == "c"}.map{\|r\| r.key}) | FalseAccept |
 | qualified == 18 | result_code = 0 | PackageGatePassed |
+| length(progressing) > 0 | notice = first_key(progressing.map{\|r\| r.key}) | Repair |
+| length(compiler) > 0 | notice = first_key(compiler.map{\|r\| r.key}) | Repair |
 | length(pending) > 0 | notice = first_key(pending.filter{\|r\| length(r.codes) == closest}.map{\|r\| r.key}) | Repair |
 | else | notice = first_key(rows.filter{\|r\| !accepted(r)}.map{\|r\| r.key}) | Repair |
 

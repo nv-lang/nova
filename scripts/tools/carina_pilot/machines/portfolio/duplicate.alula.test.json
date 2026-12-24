@@ -1,0 +1,42 @@
+{
+ "kind": "test",
+ "machine": "CarinaPortfolio",
+ "name": "duplicate",
+ "start_at": 1000,
+ "steps": [
+  {
+   "do": "feed",
+   "event": {
+    "kind": "start",
+    "input": {
+     "causes": [
+      {
+       "$record": "Cause",
+       "fields": {
+        "key": "bad",
+        "examples": [
+         "L100",
+         "L100"
+        ],
+        "packages": [],
+        "older": -1,
+        "prior": -1,
+        "remaining": 1,
+        "external": false,
+        "evidence": "report",
+        "compatible": true
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "state": "Invalid",
+    "outcome": "answer:Invalid",
+    "data": {},
+    "open": [],
+    "sent": []
+   }
+  }
+ ]
+}

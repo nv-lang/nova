@@ -1,0 +1,60 @@
+{
+ "kind": "test",
+ "machine": "CarinaPortfolio",
+ "name": "blocked",
+ "start_at": 1000,
+ "steps": [
+  {
+   "do": "feed",
+   "event": {
+    "kind": "start",
+    "input": {
+     "causes": [
+      {
+       "$record": "Cause",
+       "fields": {
+        "key": "same",
+        "examples": [],
+        "packages": [
+         "P18"
+        ],
+        "older": 34,
+        "prior": 34,
+        "remaining": 34,
+        "external": false,
+        "evidence": "report",
+        "compatible": true
+       }
+      },
+      {
+       "$record": "Cause",
+       "fields": {
+        "key": "external",
+        "examples": [
+         "L078"
+        ],
+        "packages": [],
+        "older": 1,
+        "prior": 1,
+        "remaining": 1,
+        "external": true,
+        "evidence": "report",
+        "compatible": true
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "state": "Investigate",
+    "outcome": "answer:Investigate",
+    "data": {
+     "held": 1,
+     "external": 1
+    },
+    "open": [],
+    "sent": []
+   }
+  }
+ ]
+}

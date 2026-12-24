@@ -1,0 +1,61 @@
+{
+ "kind": "test",
+ "machine": "CarinaPortfolio",
+ "name": "opposite",
+ "start_at": 1000,
+ "steps": [
+  {
+   "do": "feed",
+   "event": {
+    "kind": "start",
+    "input": {
+     "causes": [
+      {
+       "$record": "Cause",
+       "fields": {
+        "key": "calls",
+        "examples": [
+         "L086",
+         "L087"
+        ],
+        "packages": [],
+        "older": -1,
+        "prior": -1,
+        "remaining": 1,
+        "external": false,
+        "evidence": "report",
+        "compatible": true
+       }
+      },
+      {
+       "$record": "Cause",
+       "fields": {
+        "key": "other",
+        "examples": [],
+        "packages": [
+         "P06"
+        ],
+        "older": -1,
+        "prior": -1,
+        "remaining": 1,
+        "external": false,
+        "evidence": "report",
+        "compatible": true
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "state": "Plan",
+    "outcome": "answer:Plan",
+    "data": {
+     "primary": "calls",
+     "secondary": "other"
+    },
+    "open": [],
+    "sent": []
+   }
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 # Machine: CarinaWorkload
 
 - machine: CarinaWorkload
-- revision: 1
+- revision: 2
 - alula_version: 0.35
 - language: en
 
@@ -26,7 +26,7 @@ Task { key str, ready bool, compatible bool, needs_binary bool }
 ## Functions
 
 ```alula
-first_key(keys []str) -> str => keys.fold("", |prior, k| if prior == "" { k } else { prior })
+batch_keys(keys []str) -> str => keys.fold("", |prior, k| if prior == "" { k } else { concat(concat(prior, ", "), k) })
 ```
 
 ## Data
@@ -64,7 +64,7 @@ first_key(keys []str) -> str => keys.fold("", |prior, k| if prior == "" { k } el
 | repair \|\| release | notice = "Проверка выпуска или восстановление. Сверяем комплект без добора задач."<br>result_code = 0 | Prepare |
 | length(pending) == 0 | notice = "Нет совместимых задач без зависимости от нового компилятора. Готовим один комплект."<br>result_code = 0 | Prepare |
 | elapsed_s - prior_build_s >= prior_checks_s | notice = "Истекло время накопления. Передаём общее дерево на проверку комплекта."<br>result_code = 0 | Prepare |
-| else | notice = "Добавить ${first_key(pending)}. Совместимых задач ${length(pending)}. Прошло ${elapsed_s} с, предыдущая сборка ${prior_build_s} с, проверки ${prior_checks_s} с."<br>result_code = 3 | Gather |
+| else | notice = "Добавить ${batch_keys(pending)}. Совместимых задач ${length(pending)}. Прошло ${elapsed_s} с, предыдущая сборка ${prior_build_s} с, проверки ${prior_checks_s} с."<br>result_code = 3 | Gather |
 
 ### Hold — end
 
