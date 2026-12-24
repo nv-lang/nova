@@ -151,3 +151,18 @@ test "an index of another type than `int` and a newtype re-wrapped are LANGUAGE 
     ro (ok, _) = compile_to_c("type Row int\nfn main() {\n println(Row(7) as int)\n}", std)
     assert(ok.len() == 0, messages(ok))
 }
+
+test "D423: overflowing integer methods return the same width and a flag" {
+    for op in []str.of("add", "sub", "mul") {
+        ro head = "fn f(x u8) -> (u8, bool) => x.overflowing_${op}"
+        ro entry = "fn main() Io {\n ro (n, flag) = f(4)\n println(n as int)\n println(flag)\n}"
+        ro (ds, c) = compile_to_c("${head}(1)\n${entry}\n", std_decls())
+        assert(ds.len() == 0, messages(ds))
+        assert(c.contains("__builtin_${op}_overflow(a, b, &r.f0)"))
+        for bad in []str.of("()", "(1, 2)", "(rhs: 1)", "(1 as u16)", "(256)") {
+            ro (errors, out) = compile_to_c("${head}${bad}\n${entry}\n", std_decls())
+            assert(errors.len() > 0, bad)
+            assert(out == "")
+        }
+    }
+}
