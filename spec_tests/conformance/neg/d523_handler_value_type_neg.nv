@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
 // D523 §2: the value to the right of `=` in `with` is checked by the
-// checker. An `int` bound name is none of the four handler-value forms
-// (D31 lambda, handler literal, `Effect[..]` value, function value), so
-// the refusal happens before codegen -- the value used to reach the
-// emitter unchecked.
+// checker. An `int` bound name is none of the three handler-value forms
+// (D31 lambda, handler literal, `Effect[..]` value), so the refusal happens
+// before codegen -- the value used to reach the emitter unchecked.
 //
 // EXPECT_COMPILE_ERROR E_HANDLER_VALUE_TYPE
 
@@ -12,7 +11,7 @@ module neg.d523_handler_value_type_neg
 
 fn main() Io -> () {
     ro not_a_handler = 42
-    // nova:expect E_HANDLER_VALUE_TYPE -- an `int` is neither a lambda, nor a literal, nor `Effect[..]`, nor a function (D523 §1)
+    // nova:expect E_HANDLER_VALUE_TYPE -- an `int` is neither a lambda, nor a literal, nor `Effect[..]` (D523 §1)
     with Fail[int] = not_a_handler {
         ro _ = 1
     }

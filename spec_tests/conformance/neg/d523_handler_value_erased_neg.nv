@@ -10,7 +10,7 @@
 module neg.d523_handler_value_erased_neg
 
 fn install[H](h H) {
-    // nova:expect E_HANDLER_VALUE_TYPE -- a generic value is erased (void*): not a lambda, a literal, `Effect[..]` or a function (D523 §1)
+    // nova:expect E_HANDLER_VALUE_TYPE -- a generic value has no concrete type here: not a lambda, a literal or `Effect[..]` (D523 §1)
     with Fail[int] = h {
         throw 1
     }

@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Registry 221.1 №2622, D523 §1: a function bound before the `with` is not
+// a handler. `ro h = fn(e int) -> never { ... }` is a function value; the
+// checker refuses it at the install, before code generation. Until D523 the
+// install wrote its link fields through the 16-byte closure object (into the
+// next object of the Boehm heap), and a throw called the closure's `env`
+// word as code. A precomputed handler is a handler literal bound to a name.
+//
+// EXPECT_COMPILE_ERROR E_HANDLER_VALUE_TYPE
+
+module neg.d523_handler_value_fn_neg
+
+fn main() Io -> () {
+    ro h = fn(e int) -> never { panic("not a handler: ${e}") }
+    // nova:expect E_HANDLER_VALUE_TYPE -- a function bound before the block is not a handler: write `effect Fail[int] { .. }` (D523 §1)
+    with Fail[int] = h {
+        throw 7
+    }
+}

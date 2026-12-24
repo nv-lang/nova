@@ -6816,6 +6816,86 @@ fn returned_row(&self) -> RetVerdict {
         }
     }
 
+    /// D441 §5 №168, with D523: a handler is passed to a function as an
+    /// `Effect[..]` parameter, and the callee installs that parameter around
+    /// a fiber boundary. The parameter has no row of its own, so the install
+    /// is judged at every call: a written argument with the row of its
+    /// actual, judged here; a parameter left to its default with the row of
+    /// the default's expression, the callee's own. A handler literal that
+    /// holds a `mut` capture without `#share` is marked `Exclusive`, exactly
+    /// as at a direct install (`judge_handler`). A callee without a frame
+    /// here (another module) and an actual without a known row are not
+    /// judged -- the same under-approximation as a direct install. Only the
+    /// callee's own `with` sites are judged, never its calls: no recursion.
+    fn check_handler_arguments(&mut self, func: &Expr, call: &Expr) {
+        let Some(fd) = self.cx.targets.get(&func.id).copied() else { return };
+        let ExprKind::Call { args, trailing, .. } = &call.kind else { return };
+        let key = std::ptr::from_ref(fd) as usize;
+        let Some(frame) = self.cx.frame_of.get(&key).copied() else { return };
+        let sites = &self.cx.all[frame].sites;
+        let mut callee = self.for_frame(frame);
+        // The `Effect[..]` parameters the callee installs around a boundary.
+        let mut installs: Vec<(usize, &'a Expr, WithId)> = Vec::new();
+        for site in sites {
+            let Site::Handler { handler, with } = site else { continue };
+            let ExprKind::Ident(name) = &handler.kind else { continue };
+            let Some(di) = callee.decl_at(name, handler.span.start) else { continue };
+            let Some(param) = fd.params.get(di) else { continue };
+            if effect_name(&param.ty) != Some("Effect") { continue; }
+            if !sites.iter().any(|s| matches!(s, Site::Boundary { withs } if withs.contains(with))) {
+                continue;
+            }
+            installs.push((di, handler, *with));
+        }
+        if installs.is_empty() {
+            return;
+        }
+        let is_install = |index: usize| installs.iter().any(|(di, _, _)| *di == index);
+        // Where each written handler argument stands: the refusal is
+        // reported at the callee's install, the argument is its note.
+        let mut written: HashMap<usize, Span> = HashMap::new();
+        for (pos, arg) in args.iter().enumerate() {
+            if arg.is_spread() {
+                break;
+            }
+            let Some(index) = Self::parameter_index(fd, pos, arg) else { continue };
+            if !is_install(index) { continue; }
+            let Some(row) = self.row_of_expr(arg.expr(), 1) else { continue };
+            callee.actuals.insert(index, row);
+            written.insert(index, arg.expr().span);
+        }
+        for (index, _, value) in Self::default_args(fd, args, trailing.is_some()) {
+            if !is_install(index) { continue; }
+            if let Some(row) = callee.row_of_expr(value, 1) {
+                callee.actuals.insert(index, row);
+            }
+        }
+        for (index, handler, with) in installs {
+            if !callee.actuals.contains_key(&index) {
+                continue;
+            }
+            callee.judge_handler(handler, with);
+            for mut d in std::mem::take(&mut callee.errors) {
+                if let Some(at) = written.get(&index) {
+                    let name = fd.params.get(index).map(|p| p.name.as_str()).unwrap_or("?");
+                    d = d.with_note_at(format!("the handler this call passes as `{name}`"), *at);
+                }
+                // Two calls of one install with the same argument text are
+                // one finding, reported once.
+                let same = |e: &crate::diag::Diagnostic, d: &crate::diag::Diagnostic| {
+                    e.span == d.span
+                        && e.message == d.message
+                        && e.notes.iter().map(|n| (n.span, n.message.as_str()))
+                            .eq(d.notes.iter().map(|n| (n.span, n.message.as_str())))
+                };
+                if self.errors.iter().any(|e| same(e, &d)) {
+                    continue;
+                }
+                self.errors.push(d);
+            }
+        }
+    }
+
     fn check_installed(&mut self, sites: &[Site<'a>], withs: &[WithId]) {
         for w in withs {
             if let Some(Site::Handler { handler, with }) =
@@ -6966,6 +7046,7 @@ fn returned_row(&self) -> RetVerdict {
                     if let ExprKind::Call { args, .. } = &call.kind {
                         self.check_contract(func, args, *trailing_fn);
                     }
+                    self.check_handler_arguments(func, call);
                 }
             }
         }

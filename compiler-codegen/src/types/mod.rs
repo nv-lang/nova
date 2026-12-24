@@ -4813,6 +4813,14 @@ struct TypeCheckCtx<'a> {
     /// and rule-3 (explicit `test_access` list check on the TestDecl itself).
     /// Set/cleared via `TestBlockGuard` RAII on `Item::Test` entry/exit.
     in_test_block: std::cell::Cell<bool>,
+    /// Registry 221.1 №2650 (D61 §6): `interrupt` has a `with` block to
+    /// yield to only inside a handler operation -- a method of a handler
+    /// literal, or the lambda a `with` installs. True while `f1` checks one.
+    in_handler_op: std::cell::Cell<bool>,
+    /// The expression about to be checked is the handler of a `with`
+    /// binding and is a closure: that closure is a handler operation. Said
+    /// by the `With` arm, consumed by the next closure in `f1_expr_expected`.
+    handler_position: std::cell::Cell<bool>,
     /// Plan 124.6 (D224 §4): the `test_access` list from the *current* test
     /// block (populated from `TestDecl.test_access`). Non-empty only when
     /// `in_test_block` is true. Cleared on exit via `TestBlockGuard`.
@@ -4892,9 +4900,6 @@ struct TypeCheckCtx<'a> {
     /// and the names `let`-bound to such literals, innermost last (cut on block exit).
     handler_lit_sites: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(ResolvedType, crate::diag::Span)>>>,
     handler_lit_bindings: std::cell::RefCell<Vec<(String, crate::ast::ExprId)>>,
-    /// D523 §4: the `interrupt` spans of a precomputed fn bound to a name
-    /// (`ro h = fn(e int) -> never { ... }`), innermost last (cut on block exit).
-    handler_fn_sites: std::cell::RefCell<Vec<(String, Vec<crate::diag::Span>)>>,
     select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
     /// Return values of the current light closure, scoped by f1_expr_expected.
     light_returns: std::cell::RefCell<Option<light_returns::LightReturns>>,
@@ -6009,6 +6014,8 @@ impl<'a> TypeCheckCtx<'a> {
             file_modules: std::cell::RefCell::new(std::collections::HashMap::new()),
             type_method_map,
             in_test_block: std::cell::Cell::new(false),
+            in_handler_op: std::cell::Cell::new(false),
+            handler_position: std::cell::Cell::new(false),
             test_block_test_access: std::cell::RefCell::new(Vec::new()),
             type_pub_to,
             // Plan 162.1 Step 2: default build uses empty sig_table; callers
@@ -6041,7 +6048,6 @@ impl<'a> TypeCheckCtx<'a> {
             resolved_types_buf: std::cell::RefCell::new(HashMap::new()),
             handler_lit_sites: std::cell::RefCell::new(HashMap::new()),
             handler_lit_bindings: std::cell::RefCell::new(Vec::new()),
-            handler_fn_sites: std::cell::RefCell::new(Vec::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
             light_returns: Default::default(),
             light_bindings: Default::default(),
@@ -10898,8 +10904,6 @@ impl<'a> TypeCheckCtx<'a> {
         self.seed_channel_bare_send_hints(b, scope);
         // №2357: handler-literal bindings of this block end with it, like its names.
         let handler_bindings_mark = self.handler_lit_bindings.borrow().len();
-        // D523 §4: precomputed-fn bindings end with their block the same way.
-        let handler_fn_mark = self.handler_fn_sites.borrow().len();
         let light_mark = self.light_bindings.borrow().len();
         for s in &b.stmts {
             self.f1_stmt(s, gs, scope, errors);
@@ -10909,7 +10913,6 @@ impl<'a> TypeCheckCtx<'a> {
             self.f4_check_value(t, scope, errors);
         }
         self.handler_lit_bindings.borrow_mut().truncate(handler_bindings_mark);
-        self.handler_fn_sites.borrow_mut().truncate(handler_fn_mark);
         self.light_bindings.borrow_mut().truncate(light_mark);
         for (n, prev) in snapshot {
             match prev {
@@ -12608,10 +12611,27 @@ impl<'a> TypeCheckCtx<'a> {
             | ExprKind::ClosureFull(_) | ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. }
             | ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Blocking(_));
         let mut walk = || self.f1_expr_inner(e, gs, scope, errors, expected);
+        // Registry 221.1 №2650 (D61 §6): a nested body owns its `interrupt`
+        // context. A handler literal is handler operations, every method of
+        // it. A closure is one only when a `with` installs this very
+        // expression (`handler_position`, said by the `With` arm); of any
+        // other position it is a function of its own, whatever encloses it.
+        // A task body inherits: it is written inside the operation.
+        let context = match &e.kind {
+            ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. } => Some(true),
+            ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) => {
+                Some(self.handler_position.replace(false))
+            }
+            _ => None,
+        };
+        let outer_in_handler_op = context.map(|c| self.in_handler_op.replace(c));
         if boundary {
             self.f1_nested_body(walk);
         } else {
             walk();
+        }
+        if let Some(outer) = outer_in_handler_op {
+            self.in_handler_op.replace(outer);
         }
         if !self.sig.gen_declarations.is_empty() && matches!(e.kind, ExprKind::Call { .. }) {
             self.check_gen_call(e, errors);
@@ -16427,6 +16447,20 @@ impl<'a> TypeCheckCtx<'a> {
                 self.check_throw_payload(inner, gs, scope, errors);
             }
             ExprKind::Interrupt(opt) => {
+                // Registry 221.1 №2650 (D61 §6): `interrupt v` is the result
+                // of a `with` block, so it is valid inside a handler
+                // operation only. Elsewhere code generation had no frame to
+                // jump to and the build died in C (or the value was lost).
+                if !self.in_handler_op.get() {
+                    errors.push(Diagnostic::new(
+                        "[E_INTERRUPT_OUTSIDE_HANDLER] `interrupt` is valid only inside a handler \
+                         operation: a method of a handler literal, or the lambda a `with` installs \
+                         (D61 §6). This one is in a function or a closure of its own -- there is \
+                         no `with` block for its value to be the result of."
+                            .to_string(),
+                        e.span,
+                    ));
+                }
                 if let Some(e) = opt {
                     self.f1_expr(e, gs, scope, errors);
                 }
@@ -16438,7 +16472,14 @@ impl<'a> TypeCheckCtx<'a> {
             // ниже. Спуск делает две формы одной.
             ExprKind::With { bindings, body } => {
                 for b in bindings {
+                    // Registry 221.1 №2650: a closure installed here is a
+                    // handler operation (D31); the closure arm reads the mark.
+                    self.handler_position.replace(matches!(
+                        b.handler.kind,
+                        ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_)
+                    ));
                     self.f1_expr(&b.handler, gs, scope, errors);
+                    self.handler_position.replace(false);
                     fail_handler::check(b, &self.resolved_types_buf.borrow(), errors);
                     // D523 §2: the type of a handler value that is neither a
                     // D31 lambda nor a literal -- before codegen.

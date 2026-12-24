@@ -131,6 +131,10 @@ Each interrupt value must be compatible with `IRT`. Inference applies
 to inline literals and local functions. A public function returning
 a handler that can interrupt must specify `IRT` in its signature.
 A factory returning an interrupting handler as `Effect[E]` triggers `E_EFFECT_NEVER_INTERRUPTS`. An exit incompatible with the `with` result triggers `E_INTERRUPT_WITH_TYPE`. D68 · D87
+`interrupt` belongs to a handler operation: a method of a handler literal,
+or the lambda a `with` installs. Anywhere else -- an ordinary function, a
+method, a closure of its own, a module-level binding -- it is refused with
+`E_INTERRUPT_OUTSIDE_HANDLER`. D61
 
 ## Effects in the standard library
 
@@ -164,16 +168,17 @@ The launch checks compatibility. Reuse the command with fresh resources.
 Custom `Fs` and `Proc` handlers must implement the new operations in D492.
 Existing calls to `cmd.start()` remain valid.
 
-A handler can also be a function value bound before the `with` block, as
-in `ro h = fn(e int) -> never { … }`. It handles an effect with exactly one
-operation, and its parameters and result must fit that operation. The
-checker rejects any other handler value before code generation: a value of
-another type (`E_HANDLER_VALUE_TYPE`), a function for an effect with a
-different number of operations (`E_HANDLER_VALUE_OP`), a mismatching
-signature (`E_HANDLER_VALUE_SIG`), or `interrupt` inside the precomputed
-function (`E_INTERRUPT_IN_HANDLER_VALUE`)
-([D523](decisions/04-effects.md#current-d523)). Each `with` install keeps its
-own link fields, so one handler value shared by two fibers works in both.
+A handler value other than a lambda or a literal must have the type
+`Effect[E]` or `Effect[E, IRT]`. A function bound before the `with` block, as
+in `ro h = fn(e int) -> never { … }`, is not a handler: write a handler
+literal `effect E { … }` and pass it as `Effect[E]`. The checker rejects
+every other handler value before code generation
+(`E_HANDLER_VALUE_TYPE`) ([D523](decisions/04-effects.md#current-d523)).
+Each `with` install keeps its own link fields, so one `Effect[Fail]` value
+shared by two fibers works in both.
+The capture rule of D441 is also judged where a handler passed as `Effect[E]` is
+installed by the callee.
+
 
 ## Effects in function types
 

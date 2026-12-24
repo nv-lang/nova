@@ -815,6 +815,10 @@ In the handler type `Effect[E, T]`, `T` specifies the type of the
 `interrupt` value, which must be compatible with the block result.
 `Effect[E]` means `Effect[E, never]` and rules out this exit.
 The diagnostics are `E_EFFECT_NEVER_INTERRUPTS` for such a factory and `E_HANDLER_DEAD_CODE` for code after the exit. D87 · [D61](decisions/04-effects.md#current-d61) · [D434](decisions/04-effects.md#current-d434) ·
+`interrupt` is valid only inside a handler operation: a method of a handler
+literal, or the lambda a `with` block installs. Anywhere else it is refused
+with `E_INTERRUPT_OUTSIDE_HANDLER`.
+
 [Executable example](effects.md#declaring-and-handling-effects).
 
 ## Restricting effects
