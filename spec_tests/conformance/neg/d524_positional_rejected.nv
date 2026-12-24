@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// EXPECT_COMPILE_ERROR expected identifier
+// EXPECT_COMPILE_ERROR expected identifier, got int literal
 // D524 section 2: a declared attribute has no positional argument.
 module neg.d524_positional_rejected
 
 import spec_tests.conformance.d520_support.ui.{Ui}
 
 type Task {
+    // nova:expect expected identifier, got int literal -- D524 section 2: a declared attribute has no positional argument
     #ui(1)
     title str
 }
