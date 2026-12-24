@@ -536,6 +536,14 @@ fn Ctx @field_layout_ready(t TyId) -> bool {
     if !is_ty(t) { return false }
     ro kind = @tys.kind_of(t)
     if kind == TypeKind.TkPrim { return !is_any_ty(@tys, t) && !is_never_ty(@tys, t) }
+    if kind == TypeKind.TkApp {
+        // Vec fields borrow the exact shell layout. A forward name alone
+        // cannot establish storage, nor can a different specialization.
+        if !@tys.is_concrete(t) || !declared_vector(@, t) { return false }
+        ro elem = @tys.arg(t, 0)
+        return @tys.kind_of(elem) == TypeKind.TkPrim && @field_layout_ready(elem) &&
+            @c_name_body_defined(c_struct(@, t))
+    }
     if kind == TypeKind.TkPtr {
         ro target = @tys.arg(t, 0)
         if @tys.kind_of(target) == TypeKind.TkPrim { return @field_layout_ready(target) }
