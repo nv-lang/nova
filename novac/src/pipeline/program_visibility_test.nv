@@ -4,7 +4,7 @@
 
 module novac.pipeline
 
-import ../sem.{InteropTable, EmbedTable}
+import ../sem.{InteropTable, EmbedTable, effect_vtable_c}
 import ../diag.{Diagnostic}
 
 /// Each text is a separate module. Keep every import edge when selecting the
@@ -97,4 +97,12 @@ fn main() Io -> () {\n    with Meter = make(42) { println(Meter.get()) }\n}"
     ro owner = "module app.meter\nexport type Meter effect { fn get() -> int }\n\
 export fn make(n int) -> Effect[Meter] => effect Meter { get() -> int => n }"
     assert_program_access(paths, []str.of(entry, owner), "")
+    ro (ds, c) = compile_test_program(paths, []str.of(entry, owner))
+    assert(ds.len() == 0, messages(ds))
+    ro vt = effect_vtable_c("Meter")
+    mut definitions = 0
+    for line in c.lines() {
+        if line.contains("} ${vt};") { definitions += 1 }
+    }
+    assert(definitions == 1)
 }
