@@ -76,6 +76,23 @@ if [[ -e $home/$thread.native ]]; then
 fi
 if [[ $previous == /* && -s $previous/accepted && -s $previous/native.decision ]]; then
     awk -F "\t" '$1=="next" && NF==2 {print "input/native_gate\t" $2}' "$previous/native.decision" >> "$root/focus.facts"
+    if [[ -e $previous/packages.decision ]]; then
+        # Transfer evidence only. CarinaFocus chooses the next phase.
+        awk -F '\t' '
+            NR==FNR { if (FNR>1) paths[$1]=$2; next }
+            $1=="next" && NF==2 && $2~/^[A-Za-z]+$/ { outcome=$2; decisions++ }
+            NF==1 && /^P[0-9][0-9]$/ { id=$1; keys++ }
+            $1=="qualified" && NF==2 && $2~/^[0-9]+$/ { count=$2; counts++ }
+            END {
+                if (decisions!=1 || counts!=1 || keys>1 || (keys && !(id in paths))) exit 2
+                print "input/package_result\t" outcome
+                print "package_count\t" count
+                if (keys) {
+                    print "input/package_key\t" id
+                    print "input/package_path\t" paths[id]
+                }
+            }' "$here/packages-18.tsv" "$previous/packages.decision" >> "$root/focus.facts"
+    fi
 fi
 printf 'input/owner\t%s\n' "$thread" >> "$root/focus.facts"
 PILOT_QUEUE="${session:-}" "$pilot" --publish "$here/machines/focus.alula.md" "$here/registry/focus.md" "$root/focus.facts" \

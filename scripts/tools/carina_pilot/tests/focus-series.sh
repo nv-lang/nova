@@ -82,6 +82,25 @@ root=$home/bad_native
 mkdir "$root"
 if "$here/focus.sh" snapshot; then exit 1; fi
 mv "$thread.native" invalid.native
+echo revision > previous/accepted
+printf 'next\tNativeGatePassed\n' > previous/native.decision
+printf 'qualified\t0\nP18\nnext\tRepair\n' > previous/packages.decision
+check package Completed
+grep -Fq 'P18 (nova-postgres/examples/smoke/src/main.nv)' package/focus.message
+grep -Fq 'L001' package/focus.message
+printf 'qualified\t4\nP06\nnext\tRegression\n' > previous/packages.decision
+check lost_package Completed
+grep -Fq 'Regression' lost_package/focus.message
+grep -Fq 'P06' lost_package/focus.message
+printf 'qualified\t17\nnext\tPackageGatePassed\n' > previous/packages.decision
+root=$home/incomplete
+mkdir "$root"
+if "$here/focus.sh" snapshot; then exit 1; fi
+printf 'qualified\t18\nnext\tPackageGatePassed\n' > previous/packages.decision
+check release Completed
+grep -Fq 'Linux и Windows' release/focus.message
+rm previous/accepted previous/native.decision previous/packages.decision
+echo 'PASS package repair, regression, incomplete receipt and release gates'
 echo "PASS native priority on restart and after emit, unknown key refused"
 echo 'PASS focus evidence, persistence and plan enforcement'
 awk -F '\t' -v OFS='\t' '$1=="L001" {$7=1;print}' "$tsv" > duplicate
