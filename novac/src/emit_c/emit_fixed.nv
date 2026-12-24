@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: rustc_middle `ty::TyKind::Array` -- a fixed array is a TERM of the
+//   type (length and element), copied like any other value type; NOT taken:
+//   const generics (the length is a plain integer here, never a parameter).
+// Role: layer emit_c -- the C emission of a D27 `[N]T` value: the wrapper
+//   struct `typedef struct W { T data[N]; } W;`, the literal, the element
+//   read and write through the runtime's bounds door.
+// Used by: emit_c.nv (the declaration sweep), emit_decls.nv (a field's
+//   wrapper before its holder), emit_literals.nv, emit_place.nv,
+//   emit_expr.nv (the literal, the store, the index and the accessors).
+// Guarded by: check-novac-branch-complete.py, check-novac-ice-messages.py,
+//   check-novac-file-size.py.
+//
+// The term arrives from the types wave: `TypeKind.TkFixed`, `fixed_len(t)` is
+// N, `arg(t, 0)` is the element, and `c_struct` / `c_type` both spell the
+// wrapper's name. This file decides no layout: it prints what those doors say.
+
+module novac.emit_c
+
+import ../tree.{Node, NodeKind}
+import ../diag.{ice}
+import ../sem.{FnRow, c_type, c_struct, carrier_of, decl_index_of_ty, is_value_record, branch_children}
+import ../sem.{leaf_text, field_range_of, raw_frow, no_frow, variant_range_of, raw_vrow, no_vrow}
+import ../types.{TyId, is_ty, no_ty}
+import ../builtins.{TypeKind, VEC_LEN_METHOD}
+import ../lower.{StoreStmt, no_local}
+
+/// The receiver name of the address accessor (D440). A constant here until
+/// `builtins` owns it beside `VEC_LEN_METHOD`.
+const FIXED_PTR_METHOD = "ptr"
+
+/// The fixed-array term a type is CARRIED as -- newtypes peeled, exactly as a
+/// value is carried -- or `no_ty()` when the type is not a fixed array.
+fn Emitter @fixed_of(t TyId) -> TyId {
+    if !is_ty(t) { return no_ty() }
+    ro c = carrier_of(@ctx, t)
+    if @ctx.tys.kind_of(c) != TypeKind.TkFixed { return no_ty() }
+    c
+}
+
+/// Is this wrapper already printed -- by an earlier unit of the program
+/// (`skip`), by this one (`made`), or by the shell?
+fn Emitter @fixed_out(t TyId) -> bool {
+    ro name = c_struct(@ctx, t)
+    if @skip.has(name) { return true }
+    if @made.contains(name) { return true }
+    @ctx.c_name_body_defined(name)
+}
+
+/// Print the wrapper of `t` once: its element's own body first, then one
+/// line `typedef struct W { T data[N]; } W;`.
+///
+/// COMPLETENESS: a pointer to anything needs only the name, which pass 1 of
+/// the declarations wrote; a value embedded in `data` needs its BODY, and the
+/// holder's order (`dep_done`) waits for exactly the terms that recurse here:
+/// another fixed array, a declared value record, an instance of a generic
+/// value record, a structural term, an option. Each is asked through the door
+/// that prints it elsewhere, guarded against a second copy.
+fn Emitter mut @ensure_fixed(t TyId) -> () {
+    if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkFixed { return }
+    if !@ctx.tys.is_concrete(t) { return }
+    if @fixed_out(t) { return }
+    @made.push(c_struct(@ctx, t))
+    ro et = carrier_of(@ctx, @ctx.tys.arg(t, 0))
+    if @ctx.tys.kind_of(et) == TypeKind.TkFixed {
+        @ensure_fixed(et)
+    } else if @is_option_inst(et) {
+        mut fwd = []str.new()
+        @emit_option_typedef(et, fwd)
+    } else if @ctx.tys.kind_of(et) == TypeKind.TkApp && is_value_record(@ctx, et) {
+        // An INSTANCE of a generic value record lies inline too, and its
+        // struct is written only in the instance sweep, after this one: it
+        // goes first, through the door that prints it there.
+        mut done = []TyId.new()
+        @emit_instance_struct_of(et, done)
+    } else if @ctx.tys.kind_of(et) == TypeKind.TkApp {
+        // A pointer element still needs the name before its array wrapper.
+        mut names = []str.new()
+        @instance_forward_of(et, names)
+    } else if is_value_record(@ctx, et) && decl_index_of_ty(@ctx, et) < 0 {
+        // A structural term has no declaration to wait for: its body goes
+        // first, through the door that prints it in pass 3.
+        mut fwd = []str.new()
+        @emit_one_structural_typedef(et, fwd)
+    } else {
+        // A primitive, a pointer, a heap record or sum, or a declared value
+        // record: its body is this unit's, printed before this sweep, or
+        // waited for by the holder's order.
+    }
+    ro name = c_struct(@ctx, t)
+    ro ec = c_type(@ctx, @ctx.tys.arg(t, 0))
+    @open_once(name)
+    @body.append("typedef struct ${name} { ${ec} data[${@ctx.tys.fixed_len(t)}]; } ${name};\n")
+    @close_once()
+}
+
+/// Every fixed array the unit names, each once: the types its bodies were
+/// typed with, the fields and payloads of its declarations, and every
+/// parameter and result of every REACHED callable row -- a type that stands
+/// in a signature alone still needs its wrapper before the prototypes.
+fn Emitter mut @emit_fixed_typedefs(insts []Instantiation) -> () {
+    for t in @fixed_candidates(insts) {
+        @ensure_fixed(t)
+    }
+}
+
+/// The candidates of the sweep above, duplicates welcome: `@ensure_fixed`
+/// answers "already out" for the second one.
+fn Emitter @fixed_candidates(insts []Instantiation) -> []TyId {
+    mut ts = @unit_types(insts)
+    for inst in insts {
+        ts.push(inst.ret_id)
+        for param in inst.ptypes { ts.push(param.type_id) }
+    }
+    for d in @ctx.foreign_types_cnt..@ctx.types.len() {
+        ro td = @ctx.types[d]
+        ro frange = field_range_of(td) ?? (no_frow(), 0)
+        for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {
+            ts.push(@ctx.fields.rows[j].type_id)
+        }
+        ro vrange = variant_range_of(td) ?? (no_vrow(), 0)
+        for v in raw_vrow(vrange.0)..raw_vrow(vrange.0) + vrange.1 {
+            ro vd = @ctx.variant_rows[v]
+            for k in 0..vd.payload_cnt {
+                ts.push(@ctx.payload_types[vd.payload_off + k])
+            }
+        }
+    }
+    // A REACHED callable only: an unused declaration prints no signature, so
+    // it asks for no wrapper (its type is printed nowhere).
+    for r in 0..@ctx.fns.rows.len() {
+        if !@reach.has(FnRow(r)) { continue }
+        ro fd = @ctx.fns.rows[r]
+        ts.push(fd.ret_id)
+        for i in 0..fd.param_cnt {
+            ts.push(@ctx.fns.params[fd.param_off + i].type_id)
+        }
+    }
+    ts
+}
+
+/// The element's ADDRESS into the pointer `p`, the receiver and the index
+/// each computed once and the bounds asked once: the receiver is printed
+/// from the tree.
+/// Every later read and write of the element goes through `(*p)`.
+fn Emitter mut @emit_fixed_addr(recv Node, index Node, t TyId, p str) -> () {
+    ro ec = c_type(@ctx, @ctx.tys.arg(t, 0))
+    @body.append("void *${p}_base = (void*)((")
+    @emit_expr(recv)
+    @body.append(").data); ${ec} *${p} = nova_fixarr_idx_chk(${p}_base, (")
+    @emit_expr(index)
+    @body.append("), ${@ctx.tys.fixed_len(t)}, sizeof(${ec})); ")
+}
+
+/// `xs[i]` as a value: the checked read, the receiver and the index each
+/// printed once.
+fn Emitter mut @emit_fixed_index(kids []Node, t TyId) -> () {
+    ro ec = c_type(@ctx, @ctx.tys.arg(t, 0))
+    @body.append("(*(${ec}*)nova_fixarr_idx_chk((void*)((")
+    @emit_expr(kids[0])
+    @body.append(").data), (")
+    @emit_expr(kids[2])
+    @body.append("), ${@ctx.tys.fixed_len(t)}, sizeof(${ec})))")
+}
+
+/// `xs[i] = v` / `xs[i] op= v` on a fixed array (D27): the receiver once, in
+/// place -- the checker refuses a receiver that is not a place
+/// (`check/fixed_array.nv`), so no copy is ever written here --, the index
+/// once after the receiver, the element's address once with one bounds check,
+/// then the value -- a compound store reads and writes through that one
+/// address, so an element reached through a nested index is never computed twice.
+fn Emitter mut @emit_fixed_store(st StoreStmt, built Option[str], base Node) -> () {
+    ro kids = branch_children(base)
+    ro t = @fixed_of(@out.type_of(kids[0].id_of()))
+    ro p = "_novac_tmp_p${@fresh_uniq()}"
+    ro place = "(*${p})${@value_field_path(st.target, base)}"
+    @body.append("    { ")
+    @emit_fixed_addr(kids[0], kids[2], t, p)
+    @body.append("${place} = ")
+    match st.op {
+        Set => {
+            match built {
+                Some(v) => @body.append(v)
+                None => @emit_store_src(st)
+            }
+        }
+        Update(op) => {
+            ro row = @arith_row(@out.type_of(st.src.id_of()))
+            ro form = c_binary_form(op, row)
+            if is_call_form(op, is_float_row(row)) {
+                @body.append("${form}(${place}, ")
+                @emit_store_src(st)
+                @body.append(")")
+            } else {
+                @body.append("(${place} ${form} ")
+                @emit_store_src(st)
+                @body.append(")")
+            }
+        }
+    }
+    @body.append("; ")
+    @body.append("}\n")
+}
+
+/// `[e0, ..]` where a `[N]T` is expected: zeroed, then one assignment per
+/// element in written order -- not a compound literal, whose initializer
+/// order C leaves unspecified. A spread or a named element is refused by the
+/// checker (D27); the count is its decision too, asserted and never repaired.
+fn Emitter mut @emit_fixed_lit(elems []Node, t TyId) -> str {
+    ro ct = c_type(@ctx, t)
+    ro tmp = "_novac_tmp_t${@fresh_uniq()}"
+    @body.append("    ${ct} ${tmp} = (${ct}){0};\n")
+    mut k = 0
+    for e in elems {
+        if e.kind_of() == NodeKind.ArraySpread || e.kind_of() == NodeKind.NamedArg {
+            ice("emit_c: a spread or a named element in a fixed array literal reached emission -- D27 refuses it")
+        } else {
+            // An element: stored below.
+        }
+        @hoist_array_lits(e)
+        if @diverges(e) {
+            // A diverging element: computed, the slot left zeroed (registry 1792).
+            @emit_diverging_stmt(e)
+        } else {
+            @body.append("    ${tmp}.data[${k}] = ")
+            ro hl = @lo.ir.local_of_node(e.id_of())
+            if hl != no_local() {
+                @body.append(@lo.ir.decl_of(hl).name)
+            } else {
+                @emit_expr(e)
+            }
+            @body.append(";\n")
+        }
+        k += 1
+    }
+    assert(k == @ctx.tys.fixed_len(t), "emit_c: a fixed array literal with a count the checker did not judge")
+    tmp
+}
+
+/// `arr.len()` and `arr.ptr()` (D440): the length is the term's own constant,
+/// the address is the first element's. The pointer's type is the call node's,
+/// so the mut overload's `*mut T` and the ro `*T` spell themselves.
+/// REACHED ONLY WHEN THE CHECKER ADMITS the call: today no row stands behind
+/// either name on a `[N]T` receiver, so the checker refuses it ("no such
+/// method") and this door waits on the D440 synthesis.
+fn Emitter mut @emit_fixed_accessor(e Node, kids []Node, t TyId) -> () {
+    ro m = leaf_text(kids[2])
+    if m == VEC_LEN_METHOD {
+        @body.append("((nova_int)${@ctx.tys.fixed_len(t)}LL)")
+    } else if m == FIXED_PTR_METHOD {
+        @body.append("((${c_type(@ctx, @out.type_of(e.id_of()))})((")
+        @emit_expr(kids[0])
+        @body.append(").data)")
+    } else {
+        ice("emit_c: a method of a fixed array that is neither len nor ptr reached emission -- D440 synthesizes two")
+    }
+}

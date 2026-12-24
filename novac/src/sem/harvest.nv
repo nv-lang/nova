@@ -786,13 +786,18 @@ fn head_type_args(rk []Node, at int) -> []str {
 }
 
 /// Where the receiver's TYPE starts among the group's children: at the name,
-/// or one earlier when slice brackets precede it (`[]u8 @m` is a method of
-/// `Vec[u8]`, D239) -- the type door reads the brackets and the element.
+/// or earlier when array brackets precede it (`[]u8 @m` is a method of
+/// `Vec[u8]`, D239; `[4]u8 @m` a method of the fixed array, D27) -- the type
+/// door reads the brackets, the size and the element.
 fn recv_head_at(rk []Node, at int) -> int {
-    if at <= 0 { return at }
-    ro prev = rk[at - 1]
-    if prev.kind_of() == NodeKind.LeafNode && leaf_kind(prev) == TokenKind.EmptyBrackets { return at - 1 }
-    at
+    mut start = at
+    while start > 0 {
+        ro prev = rk[start - 1]
+        if prev.kind_of() == NodeKind.LeafNode && leaf_kind(prev) == TokenKind.EmptyBrackets { start -= 1
+        } else if start >= 3 && fixed_len_at(rk, start - 3).is_some() { start -= 3
+        } else { return start }
+    }
+    start
 }
 
 /// The TERMS of the handed NEWTYPES, interned once every handed name exists --

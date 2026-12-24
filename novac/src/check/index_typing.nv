@@ -118,13 +118,16 @@ fn Checker mut @type_index(e Node) -> TyId {
     } else {
         // An ordinary index: judged below.
     }
-    if @ctx.tys.kind_of(recv_t) != TypeKind.TkApp {
+    // A FIXED ARRAY receiver (D27) is indexed by its own type: no shell
+    // instance is asked, the element is the type's argument.
+    ro fixed = @ctx.tys.kind_of(recv_t) == TypeKind.TkFixed
+    if !fixed && @ctx.tys.kind_of(recv_t) != TypeKind.TkApp {
         @report_first_leaf_of(kids, "outside the subset: indexing is compiled for `[]T` only -- this receiver is not an applied type (274.5 P4)")
         return no_ty()
     } else {
         // An application: `Vec[T]` and its `[]T` spelling both land here.
     }
-    if @ctx.tys.arg_count(recv_t) != 1 {
+    if !fixed && @ctx.tys.arg_count(recv_t) != 1 {
         @report_first_leaf_of(kids, "outside the subset: indexing is compiled for a ONE-argument application (`[]T`), and this receiver has more (274.5 P4)")
         return no_ty()
     } else {
@@ -168,7 +171,7 @@ fn Checker mut @type_index(e Node) -> TyId {
     // (`Vec____nova_int_method_index`, shell.tpl.c:2001), so the instance this
     // subset needs exists — and any other instance is refused by the name the
     // shell does not carry, not accepted into an emit ICE.
-    if !@vec_op_carried(recv_t, VEC_INDEX_METHOD) {
+    if !fixed && !@vec_op_carried(recv_t, VEC_INDEX_METHOD) {
         @report_first_leaf_of(kids, no_shell_method_msg(VEC_INDEX_METHOD, ty_source_name(@ctx, recv_t)))
         return no_ty()
     } else {
@@ -179,6 +182,9 @@ fn Checker mut @type_index(e Node) -> TyId {
     // receiver type the checker did not record"), because a plain identifier
     // receiver is typed by the lattice without a recording writer of its own.
     }
+    // THE RECEIVER'S TYPE IS ON THE CHANNEL, a fixed array included: the
+    // emitter reads it back to tell a fixed element from a vector's, and the
+    // store door below asks it of the same record.
     @chan.record_type(kids[0].id_of(), recv_t)
     @ctx.tys.arg(recv_t, 0)
 }
@@ -198,6 +204,18 @@ fn Checker mut @judge_index_store(target Node) -> () {
     ro recv_t = @chan.type_if_known(kids[0].id_of())
     // SILENT-OK: the read door refused the receiver already, by name.
     if !is_ty(recv_t) { return }
+    // A FIXED ARRAY element is written in place (D27): no write overload, and
+    // no shell instance. The value is judged against the place's type and the
+    // MODE of the root by the assignment's own doors. A receiver that is not
+    // a place is refused: the emitter would copy the array and write the copy.
+    if @ctx.tys.kind_of(recv_t) == TypeKind.TkFixed {
+        if !fixed_place_recv(kids[0]) {
+            @report_first_leaf_of([]Node.of(kids[0]),
+                "cannot store into an element of a fixed array that is not a place: the store would go to a temporary copy and be lost -- bind the array to a name first (D27)")
+            return
+        }
+        return
+    }
     if !@vec_op_carried(recv_t, VEC_INDEX_SET_OP) {
         @report_first_leaf_of(kids, no_shell_method_msg("${VEC_INDEX_METHOD}(i, v)", ty_source_name(@ctx, recv_t)))
     } else {

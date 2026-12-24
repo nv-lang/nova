@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/check/fixed_array.nv -- D27 fixed arrays `[N]T` in the checker:
+// the declaration door, the literal door and the shared questions about the
+// type term.
+//
+// Donor: rustc_hir_typeck's handling of array literals and index expressions --
+//   a literal in an array position is typed against the element type and its
+//   length is judged against the type's; NOT taken: rustc's const generics.
+// Role: layer 7. The term is `TypeKind.TkFixed` (sem/types): `tys.fixed_len`
+//   is `N`, `tys.arg(t, 0)` the element. The type is READ by the one reference
+//   door (`ty_of_type_ref`); nothing here interns a type of a declaration.
+// Used by: typeref_rules.nv, rules.nv and check.nv (is the declaration
+//   admitted), bind_array.nv (a literal under a `[N]T` expectation),
+//   index_typing.nv (a read and a store through an index), casts.nv.
+// Guarded by: scripts/guards/check-novac-file-size.py,
+//   novac/src/pipeline/typeref_test.nv and nova test (the declaration door's
+//   refusal text and the admitted declarations).
+
+module novac.check
+
+import ../lex.{TokenKind}
+import ../tree.{Node, NodeKind}
+import ../builtins.{TypeKind}
+import ../sem.{Ctx, raw_row, branch_children, leaf_kind, leaf_text, ty_source_name, ty_of_type_ref}
+import ../sem.{literal_head_name, contains_call, fixed_len_at}
+import ../types.{TyId, no_ty, is_ty}
+
+/// The slot of the first fixed size in a declaration's children, or -1. The
+/// walk stops at `=`: what follows a parameter's or a binding's `=` is an
+/// EXPRESSION, and an index there is no size. Only LEAVES are asked: a
+/// generic application `Foo[T]` is a branch, never a size.
+fn fixed_array_at(kids []Node) -> int {
+    for i in 0..kids.len() {
+        ro c = kids[i]
+        if c.kind_of() != NodeKind.LeafNode { continue }
+        ro k = leaf_kind(c)
+        if k == TokenKind.Assign { return -1 }
+        if k == TokenKind.LBracket && fixed_len_at(kids, i).is_some() { return i }
+    }
+    -1
+}
+
+/// Is `t` a fixed array `[N]T`?
+fn Checker @is_fixed_ty(t TyId) -> bool =>
+    is_ty(t) && @ctx.tys.kind_of(t) == TypeKind.TkFixed
+
+/// The spelling of a fixed array for a diagnostic: `[4]u8`. A type of any
+/// other kind is spelled by the one door every diagnostic reads.
+fn Checker @fixed_or_ty_name(t TyId) -> str {
+    if !@is_fixed_ty(t) { return ty_source_name(@ctx, t) }
+    "[${@ctx.tys.fixed_len(t)}]${ty_source_name(@ctx, @ctx.tys.arg(t, 0))}"
+}
+
+/// Is the receiver of an element store a PLACE the emitter writes through
+/// where it stands -- judged by the ROOT of the path: a name, `@`, `@field`,
+/// a field path whose object is one, an element of one, a parenthesised one.
+/// A field access whose object is a call's result is NOT one: `make().f[0] = 9`
+/// would write the copy of the returned record, and the store would be lost.
+/// The one decision, read by index_typing.nv (the refusal).
+fn fixed_place_recv(n Node) -> bool {
+    ro k = n.kind_of()
+    if k == NodeKind.Name || k == NodeKind.SelfExpr || k == NodeKind.SelfField {
+        return true
+    }
+    if k == NodeKind.Paren { return fixed_place_recv(branch_children(n)[1]) }
+    if k == NodeKind.FieldAccess || k == NodeKind.Index {
+        return fixed_place_recv(branch_children(n)[0])
+    }
+    false
+}
+
+/// THE DECLARATION DOOR (D27): a fixed array in a local's annotation, a
+/// parameter, a field or a result is admitted when the one reference door
+/// reads it -- and refused by name when it does not, so that the annotation is
+/// neither lost nor read as a vector. Answers whether the refusal was spoken.
+///
+/// What stays refused: a size that is not a plain positive integer literal
+/// (`const N` is the language's form, not this subset's -- the shape rules
+/// name it), an element this checker does not know, and a size the door has
+/// not been taught to read yet. The refusal names the last two only: it is
+/// reached after a positive integer size, and the layout of a READ array
+/// is compiled (emit_c/emit_fixed.nv).
+fn Checker mut @report_fixed_array(kids []Node) -> bool {
+    ro at = fixed_array_at(kids)
+    // No valid `[N]` of a positive size: not this door's form, the shape rules below refuse it.
+    if at < 0 { return false }
+    mut tps = []str.new()
+    if raw_row(@inst_row) >= 0 {
+        // A VIEW of the table (D262), as every binder reads it.
+        tps.append(@row_type_params(@inst_row))
+    } else {
+        // Not an instance: no type parameter of an enclosing declaration is in scope.
+    }
+    ro t = ty_of_type_ref(kids, at, no_ty(), tps, @substs, @ctx.types, @ctx.defs, @ctx.tys)
+    if !@is_fixed_ty(t) {
+        @report_first_leaf_of([]Node.of(kids[at]),
+            "outside the subset: the element type of this D27 fixed array is not read here, so no layout is compiled for it (274.16 P18)")
+        return true
+    }
+    false
+}
+
+/// THE LITERAL DOOR (D27): `[e0, ..]` in a `[N]T` position is that array, and
+/// nothing else. Exactly `N` elements; no spread; every element of `T`,
+/// through the expectation door every position with a written type uses (a
+/// bare numeric literal takes `T`'s width, `u8` included). A typed vector
+/// literal (`[]T.of`, `[]T.new`) in this position is refused by name: it
+/// builds a vector, and the position is not one.
+///
+/// Answers the written type, or `no_ty()` after a NAMED refusal. The caller
+/// records the type on the node's channel -- one writer per node.
+fn Checker mut @type_fixed_lit(kids []Node, elems []Node, want TyId) -> TyId {
+    ro n = @ctx.tys.fixed_len(want)
+    ro elem_want = @ctx.tys.arg(want, 0)
+    ro name = @fixed_or_ty_name(want)
+    if literal_head_name(kids).is_some() {
+        @reject_first_leaf_of(kids,
+            "this literal builds a vector, but the position is written `${name}` -- a fixed array takes a bracket literal of exactly ${n} elements (D27)")
+        return no_ty()
+    }
+    for e in elems {
+        if e.kind_of() == NodeKind.NamedArg {
+            @reject_first_leaf_of([]Node.of(e),
+                "a fixed array literal takes positional elements only (D27)")
+            return no_ty()
+        } else if e.kind_of() == NodeKind.ArraySpread {
+            @reject_first_leaf_of([]Node.of(e),
+                "a spread is not allowed in a `${name}` literal: its length is fixed by the type (D27)")
+            return no_ty()
+        } else {
+            // An element: judged below.
+        }
+    }
+    if elems.len() != n {
+        @reject_first_leaf_of(kids,
+            "a `${name}` literal takes exactly ${n} elements, and this one has ${elems.len()} (D27)")
+        return no_ty()
+    } else {
+        // The length is the type's: the elements are judged one by one.
+    }
+    for i in 0..elems.len() {
+        ro e = elems[i]
+        ro before = @out.len()
+        // The existing expectation door: a numeric element is typed and judged
+        // for fit in `T`'s width before its type is read back.
+        @type_arg_expecting(e, elem_want)
+        if @out.len() > before { return no_ty() }
+        // The channel first, then the lattice: a numeric element is of the
+        // width the expectation recorded, not of the literal's own.
+        ro et = @tail_type_of(e, TypeRead.Expression)
+        if !is_ty(et) {
+            // The existing refusal of a form novac cannot type: no new wording.
+            @reject_first_leaf_of([]Node.of(e), TYPE_FORM_MSG)
+            return no_ty()
+        } else if @ctx.tys.kind_of(elem_want) != TypeKind.TkParam && et != elem_want {
+            // A type parameter is judged by the instance that binds it.
+            @reject_first_leaf_of([]Node.of(e),
+                "element ${i + 1} is `${@fixed_or_ty_name(et)}`, but the array is `${name}` (D27)")
+            return no_ty()
+        } else {
+            // Of the element type.
+        }
+        // An element holding a call is placed in a temporary of this type
+        // (F65), as in a vector literal.
+        if contains_call(e) {
+            @record(e, et)
+        } else {
+            // No call, nothing to order.
+        }
+    }
+    want
+}

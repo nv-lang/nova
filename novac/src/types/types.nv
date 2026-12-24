@@ -52,9 +52,9 @@ import ../names.{DeclId, raw_decl}
 /// of what is stored, never a second copy on the row).
 export type TyRow value {
     kind TypeKind /// which term this is; drives the meaning of head_id and the argument range
-    head_id int /// TkPrim: prim ordinal · TkRecord/TkSum/TkApp: DeclId of the head · TkParam: parameter index · TkInfer: variable id
-    arg_off int /// first argument in Interner.args (TkApp only; 0 otherwise)
-    arg_cnt int /// how many arguments (TkApp only; 0 otherwise)
+    head_id int /// TkPrim: prim ordinal · TkRecord/TkSum/TkApp: DeclId of the head · TkParam: parameter index · TkInfer: variable id · TkFixed: the array length
+    arg_off int /// first argument in Interner.args (TkApp, TkTuple, TkNewtype, TkPtr, TkFn, TkFixed; 0 otherwise)
+    arg_cnt int /// how many arguments (TkApp, TkTuple, TkNewtype, TkPtr, TkFn, TkFixed; 0 otherwise)
     next_row TyId /// next row with the SAME kind and head_id, or `no_ty()` — the lookup chain. A row index IS a TyId: the chain walks the same space it stores
 }
 
@@ -122,6 +122,7 @@ fn kind_ordinal(k TypeKind) -> int {
         TkEffect => 8
         TkPtr => 9
         TkFn => 10
+        TkFixed => 11
     }
 }
 
@@ -130,6 +131,25 @@ fn kind_ordinal(k TypeKind) -> int {
 /// are dense small integers (DeclIds, prim ordinals, param indexes, infer
 /// vids), which is what makes a flat bucket vector the right shape.
 fn bucket_of(k TypeKind, head_id int) -> int => head_id * TYPE_KIND_COUNT + kind_ordinal(k)
+
+/// The ONE bucket every fixed array shares. A length is not a dense small
+/// integer: `[1048576]u8` would grow `heads` by a million empty slots to keep
+/// one row (the tuple keeps its arity in the head for the same reason, and an
+/// arity is small). So the kind is the bucket and the LENGTH is compared on
+/// the walk (`same_term`). The ordinal of the kind is its own index: every
+/// other kind keeps an ordinal below it, so no (head, kind) pair of another
+/// kind lands here.
+fn fixed_bucket() -> int => kind_ordinal(TypeKind.TkFixed)
+
+/// Is this the bucket row was asked for? Arguments as integers, plus the
+/// length where the head IS the length: a fixed array's bucket holds every
+/// length, so `[2]u8` and `[3]u8` are told apart here.
+#realtime nogc
+fn Interner @same_term(r TyId, kind TypeKind, head_id int, args []TyId) -> bool {
+    ro row = @rows[raw_ty(r)]
+    if kind == TypeKind.TkFixed && row.head_id != head_id { return false }
+    @args_equal(r, args)
+}
 
 /// An empty interner: no rows, no arguments, no buckets.
 export fn Interner.new() -> Interner =>
@@ -160,10 +180,10 @@ fn Interner @args_equal(r TyId, want []TyId) -> bool {
 /// Arguments are copied into the pool ONLY when a new row is created — a
 /// lookup that hits allocates nothing beyond what the caller already built.
 fn Interner mut @intern(kind TypeKind, head_id int, args []TyId) -> TyId {
-    ro b = bucket_of(kind, head_id)
+    ro b = if kind == TypeKind.TkFixed { fixed_bucket() } else { bucket_of(kind, head_id) }
     mut r = @head_of_bucket(b)
     while is_ty(r) {
-        if @args_equal(r, args) { return r }
+        if @same_term(r, kind, head_id, args) { return r }
         r = @rows[raw_ty(r)].next_row
     }
     // not found: push the row and link it at the head of its bucket
@@ -185,9 +205,10 @@ fn Interner mut @intern(kind TypeKind, head_id int, args []TyId) -> TyId {
 /// 4c): a term they need was interned by the checker when it typed the code
 /// that needs it.
 export fn Interner @find(kind TypeKind, head_id int, args []TyId) -> TyId {
-    mut r = @head_of_bucket(bucket_of(kind, head_id))
+    ro b = if kind == TypeKind.TkFixed { fixed_bucket() } else { bucket_of(kind, head_id) }
+    mut r = @head_of_bucket(b)
     while is_ty(r) {
-        if @args_equal(r, args) { return r }
+        if @same_term(r, kind, head_id, args) { return r }
         r = @rows[raw_ty(r)].next_row
     }
     no_ty()
@@ -206,6 +227,27 @@ export fn Interner mut @sum(decl_id DeclId) -> TyId => @intern(TypeKind.TkSum, r
 /// "No generics" is the empty-argument case of the same door (274.1 section 2b):
 /// there is no separate path for the non-generic world.
 export fn Interner mut @app(decl_id DeclId, args []TyId) -> TyId => @intern(TypeKind.TkApp, raw_decl(decl_id), args)
+
+/// A FIXED ARRAY `[n]elem` (D27): structural like a tuple -- no declaration,
+/// the length is the head, the element is the one argument. Two arrays intern
+/// to one row exactly when length and element agree; a length below one is not
+/// an array and is an ice, the way a partial substitution is.
+export fn Interner mut @fixed(n int, elem TyId) -> TyId
+    requires n >= 1, "types: a fixed array with a length below one"
+{
+    @intern(TypeKind.TkFixed, n, []TyId.of(elem))
+}
+
+/// THE LENGTH of a fixed array -- the head of a `TkFixed` term. Asked of any
+/// other kind it is an ice, the same discipline as `ptr_is_mut`.
+#realtime nogc
+export fn Interner @fixed_len(t TyId) -> int
+    requires is_ty(t) && raw_ty(t) < @rows.len(), "types: fixed_len asked for a type id outside the interner"
+{
+    ro row = @rows[raw_ty(t)]
+    assert(row.kind == TypeKind.TkFixed, "types: fixed_len asked of a term that is not a fixed array")
+    row.head_id
+}
 
 /// The i-th type parameter of the enclosing declaration.
 /// A NEWTYPE over `under`: a DISTINCT nominal type whose representation is that
@@ -310,6 +352,7 @@ export fn Interner @prim_ordinal_of(t TyId) -> int
         TkTuple => ice("types: the prim ordinal of a TUPLE -- its head is an arity")
         TkPtr => ice("types: the prim ordinal of a POINTER -- its head is a mutability")
         TkFn => ice("types: the prim ordinal of a FUNCTION type -- its head is an arity")
+        TkFixed => ice("types: the prim ordinal of a FIXED ARRAY -- its head is a length")
     }
 }
 
@@ -331,6 +374,7 @@ export fn Interner @param_slot_of(t TyId) -> int
         TkTuple => ice("types: the parameter slot of a structural term -- its head is an arity")
         TkPtr => ice("types: the parameter slot of a POINTER -- its head is a mutability")
         TkFn => ice("types: the parameter slot of a FUNCTION type -- its head is an arity")
+        TkFixed => ice("types: the parameter slot of a FIXED ARRAY -- its head is a length")
     }
 }
 
@@ -359,6 +403,7 @@ export fn Interner @decl_head_of(t TyId) -> DeclId
         TkInfer => ice("types: an inference variable names no declaration -- its head is a vid")
         TkPtr => ice("types: a POINTER names no declaration -- its head is a mutability")
         TkFn => ice("types: a FUNCTION type names no declaration -- its head is an arity")
+        TkFixed => ice("types: a FIXED ARRAY names no declaration -- its head is a length")
     }
 }
 
@@ -394,7 +439,7 @@ export fn Interner @names_a_decl(t TyId) -> bool
         // wave): the interned term reuses the Record interning, so its head
         // IS a declaration.
         TkRecord | TkSum | TkApp | TkNewtype | TkEffect => true
-        TkPrim | TkTuple | TkParam | TkInfer | TkPtr | TkFn => false
+        TkPrim | TkTuple | TkParam | TkInfer | TkPtr | TkFn | TkFixed => false
     }
 }
 
@@ -461,8 +506,9 @@ export fn Interner @is_concrete(t TyId) -> bool {
         // component is -- one rule, one arm (B15 step 3). A POINTER joins it:
         // concrete exactly when its pointee is. A FUNCTION type (task 134):
         // concrete when every parameter and the result are -- the same walk,
-        // since the result rides in the args like any parameter.
-        TkApp | TkTuple | TkPtr | TkFn => {
+        // since the result rides in the args like any parameter. A FIXED ARRAY
+        // joins it: concrete exactly when its element is.
+        TkApp | TkTuple | TkPtr | TkFn | TkFixed => {
             for i in 0..row.arg_cnt {
                 if !@is_concrete(@args[row.arg_off + i]) { return false }
             }
@@ -512,8 +558,9 @@ export fn Interner mut @subst(t TyId, args []TyId) -> TyId {
         // `*mut int`, its head (the mutability) kept. A FUNCTION type joins
         // them (task 134): parameters and result substitute in place, the
         // head (the arity) is unchanged because substitution never changes a
-        // parameter COUNT.
-        TkApp | TkTuple | TkPtr | TkFn => {
+        // parameter COUNT, nor a fixed array's LENGTH: `[2]T` under `T := int`
+        // is `[2]int`, its head kept.
+        TkApp | TkTuple | TkPtr | TkFn | TkFixed => {
             mut new_args = []TyId.new()
             mut changed = false
             for i in 0..row.arg_cnt {

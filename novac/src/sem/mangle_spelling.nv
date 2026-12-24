@@ -272,8 +272,20 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
         // joined by `_and_` behind a `_fn_` piece, then `_to_` and the result's
         // tag -- pieces, never a name, exactly as `_of_` and `_ptr_` are.
         TkFn => fn_tag(ctx, t, subst)
+        // A FIXED ARRAY in one of OUR names (D27): the length, then the
+        // element's tag behind a piece -- `_arr_4_of_nova_byte`.
+        TkFixed => fixed_tag(ctx, t, subst)
         TkEffect => ice("mangle: type_tag of an EFFECT type — an effect value reaches a callable name only through a with-door bug (E4 wave)")
     }
+}
+
+/// A FIXED ARRAY's tag inside one of OUR names: `_arr_`, the length, `_of_`,
+/// the element's tag.
+fn fixed_tag(ctx Ctx, t TyId, subst []TyId) -> str {
+    consume s = StringBuilder.new(cap: 32)
+    s.append("_arr_${ctx.tys.fixed_len(t)}_of_")
+    s.append(type_tag(ctx, ctx.tys.arg(t, 0), subst))
+    s
 }
 
 /// D65 dispatch compares nominal types across units. Frame every applied

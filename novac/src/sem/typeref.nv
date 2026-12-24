@@ -91,6 +91,15 @@ export fn ty_of_type_ref(pk []Node, at int, recv_t TyId, tps []str, param_rows [
     if leaf_kind(head) == TokenKind.KwRo {
         return ty_of_type_ref(pk, at + 1, recv_t, tps, param_rows, types, defs, tys)
     }
+    // A FIXED ARRAY (D27): three flat leaves, `[`, the size, `]`, then the
+    // element read by THIS door -- so `[2][3]int`, `[4]Vec[int]`, `[4](int, str)`
+    // and `[4]*mut u8` need no rule of their own. The size is an integer
+    // LITERAL: a named constant (`[N]T`) is not read here and answers no type.
+    if Some(n) = fixed_len_at(pk, at) {
+        ro elem = ty_of_type_ref(pk, at + 3, recv_t, tps, param_rows, types, defs, tys)
+        if !is_ty(elem) { return no_ty() }
+        return tys.fixed(n, elem)
+    }
     // THE SLICE SUGAR FIRST: `[]Elem` has no head ident of its own -- the head
     // is the language's (D239), asked from the registry by its builtins name.
     if leaf_kind(head) == TokenKind.EmptyBrackets {
@@ -322,6 +331,51 @@ export fn ty_of_type_ref(pk []Node, at int, recv_t TyId, tps []str, param_rows [
     }
     // A plain name: the reading every caller had before the door.
     ref_leaf_ty(head, recv_t, tps, param_rows, types, defs)
+}
+
+/// The LENGTH written at `pk[at]` when a fixed array opens there (D27): `[`,
+/// an integer literal, `]`. `None` for every other shape and for a size this
+/// door cannot represent -- not a number, zero, negative by any spelling,
+/// outside the integer: the type then answers `no_ty()` and the use site
+/// refuses it, rather than an array of a guessed length.
+export fn fixed_len_at(pk []Node, at int) -> Option[int] {
+    if at + 2 >= pk.len() { return None }
+    if !is_leaf_kind(pk[at], TokenKind.LBracket) || pk[at + 1].kind_of() != NodeKind.LeafNode ||
+        !is_leaf_kind(pk[at + 2], TokenKind.RBracket) { return None }
+    if leaf_kind(pk[at + 1]) != TokenKind.IntLit { return None }
+    fixed_len_value(leaf_text(pk[at + 1]))
+}
+
+/// The value of a size leaf: decimal digits with `_` separators or `0x` hex.
+/// `None` for an empty value, any other byte, and a magnitude that does not
+/// fit the integer.
+fn fixed_len_value(text str) -> Option[int] {
+    ro b = text.bytes()
+    mut base = 10
+    mut i = 0
+    if b.len() > 2 && b[0] == ('0' as u8) && (b[1] == ('x' as u8) || b[1] == ('X' as u8)) {
+        base = 16
+        i = 2
+    } else {
+        // Decimal.
+    }
+    mut v = 0
+    mut digits = 0
+    while i < b.len() {
+        ro c = b[i]
+        i += 1
+        if c == ('_' as u8) { continue }
+        ro d = if c >= ('0' as u8) && c <= ('9' as u8) { (c - ('0' as u8)) as int }
+            else if c >= ('a' as u8) && c <= ('f' as u8) { (c - ('a' as u8)) as int + 10 }
+            else if c >= ('A' as u8) && c <= ('F' as u8) { (c - ('A' as u8)) as int + 10 }
+            else { return None }
+        if d >= base { return None }
+        if v > (2147483647 - d) / base { return None }
+        v = v * base + d
+        digits += 1
+    }
+    if digits == 0 || v < 1 { return None }
+    Some(v)
 }
 
 /// The last segment of a written type path. A static receiver ends in a

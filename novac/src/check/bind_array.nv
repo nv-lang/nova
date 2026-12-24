@@ -72,6 +72,11 @@ fn Checker mut @type_array_lit(init Node) -> TyId {
     // D108: only a direct separator selects the dictionary form. The empty
     // literal takes its shape from the expected type, never from a child.
     ro want = @value_expect
+    // A FIXED ARRAY position (D27): `[N]T` is judged by its own door, before
+    // the vector's questions are asked -- the literal is the array, never a
+    // vector of its elements.
+    // SILENT-OK: the fixed door answers the written type or refuses by name inside.
+    if @is_fixed_ty(want) { return @type_fixed_lit(kids, elems, want) }
     ro map_expected = is_ty(want) && @ctx.tys.kind_of(want) == TypeKind.TkApp &&
         decl_of_ty(@ctx, want).name == MAP_HEAD && @ctx.tys.arg_count(want) == 2
     mut pairs = false

@@ -497,6 +497,14 @@ export fn type_admits(tys Interner, want TyId, got TyId) -> bool {
             }
             return true
         }
+        // A FIXED ARRAY admits by LENGTH and element (D27): `[4]u8` takes only a
+        // `[4]u8` -- the length is part of the type, so `[3]u8` and `[4]i64`
+        // are refused -- and the elements admit like a tuple's components.
+        TkFixed => {
+            if tys.kind_of(got) != TypeKind.TkFixed { return false }
+            if tys.fixed_len(want) != tys.fixed_len(got) { return false }
+            return type_admits(tys, tys.arg(want, 0), tys.arg(got, 0))
+        }
         TkPrim | TkRecord | TkSum | TkInfer | TkNewtype | TkEffect => { return want == got }
     }
 }
@@ -562,6 +570,14 @@ export fn slot_binding_in(tys Interner, want TyId, got TyId, slot int) -> TyId {
                 if is_ty(b) { return b }
             }
             return no_ty()
+        }
+        // Deduction walks INTO a fixed array's element, its length agreed
+        // (`[4]T` against `[4]int` fixes `T = int`); a length that differs
+        // binds nothing.
+        TkFixed => {
+            if tys.kind_of(got) != TypeKind.TkFixed { return no_ty() }
+            if tys.fixed_len(want) != tys.fixed_len(got) { return no_ty() }
+            return slot_binding_in(tys, tys.arg(want, 0), tys.arg(got, 0), slot)
         }
         TkPrim | TkRecord | TkSum | TkInfer | TkNewtype | TkEffect => { return no_ty() }
     }

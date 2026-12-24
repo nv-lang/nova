@@ -57,6 +57,9 @@ fn Checker mut @type_cast(e Node) -> () {
         ro target = @cast_type_ref(kids)
         if !is_ty(target) {
             @report_cast_target_unknown(kids)
+        } else if @is_fixed_ty(target) {
+            // `None as [N]T`: a fixed array is no Option (D27).
+            @report_first_leaf_of(kids, CAST_MSG)
         } else if !is_ty(option_payload(@ctx, target)) || !@ctx.tys.is_concrete(target) {
             @report_first_leaf_of(kids, CAST_MSG)
         } else {
@@ -96,6 +99,15 @@ fn Checker mut @type_cast(e Node) -> () {
         return
     } else {
         // A target the registry holds: the pair decides.
+    }
+    // A FIXED ARRAY on either side (D27) is outside the subset: no cast to or
+    // from `[N]T` is compiled, and the pairs below would read it as an
+    // ordinary named type.
+    if @is_fixed_ty(target) || @is_fixed_ty(from) {
+        @report_first_leaf_of(kids, CAST_MSG)
+        return
+    } else {
+        // Neither side is a fixed array.
     }
     // D214 permits an explicit address round trip, never an implicit conversion.
     if @ctx.tys.kind_of(from) == TypeKind.TkPtr && @address_integer(target) {
@@ -143,7 +155,8 @@ fn Checker @representation_of_or_self(t TyId) -> TyId {
     match @ctx.tys.kind_of(t) {
         TkNewtype => representation_of(@ctx, t)
         // TkEffect: an effect is not a newtype -- nothing to unwrap, itself.
-        TkPrim | TkRecord | TkSum | TkApp | TkParam | TkInfer | TkTuple | TkEffect | TkPtr | TkFn => t
+        // TkFixed: a fixed array is no newtype -- nothing to unwrap, itself.
+        TkPrim | TkRecord | TkSum | TkApp | TkParam | TkInfer | TkTuple | TkEffect | TkPtr | TkFn | TkFixed => t
     }
 }
 

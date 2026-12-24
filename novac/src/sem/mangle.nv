@@ -77,7 +77,8 @@ export fn carrier_of(ctx Ctx, t TyId) -> TyId {
             TkNewtype => true
             // TkEffect: an effect is not a newtype -- the peel stops here.
             // TkFn (task 134): a function type is structural, not a newtype.
-            TkPrim | TkRecord | TkSum | TkApp | TkParam | TkInfer | TkTuple | TkEffect | TkPtr | TkFn => false
+                // TkFixed: an array is structural, not a newtype.
+            TkPrim | TkRecord | TkSum | TkApp | TkParam | TkInfer | TkTuple | TkEffect | TkPtr | TkFn | TkFixed => false
         }
         if !is_new { return cur }
         cur = representation_of(ctx, cur)
@@ -113,7 +114,7 @@ export fn is_payload_free_sum(ctx Ctx, t TyId) -> bool {
     match ctx.tys.kind_of(t) {
         TkSum => {}
         // TkEffect: an effect is not a sum -- the A4 question answers false.
-        TkPrim | TkRecord | TkApp | TkParam | TkInfer | TkNewtype | TkTuple | TkEffect | TkPtr | TkFn => { return false }
+        TkPrim | TkRecord | TkApp | TkParam | TkInfer | TkNewtype | TkTuple | TkEffect | TkPtr | TkFn | TkFixed => { return false }
     }
     ro td = decl_of_ty(ctx, t)
     if is_runtime_abi_sum(td.name) { return false }
@@ -181,6 +182,8 @@ export fn ty_source_name(ctx Ctx, t TyId) -> str {
             s.append(ty_source_name(ctx, ctx.tys.arg(t, arity)))
             s.into_str()
         }
+        // A FIXED ARRAY reads as written (D27): `[4]u8`, `[2][3]int`.
+        TkFixed => "[${ctx.tys.fixed_len(t)}]${ty_source_name(ctx, ctx.tys.arg(t, 0))}"
     }
 }
 
@@ -268,7 +271,7 @@ export fn shape_of(ctx Ctx, t TyId) -> RecordShape {
         TkTuple => RecordShape.AnonPositionalTuple
         // TkEffect: an effect is not a record -- it takes the same "declares no
         // record" default as the rest of the residual group.
-        TkPrim | TkSum | TkNewtype | TkApp | TkParam | TkInfer | TkEffect | TkPtr | TkFn => RecordShape.Record
+        TkPrim | TkSum | TkNewtype | TkApp | TkParam | TkInfer | TkEffect | TkPtr | TkFn | TkFixed => RecordShape.Record
     }
 }
 
@@ -381,6 +384,10 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
             // literal of `on_timeout:` carries one; the term existed before
             // this wave only so a closure-parameter SIGNATURE could read.
             TkFn => { return CLayout { base: "NovaClosBase", by_ptr: true } }
+            // A FIXED ARRAY is a VALUE (D27, the value-class amendment): N
+            // elements inline, so its C type is its own struct BY VALUE -- the
+            // word `value` means on a tuple, and no pointer is written.
+            TkFixed => { return CLayout { base: c_struct(ctx, t), by_ptr: false } }
         }
     }
     ice("mangle: type id outside the registry — no silent int default (#652 class)")
@@ -443,6 +450,9 @@ fn struct_scheme(ctx Ctx, t TyId) -> str {
         // The typedef is self-named (`typedef struct X {...} X;`), so the
         // struct name and the C type are the one string.
         TkTuple => { return mono_tuple_name(ctx, t) }
+        // The typedef is self-named, like a tuple's: one string for the
+        // struct and the C type.
+        TkFixed => { return mono_fixed_name(ctx, t) }
     }
 }
 
@@ -662,6 +672,17 @@ export fn mono_tuple_name(ctx Ctx, t TyId) -> str {
     s
 }
 
+/// The mono NAME of a fixed array (D27), the tuple's shape (length-prefixed,
+/// so any nesting is unambiguous): `_novac_fixed_<N>_<len>_<spelling>`, where
+/// the spelling is the element as written inside a name (`c_in_name`, the
+/// pointer star as `_p`). OURS, not interop: the shell lays out no fixed
+/// array of the program's. The length N is PART of the name -- two arrays
+/// that differ by it are two types and two structs.
+fn mono_fixed_name(ctx Ctx, t TyId) -> str {
+    ro spell = c_in_name(ctx, ctx.tys.arg(t, 0))
+    "_novac_fixed_${ctx.tys.fixed_len(t)}_${spell.byte_len()}_${spell}"
+}
+
 /// C name of a sum's tag constant for a variant: `NOVAC_TAG_<Sum>_<Variant>`
 /// (novac's own namespace for user sums — the oracle's NOVA_TAG_ is its).
 export fn c_tag(ctx Ctx, vrow VariantRow) -> str => ctx.c_name(c_key_variant(CNameRole.TagConst, vrow))
@@ -834,7 +855,7 @@ export fn subst_type(ctx Ctx, t TyId, subst []TyId) -> TyId {
         // generic took a `[]T` before the handed bodies did, which is why the
         // shallowness went unseen. An empty substitution is a run over a file,
         // where there is nothing to rewrite.
-        TkApp | TkTuple | TkPtr | TkFn => {
+        TkApp | TkTuple | TkPtr | TkFn | TkFixed => {
             if subst.len() == 0 { return t }
             // READ, not interned: this door holds the context without the
             // right to grow the interner. The checker interned every term it

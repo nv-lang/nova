@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Role: sem -- tests of the fixed-array TERM (D27) at the doors of this layer:
+//   the reference door reading a written `[N]T` (flat leaves, nested), the
+//   collector's parameters, fields and results, the structural admission, and
+//   the C names (by value, one string for the type and its struct, distinct
+//   per length and element). The interner's own word is judged in
+//   types/fixed_test.nv; what a fixed array compiles TO belongs to check and
+//   emit_c.
+// Used by: nobody -- a test file of the module (the tests sit beside the code
+//   they judge; this one judges typeref.nv, harvest.nv, binding.nv, mangle*.nv).
+// Guarded by: nothing -- it IS the guard that the names are a function of the
+//   term: every spelling below is asked of two terms that differ in ONE
+//   component, and no name is written into a non-test file of sem.
+
+module novac.sem
+import ../tree.{Node, NodeKind, branch, leaf}
+import ../builtins.{TypeKind}
+import ../lex.{Token, TokenKind}
+import ../types.{TyId, no_ty, is_ty, Interner}
+import ../names.{DeclId}
+
+/// `type Row { bytes [N]E }`, `fn take(bytes [N]E) -> [N]E`, `fn make() -> [2][N]E`:
+/// one file, every signature position a fixed array can be written in.
+fn fixed_file(n str, elem str) -> Node {
+    ro field = branch(1, NodeKind.Field,
+        []Node.of(leaf(tok(TokenKind.Ident, "bytes")), leaf(tok(TokenKind.LBracket, "[")),
+            leaf(tok(TokenKind.IntLit, n)), leaf(tok(TokenKind.RBracket, "]")), leaf(tok(TokenKind.Ident, elem))))
+    ro rec = branch(2, NodeKind.TypeDecl,
+        []Node.of(leaf(tok(TokenKind.Ident, "type")), leaf(tok(TokenKind.Ident, "Row")),
+            leaf(tok(TokenKind.LBrace, "{")), field, leaf(tok(TokenKind.RBrace, "}"))))
+    ro par = branch(3, NodeKind.Param,
+        []Node.of(leaf(tok(TokenKind.Ident, "bytes")), leaf(tok(TokenKind.LBracket, "[")),
+            leaf(tok(TokenKind.IntLit, n)), leaf(tok(TokenKind.RBracket, "]")), leaf(tok(TokenKind.Ident, elem))))
+    ro ret = branch(4, NodeKind.RetType,
+        []Node.of(leaf(tok(TokenKind.Arrow, "->")), leaf(tok(TokenKind.LBracket, "[")),
+            leaf(tok(TokenKind.IntLit, n)), leaf(tok(TokenKind.RBracket, "]")), leaf(tok(TokenKind.Ident, elem))))
+    ro take = branch(5, NodeKind.FnDecl,
+        []Node.of(leaf(tok(TokenKind.KwFn, "fn")), leaf(tok(TokenKind.Ident, "take")), par, ret))
+    ro inner = []Node.of(leaf(tok(TokenKind.LBracket, "[")), leaf(tok(TokenKind.IntLit, n)),
+        leaf(tok(TokenKind.RBracket, "]")), leaf(tok(TokenKind.Ident, elem)))
+    ro outer = []Node.of(leaf(tok(TokenKind.LBracket, "[")), leaf(tok(TokenKind.IntLit, "2")),
+        leaf(tok(TokenKind.RBracket, "]"))).append(inner)
+    ro ret2 = branch(6, NodeKind.RetType, []Node.of(leaf(tok(TokenKind.Arrow, "->"))).append(outer))
+    ro make = branch(7, NodeKind.FnDecl,
+        []Node.of(leaf(tok(TokenKind.KwFn, "fn")), leaf(tok(TokenKind.Ident, "make")), ret2))
+    branch(8, NodeKind.File, []Node.of(rec, take, make))
+}
+
+test "D27: a parameter, a field and a result read as a fixed-array term" {
+    mut ctx = collect_types(fixed_file("4", "u8"))
+    ro u8 = ty_of_type_name("u8", []str.new(), []TyId.new(), ctx.types, ctx.defs)
+    assert(is_ty(u8))
+    match ctx.defs.fn_row("take") {
+        None => assert(false, "the collector dropped a signature with a fixed array")
+        Some(row) => {
+            ro fd = ctx.fns.rows[raw_row(row)]
+            assert(fd.param_cnt == 1, "the collector kept ${fd.param_cnt} parameters of `take`, expected 1")
+            ro pt = ctx.fns.params[fd.param_off].type_id
+            assert(is_ty(pt), "the collector read the parameter's `[4]u8` as no type")
+            assert(is_ty(fd.ret_id), "the collector read the result's `[4]u8` as no type")
+            assert(ctx.tys.kind_of(pt) == TypeKind.TkFixed)
+            assert(ctx.tys.fixed_len(pt) == 4)
+            assert(ctx.tys.arg(pt, 0) == u8)
+            assert(fd.ret_id == pt)
+        }
+    }
+    match ctx.defs.type_decl("Row") {
+        None => assert(false, "the record vanished")
+        Some(d) => {
+            ro row = ty_of_decl(ctx, d)
+            assert(!ctx.fields.omitted.contains(row), "a fixed-array field was omitted from the record")
+        }
+    }
+    match ctx.defs.fn_row("make") {
+        None => assert(false, "the collector dropped a nested fixed-array result")
+        Some(row) => {
+            ro m = ctx.fns.rows[raw_row(row)].ret_id
+            assert(ctx.tys.fixed_len(m) == 2)
+            assert(ctx.tys.fixed_len(ctx.tys.arg(m, 0)) == 4)
+            assert(ctx.tys.arg(ctx.tys.arg(m, 0), 0) == u8)
+        }
+    }
+}
+
+test "D27: a size this door cannot represent is no type, never a guessed length" {
+    mut ctx = collect_types(empty_file())
+    for text in []str.of("0", "4x", "0x", "2147483648", "99999999999999999999") {
+        ro pk = []Node.of(leaf(tok(TokenKind.LBracket, "[")), leaf(tok(TokenKind.IntLit, text)),
+            leaf(tok(TokenKind.RBracket, "]")), leaf(tok(TokenKind.Ident, "int")))
+        ro t = ty_of_type_ref(pk, 0, no_ty(), []str.new(), []TyId.new(), ctx.types, ctx.defs, ctx.tys)
+        assert(!is_ty(t), "size `${text}` read as a type")
+    }
+    // A named size (`[N]int`) is not an integer literal: no type here.
+    ro named = []Node.of(leaf(tok(TokenKind.LBracket, "[")), leaf(tok(TokenKind.Ident, "N")),
+        leaf(tok(TokenKind.RBracket, "]")), leaf(tok(TokenKind.Ident, "int")))
+    assert(!is_ty(ty_of_type_ref(named, 0, no_ty(), []str.new(), []TyId.new(), ctx.types, ctx.defs, ctx.tys)))
+    // Separators and hex are read.
+    ro hex = []Node.of(leaf(tok(TokenKind.LBracket, "[")), leaf(tok(TokenKind.IntLit, "0x10")),
+        leaf(tok(TokenKind.RBracket, "]")), leaf(tok(TokenKind.Ident, "int")))
+    ro ht = ty_of_type_ref(hex, 0, no_ty(), []str.new(), []TyId.new(), ctx.types, ctx.defs, ctx.tys)
+    assert(ctx.tys.fixed_len(ht) == 16)
+}
+
+test "D27: admission unifies the LENGTH with the element" {
+    mut it = Interner.new()
+    ro i = it.prim(0)
+    ro s = it.prim(1)
+    ro a4 = it.fixed(4, i)
+    ro a5 = it.fixed(5, i)
+    ro b4 = it.fixed(4, s)
+    assert(type_admits(it, a4, a4))
+    assert(!type_admits(it, a4, a5))
+    assert(!type_admits(it, a4, b4))
+    assert(!type_admits(it, a4, i))
+    assert(slot_binding_in(it, it.fixed(4, it.param(0)), a4, 0) == i)
+    assert(!is_ty(slot_binding_in(it, it.fixed(5, it.param(0)), a4, 0)))
+    assert(!is_ty(slot_binding_in(it, it.fixed(4, it.param(0)), i, 0)))
+}
+
+test "D27: c_type and c_struct are ONE by-value structural name; length and element tell two arrays apart" {
+    mut ctx = collect_types(empty_file())
+    ro i = ctx.prims.int_id
+    ro b = ctx.prims.bool_id
+    ro p = ctx.tys.ptr(i, true)
+    ro a4 = ctx.tys.fixed(4, i)
+    ro a5 = ctx.tys.fixed(5, i)
+    ro b4 = ctx.tys.fixed(4, b)
+    ro p4 = ctx.tys.fixed(4, p)
+    for a in []TyId.of(a4, a5, b4, p4, ctx.tys.fixed(2, ctx.tys.fixed(3, i))) {
+        ro struct_spelling = c_struct(ctx, a)
+        assert(c_type(ctx, a) == struct_spelling)
+        assert(!c_is_pointer(ctx, a))
+        assert(!struct_spelling.contains("*"))
+    }
+    // The names differ pairwise.
+    ro names = []str.of(c_struct(ctx, a4), c_struct(ctx, a5), c_struct(ctx, b4),
+        c_struct(ctx, p4), c_struct(ctx, ctx.tys.fixed(2, ctx.tys.fixed(3, i))))
+    for x in 0..names.len() {
+        for y in 0..names.len() {
+            if x != y { assert(names[x] != names[y], "two arrays share a name: ${names[x]}") }
+        }
+    }
+    // A record holding the array and the tuple of it name the array the same way.
+    assert(instance_arg_spelling(ctx, a4) == c_struct(ctx, a4))
+    assert(c_struct(ctx, ctx.tys.fixed(2, ctx.tys.fixed(3, i))) != c_struct(ctx, ctx.tys.fixed(3, ctx.tys.fixed(2, i))))
+}
+
+test "D27: the source name reads as written" {
+    mut ctx = collect_types(empty_file())
+    ro i = ctx.prims.int_id
+    ro s = ctx.prims.str_id
+    assert(ty_source_name(ctx, ctx.tys.fixed(4, i)) == "[4]int")
+    assert(ty_source_name(ctx, ctx.tys.fixed(2, ctx.tys.fixed(3, s))) == "[2][3]str")
+}
+
+test "D27: a callable's name carries the array's length and element" {
+    mut ctx = collect_types(empty_file())
+    ro i = ctx.prims.int_id
+    ro s = ctx.prims.str_id
+    ro a4 = ctx.tys.fixed(4, i)
+    ctx.fns.add("take", i, false, []ParamDef.of(ro_param(a4)), []str.new(), []str.new())
+    ro four = ctx.fns.rows.len() - 1
+    ctx.fns.add("take", i, false, []ParamDef.of(ro_param(ctx.tys.fixed(5, i))), []str.new(), []str.new())
+    ro five = ctx.fns.rows.len() - 1
+    ctx.fns.add("take", i, false, []ParamDef.of(ro_param(ctx.tys.fixed(4, s))), []str.new(), []str.new())
+    ro str4 = ctx.fns.rows.len() - 1
+    ro n4 = c_callable(ctx, FnRow(four), []TyId.new())
+    assert(n4 != c_callable(ctx, FnRow(five), []TyId.new()))
+    assert(n4 != c_callable(ctx, FnRow(str4), []TyId.new()))
+    // Two generics whose arrays differ only in the LENGTH of the array of T are two functions.
+    ro t0 = ctx.tys.param(0)
+    ctx.fns.add("gen", i, false, []ParamDef.of(ro_param(ctx.tys.fixed(2, t0))), []str.of("T"), []str.of(""))
+    ro g2 = ctx.fns.rows.len() - 1
+    ctx.fns.add("gen", i, false, []ParamDef.of(ro_param(ctx.tys.fixed(3, t0))), []str.of("T"), []str.of(""))
+    ro g3 = ctx.fns.rows.len() - 1
+    // The mangler only READS a substitution: the checker interns every concrete
+    // term first, and the test stands in for it.
+    ro arr2 = ctx.tys.fixed(2, i)
+    ro arr3 = ctx.tys.fixed(3, i)
+    ro at_i2 = c_callable(ctx, FnRow(g2), []TyId.of(i))
+    ro at_i3 = c_callable(ctx, FnRow(g3), []TyId.of(i))
+    assert(at_i2 != at_i3)
+    assert(at_i2.contains("_arr_2_of_"), "a callable's name does not carry its array: ${at_i2}")
+    assert(at_i3.contains("_arr_3_of_"), "a callable's name does not carry its array: ${at_i3}")
+    assert(subst_type(ctx, ctx.tys.fixed(3, t0), []TyId.of(i)) == arr3)
+    assert(subst_type(ctx, ctx.tys.fixed(2, t0), []TyId.of(i)) == arr2)
+}

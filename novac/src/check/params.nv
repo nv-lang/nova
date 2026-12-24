@@ -26,7 +26,7 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../diag.{ice}
 import ../sem.{param_name_at, param_type_at, param_mode_at, leaf_kind, leaf_text, raw_row, FnRow}
-import ../sem.{generic_head_cnt, shape_of, inout_param, branch_children}
+import ../sem.{generic_head_cnt, shape_of, inout_param, branch_children, fixed_len_at}
 import ../types.{no_ty, is_ty}
 
 /// One parameter of a declaration: bind its name to its type in the scope.
@@ -69,6 +69,10 @@ fn Checker mut @bind_typed_param(pm Node, pk []Node, tat int, row FnRow, slot in
     // the declaration refusal is gone with the wave that opens the door.
     ro slice_start = tnode.kind_of() == NodeKind.LeafNode &&
         leaf_kind(tnode) == TokenKind.EmptyBrackets
+    // A FIXED ARRAY parameter (`bytes [4]u8`, D27): the leaves are the flat
+    // `[`, the size and `]`, and the row holds the term -- it binds like the rest.
+    ro fixed_start = tnode.kind_of() == NodeKind.LeafNode &&
+        leaf_kind(tnode) == TokenKind.LBracket && fixed_len_at(pk, tat).is_some()
     // A RAW POINTER parameter (`src *T`, std's `RawMem.copy_n_nonoverlapping`,
     // 274.11 E.10 step 4c-2): the row holds its type, so it binds like the rest.
     ro ptr_start = tnode.kind_of() == NodeKind.LeafNode && leaf_kind(tnode) == TokenKind.Star
@@ -79,7 +83,7 @@ fn Checker mut @bind_typed_param(pm Node, pk []Node, tat int, row FnRow, slot in
     // The KwFn shape needs its own admission: without it the leaf falls
     // into the silent skip below and the name is never bound.
     ro fn_start = tnode.kind_of() == NodeKind.LeafNode && leaf_kind(tnode) == TokenKind.KwFn
-    if !tnode.is_ident() && !slice_start && !ptr_start && !fn_start {
+    if !tnode.is_ident() && !slice_start && !ptr_start && !fn_start && !fixed_start {
         return true
     } else {
         // An identifier or the slice sugar: the row's type is resolvable.

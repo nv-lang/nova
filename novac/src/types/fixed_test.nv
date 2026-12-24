@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// novac/src/types — tests of the fixed-array term (D27), beside the module
+// and beside types_test.nv: the term is a row of the same table, so what is
+// judged here is the interner's own word -- identity, the one bucket every
+// length shares, substitution, concreteness.
+
+module novac.types
+import ../names.{DeclId}
+import ../builtins.{TypeKind}
+
+test "fixed: equal length and element intern to ONE row; either difference is another type" {
+    mut it = Interner.new()
+    ro u8 = it.prim(3)
+    ro i64 = it.prim(5)
+    ro a = it.fixed(4, u8)
+    ro b = it.fixed(4, u8)
+    ro other_len = it.fixed(5, u8)
+    ro other_elem = it.fixed(4, i64)
+    assert(a == b)
+    assert(it.rows.len() == 5) // u8, i64 and three arrays: the second [4]u8 added nothing
+    assert(a != other_len)
+    assert(a != other_elem)
+    assert(it.kind_of(a) == TypeKind.TkFixed)
+    assert(it.arg_count(a) == 1)
+    assert(it.arg(a, 0) == u8)
+    assert(it.fixed_len(a) == 4)
+    assert(it.fixed_len(other_len) == 5)
+}
+
+test "fixed: the length is compared on the walk -- one bucket holds every length" {
+    mut it = Interner.new()
+    ro u8 = it.prim(3)
+    ro small = it.fixed(2, u8)
+    ro heads_before = it.heads.len()
+    ro big = it.fixed(1000000, u8)
+    // A million-slot bucket vector would have grown here; the kind is the bucket.
+    assert(it.heads.len() == heads_before)
+    assert(small != big)
+    // And a lookup of each finds its own row, not the other.
+    assert(it.find(TypeKind.TkFixed, 2, []TyId.of(u8)) == small)
+    assert(it.find(TypeKind.TkFixed, 1000000, []TyId.of(u8)) == big)
+    assert(!is_ty(it.find(TypeKind.TkFixed, 3, []TyId.of(u8))))
+}
+
+test "fixed: the kind's bucket is no other kind's -- a primitive keeps its own rows" {
+    mut it = Interner.new()
+    for o in 0..13 {
+        ro p = it.prim(o)
+        assert(it.kind_of(p) == TypeKind.TkPrim)
+        assert(it.find(TypeKind.TkPrim, o, []TyId.new()) == p)
+    }
+    ro f = it.fixed(1, it.prim(1))
+    assert(it.kind_of(it.find(TypeKind.TkPrim, 1, []TyId.new())) == TypeKind.TkPrim)
+    assert(it.find(TypeKind.TkFixed, 1, []TyId.of(it.prim(1))) == f)
+}
+
+test "fixed: nested arrays are terms of terms" {
+    mut it = Interner.new()
+    ro i = it.prim(0)
+    ro row = it.fixed(3, i)
+    ro matrix = it.fixed(2, row)
+    assert(it.fixed_len(matrix) == 2)
+    assert(it.arg(matrix, 0) == row)
+    assert(matrix != it.fixed(3, it.fixed(2, i)))
+    assert(it.is_concrete(matrix))
+}
+
+test "fixed: subst rewrites the element and KEEPS the length; the result is the interned term" {
+    mut it = Interner.new()
+    ro i = it.prim(0)
+    ro s = it.prim(1)
+    ro p0 = it.param(0)
+    ro arr_p = it.fixed(2, p0)
+    ro arr_i = it.fixed(2, i)
+    ro arr_3_i = it.fixed(3, i)
+    ro r = it.subst(arr_p, []TyId.of(i))
+    assert(r == arr_i)
+    assert(r != arr_3_i)
+    // A term with no parameter is itself, same id.
+    assert(it.subst(arr_i, []TyId.of(s)) == arr_i)
+    // Nested: [2][3]T.
+    ro nest_p = it.fixed(2, it.fixed(3, p0))
+    assert(it.subst(nest_p, []TyId.of(i)) == it.fixed(2, it.fixed(3, i)))
+    // subst_known: found among the interned, or absence -- never a new row.
+    // BEFORE: `[2]str` was never interned, so the read-only door finds nothing and grows nothing.
+    ro before = it.rows.len()
+    assert(!is_ty(it.subst_known(arr_p, []TyId.of(s))))
+    assert(it.rows.len() == before)
+    // AFTER the term exists: the same door answers it.
+    ro arr_s = it.fixed(2, s)
+    assert(it.rows.len() == before + 1)
+    assert(it.subst_known(arr_p, []TyId.of(s)) == arr_s)
+    assert(it.rows.len() == before + 1)
+    assert(!is_ty(it.subst_known(arr_p, []TyId.of(it.param(9)))))
+    // Absence is contagious.
+    assert(!is_ty(it.subst(arr_p, []TyId.of(no_ty()))))
+    // Not concrete while the element is a parameter.
+    assert(!it.is_concrete(arr_p))
+    assert(it.is_concrete(r))
+}
+
+test "fixed: names no declaration, and its head is no ordinal, slot or pointer mode" {
+    mut it = Interner.new()
+    ro f = it.fixed(4, it.prim(0))
+    assert(!it.names_a_decl(f))
+}

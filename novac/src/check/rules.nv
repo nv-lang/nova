@@ -33,7 +33,7 @@ import ../sem.{generic_bounds, effect_marker_of, is_int_prim, c_ident, effect_op
 import ../sem.{is_heap_type, ParamMode}
 import ../sem.{effect_slot_c, effect_vtable_c}
 import ../sem.{is_arg_node, is_collection_head}
-import ../sem.{ret_is_unit, param_default_slot, interp_slices}
+import ../sem.{ret_is_unit, param_default_slot, interp_slices, fixed_len_at}
 import ../types.{TyId, no_ty, is_ty}
 
 /// [name, type-ident, ...] — the second child must be an Ident leaf. Whether
@@ -75,7 +75,9 @@ fn Checker mut @report_if_missing_type(kids []Node, msg str, allow_pointer bool 
                         // is an application through the D239 sugar, and the
                         // resolver reads it -- so `mut xs []int` is a shape,
                         // not a refusal.
-                        LBracket | Star | KwRo | KwMut | LParen => true
+                        // A fixed size `[N]` left with D27: unread ones are named above.
+                        LBracket => fixed_len_at(kids, at).is_none()
+                        Star | KwRo | KwMut | LParen => true
                         // Everything else cannot start one: a keyword of a
                         // declaration or statement, a literal, an operator,
                         // a separator, or the file's end.
@@ -138,6 +140,8 @@ fn Checker mut @report_if_missing_type(kids []Node, msg str, allow_pointer bool 
                 // plan 274.11) BINDS the parameter at params.nv, not by the
                 // wholesale shape doors below.
                 if t.kind == TokenKind.KwFn { return }
+                // A fixed size `[N]` (D27): what the door cannot read was named above.
+                if t.kind == TokenKind.LBracket && fixed_len_at(kids, 1).is_some() { return }
                 // The parser reads the whole type reference now (owner
                 // 2026-08-17: "a type can be more complex, generics for
                 // instance"), so a slice, a qualifier or a function type
@@ -262,7 +266,8 @@ fn Checker mut @report_if_return_form(kids []Node) -> () {
             // reference door reads the tuple form (typeref), exactly as `[]T`
             // and `Vec[T]` stopped with B2 -- so LParen passes through here,
             // and an unreadable spelling is named at the point of use.
-            ro is_form = t.kind == TokenKind.LBracket ||
+            // A fixed size `-> [N]T` (D27) is not a form refusal.
+            ro is_form = (t.kind == TokenKind.LBracket && fixed_len_at(kids, at).is_none()) ||
                 t.kind == TokenKind.KwRo ||
                 t.kind == TokenKind.KwMut
             if !is_form { return }

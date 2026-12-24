@@ -251,6 +251,14 @@ fn Checker mut @subst_bound(t TyId, bindings []TyId) -> TyId {
             return t
         }
     }
+    // A FIXED ARRAY `[N]T` (D27) holds its element as the one argument: the
+    // length is the type's and is kept, the element takes its binding.
+    if @ctx.tys.kind_of(t) == TypeKind.TkFixed {
+        ro fe = @ctx.tys.arg(t, 0)
+        ro fs = @subst_bound(fe, bindings)
+        if fs == fe { return t }
+        return @ctx.tys.fixed(@ctx.tys.fixed_len(t), fs)
+    }
     if @ctx.tys.kind_of(t) != TypeKind.TkApp { return t }
     if @ctx.tys.arg_count(t) == 0 { return t }
     mut args = []TyId.new()

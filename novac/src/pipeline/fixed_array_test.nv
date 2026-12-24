@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: typeref_test.nv and empty_vec_test.nv -- small programs through the
+//   one door `compile_to_c` with `std_decls`; NOT taken: golden C.
+// Role: acceptance tests of the D27 inline layout of `[N]T` in the emitted C
+//   (the wrapper struct carries `T data[N]`; a vector header is a wrong
+//   answer) and of the refusals of D27 on `[N]T` -- a literal of the wrong
+//   length, a spread, a wrong element type, a write through `ro`, a store
+//   into a non-place, another length at a typed position, and the forms D440
+//   and the pattern/loop doors keep refused (methods, a slice, `for`, an
+//   array pattern). Every refusal is paired with the accepted program it
+//   differs from where the stub std can carry one, and must NOT be the
+//   former blanket refusal of the subset.
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// Guarded by: the same guards as every test file.
+// novac/src/pipeline/fixed_array_test.nv -- `[N]T` is inline C or a refusal.
+
+module novac.pipeline
+
+/// The blanket refusal the subset issued before the layout existed (pinned
+/// as a literal: a negative must not pass on it).
+const LAYOUT_REFUSAL = "fixed array layout is not compiled yet"
+
+fn fixed_std() -> []str {
+    mut std = std_decls()
+    std.push("module std.v\nexport type Pair[T] value { a T }\nexport type Vec[T] { n int }\nexport fn Vec[T] @len() -> int => 0\n")
+    std
+}
+
+/// The C name of the inline type of `[N]T` (sem/mangle.nv): `_novac_fixed_<N>_…`.
+/// The old `_NovaFixArr_…` typedefs are in shell.tpl.c for every program and
+/// carry `data[4]`/`data[16]` -- a bare `data[N]` would be green on them.
+fn fixed_name(n int) -> str => "_novac_fixed_${n}_"
+
+/// The struct's own declaration: the name and the inline buffer in one line.
+fn fixed_decl_line(line str, n int) -> bool =>
+    line.contains(fixed_name(n)) && line.contains("data[${n}]")
+
+/// A signature or a field that carries the type (not the buffer itself).
+fn fixed_use_line(line str, n int) -> bool =>
+    line.contains(fixed_name(n)) && !line.contains("data[${n}]")
+
+/// Only USED functions and types are generated, so the fixture must use its
+/// array; the C must then declare the inline type AND use it.
+fn assert_inline(src str, n int) {
+    ro (d, c) = compile_to_c(src, fixed_std())
+    assert(d.len() == 0, messages(d))
+    mut decl = false
+    mut used = false
+    for line in c.split("\n") {
+        if fixed_decl_line(line, n) { decl = true } else if fixed_use_line(line, n) { used = true }
+    }
+    assert(decl, "no inline declaration of ${fixed_name(n)} with data[${n}]")
+    assert(used, "nothing uses ${fixed_name(n)}")
+}
+
+/// CONTROL for generation-on-use: a declared but unused array type leaves
+/// no trace in the C.
+fn assert_no_type(src str, n int) {
+    ro (d, c) = compile_to_c(src, fixed_std())
+    assert(d.len() == 0, messages(d))
+    assert(!c.contains(fixed_name(n)), "unused ${fixed_name(n)} is generated")
+}
+
+/// The program is refused, and not by the blanket refusal of the subset.
+/// The wording is pinned only where a wrong reason would pass (`assert_refused_not_place`).
+fn assert_refused(src str) {
+    assert_refused_with(src, fixed_std())
+}
+
+/// The same question under another stub std (a slice needs `Range`).
+fn assert_refused_with(src str, std []str) {
+    ro (d, _) = compile_to_c(src, std)
+    assert(d.len() > 0, "accepted: ${src}")
+    assert(!messages(d).contains(LAYOUT_REFUSAL), messages(d))
+    assert(!messages(d).contains("ICE"), messages(d))
+}
+
+test "D27: sizes and element types are inline `data[N]` -- [2]int, [3]int, [4]u8" {
+    assert_inline("fn main() {\n ro a [2]int = [1, 2]\n println(a[0])\n}", 2)
+    assert_inline("fn main() {\n ro a [3]int = [1, 2, 3]\n println(a[2])\n}", 3)
+    // [4]u8 and [8]u8: the byte image the amendment opens (no heap, no header).
+    assert_inline("fn main() {\n ro b [4]u8 = [1, 2, 3, 4]\n println(b[0])\n}", 4)
+    assert_inline("fn main() {\n ro b [8]u8 = [1, 2, 3, 4, 5, 6, 7, 8]\n println(b[7])\n}", 8)
+}
+
+test "D27: a local, an index and a copy are inline" {
+    assert_inline("fn main() {\n ro a [3]int = [1, 2, 3]\n println(a[1])\n}", 3)
+    // COPY: `b` is an independent value, not an alias of `a`.
+    assert_inline("fn main() {\n mut a [3]int = [1, 2, 3]\n mut b [3]int = a\n b[0] = 9\n println(a[0] + b[0])\n}", 3)
+}
+
+test "D27: a parameter and a return pass the array by value" {
+    assert_inline("fn read(bytes [4]u8) -> int => 0\nfn main() {\n println(read([1, 2, 3, 4]))\n}", 4)
+    assert_no_type("fn read(bytes [9]u8) -> int => 0\nfn main() {\n println(1)\n}", 9)
+    assert_inline("fn make() -> [3]int => [1, 2, 3]\nfn main() {\n println(make()[0])\n}", 3)
+    assert_inline("fn first(xs [2]int) -> int => xs[0]\nfn main() {\n println(first([7, 8]))\n}", 2)
+}
+
+test "D27: a literal must have exactly N elements" {
+    // PAIR: accepted with two.
+    assert_inline("fn main() {\n ro a [2]int = [1, 2]\n println(a[0])\n}", 2)
+    assert_refused("fn main() {\n ro a [2]int = [1, 2, 3]\n println(1)\n}")
+    assert_refused("fn main() {\n ro a [2]int = [1]\n println(1)\n}")
+    assert_refused("fn make() -> [3]int => [1, 2]\nfn main() {\n println(1)\n}")
+}
+
+test "D27: a spread is refused in a fixed literal and accepted in a slice" {
+    // PAIR: the same spread under the slice type is the D60 form.
+    ro (d, _) = compile_to_c("fn main() {\n ro xs []int = [1, 2]\n mut ys []int = [0, ...xs]\n println(ys[0])\n}", fixed_std())
+    assert(d.len() == 0, messages(d))
+    assert_refused("fn main() {\n ro xs []int = [1, 2]\n ro a [2]int = [1, ...xs]\n println(1)\n}")
+}
+
+test "D27: every element must be of the element type" {
+    assert_inline("fn main() {\n ro a [2]u8 = [1, 2]\n println(a[0])\n}", 2)
+    assert_refused("fn main() {\n ro a [2]int = [1, \"x\"]\n println(1)\n}")
+    assert_refused("fn main() {\n ro a [2]str = [1, 2]\n println(1)\n}")
+    // An element literal outside the element type's range.
+    assert_refused("fn main() {\n ro a [2]u8 = [300, 1]\n println(a[0])\n}")
+}
+
+test "D27: a write through a `ro` array is refused, through `mut` accepted" {
+    assert_inline("fn main() {\n mut a [2]int = [1, 2]\n a[0] = 9\n println(a[0])\n}", 2)
+    assert_refused_by("fn main() {\n ro a [2]int = [1, 2]\n a[0] = 9\n println(1)\n}", NOT_WRITABLE)
+}
+
+/// A refused form on a fixed array, PAIRED with the same head accepted on a
+/// vector under a stub std that carries it.
+fn fixed_pair(std []str, vector_src str, fixed_src str) {
+    ro (d0, _) = compile_to_c(vector_src, std)
+    assert(d0.len() == 0, messages(d0))
+    assert_refused_with(fixed_src, std)
+}
+
+test "D27: the length is part of the type -- [3]int is not passed as [4]int" {
+    // PAIR: the same call with an array of the parameter's length.
+    assert_inline("fn read(bytes [4]u8) -> int => bytes[3] as int\nfn main() {\n ro a [4]u8 = [1, 2, 3, 4]\n println(read(a))\n}", 4)
+    assert_refused("fn read(bytes [4]u8) -> int => bytes[3] as int\nfn main() {\n ro a [3]u8 = [1, 2, 3]\n println(read(a))\n}")
+    assert_refused("fn read(bytes [4]int) -> int => bytes[3]\nfn main() {\n ro a [3]int = [1, 2, 3]\n println(read(a))\n}")
+    // The other direction: shorter than the argument.
+    assert_refused("fn read(bytes [3]int) -> int => bytes[2]\nfn main() {\n println(read([1, 2, 3, 4]))\n}")
+    // A binding position asks the same question.
+    assert_refused("fn make() -> [3]int => [1, 2, 3]\nfn main() {\n ro a [4]int = make()\n println(1)\n}")
+    assert_refused("fn read(a [4]int) -> int => a[0]\nfn make() -> [3]int => [1, 2, 3]\nfn main() {\n println(read(make()))\n}")
+}
+
+test "D27: a nested fixed array and heap elements are inline" {
+    // [N1][N2]T: the inner wrapper before the outer one.
+    assert_inline("fn main() {\n ro m [2][3]int = [[1, 2, 3], [4, 5, 6]]\n println(m[1][2])\n}", 3)
+    assert_inline("fn main() {\n mut m [2][3]int = [[1, 2, 3], [4, 5, 6]]\n m[1][2] = 9\n println(m[1][2])\n}", 2)
+    // The compound store through the nested index.
+    assert_inline("fn main() {\n mut m [2][3]int = [[1, 2, 3], [4, 5, 6]]\n m[1][2] += 9\n println(m[1][2])\n}", 3)
+    // An inner literal of the wrong length, a wrong element, a flat literal.
+    assert_refused("fn main() {\n ro m [2][3]int = [[1, 2], [4, 5, 6]]\n println(m[1][1])\n}")
+    assert_refused("fn main() {\n ro m [2][3]int = [[1, 2, 3], [4, 5, \"x\"]]\n println(m[1][1])\n}")
+    assert_refused("fn main() {\n ro m [2][3]int = [1, 2, 3]\n println(m[1][1])\n}")
+    // Heap elements (str): the array is inline, the elements are not.
+    assert_inline("fn main() {\n ro s [2]str = [\"a\", \"b\"]\n println(s[1])\n}", 2)
+    assert_refused("fn main() {\n ro s [3]str = [\"a\", \"b\"]\n println(1)\n}")
+}
+
+test "D27: an element store into a non-place is refused, into a place accepted" {
+    // PAIR: the same store after the array is bound to a name.
+    assert_inline("fn make() -> [2]int => [1, 2]\nfn main() {\n mut a [2]int = make()\n a[0] = 9\n println(a[0])\n}", 2)
+    assert_refused("fn make() -> [2]int => [1, 2]\nfn main() {\n make()[0] = 9\n println(1)\n}")
+    assert_refused("fn make() -> [2]int => [1, 2]\nfn main() {\n make()[0] += 9\n println(1)\n}")
+    // Parentheses do not make a call's result a place.
+    assert_refused("fn make() -> [2]int => [1, 2]\nfn main() {\n (make())[0] = 9\n println(1)\n}")
+}
+
+/// A refused store, by ITS reason: the refusal names a store that is not a
+/// place, not any other diagnostic of the same program.
+const NOT_A_PLACE = "fixed array that is not a place"
+
+fn assert_refused_not_place(src str) {
+    assert_refused_by(src, NOT_A_PLACE)
+}
+
+/// The program is refused, and BY the given reason (a substring of its text).
+fn assert_refused_by(src str, reason str) {
+    ro (d, _) = compile_to_c(src, fixed_std())
+    assert(d.len() > 0, "accepted: ${src}")
+    assert(!messages(d).contains("ICE"), messages(d))
+    assert(messages(d).contains(reason), messages(d))
+}
+
+/// A store through a `ro` root: the assignment's own naming (D175).
+const NOT_WRITABLE = "E_READONLY_FIELD"
+
+test "D27: an element store is judged by the MODE of the root, `Paren` and `@` included" {
+    // A bare name: the assignment door's own root.
+    assert_refused_by("fn main() {\n ro a [2]int = [1, 2]\n a[0] = 9\n println(1)\n}", NOT_WRITABLE)
+    // PAIR: the same store after the binding is `mut`.
+    assert_inline("fn main() {\n mut a [2]int = [1, 2]\n a[0] = 9\n println(a[0])\n}", 2)
+    // Parentheses around the name: the root is still the `ro` binding.
+    assert_refused_by("fn main() {\n ro a [2]int = [1, 2]\n (a)[0] = 9\n println(1)\n}", NOT_WRITABLE)
+    assert_refused_by("fn main() {\n ro a [2]int = [1, 2]\n (a)[0] += 9\n println(1)\n}", NOT_WRITABLE)
+    // PAIR: the same store after the binding is `mut`.
+    assert_inline("fn main() {\n mut a [2]int = [1, 2]\n (a)[0] = 9\n println(a[0])\n}", 2)
+    // A `ro` field of a `ro` record reached in parentheses.
+    assert_refused_by("type Row value { bytes [2]int }\nfn main() {\n ro r = Row { bytes: [1, 2] }\n (r).bytes[0] = 9\n println(1)\n}", NOT_WRITABLE)
+    // The receiver: `@f[0]` and `(@).f[0]` in a `ro` method write through `@`.
+    assert_refused_by("type Row value { f [2]int }\nfn Row @bump() -> int {\n  @f[0] = 9\n  @f[0]\n }\nfn main() {\n println(1)\n}", NOT_WRITABLE)
+    assert_refused_by("type Row value { f [2]int }\nfn Row @bump() -> () {\n  (@).f[0] = 9\n }\nfn main() {\n println(1)\n}", NOT_WRITABLE)
+    // PAIR: the same store in a `mut` method is accepted, and emitted in place.
+    assert_inline("type Row value { f [2]int }\nfn Row mut @bump() -> () {\n  @f[0] = 9\n }\nfn main() {\n mut r = Row { f: [1, 2] }\n r.bump()\n println(r.f[0])\n}", 2)
+    // A `ro` binding behind a field path in parentheses is still not a place to write.
+    assert_refused_by("fn make() -> [2]int => [1, 2]\nfn main() {\n ro a = make()\n (a)[0] = 9\n println(1)\n}", NOT_WRITABLE)
+}
+
+test "D27: an element store is judged by the ROOT of the path, not by its head" {
+    // PAIR: the same field of a bound record is a place.
+    assert_inline("type Row value { bytes [2]int }\nfn main() {\n mut r = Row { bytes: [1, 2] }\n r.bytes[0] = 9\n println(r.bytes[0])\n}", 2)
+    // A call's result behind a field is not a place: the head is a FieldAccess.
+    assert_refused_not_place("type Row value { bytes [2]int }\nfn make() -> Row => { bytes: [1, 2] }\nfn main() {\n make().bytes[0] = 9\n println(1)\n}")
+    assert_refused_not_place("type Row value { bytes [2]int }\nfn make() -> Row => { bytes: [1, 2] }\nfn main() {\n make().bytes[0] += 9\n println(1)\n}")
+    assert_refused_not_place("type Row value { bytes [2]int }\nfn make() -> Row => { bytes: [1, 2] }\nfn main() {\n (make()).bytes[0] = 9\n println(1)\n}")
+    // A nested element behind the call: the root is still the call.
+    assert_refused_not_place("fn make() -> [2][2]int => [[1, 2], [3, 4]]\nfn main() {\n make()[1][0] = 9\n println(1)\n}")
+    // The existing non-places, by the same reason.
+    assert_refused_not_place("fn make() -> [2]int => [1, 2]\nfn main() {\n make()[0] = 9\n println(1)\n}")
+    assert_refused_not_place("fn make() -> [2]int => [1, 2]\nfn main() {\n (make())[0] = 9\n println(1)\n}")
+}
+
+test "D27: an instance of a generic value record as the element is inline" {
+    // The imported instance must be declared before its array wrapper.
+    assert_inline("import std.v.{Pair}\nfn main() {\n ro x Pair[int] = { a: 1 }\n ro y Pair[int] = { a: 2 }\n ro a [2]Pair[int] = [x, y]\n println(a[1].a)\n}", 2)
+}
+
+test "D27: D440 methods, a slice, `for` and an array pattern stay refused on [N]T" {
+    fixed_pair(fixed_std(),
+        "fn main() {\n ro xs []int = [1, 2]\n println(xs.len())\n}",
+        "fn main() {\n ro a [2]int = [1, 2]\n println(a.len())\n}")
+    fixed_pair(slice_std(),
+        "import std.v.{Range}\nfn main() {\n ro v = [1, 2, 3]\n ro s = v[1..3]\n println(s.len())\n}",
+        "import std.v.{Range}\nfn main() {\n ro a [3]int = [1, 2, 3]\n ro s = a[1..3]\n println(s.len())\n}")
+    // No vector pair: this file's stub std carries no iterator and no slice
+    // pattern arm; what is pinned is the refusal, and not the blanket one.
+    assert_refused("fn main() {\n ro a [2]int = [1, 2]\n println(a.ptr()[0])\n}")
+    assert_refused("fn main() {\n ro a [2]int = [1, 2]\n ro s = a[0..1]\n println(1)\n}")
+    assert_refused("fn main() {\n ro a [2]int = [1, 2]\n for x in a {\n  println(x)\n }\n}")
+    assert_refused("fn main() {\n ro a [2]int = [1, 2]\n match a {\n  [x, y] => println(x + y)\n  _ => println(0)\n }\n}")
+}

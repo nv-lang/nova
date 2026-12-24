@@ -477,6 +477,16 @@ fn Emitter mut @emit_expr(e Node) -> () {
         } else {
             // A method of a type: the row the checker decided, below.
         }
+        // A FIXED array's two accessors (D440, emit_fixed.nv): no callable row
+        // stands behind them; the door is reached only once the checker
+        // admits such a call (it refuses them today, emit_fixed.nv).
+        ro frecv = @fixed_of(@out.type_if_known(kids[0].id_of()))
+        if is_ty(frecv) {
+            @emit_fixed_accessor(e, kids, frecv)
+            return
+        } else {
+            // A method of some other type: the row below.
+        }
         // The ROW the checker decided on, not a name rebuilt from the receiver's
         // type: after the checker, nobody infers.
         ro cr = @out.callee_of(e.id_of())
@@ -707,19 +717,26 @@ fn Emitter mut @emit_expr(e Node) -> () {
         if slice_shape_of(kids[2]).is_some() {
             @emit_slice(kids)
         } else {
-            // A plain index: `xs.index(i)`, the receiver's instance spelling.
+            // A plain index. The receiver's recorded type decides the door.
             ro rt = @out.type_if_known(kids[0].id_of())
             if !is_ty(rt) {
                 ice("emit: an index whose receiver type the checker did not record reached emission")
             } else {
-                // The receiver's type decides the symbol, below.
+                // The receiver's type decides, below.
             }
-            @body.append(vec_op_c(@ctx, rt, VEC_INDEX_METHOD, @out.vec_op_row(VEC_INDEX_METHOD)))
-            @body.append("(")
-            @emit_expr(kids[0])
-            @body.append(", ")
-            @emit_expr(kids[2])
-            @body.append(")")
+            ro ft = @fixed_of(rt)
+            if is_ty(ft) {
+                // A FIXED array (D27): the checked read in place, each operand once.
+                @emit_fixed_index(kids, ft)
+            } else {
+                // `xs.index(i)`, the receiver's instance spelling.
+                @body.append(vec_op_c(@ctx, rt, VEC_INDEX_METHOD, @out.vec_op_row(VEC_INDEX_METHOD)))
+                @body.append("(")
+                @emit_expr(kids[0])
+                @body.append(", ")
+                @emit_expr(kids[2])
+                @body.append(")")
+            }
         }
     } else if k == NodeKind.Unsafe {
         @emit_unsafe_value(e)

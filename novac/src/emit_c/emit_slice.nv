@@ -30,6 +30,12 @@ fn Emitter mut @emit_slice(kids []Node) -> () {
     } else {
         // A checked slice: printed below.
     }
+    // A FIXED array is not sliced in the subset: its term has no range door.
+    if is_ty(@fixed_of(st)) {
+        ice("emit_c: a slice of a fixed array reached emission -- D27 gives it no range index")
+    } else {
+        // A vector or a string: the shell's door below.
+    }
     // The shell's, or the instance this unit made from std's body (the checker
     // recorded its row, registry 1557) -- `vec_op_c` ices on neither.
     ro sym = range_index_symbol(@ctx, st) ?? vec_op_c(@ctx, st, VEC_INDEX_RANGE_OP, @out.vec_op_row(VEC_INDEX_RANGE_OP))

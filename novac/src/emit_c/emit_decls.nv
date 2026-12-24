@@ -54,6 +54,14 @@ fn Emitter mut @emit_record_decl(rec_id int) -> () {
     // a file and emitted C clang refused -- `unknown type name 'Nova_Inner'` --
     // while the oracle compiled it and printed 9 (found by the sem x K4 hunt,
     // probe p_forward_field_bad_c).
+    // A FIELD THAT IS A FIXED ARRAY (D27) embeds its wrapper by value: the
+    // wrapper's body goes first, its element's own before it.
+    {
+        ro frange0 = field_range_of(td) ?? (no_frow(), 0)
+        for j0 in raw_frow(frange0.0)..raw_frow(frange0.0) + frange0.1 {
+            @ensure_fixed(@ctx.fields.rows[j0].type_id)
+        }
+    }
     @body.append("struct ${sn} {\n")
     // The FIELD range, asked of the arm that holds one: a declaration whose rows
     // are variants (or none) has no fields to write, and the door says so instead
@@ -369,6 +377,7 @@ fn Emitter mut @emit_structural_typedefs(insts []Instantiation, results []TyId) 
 fn Emitter mut @emit_one_structural_typedef(t TyId, mut fwd []str) -> () {
     ro name = c_struct(@ctx, t)
     for i in 0..@ctx.tys.arg_count(t) {
+        @ensure_fixed(@ctx.tys.arg(t, i))
         @instance_forward_of(@ctx.tys.arg(t, i), fwd)
     }
     @body.append("#ifndef NOVA_TUPLE_TYPEDEF_${name}\n")
@@ -535,6 +544,7 @@ fn Emitter mut @emit_option_typedef(t TyId, mut fwd []str) -> () {
     // guard keeps the earliest (`@open_once`, 274.11 E.10 step 2b).
     // The payload's instance struct by name first, as a tuple's component.
     @instance_forward_of(@ctx.tys.arg(t, 0), fwd)
+    @ensure_fixed(@ctx.tys.arg(t, 0))
     @open_once(name)
     ro pc = c_type(@ctx, @ctx.tys.arg(t, 0))
     if @option_payload_is_pointer(t) {
@@ -611,6 +621,10 @@ fn Emitter @dep_done(t TyId, done []bool) -> bool {
     // newtype, a parameter). My first version spelled its own exhaustive match
     // here and the word-rule guard caught it as growth (99 > 97) -- the second
     // match WAS the second door, and the word was only how it showed.
+    // A FIXED ARRAY (D27) lies inline and is exactly as done as its element.
+    if @ctx.tys.kind_of(carrier_of(@ctx, t)) == TypeKind.TkFixed {
+        return @dep_done(@ctx.tys.arg(carrier_of(@ctx, t), 0), done)
+    }
     if !is_value_record(@ctx, t) && !is_value_sum(@ctx, t) { return true }
     ro d = decl_index_of_ty(@ctx, t)
     if d < 0 {
@@ -671,6 +685,9 @@ fn Emitter mut @emit_decl_kind(t int, fwd_only bool) -> () {
             // A tuple is a structural TERM: nothing ever declares one, so a
             // registry row with this kind is a harvest bug, not a decl to emit.
         TkTuple => ice("emit_c: a structural term among declarations — a structural term declares nothing")
+            // A FIXED ARRAY is a structural term too (D27): its wrapper is
+            // printed where a use asks for it (emit_fixed.nv), never here.
+        TkFixed => ice("emit_c: a fixed array among declarations — a fixed array declares nothing")
     }
 }
 
@@ -731,6 +748,11 @@ fn Emitter mut @emit_required_records(insts []Instantiation, results []TyId) -> 
 /// embedded values before their owners and share bodies across units.
 fn Emitter mut @emit_required_record(t TyId, mut done []bool) -> () {
     if !is_ty(t) { return }
+    // A FIXED ARRAY field (D27): its element is what waits for a body.
+    if @ctx.tys.kind_of(carrier_of(@ctx, t)) == TypeKind.TkFixed {
+        @emit_required_record(@ctx.tys.arg(carrier_of(@ctx, t), 0), done)
+        return
+    }
     if @ctx.tys.kind_of(t) == TypeKind.TkTuple {
         for j in 0..@ctx.tys.arg_count(t) { @emit_required_record(@ctx.tys.arg(t, j), done) }
         return

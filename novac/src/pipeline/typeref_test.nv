@@ -114,18 +114,17 @@ test "a call through a poisoned typed binding keeps the initializer diagnostic (
     assert(messages(d).contains("unknown name"), messages(d))
 }
 
-test "D27: a fixed annotation cannot fall back to a vector or disappear" {
+test "D27: a fixed annotation is kept in every carrier and compiled inline" {
+    // The carriers of the former blanket refusal (field, parameter, return,
+    // local): each compiles clean, its C declares the inline type with
+    // `data[N]` and uses it -- the annotation neither disappears nor turns
+    // into a vector (the shape is checked by assert_inline, fixed_array_test.nv).
+    assert_inline("type Row { bytes [4]u8 }\nfn main() {\n ro r = Row { bytes: [1, 2, 3, 4] }\n println(1)\n}", 4)
+    assert_inline("fn read(bytes [4]u8) -> int => 0\nfn main() {\n println(read([1, 2, 3, 4]))\n}", 4)
+    assert_inline("fn make() -> [2]int => [1, 2]\nfn main() {\n println(make()[0])\n}", 2)
+    assert_inline("fn main() {\n ro a [2]int = [1, 2]\n println(a[0])\n}", 2)
     mut std = std_decls()
     std.push("module std.v\nexport type Vec[T] { n int }\nexport fn Vec[T] @len() -> int => 0\n")
-    for src in []str.of(
-        "type Row { bytes [4]u8 }",
-        "fn read(bytes [4]u8) -> int => 0",
-        "fn make() -> [2]int => [1, 2]",
-        "fn main() { ro a [2]int = [1, 2] }",
-    ) {
-        ro (ds, _) = compile_to_c(src, std)
-        assert(messages(ds).contains("fixed array layout"), messages(ds))
-    }
     ro (ok, _) = compile_to_c("fn first(xs []int) -> int => xs[0]\nfn main() {\n println(first([1, 2]))\n}", std)
     assert(ok.len() == 0, messages(ok))
 }

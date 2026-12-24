@@ -28,6 +28,8 @@ import ../sem.{leaf_kind, carrier_of, is_numeric_prim, ty_source_name, expr_leaf
 /// BOUND PLACE at all, and the mode gate below has nothing to ask about it.
 fn assign_target_root(e Node) -> Option[str] {
     ro k = e.kind_of()
+    if k == NodeKind.Paren { return assign_target_root(branch_children(e)[1]) }
+    if k == NodeKind.SelfExpr || k == NodeKind.SelfField { return Some(RECV_BINDING) }
     if k == NodeKind.Name { return Some(expr_leaf_name(e)) }
     if k == NodeKind.FieldAccess || k == NodeKind.Index {
         return assign_target_root(branch_children(e)[0])

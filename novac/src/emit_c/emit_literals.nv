@@ -24,6 +24,7 @@ import ../sem.{CheckOut, branch_children, leaf_text, leaf_kind, is_expr_kind, ex
 import ../sem.{interp_slices, ctor_field_name}
 import ../sem.{arg_expr_of, decl_of_ty, c_instance_ctor, c_method_symbol}
 import ../builtins.{MAP_HEAD}
+import ../types.{is_ty}
 import ../sem.{c_ident}
 import ../sem.{c_struct, c_tag, c_tag_enum, c_maker, is_value_sum, VariantRow, raw_vrow, no_vrow}
 import ../sem.{field_range_of, variant_range_of, raw_frow, no_frow, file_decls, is_value_record, literal_elems}
@@ -65,6 +66,10 @@ fn array_literal_items(e Node) -> Option[[]Node] {
 /// did, from the tree otherwise -- and ONLY inside the constructor's argument
 /// list, so it runs exactly once.
 fn Emitter mut @emit_array_lit(elems []Node, vtype TyId) -> str {
+    // A FIXED-ARRAY position (D27) fills `data[N]` in place: no vector is
+    // built (emit_fixed.nv).
+    ro ft = @fixed_of(vtype)
+    if is_ty(ft) { return @emit_fixed_lit(elems, ft) }
     if decl_of_ty(@ctx, vtype).name == MAP_HEAD { return @emit_pairs(elems, vtype) }
     ro tmp = "_novac_tmp_t${@fresh_uniq()}"
     // CAPACITY IS EXACT (owner, 2026-08-27): the literal knows its element

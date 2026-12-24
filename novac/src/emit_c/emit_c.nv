@@ -197,6 +197,9 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
                           pool: LitPool.new(), blobs: []int.new(), infos: []TyId.new(), restores: []str.new(),
                           tag, program, skip, made: []str.new(), tid_base }
     e.emit_type_decls(insts)
+    // The fixed-array wrappers (D27): after every declared body, before any
+    // signature names one.
+    e.emit_fixed_typedefs(insts)
     // A handler, spawn or closure context can capture an instantiated record.
     // Its layout must precede every context, including in a single-file unit.
     e.emit_instance_structs(insts)

@@ -208,8 +208,10 @@ test "a HANDED row is named by ITS module, not the calling file's -- one symbol 
     // different name for one function.
     mut ctx = collect_types(empty_file())
     ctx.module_c = "novac_check"
-    ctx.fns.add("helper", ctx.prims.int_id, false, []ParamDef.new(), []str.new(), []str.new(),
+    mut table FnTable = ctx.fns
+    table.add("helper", ctx.prims.int_id, false, []ParamDef.new(), []str.new(), []str.new(),
                 handed_from: "novac.sem")
+    ctx.fns = table
     ro handed = c_callable(ctx, FnRow(ctx.fns.rows.len() - 1), []TyId.new())
     assert(handed.contains("novac_fn_novac_sem_helper"), handed)
     // CONTROL: an own row of the same file stays in the file's module.

@@ -42,7 +42,7 @@ fn family_instance_name(ctx Ctx, t TyId) -> str {
     ro is_sum = match head.kind {
         TkSum => true
         // TkEffect: an effect is not a sum -- no family spelling.
-        TkPrim | TkRecord | TkApp | TkParam | TkInfer | TkNewtype | TkTuple | TkEffect | TkPtr | TkFn => false
+        TkPrim | TkRecord | TkApp | TkParam | TkInfer | TkNewtype | TkTuple | TkEffect | TkPtr | TkFn | TkFixed => false
     }
     if !is_sum { return "" }
     ro n = ctx.tys.arg_count(t)
@@ -320,7 +320,7 @@ fn instance_body(ctx Ctx, t TyId) -> str {
         TkSum => ice("mangle: the record-shaped instance body of a generic SUM -- ask `c_instance_method`, which spells a sum by its family")
         // A head is a declaration; these are not declarations a `[T]` can hang on.
         // TkEffect joins them: an effect head owns operations, not an instance body.
-        TkPrim | TkApp | TkParam | TkInfer | TkNewtype | TkTuple | TkEffect | TkPtr | TkFn =>
+        TkPrim | TkApp | TkParam | TkInfer | TkNewtype | TkTuple | TkEffect | TkPtr | TkFn | TkFixed =>
             ice("mangle: an application whose head is not a record or sum declaration")
     }
     applied_body_text(ctx, t)
@@ -398,6 +398,8 @@ fn instance_arg_spelling(ctx Ctx, a TyId) -> str {
         // parameter and result types. This case previously iced (#2504).
         // Use the callable tag for the new Carina-only specialization.
         TkFn => fn_tag(ctx, a, []TyId.new())
+        // A fixed array travels by value: its structural name is the spelling.
+        TkFixed => mono_fixed_name(ctx, a)
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). An effect has no in-name spelling.
         TkEffect => ice("mangle: an EFFECT as an instance argument — an effect value reaches a generic instance only through a with-door bug (E4 wave)")
