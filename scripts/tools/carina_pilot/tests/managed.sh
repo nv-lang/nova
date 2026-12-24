@@ -30,7 +30,8 @@ tell)
     if [[ $scenario == transport ]]; then exit 1; fi
     mkdir "$root/run"
     echo progress > "$root/operator.log"
-    printf "[1/2 · 3] Проверяю пример\n[1/0 · 0] Проверяю партию\n" > "$root/run/progress"
+    printf "[06:01:02] Проверка оператора\n" >> "$root/operator.log"
+    printf "[07:08:09] [1/2 · 3] Проверяю пример\n[1/0 · 0] Проверяю партию\n" > "$root/run/progress"
     if [[ $(wc -l < requests) == 2 ]]; then touch "$root/stop"; exit; fi
     mkdir "$root/run/wave-1"
     git rev-parse HEAD > "$root/run/base"
@@ -94,7 +95,9 @@ for scenario in continue moved lost missing partial stale failed empty unrelated
     echo "PASS $scenario"
 done
 
-grep -Fq "[Волна 1, задача 2, попытка 3] Проверяю пример" missing.log
+if grep -q $'\t' missing.log; then exit 1; fi
+grep -Fxq "[06:01:02] Проверка оператора" missing.log
+grep -Fxq "[07:08:09] [Волна 1, задача 2, попытка 3] Проверяю пример" missing.log
 grep -Fq "[Волна 1, вся партия] Проверяю партию" missing.log
 if grep -Eq "^(wave|slot|next|attempt|result_code|status)[[:space:]]" missing.log; then exit 1; fi
 grep -q "отчёт без изменений" empty.log

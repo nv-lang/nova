@@ -25,7 +25,7 @@ title() {
 }
 
 progress() {
-    printf '[%s/%s · %s] %s\n' "$wave" "$slot" "$attempt" "$*" | tee -a "$root/progress" >&2
+    printf '[%s/%s · %s] %s\n' "$wave" "$slot" "$attempt" "$*" | pilot_log | tee -a "$root/progress" >&2
 }
 
 case "$stage" in
@@ -187,7 +187,7 @@ review)
 retire)
     # Keep the verdict intact if bb or local storage is unavailable.
     if ! bash "$api/retire.sh" "$dir" 2>> "$dir/retire.log" |
-        tee -a "$root/progress" >&2; then
+        pilot_log | tee -a "$root/progress" >&2; then
         progress "Не удалось завершить уборку, проверьте $dir/retire.log"
     fi
     ;;

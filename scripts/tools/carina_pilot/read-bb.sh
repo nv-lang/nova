@@ -34,3 +34,12 @@ pilot_read_bb() (
         sleep "$delay" || return 2
     done
 )
+
+# Timestamp human messages at the producer. Keep the Alula TSV stream intact.
+pilot_log() (
+    local line
+    export TZ=Europe/Moscow
+    while IFS= read -r line || [[ -n $line ]]; do
+        printf '[%(%H:%M:%S)T] %s\n' -1 "$line" || return 1
+    done
+)

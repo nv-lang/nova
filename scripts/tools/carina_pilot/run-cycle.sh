@@ -4,6 +4,7 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
+source "$here/read-bb.sh"
 pilot=${1:?pilot}
 export PILOT_BIN=$(realpath "$pilot")
 plan=${2:?trusted plan directory}
@@ -73,13 +74,13 @@ if [[ -s $root/plan/overview ]]; then
     {
         echo '[plan] Контекст партии'
         while IFS= read -r line; do printf '  | %s\n' "$line"; done < "$root/plan/overview"
-    } | tee -a "$root/progress" >&2
+    } | pilot_log | tee -a "$root/progress" >&2
 fi
 if [[ -f $batch/focus.owner ]]; then
     revisions=("$(cat "$batch/base")" "$PILOT_BASE")
     printf '%s\n' "$key" > "$root/plan/focus"
     export PILOT_LEDGER="$(dirname "$batch")/$owner.focus"
-    echo "Целевой пример $key — $focus_path" | tee -a "$root/progress" >&2
+    echo "Целевой пример $key — $focus_path" | pilot_log | tee -a "$root/progress" >&2
 fi
 machine=cycle runner=$here/worker.sh
 if [[ -f $plan/verify-only ]]; then

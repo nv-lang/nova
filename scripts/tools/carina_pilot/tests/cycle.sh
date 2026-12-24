@@ -171,7 +171,13 @@ run_case() {
 run_case happy ReadyForIntegrator 0
 test -e ../happy/interrupted
 # progress names each task differently, prints the overview once and nothing else of the plan.
-progress=../happy/progress
+plain_progress() {
+    local stamp='^\[([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\] '
+    if grep -Ev "$stamp" "$1"; then exit 1; fi
+    sed -E "s/$stamp//" "$1" > "$1.plain"
+}
+plain_progress ../happy/progress
+progress=../happy/progress.plain
 grep -Fxq "[plan] Контекст партии" "$progress"
 grep -Fxq "  | Цель партии: 100/118" "$progress"
 test "$(grep -c '^  | Цель партии' "$progress")" = 1
@@ -203,8 +209,9 @@ long="Правка b: $(printf 'й%.0s' {1..130})"
 printf '%s' "$long" > ../plan-bare/2.task
 [[ $(wc -l < ../plan-bare/2.task) == 0 ]]
 plansrc=$sandbox/plan-bare run_case bare ReadyForIntegrator 0
-if grep -q 'plan[]]' ../bare/progress; then exit 1; fi
-if grep -q '^  [|] ' ../bare/progress; then exit 1; fi
+plain_progress ../bare/progress
+if grep -q 'plan[]]' ../bare/progress.plain; then exit 1; fi
+if grep -q '^  [|] ' ../bare/progress.plain; then exit 1; fi
 grep -Fq "Выдаю задание 1 из 2: Правка a: привести a к changed" ../bare/progress
 grep -Fq "Выдаю задание 2 из 2: ${long:0:120}" ../bare/progress
 if grep -Fq -- "${long:0:121}" ../bare/progress; then exit 1; fi
@@ -252,7 +259,8 @@ test -s ../revise/wave-1/task-1/try-2/change.patch
 test ! -e ../revise/wave-1/task-1/try-1/work
 test ! -e ../revise/wave-1/task-1/try-2/work
 test ! -e ../revise/wave-1/task-1/try-2/review
-grep -Eq '^[[][0-9]+/1 · 2[]] Возвращаю правку с замечаниями: Правка a: ' ../revise/progress
+plain_progress ../revise/progress
+grep -Eq '^[[][0-9]+/1 · 2[]] Возвращаю правку с замечаниями: Правка a: ' ../revise/progress.plain
 run_case retry ReadyForIntegrator 0
 test "$(grep -c '^accept' ../retry/events)" = 2
 run_case limit ReviewExhausted 1

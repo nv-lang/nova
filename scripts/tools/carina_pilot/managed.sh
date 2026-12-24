@@ -70,9 +70,11 @@ flush() {
         old=${seen[$f]:-0}
         if ((n > old)); then
             if [[ $f == "$root/run/decision" ]]; then
-                sed -n "$((old+1)),${n}p" "$f" | awk -F "\t" 'NF==1'
+                sed -n "$((old+1)),${n}p" "$f" | awk -F "\t" 'NF==1' |
+                    TZ=Europe/Moscow awk -v t="$(stat -c %Y "$f")" '{print strftime("[%H:%M:%S]",t), $0}'
             elif [[ $f == "$root/run/progress" ]]; then
-                sed -n "$((old+1)),${n}p" "$f" | sed -E 's@^\[([0-9]+)/0 · 0\]@[Волна \1, вся партия]@;s@^\[([0-9]+)/([0-9]+) · ([0-9]+)\]@[Волна \1, задача \2, попытка \3]@'
+                sed -n "$((old+1)),${n}p" "$f" | sed -E \
+                    's@^(\[[0-9:]{8}\] )?\[([0-9]+)/0 · 0\]@\1[Волна \2, вся партия]@;s@^(\[[0-9:]{8}\] )?\[([0-9]+)/([0-9]+) · ([0-9]+)\]@\1[Волна \2, задача \3, попытка \4]@'
             else
                 sed -n "$((old+1)),${n}p" "$f"
             fi
@@ -150,8 +152,8 @@ while true; do
             initial=0 observed=0 reported=0 ;;
         Wait)
             if ((reported == 1)); then
-                awk -F "\t" 'NF==1' "$session/result"
-                echo "Каталог партии $root"
+                awk -F "\t" 'NF==1' "$session/result" | pilot_log
+                echo "Каталог партии $root" | pilot_log
                 reported=2
             fi ;;
         Finish|Stop) rm -- "$pointer"; echo "Pilot завершён."; exit 0 ;;
