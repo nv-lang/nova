@@ -2764,9 +2764,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Rows 2637-2638 record lost builder elements and unchecked generic method inputs.
 # Row 2639 tracks lost ownership evidence after builder calls.
 # Row 2640: POSIX detached stack lifetime awaits integrated CI.
-rows=2557
+rows=2561
 # Rows 2633-2636 track the gen migration and NovaUI builder and payload cases.
-max=2649
+max=2653
 # 2026-12-23: rows=2550/max=2642 — pre-existing drift at branch base 891380730 raised to the
 # current tree: rows 2641 and 2642 were landed by the integrator (base commit) without a baseline
 # bump; this branch edits row 2642 in place and adds no rows.
@@ -2999,3 +2999,5 @@ max=2649
 # Rows 2629-2630 track qualified array construction and the JSON alias collision.
 # Rows 2643-2645 record tuple field default defects (lost call, unchecked effect, lost cap); 2646 the strict-effects verdict divergence;
 # 2647 a repeated fiber context release in the task pool; 2648 interrupt in a precomputed handler closure; 2649 a false interrupt type diagnostic.
+# Rows 2650-2652 record interrupt outside a handler, an unjudged handler argument capture and an unsubstituted operation parameter type.
+# Row 2653 records a with handler that is not checked against the effect of the with header.

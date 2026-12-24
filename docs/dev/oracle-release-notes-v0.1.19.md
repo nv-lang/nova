@@ -497,24 +497,43 @@ erased to `void*` is neither adapted nor rejected, `interrupt` inside a
 precomputed closure passes the checker and fails in C (registry 2648),
 and a function value for an effect with several operations stops with a
 code generator message instead of a diagnostic. A checker rule for the
-handler of a `with` block closes these three in this release. The specification says that only an
-`Effect[E]` value is used as is, while the compiler and a positive
-fixture accept the function value; which of the two is the norm is an
-open decision. The defect no longer blocks the tag.
+handler of a `with` block closes these three in this release. The owner's decision of 2026-12-24 settles which values may be
+installed as a handler (next section). The defect no longer blocks the tag.
 
 ### The handler of a `with` block is checked (D523)
 
-A handler can be a function bound before the block, as in
-`ro h = fn(e int) -> never { … }` followed by `with Fail[int] = h { … }`.
-The specification now says so, and the checker verifies any handler
-value before code generation. It is refused with `E_HANDLER_VALUE_TYPE`
-when it is neither a lambda, a handler literal, an `Effect[E]` value nor
-a function, with `E_HANDLER_VALUE_OP` when the effect does not have
-exactly one operation, and with `E_HANDLER_VALUE_SIG` when the function
-does not fit that operation. `interrupt` inside such a precomputed
-function is refused with `E_INTERRUPT_IN_HANDLER_VALUE` (registry 2648):
-before, it passed the checker and failed in C. Programs that used such a
-value now stop with a diagnostic instead of reaching the code generator.
+The handler of a `with` block is one of: a lambda written at the block, a
+handler literal `effect E { … }`, or a value of type `Effect[E]` /
+`Effect[E, IRT]` (the owner's decision of 2026-12-24). A function is not a
+handler: not one bound before the block (`ro h = fn(e int) -> never { … }`),
+not a parameter of a function or carrier type, not a type parameter. The
+checker refuses every other value before code generation with the one code
+`E_HANDLER_VALUE_TYPE`. Such a function used to reach the install as a
+closure, and the install wrote its link fields 16 bytes past the object
+(registry 2622). Write a handler literal and pass it as `Effect[E]`. Three
+codes of an earlier draft of this rule (`E_HANDLER_VALUE_OP`,
+`E_HANDLER_VALUE_SIG`, `E_INTERRUPT_IN_HANDLER_VALUE`) do not exist in this
+release.
+
+### A handler passed as `Effect[E]` is judged where it is installed
+
+The capture rule of D441 refuses a handler literal that holds a `mut`
+capture without `#share` around a fiber boundary with `E_FIBER_UNSAFE_CALL`.
+The rule now also covers a handler passed to a function as an `Effect[E]`
+parameter and installed by that function: the install is judged at every
+call with the line of the actual argument. A handler hidden in a field or an
+array, or forwarded through a second call, is not judged; there are no false
+refusals.
+
+### `interrupt` outside a handler operation is refused (2650)
+
+`interrupt v` is the result of a `with` block and is valid inside a handler
+operation only: a method of a handler literal, or the lambda a `with`
+installs. Anywhere else, including a helper function called from a handler,
+the checker used to pass it and the build then failed in C. It is refused
+with `E_INTERRUPT_OUTSIDE_HANDLER`. One fixture of the corpus used such a
+helper (`handler_iframe_after_migration`); the helper is now written inside
+the handler.
 
 ### Reported and not reproduced (2635)
 
