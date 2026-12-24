@@ -537,7 +537,7 @@ fn Emitter mut @emit_operation(e Node, kids []Node, op EffectOpRef) -> () {
     // its checked Effect[E] type, including a complex receiver expression.
     ro recv = @out.type_if_known(kids[0].id_of())
     ro direct = is_ty(recv) && handled_effect_name(@ctx, recv) == op.eff
-    @body.append("${effect_op_dispatcher_c(op.eff, op.op, direct: direct)}(")
+    @body.append("${effect_op_dispatcher_c(op.eff, @ctx.effects.ops[op.op].name, direct: direct)}(")
     if direct { @emit_expr(kids[0]) } else { // Installed dispatch only receives its operation arguments.
     }
     @emit_bound_args(kids, 3, false, e.id_of(), no_row(), direct)

@@ -806,9 +806,27 @@ fn Checker mut @flow_call(e Node, mut fl ConsumeFlow, chain bool) -> () {
             @flow_args_moved(kids, from, is_method, true, fl)
             return
         }
+        // D61 operations carry explicit modes even without a callable row.
+        CalleeEffectOp(op) => {
+            @flow_expr(kids[0], fl, false)
+            ro slots = @chan.callee_slots_of(e.id_of())
+            for i in 0..slots.len() {
+                if fl.stopped || fl.dead { return }
+                ro arg = call_arg_at(kids, from, slots[i].arg_row)
+                ro mode = @ctx.effects.op_modes[@ctx.effects.ops[op.op].param_off + i]
+                if mode != ParamMode.ModeConsume && @is_fresh_owned(arg, fl) {
+                    @flow_fresh_in_view(arg, e, fl)
+                } else {
+                    @flow_expr(arg, fl, mode == ParamMode.ModeConsume)
+                }
+            }
+            if fl.dead || !typed_never { return }
+            @flow_diverge(e, fl)
+            return
+        }
         // A function value has no parameter modes. Passing a must-consume
         // argument transfers it (registry #55), but is not a forced move.
-        CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => {
+        CalleeSynthDisplay(_) | CalleeLocal(_) => {
             @flow_args_moved(kids, from, is_method, false, fl)
             if typed_never {
                 @flow_diverge(e, fl)

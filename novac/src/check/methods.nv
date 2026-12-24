@@ -916,7 +916,7 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     // operation it is -- the emitter prints the dispatcher from this record
     // and looks nothing up (274.4 rule E).
     @record(e, sig.ret_id)
-    @chan.record_callee(e.id_of(), CalleeTarget.CalleeEffectOp(EffectOpRef { eff: head_name, op: opname }),
+    @chan.record_callee(e.id_of(), CalleeTarget.CalleeEffectOp(EffectOpRef { eff: head_name, op: sig_at }),
         []TyId.new(), identity_slots(args.len()))
     true
 }

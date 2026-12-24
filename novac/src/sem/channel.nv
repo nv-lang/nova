@@ -91,12 +91,11 @@ export type CalleeTarget enum
     // calls through the value's NovaClosBase (fn/env), never by a symbol.
     | CalleeLocal(TyId)
 
-/// WHICH operation of WHICH effect a call names (E.9 step 2). Names, not rows:
-/// the dispatcher is the shell's, spelled from the two names
-/// (`effect_op_dispatcher_c`), and nothing of novac's is called.
+/// The effect owns the dispatcher name. Its selected operation row supplies
+/// both the parameter modes for flow analysis and the operation name for C.
 export type EffectOpRef value {
     eff str /// the effect, as the call's head names it
-    op str /// the operation
+    op int /// selected row in EffectTable.ops, including the argument modes
 }
 
 /// What a resolved `Call` targets, plus the type arguments it was written with
@@ -191,7 +190,7 @@ fn target_present(t CalleeTarget) -> bool {
         CalleeVariant(v) => is_vrow(v)
         CalleeCtor(id) => is_ty(id)
         CalleeSynthDisplay(id) => is_ty(id)
-        CalleeEffectOp(o) => o.eff != "" && o.op != ""
+        CalleeEffectOp(o) => o.eff != "" && o.op >= 0
         CalleeLocal(id) => is_ty(id)
     }
 }
