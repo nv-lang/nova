@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: rustc `check_match` -- an arm that names no type argument of a
+// generic variant (`Ok(())` names `T`, not `E`) takes it from the sibling arm
+// or the position; NOT taken: rustc's inference variables.
+// Role: acceptance tests of a `match` whose arms are variant constructions of
+// an applied sum with SOME type parameters unnamed by the payload: the arms
+// are judged in both orders (D489 -- a literal arm takes the arm that is a
+// value), a block arm and a nested match count as sources, and a wrong
+// payload or no source at all is refused by its cause with no C.
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// Guarded by: the same guards as every test file.
+// novac/src/pipeline/partial_variant_test.nv -- arms of a partially known sum.
+
+module novac.pipeline
+
+/// The declarations every case shares: `std_decls()` carries no `Result`
+/// (274 §4 item 1), so the shell's sum is handed over as try_test.nv does.
+fn partial_variant_decls() -> []str {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None\nexport type Result[T, E] enum Ok(T) | Err(E)\n")
+    std
+}
+
+test "a variant arm that names one parameter takes the other from a sibling call, in both arm orders" {
+    ro std = partial_variant_decls()
+    ro known = "fn known() -> Result[(), str] => Err(\"known\")\n"
+    // `Ok(())` fixes `T` by its payload and leaves `E` to the arm beside it.
+    // The C is the test's own `pick`: the shell spells `nova_make_NovaRes_` for many.
+    ro ok_first = "${known}fn pick(b bool) -> Result[(), str] {\n ro r = match b {\n true => Ok(())\n false => known()\n }\n r\n}\nfn main() {\n ro got = pick(true)\n}\n"
+    ro call_first = "${known}fn pick(b bool) -> Result[(), str] {\n ro r = match b {\n true => known()\n false => Ok(())\n }\n r\n}\nfn main() {\n ro got = pick(true)\n}\n"
+    for src in []str.of(ok_first, call_first) {
+        ro (d, c) = compile_to_c(src, std)
+        assert(d.len() == 0, messages(d))
+        assert(c.contains("novac_fn_pick__"), "no `pick` in the C")
+    }
+}
+
+test "an `Err` arm, a block arm and a nested match of `Ok`/`Err` are sources beside a concrete arm" {
+    ro std = partial_variant_decls()
+    ro known = "fn known() -> Result[(), str] => Err(\"known\")\n"
+    ro tail = "\n r\n}\nfn main() {\n ro got = pick(false)\n}\n"
+    ro arms = []str.of(
+        " true => Err(\"fail\")\n false => known()",
+        " true => known()\n false => { Ok(()) }",
+        " true => known()\n false => match b {\n  true => Ok(())\n  false => Err(\"nested\")\n }",
+        " true => known()\n false => Err(\"fail\")")
+    for a in arms {
+        ro src = "${known}fn pick(b bool) -> Result[(), str] {\n ro r = match b {\n${a}\n }${tail}"
+        ro (d, c) = compile_to_c(src, std)
+        assert(d.len() == 0, messages(d))
+        assert(c.contains("novac_fn_pick__"), "no `pick` in the C")
+    }
+    // The other shell instance, `Result[int, str]` (CONTROL: the second
+    // parameter is judged the same way): no ready branch -- `Ok(1)` names `T`,
+    // `Err("e")` names `E`, each takes the other from the arm beside it; then
+    // `Err("e")` beside a sibling call.
+    ro ints = "fn known2() -> Result[int, str] => Ok(7)\n"
+    ro both = "${ints}fn pick(b bool) -> Result[int, str] {\n ro r = match b {\n true => Ok(1)\n false => Err(\"e\")\n }\n r\n}\nfn main() {\n ro got = pick(true)\n}\n"
+    ro (d0, c0) = compile_to_c(both, std)
+    assert(d0.len() == 0, messages(d0))
+    assert(c0.contains("novac_fn_pick__"), "no `pick` in the C")
+    ro half = "${ints}fn pick(b bool) -> Result[int, str] {\n ro r = match b {\n true => Err(\"e\")\n false => known2()\n }\n r\n}\nfn main() {\n ro got = pick(true)\n}\n"
+    ro (d1, c1) = compile_to_c(half, std)
+    assert(d1.len() == 0, messages(d1))
+    assert(c1.contains("novac_fn_pick__"), "no `pick` in the C")
+}
+
+test "a payload of the wrong type is refused by its cause, with no C" {
+    ro std = partial_variant_decls()
+    // Under a written binding: `Err(1)` fixes `E = int`, `Ok(())` leaves it to
+    // the arm beside it, so the arms are `Result[(), int]` and `Result[(), str]`
+    // -- the fold of the arms refuses before the binding judges the `str`.
+    ro (d0, c0) = compile_to_c("fn pick(b bool) -> () {\n ro r Result[(), str] = match b {\n true => Ok(())\n false => Err(1)\n }\n}\nfn main() {\n pick(true)\n}\n", std)
+    assert(d0.len() >= 1, "an `Err(1)` arm in a `Result[(), str]` binding must be refused")
+    assert(messages(d0).contains("match arms produce different types"), messages(d0))
+    assert(c0 == "", "C emitted for a refused match")
+    // Beside a sibling call: the arms are two different instances.
+    ro (d1, c1) = compile_to_c("fn known() -> Result[(), str] => Err(\"known\")\nfn pick(b bool) -> Result[(), str] {\n ro r = match b {\n true => known()\n false => Err(1)\n }\n r\n}\nfn main() {\n ro got = pick(true)\n}\n", std)
+    assert(d1.len() >= 1, "an `Err(1)` arm beside a `Result[(), str]` sibling must be refused")
+    assert(messages(d1).contains("match arms produce different types"), messages(d1))
+    assert(c1 == "", "C emitted for a refused match")
+}
+
+test "two `Ok` arms name no `E`: refused by its cause, with no C" {
+    ro std = partial_variant_decls()
+    // No position names the instance either (`ro r =` in a `-> ()` body).
+    ro arms = []str.of(
+        " true => Ok(())\n false => Ok(())",
+        " true => Ok(())\n false => { Ok(()) }")
+    for a in arms {
+        ro src = "fn pick(b bool) -> () {\n ro r = match b {\n${a}\n }\n}\nfn main() {\n pick(true)\n}\n"
+        ro (d, c) = compile_to_c(src, std)
+        assert(d.len() >= 1, "a match whose every arm leaves `E` unnamed must be refused")
+        assert(messages(d).contains("the type argument of this sum cannot be inferred from the payload"), messages(d))
+        assert(c == "", "C emitted for a refused match")
+    }
+}
+
+test "D478: a deferred variant resolved in its home scope supplies the following arms" {
+    // None overlaps Option but is locally unique. Shared belongs to both
+    // file sums and can only be resolved once the first arm supplies Code.
+    ro types = "type Code enum None | Shared\ntype Event enum Shared(int) | Other\n"
+    ro body = "fn pick(b bool) -> Code {\n ro r = match b {\n true => None\n false => Shared\n }\n r\n}\n"
+    ro (d, c) = compile_to_c("${types}${body}fn main() { ro op = pick(false) }", partial_variant_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("novac_fn_pick__"), "missing function")
+}
