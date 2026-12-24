@@ -178,6 +178,9 @@ Each `with` install keeps its own link fields, so one `Effect[Fail]` value
 shared by two fibers works in both.
 The capture rule of D441 is also judged where a handler passed as `Effect[E]` is
 installed by the callee.
+A handler literal bound before the block is judged for capture exactly like one
+written at the block.
+
 
 
 ## Effects in function types

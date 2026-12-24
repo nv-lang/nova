@@ -12,13 +12,18 @@
 // One cause — one refusal (owner's decision 2026-12-08, п.4; plan 279 P13):
 // D441 §3's own report (E_HANDLER_MUT_CAPTURE_IN_FIBER) fired beside it on
 // the same handler; under the switch it is dropped where the row refused.
+//
+// D523 (2026-12-24): the handler is a literal bound before the block. A
+// closure value (`ro h = fn(e int) -> never { .. }`) is not a handler any
+// more, and installing one is its own refusal (`E_HANDLER_VALUE_TYPE`) beside
+// the pinned one -- the carrier changed, the refusal judged here did not.
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 
 module neg.exclusive_boundary_neg_handler
 
 fn main() {
     mut excl_count = 0
-    ro excl_handler = fn(_e int) -> never { excl_count = excl_count + 1; panic("boom") }
+    ro excl_handler = effect Fail[int] { fail(_e) -> never { excl_count = excl_count + 1; panic("boom") } }
     supervised {
         // nova:expect E_FIBER_UNSAFE_CALL -- the handler writes `excl_count`, so its row carries the `Exclusive` marker
         with Fail[int] = excl_handler {
