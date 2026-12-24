@@ -71,6 +71,18 @@ mkdir "$root"
 if "$here/focus.sh" snapshot; then exit 1; fi
 echo '/* nova-effect-count: 0 */' > "$out/L001-current.c"
 check success Completed
+echo L002 > "$thread.native"
+check native Keep
+grep -Fxq L002 native/focus.required
+grep -Fq "Нативная приёмка L002" native/focus.message
+previous=initial check fresh_native Keep
+grep -Fxq L002 fresh_native/focus.required
+echo L999 > "$thread.native"
+root=$home/bad_native
+mkdir "$root"
+if "$here/focus.sh" snapshot; then exit 1; fi
+mv "$thread.native" invalid.native
+echo "PASS native priority on restart and after emit, unknown key refused"
 echo 'PASS focus evidence, persistence and plan enforcement'
 awk -F '\t' -v OFS='\t' '$1=="L001" {$7=1;print}' "$tsv" > duplicate
 cat duplicate >> "$tsv"

@@ -1,7 +1,7 @@
 # Machine: CarinaFocus
 
 - machine: CarinaFocus
-- revision: 4
+- revision: 5
 - alula_version: 0.35
 - language: en
 
@@ -44,6 +44,8 @@ choose(reason str) -> str => concat(reason, "Выбери один ближай�
 | cause | str | "" | — |
 | required | str | "" | — |
 | message | str | "" | — |
+| native_key | str | "" | — |
+| native_path | str | "" | — |
 | operator_id | str | "" | — |
 | owner | str | "" | — |
 | pinned | int | -1 | — |
@@ -59,7 +61,7 @@ choose(reason str) -> str => concat(reason, "Выбери один ближай�
 
 | Actions | To |
 |---|---|
-| operator_id = input_text("owner")<br>key = input_text("key")<br>file = input_text("file")<br>cause = input_text("cause")<br>pinned = measure("pinned")<br>emitted = measure("emitted")<br>external = measure("external")<br>valid = measure("valid")<br>park = input_text("blocked")<br>snapshot = queue_snapshot()<br>held = snapshot.filter{\|r\| r.resolution == "-"}.map{\|r\| r.key}<br>rejected = snapshot.filter{\|r\| r.outcome == "reject" && r.loss == "0"}.map{\|r\| r.key}<br>released = snapshot.filter{\|r\| r.resolution != "" && r.resolution != "-"}.map{\|r\| r.key}<br>resume = released.filter{\|k\| listed(rejected, k) && !listed(held, k)}.fold("", \|prior, k\| if prior == "" { k } else { prior })<br>alternate = input_text("alternate") | Decide |
+| native_key = input_text("native_key")<br>native_path = input_text("native_path")<br>operator_id = input_text("owner")<br>key = input_text("key")<br>file = input_text("file")<br>cause = input_text("cause")<br>pinned = measure("pinned")<br>emitted = measure("emitted")<br>external = measure("external")<br>valid = measure("valid")<br>park = input_text("blocked")<br>snapshot = queue_snapshot()<br>held = snapshot.filter{\|r\| r.resolution == "-"}.map{\|r\| r.key}<br>rejected = snapshot.filter{\|r\| r.outcome == "reject" && r.loss == "0"}.map{\|r\| r.key}<br>released = snapshot.filter{\|r\| r.resolution != "" && r.resolution != "-"}.map{\|r\| r.key}<br>resume = released.filter{\|k\| listed(rejected, k) && !listed(held, k)}.fold("", \|prior, k\| if prior == "" { k } else { prior })<br>alternate = input_text("alternate") | Decide |
 
 ### Decide — fork
 
@@ -74,6 +76,8 @@ choose(reason str) -> str => concat(reason, "Выбери один ближай�
 | pinned == 0 && external == 1 | | Fault |
 | operator_id != "" && pinned == 1 && (key == "" \|\| file == "") | | Fault |
 | park != "" | | Queue |
+| (native_key == "") != (native_path == "") | | Fault |
+| native_key != "" | required = native_key<br>message = "Нативная приёмка ${native_key} (${native_path}). Удерживай пример до успешной линковки, запуска и проверки результата. Выдачи C недостаточно."<br>owner = operator_id | Keep |
 | emitted == 1 && resume != "" | required = resume<br>message = concat("Блокер снят. Вернись к примеру ", required)<br>owner = operator_id | Keep |
 | emitted == 1 && length(held) > 0 && length(rejected.filter{\|k\| !listed(held, k)}) > 0 | required = rejected.filter{\|k\| !listed(held, k)}.fold("", \|prior, k\| if prior == "" { k } else { prior })<br>message = concat("Независимый пример вне очереди блокировок ", required)<br>owner = operator_id | Keep |
 | pinned == 0 | message = choose("")<br>owner = operator_id | Choose |

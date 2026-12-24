@@ -67,6 +67,13 @@ done > "$root/focus.evidence"
 for name in key file cause; do
     [[ -z ${!name} ]] || printf 'input/%s\t%s\n' "$name" "${!name}"
 done >> "$root/focus.facts"
+if [[ -e $home/$thread.native ]]; then
+    native=$(<"$home/$thread.native")
+    [[ $native =~ ^L[0-9]{3}$ ]] || exit 2
+    path=$(awk -F "\t" -v k="$native" '$1==k { print $2 }' "$here/../carina-examples-118.tsv")
+    [[ $path =~ ^examples/[a-zA-Z0-9_./-]+\.nv$ ]] || exit 2
+    printf "input/native_key\t%s\ninput/native_path\t%s\n" "$native" "$path" >> "$root/focus.facts"
+fi
 printf 'input/owner\t%s\n' "$thread" >> "$root/focus.facts"
 PILOT_QUEUE="${session:-}" "$pilot" --publish "$here/machines/focus.alula.md" "$here/registry/focus.md" "$root/focus.facts" \
     required "$root/focus.required" message "$root/focus.message" owner "$root/focus.owner" > "$root/focus.decision"
