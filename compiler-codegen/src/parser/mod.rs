@@ -894,6 +894,11 @@ impl Parser {
                         matches!(third, Some(TokenKind::LParen))
                     } else { false }
                 } else { false };
+                // D96 (2026-12-24): a doc-comment may stand after the attributes
+                // of a declaration, so `#doc(summary: ...)` can be the first
+                // token of an item. It is the import's only when an import
+                // follows it; otherwise it stays for `parse_item`.
+                let is_doc_paren = is_doc_paren && self.import_follows_doc_attr();
                 if is_import_doc_attr || is_doc_paren {
                     let attrs = self.parse_doc_attrs()?;
                     self.skip_newlines();
@@ -1968,6 +1973,106 @@ impl Parser {
 
     // ─── top-level items ─────────────────────────────────────────────────
 
+    /// The doc attributes of one prefix, and where each `#doc(summary: ...)`
+    /// of them stands (D105: a repeat, and a summary with no doc comment).
+    fn take_doc_attrs(&mut self, summary_at: &mut Vec<Span>) -> Result<Vec<crate::ast::DocAttr>, Diagnostic> {
+        let from = self.pos;
+        let attrs = self.parse_doc_attrs()?;
+        // Every `# doc ( summary` of what was read, in the order of the text.
+        for i in from..self.pos.saturating_sub(3) {
+            let word = |k: usize| match &self.tokens[k].kind {
+                TokenKind::Ident(n) => n.as_str(),
+                _ => "",
+            };
+            if matches!(self.tokens[i].kind, TokenKind::Hash)
+                && word(i + 1) == "doc"
+                && matches!(self.tokens[i + 2].kind, TokenKind::LParen)
+                && word(i + 3) == "summary"
+            {
+                summary_at.push(self.tokens[i].span);
+            }
+        }
+        Ok(attrs)
+    }
+
+    /// D105 as amended by D96 (2026-12-24). The summary is read after the
+    /// documentation of the declaration is collected: a second
+    /// `#doc(summary: ...)` is refused at its line, and one without a
+    /// doc-comment is refused on its own line.
+    fn judge_doc_summary(&self, summary_at: &[Span], documented: bool) -> Result<(), Diagnostic> {
+        if let [_, second, ..] = summary_at {
+            return Err(Diagnostic::new(
+                "[E_DOC_ATTR_REPEATED] `#doc(summary: ...)` is given twice to one declaration; one summary replaces the first sentence (D105).",
+                *second,
+            ));
+        }
+        if let [at] = summary_at {
+            if !documented {
+                return Err(Diagnostic::new(
+                    "[E_DOC_ATTR_WITHOUT_DOC] `#doc(summary: ...)` replaces the first sentence of a doc-comment, and this declaration has none (D105).",
+                    *at,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// D96. Whether an `import` stands after the `#doc(...)` at `self.pos`:
+    /// past its parentheses and the newlines around them. `export import`
+    /// counts; a declaration does not.
+    fn import_follows_doc_attr(&self) -> bool {
+        let mut i = self.pos + 2;
+        if !matches!(self.tokens.get(i).map(|t| &t.kind), Some(TokenKind::LParen)) {
+            return false;
+        }
+        let mut depth = 0usize;
+        while let Some(t) = self.tokens.get(i) {
+            match t.kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        i += 1;
+        while matches!(self.tokens.get(i).map(|t| &t.kind), Some(TokenKind::Newline)) {
+            i += 1;
+        }
+        let at = |k: usize| self.tokens.get(k).map(|t| &t.kind);
+        // `export import`: the registry spells a re-export with two words.
+        matches!(at(i), Some(TokenKind::KwImport))
+            || matches!(at(i), Some(TokenKind::KwExport)) && matches!(at(i + 1), Some(TokenKind::KwImport))
+    }
+
+    /// A doc-comment block that stands after the item's attributes documents
+    /// the item all the same, as one before them does. Both are one text, in
+    /// the order written. The compilers of Rust, Java, C# and Python read a
+    /// doc-comment and the attributes of one declaration in either order;
+    /// before this a `///` after the first `#` was refused as a stray token.
+    fn doc_after_attrs(&mut self, pending: &mut Option<crate::ast::DocBlock>) -> Result<(), Diagnostic> {
+        if !matches!(self.peek().kind, TokenKind::DocComment { kind: crate::lexer::DocCommentKind::Outer, .. }) {
+            return Ok(());
+        }
+        let Some(late) = self.consume_doc_block_of_kind(crate::lexer::DocCommentKind::Outer) else {
+            return Ok(());
+        };
+        *pending = Some(match pending.take() {
+            None => late,
+            Some(first) => crate::ast::DocBlock {
+                kind: first.kind,
+                content: format!("{}\n{}", first.content, late.content),
+                span: first.span.merge(late.span),
+            },
+        });
+        Ok(())
+    }
+
     fn parse_item(&mut self, inactive: &mut Vec<(CfgPredicate, FnDecl)>) -> Result<Option<Item>, Diagnostic> {
         // Plan 45 Ф.2 / D104: outer doc-comment (`///`) перед декларацией
         // — собираем; передаём дальше через `pending_doc`. Если за doc'ом
@@ -1994,7 +2099,7 @@ impl Parser {
             ));
         }
         let before_doc = self.pos;
-        let pending_doc =
+        let mut pending_doc =
             self.consume_doc_block_of_kind(crate::lexer::DocCommentKind::Outer);
 
         if pending_doc.is_some() || self.pos != before_doc {
@@ -2031,6 +2136,7 @@ impl Parser {
             self.skip_newlines();
             predicates.push(pred);
         }
+        self.doc_after_attrs(&mut pending_doc)?;
         let item_cfg = match predicates.len() {
             0 => None,
             1 => predicates.pop(),
@@ -2052,11 +2158,15 @@ impl Parser {
         // compiler reads as its own directive is left to the parsers below, so a
         // directive away from its place keeps its own diagnostic.
         self.parse_declared_attrs()?;
-        let mut pending_doc_attrs = self.parse_doc_attrs()?;
+        let mut summary_at: Vec<Span> = Vec::new();
+        let mut pending_doc_attrs = self.take_doc_attrs(&mut summary_at)?;
         let mut pre_sync_class: Option<crate::ast::SyncClass> = self.parse_sync_class_attr()?;
         loop {
             let pos_before = self.pos;
-            let more_doc = self.parse_doc_attrs()?;
+            // A doc-comment may stand between any two of them (`doc_after_attrs`).
+            self.doc_after_attrs(&mut pending_doc)?;
+            self.parse_declared_attrs()?;
+            let more_doc = self.take_doc_attrs(&mut summary_at)?;
             if !more_doc.is_empty() {
                 pending_doc_attrs.extend(more_doc);
             }
@@ -2067,6 +2177,7 @@ impl Parser {
                 break; // nothing consumed — done
             }
         }
+        self.doc_after_attrs(&mut pending_doc)?;
 
         // Plan 113: parse_sync_class_attr consumes `#realtime` but not the optional
         // `nogc` modifier (which is an Ident, not a keyword). When the two-line form
@@ -2120,6 +2231,7 @@ impl Parser {
                 _ => return Err(Diagnostic::new("[E_THREAD_STORAGE] #thread(local) requires a module variable", span)),
             }
         }
+        self.doc_after_attrs(&mut pending_doc)?;
 
         // Plan 110.7.3.a: pre-parse #cancel_safe здесь чтобы canonical
         // form `#cancel_safe\nexternal fn ...` работала (attribute может
@@ -2150,6 +2262,7 @@ impl Parser {
         // `#unverified ⏎ export fn` — парсится здесь; пост-export форма —
         // честная ошибка (см. ниже).
         let pre_contract_attrs = self.parse_contract_attrs()?;
+        self.doc_after_attrs(&mut pending_doc)?;
 
         // Plan 170 (D307): `priv(file)` top-level visibility modifier — file-private.
         // Parsed BEFORE `export` (mutually exclusive). Forms:
@@ -2356,6 +2469,7 @@ impl Parser {
         // отдельно от `#realtime`, могут идти в любом порядке.
         // Не keyword'ы в лексере (контекстный разбор после `#`).
         let post_contract_attrs = self.parse_contract_attrs()?;
+        self.doc_after_attrs(&mut pending_doc)?;
         if !post_contract_attrs.is_empty() && is_export {
             // Канон владельца (2026-07-31): атрибуты перед export. Аномальная
             // форма `export #unverified ⏎ fn` (bigdecimal-прецедент) закрыта.
@@ -2475,6 +2589,8 @@ impl Parser {
                 sp,
             ));
         }
+        // D105 as amended by D96: judged on the collected prefix.
+        self.judge_doc_summary(&summary_at, pending_doc.is_some())?;
         let mut parsed = match self.peek().kind {
             TokenKind::KwFn => Item::Fn(self.parse_fn(owner, exclusive, is_export, is_external, extern_abi, realtime_attr, blocking_attr, cancel_safe_attr, coerce_attr, impl_protocols, contract_attrs, pending_doc.clone(), pending_doc_attrs.clone(), file_private)?),
             TokenKind::KwType => {

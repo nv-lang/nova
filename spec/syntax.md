@@ -1916,6 +1916,25 @@ Write an attribute as `#name` or `#name(…)` without square brackets
 visibility. On a re-export, `#doc(inline)` includes the target's
 documentation and `#doc(no_inline)` links to it (D105).
 
+Doc-comment lines `///` may stand before, between and after the attributes
+of one declaration, and a blank line inside that prefix does not detach
+them (D96, amendment of 2026-12-24). The texts of the blocks are joined in
+the order of the source; a blank line of the source adds no line to the
+documentation. `#doc(summary: "...")` replaces the automatically extracted
+first sentence wherever it stands among the doc lines; a second one is
+`E_DOC_ATTR_REPEATED`, and one without a doc comment is
+`E_DOC_ATTR_WITHOUT_DOC` (D105).
+
+```text
+/// Before.
+#deprecated
+/// Middle.
+#stable(since: "1.0")
+
+/// After.
+export type Card { n int }
+```
+
 D106 treats fenced examples in documentation as tests when the language
 is `nova` or omitted. Append comma-separated modifiers to the language.
 `no_run` compiles only, `ignore` skips the example, `compile_fail`

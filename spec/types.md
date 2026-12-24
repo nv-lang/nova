@@ -210,6 +210,10 @@ put the payload in a separate field. The two names must differ. A content
 key requires a tag. Neither key can accompany `untagged`, whose automatic
 derivation is gated.
 
+The declaration `#attr` belongs to the prefix of the record: doc-comment
+lines may stand between it and the record, and do not change the target
+of the attribute (D520, by the amendment of D96).
+
 [D524](decisions/03-syntax.md#current-d524) writes a named argument as
 `name: value`: `#serde(tag: "kind")`, `content: "data"`, `rename: "id"`.
 The spelling with `=` is the former one and is refused with

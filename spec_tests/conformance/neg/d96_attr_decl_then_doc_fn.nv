@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_DECLARATION_TARGET
+// D520 section 1 item 1 as amended by D96 (2026-12-24): the doc-comment
+// between `#attr` and the function is legal, and the target of `#attr`
+// is still the function — refused on the line of `#attr`.
+module neg.d96_attr_decl_then_doc_fn
+
+// nova:expect E_ATTR_DECLARATION_TARGET -- D520 section 1 item 1: `#attr(field)` before `fn` is refused on its own line, the `///` after it notwithstanding
+#attr(field)
+/// a function
+fn f() -> () {}

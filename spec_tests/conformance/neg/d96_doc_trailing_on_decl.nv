@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_DOC_TRAILING_ON_DECL
+// D96 as amended (2026-12-24): a blank line of the prefix does not detach
+// a doc-comment, but a doc-comment after the declaration on its line is not
+// a form: the amendment leaves that refusal as it was.
+module neg.d96_doc_trailing_on_decl
+
+// nova:expect E_DOC_TRAILING_ON_DECL -- D104: `///` on the line of a declaration is refused; the amendment of D96 keeps it
+export type Card { n int } /// Wrong.

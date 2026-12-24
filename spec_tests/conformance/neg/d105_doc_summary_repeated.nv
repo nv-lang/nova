@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_DOC_ATTR_REPEATED
+// D105 as amended by D96 (2026-12-24): one summary replaces the first
+// sentence; a second is refused where it is repeated.
+module neg.d105_doc_summary_repeated
+
+/// first sentence here. More.
+#doc(summary: "One.")
+// nova:expect E_DOC_ATTR_REPEATED -- D105: the second `#doc(summary: ...)` of one declaration is refused on its line
+#doc(summary: "Two.")
+export type Card {
+    n int
+}
+
+fn main() -> () {}
