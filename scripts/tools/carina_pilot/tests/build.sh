@@ -19,6 +19,7 @@ check() {
     local expected=$1 code=$2 rc=0
     printf 'input/decision\t%s\ninput/candidate\tcandidate\ninput/reviewed\t%s\ninput/inputs\t%s\ninput/prior\t%s\nverified\t%s\nrelease\t%s\nattempted\t%s\n' \
         "$3" "$4" "$5" "$6" "$7" "$8" "$9" >facts
+    if (( $# > 9 )); then printf "input/outcome\t%s\ninput/failed_tree\t%s\ninput/failed_inputs\t%s\n" "${10}" "${11}" "${12}" >>facts; [[ -n ${12} ]] || sed -i '$d' facts; fi
     : >actions
     "$pilot" --supervise machine "$here/registry/series.md" facts "$PWD/runner" >result || rc=$?
     [[ $rc == "$code" ]]
@@ -42,6 +43,13 @@ check Build 0 "$ready" candidate a a 0 0 0
 check Build 0 "$ready" candidate b a 1 0 0
 check Build 0 "$ready" candidate a a 1 1 0
 check Reuse 0 "$ready" candidate a a 1 0 0
+check Hold 2 "$ready" candidate b a 0 0 1 Running old a
+check Hold 2 "$ready" candidate b a 0 0 1 BuildFailed candidate a
+check Hold 2 "$ready" candidate a a 0 0 1 BuildFailed old a
+check Hold 2 "$ready" draft b a 0 0 1 BuildFailed old a
+check Hold 2 "$ready" candidate b a 0 0 0 BuildFailed old a
+check Hold 2 "$ready" candidate b a 0 0 1 BuildFailed old ""
+check Build 0 "$ready" candidate b a 0 0 1 BuildFailed old a
 touch fail
 check Build 1 "$ready" candidate b a 1 0 0
 rm fail
@@ -53,6 +61,7 @@ publish() {
     "$pilot" --publish "$here/machines/build.alula.md" "$here/registry/series.md" facts \
         inputs "$PWD/inputs" action "$PWD/action"
 }
+grep -Fq "Восстановление сборки" "$here/series-action.sh"
 publish >first
 [[ $(cat action) == Build && $(cat inputs) == b ]]
 if publish >second; then exit 1; fi

@@ -1,7 +1,7 @@
 # Machine: CarinaBuild
 
 - machine: CarinaBuild
-- revision: 1
+- revision: 2
 - alula_version: 0.35
 - language: en
 
@@ -31,6 +31,9 @@ bit(n int) -> bool => n == 0 || n == 1
 | verified | int | -1 | — |
 | release | int | -1 | — |
 | attempted | int | -1 | — |
+| failed_tree | str | "" | — |
+| failed_inputs | str | "" | — |
+| outcome | str | "" | — |
 | action | str | "" | — |
 | notice | str | "" | — |
 | result_code | int | 2 | — |
@@ -43,7 +46,7 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Actions | To |
 |---|---|
-| decision = input_text("decision")<br>candidate = input_text("candidate")<br>reviewed = input_text("reviewed")<br>inputs = input_text("inputs")<br>prior = input_text("prior")<br>verified = measure("verified")<br>release = measure("release")<br>attempted = measure("attempted") | Admit |
+| decision = input_text("decision")<br>candidate = input_text("candidate")<br>reviewed = input_text("reviewed")<br>inputs = input_text("inputs")<br>prior = input_text("prior")<br>verified = measure("verified")<br>release = measure("release")<br>attempted = measure("attempted")<br>failed_tree = input_text("failed_tree")<br>failed_inputs = input_text("failed_inputs")<br>outcome = input_text("outcome") | Admit |
 
 ### Admit — fork
 
@@ -52,6 +55,8 @@ bit(n int) -> bool => n == 0 || n == 1
 | decision != "ReadyForIntegrator" \|\| candidate == "" \|\| candidate != reviewed | notice = "Сначала завершите общую проверку и личное ревью текущего дерева." | Hold |
 | inputs == "" \|\| !bit(verified) \|\| !bit(release) \|\| !bit(attempted) | notice = "Неполные данные для выбора сборки." | Hold |
 | verified == 1 && prior == "" | notice = "В подтверждении отсутствует состав сборки." | Hold |
+| attempted == 0 && (failed_tree != "" \|\| failed_inputs != "" \|\| outcome != "") | notice = "Противоречивые данные предыдущей попытки." | Hold |
+| attempted == 1 && outcome == "BuildFailed" && failed_tree != "" && failed_tree != candidate && failed_inputs != "" && failed_inputs != inputs | action = "Build"<br>notice = "Исправленное дерево проверено. Одна сборка в отдельном каталоге восстановления."<br>result_code = 0 | Build |
 | attempted == 1 | notice = "Запуск уже зарегистрирован. Сверьте журнал и результат перед продолжением." | Hold |
 | release == 1 | action = "Build"<br>notice = "Чистая самосборка для релизной приёмки."<br>result_code = 0 | Build |
 | verified == 1 && inputs == prior | action = "Reuse"<br>notice = "Входы совпали. Используем проверенный компилятор, проверки партии остаются обязательными."<br>result_code = 0 | Reuse |
