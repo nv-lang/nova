@@ -771,16 +771,20 @@ fn Emitter mut @emit_required_record(t TyId, mut done []bool) -> () {
         @emit_required_record(@ctx.tys.arg(carrier_of(@ctx, t), 0), done)
         return
     }
-    if @ctx.tys.kind_of(t) == TypeKind.TkTuple {
+    // A vector can be the sole witness to a handed element, as in a
+    // dispatcher returning Result[[]T, E]. Visit applications as well
+    // as tuples before emitting their concrete storage.
+    ro kind = @ctx.tys.kind_of(t)
+    if kind == TypeKind.TkTuple || kind == TypeKind.TkApp {
         for j in 0..@ctx.tys.arg_count(t) { @emit_required_record(@ctx.tys.arg(t, j), done) }
         return
     }
-    if @ctx.tys.kind_of(t) != TypeKind.TkRecord && @ctx.tys.kind_of(t) != TypeKind.TkSum { return }
+    if kind != TypeKind.TkRecord && kind != TypeKind.TkSum { return }
     ro i = decl_index_of_ty(@ctx, t)
     if i < 0 || i >= done.len() || done[i] || !@ctx.fields.portable[i] { return }
     if c_name_of_program_type(@ctx, t) { return }
     done[i] = true
-    if @ctx.tys.kind_of(t) == TypeKind.TkSum {
+    if kind == TypeKind.TkSum {
         @open_once(c_struct(@ctx, t))
         @emit_type_fwd(i)
         @emit_sum_decl(i)
