@@ -2642,7 +2642,9 @@ stale_gaps=0
 # 2026-12-02, merge of origin/integrate/red-runtime (No.2146 window A) into the 0.1.11 line:
 #   rows 2155, 2159, 2160 arrive with the branch and leave gaps= (2155 was main's gap too);
 #   counted on the merged tree: rows 2072 -> 2075, max stays 2167, no duplicates.
-gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,1658-1660,1666-1667,1671-1672,1686-1687,1698,1820-1822,1832-1839,1841-1849,1851-1855,1873,1890-1891,2150
+gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,1658-1660,1666-1667,1671-1672,1686-1687,1698,1820-1822,1832-1839,1841-1849,1851-1855,1873,1890-1891,2150,2654-2660,2662-2663
+# 2654-2660 and 2662-2663 are reserved by the in-flight lines (D520, D524, D483, effects rows);
+# each number is removed from this list by the merge that brings its row.
 # 2026-10-09, task #50: row 1870 added (number from the integrator); 1869 is task #43's row, not in this branch -> gaps=; rows 1775->1776, max 1868->1870.
 # 2026-10-08, task #50: row 1868 added (number from the integrator); 1867 is another task's number, not in this branch -> gaps=. rows 1774->1775, max 1866->1868.
 # 2026-10-08, task #46 merging main d69bb9250 (task #47 in: 1831 closed, row 1864): main 1770 + rows 1857, 1860, 1867 = 1773, max 1864 -> 1867; 1857 and 1860 leave gaps= (their rows land here), 1864 has its row, 1858-1859, 1862-1863 and 1865-1866 stay.
@@ -2764,9 +2766,9 @@ gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,16
 # Rows 2637-2638 record lost builder elements and unchecked generic method inputs.
 # Row 2639 tracks lost ownership evidence after builder calls.
 # Row 2640: POSIX detached stack lifetime awaits integrated CI.
-rows=2561
+rows=2563
 # Rows 2633-2636 track the gen migration and NovaUI builder and payload cases.
-max=2653
+max=2664
 # 2026-12-23: rows=2550/max=2642 — pre-existing drift at branch base 891380730 raised to the
 # current tree: rows 2641 and 2642 were landed by the integrator (base commit) without a baseline
 # bump; this branch edits row 2642 in place and adds no rows.
