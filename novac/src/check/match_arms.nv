@@ -34,7 +34,7 @@ import ../sem.{PatShape, pattern_shape, pattern_head_text, pattern_qualifier, pa
 import ../sem.{pattern_lit_leaf, pattern_is_interp}
 import ../sem.{pattern_fields, patfield_name, patfield_sub, pattern_rest, pattern_mode_word}
 import ../sem.{pattern_name_node, patfield_name_node, rest_is_trailing}
-import ../sem.{shape_of, field_range_of, no_frow}
+import ../sem.{shape_of, field_range_of, no_frow, is_unit_ty}
 import ../builtins.{SLICE_HEAD}
 // The payload of an APPLIED sum, with the application's arguments put in.
 import ../sem.{payload_as_seen, variant_is_record}
@@ -592,11 +592,10 @@ fn Checker mut @bind_variant_pattern(pat Node, ty TyId, ak []Node, dmode ParamMo
     ok
 }
 
-/// A TUPLE pattern against a structural tuple: positions bind by index, the
-/// same door the destructuring binding asks (`tys.arg`). A round pattern on
-/// anything named is refused -- D486: the round form is the positional
-/// tuple's own, a named tuple is destructured by the brace form.
+/// Unit has exactly one value and no projections. Only the empty pattern
+/// matches it. Nonempty tuples bind by position and named forms by field.
 fn Checker mut @bind_tuple_pattern(pat Node, ty TyId, ak []Node, dmode ParamMode, pos PatPos) -> bool {
+    if is_unit_ty(@ctx, ty) && !pattern_rest(pat) && pattern_subpatterns(pat).len() == 0 { return true }
     ro anon_positional = match shape_of(@ctx, ty) {
         AnonPositionalTuple => true
         Record | ValueRecord | NamedTuple | PositionalTuple | AnonNamedTuple => false

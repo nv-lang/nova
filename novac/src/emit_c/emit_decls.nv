@@ -95,6 +95,18 @@ fn Emitter mut @emit_sum_decl(sum_id int) -> () {
     ro vrange = variant_range_of(td) ?? (no_vrow(), 0)
     ro vstart = raw_vrow(vrange.0)
     ro vend = vstart + vrange.1
+    // The union embeds each positional payload by value. Its tuple may
+    // occur nowhere else, even in an unused variant.
+    mut tuples = []TyId.new()
+    for v in vstart..vend {
+        ro vd = @ctx.variant_rows[v]
+        for p in 0..vd.payload_cnt {
+            ro t = @ctx.payload_types[vd.payload_off + p]
+            if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkTuple { continue }
+            tuples.push(t)
+        }
+    }
+    @emit_tuple_terms(tuples)
     @body.append("typedef enum {\n")
     for v in vstart..vend {
         @body.append("    ${c_tag(@ctx, VariantRow(v))},\n")
@@ -315,11 +327,9 @@ fn Emitter mut @emit_type_decls(insts []Instantiation, mut layouts []TyId) -> ()
 /// MEASURED, and it retires a prediction this plan made: folding buys no
 /// behaviour today. A term whose component type is declared LOWER already
 /// worked (carrier `tuple_fwd`), because the term typedefs came after the
-/// whole declaration pass; and the shape that would break -- a DECLARED type
-/// embedding a structural term by value -- is refused by name, the subset does
-/// not compile a term as a field type. The gain is one door instead of two.
+/// whole declaration pass. A sum embedding a tuple uses this same ordering
+/// before its union, once the declaration's inline dependencies are ready.
 fn Emitter mut @emit_structural_typedefs(insts []Instantiation, results []TyId) -> () {
-    mut ids = []int.new()
     mut terms = @unit_types(insts)
     // An unused operation or a signature can be the sole witness to a
     // tuple. Expand nested payloads before sorting by interned identity.
@@ -328,6 +338,13 @@ fn Emitter mut @emit_structural_typedefs(insts []Instantiation, results []TyId) 
             terms.push(@ctx.tys.arg(result, j))
         }
     }
+    @emit_tuple_terms(terms)
+}
+
+/// Emit nested tuples before the terms that use them.
+fn Emitter mut @emit_tuple_terms(mut terms []TyId) -> () {
+    if terms.len() == 0 { return }
+    mut ids = []int.new()
     // FIFO. Each round freezes the tail present at its start; a component
     // appended by this round is visited by the next one, in arrival order.
     mut cursor = 0

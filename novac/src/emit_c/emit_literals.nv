@@ -20,7 +20,7 @@ import ../mono.{Reach}
 import ../sem.{is_unit_ty, returns_receiver}
 import ../sem.{ParamDef, FnRow, raw_row, decl_fn_row, decl_name_at, param_name_at, c_callable, Ctx}
 import ../sem.{carrier_of, CNames}
-import ../sem.{CheckOut, branch_children, leaf_text, leaf_kind, is_expr_kind, expr_leaf_name, call_callee_text, c_type}
+import ../sem.{CheckOut, branch_children, leaf_text, leaf_kind, expr_leaf_name, call_callee_text, c_type}
 import ../sem.{interp_slices, ctor_field_name}
 import ../sem.{arg_expr_of, decl_of_ty, c_instance_ctor, c_method_symbol}
 import ../builtins.{MAP_HEAD}
@@ -317,7 +317,12 @@ fn Emitter mut @emit_record_ctor(init Node, vtype TyId, positional bool) -> str 
                 }
             }
             @body.append(";\n")
-        } else if positional && is_expr_kind(ck) {
+        } else if positional {
+            // Mirror tuple typing. Every branch contributes a position, including nested tuples.
+            match c {
+                Leaf(_) => { continue }
+                Branch { .. } => {}
+            }
             // A POSITIONAL component (274.6 V3-1): the same build, the same
             // hoist before its own assignment line -- only the field name is
             // the position instead of a written word. This is why the fold
