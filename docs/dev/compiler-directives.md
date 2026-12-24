@@ -15,8 +15,37 @@
 | Позиция | Число | Имена |
 |---|---|---|
 | перед `fn` | 44 | `blocking`, `cancel_safe`, `cfg`, `coerce`, `default_handler`, `deprecated`, `doc`, `doc_alias`, `experimental`, `exclusive_fresh`, `exclusive_use`, `fn_eval_max_depth`, `forbid`, `from_fields`, `from_items`, `from_pairs`, `fuel`, `hide_doc`, `impl`, `no_copy`, `nooverflow`, `opaque`, `os_thread`, `owner_create`, `owner_use`, `parks`, `pub_to`, `pure`, `realtime`, `serde`, `share`, `since`, `stable`, `test_access`, `thread`, `thread_affine`, `trusted`, `unsafe`, `unstable`, `unverified`, `verify`, `verify_timeout`, `wakes`, `zero_on_move` |
-| перед `type` | 40 | те же без `realtime` |
+| перед `type` | 44 | тот же набор, имя в имя |
 | перед полем записи | 3 | `serde`, `visible_to`, `guarded_by` |
+
+Перед `type` — тот же набор из 44 имён, что перед `fn`: замер даёт совпадение
+по каждому имени. Раньше в строке стояло 40 «те же без `realtime`»; это была
+ошибка записи, а не замера: `#realtime` перед `type` компилятор тоже узнаёт и
+отвергает собственной диагностикой (`contract attributes … are only valid
+before fn`). Позиция меняет вердикт, а не узнавание.
+
+Полевая строка читается по-другому, чем две верхние, и в этом разница:
+
+* `serde` и `visible_to` даны замером — подстановка перед полем записи даёт
+  принятый файл или собственную диагностику;
+* `guarded_by` дан не замером, а парсером: имени не было среди кандидатов
+  замера, оно есть в `DIRECTIVE_NAMES`, и парсер требует за ним скобки —
+  `#guarded_by(mu)` перед полем принято, `#guarded_by` без скобок даёт
+  собственную ошибку разбора «expected `(`». Перед `fn` и перед `type` имя
+  не узнаётся (общая ошибка).
+
+Итого `DIRECTIVE_NAMES` — 46 имён: 44 общих для `fn` и `type` плюс два
+полевых. Измерено на Oracle `c99e677f2` (release, `nova check`, 193 имени,
+включая `attr`) — тот же метод, что в первом замере; ещё одна класс,
+«применение атрибута» (`E_ATTR_*`), появился с D520: имя, которое не директива,
+теперь читается как объявленный атрибут, а не как общая ошибка `got `#``.
+Первый замер (31ca02c7b, 3f635c13d) дал те же 44 и 44.
+
+Статус `#attr`: это слово D520, не директива и не имя атрибута. С содержимым
+скобок перед `type` — объявление атрибута. Перед полем записи bare `#attr`
+даёт `E_ATTR_UNKNOWN`. Bare `#attr` перед `fn` принимается молча — дефект
+разбора (объявление без слов прикрепляется не к тому предмету), подлежит
+отдельной правке.
 
 Два следствия для D520:
 
@@ -35,5 +64,6 @@
 `#owner_use` — сняты, дают `E_THREAD_REPLACED`; `#thread_affine` — снят, даёт
 `E_THREAD_AFFINE_REMOVED`; `#unsafe` перед `fn` — снят, даёт
 `E_UNSAFE_ATTR_DEPRECATED`; `#forbid` перед объявлением даёт собственный отказ
-(он level-атрибут модуля); `#realtime(nogc)` со скобками отвергается,
-`#realtime nogc` — принимается.
+(он level-атрибут модуля). `#realtime`: перед `fn` bare `#realtime` принят,
+`#realtime nogc` принят, `#realtime(nogc)` со скобками отвергается; перед `type`
+отвергается собственной диагностикой (см. строку таблицы).
