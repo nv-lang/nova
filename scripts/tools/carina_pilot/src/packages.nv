@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.crypto.sha256.{Sha256}
+import std.encoding.json.{Json, JsonValue}
+import alula.machine.{Value, List, RecordField, make_record}
+
+/// Join both snapshots to the same entry and dependency tree before comparison.
+fn package_rows(manifest []str, dir str) Fs Os Io -> Value {
+    validate(manifest.len() == 19 && manifest[0] == "key\tpath\tentry_sha\ttree_sha\texpect", "package manifest")
+    mut rows = []Value.new()
+    for i in 1..19 {
+        ro key = if i < 10 { "P0${i}" } else { "P${i}" }
+        ro item = (manifest[i]).split("\t").collect()
+        validate(item.len() == 5 && item[0] == key, key)
+        ro base = "${dir}/${key}"
+        ro raw = match Json.parse(source("${base}.json")) {
+            Ok(v) => v
+            Err(_) => JsonValue.null()
+        }
+        if Some(obj) = raw.object() {
+            validate(((obj.get("key") ?? JsonValue.null()).str() ?? "") == key && ((obj.get("path") ?? JsonValue.null()).str() ?? "") == item[1], "identity ${key}")
+            if Some(input) = (obj.get("input") ?? JsonValue.null()).object() {
+                validate(((input.get("sha") ?? JsonValue.null()).str() ?? "") == item[2] &&
+                         ((input.get("tree") ?? JsonValue.null()).str() ?? "") == item[3], "changed package ${key}")
+            } else { validate(false, "input ${key}") }
+            validate(!((obj.get("ice") ?? JsonValue.null()).bool() ?? true) && ((obj.get("nonjson") ?? JsonValue.null()).int() ?? -1) == 0 &&
+                     ((obj.get("json_in_c") ?? JsonValue.null()).int() ?? -1) == 0 && ((obj.get("stderr_bytes") ?? JsonValue.null()).int() ?? -1) == 0, "unclean ${key}")
+            ro emit = (obj.get("outcome") ?? JsonValue.null()).str() ?? ""
+            ro rc = (obj.get("rc") ?? JsonValue.null()).int() ?? -1
+            validate((emit == "c" && rc == 0) || (emit == "reject" && rc == 1), "emit ${key}")
+            ro suffix = if emit == "c" { ".c" } else { ".emit" }
+            ro body = source("${base}${suffix}")
+            ro digest = Sha256.hash_str(body.bytes())
+            validate(((obj.get("out_sha") ?? JsonValue.null()).str() ?? "") == digest && ((obj.get("out_bytes") ?? JsonValue.null()).int() ?? -1) == body.byte_len(), "output ${key}")
+            if emit == "c" { validate(body.starts_with("/* nova-effect-count:"), "C header ${key}") }
+            ro codes = if emit == "c" { List([]Value.new()) } else { error_codes(base, suffix) }
+            mut native = []str.of("-", "-", "-", "-")
+            if present("${base}.native") {
+                ro report = one_line("${base}.native").split("\t").collect()
+                validate(emit == "c" && report.len() == 6 && report[0] == key && report[1] == digest, "native ${key}")
+                for j in 0..4 { native[j] = report[j + 2] }
+            }
+            rows.push(make_record("PackageRow", [
+                RecordField { name: "key", value: Text(key) },
+                RecordField { name: "expect", value: Text(item[4]) },
+                RecordField { name: "emit", value: Text(emit) },
+                RecordField { name: "codes", value: codes },
+                RecordField { name: "obj", value: Text(native[0]) },
+                RecordField { name: "link", value: Text(native[1]) },
+                RecordField { name: "status", value: Text(native[2]) },
+                RecordField { name: "behavior", value: Text(native[3]) }
+            ]))
+        } else { validate(false, "report ${key}") }
+    }
+    List(rows)
+}
