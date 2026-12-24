@@ -1,7 +1,7 @@
 # Machine: CarinaRead
 
 - machine: CarinaRead
-- revision: 1
+- revision: 2
 - alula_version: 0.35
 - language: en
 
@@ -35,7 +35,6 @@ measure(key str) volatile -> int
 |---|---|---|
 | transient != 1 | | Failed |
 | retries < 0 | | Failed |
-| retries >= 6 | | Failed |
 | retries == 0 | delay = 1 | Retry |
 | retries == 1 | delay = 2 | Retry |
 | retries == 2 | delay = 4 | Retry |

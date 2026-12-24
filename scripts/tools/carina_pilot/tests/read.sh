@@ -9,15 +9,16 @@ cd "$1"
 sleep() { echo "$1" >> delays; }
 bb() {
     echo "$*" >> calls
+    if [[ $(wc -l <calls) == 9 ]]; then echo recovered; return 0; fi
     echo '{"ok":false,"error":{"code":"http_503"}}'
     return 17
 }
 rc=0
 pilot_read_bb "$PWD" "$pilot" "$here" output thr_test --json >reply || rc=$?
-test "$rc" = 17
-test "$(wc -l <reply)" = 1
-test "$(wc -l <calls)" = 7
-test "$(xargs <delays)" = '1 2 4 8 16 30'
+test "$rc" = 0
+test "$(cat reply)" = recovered
+test "$(wc -l <calls)" = 9
+test "$(xargs <delays)" = '1 2 4 8 16 30 30 30'
 bb() { echo denied >> calls; echo "HTTP 403" >&2; return 3; }
 rc=0
 pilot_read_bb "$PWD" "$pilot" "$here" show thr_test --json || rc=$?
@@ -25,6 +26,6 @@ test "$rc" = 3
 for op in spawn tell archive; do
     if pilot_read_bb "$PWD" "$pilot" "$here" "$op" thr_test; then exit 1; fi
 done
-test "$(wc -l <calls)" = 8
+test "$(wc -l <calls)" = 10
 test -z "$(find . -name 'read.*' -print -quit)"
-echo 'PASS retry bounds, terminal error, write exclusion and cleanup'
+echo 'PASS recovery after prolonged outage, terminal error, write exclusion and cleanup'
