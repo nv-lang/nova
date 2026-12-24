@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_DOC_ATTR_WITHOUT_DOC
+// D105 as amended by D96 (2026-12-24): the summary replaces the first
+// sentence of a doc-comment; with no doc-comment there is nothing to replace.
+module neg.d105_doc_summary_without_doc
+
+// nova:expect E_DOC_ATTR_WITHOUT_DOC -- D105: `#doc(summary: ...)` without a doc-comment is refused on its own line
+#doc(summary: "A summary of nothing.")
+export type Card {
+    n int
+}
+
+fn main() -> () {}

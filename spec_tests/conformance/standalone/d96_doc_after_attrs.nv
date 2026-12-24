@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D96 as amended (2026-12-24), D104: a doc-comment and the attributes of one
+// declaration stand in either order, for a directive, the declaration of an
+// attribute and its application alike. A blank line of the prefix changes
+// nothing. Both sides are one text, in the order written.
+module standalone.d96_doc_after_attrs
+
+#attr(field)
+export type Card {
+    title str = ""
+}
+
+#attr(fn)
+export type Route {
+    to str = "a"
+}
+
+/// before the directive.
+#deprecated
+/// after the directive.
+export type Blank0 { a int }
+
+/// before the directive.
+#deprecated
+
+/// after the directive.
+export type Blank1 { a int }
+
+/// before the directive.
+#deprecated
+/// after the directive.
+
+export type Blank2 { a int }
+
+/// before the directive.
+#deprecated
+
+/// after the directive.
+
+export type Blank3 { a int }
+
+/// before both.
+#deprecated
+/// between both.
+#stable(since: "1.0")
+/// after both.
+export type Between { a int }
+
+/// before the declaration of an attribute.
+#attr(field)
+export type DeclBefore {
+    n int = 1
+}
+
+#attr(field)
+/// after the declaration of an attribute.
+export type DeclAfter {
+    n int = 1
+}
+
+#deprecated
+/// after the directive, before the application.
+#route
+export fn go() -> () {}
+
+/// a method too.
+#deprecated
+fn Probe @m() -> int { @x }
+
+export type Probe {
+    x int
+}
+
+#doc(summary: "A summary written before the comment.")
+/// first sentence here. More.
+export type SummaryBefore { a int }
+
+/// first sentence here. More.
+#doc(summary: "A summary written after the comment.")
+export type SummaryAfter { a int }
+
+export type Task {
+    #card
+    t str
+}
+
+fn main() -> () {
+    go()
+}
