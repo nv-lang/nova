@@ -176,6 +176,9 @@ every other handler value before code generation
 (`E_HANDLER_VALUE_TYPE`) ([D523](decisions/04-effects.md#current-d523)).
 Each `with` install keeps its own link fields, so one `Effect[Fail]` value
 shared by two fibers works in both.
+The capture rule of D441 is also judged where a handler passed as `Effect[E]` is
+installed by the callee.
+
 
 ## Effects in function types
 
