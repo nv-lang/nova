@@ -403,3 +403,34 @@ for code in 10 2; do
     fi
 done
 echo 'PASS conflict recovery and interrupted application'
+
+# A verification-only request is never an empty implementation wave.
+mkdir "$sandbox/verify"
+printf 'L001\n' > "$sandbox/verify/focus"
+touch "$sandbox/verify/verify-only"
+cat > "$sandbox/verify/accept" <<'CHECK'
+#!/bin/sh
+echo "$@" >> "$PILOT_ROOT/checks"
+exit "${VERIFY_RC:-0}"
+CHECK
+chmod +x "$sandbox/verify/accept"
+git rev-parse HEAD > "$sandbox/managed/base"
+verify_plan() {
+    local rc=0 dir=$sandbox/managed/$1
+    VERIFY_RC=$2 bash "$here/run-cycle.sh" "$pilot" "$sandbox/verify" "$dir" > "$dir.log" 2>&1 || rc=$?
+    [[ $rc == "$3" && ! -e $dir/events ]]
+    grep -Fxq $'next\t'"$4" "$dir/decision"
+    if [[ $5 == yes ]]; then
+        [[ $(cat "$dir/checks") == 'verify 0 0 1' ]]
+    else
+        [[ ! -e $dir/checks ]]
+    fi
+}
+verify_plan measured 0 0 MeasurementVerified yes
+verify_plan blocked 17 2 VerificationFailed yes
+echo stale > "$sandbox/managed/base"
+verify_plan stale 0 2 RevisionMismatch no
+git rev-parse HEAD > "$sandbox/managed/base"
+cp "$sandbox/plan/1.task" "$sandbox/plan/1.paths" "$sandbox/verify/"
+verify_plan mixed 0 2 InvalidPlan no
+echo 'PASS isolated remeasurement without workers, acceptance or retries'

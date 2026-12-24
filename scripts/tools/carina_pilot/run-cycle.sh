@@ -81,10 +81,14 @@ if [[ -f $batch/focus.owner ]]; then
     export PILOT_LEDGER="$(dirname "$batch")/$owner.focus"
     echo "Целевой пример $key — $focus_path" | tee -a "$root/progress" >&2
 fi
+machine=cycle runner=$here/worker.sh
+if [[ -f $plan/verify-only ]]; then
+    machine=verify runner=$root/plan/accept
+fi
 # Parse the exit together with the long-running pipeline. The working tree
 # may change during review, so Bash must not read the file again afterwards.
 {
-    "$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "${revisions[@]}" "$here/worker.sh" |
+    "$pilot" --cycle "$here/machines/$machine.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "${revisions[@]}" "$runner" |
         tee "$root/decision"
     exit 0
 }
