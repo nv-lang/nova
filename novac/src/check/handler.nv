@@ -107,6 +107,7 @@ fn Checker mut @type_handler_lit(e Node, inline_value bool = false) -> () {
 /// schema is asked and every op is judged against it. Split from the
 /// resolving door so that door stays the with-arm's statement-match shape.
 fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclId, inline_value bool) -> () {
+    @request_dispatch(name)
     ro schema = @ctx.effects.def_of(name) ?? ice("check: an effect declaration with no op schema reached the handler-literal typist")
     ro before = @out.len()
     // THE CAPTURE MARK (E.9 step 3): every binding that exists now is
@@ -165,8 +166,9 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
 
 /// A program unit supplies its own table, slot and dispatchers.
 /// Other units can use the same schema through their imports.
-/// An effect supplied only by the standard library needs shell support.
+/// Imported schemas without shell support share the checked dispatcher path.
 fn Checker @effect_is_local(name str) -> bool {
+    if @dispatcher_registered(name) { return true }
     match @ctx.defs.type_decl(name) {
         None => false
         Some(d) => c_name_of_program_type(@ctx, @ctx.types[raw_decl(d)].ty_id)
@@ -696,4 +698,48 @@ fn Checker @effect_result(t TyId) -> bool {
         if td.copy_pinned || @is_owned_kind(@consume_kinds, part) { return false }
     }
     true
+}
+
+/// Only demand an imported dispatcher at a use site. A module-owned
+/// dispatcher or an existing shell table always retains its identity.
+fn Checker mut @request_dispatch(name str) -> () {
+    if name == "" || @effect_is_local(name) { return }
+    if !@can_import_dispatch(name) { return }
+    @chan.local_effects.push(name)
+}
+
+/// Name checking precedes typing and must not allocate a slot.
+fn Checker @can_import_dispatch(name str) -> bool {
+    ro id = match @ctx.defs.type_decl(name) {
+        Some(d) => raw_decl(d)
+        None => { return false }
+    }
+    ro td = @ctx.types[id]
+    if td.kind != TypeKind.TkEffect || td.tparam_cnt != 0 || !@native_effect(name, imported: true) { return false }
+    ro schema = @ctx.effects.def_of(name) ?? ice("check: native effect lost its schema")
+    for i in schema.op_off..schema.op_off + schema.op_cnt {
+        ro op = @ctx.effects.ops[i]
+        if !@dispatch_layout(op.ret_id) { return false }
+        for j in 0..op.param_cnt {
+            if !@dispatch_layout(@ctx.effects.op_params[op.param_off + j]) { return false } else { continue }
+        }
+    }
+    true
+}
+
+/// A borrowed value resource crosses the call without transferring
+/// ownership. The handler's read-only binding cannot consume it.
+fn Checker @borrowed_effect_param(t TyId, slot int) -> bool {
+    if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkRecord { return false }
+    ro i = decl_index_of_ty(@ctx, t)
+    i >= 0 && i < @ctx.fields.portable.len() && @ctx.fields.portable[i] &&
+        @ctx.types[i].must_consume && @ctx.effects.op_modes[slot] == ParamMode.ModeRo
+}
+
+/// A by-value parameter needs its complete definition before the vtable.
+fn Checker @dispatch_layout(t TyId) -> bool {
+    if @ctx.tys.kind_of(t) != TypeKind.TkRecord { return true }
+    ro i = decl_index_of_ty(@ctx, t)
+    (i >= 0 && i < @ctx.fields.portable.len() && @ctx.fields.portable[i]) ||
+        @ctx.c_name_body_defined(c_struct(@ctx, t))
 }

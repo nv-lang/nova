@@ -902,13 +902,9 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     ro disp = effect_op_dispatcher_c(head_name, opname)
     mut local_dispatch = false
     if raw_decl(edecl) >= @ctx.foreign_types_cnt {
-        for eff in @chan.local_effects {
-            if eff == head_name {
-                local_dispatch = true
-                break
-            }
-        }
+        local_dispatch = @dispatcher_registered(head_name)
     } else {
+        @request_dispatch(head_name)
         local_dispatch = @effect_is_local(head_name)
     }
     if !@owner_proven && !local_dispatch && !@ctx.interop.has(disp) {
@@ -963,6 +959,7 @@ fn Checker mut @callable_member(e Node, kids []Node, call []Node) -> bool {
     ro owner = @tail_type_of(kids[0], TypeRead.Expression)
     if !is_ty(owner) { return false }
     ro eff = handled_effect_name(@ctx, owner)
+    @request_dispatch(eff)
     if eff != "" && @effect_is_local(eff) {
         @record(kids[0], owner)
         return @type_effect_op_call(e, kids, handler: eff)
@@ -982,4 +979,12 @@ fn Checker mut @callable_member(e Node, kids []Node, call []Node) -> bool {
     @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, name)
     @record(kids[0], owner)
     @type_callable_value(e, call, t, name)
+}
+
+/// Test membership in this channel after resolving the declaration.
+fn Checker @dispatcher_registered(head_name str) -> bool {
+    for eff in @chan.local_effects {
+        if eff == head_name { return true } else { continue }
+    }
+    false
 }

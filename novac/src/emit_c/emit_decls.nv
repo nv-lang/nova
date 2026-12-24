@@ -16,7 +16,7 @@
 // (NOVAC_TAG_*, novac_make_*, P24).
 
 module novac.emit_c
-import ../sem.{raw_row}
+import ../sem.{raw_row, effect_vtable_c}
 
 import ../sem.{Ctx, branch_children, c_type, c_struct, c_tag_enum, c_tag, c_maker}
 import ../sem.{VariantRow, variant_range_of, raw_vrow, is_value_sum, is_value_record}
@@ -167,7 +167,7 @@ fn Emitter mut @emit_sum_decl(sum_id int) -> () {
 /// "everything I did not name is a sum", so a fourth kind would be emitted as
 /// a sum in silence — the #652 class again. With a match, a new variant is a
 /// compile error at exactly this line.
-fn Emitter mut @emit_type_decls(insts []Instantiation, mut layouts []TyId) -> () {
+fn Emitter mut @emit_type_decls(insts []Instantiation, mut layouts []TyId, imported []str) -> () {
     // PASS 1 -- every struct NAME before any body. C needs only the name to
     // take a pointer, so this alone makes a heap-record field whose type is
     // declared LOWER in the file legal. The same skip of handed-over types
@@ -194,8 +194,8 @@ fn Emitter mut @emit_type_decls(insts []Instantiation, mut layouts []TyId) -> ()
     // now, after pass 1; a value-shaped one embeds its payload's body and goes
     // right after it, inside pass 2 (`@dep_done` orders its holders).
     mut results = []TyId.new()
-    ro opts = @container_typedef_ids(insts, results)
-    @emit_required_records(insts, results)
+    ro opts = @container_typedef_ids(insts, results, imported)
+    @emit_required_records(insts, results, imported)
     for t in results { @emit_result_forward(t) }
     mut opt_fwd = []str.new()
     mut opt_out = []bool.new()
@@ -437,7 +437,7 @@ fn Emitter @note_signature_container(t TyId, mut cands []TyId) -> () {
 /// (`@unit_types`, registry #1831) -- and, because a field type need not be the
 /// type of any expression, the fields of the file's records and the payloads
 /// of its sums.
-fn Emitter @container_typedef_ids(insts []Instantiation, mut results []TyId) -> []int {
+fn Emitter @container_typedef_ids(insts []Instantiation, mut results []TyId, imported []str) -> []int {
     mut cands = []TyId.new()
     cands.append(@unit_types(insts))
     // A signature alone can introduce Option[fn]. All callable signatures
@@ -449,6 +449,12 @@ fn Emitter @container_typedef_ids(insts []Instantiation, mut results []TyId) -> 
         for i in 0..fd.param_cnt {
             ro pt = @ctx.fns.params[fd.param_off + i].type_id
             @note_signature_container(pt, cands)
+        }
+    }
+    for name in imported {
+        ro schema = @ctx.effects.def_of(name) ?? ice("emit: missing imported effect while collecting Result signatures")
+        for i in schema.op_off..schema.op_off + schema.op_cnt {
+            @note_signature_container(@ctx.effects.ops[i].ret_id, cands)
         }
     }
     for d in @ctx.foreign_types_cnt..@ctx.types.len() {
@@ -751,9 +757,17 @@ fn Emitter @collect_types(from []TyId, mut seen []bool, mut ts []TyId) -> () {
 
 /// Emit only the handed layouts demanded by this unit. A Result can be
 /// present solely in a dispatcher signature, with no constructor in the IR.
-fn Emitter mut @emit_required_records(insts []Instantiation, results []TyId) -> () {
+fn Emitter mut @emit_required_records(insts []Instantiation, results []TyId, imported []str) -> () {
     mut done = []bool.new()
     for _ in 0..@ctx.fields.portable.len() { done.push(false) }
+    for name in imported {
+        ro schema = @ctx.effects.def_of(name) ?? ice("emit: missing imported effect while ordering record dependencies")
+        for i in schema.op_off..schema.op_off + schema.op_cnt {
+            ro op = @ctx.effects.ops[i]
+            @emit_required_record(op.ret_id, done)
+            for j in 0..op.param_cnt { @emit_required_record(@ctx.effects.op_params[op.param_off + j], done) }
+        }
+    }
     for t in results {
         for j in 0..@ctx.tys.arg_count(t) {
             @emit_required_record(@ctx.tys.arg(t, j), done)
@@ -799,4 +813,28 @@ fn Emitter mut @emit_required_record(t TyId, mut done []bool) -> () {
     @emit_type_fwd(i)
     @emit_record_decl(i)
     @close_once()
+}
+
+/// Only foreign schemas requested by a checked channel lack a local
+/// declaration site. Share the dispatcher across all units of a program.
+fn Emitter @imported_dispatchers(names []str) -> []str {
+    mut imported = []str.new()
+    for name in names {
+        if Some(t) = @ctx.ty_of_name(name) {
+            if c_name_of_program_type(@ctx, t) { continue }
+            if decl_index_of_ty(@ctx, t) < @ctx.foreign_types_cnt { imported.push(name) } else { continue }
+        } else {
+            ice("emit: missing effect declaration")
+        }
+    }
+    imported
+}
+
+/// Multiple consumers may need the same table in one translation unit.
+fn Emitter mut @emit_imported_dispatchers(names []str) -> () {
+    for name in names {
+        @open_once(effect_vtable_c(name))
+        @emit_local_effect(name)
+        @close_once()
+    }
 }

@@ -947,6 +947,7 @@ fn Checker @awaits_result(n Node, pending NameTable) -> bool {
 /// Each concrete instance emits its own handler helpers and capture layout.
 fn Checker mut @type_handler_result(e Node) -> () {
     ro name = leaf_text(branch_children(e)[1])
+    @request_dispatch(name)
     if raw_row(@inst_row) >= 0 && !@effect_is_local(name) && !@ctx.interop.carries(effect_vtable_c(name)) {
         @report_first_leaf_of([]Node.of(e), effect_without_runtime_msg(name))
         return

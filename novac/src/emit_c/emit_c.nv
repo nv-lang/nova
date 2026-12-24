@@ -197,7 +197,13 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
                           pool: LitPool.new(), blobs: []int.new(), infos: []TyId.new(), restores: []str.new(),
                           tag, program, skip, made: []str.new(), tid_base }
     mut layouts = []TyId.new()
-    e.emit_type_decls(insts, layouts)
+    mut effects = []str.new()
+    merge_effects(effects, out.local_effects)
+    for inst in insts { merge_effects(effects, inst.chan.local_effects) }
+    for cell in reach.cell_checks { merge_effects(effects, cell.local_effects) }
+    ro imported = e.imported_dispatchers(effects)
+    e.emit_type_decls(insts, layouts, imported)
+    e.emit_imported_dispatchers(imported)
     // The fixed-array wrappers (D27): after every declared body, before any
     // signature names one.
     e.emit_fixed_typedefs(insts)
@@ -258,7 +264,7 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
     ro sites = e.location_defs()
     ro restores = callbacks.into_str()
     ro (lits, code, made) = e.into_unit_parts()
-    UnitC { local_effects: out.local_effects, lits: strlit_defs(lits, tag),
+    UnitC { local_effects: effects, lits: strlit_defs(lits, tag),
             types: "${blobs}${infos}${code[..at_protos]}",
             protos: code[at_protos..at_bodies],
             bodies: "${sites}${restores}${code[at_bodies..]}", init, made, infos: ninfos }
@@ -274,7 +280,7 @@ export fn render_program(units []UnitC) -> str {
     consume init = StringBuilder.new()
     mut effects = []str.new()
     for u in units {
-        effects.append(u.local_effects)
+        merge_effects(effects, u.local_effects)
         lits.append(u.lits)
         code.append(u.types)
         init.append(u.init)
@@ -877,4 +883,18 @@ fn callable_opens_frame(n Node) -> bool {
         if callable_opens_frame(child) { return true }
     }
     false
+}
+
+/// Keep first use order and exactly one TLS registration per effect.
+fn merge_effects(mut names []str, requested []str) -> () {
+    for name in requested {
+        mut found = false
+        for prior in names {
+            if name == prior {
+                found = true
+                break
+            } else { continue }
+        }
+        if !found { names.push(name) } else { continue }
+    }
 }

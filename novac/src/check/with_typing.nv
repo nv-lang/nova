@@ -121,6 +121,7 @@ fn Checker mut @type_with_stmt(st Node, handlers_only bool = false) -> () {
                     // A TkEffect kind: the name is a valid handler
                     // target, and the handler expression is typed below
                     // regardless of which arm of this match ran.
+                    @request_dispatch(name)
                     ro row = @ctx.types[raw_decl(d)]
                     eff_tparams = row.tparam_cnt
                     if name == FAIL_EFFECT && nk.len() == 1 && eff_tparams == 1 &&

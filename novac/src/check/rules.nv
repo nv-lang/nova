@@ -604,7 +604,7 @@ fn Checker mut @report_if_misplaced_generics(kids []Node) -> () {
 /// Local operations carry scalars and copyable records in the parameter
 /// positions. Results also travel through the direct interrupt dispatcher,
 /// which boxes records before leaving the handler frame.
-fn Checker @native_effect(name str) -> bool {
+fn Checker @native_effect(name str, imported bool = false) -> bool {
     if !@owner_native && @chan.dedicated_rows.len() != 0 { return false }
     ro schema = match @ctx.effects.def_of(name) {
         Some(s) => s
@@ -613,7 +613,7 @@ fn Checker @native_effect(name str) -> bool {
     if schema.op_cnt == 0 { return false }
     if @ctx.interop.carries(effect_slot_c(name)) || @ctx.interop.carries(effect_vtable_c(name)) { return false }
     if Some(id) = @ctx.defs.type_decl(name) {
-        if raw_decl(id) < @ctx.foreign_types_cnt { return false }
+        if (raw_decl(id) < @ctx.foreign_types_cnt) != imported { return false }
     } else {
         // No imported type competes for the dispatcher name.
     }
@@ -623,7 +623,7 @@ fn Checker @native_effect(name str) -> bool {
         for j in 0..op.param_cnt {
             ro slot = op.param_off + j
             ro t = @ctx.effects.op_params[slot]
-            if !@effect_param_carried(t) { return false }
+            if !@effect_param_carried(t) && !(imported && @borrowed_effect_param(t, slot)) { return false }
             // D32: a heap handle already points at the object being changed.
             // A value needs an extra indirection and consume needs a move.
             ro mode = @ctx.effects.op_modes[slot]
@@ -856,9 +856,9 @@ fn Checker @method_name_unknown(kids []Node) -> bool {
             // D61 section 9. A direct call on a handler value has no
             // effect-name head. Its receiver is known only at typing.
             for ef in @ctx.effects.rows {
-                if !@effect_is_local(ef.name) { continue }
                 for at in ef.op_off..ef.op_off + ef.op_cnt {
-                    if @ctx.effects.ops[at].name == t.text { return false }
+                    if @ctx.effects.ops[at].name != t.text { continue }
+                    if @effect_is_local(ef.name) || @can_import_dispatch(ef.name) { return false }
                 }
             }
             // A RAW POINTER's method (D216) is the language's, not a
