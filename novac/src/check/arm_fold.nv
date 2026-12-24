@@ -23,6 +23,10 @@ import ../names.{DeclId}
 import ../sem.{decl_index_of_ty, is_arg_node, arg_expr_of}
 import ../sem.{literal_prim_of, leaf_kind}
 import ../sem.{is_never_ty, branch_children, arm_body_at, call_callee_text, raw_vrow, decl_of_ty}
+import ../sem.{leaf_text, CallForm, FnRow, ArgSpec}
+import ../builtins.{RECV_BINDING}
+import ../resolve.{args_misfit, ARGS_FIT}
+import ../sem.{form_reaches_owner, no_row, raw_row}
 
 /// Fold one arm's type into the answer the arms agreed on so far.
 ///
@@ -171,7 +175,10 @@ fn arm_value_of(arm Node) -> ro Node {
 
 /// Without a concrete sibling, independent literal payloads may jointly
 /// determine a sum instance. Read only grammar-known types here, before
-/// pattern bindings enter scope. The ordinary arm walk still checks every
+/// pattern bindings enter scope: a literal's own kind, or the DECLARED return
+/// of a method called on the current receiver (`Err(@proto("fail"))`) -- asked
+/// of the signature, never by typing the argument, which the arm walk types
+/// once later. The ordinary arm walk still checks every
 /// argument, arity, conversion and layout. Never install a partial instance.
 fn Checker mut @arm_expectation(first Option[TyId], waiting []Node) -> TyId {
     ro prior = @sibling_expect(first)
@@ -201,12 +208,8 @@ fn Checker mut @arm_expectation(first Option[TyId], waiting []Node) -> TyId {
             ro pt = @ctx.payload_types[vd.payload_off + pos]
             pos += 1
             if @ctx.tys.kind_of(pt) != TypeKind.TkParam { continue }
-            ro arg = arg_expr_of(c)
-            if arg.kind_of() != NodeKind.Lit && arg.kind_of() != NodeKind.UnitLit { continue }
-            ro t = if arg.kind_of() == NodeKind.UnitLit { @ctx.prims.unit_id } else {
-                ro leaves = branch_children(arg)
-                literal_prim_of(leaf_kind(leaves[leaves.len() - 1]), @ctx)
-            }
+            ro t = @payload_slot_type(arg_expr_of(c))
+            if !is_ty(t) { continue }
             ro slot = @ctx.tys.param_slot_of(pt)
             if is_ty(slots[slot]) && slots[slot] != t { return no_ty() }
             slots[slot] = t
@@ -217,4 +220,68 @@ fn Checker mut @arm_expectation(first Option[TyId], waiting []Node) -> TyId {
         if !is_ty(t) { return no_ty() }
     }
     @ctx.tys.app(DeclId(decl_index_of_ty(@ctx, sum_id)), slots)
+}
+
+/// The type a constructor argument fixes its parameter to without being typed:
+/// a literal's own kind, or the declared return of a receiver call. Anything
+/// else names no type here.
+fn Checker @payload_slot_type(arg Node) -> TyId {
+    if arg.kind_of() == NodeKind.UnitLit { return @ctx.prims.unit_id }
+    if arg.kind_of() == NodeKind.Lit {
+        ro leaves = branch_children(arg)
+        return literal_prim_of(leaf_kind(leaves[leaves.len() - 1]), @ctx)
+    }
+    @receiver_call_type(arg)
+}
+
+/// Resolve literal calls by normal specificity. With unknown arguments only
+/// a single fitting declaration can supply a type before arm bindings exist.
+fn Checker @receiver_call_type(c Node) -> TyId {
+    if c.kind_of() != NodeKind.MethodCall { return no_ty() }
+    ro kids = branch_children(c)
+    // The receiver, the mark, the name, `(`, `)` -- an argument is optional.
+    if kids.len() < 5 { return no_ty() }
+    if !is_bare_self(kids[0]) || kids[2].kind_of() != NodeKind.LeafNode { return no_ty() }
+    if !@scope.is_bound(RECV_BINDING) { return no_ty() }
+    ro recv_t = @scope.type_of_name(RECV_BINDING)
+    if !is_ty(recv_t) { return no_ty() }
+    mut key = @method_arity_key(kids, recv_t)
+    ro name = leaf_text(kids[2])
+    // D84 ranks candidates only after filtering by the actual arguments.
+    // Literal types and their adaptation classes need no scope or second walk.
+    mut pos = 1
+    for i in 3..kids.len() {
+        ro child = kids[i]
+        if !is_arg_node(child) { continue }
+        ro arg = arg_expr_of(child)
+        if arg.kind_of() != NodeKind.Lit && arg.kind_of() != NodeKind.UnitLit { break }
+        ro t = @payload_slot_type(arg)
+        if !is_ty(t) { break }
+        ro old = key[pos]
+        key[pos] = ArgSpec { type_id: t, cls: old.cls, name: old.name, lit: arg_lit_of(arg) }
+        pos += 1
+    }
+    if key_fully_typed(key) { return @payload_return(@owner_method_row(name, key)) }
+    // Count the method rows of this name the key fits; a second one ends it.
+    mut found = no_row()
+    mut r = @res.first_row_of(name)
+    while raw_row(r) >= 0 {
+        ro here = r
+        r = @res.next_row_of(r)
+        ro cand = @ctx.fns.rows[raw_row(here)]
+        if !cand.has_recv || !form_reaches_owner(@ctx.tys, CallForm.MethodCall, cand.owner) { continue }
+        if args_misfit(@ctx.fns, @ctx.tys, here, key) != ARGS_FIT { continue }
+        if raw_row(found) >= 0 { return no_ty() }
+        found = here
+    }
+    @payload_return(found)
+}
+
+/// A generic method may still have a closed return independent of its parameters.
+fn Checker @payload_return(found FnRow) -> TyId {
+    if raw_row(found) < 0 { return no_ty() }
+    ro fd = @ctx.fns.rows[raw_row(found)]
+    if fd.ret_self { return no_ty() }
+    if !is_ty(fd.ret_id) || !@ctx.tys.is_concrete(fd.ret_id) { return no_ty() }
+    fd.ret_id
 }
