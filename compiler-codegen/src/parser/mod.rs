@@ -2591,6 +2591,7 @@ impl Parser {
             _ => {
                 let span = self.peek().span;
                 // D520: `#attr` before anything but a `type` names no attribute.
+                // The item arm above repeats it for a function.
                 if let Some(d) = &self.attr_decl {
                     return Err(Diagnostic::new(
                         "[E_ATTR_DECLARATION_TARGET] `#attr` declares an attribute of a record: put it before a `type` declaration (D520).",
@@ -2614,11 +2615,20 @@ impl Parser {
         };
 
         // D520: the applications and the declaration go with the item they precede.
-        // A function is a target; a type is not, and the checker says so. Before
-        // anything else the form is not recognised, as before.
+        // A function is a target of applications, never of the declaration:
+        // wherever else `#attr` stands, it names no attribute. Before anything
+        // but a function or a type the form is not recognised, as before.
         {
             let uses = std::mem::take(&mut self.attr_uses);
             let decl = self.attr_decl.take();
+            if let Some(d) = &decl {
+                if !matches!(parsed, Item::Type(_)) {
+                    return Err(Diagnostic::new(
+                        "[E_ATTR_DECLARATION_TARGET] `#attr` declares an attribute of a record: put it before a `type` declaration (D520).",
+                        d.span,
+                    ));
+                }
+            }
             match &mut parsed {
                 Item::Fn(f) => f.attr_uses = uses,
                 Item::Type(t) => {
@@ -2626,12 +2636,6 @@ impl Parser {
                     t.attr_decl = decl;
                 }
                 _ => {
-                    if let Some(d) = decl {
-                        return Err(Diagnostic::new(
-                            "[E_ATTR_DECLARATION_TARGET] `#attr` declares an attribute of a record: put it before a `type` declaration.",
-                            d.span,
-                        ));
-                    }
                     if let Some(u) = uses.first() {
                         return Err(Diagnostic::new(
                             format!("expected fn / type / let / const / test, got {}", TokenKind::Hash.name()),
