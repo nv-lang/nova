@@ -17,8 +17,12 @@
 module novac.check
 
 import ../tree.{Node, NodeKind}
-import ../types.{TyId, no_ty}
-import ../sem.{is_never_ty, branch_children, arm_body_at}
+import ../types.{TyId, no_ty, is_ty}
+import ../builtins.{TypeKind}
+import ../names.{DeclId}
+import ../sem.{decl_index_of_ty, is_arg_node, arg_expr_of}
+import ../sem.{literal_prim_of, leaf_kind}
+import ../sem.{is_never_ty, branch_children, arm_body_at, call_callee_text, raw_vrow, decl_of_ty}
 
 /// Fold one arm's type into the answer the arms agreed on so far.
 ///
@@ -79,10 +83,68 @@ fn Checker mut @agree_arm_type(arm Node, at TyId, first Option[TyId], before_arm
 /// `None`, or a variant several sums declare (D478 rule 2) -- written as the
 /// body or as the tail of a block body? Such an arm has no type of its own;
 /// with no type written for the match it takes its siblings' (D489).
+/// The same of a CONSTRUCTION that names no instance by itself (D489, the
+/// same paragraph): `Ok(())` of a `Result[T, E]` fixes `T` by its payload and
+/// leaves `E` to the position, so the arm waits for a typed sibling. A
+/// construction whose payload fixes EVERY parameter (`Some(x)`) has its type
+/// and does not wait.
 fn Checker @arm_is_bare_variant(arm Node) -> bool {
-    ro v = arm_value_of(arm)
-    ro tail = if v.kind_of() == NodeKind.Block { block_tail(v) } else { v }
-    @is_deferred_variant(tail)
+    @value_waits_for_siblings(arm_value_of(arm))
+}
+
+/// Does this value name no type until a sibling gives it one? A deferred
+/// variant, or a construction of a generic sum with a parameter no payload
+/// slot names, written as the value or as the tail of its block; and a nested
+/// `match` whose EVERY arm is such a tail -- it agrees on no type of its own,
+/// so the outer arm waits, and the outer sibling's type is what the inner
+/// arms then take (the anchor is not lost a level down). A nested match with
+/// one arm that has a type is left alone: it settles its own waiting arms.
+fn Checker @value_waits_for_siblings(v Node) -> bool {
+    if @is_deferred_variant(v) || @ctor_call_waits(v) { return true }
+    if v.kind_of() == NodeKind.Block {
+        ro t = block_tail(v)
+        if t.kind_of() != NodeKind.Block { return @value_waits_for_siblings(t) }
+        return false
+    }
+    if v.kind_of() != NodeKind.MatchExpr { return false }
+    ro kids = branch_children(v)
+    if !has_match_arm(kids) { return false }
+    for c in kids {
+        if c.kind_of() == NodeKind.MatchArm && !@value_waits_for_siblings(arm_value_of(c)) { return false }
+    }
+    true
+}
+
+/// Is this a call of a variant of a GENERIC sum (one sum declares the name,
+/// no local or file declaration hides it) whose payload leaves a type
+/// parameter unfixed? Asked by the DECLARED payload, exactly as
+/// `@type_generic_variant_call` infers: a slot that IS a parameter fixes it.
+/// Any other call -- an ordinary function, a non-generic sum's variant, a
+/// construction the payload settles -- is not this door's.
+fn Checker @ctor_call_waits(c Node) -> bool {
+    if c.kind_of() != NodeKind.Call { return false }
+    ro cn = call_callee_text(branch_children(c))
+    if @scope.is_bound(cn) || @ctx.defs.declared_by_file(cn) { return false }
+    ro (v, n) = @variants_named_here(cn)
+    if n != 1 { return false }
+    if !@variant_sum_is_generic(v) { return false }
+    ro vd = @ctx.variant_rows[raw_vrow(v)]
+    mut fixed = []int.new()
+    for k in 0..vd.payload_cnt {
+        ro pt = @ctx.payload_types[vd.payload_off + k]
+        if @ctx.tys.kind_of(pt) != TypeKind.TkParam { continue }
+        ro slot = @ctx.tys.param_slot_of(pt)
+        mut seen = false
+        for f in fixed {
+            if f == slot {
+                seen = true
+                break
+            }
+        }
+        if seen { continue }
+        fixed.push(slot)
+    }
+    fixed.len() < decl_of_ty(@ctx, vd.sum_id).tparam_cnt
 }
 
 /// The expectation a waiting arm or branch takes from its siblings: the type
@@ -105,4 +167,54 @@ fn arm_value_of(arm Node) -> ro Node {
         Some(i) => ak[i]
         None => arm
     }
+}
+
+/// Without a concrete sibling, independent literal payloads may jointly
+/// determine a sum instance. Read only grammar-known types here, before
+/// pattern bindings enter scope. The ordinary arm walk still checks every
+/// argument, arity, conversion and layout. Never install a partial instance.
+fn Checker mut @arm_expectation(first Option[TyId], waiting []Node) -> TyId {
+    ro prior = @sibling_expect(first)
+    if is_ty(prior) || waiting.len() < 2 { return prior }
+    mut sum_id = no_ty()
+    mut slots = []TyId.new()
+    for arm in waiting {
+        ro tail = block_tail(arm_value_of(arm))
+        if !@ctor_call_waits(tail) { continue }
+        ro kids = branch_children(tail)
+        ro (v, count) = @variants_named_here(call_callee_text(kids))
+        if count != 1 { continue }
+        ro vd = @ctx.variant_rows[raw_vrow(v)]
+        if !is_ty(sum_id) {
+            sum_id = vd.sum_id
+            ro td = decl_of_ty(@ctx, sum_id)
+            for i in 0..td.tparam_cnt { slots.push(no_ty()) }
+        } else if sum_id != vd.sum_id {
+            return no_ty()
+        } else {
+            // Another variant supplies evidence for the same sum.
+        }
+        mut pos = 0
+        for c in kids {
+            if !is_arg_node(c) { continue }
+            if pos >= vd.payload_cnt { return no_ty() }
+            ro pt = @ctx.payload_types[vd.payload_off + pos]
+            pos += 1
+            if @ctx.tys.kind_of(pt) != TypeKind.TkParam { continue }
+            ro arg = arg_expr_of(c)
+            if arg.kind_of() != NodeKind.Lit && arg.kind_of() != NodeKind.UnitLit { continue }
+            ro t = if arg.kind_of() == NodeKind.UnitLit { @ctx.prims.unit_id } else {
+                ro leaves = branch_children(arg)
+                literal_prim_of(leaf_kind(leaves[leaves.len() - 1]), @ctx)
+            }
+            ro slot = @ctx.tys.param_slot_of(pt)
+            if is_ty(slots[slot]) && slots[slot] != t { return no_ty() }
+            slots[slot] = t
+        }
+    }
+    if !is_ty(sum_id) { return no_ty() }
+    for t in slots {
+        if !is_ty(t) { return no_ty() }
+    }
+    @ctx.tys.app(DeclId(decl_index_of_ty(@ctx, sum_id)), slots)
 }

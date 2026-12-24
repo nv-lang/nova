@@ -284,8 +284,9 @@ fn Checker mut @type_match(m Node) -> () {
             // The arm that set the type stays the one a literal arm is compared to.
         }
     }
+    ro sibling = @arm_expectation(first_t, waiting)
     for c in waiting {
-        @value_expect = @sibling_expect(first_t)
+        @value_expect = if is_ty(sibling) { sibling } else { @sibling_expect(first_t) }
         ro first_arm = if first_at >= 0 { kids[first_at] } else { m }
         first_t = @fold_arm_type(c, scr_t, first_t, before_arms, first_arm)
     }
