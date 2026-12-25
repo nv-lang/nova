@@ -197,6 +197,13 @@ is `E_HANDLER_LAMBDA_SIGNATURE`. Type aliases are spelled wherever a handler
 is judged: `type H alias Effect[E, IRT]` is `Effect[E, IRT]`, and `Fail[MyInt]`
 with `MyInt alias int` interrupts with an `int`.
 
+Under a `with Fail[E]` header a `throw` is judged by every payload that may take
+it: the type of each header in force and the `Fail[E]` of the function's effect
+row (D65, rule 2); one that fits none is `E_THROW_TYPE_MISMATCH`:
+`with Fail[str] = … { throw 7; 0 }` in a function whose row names no `Fail[E]`.
+A value of the row's type, or of an outer header's, passes through the other
+header.
+
 ## Effects in function types
 
 A slot for a function value lists the required minimum effects. A value

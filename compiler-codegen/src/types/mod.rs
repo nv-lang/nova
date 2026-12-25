@@ -4207,11 +4207,27 @@ impl<'c, 'a> Drop for FileScope<'c, 'a> {
 struct FailPayloadScope<'c, 'a> {
     ctx: &'c TypeCheckCtx<'a>,
     prev: Option<TypeRef>,
+    /// Registry 221.1 №2562: whether the row being put back names `Fail` without
+    /// a declared payload, and so takes any thrown value.
+    prev_permissive: bool,
 }
 
 impl<'c, 'a> Drop for FailPayloadScope<'c, 'a> {
     fn drop(&mut self) {
         *self.ctx.current_fail_payload.borrow_mut() = self.prev.take();
+        self.ctx.fail_row_permissive.set(self.prev_permissive);
+    }
+}
+
+/// Registry 221.1 №2562: the payload a `with Fail[E]` header names stays on the
+/// stack of the headers in force for the block, and comes off on exit.
+struct HeaderPayloadScope<'c, 'a> {
+    ctx: &'c TypeCheckCtx<'a>,
+}
+
+impl<'c, 'a> Drop for HeaderPayloadScope<'c, 'a> {
+    fn drop(&mut self) {
+        self.ctx.header_fail_payloads.borrow_mut().pop();
     }
 }
 
@@ -4603,6 +4619,12 @@ struct TypeCheckCtx<'a> {
     /// проверяется сейчас. `None` означает «не судим» — см.
     /// `declared_fail_payload`, там перечислены все случаи воздержания.
     current_fail_payload: std::cell::RefCell<Option<TypeRef>>,
+    /// Registry 221.1 №2562 (D65): the row in force names `Fail` without a declared
+    /// payload (`Fail`, or an `E` that is no declared type); it takes any thrown value.
+    fail_row_permissive: std::cell::Cell<bool>,
+    /// Registry 221.1 №2562 (D65 rule 2): the payloads named by the `with Fail[E]`
+    /// headers in force, the innermost last. Empty outside any `Fail` header.
+    header_fail_payloads: std::cell::RefCell<Vec<TypeRef>>,
     /// Plan 81 Ф.2: префиксы импортированных модулей (alias + последний
     /// сегмент пути import'а) — для резолва module-qualified вызовов
     /// `alias.func(...)`.
@@ -5994,6 +6016,8 @@ impl<'a> TypeCheckCtx<'a> {
             current_file: std::cell::Cell::new(None),
             bound_walk_depth: std::cell::Cell::new(0),
             current_fail_payload: std::cell::RefCell::new(None),
+            fail_row_permissive: std::cell::Cell::new(false),
+            header_fail_payloads: std::cell::RefCell::new(Vec::new()),
             import_prefix_to_module_last,
             entry_imported_modules,
             entry_file_ids,
@@ -6191,8 +6215,73 @@ impl<'a> TypeCheckCtx<'a> {
             let _fs = self.enter_file(span.file_id);
             self.declared_fail_payload(effects)
         };
+        // Registry 221.1 №2562: a row that names `Fail` and no payload of its own
+        // takes any thrown value (D65: `Fail` is `Fail[any]`).
+        let permissive = next.is_none() && effects.iter().any(|e| matches!(e,
+            TypeRef::Named { path, .. } if path.len() == 1 && path[0] == "Fail"));
         let prev = self.current_fail_payload.replace(next);
-        FailPayloadScope { ctx: self, prev }
+        let prev_permissive = self.fail_row_permissive.replace(permissive);
+        FailPayloadScope { ctx: self, prev, prev_permissive }
+    }
+
+    /// Registry 221.1 №2562 (D65 rule 2): a `with Fail[E]` header names a payload
+    /// that a `throw` in its block may carry. The payload goes on the stack of the
+    /// headers in force for the block and comes off on exit. Only a header that
+    /// names a declared payload enters: a bare `with Fail` is `Fail[any]`, an `E`
+    /// that is no declared type is not judged, and a block under another effect
+    /// changes nothing. What a bare header of a generic effect does with the
+    /// handler's own instantiation is a question of the norm, not of this door.
+    fn enter_header_fail_payload(
+        &self,
+        bindings: &[crate::ast::WithBinding],
+    ) -> Option<HeaderPayloadScope<'_, 'a>> {
+        let effect = bindings.iter().rev().find_map(|b| match &b.effect {
+            TypeRef::Named { path, generics, .. }
+                if path.len() == 1 && path[0] == "Fail" && generics.len() == 1 => Some(&b.effect),
+            _ => None,
+        })?;
+        let span = match effect {
+            TypeRef::Named { span, .. } => *span,
+            _ => return None,
+        };
+        let next = {
+            let _fs = self.enter_file(span.file_id);
+            self.declared_fail_payload(std::slice::from_ref(effect))
+        }?;
+        self.header_fail_payloads.borrow_mut().push(next);
+        Some(HeaderPayloadScope { ctx: self })
+    }
+
+    /// Registry 221.1 №2562 (D65 rule 2): a `throw` goes to the handler whose
+    /// payload it matches, innermost first, and otherwise travels on as the
+    /// function's own `Fail[E]`. Under a header it is legal for any header in force
+    /// or for the row. When none takes it, the refusal is the row's; where the
+    /// function names no payload, it is the innermost header's.
+    fn check_throw_payload(&self, value: &Expr, gs: &GenericScope,
+                           scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
+        let headers = self.header_fail_payloads.borrow().clone();
+        if headers.is_empty() {
+            let expected = self.current_fail_payload.borrow().clone();
+            self.check_throw_payload_for(value, expected, gs, scope, errors, false);
+            return;
+        }
+        let mut probe = Vec::new();
+        for expected in headers.iter().rev() {
+            self.check_throw_payload_for(value, Some(expected.clone()), gs, scope, &mut probe, true);
+            if probe.is_empty() {
+                return;
+            }
+            probe.clear();
+        }
+        if self.fail_row_permissive.get() {
+            return;
+        }
+        let expected = self.current_fail_payload.borrow().clone();
+        match expected {
+            Some(row) => self.check_throw_payload_for(value, Some(row), gs, scope, errors, false),
+            None => self.check_throw_payload_for(
+                value, headers.last().cloned(), gs, scope, errors, true),
+        }
     }
 
     /// [#441] Брошенное значение обязано укладываться в объявленную
@@ -6202,9 +6291,11 @@ impl<'a> TypeCheckCtx<'a> {
     ///
     /// D496 checks sum payloads through assignable. For record targets
     /// retain the syntactic check on named record literals.
-    fn check_throw_payload(&self, value: &Expr, gs: &GenericScope,
-                           scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
-        let Some(expected) = self.current_fail_payload.borrow().clone() else { return };
+    /// One declared payload.
+    fn check_throw_payload_for(&self, value: &Expr, expected: Option<TypeRef>, gs: &GenericScope,
+                               scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
+                               from_header: bool) {
+        let Some(expected) = expected else { return };
         let Some(declared) = Self::typeref_named_base(&expected) else { return };
         if Self::is_primitive_type_name(declared) {
             // D25/D65 require a direct match. Keep contextual literal checks
@@ -6254,6 +6345,22 @@ impl<'a> TypeCheckCtx<'a> {
         // ровно тем, что запрещает храповик №705: голое чтение не знает,
         // какой файл проверяется, и в folder-CU достанет чужой тип.
         if self.types_get_here(thrown).is_none() {
+            return;
+        }
+        // Registry 221.1 №2562: under a `with Fail[E]` header the header named the
+        // payload, and the remedy is its argument.
+        if from_header {
+            errors.push(Diagnostic::new(
+                format!(
+                    "[E_THROW_TYPE_MISMATCH] a `{thrown}` is thrown, but the `with` header \
+                     named `Fail[{declared}]` -- these are different types, and the failure \
+                     handler is chosen by TYPE. Either throw `{declared}` (or its variant, \
+                     if this is a sum), or name `Fail[{thrown}]` in the `with` header",
+                    thrown = thrown,
+                    declared = declared,
+                ),
+                value.span,
+            ));
             return;
         }
         errors.push(Diagnostic::new(
@@ -16491,6 +16598,9 @@ impl<'a> TypeCheckCtx<'a> {
                     // It must be a handler of the effect this binding names.
                     self.check_handler_effect(b, scope, errors);
                 }
+                // Registry 221.1 №2562 (D25): a `with Fail[E]` header names the payload
+                // of the `throw`s in its block; the guard puts the function's row back.
+                let _header_payload = self.enter_header_fail_payload(bindings);
                 self.f1_block(body, gs, scope, errors);
                 // №2357 (D61 §6/§10, D87): the body's type is known only after its walk.
                 for b in bindings {
