@@ -189,6 +189,47 @@ fn type_name(t: &ResolvedType) -> String {
     }
 }
 
+/// A parameter of a lambda written as a handler, with the type it declares
+/// (`None` in an untyped `|e|`).
+struct LambdaParamRef<'a> {
+    name: &'a str,
+    ty: Option<&'a TypeRef>,
+    span: crate::diag::Span,
+}
+
+/// The parameters of the three lambda forms; `None` for any other handler.
+fn lambda_params(h: &Expr) -> Option<Vec<LambdaParamRef<'_>>> {
+    let params = match &h.kind {
+        ExprKind::ClosureLight { params, .. } => params.iter()
+            .map(|p| LambdaParamRef { name: &p.name, ty: None, span: p.span })
+            .collect::<Vec<_>>(),
+        ExprKind::ClosureFull(sb) => sb.params.iter()
+            .map(|p| LambdaParamRef { name: &p.name, ty: Some(&p.ty), span: p.span })
+            .collect::<Vec<_>>(),
+        ExprKind::Lambda { params, .. } => params.iter()
+            .map(|p| LambdaParamRef { name: &p.name, ty: p.ty.as_ref(), span: p.span })
+            .collect::<Vec<_>>(),
+        _ => return None,
+    };
+    Some(params)
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+fn op_names(ops: &[crate::ast::EffectMethod]) -> String {
+    ops.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// `(value E)` -- the operation's parameters as declared.
+fn op_signature(op: &crate::ast::EffectMethod) -> String {
+    let params: Vec<String> = op.params.iter()
+        .map(|p| format!("{} {}", p.name, typeref_display(&p.ty)))
+        .collect();
+    format!("({})", params.join(", "))
+}
+
 impl<'a> TypeCheckCtx<'a> {
     /// Every `interrupt v` of a handler literal. Empty = the literal never interrupts.
     fn interrupt_sites(
@@ -364,6 +405,192 @@ impl<'a> TypeCheckCtx<'a> {
         ));
     }
 
+    /// Registry 221.1 №2653: the handler of a `with` binding must be a handler
+    /// of the effect the binding names -- `with Fail[int] = h` takes a
+    /// `Fail[int]` handler. `check_handler_value` asks only whether it is
+    /// some `Effect[..]`: a literal or a value of another effect and another
+    /// instantiation of the same one all passed, and at run time `throw` ran
+    /// a foreign operation body or read the payload as another type. A
+    /// lambda is the effect's one operation and carries its parameters
+    /// (D31): an effect of another operation count, another arity and
+    /// another declared parameter type are refused here too.
+    pub(super) fn check_handler_effect(
+        &self,
+        binding: &crate::ast::WithBinding,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let TypeRef::Named { path: want_path, generics: want_args, .. } = &binding.effect else { return };
+        let Some(want) = want_path.last() else { return };
+        let h = &binding.handler;
+        // A literal written here, or a name bound to one: the literal's own effect.
+        let literal = match &h.kind {
+            ExprKind::HandlerLit { effect_name, generics, .. } => {
+                Some((effect_name.clone(), generics.clone()))
+            }
+            ExprKind::Ident(name) => self.handler_lit_bindings.borrow().iter().rev()
+                .find(|(n, _)| n == name)
+                .and_then(|(_, id)| self.handler_lit_effects.borrow().get(id).cloned()),
+            _ => None,
+        };
+        if let Some((got_path, got_args)) = literal {
+            self.check_same_effect(want, want_args, &got_path, &got_args, h.span, errors);
+            return;
+        }
+        if let Some(params) = lambda_params(h) {
+            self.check_handler_lambda(want, want_args, &params, h.span, errors);
+            return;
+        }
+        // A value: `Effect[E, ..]` is a handler of `E`.
+        let Some(ty) = self.infer_expr_type(h, scope) else { return };
+        if declared_irt(&ty).is_none() { return; }
+        let TypeRef::Named { generics, .. } = &ty else { return };
+        let Some(TypeRef::Named { path: got_path, generics: got_args, .. }) = generics.first() else {
+            return;
+        };
+        self.check_same_effect(want, want_args, got_path, got_args, h.span, errors);
+    }
+
+    /// `E_HANDLER_EFFECT_MISMATCH` when a handler written for `got` is
+    /// installed by a `with` that names `want`. A side that writes no type
+    /// arguments constrains nothing -- `Effect[Fail]` bare is how the
+    /// checker's channel carries many a value -- so two instantiations are
+    /// told apart only when both name their arguments.
+    fn check_same_effect(
+        &self,
+        want: &str,
+        want_args: &[TypeRef],
+        got_path: &[String],
+        got_args: &[TypeRef],
+        span: crate::diag::Span,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let Some(got) = got_path.last() else { return };
+        if got != want {
+            errors.push(Diagnostic::new(
+                format!(
+                    "[E_HANDLER_EFFECT_MISMATCH] the handler is written for effect `{got}`, but this \
+                     `with` names `{want}`. A `with` installs a handler of its own effect (D523): \
+                     `{want}` takes a handler of `{want}`.",
+                ),
+                span,
+            ));
+            return;
+        }
+        if want_args.is_empty() || got_args.is_empty() { return; }
+        let differs = want_args.len() != got_args.len()
+            || want_args.iter().zip(got_args.iter()).any(|(w, g)| !self.same_written_type(w, g));
+        if !differs { return; }
+        let shown = |args: &[TypeRef]| {
+            format!("[{}]", args.iter().map(typeref_display).collect::<Vec<_>>().join(", "))
+        };
+        errors.push(Diagnostic::new(
+                format!(
+                    "[E_HANDLER_EFFECT_MISMATCH] the handler is written for `{got}{}`, but this `with` \
+                     names `{want}{}`: another instantiation of the effect. Write the handler for \
+                     `{want}{}`, or name `{got}{}` in the `with` (D523).",
+                    shown(got_args),
+                    shown(want_args),
+                    shown(want_args),
+                    shown(got_args),
+                ),
+                span,
+            ));
+    }
+
+    /// D31: the lambda written as the handler is the effect's one operation,
+    /// and its parameters are that operation's, as the header instantiates it.
+    fn check_handler_lambda(
+        &self,
+        effect: &str,
+        args: &[TypeRef],
+        params: &[LambdaParamRef<'_>],
+        span: crate::diag::Span,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let Some(td) = self.types_get_here(effect) else { return };
+        let crate::ast::TypeDeclKind::Effect(ops) = &td.kind else { return };
+        let [op] = ops.as_slice() else {
+            errors.push(Diagnostic::new(
+                format!(
+                    "[E_HANDLER_LAMBDA_SIGNATURE] a lambda is the handler of an effect with exactly \
+                     one operation, and `{effect}` has {}: {}. Write a handler literal: `effect \
+                     {effect} {{ .. }}` (D31).",
+                    ops.len(),
+                    op_names(ops),
+                ),
+                span,
+            ));
+            return;
+        };
+        if op.params.len() != params.len() {
+            errors.push(Diagnostic::new(
+                format!(
+                    "[E_HANDLER_LAMBDA_SIGNATURE] the lambda has {} parameter{}, but `{effect}.{}` \
+                     declares {} parameter{}: {}. The lambda's parameters are the operation's \
+                     parameters (D31).",
+                    params.len(),
+                    plural(params.len()),
+                    op.name,
+                    op.params.len(),
+                    plural(op.params.len()),
+                    op_signature(op),
+                ),
+                span,
+            ));
+            return;
+        }
+        // A parameter the lambda types is the operation's. A header that
+        // leaves the effect's own parameter unbound (`with Fail = fn(e T) ..`)
+        // types the operation with that parameter, and nothing is compared.
+        let unbound: HashSet<String> = td.generics.iter().map(|g| g.name.clone()).collect();
+        for (p, declared) in params.iter().zip(op.params.iter()) {
+            let Some(written) = p.ty else { continue };
+            let declared = instantiated(declared.ty.clone(), &td.generics, args);
+            if typeref_mentions_any(&declared, &unbound) || self.same_written_type(&declared, written) {
+                continue;
+            }
+            errors.push(Diagnostic::new(
+                format!(
+                    "[E_HANDLER_LAMBDA_SIGNATURE] the lambda declares `{}` as `{}`, but `{effect}.{}` \
+                     declares `{}`. The lambda's parameters are the operation's parameters (D31).",
+                    p.name,
+                    typeref_display(written),
+                    op.name,
+                    typeref_display(&declared),
+                ),
+                p.span,
+            ));
+        }
+    }
+
+    /// Two written types are one type: nominal by the last name segment --
+    /// the checker's own name for a type -- through their aliases, `[]T`
+    /// being `Vec[T]`; anything else compares exactly.
+    fn same_written_type(&self, a: &TypeRef, b: &TypeRef) -> bool {
+        let a = self.spell_through_aliases(a);
+        let b = self.spell_through_aliases(b);
+        match (&a, &b) {
+            (TypeRef::Array(x, _), TypeRef::Named { path, generics, .. })
+            | (TypeRef::Named { path, generics, .. }, TypeRef::Array(x, _))
+                if path.last().is_some_and(|s| s == "Vec") =>
+            {
+                let [elem] = generics.as_slice() else { return false };
+                self.same_written_type(x, elem)
+            }
+            (TypeRef::Array(x, _), TypeRef::Array(y, _)) => self.same_written_type(x, y),
+            (
+                TypeRef::Named { path: pa, generics: ga, .. },
+                TypeRef::Named { path: pb, generics: gb, .. },
+            ) => {
+                pa.last() == pb.last()
+                    && ga.len() == gb.len()
+                    && ga.iter().zip(gb.iter()).all(|(x, y)| self.same_written_type(x, y))
+            }
+            _ => typeref_equal(&a, &b),
+        }
+    }
+
 
 
 
@@ -410,6 +637,10 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let ExprKind::HandlerLit { effect_name, generics, methods } = &e.kind else { return };
+        if e.id.is_set() {
+            self.handler_lit_effects.borrow_mut()
+                .insert(e.id, (effect_name.clone(), generics.clone()));
+        }
         let sites = self.interrupt_sites(effect_name, generics, methods, scope);
         if e.id.is_set() {
             self.handler_lit_sites.borrow_mut().insert(e.id, sites.clone());

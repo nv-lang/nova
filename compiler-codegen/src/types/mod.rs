@@ -4900,6 +4900,9 @@ struct TypeCheckCtx<'a> {
     /// and the names `let`-bound to such literals, innermost last (cut on block exit).
     handler_lit_sites: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(ResolvedType, crate::diag::Span)>>>,
     handler_lit_bindings: std::cell::RefCell<Vec<(String, crate::ast::ExprId)>>,
+    /// The effect a handler literal is written for, by the literal's id: its
+    /// path and its own type arguments, for the `with` that installs it.
+    handler_lit_effects: std::cell::RefCell<HashMap<crate::ast::ExprId, (Vec<String>, Vec<TypeRef>)>>,
     select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
     /// Return values of the current light closure, scoped by f1_expr_expected.
     light_returns: std::cell::RefCell<Option<light_returns::LightReturns>>,
@@ -6048,6 +6051,7 @@ impl<'a> TypeCheckCtx<'a> {
             resolved_types_buf: std::cell::RefCell::new(HashMap::new()),
             handler_lit_sites: std::cell::RefCell::new(HashMap::new()),
             handler_lit_bindings: std::cell::RefCell::new(Vec::new()),
+            handler_lit_effects: std::cell::RefCell::new(HashMap::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
             light_returns: Default::default(),
             light_bindings: Default::default(),
@@ -16484,6 +16488,8 @@ impl<'a> TypeCheckCtx<'a> {
                     // D523 §2: the type of a handler value that is neither a
                     // D31 lambda nor a literal -- before codegen.
                     self.check_handler_value(b, scope, errors);
+                    // It must be a handler of the effect this binding names.
+                    self.check_handler_effect(b, scope, errors);
                 }
                 self.f1_block(body, gs, scope, errors);
                 // №2357 (D61 §6/§10, D87): the body's type is known only after its walk.

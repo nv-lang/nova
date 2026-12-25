@@ -1,0 +1,47 @@
+// EXPECT_STDOUT value: 7 | made: 8
+// EXPECT_STDOUT typed: 7 | boom | 7
+// EXPECT_STDOUT vec: 3 | zero-param: 1 | bare: 9
+//
+// Registry 221.1 №2653, the other side of
+// `neg/handler_effect_mismatch_neg.nv` and `neg/handler_lambda_signature_neg.nv`:
+// a handler that is a handler of the effect the `with` names is admitted as
+// before -- an `Effect[E, IRT]` value, a literal with the same type arguments,
+// a typed lambda with the operation's own parameter type, `[]T` written
+// `Vec[T]`, a lambda without parameters for an operation without parameters,
+// and a header that names no type argument (it constrains nothing).
+
+module standalone.handler_effect_match_pos
+
+type MyErr value { msg str, code int }
+type Tick effect { fn tick() -> () }
+
+fn take(h Effect[Fail[int], int]) -> int {
+    with Fail[int] = h { throw 7; 0 }
+}
+
+fn make() -> Effect[Fail[int], int] {
+    effect Fail[int] { fail(e) -> never { interrupt e + 1 } }
+}
+
+fn main() Io {
+    ro plain = effect Fail[int] { fail(e) -> never { interrupt e } }
+    println("value: ${take(plain)} | made: ${take(make())}")
+
+    ro a = with Fail[int] = fn(e int) -> never { interrupt e } { throw 7; 0 }
+    ro b = with Fail[str] = fn(e str) -> never { interrupt e } { throw "boom"; "" }
+    ro c = with Fail[MyErr] = fn(e MyErr) -> never { interrupt e.code } {
+        throw MyErr { msg: "m", code: 7 }
+        0
+    }
+    println("typed: ${a} | ${b} | ${c}")
+
+    ro lit = effect Fail[Vec[int]] { fail(e) -> never { interrupt e.len() } }
+    ro d = with Fail[[]int] = lit { throw [1, 2, 3]; 0 }
+    ro z = with Tick = || { interrupt 1 } {
+        Tick.tick()
+        0
+    }
+    ro bare = effect Fail[int] { fail(e) -> never { interrupt e + 2 } }
+    ro e = with Fail = bare { throw 7; 0 }
+    println("vec: ${d} | zero-param: ${z} | bare: ${e}")
+}

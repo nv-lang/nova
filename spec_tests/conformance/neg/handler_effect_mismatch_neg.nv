@@ -1,0 +1,40 @@
+// EXPECT_COMPILE_ERROR E_HANDLER_EFFECT_MISMATCH
+//
+// Registry 221.1 №2653 (D523): the handler of a `with` binding must be a
+// handler of the effect the binding names. The checker asked only whether the
+// value was some `Effect[..]`: a handler of another effect and a handler of
+// another instantiation of the same one were installed, and at run time
+// `throw` ran a foreign operation body, or read the payload as another type.
+// Each site below is refused where the handler is written.
+
+module neg.handler_effect_mismatch_neg
+
+type Ask2 effect { fn ask(q str) -> int }
+
+fn main() Io {
+    // a value of another effect
+    ro ask = effect Ask2 { ask(q) -> int { interrupt 1 } }
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- `Ask2` is not `Fail`
+    ro a = with Fail[int] = ask { throw 7; 0 }
+
+    // a literal of another effect, written at the block
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- the literal is for `Ask2`
+    ro b = with Fail[int] = effect Ask2 { ask(q) -> int { interrupt 1 } } { throw 7; 0 }
+
+    // another instantiation of the same effect, written at the block
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- `Fail[str]` under `with Fail[int]`
+    ro c = with Fail[int] = effect Fail[str] { fail(e) -> never { interrupt e.len() } } { throw 7; 0 }
+
+    // the same literal bound before the block
+    ro text = effect Fail[str] { fail(e) -> never { interrupt e.len() } }
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- a name bound to the literal is judged by it
+    ro d = with Fail[int] = text { throw 7; 0 }
+
+    // an `Effect[..]` value of another instantiation, made by a callee
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- `Effect[Fail[str], int]` under `with Fail[int]`
+    ro e = with Fail[int] = as_value() { throw 7; 0 }
+}
+
+fn as_value() -> Effect[Fail[str], int] {
+    effect Fail[str] { fail(e) -> never { interrupt e.len() } }
+}

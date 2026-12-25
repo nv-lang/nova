@@ -187,6 +187,14 @@ written at the block.
 
 
 
+The handler must be for the effect the `with` names, in the same
+instantiation. A literal or an `Effect[E]` value of another effect, or of
+another instantiation (`effect Fail[str] { … }` under `with Fail[int]`), is
+`E_HANDLER_EFFECT_MISMATCH`. A lambda is the one operation of the effect and
+its parameters are that operation's: an effect with another number of
+operations, another parameter count, or a parameter of another declared type
+is `E_HANDLER_LAMBDA_SIGNATURE`.
+
 ## Effects in function types
 
 A slot for a function value lists the required minimum effects. A value
