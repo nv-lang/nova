@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D527: the body of a trailing closure is typed by the slot it fills.
+// EXPECT_STDOUT 3
+// The program prints `3`, `ab`, `3`, `3`, one per line.
+// EXPECT_STDOUT ab
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT ab
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT ab
+// EXPECT_STDOUT 3
+// EXPECT_STDOUT ab
+module standalone.d527_body_ok
+
+fn use_int(seed int, body fn(int) -> int) -> int => body(seed)
+fn use_str(s str) -> int => 1
+fn run(seed str, body fn(str) -> str) -> str => body(seed)
+type Obj { n int }
+fn Obj @run(seed int, body fn(int) -> int) -> int => body(seed)
+
+fn main() -> () {
+    // The parameter has the type of the slot: a call that needs it passes.
+    println(use_int(2) { |x| use_str("good") + x })
+    // An inner closure keeps its own parameter; an outer one does not leak in.
+    println(run("a") { |s| run("b") { |t| s + t } })
+    // A branch that returns early agrees with the result of the slot.
+    println(use_int(2) { |x| if x == 0 { return 0 }; x + 1 })
+    ro obj Obj = { n: 1 }
+    println(obj.run(2) { |x| { ro k int = x * 2; k - obj.n } })
+}

@@ -4949,6 +4949,10 @@ struct TypeCheckCtx<'a> {
     select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
     /// Return values of the current light closure, scoped by f1_expr_expected.
     light_returns: std::cell::RefCell<Option<light_returns::LightReturns>>,
+    /// D527: where the first, unseeded walk of a trailing `|x| …` closure
+    /// started in `errors`; its diagnostics are withdrawn once a single slot
+    /// answers and the body is typed again with the slot's parameters.
+    trailing_walk_mark: std::cell::Cell<Option<usize>>,
     /// D22: only unresolved immutable bindings in active lexical blocks.
     light_bindings: std::cell::RefCell<Vec<light_first_use::LightBinding>>,
     first_light: std::cell::Cell<Option<ExprId>>,
@@ -6108,6 +6112,7 @@ impl<'a> TypeCheckCtx<'a> {
             handler_lit_bindings: std::cell::RefCell::new(Vec::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
             light_returns: Default::default(),
+            trailing_walk_mark: Default::default(),
             light_bindings: Default::default(),
             first_light: Default::default(),
             f1_loop_breaks: std::cell::RefCell::new(Vec::new()),
@@ -13773,6 +13778,10 @@ impl<'a> TypeCheckCtx<'a> {
                     self.f4_check_value(a.expr(), scope, errors);
                 }
                 if let Some(t) = trailing {
+                    // D527: a `|x| …` closure met with no slot yet is typed
+                    // with unknown parameters; `check_braced_argument` withdraws
+                    // that walk and types the body again when a slot answers.
+                    self.trailing_walk_mark.set(Some(errors.len()));
                     self.f1_nested_body(|| match t {
                         Trailing::Block(b) => self.f1_trailing_block(e.id, b, gs, scope, errors),
                         Trailing::LegacyBlockWithParams(tb) => self.f1_block(&tb.body, gs, scope, errors),
@@ -21975,41 +21984,78 @@ impl<'a> TypeCheckCtx<'a> {
             errors.push(reject(format!("expected {} closure parameters, found {}", inputs.len(), params.len())));
             return;
         }
+        // D527: the body goes through ordinary typing with the slot's
+        // signature -- every call inside it is judged, an explicit `return`
+        // must match the slot's result, a nested closure keeps its own bounds.
+        // The first walk (no slot yet) is withdrawn; without a slot it stands.
+        let mark = self.trailing_walk_mark.take().unwrap_or(errors.len());
+        errors.truncate(mark);
         let mut local = scope.clone();
         for (p, ty) in params.iter().zip(inputs) {
-            if p.name != "_" { local.insert(p.name.clone(), ty); }
+            if p.name == "_" { continue; }
+            local.insert(p.name.clone(), ty.clone());
+            // #1657: the seed ends at this closure, like the explicit twin's.
+            local.insert(closure_seed_key(&p.name), TypeRef::Unit(p.span));
         }
-        let result = match body {
-            ClosureBody::Expr(expr) => expr.as_ref(),
-            ClosureBody::Block(block) => {
-                // Reconstruct lexical bindings without replaying the statement
-                // checker or leaking closure locals into the caller.
-                for stmt in &block.stmts {
-                    if let Stmt::Let(d) = stmt {
-                        if let Some(name) = pattern_simple_name(&d.pattern) {
-                            let ty = d.ty.clone().or_else(|| self.infer_expr_type(&d.value, &local));
-                            local.remove(&name);
-                            if let Some(ty) = ty { local.insert(name, ty); }
-                        }
-                    }
-                }
-                let Some(tail) = block.trailing.as_deref() else { return };
-                tail
-            }
-        };
         let unit = TypeRef::Unit(pipe);
         let ret = return_type.as_deref().unwrap_or(&unit);
-        let reason = match self.assignable(result, ret, gs, callee, &local) {
-            Compat::Ok | Compat::Unknown => return,
-            Compat::Bad { found } => format!("expected closure result {}, found {found}", typeref_display(ret)),
-            Compat::Narrowing { from, to } => format!("closure result narrows {from} to {to}"),
-            Compat::OutOfRange { msg } | Compat::CoerceConflict { msg } | Compat::FnDoor { msg } => msg,
-            Compat::RecordLit { faults } => {
-                errors.extend(faults.into_iter().map(|(msg, span)| Diagnostic::new(msg, span)));
-                return;
+        let outer_ret = self.current_fn_return_ty.replace(Some(ret.clone()));
+        // The enclosing function's own frame is not this closure's.
+        let outer_unit = self.unit_block_returns.take();
+        if matches!(ret.strip_modifiers(), TypeRef::Unit(_)) {
+            self.unit_block_returns.replace(Some(UnitBlockReturns::default()));
+        }
+        self.f1_nested_body(|| self.f1_expr(value, callee, &mut local, errors));
+        if let Some(pending) = self.unit_block_returns.take() {
+            errors.extend(pending.diagnostics);
+        }
+        if let ClosureBody::Block(block) = body {
+            if !matches!(ret.strip_modifiers(), TypeRef::Unit(_)) {
+                let with_lets = self.scope_with_block_lets(block, &local);
+                self.check_return_compat_in_block(block, ret, callee, &with_lets, errors);
             }
-        };
-        errors.push(reject(reason));
+        }
+        self.current_fn_return_ty.replace(outer_ret);
+        self.unit_block_returns.replace(outer_unit);
+        if let ClosureBody::Block(block) = body {
+            let Some(tail) = block.trailing.as_deref() else { return };
+            let with_lets = self.scope_with_block_lets(block, &local);
+            self.judge_braced_tail(tail, ret, gs, callee, &with_lets, errors);
+        } else if let ClosureBody::Expr(expr) = body {
+            self.judge_braced_tail(expr, ret, gs, callee, &local, errors);
+        }
+        // A method judges its arguments by more than one road, and a nested
+        // closure is typed once per walk of the outer one: a diagnostic that
+        // already stands is not repeated.
+        let added = errors.split_off(mark);
+        let standing: std::collections::HashSet<(Span, String)> =
+            errors.iter().map(|d| (d.span, d.message.clone())).collect();
+        errors.extend(added.into_iter().filter(|d| !standing.contains(&(d.span, d.message.clone()))));
+    }
+
+    /// The tail of a braced closure against the slot's result. The message of
+    /// `E_TRAILING_CLOSURE_SIGNATURE` is the one the corpus pins.
+    fn judge_braced_tail(
+        &self, tail: &Expr, ret: &TypeRef, gs: &GenericScope, callee: &GenericScope,
+        local: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let pipe = tail.span;
+        let reject = |why: String| Diagnostic::new(format!(
+            "[E_TRAILING_CLOSURE_SIGNATURE] {why}. Pass an explicit final argument, or use {{ (|x| x + 1) }} for a block returning a function."
+        ), pipe);
+        match self.assignable(tail, ret, gs, callee, local) {
+            Compat::Ok | Compat::Unknown => {}
+            Compat::Bad { found } => errors.push(reject(format!(
+                "expected closure result {}, found {found}", typeref_display(ret)))),
+            Compat::Narrowing { from, to } => {
+                errors.push(reject(format!("closure result narrows {from} to {to}")))
+            }
+            Compat::OutOfRange { msg } | Compat::CoerceConflict { msg } | Compat::FnDoor { msg } => {
+                errors.push(reject(msg))
+            }
+            Compat::RecordLit { faults } => errors.extend(faults.into_iter().map(|(msg, span)| Diagnostic::new(msg, span))),
+        }
     }
 
     /// [M-fn-value-binding-untyped-silent] (реестр 221.1 №101 b): `f1_check_call`'s
