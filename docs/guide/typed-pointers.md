@@ -177,10 +177,10 @@ unsafe {
 assert(buf[1] == 99)
 ```
 
-**What remains an operator:** `p == q` / `p != q` (identity), `p as *U`
-(cast; unsafe when `U ≠ T`), and one-level auto-deref **field access**
-(next section). `[]`-indexing belongs to safe containers only (D138) —
-pointers do not have it.
+**What remains an operator:** `p == q` / `p != q` (identity) and `p as *U`
+(cast; unsafe when `U ≠ T`). `[]`-indexing belongs to safe containers only
+(D138) — pointers do not have it. Access to the pointee goes through the
+`p*.` postfix (next section).
 
 **Write capability** is checked in one place for the whole write family
 (`.write` / `.write_at` / `.write_unaligned` / `.write_volatile` /
@@ -221,33 +221,41 @@ unsafe {
 }
 ```
 
-## Auto-deref field access (D216 §5)
+## Pointee access: the `p*.` postfix (D216 §5, D483)
 
-One-level field access through a pointer works without an explicit deref:
+Auto-deref is REMOVED (D483, owner decision 2026-09-20; implemented
+2026-12-24). A member on a pointer is always the pointer's own member, so
+`p.field` no longer reaches the pointee — the compiler reports
+`E_POINTER_AUTODEREF_REMOVED` and names `p*.field`. The pointee is reached
+with the glued postfix: one star per pointer level, stars and dot together.
 
 ```nova
 type Counter { mut v int }
 
 mut a = Counter { v: 1 }
 ro p = &a                   // a is mut → p is *mut Counter
-p.v = 5                     // ✓ field store via auto-deref (requires *mut pointee)
-ro r = p.v                  // ✓ field read via auto-deref (any *T)
+p*.v = 5                    // ✓ field store (requires *mut pointee)
+ro r = p*.v                 // ✓ field read (any *T)
+pp**.v                      // pp : **Counter — one star per level
 assert(a.v() == 5)
 ```
 
 | Op | `*T` | `*mut T` |
 |---|---|---|
-| `p.field` (read) | ✓ | ✓ |
-| `p.field = v` (assign) | ❌ E_POINTER_RO_ASSIGN | ✓ |
+| `p.v` (removed auto-deref) | ❌ E_POINTER_AUTODEREF_REMOVED | ❌ E_POINTER_AUTODEREF_REMOVED |
+| `p*.v` (read) | ✓ | ✓ |
+| `p*.v = 5` (assign) | ❌ E_POINTER_RO_ASSIGN | ✓ |
+| `p * .v` / `p* .v` (spaced) | ❌ E_POINTER_DEREF_SPELLING | ❌ E_POINTER_DEREF_SPELLING |
+| extra star on `*T` (`p**.v`) | ❌ E_POINTER_DEREF_LEVEL_MISMATCH | ❌ E_POINTER_DEREF_LEVEL_MISMATCH |
 
-**One-level only.** For deeper chains read the pointer value first
-(`p.read()`), then continue on the value.
-
-> **Method calls through a pointer** (`p.method()`) work for regular
-> methods. One narrow exception remains: calling a *field-accessor property
-> method* through a pointer (`p.v()` for field `v`) currently fails to
-> compile — the defect is reported and tracked. Read the field directly
-> (`p.v`) or read the value first (`p.read().v()`).
+The pointer's own primitives keep their names on `p.` — `p.read()`,
+`p.write(v)`, `p.read_at(i)`, `p.offset(n)`, `p.copy_from(q, n)`, …
+(`p.m()` is always the pointer's member, `p*.m()` is always the pointee's —
+D483 §2; this closes the same-named-method shadowing class by form).
+`p.read().v()` — read the whole value first, then continue on it — stays
+legal as a fallback; the canonical spelling is `p*.v()`. A property-method
+call through the postfix (`p*.v()` for field `v`) compiles (measured
+2026-12-24).
 
 ## Quick reference
 
@@ -267,7 +275,7 @@ assert(a.v() == 5)
 | Deref read / store | `p.read()` / `p.write(v)` | D216 amend (174.5) |
 | Indexed read / store | `p.read_at(i)` / `p.write_at(i, v)` | D216 amend (174.5) |
 | Pointer arithmetic | `p.offset(n)` / `p.offset_from(q)` | D216 amend (174.5) |
-| Auto-deref field | `p.field` / `p.field = v` | D216 §5 |
+| Pointee field / method | `p*.field` / `p*.method()` (one `*` per level) | D216 §5 (D483) |
 | Unsafe boundary | `unsafe { ... }` block / `unsafe fn` | D216 §8-9 |
 | Function pointer for FFI | `*fn(Args) -> Ret` | D216 §10 |
 | Opaque untyped (legacy) | `ptr` (D214 amend → `Option[*uninit ()]` newtype) | D214 amend |
@@ -295,7 +303,10 @@ still non-null; null is `Option[*uninit T]` (`None`).
 > 118.1.7 replaced the `#unsafe` fn attribute with the `unsafe fn` keyword
 > (`E_UNSAFE_ATTR_DEPRECATED`). **Plan 174.5** retired the whole pointer
 > operator family (`E_POINTER_OP_USE_METHOD` — see
-> [access is methods-only](#access-is-methods-only-plan-1745)).
+> [access is methods-only](#access-is-methods-only-plan-1745)). **D483**
+> (implemented 2026-12-24) removed one-level auto-deref
+> (`E_POINTER_AUTODEREF_REMOVED`) — the pointee is reached only through the
+> `p*.` postfix.
 
 ```nova
 // RETIRED form:           FINAL canonical equivalent:
@@ -326,7 +337,7 @@ mut p *mut Acc              // writable pointee — the ONLY way: explicit *mut
 ro p *mut Acc               // valid edge: arrow fixed, pointee writable
 
 p = other_ptr               // allowed only with a mut binding (L1)
-p.field = 1                 // allowed only with a *mut pointee (L3)
+p*.field = 1                // allowed only with a *mut pointee (L3)
 ```
 
 The binding says nothing about the pointee: `mut p *Acc` re-points the arrow,
@@ -579,7 +590,14 @@ There is no `null` / `undefined` in the language: an absent pointer is
   mutability-re-asserting cast `p as *mut T` over the same pointee; use the
   intrinsic methods (`.read()` / `.write()` / `.read_at()` / `.write_at()` /
   `.offset()` / `.offset_from()`) and source-binding inference for `&`
-- `E_POINTER_RO_ASSIGN` — `p.field = v` or a write-family method call
+- `E_POINTER_AUTODEREF_REMOVED` — auto-deref `p.field` / `p.method()` on a
+  raw pointer (D483); write the pointee access with the glued postfix
+  `p*.field` / `p*.method()` (one `*` per pointer level)
+- `E_POINTER_DEREF_SPELLING` — the deref postfix must be ONE glued token:
+  `p * .field` and `p* .field` are syntax errors, not spellings of `p*.field`
+- `E_POINTER_DEREF_LEVEL_MISMATCH` — the star count of `p**.field` must equal
+  the pointer level count; an extra star is an error, not a silent no-op
+- `E_POINTER_RO_ASSIGN` — `p*.field = v` or a write-family method call
   (`.write()` / `.write_at()` / …) through a read-only pointee; the writable
   pointee requires the `*mut T` opt-in
 - `E_UNSAFE_REQUIRED` — `raw &x` outside an unsafe context, or a raw-pointer
@@ -666,7 +684,7 @@ There is no `null` / `undefined` in the language: an absent pointer is
 | Go | `*T` (managed) / `unsafe.Pointer` | `unsafe` package | Nil runtime | `p.field` auto | `unsafe.Pointer` only |
 | **Nova V1** (Plan 115) | `ptr` only | (none) | `null ptr` | (none) | banned |
 | **Nova V2** (Plan 118) | **`*T` family** + `unsafe` | `unsafe { }` + `unsafe fn` (D2 amend) | `Option[*T]` + NPO | `p.field` one-level + operators | gated unsafe |
-| **Nova FINAL** (Plan 138.5 + 174.5) | **postfix pointee** `*T` / `*mut T` / `*uninit T` / `*mut uninit T`; re-pointability = binding (`ro`/`mut`) | (same as V2) + value-T composition rules (§V3.1-V3.2) | `Option[*T]` (only) + NPO | **methods** `.read()`/`.write()` + `p.field` one-level | **methods** `.offset()`/`.offset_from()` |
+| **Nova FINAL** (Plan 138.5 + 174.5, D483) | **postfix pointee** `*T` / `*mut T` / `*uninit T` / `*mut uninit T`; re-pointability = binding (`ro`/`mut`) | (same as V2) + value-T composition rules (§V3.1-V3.2) | `Option[*T]` (only) + NPO | **methods** `.read()`/`.write()` + `p*.` glued postfix, one star per level (auto-deref removed) | **methods** `.offset()`/`.offset_from()` |
 
 ## See also
 

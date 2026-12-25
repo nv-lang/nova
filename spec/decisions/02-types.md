@@ -10358,8 +10358,8 @@ deref, arithmetic banned by default).
 >
 > **СНИМАЕТСЯ формулировка §5** «**Только в unsafe context** — все pointer ops gated».
 > Замер 2026-09-20: компилятор УЖЕ принимает `ptr.x` вне `unsafe` — то есть норма
-> догоняет код, а не меняет его. (Сам §5 переписывается целиком при реализации D483;
-> реестр 221.1 №1177.)
+> догоняет код, а не меняет его. (Сам §5 переписан целиком при реализации D483 —
+> 2026-12-24, постфикс `p*.`; реестр 221.1 №1177 закрыт тем же слиянием.)
 >
 > **ЧАСТЬ 2. `extern "C"` обязан объявлять указатель как `Option[*T]`, никогда голым
 > `*T`** — и в возврате, и в out-параметре. Без этого часть 1 была бы ВРАНЬЁМ: за
@@ -10790,36 +10790,50 @@ desugar is a bare `UnOp::AddrOf` with no `*mut` cast~~ **CLOSED Plan 118.6** —
 Closes [M-118.1-addr-of-macros] (was: «add addr_of! macro» — macro framework not shipped, builtin-fn alternative landed).
 Closes [M-118.1-addr-of-mut-deref-ptr-mut] (Plan 118.6 — `addr_of_mut` retired; `&x` mut-inference covers this).
 
-### §5. Auto-deref
+### §5. Access to the pointee: the `p*.` postfix (D483 — auto-deref removed)
 
 ```nova
-unsafe {
-    p.field             // ✓ auto-deref one-level read
-    p.method()          // ✓ auto-deref method call (one-level)
-    p.field = v         // ✓ auto-deref assignment (requires *mut T)
-    *p                  // ✓ explicit deref read
-    *p = v              // ✓ explicit assignment (requires *mut T)
-    (*p).field          // ✓ multi-level chain через explicit *
-}
+p*.field             // ✓ pointee field read (p : *T)
+p*.field = v         // ✓ pointee field write (requires *mut T)
+p*.method()          // ✓ pointee method call (ro/mut gates below)
+pp**.field           // ✓ two levels (pp : **T) — one star per level
+p.read()             // ✓ the pointer's OWN primitive — no star
 ```
 
 **Rules:**
 
 | Op | `*ro T` | `*mut T` | Notes |
 |---|---|---|---|
-| `p.field` read | ✓ | ✓ | auto-deref one-level |
-| `p.field = v` | ❌ E_POINTER_RO_ASSIGN | ✓ | requires `*mut` |
-| `p.method()` (ro recv) | ✓ | ✓ | auto-deref |
-| `p.method()` (mut recv) | ❌ E_POINTER_RO_MUT_METHOD | ✓ | requires `*mut` |
-| `*p` read | ✓ | ✓ | yields T |
-| `*p = v` | ❌ E_POINTER_RO_ASSIGN | ✓ | requires `*mut` |
+| `p*.field` read | ✓ | ✓ | one star per pointer level (`pp**.x` for `**T`) |
+| `p*.field = v` | ❌ E_POINTER_RO_ASSIGN | ✓ | requires `*mut` |
+| `p*.method()` (ro recv) | ✓ | ✓ | pointee method |
+| `p*.method()` (mut recv) | ❌ E_POINTER_RO_MUT_METHOD | ✓ | requires `*mut` |
+| `p.read()` / `p.write(v)` | ✓ / ❌ E_POINTER_RO_ASSIGN | ✓ | pointer primitives stay on `p.` |
 
-**One-level only** для auto-deref (Go-style); multi-level requires explicit
-`(*p).field` chain. **Только в unsafe context** — все pointer ops gated.
-Pattern match `Option[*T]` — safe outside unsafe (inspection, не deref).
+**Auto-deref is REMOVED** ([D483](#current-d483), owner decision 2026-09-20,
+implemented 2026-12-24). `p.field` on a raw pointer no longer reaches the
+pointee — `E_POINTER_AUTODEREF_REMOVED`, with `p*.field` spelled in the
+message. The postfix is ONE glued token (a run of `*` immediately followed by
+`.`): `p * .field` and `p* .field` are syntax errors
+(`E_POINTER_DEREF_SPELLING`), not alternative spellings, and the star count
+must equal the pointer level count — an extra star on `*T` is
+`E_POINTER_DEREF_LEVEL_MISMATCH`, not a silent no-op. The pointer's own
+methods (`read`, `write`, `read_at`, `offset`, `dist`, `copy_from`, … —
+amendment 174.5) stay on `p.`: `p.m()` is ALWAYS the pointer's member,
+`p*.m()` is ALWAYS the pointee's (D483 §2 — the same-named-method shadowing
+class is closed by form, not by vigilance). A bare postfix `p*` without a dot
+is NOT a form; `*p`, `*p = v` and `(*p).field` remain retired
+(`E_POINTER_OP_USE_METHOD`, amendment 174.5 — реестр 221.1 №1177) — the whole
+value is `p.read()`.
+
+**`unsafe` вокруг `p*.` не нужен:** typed pointer валиден по построению
+(формулировка «Только в unsafe context» снята амендментом об unsafe выше);
+`unsafe` остаётся там, где тип перестаёт отвечать — адресная арифметика и
+`*uninit T` (§6). Pattern match `Option[*T]` — safe outside unsafe (inspection,
+не deref).
 
 > **`E_POINTER_RO_MUT_METHOD` ENFORCED (2026-08-08, Plan 221.1 №387, window
-> pptr-ro-guard).** The row above (`p.method()` (mut recv) → ❌
+> pptr-ro-guard).** The row above (`p*.method()` (mut recv) → ❌
 > `E_POINTER_RO_MUT_METHOD`) documented the rule since Plan 118 but the
 > checker never enforced it — a mut-receiver method (`fn T mut @m(...)`)
 > called through a readonly-pointee pointer (`*T`) compiled clean and
@@ -20725,7 +20739,13 @@ lifetime вызова». Возврат из свободной функции �
 <!-- feature: syntax; revised-by: -; revises: D216 -->
 
 **Статус:** ПРИНЯТО 2026-09-20 (решение владельца в разговоре; номер выдан интегратором,
-бронь записана в `spec/decisions/ISSUED-NUMBERS.md`). **Реализации нет.**
+бронь записана в `spec/decisions/ISSUED-NUMBERS.md`). **РЕАЛИЗОВАНО в Оракуле
+(2026-12-24, целевая линия выпусков 0.1.20):** лексема-постфикс, звёздный счёт
+и проверки на месте (`E_POINTER_AUTODEREF_REMOVED`, `E_POINTER_DEREF_LEVEL_MISMATCH`,
+`E_POINTER_DEREF_SPELLING`; ro-гейты `p*.` несут прежние коды), C-эмит пройден,
+носители этого репозитория мигрированы — 312 мест в 28 файлах, счёт снят
+компилятором (§4.4), фикстуры пройдены в обе стороны. Карина — задача
+совместимости с Оракулом.
 
 **Амендирует:** [D216 §5 «Auto-deref»](#d216-typed-pointer-family--unsafe-model--null-safety-через-npo) —
 раздел заменяется целиком. **Соседи:** [D480](#d480-тип-ссылка-запись-ref-t--ref-mut-t-возврат-ссылки-из-обобщённой-функции-решение-владельца-2026-09-20)

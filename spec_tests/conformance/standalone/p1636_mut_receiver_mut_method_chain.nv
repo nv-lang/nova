@@ -12,7 +12,7 @@
 // method THROUGH a `*mut` field needs no `mut` either, through `@` or through
 // a parameter: D246 P4 -- "L2 freeze stops at every `*`" -- and P5 -- `*mut T`
 // is a writable target from its type; the pointee changes, the binding and
-// its record do not (std `TcpStream @share()`: `@rc.fetch_add(1)`). Before
+// its record do not (std `TcpStream @share()`: `@rc*.fetch_add(1)`). Before
 // #1636 the parameter form was refused (E_PARAM_NOT_MUT) against P4.
 module standalone.p1636_mut_receiver_mut_method_chain
 
@@ -41,9 +41,9 @@ fn P1636Counter mut @bump() -> int {
     @c.fetch_add(1)
 }
 
-fn P1636Handle @share() -> int => @rc.fetch_add(1)
+fn P1636Handle @share() -> int => @rc*.fetch_add(1)
 
-fn bump_through(h P1636Handle) -> int => h.rc.fetch_add(1)
+fn bump_through(h P1636Handle) -> int => h.rc*.fetch_add(1)
 
 fn main() Io {
     mut b = P1636Bag { items: [], idx: HashMap[int, int].new() }

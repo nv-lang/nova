@@ -385,6 +385,15 @@ impl Interpreter {
                 let obj_v = self.eval_expr_value(obj, env)?;
                 self.member_access(&obj_v, name, expr.span).map(Flow::Value)
             }
+            // D483: the `p*.` deref postfix has no interp value form — the
+            // interpreter models no pointer values to deref, so a comptime-
+            // evaluable context containing one is refused here rather than
+            // guessed.
+            ExprKind::PtrDeref { .. } => Err(Diagnostic::new(
+                "the `p*.` deref postfix (D483) is not const-evaluable — it needs a \
+                 pointer value at runtime",
+                expr.span,
+            )),
             // D38 turbofish: type_args — explicit hint, в interp игнорируем
             // (treewalk не делает monomorphization).
             ExprKind::TurboFish { base, .. } => self.eval_expr(base, env),

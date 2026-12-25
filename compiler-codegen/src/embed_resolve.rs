@@ -1106,6 +1106,8 @@ impl EmbedCtx {
             }
             ExprKind::Unary { operand, .. } => self.walk_expr(operand),
             ExprKind::Member { obj, .. } => self.walk_expr(obj),
+            // D483: the `p*.` deref place walks through its root.
+            ExprKind::PtrDeref { obj, .. } => self.walk_expr(obj),
             ExprKind::Index { obj, index } => {
                 self.walk_expr(obj);
                 self.walk_expr(index);

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D483: `p*.` reaches the POINTEE's members — a member the target does not
+// have is judged on the pointee type like any direct member access.
+// EXPECT_COMPILE_ERROR E7320
+
+module neg.d483_no_such_member_neg
+
+type Counter { n int }
+
+fn main() Io -> () {
+    mut c = Counter { n: 3 }
+    ro p = &c
+    // nova:expect E7320 -- the pointee Counter has no member `nope`
+    ro v = p*.nope
+    println("v=${v}")
+}

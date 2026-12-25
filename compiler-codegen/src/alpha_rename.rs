@@ -588,6 +588,8 @@ impl<'t> Renamer<'t> {
                 }
             }
             ExprKind::Member { obj, .. } => self.expr(obj),
+            // D483: the `p*.` deref place renames through its root.
+            ExprKind::PtrDeref { obj, .. } => self.expr(obj),
             ExprKind::Index { obj, index } => {
                 self.expr(obj);
                 self.expr(index);
@@ -1044,6 +1046,8 @@ pub(crate) fn collect_names_expr(e: &Expr, out: &mut HashSet<String>) {
             }
         }
         ExprKind::Member { obj, .. } => collect_names_expr(obj, out),
+        // D483: the `p*.` deref place collects through its root.
+        ExprKind::PtrDeref { obj, .. } => collect_names_expr(obj, out),
         ExprKind::Index { obj, index } => {
             collect_names_expr(obj, out);
             collect_names_expr(index, out);

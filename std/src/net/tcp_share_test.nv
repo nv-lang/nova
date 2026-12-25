@@ -16,12 +16,12 @@ module std.net
 test "tcp/share: rc-семантика — share() инкрементит, закрывает последний" {
     with Net = mock_net() {
         mut s = must(TcpStream.connect(SocketAddr.loopback(0)))
-        assert(s.rc.load() == 1)
+        assert(s.rc*.load() == 1)
         mut s2 = s.share()
-        assert(s.rc.load() == 2)
-        assert(s2.rc.load() == 2)
+        assert(s.rc*.load() == 2)
+        assert(s2.rc*.load() == 2)
         s.close()                       // не последний — real-close НЕ выполнен
-        assert(s2.rc.load() == 1)
+        assert(s2.rc*.load() == 1)
         s2.close()                      // последний владелец
     }
 }
@@ -85,7 +85,7 @@ test "tcp/share: конкурентные share-копии per-fiber, авто-c
                         assert(must_io(w1.write("xy")) == 2)
                     }
                     spawn consume w2 = c.share() {
-                        ro held = w2.rc.load()          // владеет долей до выхода
+                        ro held = w2.rc*.load()          // владеет долей до выхода
                         assert(held >= 2)
                     }
                 }

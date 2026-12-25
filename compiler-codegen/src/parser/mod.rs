@@ -10318,6 +10318,26 @@ impl Parser {
             };
             self.bump();
             self.skip_newlines();
+            // D483 §3: `p * .field` / `p* .field` (lexed Star, Dot — the
+            // glued lexeme did not form) are NOT an alternative spelling of
+            // the deref postfix but a syntax error with its own diagnostic.
+            // A member name cannot begin a multiplication operand, and a
+            // leading-dot numeric literal does not exist in the language —
+            // only an Int/Float after the Dot keeps the old `unexpected '.'`
+            // shape (`x * .5`-style, D483 §3a's second safety net).
+            if matches!(self.peek().kind, TokenKind::Dot)
+                && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+            {
+                let op_span = self.tokens[self.pos - 1].span;
+                return Err(Diagnostic::new(
+                    "[E_POINTER_DEREF_SPELLING] the deref postfix is ONE glued lexeme \
+                     — a run of `*` immediately followed by `.` (`p*.field`, `p**.field`, \
+                     D483). `p * .field` / `p* .field` with whitespace inside are not \
+                     alternative spellings; glue the stars to the dot."
+                        .to_string(),
+                    op_span.merge(self.peek().span),
+                ));
+            }
             let right = self.parse_unary()?;
             let span = left.span.merge(right.span);
             left = Expr::new(
@@ -10611,6 +10631,17 @@ impl Parser {
                     span,
                 ))
             }
+            // D483 §3/§3a: the deref postfix `*.` is a POSTFIX form — it
+            // cannot start an expression (no receiver). Distinct from the
+            // retracted `*p` prefix above: the whole value is taken by
+            // `p.read()`, `p*.` only begins a member access.
+            TokenKind::StarDot(_) => Err(Diagnostic::new(
+                "[E_POINTER_DEREF_SPELLING] the deref postfix `*.` has no receiver \
+                 here (D483) — it follows the pointer expression it derefs: \
+                 `p*.member` (one star per pointer level)."
+                    .to_string(),
+                start,
+            )),
             _ => self.parse_postfix(),
         }
     }
@@ -10732,6 +10763,47 @@ impl Parser {
                         }, span);
                     }
                 }
+                TokenKind::StarDot(stars) => {
+                    // D483 §3/§3a: the whole-lexeme deref postfix — N glued
+                    // stars = N pointer levels off the receiver. The member
+                    // name follows immediately (Ident only; `p * .field` /
+                    // `p* .field` never reach here — those lexed Star, Dot
+                    // and die in the binary-operator path as a spelling
+                    // error). A method call is the ordinary `(`-continuation
+                    // of the Member (LParen arm below), so `p*.m(args)` and
+                    // `p*.field` share this path; the node built here is
+                    // `Member { obj: PtrDeref { .. } }`, and the checker
+                    // checks the star count against the receiver's depth.
+                    let tok = self.bump();
+                    if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+                        return Err(Diagnostic::new(
+                            format!(
+                                "[E_POINTER_DEREF_SPELLING] expected a member name after the \
+                                 deref postfix `{}` (D483) — e.g. `p{}member`.",
+                                "*".repeat(stars) + ".",
+                                "*".repeat(stars)
+                            ),
+                            tok.span,
+                        ));
+                    }
+                    let (name, name_span) = self.parse_ident()?;
+                    let place_span = expr.span.merge(tok.span);
+                    let place = Expr::new(
+                        ExprKind::PtrDeref {
+                            obj: Box::new(expr),
+                            stars,
+                        },
+                        place_span,
+                    );
+                    let span = place.span.merge(name_span);
+                    expr = Expr::new(
+                        ExprKind::Member {
+                            obj: Box::new(place),
+                            name,
+                        },
+                        span,
+                    );
+                }
                 TokenKind::LBracket => {
                     // D38 turbofish: `Type[T1, T2].method(...)` или `func[T](args)`.
                     // Disambiguation: speculative parse `[...]` as type-args; если
@@ -10788,7 +10860,7 @@ impl Parser {
                 TokenKind::LParen => {
                     let direct = self.method_edits.is_some() && self.pos >= 2
                         && matches!(expr.kind, ExprKind::Member { .. })
-                        && matches!(self.tokens[self.pos - 2].kind, TokenKind::Dot)
+                        && matches!(self.tokens[self.pos - 2].kind, TokenKind::Dot | TokenKind::StarDot(_))
                         && matches!(self.tokens[self.pos - 1].kind, TokenKind::Ident(_));
                     let open = self.bump().span;
                     let mut args: Vec<CallArg> = Vec::new();

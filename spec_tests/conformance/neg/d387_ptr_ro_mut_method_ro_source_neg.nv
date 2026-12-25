@@ -18,6 +18,6 @@ fn D387RoSrcCounter mut @bump() -> () { @n += 1 }
 test "rejects a mut-receiver method through an unannotated pointer inferred from a ro source" {
     ro c = D387RoSrcCounter { n: 0 }
     ro p = &c
-    p.bump()
+    p*.bump()
     assert(c.n == 1)
 }

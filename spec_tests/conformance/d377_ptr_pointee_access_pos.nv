@@ -1,0 +1,77 @@
+// №377 (window p375-ptr2) — retargeted by D483 (2026-12-24). The ORIGINAL
+// fixture (`d377_ptr_auto_deref_field_and_workaround_pos.nv`) value-checked
+// the three auto-deref paths D216 §5 documented; D483 removed auto-deref, so
+// the pointee is now reached with the glued postfix `p*.` — the receiver
+// shapes under test are the same, only the spelling moved. Root cause of the
+// original №377: `emit_c.rs`'s `prepare_method_recv` receiver-emission helper
+// had NO case for a `Nova_X**` (raw pointer to a HEAP record) receiver —
+// every OTHER shape it already handled (`NovaValue_X`/`NovaTuple_X`
+// pointer-ABI receivers) — so the method received the ADDRESS OF THE POINTER
+// VARIABLE itself (one level too shallow) instead of the pointee. Fixed by
+// mirroring the sibling `ExprKind::Member` field-access arm's own
+// `is_double_ptr` check (same file, ~line 34944-34958) — one level of deref
+// before the call. The old auto-deref spelling (`p.field` / `p.method()`) is
+// now `E_POINTER_AUTODEREF_REMOVED` (neg/d483_autoderef_field_neg.nv,
+// neg/d483_autoderef_method_neg.nv pin the code line-by-line).
+//
+// This file value-checks ALL THREE pointee-access paths D483 §1 documents,
+// from BOTH pointer sources, plus the round-trip through a `*mut T`
+// (write-then-read-back), which is what actually exercises the receiver fix
+// (a stale/garbage receiver would silently read back the OLD value or an
+// address-like garbage int, not the freshly-written one):
+//
+//   - `p*.field` — pointee field READ through the postfix.
+//   - `p*.method()` — pointee method call through the postfix.
+//   - `p.read().method()` — read the whole value first, then call on it;
+//     the pre-D483 workaround the guide recommended, regression guard,
+//     must keep working regardless.
+//
+// Part of the single conformance folder-module (`Ptr377Counter` — unique
+// name, no collision with `Counter`/`PtrSrcCounter` used by sibling pointer
+// fixtures in this same folder-module).
+module spec_tests.conformance
+
+type Ptr377Counter { v int }
+
+fn Ptr377Counter @val() -> int => @v
+
+test "p*.field — ro source (*T, readonly pointee)" {
+    ro a = Ptr377Counter { v: 21 }
+    ro p = &a
+    assert(p*.v == 21)
+}
+
+test "p*.field — mut source (*mut T, writable pointee)" {
+    mut a = Ptr377Counter { v: 21 }
+    ro p = &a
+    assert(p*.v == 21)
+}
+
+test "p*.method() — ro source (*T) returns the real value, not garbage" {
+    ro a = Ptr377Counter { v: 21 }
+    ro p = &a
+    assert(p*.val() == 21)
+}
+
+test "p*.method() — mut source (*mut T), write-then-read round trip" {
+    // №375/118.6: `&a` from a `mut`-bound `a` infers `*mut Ptr377Counter`
+    // directly (no annotation/cast needed) — exercises the SAME `Nova_
+    // Ptr377Counter**` receiver shape the emit_c.rs fix targets, but this
+    // time through a pointer that ALSO permits writing through it.
+    mut a = Ptr377Counter { v: 21 }
+    ro p = &a
+    assert(p*.val() == 21)
+    unsafe { p.write(Ptr377Counter { v: 42 }) }
+    // The method call must see the FRESHLY WRITTEN value (42), not a
+    // stale/garbage read off the wrong address — this is what a
+    // one-level-too-shallow receiver would get wrong even if the
+    // FIRST call (above) happened to look plausible.
+    assert(p*.val() == 42)
+    assert(a.v == 42)
+}
+
+test "p.read().method() workaround stays correct (regression guard)" {
+    mut a = Ptr377Counter { v: 21 }
+    ro p = &a
+    assert(p.read().val() == 21)
+}
