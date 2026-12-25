@@ -178,7 +178,13 @@ export fn ty_of_type_ref(pk []Node, at int, recv_t TyId, tps []str, param_rows [
         // by writing nothing, and the parser's own note says so.
         // The D493 row constrains the value, not its calling convention.
         mut arrow = close + 1
-        while arrow < pk.len() && pk[arrow].is_ident() { arrow += 1 }
+        while arrow < pk.len() && pk[arrow].is_ident() {
+            ro next = arrow + 1
+            if next < pk.len() && is_leaf_kind(pk[next], TokenKind.LBracket) {
+                arrow = after_effect_args(pk, next)
+                if arrow < 0 { return no_ty() }
+            } else { arrow = next }
+        }
         ro res = if arrow < pk.len() && is_leaf_kind(pk[arrow], TokenKind.Arrow) {
             ty_of_type_ref(pk, arrow + 1, recv_t, tps, param_rows, types, defs, tys)
         } else {
@@ -864,4 +870,20 @@ export fn generics_have_protocol_bound(kids []Node) -> bool {
         if extra > 0 { return true }
     }
     false
+}
+
+/// Skip a parameterized effect in a flat function type, including nested arguments.
+fn after_effect_args(pk []Node, open int) -> int {
+    mut depth = 1
+    for i in open + 1..pk.len() {
+        if is_leaf_kind(pk[i], TokenKind.LBracket) {
+            depth += 1
+        } else if is_leaf_kind(pk[i], TokenKind.RBracket) {
+            depth -= 1
+            if depth == 0 { return i + 1 }
+        } else {
+            // Argument token.
+        }
+    }
+    -1
 }

@@ -129,10 +129,8 @@ fn Cursor mut @type_ref(qualified bool = false) -> []Node {
         }
         // A row belongs to this function type only when the arrow
         // follows it. Keep the written row for D493 contract checks.
-        mut ahead = 0
-        while @peek(skip: ahead) == TokenKind.Ident {
-            ahead += 1
-        }
+        // A parameterized effect such as Fail[E] belongs to this row too.
+        ro ahead = @fn_effect_row_end()
         if @peek(skip: ahead) == TokenKind.Arrow {
             for _ in 0..ahead { out.push(@take()) }
             out.push(@take())
@@ -181,6 +179,22 @@ fn Cursor mut @type_ref(qualified bool = false) -> []Node {
         // with the right name for its own place.
     }
     out
+}
+
+/// Look ahead without consuming fields when the arrow is absent.
+fn Cursor @fn_effect_row_end() -> int {
+    mut ahead = 0
+    while @peek(skip: ahead) == TokenKind.Ident {
+        ahead += 1
+        if @peek(skip: ahead) != TokenKind.LBracket { continue }
+        ahead += 1 // '['
+        mut depth = 1
+        while depth > 0 && @peek(skip: ahead) != TokenKind.Eof {
+            depth += bracket_delta(@peek(skip: ahead))
+            ahead += 1
+        }
+    }
+    ahead
 }
 
 /// The rest of a pointer type, after the reader saw `*`: the star, the

@@ -369,3 +369,18 @@ test "shape: a method call with type arguments is a call over its name -- dotted
         assert(first_of_kind(f, NodeKind.Call).kind_of() != NodeKind.Call, "an index stays an index: ${src}")
     }
 }
+
+test "function fields keep parameterized effects only before their result arrow" {
+    for row in []str.of("Fail[E]", "Db Fail[Fault[E]]", "Db Net") {
+        ro src = "type Repo[T] {\n ro read fn(Row) ${row} -> T\n ro key fn(T) -> int\n}\n"
+        ro tree = parse(lex(src))
+        assert(tree_reserialize(tree) == src)
+        assert(count_err(tree) == 0 && count_of_kind(tree, NodeKind.Field) == 2, src)
+    }
+    ro no_arrow = "type Log {\n ro write fn(int)\n ro state Box[int]\n}\n"
+    ro tree = parse(lex(no_arrow))
+    assert(count_of_kind(tree, NodeKind.Field) == 2 && tree_reserialize(tree) == no_arrow)
+    ro broken = "type Bad { ro f fn(int) Fail[E -> int }"
+    ro bad = parse(lex(broken))
+    assert(count_err(bad) > 0 && tree_reserialize(bad) == broken)
+}
