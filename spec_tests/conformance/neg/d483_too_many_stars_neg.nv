@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D483 §3a/§4.2: too many stars is an ERROR, not a silent no-op — `p1` is
+// `*Inner` (one level), two stars would deref past the pointee.
+// EXPECT_COMPILE_ERROR E_POINTER_DEREF_LEVEL_MISMATCH
+
+module neg.d483_too_many_stars_neg
+
+type Inner { v int }
+
+fn main() Io -> () {
+    mut inner = Inner { v: 7 }
+    mut p1 = &inner
+    // nova:expect E_POINTER_DEREF_LEVEL_MISMATCH -- `p1` is 1 level deep; write `p1*.v`
+    ro v = p1**.v
+    println("v=${v}")
+}

@@ -20,14 +20,14 @@ fn D387PosCounter mut @bump() -> () { @n += 1 }
 test "mut-receiver method through an unannotated pointer inferred *mut from a mut source" {
     mut c = D387PosCounter { n: 0 }
     ro p = &c
-    p.bump()
+    p*.bump()
     assert(c.n == 1)
 }
 
 test "mut-receiver method through an explicitly `*mut T`-annotated pointer" {
     mut c = D387PosCounter { n: 10 }
     mut p *mut D387PosCounter = &c
-    p.bump()
+    p*.bump()
     assert(c.n == 11)
 }
 
@@ -39,5 +39,5 @@ fn D387PosBox mut @peek(v int) -> () { @n = v }
 test "ro-arity overload of a ro/mut pair stays legal through a readonly pointer" {
     mut b = D387PosBox { n: 5 }
     ro p *D387PosBox = &b
-    assert(p.peek() == 5)
+    assert(p*.peek() == 5)
 }

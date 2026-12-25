@@ -101,11 +101,11 @@ test "p450: every RHS form that yields a value-record survives the constructing 
     ro k6 = clobber(6)
     // Keep the clobber results live so the loops cannot be optimised away.
     assert(k1 + k2 + k3 + k4 + k5 + k6 > 0)
-    println("p450 new=${h1.cell.n} unit=${h2.cell.n} free=${h3.cell.n} method=${h4.cell.n} field=${h5.cell.n} if=${h6.cell.n}")
-    assert(h1.cell.n == 11)
-    assert(h2.cell.n == 22)
-    assert(h3.cell.n == 33)
-    assert(h4.cell.n == 44)
-    assert(h5.cell.n == 55)
-    assert(h6.cell.n == 66)
+    println("p450 new=${h1.cell*.n} unit=${h2.cell*.n} free=${h3.cell*.n} method=${h4.cell*.n} field=${h5.cell*.n} if=${h6.cell*.n}")
+    assert(h1.cell*.n == 11)
+    assert(h2.cell*.n == 22)
+    assert(h3.cell*.n == 33)
+    assert(h4.cell*.n == 44)
+    assert(h5.cell*.n == 55)
+    assert(h6.cell*.n == 66)
 }

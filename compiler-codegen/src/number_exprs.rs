@@ -669,6 +669,8 @@ impl Numberer<'_> {
             }
             ExprKind::Unary { operand, .. } => self.expr(operand),
             ExprKind::Member { obj, .. } => self.expr(obj),
+            // D483: the `p*.` deref place renumbers through its root.
+            ExprKind::PtrDeref { obj, .. } => self.expr(obj),
             ExprKind::Index { obj, index } => {
                 self.expr(obj);
                 self.expr(index);

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D483: the glued `p*.` postfix deref — runtime behavior. Field read and
+// write through `*mut T`, a mut method of the TARGET (std AtomicInt's
+// `fetch_sub`), and two stars for two pointer levels.
+// EXPECT_STDOUT v=7
+// EXPECT_STDOUT before=3 after=2
+// EXPECT_STDOUT stored=42
+// EXPECT_STDOUT deep=9
+
+module standalone.d483_postfix_deref_pos
+
+import std.runtime.sync.{AtomicInt}
+
+type Counter { n int }
+
+fn main() Io -> () {
+    // Field READ through one star. `&counter` from a mut-bound source
+    // infers `*mut Counter` (D216 §4 amend, 118.6).
+    mut counter = Counter { n: 7 }
+    ro p = &counter
+    ro v = p*.n
+    println("v=${v}")
+
+    // Method call on the TARGET: `fetch_sub` is the pointee's own mut
+    // method, reached through `p*.` — never through `p.` (D483 §1).
+    mut atom = AtomicInt.new(3)
+    ro ap = &atom
+    ro before = ap*.fetch_sub(1)
+    ro after = atom.load()
+    println("before=${before} after=${after}")
+
+    // Field WRITE through one star — legal only on the `*mut T` opt-in.
+    p*.n = 42
+    println("stored=${counter.n}")
+
+    // Two stars = two pointer levels: pp : **Counter.
+    mut p2 = &counter
+    mut pp = &p2
+    pp**.n = 9
+    println("deep=${counter.n}")
+}

@@ -228,6 +228,8 @@ impl<'a> Walk<'a> {
             TupleLit(items) => { for x in items { self.expr(x); } }
             Member { obj, .. } | TurboFish { base: obj, .. } | RefArg(obj) | Try(obj) | Bang(obj)
             | As(obj, _) | Is(obj, _) | Throw(obj) | Unary { operand: obj, .. } => self.expr(obj),
+            // D483: the `p*.` deref place walks through its root.
+            PtrDeref { obj, .. } => self.expr(obj),
             Index { obj, index } => { self.expr(obj); self.expr(index); }
             Call { func, args, trailing } => {
                 self.expr(func);

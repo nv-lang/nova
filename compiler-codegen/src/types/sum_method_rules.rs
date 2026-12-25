@@ -44,55 +44,6 @@ impl<'a> TypeCheckCtx<'a> {
             })
     }
 
-    /// №2586 (221.1): the method set of a raw pointer is D216's built-in operations plus
-    /// the methods of its pointee (one-level auto-deref, D216 §5). A primitive or `()`
-    /// pointee is judged here, where the checker's knowledge is complete (same
-    /// calibration as the primitive gate in `check_instance_overload`). A declared named
-    /// pointee is judged by the member pass on the pointee itself (`f3_check_member_ctx`,
-    /// the rules of a direct call on that type); anything else keeps the fall-through.
-    fn check_pointer_receiver_method(
-        &self,
-        pointee: &TypeRef,
-        method: &str,
-        span: crate::diag::Span,
-        errors: &mut Vec<Diagnostic>,
-    ) {
-        // `dist` is refused by its own, more specific diagnostic (E_POINTER_DIST_RENAMED,
-        // `check_instance_overload`); a second refusal here would break that fixture's
-        // "only the pinned errors" contract (neg/d216_ptr_dist_renamed_neg.nv).
-        if is_raw_pointer_intrinsic_method(method) || method == "dist" {
-            return;
-        }
-        let pointee = pointee.strip_modifiers();
-        // The lookup key of `()` is `unit`, as for a direct receiver of that type.
-        let name = match pointee {
-            TypeRef::Unit(_) => "unit",
-            TypeRef::Named { path, .. } => match path.last() {
-                Some(n) if is_primitive_recv_name(n) => n.as_str(),
-                _ => return,
-            },
-            _ => return,
-        };
-        if self.method_overloads(name, method).is_some()
-            || crate::codegen::emit_c::CEmitter::primitive_instance_method_known(name, method)
-            || self.prefix_generic_method_exists(pointee, method)
-        {
-            return;
-        }
-        let shown = if name == "unit" { "()" } else { name };
-        errors.push(Diagnostic::new(
-            format!(
-                "[E_UNKNOWN_METHOD] no method `{method}` on a raw pointer to `{shown}` -- a raw \
-                 pointer has the operations of D216 (`read`, `write`, `offset`, ...) and, through \
-                 the one-level auto-deref, the methods of its pointee, which has none by that \
-                 name.\n  \
-                 fix: check the method name for a typo; a null test is `p == (0 as *T)`, and a \
-                 nullable pointer is `Option[*T]` (D216)."
-            ),
-            span,
-        ));
-    }
-
     pub(super) fn check_receiver_method_exists(
         &self,
         obj: &Expr,
@@ -112,14 +63,19 @@ impl<'a> TypeCheckCtx<'a> {
         };
         let Some(t) = self.infer_expr_type(obj, scope).or_else(channel) else { return };
         let peeled = t.strip_modifiers();
-        // №2586 (221.1): a raw pointer answers the operations of D216 and, through the
-        // one-level auto-deref, the methods of its pointee. Nothing else: a pointer type
-        // takes no method declaration, and an unjudged name reached the emitter, which
-        // has no arm for it and emitted `NULL` for a `*()` receiver (the condition was
-        // constant false) and `p->name()` for the others. The pointee is judged where the
-        // checker's knowledge of its method set is complete: a primitive or `()`.
-        if let TypeRef::Pointer(pointee, _) = peeled {
-            self.check_pointer_receiver_method(pointee, method, span, errors);
+        // D483 (§4.1): a `.` member on a raw pointer is the REMOVED auto-deref
+        // spelling — `check_member` is the ONE verdict there
+        // (`E_POINTER_AUTODEREF_REMOVED`, with `p*.member` spelled in the
+        // message). This walk's former №2586 pointer verdict doubled over that
+        // gate and its text still advertised the removed auto-deref; retired
+        // with the D483 carrier migration (2026-12-24). The pointee's own
+        // verdict belongs to the postfix spelling `p*.member`, which does not
+        // enter this arm: its receiver is the pointee, judged on the Named
+        // path below. Every non-intrinsic `p.member` read or call is refused
+        // by the D483 gate before codegen, so the unjudged-name hole this arm
+        // guarded against (the emitter had no arm and wrote `NULL`) stays
+        // closed.
+        if matches!(peeled, TypeRef::Pointer(..)) {
             return;
         }
         let TypeRef::Named { path, .. } = peeled else { return };

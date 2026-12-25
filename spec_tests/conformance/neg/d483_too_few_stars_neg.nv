@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D483 §3a: one star per pointer level — `pp` is `**Inner`, so a member of
+// the pointee needs TWO stars; one star leaves a pointer level unpeeled.
+// EXPECT_COMPILE_ERROR E_POINTER_DEREF_LEVEL_MISMATCH
+
+module neg.d483_too_few_stars_neg
+
+type Inner { v int }
+
+fn main() Io -> () {
+    mut inner = Inner { v: 7 }
+    mut p1 = &inner
+    mut pp = &p1
+    // nova:expect E_POINTER_DEREF_LEVEL_MISMATCH -- `pp` is 2 levels deep; write `pp**.v`
+    ro v = pp*.v
+    println("v=${v}")
+}

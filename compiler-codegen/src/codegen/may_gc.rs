@@ -390,6 +390,11 @@ impl<'a> Analyzer<'a> {
                 }
                 self.walk_expr(cur, recv, scope, obj);
             }
+            // D483: the `p*.` deref place is a plain load through the root —
+            // non-allocating; walk the receiver.
+            ExprKind::PtrDeref { obj, .. } => {
+                self.walk_expr(cur, recv, scope, obj);
+            }
             ExprKind::Index { obj, index } => {
                 // A scalar-index element READ is non-allocating; a RANGE index
                 // is a slice → allocates a new view/buffer (F0 survey).

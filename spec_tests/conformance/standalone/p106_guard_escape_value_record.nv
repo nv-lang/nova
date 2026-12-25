@@ -56,12 +56,12 @@ fn main() Io -> () {
     mut st = Stash { p: &boot }
     ctl_then(st)
     ro k1 = clobber(1)
-    ro a = st.p.n
+    ro a = st.p*.n
     fill_iflet(st)
     ro k2 = clobber(2)
-    ro b = st.p.n
+    ro b = st.p*.n
     fill_whilelet(st)
     ro k3 = clobber(3)
-    ro c = st.p.n
+    ro c = st.p*.n
     println("then=${a} iflet-guard=${b} whilelet-guard=${c}")
 }

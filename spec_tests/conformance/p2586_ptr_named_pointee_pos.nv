@@ -28,17 +28,17 @@ fn P2586POwned @twice() -> int => @get() * 2
 
 type P2586PChain alias P2586PAlias
 
-fn ro_methods(p *P2586PCounter) -> int => p.get()
+fn ro_methods(p *P2586PCounter) -> int => p*.get()
 
 fn mut_methods(mut q *mut P2586PCounter) -> int {
-    q.bump()
-    q.peek(10)
-    q.get()
+    q*.bump()
+    q*.peek(10)
+    q*.get()
 }
 
-fn through_alias(p *P2586PAlias) -> int => p.get()
+fn through_alias(p *P2586PAlias) -> int => p*.get()
 
-fn through_chain(p *P2586PChain) -> int => p.get()
+fn through_chain(p *P2586PChain) -> int => p*.get()
 
 // The same identity on the value of an alias type. (The value is built as the
 // aliased record: a record literal written through an alias crashes at run time on
@@ -47,7 +47,7 @@ fn direct_alias(a P2586PAlias) -> int => a.get()
 
 fn direct_alias_own(o P2586POwned) -> int => o.twice()
 
-fn alias_own_method(p *P2586POwned) -> int => p.twice()
+fn alias_own_method(p *P2586POwned) -> int => p*.twice()
 
 fn operations(p *P2586PCounter, mut q *mut P2586PCounter) {
     unsafe {
