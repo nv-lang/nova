@@ -662,6 +662,7 @@ fn Checker mut @report_if_effect_type(decl Node) -> () {
             // the subset debt this door reports does not grow by a wording.
             if @native_effect(nm) {
                 @chan.local_effects.push(nm)
+                @note_dispatch_layouts(nm)
             } else {
                 @report_first_leaf_of([]Node.of(marker), effect_without_runtime_msg(nm))
             }

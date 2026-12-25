@@ -135,3 +135,26 @@ export fn Tb.id[T](x T) -> T => x\nexport fn Tb @pass[T](x T) -> T => x\n")
     ro d3 = compile_with(bad, pd, interop_surface())
     assert(d3.len() >= 1, "a typed int argument must not become a Row")
 }
+
+test "nested scopes terminate only when all match arms exit" {
+    ro std = std_decls()
+    ro start = "fn pick(x bool) -> int {\n {\n match x {\n true => { return 7 }\n"
+    ro end = " }\n }\n}\nfn main() {\n println(pick(true))\n}\n"
+    ro (ok, c) = compile_to_c("${start} false => { return 9 }\n${end}", std)
+    assert(ok.len() == 0, messages(ok))
+    assert(c != "", "the exhaustive match returns from both arms")
+    ro (bad, none) = compile_to_c("${start} false => { ro y = 9 }\n${end}", std)
+    assert(messages(bad).contains("ends without a value"), messages(bad))
+    assert(none == "", "a falling-through arm cannot produce C")
+    ro (gap, _) = compile_to_c("${start}${end}", std)
+    assert(gap.len() > 0, "the termination rule cannot bypass coverage")
+}
+
+test "guarded record arms alone cannot establish a return" {
+    ro head = "type Point { x int }\nfn pick(p Point) -> int {\n {\n match p {\n _ if p.x > 0 => { return 7 }\n"
+    ro end = " }\n }\n}\nfn main() {\n println(pick(Point { x: 1 }))\n}\n"
+    ro (bad, none) = compile_to_c("${head}${end}", std_decls())
+    assert(messages(bad).contains("ends without a value") && none == "", messages(bad))
+    ro (ok, c) = compile_to_c("${head} _ => { return 9 }\n${end}", std_decls())
+    assert(ok.len() == 0 && c != "", messages(ok))
+}

@@ -38,6 +38,14 @@ fn Emitter mut @emit_local_effect(name str) -> () {
     ro schema = @ctx.effects.def_of(name) ?? ice("emit: missing local effect schema")
     ro vt = effect_vtable_c(name)
     ro slot = effect_slot_c(name)
+    mut vectors = []str.new()
+    for i in schema.op_off..schema.op_off + schema.op_cnt {
+        ro op = @ctx.effects.ops[i]
+        @emit_signature_vector(op.ret_id, vectors)
+        for j in 0..op.param_cnt {
+            @emit_signature_vector(@ctx.effects.op_params[op.param_off + j], vectors)
+        }
+    }
     @body.append("typedef struct {\n    void *ctx;\n    NovaInterruptFrame *_novac_owner;\n")
     for i in schema.op_off..schema.op_off + schema.op_cnt {
         ro op = @ctx.effects.ops[i]
@@ -74,6 +82,15 @@ fn Emitter mut @emit_local_effect(name str) -> () {
         @body.append("    _nova_current_handler_iframe = saved;\n    return result;\n}\n")
         @emit_direct_operation(name, vt, op, ret)
     }
+}
+
+/// A vector named by an operation signature alone (`query(q) -> []DbRow`)
+/// has no constructor in the IR to demand its storage, and a program record
+/// element has no shell body. The checker notes it (`@note_dispatch_layouts`)
+/// and `@emit_instance_structs` writes the struct after the declarations;
+/// the table below names it first, so its forward name precedes the table.
+fn Emitter mut @emit_signature_vector(t TyId, mut done []str) -> () {
+    @instance_forward_of(t, done)
 }
 
 /// Every handler literal of the functions mono reached, in the order of the

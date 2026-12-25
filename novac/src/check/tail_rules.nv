@@ -26,7 +26,7 @@ import ../sem.{branch_children, leaf_kind, ret_is_unit, is_value_tail_kind, expr
 import ../sem.{returns_receiver, is_never_ty}
 import ../types.{TyId, no_ty, is_ty}
 import ../sem.{iflet_body_at, iflet_else_at, loop_ctl_is_break}
-import ../sem.{call_callee_text}
+import ../sem.{arm_body_at, call_callee_text}
 import ../builtins.{is_true_literal, is_print_fn}
 
 /// Does this statement END the function on every path?
@@ -44,6 +44,22 @@ fn stmt_terminates(st Node) -> bool {
     ro k = st.kind_of()
     // A straight-line lexical scope (including D188) leaves via its body.
     if k == NodeKind.Block { return block_terminates(st) }
+    // A statement match may itself be the last step of a nested scope.
+    // The coverage pass judges sums and scalars. Even on records and tuples,
+    // guards alone can never prove that execution enters an arm.
+    if k == NodeKind.MatchExpr {
+        mut unguarded = false
+        for arm in branch_children(st) {
+            if arm.kind_of() != NodeKind.MatchArm { continue }
+            ro kids = branch_children(arm)
+            ro at = arm_body_at(kids) ?? -1
+            if at < 0 || !stmt_terminates(kids[at]) { return false }
+            mut guarded = false
+            for part in kids { guarded = guarded || part.kind_of() == NodeKind.Guard }
+            unguarded = unguarded || !guarded
+        }
+        return unguarded
+    }
     // `break`/`continue` leave the block too (274.7 B10): control never reaches the
     // next statement -- where it goes is the LOOP's question, asked below.
     if k == NodeKind.ThrowStmt || k == NodeKind.RetStmt || k == NodeKind.LoopCtl ||

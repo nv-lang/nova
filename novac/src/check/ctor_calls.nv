@@ -41,7 +41,7 @@ import ../sem.{Def}
 /// to someone who wrote a legal program.
 fn Checker mut @record_newtype_ctor(e Node, kids []Node, type_id TyId) -> () {
     if !is_ty(type_id) {
-        @report_first_leaf_of(kids, "outside the subset: this name is not a callable novac knows")
+        @report_first_leaf_of(kids, UNKNOWN_CALLABLE_MSG)
         return
     } else {
         // A type the registry holds: which KIND decides the rest.

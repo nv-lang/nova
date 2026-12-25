@@ -4,12 +4,14 @@
 // and the unclosed windows around it. Its own file: parse_test.nv stands at
 // the 1000-line limit; a folder is one module, so the shape helpers
 // (`first_of_kind`, `count_err`, `roundtrip`, `branch_children_of`,
-// `leaf_kind_of`) are shared with it.
+// `leaf_kind_of`) are shared with it. The CLOSURE-FULL literal (D22,
+// `fn(x int) -> int => x`, `@typed_closure_lit`) is read here too, for the
+// same reason: its reader lives beside the light one in closure.nv.
 
 module novac.parse
 
 import ../lex.{lex, TokenKind}
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, tree_reserialize}
 
 /// Every source is one function body around `src`; the shape questions are
 /// asked of the tree that comes back.
@@ -138,5 +140,232 @@ test "D43: statements share the trailing brace and keep their separators" {
         ro f = parse(lex(around(src)))
         assert(count_of_kind(f, NodeKind.Block) == count_of_kind(parse(lex(around("b"))), NodeKind.Block) + 1)
         assert(count_of_kind(f, NodeKind.BindStmt) == 2, "outer binding and inner binding")
+    }
+}
+/// Read `src` as ONE typed closure straight through the reader. Every byte
+/// must come back, and the cursor must stand on the end of input: a caller
+/// handing over a broken form gets the tree with its recovery nodes.
+fn typed_read(src str) -> Node {
+    mut p = Cursor { toks: lex(src), i: 0, in_interrupt_arm: false, no_ctor: false,
+                     next_id: 0, depth: 0, depth_told: false }
+    ro n = p.typed_closure_lit()
+    assert(p.at_eof(), "the reader stopped early or ran past the end: ${src}")
+    assert(tree_reserialize(n) == src, "bytes lost: ${src}")
+    n
+}
+
+/// The child at `at`; out of range is a leaf, so the caller's own kind
+/// assertion fails at its own line.
+fn child_at(n Node, at int) -> ro Node {
+    ro ck = branch_children_of(n)
+    if at < ck.len() { return ck[at] }
+    n
+}
+
+/// The lexeme of a DIRECT leaf child; a branch child answers empty.
+fn leaf_text_at(n Node, at int) -> str => leaf_text_of(child_at(n, at))
+
+/// Every leaf's bytes of a node, in order (a type reference may be several leaves).
+fn own_text(n Node) -> str {
+    mut s = leaf_text_of(n)
+    for k in branch_children_of(n) {
+        s = "${s}${own_text(k)}"
+    }
+    s
+}
+
+/// How many direct children of this kind the node holds.
+fn own_count(n Node, kind NodeKind) -> int {
+    mut c = 0
+    for k in branch_children_of(n) {
+        if k.kind_of() == kind { c += 1 }
+    }
+    c
+}
+
+/// The first direct child of this kind; a missing one answers a leaf, so
+/// the caller's own kind assertion fails at its own line.
+fn own_of_kind(n Node, kind NodeKind) -> ro Node {
+    for k in branch_children_of(n) {
+        if k.kind_of() == kind { return k }
+    }
+    n
+}
+
+test "typed closure (D22): the canon forms read whole -- types, modes, effects and the return type stay in the tree" {
+    // THE EFFECT ROW between the parameters and the arrow, one EffectItem each:
+    // `[fn, (, Param[req, Request], ), EffectItem[Db], EffectItem[Log], RetType[->, Response], Block]`.
+    ro eff = typed_read("fn(req Request) Db Log -> Response { process(req) }")
+    assert(is_typed_closure(eff), "the typed literal is not told from the light one")
+    ro ek = branch_children_of(eff)
+    assert(ek.len() == 8, "the literal's children ${ek.len()}")
+    assert(leaf_kind_of(child_at(eff, 0)) == TokenKind.KwFn, "the opener is `fn`")
+    assert(leaf_kind_of(child_at(eff, 1)) == TokenKind.LParen, "the parameter list opens")
+    assert(leaf_kind_of(child_at(eff, 3)) == TokenKind.RParen, "the parameter list closes")
+    assert(own_count(eff, NodeKind.Param) == 1, "one parameter")
+    assert(own_text(own_of_kind(eff, NodeKind.Param)) == "reqRequest", "the parameter's name and type")
+    assert(own_count(eff, NodeKind.EffectItem) == 2, "two effects, one EffectItem each")
+    assert(child_is_of(eff, 4, NodeKind.EffectItem) && child_is_of(eff, 5, NodeKind.EffectItem), "the effects' slots")
+    assert(own_text(child_at(eff, 4)) == "Db", "the first effect")
+    assert(own_text(child_at(eff, 5)) == "Log", "the second effect")
+    assert(child_is_of(eff, 6, NodeKind.RetType), "the return type's slot")
+    ro rt = child_at(eff, 6)
+    assert(leaf_kind_of(child_at(rt, 0)) == TokenKind.Arrow, "the arrow of the return type")
+    assert(own_text(child_at(rt, 1)) == "Response", "the return type")
+    assert(child_is_of(eff, 7, NodeKind.Block), "the body is last and is a block")
+    assert(count_err(eff) == 0, "a canon form carries no recovery: ${count_err(eff)}")
+
+    // THE EXPRESSION BODY (D40): `=> expr` is an FnExprBody, the arrow its first leaf.
+    ro expr = typed_read("fn(x int) -> int => x * 2")
+    ro xk = branch_children_of(expr)
+    assert(xk.len() == 6, "the literal's children ${xk.len()}")
+    assert(child_is_of(expr, 5, NodeKind.FnExprBody), "the body is an expression body")
+    ro fb = branch_children_of(child_at(expr, 5))
+    assert(fb.len() == 2, "the arrow and the expression ${fb.len()}")
+    assert(leaf_kind_of(fb[0]) == TokenKind.FatArrow, "the body arrow")
+    assert(fb[1].kind_of() == NodeKind.Bin, "the expression itself")
+    // THE PARAMETER keeps its name and its type: `[x, int]`.
+    assert(own_text(own_of_kind(expr, NodeKind.Param)) == "xint", "the parameter's name and type")
+    assert(count_err(expr) == 0, "the canon form carries no recovery")
+
+    // TWO PARAMETERS and a block body with a statement of its own. The comma
+    // is the first parameter's LAST leaf (`@fn_decl`'s shape).
+    ro two = typed_read("fn(x int, y int) -> int { ro z = x + y; z * 2 }")
+    assert(own_count(two, NodeKind.Param) == 2, "two parameters")
+    assert(own_text(child_at(two, 2)) == "xint," && own_text(child_at(two, 3)) == "yint", "both parameters, whole")
+    assert(own_count(two, NodeKind.RetType) == 1, "one return type")
+    assert(child_is_of(two, 6, NodeKind.Block), "the block body")
+    assert(count_of_kind(two, NodeKind.BindStmt) == 1, "the body's own statement")
+    assert(count_err(two) == 0, "the block form carries no recovery")
+
+    // THE RETURN TYPE may be the omitted `()`; the effect row stays.
+    ro void = typed_read("fn(s str) Log { Log.info(s) }")
+    assert(own_count(void, NodeKind.RetType) == 0, "no written return type, no RetType")
+    assert(own_count(void, NodeKind.EffectItem) == 1, "one effect")
+    assert(branch_children_of(void).len() == 6, "fn ( Param ) EffectItem Block: ${branch_children_of(void).len()}")
+    assert(count_err(void) == 0, "the effect-only form carries no recovery")
+
+    // NEITHER a return type nor an effect row; NULLARY, no parameter at all.
+    ro none = typed_read("fn() {}")
+    assert(branch_children_of(none).len() == 4, "fn ( ) Block: ${branch_children_of(none).len()}")
+    assert(own_count(none, NodeKind.Param) == 0, "a nullary literal has no parameter")
+    assert(count_err(none) == 0, "the bare form carries no recovery")
+
+    // A PARAMETER TYPE of the language's harder shapes: a slice, a generic,
+    // a function type with its own arrow.
+    ro hard = typed_read("fn(xs []int, m Map[int,str], f fn(int) -> bool) -> int => 1")
+    assert(own_text(child_at(hard, 2)) == "xs[]int," && own_text(child_at(hard, 3)) == "mMap[int,str]," &&
+           own_text(child_at(hard, 4)) == "ffn(int)->bool", "the harder parameter types")
+    assert(count_err(hard) == 0, "the harder types carry no recovery")
+}
+
+/// Is the child at `at` of this kind?
+fn child_is_of(n Node, at int, kind NodeKind) -> bool => child_at(n, at).kind_of() == kind
+
+test "typed closure (D22): a parameter's MODE is the parameter's own leaf, before its name and its type" {
+    for mode in []str.of("mut", "ro", "consume") {
+        ro n = typed_read("fn(${mode} v int) -> int => v")
+        ro p = own_of_kind(n, NodeKind.Param)
+        assert(p.kind_of() == NodeKind.Param, "no parameter under the mode ${mode}")
+        ro pk = branch_children_of(p)
+        assert(pk.len() == 3, "mode, name, type under ${mode}: ${pk.len()}")
+        assert(leaf_text_of(pk[0]) == mode, "the mode ${mode}")
+        assert(leaf_text_of(pk[1]) == "v", "the name under ${mode}")
+        assert(own_text(pk[2]) == "int", "the type under ${mode}")
+        assert(count_err(n) == 0, "the mode ${mode} is the language's own")
+    }
+    // A mode on one parameter does not leak to its neighbour.
+    ro mixed = typed_read("fn(mut a int, b int) -> int => a + b")
+    assert(own_text(child_at(mixed, 2)) == "mutaint," && own_text(child_at(mixed, 3)) == "bint",
+           "the first carries its mode, the second none")
+    assert(count_err(mixed) == 0, "a mixed parameter list is legal")
+}
+
+test "typed closure (D22): a parameter without a type is named -- `fn(x, y)` is the rejected typeless form" {
+    ro n = typed_read("fn(x, y) => x")
+    ro p1 = own_of_kind(n, NodeKind.Param)
+    // `[x, <gap>, ,]`: the name, the type's zero-width gap, the separator.
+    assert(branch_children_of(p1).len() == 3, "the first parameter's children ${branch_children_of(p1).len()}")
+    assert(child_is_of(p1, 1, NodeKind.Err), "the missing type of the first parameter")
+    assert(count_err(n) == 2, "one gap per typeless parameter: ${count_err(n)}")
+    // A mode does not excuse the type: the gap follows the name.
+    ro m = typed_read("fn(mut v) => v")
+    assert(count_err(m) == 1, "the type after a mode and a name: ${count_err(m)}")
+    // The light literal stays the place for bare names: no gap there.
+    mut light = Cursor { toks: lex("|x, y| x"), i: 0, in_interrupt_arm: false, no_ctor: false,
+                         next_id: 0, depth: 0, depth_told: false }
+    ro l = light.closure_lit()
+    assert(light.at_eof() && count_err(l) == 0, "the light literal's bare names are legal")
+    assert(!is_typed_closure(l), "a pipe literal answers typed")
+}
+
+test "typed closure (D22): a `throw` bottom is a block body, as on a named fn (D25)" {
+    ro n = typed_read("fn() -> int => throw \"no\"")
+    ro body = child_at(n, 4)
+    assert(body.kind_of() == NodeKind.Block, "the bottom expression's body")
+    assert(leaf_kind_of(child_at(body, 0)) == TokenKind.FatArrow, "the arrow opens the body")
+    assert(count_err(n) == 0, "a bottom expression is legal")
+}
+
+test "typed closure (D22): the typed literal is not the light one, and nothing else answers typed" {
+    assert(!is_typed_closure(first_of_kind(parse(lex("fn f() {}")), NodeKind.FnDecl)), "a declaration answers typed")
+    ro call = first_of_kind(parse(lex("fn f(b Box) -> int => h(|x| x)")), NodeKind.Call)
+    assert(!is_typed_closure(first_of_kind(call, NodeKind.ClosureLit)), "a light literal in an argument answers typed")
+    assert(is_typed_closure(typed_read("fn() {}")), "a typed literal does not answer typed")
+}
+
+test "typed closure (D22): a broken form is named, loses no byte, and returns" {
+    // Every run RETURNS (this test finishing is the proof against a loop),
+    // reserializes to its source, and carries at least one recovery node.
+    for src in []str.of(
+        "fn(x int) -> int",            // the body is missing
+        "fn(x int)",                  // no return type and no body
+        "fn x int) => x",             // the parameter list never opened
+        "fn(x int -> int => x",       // the parameter list never closed
+        "fn(x int) ??? { x }",        // junk between the signature and the body
+        "fn(x int) -> int { x + 1",   // the body brace never closes
+        "fn(x int) -> int {",         // the body brace opens, then input ends
+        "fn(",                        // the list opens, then input ends
+        "fn",                         // the keyword alone
+        "fn() -> int =>",             // the arrow, then the end of input
+        "fn(x int) Db ->",            // the arrow of the return type, nothing after
+        "fn(uninit v int) => v",      // uninit is not a parameter mode
+        "fn(a int b int) => a",       // missing parameter separator
+        "fn(mut) {}",                 // a mode without its parameter
+        "fn(consume) -> int => 1") {  // the other contextual mode, nameless
+        ro n = typed_read(src)
+        assert(count_err(n) > 0, "nothing names the loss: ${src}")
+        assert(is_typed_closure(n), "a broken literal is still the typed form: ${src}")
+    }
+    // A TOKEN THAT CLOSES THE ENCLOSING FORM is not the literal's to take:
+    // the reader stops on it and leaves it for the caller.
+    for rest in []str.of(")", "}", "]", ",", ";", " fn g() {}") {
+        mut p = Cursor { toks: lex("fn(x int) -> int${rest}"), i: 0, in_interrupt_arm: false, no_ctor: false,
+                         next_id: 0, depth: 0, depth_told: false }
+        ro n = p.typed_closure_lit()
+        assert(count_err(n) > 0, "the missing body is not named before `${rest}`")
+        assert(tree_reserialize(n) == "fn(x int) -> int", "the literal took bytes before `${rest}`")
+        assert(!p.at_eof(), "the literal ran to the end of input before `${rest}`")
+    }
+}
+
+test "shape: a method call with type arguments is a call over its name -- dotted and implicit receiver (D38)" {
+    // Only `(` after the bracket run says type arguments; any other bracket after a member stays an Index (#676).
+    ro srcs = []str.of("fn f(e any) -> () { if Some(n) = e.try_as[int]() { g(n) } }",
+                       "fn f(e any) -> () { @try_as[str]() }", "fn f(r R) -> () { r.m[int, str](1).n() }",
+                       "fn f(r R) -> () { id[int](7) }")
+    ro callees = []NodeKind.of(NodeKind.FieldAccess, NodeKind.SelfField, NodeKind.FieldAccess, NodeKind.LeafNode)
+    ro args = []int.of(0, 0, 1, 1)
+    for i in 0..srcs.len() {
+        ro f = parse(lex(srcs[i]))
+        assert(count_err(f) == 0 && roundtrip(srcs[i]), srcs[i])
+        ro ck = branch_children_of(first_of_kind(f, NodeKind.Call))
+        assert(ck.len() == 4 + args[i] && ck[0].kind_of() == callees[i] && ck[1].kind_of() == NodeKind.Generics &&
+               leaf_kind_of(ck[2]) == TokenKind.LParen, "generic case ${i} count ${ck.len()}")
+    }
+    for src in []str.of("fn f(r R) -> () { h.datas[i].len() }", "fn f(r R) -> () { r.m[int] }") {
+        ro f = parse(lex(src))
+        assert(count_err(f) == 0 && roundtrip(src), src)
+        assert(first_of_kind(f, NodeKind.Call).kind_of() != NodeKind.Call, "an index stays an index: ${src}")
     }
 }

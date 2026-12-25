@@ -11,3 +11,12 @@ test "a stack capture cannot escape before shared cell lowering" {
     ro (good, _) = compile_to_c("fn main() Io -> () {\n mut n = 40\n ro inc = || { n += 1 }\n inc()\n inc()\n println(n)\n}", std_decls())
     assert(good.len() == 0, messages(good))
 }
+
+test "full closure parameter and result types survive lowering" {
+    ro std = std_decls()
+    ro (ok, c) = compile_to_c("fn main() {\n ro f = fn(x int) -> int => x * 2\n println(f(7))\n}", std)
+    assert(ok.len() == 0, messages(ok))
+    assert(c.contains("novac_lambda_"), "the typed closure has a body")
+    ro (bad, none) = compile_to_c("fn main() {\n ro f = fn(x int) -> bool => x * 2\n println(f(7))\n}", std)
+    assert(bad.len() > 0 && none == "", "a mismatched return must be refused")
+}

@@ -309,19 +309,15 @@ fn Cursor mut @primary() -> Node {
             continue
         }
         if @peek() == TokenKind.LBracket {
-            // AN INDEX EXPRESSION HAS A NODE NOW (274.5 wave B8). Until this
-            // wave `[` after an expression fell into the array-literal branch
-            // of `@atom`, and 35 of the census's 56 "array literal only as a
-            // binding initializer" marks were index expressions wearing the
-            // wrong refusal. The parser reads the language; whether the subset
-            // COMPILES the form is check's question, answered by name.
+            // AN INDEX EXPRESSION HAS A NODE NOW (274.5 wave B8). Until this wave `[` after an expression
+            // fell into `@atom`'s array-literal branch, and 35 of the census's 56 "array literal only as a
+            // binding initializer" marks were index expressions wearing the wrong refusal. The parser reads
+            // the language; whether the subset COMPILES the form is check's question, answered by name.
             //
-            // `@peek_same_line()` gates the loop's ENTRY (registry #1232):
-            // D49 rule 3 tolerates a newline before `.` and `?` by name only
-            // -- `[` is not on that list, so a `[` starting the next
-            // statement (a match arm's slice pattern, or any statement
-            // beginning with an array/index form) must not glue onto this
-            // atom's trailing expression as an index.
+            // `@peek_same_line()` gates the loop's ENTRY (registry #1232): D49 rule 3 tolerates a newline
+            // before `.` and `?` by name only -- `[` is not on that list, so a `[` starting the next
+            // statement (a match arm's slice pattern, or any statement beginning with an array/index
+            // form) must not glue onto this atom's trailing expression as an index.
             mut ik = []Node.of(e, @take()) // recv, '['
             ik.push(@expr())
             @push_expected(ik, TokenKind.RBracket)
@@ -341,17 +337,24 @@ fn Cursor mut @primary() -> Node {
             kids.push(e)
             kids.push(@take())
         }
-        // A NUMBER after the dot is a tuple projection (`t.0` -- D123 spells
-        // it so, and the checker judges the owner). The parser reads the
-        // language; whether the subset compiles the form is check's question,
-        // exactly as with Index (wave B8).
+        // A NUMBER after the dot is a tuple projection (`t.0` -- D123 spells it so, and the checker
+        // judges the owner). The parser reads the language; whether the subset compiles the form is
+        // check's question, exactly as with Index (wave B8).
         if @peek() == TokenKind.IntLit {
             kids.push(@take())
             e = @node(NodeKind.FieldAccess, kids)
             continue
         }
         @push_expected(kids, TokenKind.Ident)
-        if @peek() == TokenKind.LParen {
+        if @peek() == TokenKind.LBracket && @peek_same_line() && @after_bracket_run() == TokenKind.LParen {
+            // A METHOD CALL WITH TYPE ARGUMENTS, `err.try_as[str]()` (D38): the callee is the `.name`
+            // member the brackets qualify, then the Generics node -- the `Call(callee, Generics, '(',
+            // ...)` shape `id[int](7)` has, so no positional reader of MethodCall meets a new slot.
+            // Only `(` after the run says type arguments: `h.datas[i].len()` keeps its Index (#676).
+            mut ck = []Node.of(@node(NodeKind.FieldAccess, kids), @turbofish(), @take())
+            @call_args(ck)
+            e = @node(NodeKind.Call, ck)
+        } else if @peek() == TokenKind.LParen {
             kids.push(@take())
             @call_args(kids)
             e = @node(NodeKind.MethodCall, kids)
@@ -598,6 +601,7 @@ fn Cursor mut @ctor_fields(mut kids []Node) -> () {
 
 /// Parse a literal, match, array/record constructor, call or name; recover otherwise.
 fn Cursor mut @atom() -> Node {
+    if @peek() == TokenKind.KwFn && @peek(skip: 1) == TokenKind.LParen { return @typed_closure_lit() }
     if @peek() == TokenKind.KwUnsafe && @peek(skip: 1) == TokenKind.LBrace {
         // `unsafe { ... }` is an EXPRESSION whose value is the tail of its body
         // (D216 s8). The body is taken by `@block()` deliberately: left to the
@@ -777,6 +781,14 @@ fn Cursor mut @atom() -> Node {
     // children's KINDS instead of their positions. Righter in the limit (K6),
     // but it touches all eight readers at once, and mixing that with a wave
     // that changes what parses puts two risks in one merge.
+    // The same call WITH TYPE ARGUMENTS, `@try_as[str]()`: the callee is the `@name` member the
+    // brackets qualify, then the Generics node -- the shape a dotted receiver has in the postfix loop.
+    if @peek() == TokenKind.At && @peek(skip: 1) == TokenKind.Ident && @peek(skip: 2) == TokenKind.LBracket &&
+       @peek_same_line(skip: 2) && @after_bracket_run() == TokenKind.LParen {
+        mut ck = []Node.of(@node(NodeKind.SelfField, []Node.of(@take(), @take())), @turbofish(), @take())
+        @call_args(ck)
+        return @node(NodeKind.Call, ck)
+    }
     if @peek() == TokenKind.At && @peek(skip: 1) == TokenKind.Ident &&
        @peek(skip: 2) == TokenKind.LParen {
         ro self_leaf = @missing_of(TokenKind.At)
@@ -801,15 +813,14 @@ fn Cursor mut @atom() -> Node {
     // pattern position reads the same form through it (registry 1556).
     if @peek() == TokenKind.StrFrag { return @interp_str() }
     // `[]int.of(1, 2)` starts with the ONE-token `[]` since 2026-08-17; the
-    // non-empty literal still opens with a bare `[`. Both are array literals
-    // and both enter here.
+    // non-empty literal still opens with a bare `[`. Both are array literals and both enter here.
     if @peek() == TokenKind.EmptyBrackets {
         mut kids = []Node.of(@take())
         // THE TYPED LITERAL `[]int.of(7, 8)` is ONE node (sub-plan L). Until
         // 2026-08-26 the `[]` was a literal on its own and `int.of(7, 8)` fell
-        // out as a second statement -- two diagnostics for one form, the cascade
-        // class. The element type, the constructor's name and the arguments are
-        // all children of the literal now, and check reads each by its slot.
+        // out as a second statement -- two diagnostics for one form, the cascade class. The element
+        // type, the constructor's name and the arguments are all children of the literal now, and check
+        // reads each by its slot.
         // THE HEAD STANDS ON THE `[]`'S OWN LINE (D49: a newline is the
         // statement separator, and nothing in its list of exceptions covers a
         // name after `[]`). Without the line question `[]` at the end of a
@@ -898,12 +909,10 @@ fn Cursor mut @atom() -> Node {
             // E2-b2 refuses the bare form anyway), so `(` and only `(` says
             // "type arguments".
             //
-            // `@peek_same_line()` (registry #1232 and its sibling on `(`):
-            // a `[` opening the NEXT statement -- a match arm's pattern, or
-            // any statement starting with an index/array form -- must not
-            // glue onto this name as an index just because it is the next
-            // token; D49 rule 3 tolerates a newline before `.` and `?` by
-            // name only, `[` is not on that list.
+            // `@peek_same_line()` (registry #1232 and its sibling on `(`): a `[` opening the NEXT
+            // statement -- a match arm's pattern, or any statement starting with an index/array
+            // form -- must not glue onto this name as an index just because it is the next token;
+            // D49 rule 3 tolerates a newline before `.` and `?` by name only, `[` is not on that list.
             mut ik = []Node.of(@node(NodeKind.Name, []Node.of(name)), @take()) // recv, '['
             // A LIST, not one expression, and that is the whole of wave B10's
             // dispatch decision. `xs[0].len()` and `HashMap[str, int].new()`
@@ -911,18 +920,16 @@ fn Cursor mut @atom() -> Node {
             // tell an index from a type application; only what the left name
             // RESOLVES TO can, and resolution is the checker's root, not the
             // parser's (`naming a type is the registry's answer`, above).
-            // So the run is read losslessly and judged by name later
-            // (`check/binds.nv:405`, `@type_index`). Before
-            // this, the comma alone cost four refusals from one line.
+            // So the run is read losslessly and judged by name later (`check/binds.nv:405`,
+            // `@type_index`). Before this, the comma alone cost four refusals from one line.
             @index_item(ik)
             while @peek() == TokenKind.Comma {
                 ik.push(@take())
                 @index_item(ik)
             }
             @push_expected(ik, TokenKind.RBracket)
-            // The postfix loop of the CALLER picks the chain up from here
-            // (`xs[0].len()` nests this node as a receiver), the same way it
-            // does for every other atom.
+            // The postfix loop of the CALLER picks the chain up from here (`xs[0].len()` nests
+            // this node as a receiver), the same way it does for every other atom.
             return @node(NodeKind.Index, ik)
         }
         if @peek() == TokenKind.LBracket && @peek_same_line() {
@@ -932,11 +939,9 @@ fn Cursor mut @atom() -> Node {
             // there is no inference, and the order of the arguments IS the
             // whole mapping to the declaration's type parameters.
             //
-            // `@peek_same_line()`: reached when the Index check above did
-            // not fire either because the disambiguator said turbofish OR
-            // because a newline preceded the `[` -- the second case is NOT
-            // a turbofish either, it is the start of the next statement, so
-            // the same guard applies here too.
+            // `@peek_same_line()`: reached when the Index check above did not fire either because
+            // the disambiguator said turbofish OR because a newline preceded the `[` -- the second case
+            // is NOT a turbofish either, it is the start of the next statement, so the same guard applies.
             mut kids = []Node.of(name, @turbofish())
             if @peek() == TokenKind.LParen {
                 kids.push(@take())

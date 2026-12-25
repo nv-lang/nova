@@ -2,25 +2,26 @@
 // novac/src/parse/closure.nv -- the CLOSURE-LIGHT literal (D22) and the
 // SUPERVISED form's reader (the supervised-value wave: D414 §4, D449).
 //
-// Donor: none -- both forms are the language's own (D22, D13/D449).
-// Role: layer 2 -- two contextual forms read whole so the tree tells the
-//   truth about what was written; the shape walk and the typist judge them.
-// Used by: parse/expr.nv (@atom: a leading `|`/`||`, and `supervised` in
-//   value position) and parse/stmt.nv (the supervised statement door).
+// Donor: none -- the forms are the language's own (D22, D13/D449).
+// Role: layer 2 -- the closure forms read whole so the tree tells the truth
+//   about what was written; the shape walk and the typist judge them.
+// Used by: parse/expr.nv (@atom: a leading `|`/`||`, `fn(` in value
+//   position, and `supervised` in value position) and parse/stmt.nv (the
+//   supervised statement door).
 // Guarded by: check-novac-file-size.py (this file exists because expr.nv
 //   had no honest room for the readers), the reserialize property in
 //   parse_test.nv (every token the forms write is a child).
 //
 // A co-equal file of module `novac.parse` (folder = one module), cut by
 // MEANING under decision 12: expr.nv keeps the precedence climb and the
-// generic atom reader; this file keeps the two atoms that carry a BODY
+// generic atom reader; this file keeps the atoms that carry a BODY
 // introduced by a contextual marker -- like `match` they interrupt the
 // ordinary expression grammar.
 
 module novac.parse
 
 import ../lex.{TokenKind}
-import ../builtins.{SUPERVISED_WORD}
+import ../builtins.{SUPERVISED_WORD, THROW_WORD}
 import ../tree.{Node, NodeKind}
 
 /// A CLOSURE-LIGHT literal (D22): `|a, b| expr`, `|e| { ... }`, or `|| expr`.
@@ -77,6 +78,139 @@ fn Cursor mut @closure_lit(trailing bool = false) -> Node {
         kids.push(@expr())
         @no_ctor = saved
     }
+    @node(NodeKind.ClosureLit, kids)
+}
+
+/// Where junk between a typed closure's signature and its body stops. The
+/// signature's own stops (`is_signature_stop`) name a DECLARATION's
+/// neighbourhood; a closure stands inside an expression, so the tokens that
+/// close the ENCLOSING form stop the bucket too -- a closer, a separator --
+/// or `g(fn(x int) junk, 2)` would carry the call's `,` and `2` away.
+fn typed_closure_body_stop(k TokenKind) -> bool =>
+    is_signature_stop(k) || is_terminator(k) ||
+    k == TokenKind.Comma || k == TokenKind.Semicolon
+
+/// Is `n` a closure-FULL literal -- the node `@typed_closure_lit` built?
+/// The tree has one closure kind for both D22 forms, and they are told
+/// apart by the opener: `fn` is the typed form, `|`/`||` the light one.
+/// The typed node carries `Param`
+/// branches with their types and modes, `EffectItem`s and a `RetType`, and
+/// the light shape walk (params as bare Ident leaves between pipes) does not
+/// describe it.
+fn is_typed_closure(n Node) -> bool {
+    if n.kind_of() != NodeKind.ClosureLit { return false }
+    match n {
+        Leaf(_) => false
+        Branch { children, .. } => {
+            if children.len() == 0 { return false }
+            match children[0] {
+                Leaf(t) => t.kind == TokenKind.KwFn
+                Branch { .. } => false
+            }
+        }
+    }
+}
+
+/// The CLOSURE-FULL literal (D22), whole: `fn(params) Effects -> Type body`
+/// -- a named fn without the name, read by the signature's own doors
+/// (`@push_param_decl`, `@type_ref`) so a parameter keeps its MODE, its name
+/// and its TYPE, the effect row stays one `EffectItem` per effect and the
+/// return type its `RetType`. Children: the `fn` leaf, `(`, one `Param` per
+/// parameter, `)`, `EffectItem`s, an optional `RetType`, then the body LAST
+/// -- a `FnExprBody` for `=> expr` (a `throw` bottom: a `Block`) or a
+/// `Block` for `{ ... }`, the named fn's two shapes (D40).
+///
+/// The node is a ClosureLit whose opener is `fn`; `is_typed_closure` is the
+/// one question that tells it from the light literal. It is NOT the light
+/// shape: nothing here may go through `@closure_lit`, whose params are bare
+/// names. The signature is the literal's OWN (D22: the typed form is "full"
+/// by signature), so no context is asked for it and none may re-type it as
+/// a light closure.
+///
+/// The door fires on `fn` followed by `(` (the caller's test). A bodyless
+/// literal must not reach the checker unrefused: the zero-width marker, the
+/// if/while discipline for a missing body. Garbage between the signature and
+/// the body collects into ONE Err branch and stops at the enclosing form's
+/// own closers (`typed_closure_body_stop`).
+fn Cursor mut @typed_closure_lit() -> Node {
+    mut kids = []Node.of(@take()) // `fn`
+    @push_expected(kids, TokenKind.LParen)
+    // The parameter loop is @fn_decl's, door for door: a parameter starts
+    // with its name or with a MODE, and two of the modes are keywords.
+    while @peek() == TokenKind.Ident || @at_mode_word() {
+        mut pk = []Node.new()
+        // Asked BEFORE the door moves the cursor: a mode is one leaf, the
+        // name (or its gap) one more. `@type_ref` answers an EMPTY list when
+        // no type stands there and leaves the refusal to the caller's grammar
+        // -- and this grammar's word is D22's: a closure-full parameter's
+        // type is REQUIRED (`fn(x, y)` is the rejected typeless overlap with
+        // `|...|`), so the gap is named here, the pointer door's own way.
+        ro has_mode = @at_mode_word()
+        ro base = if has_mode { 2 } else { 1 }
+        ro at = if has_mode { 1 } else { 0 }
+        ro named = @peek(skip: at) == TokenKind.Ident
+        @push_param_decl(pk, true)
+        if named && pk.len() == base {
+            pk.push(@error_node(TokenKind.Ident))
+        } else {
+            // The type was read, or there is no name to hang a type on.
+        }
+        if @peek() == TokenKind.Ident || @at_mode_word() {
+            pk.push(@error_node(TokenKind.Comma))
+        } else {
+            @push_if(pk, TokenKind.Comma)
+        }
+        kids.push(@node(NodeKind.Param, pk))
+    }
+    @push_expected(kids, TokenKind.RParen)
+    // The effect row: everything between `)` and `->` (or the body) that
+    // starts like a type, one EffectItem sibling per effect. An omitted row
+    // is the empty row (D22, the 2026-12-01 amendment) -- nothing is built.
+    while @peek() == TokenKind.Ident {
+        kids.push(@node(NodeKind.EffectItem, @type_ref()))
+    }
+    if @peek() == TokenKind.Arrow {
+        mut rt = []Node.of(@take())
+        rt.append(@type_ref(qualified: true))
+        kids.push(@node(NodeKind.RetType, rt))
+    } else {
+        // The result is the omittable `()`: the omission stays visible.
+    }
+    if @peek() != TokenKind.LBrace && @peek() != TokenKind.FatArrow {
+        mut junk = []Node.new()
+        while !@at_eof() && !typed_closure_body_stop(@peek()) {
+            junk.push(@take())
+        }
+        if junk.len() > 0 {
+            kids.push(@node(NodeKind.Err, junk))
+        } else {
+            // The bucket stopped at once: an Err with no leaf is a
+            // diagnostic with no position (274.3/F15), so no node is built.
+        }
+    } else {
+        // The cursor already stands on a body form.
+    }
+    // The body brace is THIS reader's by construction -- the door fires on
+    // `fn (` -- so the constructor restriction that guards an ambiguous `{`
+    // is lifted for the body, the light literal's own discipline.
+    ro saved = @no_ctor
+    @no_ctor = false
+    if @peek() == TokenKind.FatArrow {
+        mut ek = []Node.of(@take())
+        if @peek_ident(THROW_WORD) {
+            // D25: a bottom expression has no return value to place.
+            ek.push(@stmt())
+            kids.push(@node(NodeKind.Block, ek))
+        } else {
+            ek.push(@expr())
+            kids.push(@node(NodeKind.FnExprBody, ek))
+        }
+    } else if @peek() == TokenKind.LBrace {
+        kids.push(@block())
+    } else {
+        kids.push(@error_node(TokenKind.FatArrow))
+    }
+    @no_ctor = saved
     @node(NodeKind.ClosureLit, kids)
 }
 

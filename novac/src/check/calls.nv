@@ -65,7 +65,7 @@ fn Checker mut @refuse_free_call(kids []Node, cname str, key []ArgSpec) -> () {
         return
     }
     if !@res.has_name(cname) {
-        @report_first_leaf_of(kids, "outside the subset: this name is not a callable novac knows")
+        @report_first_leaf_of(kids, UNKNOWN_CALLABLE_MSG)
         return
     } else {
         // The name is known, so the cause is the shape of the call.
@@ -552,8 +552,7 @@ fn Checker mut @record_free_callee(e Node, kids []Node, row FnRow, key []ArgSpec
     ro given = generic_names(kids)
     if want == 0 {
         if given.len() > 0 {
-            @report_first_leaf_of(kids,
-                "outside the subset: type arguments on a function that declares none")
+            @reject_first_leaf_of(kids, "type arguments on a function that declares none")
         } else {
             ro pfd = @ctx.fns.rows[raw_row(row)]
             @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), []TyId.new(),
@@ -726,6 +725,10 @@ fn Checker mut @record_arg_types(kids []Node, from int) -> () {
 /// reason and with the same property: it reads its own children and answers for the node.
 fn Checker mut @type_free_call(e Node) -> () {
     ro kids = branch_children(e)
+    if kids[0].kind_of() == NodeKind.FieldAccess || kids[0].kind_of() == NodeKind.SelfField {
+        @report_first_leaf_of(kids, "outside the subset: method calls with explicit type arguments need method specialization (E2-b3, D38)")
+        return
+    }
     if kids[0].kind_of() == NodeKind.Paren {
         @type_group_call(e, kids)
         // SILENT-OK: local_call.nv records the grouped call or reports a diagnostic.

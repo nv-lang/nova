@@ -20,6 +20,8 @@
 
 module novac.emit_c
 
+import ../sem.{param_name_at}
+
 import ../tree.{Node, NodeKind, raw_node}
 import ../diag.{ice}
 import ../lex.{TokenKind}
@@ -112,8 +114,16 @@ fn closure_param_names(lit Node) -> []str {
         ro c = kids[i]
         // A contextual interrupt after the closing pipe belongs to the body.
         if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Pipe { break }
-        if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Ident {
-            out.push(leaf_text(c))
+        if c.kind_of() != NodeKind.Param &&
+            !(c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Ident) { continue }
+        ro name = if c.kind_of() == NodeKind.Param {
+            ro pk = branch_children(c)
+            if Some(idx) = param_name_at(pk) { leaf_text(pk[idx]) } else { "" }
+        } else {
+            leaf_text(c)
+        }
+        if name != "" {
+            out.push(name)
         } else {
             // A Comma separator or the closing Pipe leaf: not a parameter.
         }
@@ -179,7 +189,8 @@ fn Emitter mut @emit_closure_fn(n int) -> () {
     ro params = closure_param_names(lit)
     ro caps = @out.captures_of(lit.id_of())
     ro kids = branch_children(lit)
-    ro body = kids[kids.len() - 1]
+    ro tail = kids[kids.len() - 1]
+    ro body = if tail.kind_of() == NodeKind.FnExprBody { branch_children(tail)[1] } else { tail }
     @body.append("static ${c_type(@ctx, ret)} novac_lambda_${@tag}${n}_body(void* _env_ptr")
     for i in 0..arity {
         ro pn = if i < params.len() { closure_c_param(params[i], i) } else { "_novac_p${i}" }

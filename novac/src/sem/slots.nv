@@ -684,7 +684,7 @@ export fn whilelet_init_at(kids []Node) -> int => 3
 /// The slot of the loop body block.
 export fn whilelet_body_at(kids []Node) -> int => 4
 
-/// The param count of a ClosureLit (D22, the supervised-value wave): the Ident
+/// Count declared Param nodes in full literals or the Ident
 /// leaves between the two Pipe leaves (a Comma separator is not a param), or 0
 /// for the `||` form (ONE PipePipe leaf, no params). The body is the LAST child
 /// (a Branch), never counted -- the loop stops before it. Allocates nothing:
@@ -698,7 +698,7 @@ export fn closure_param_count(n Node) -> int {
     mut cnt = 0
     for i in 1..kids.len() - 1 {
         ro c = kids[i]
-        if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Ident {
+        if c.kind_of() == NodeKind.Param || (c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Ident) {
             cnt += 1
         } else {
             // A Comma separator or the closing Pipe leaf: not a parameter.

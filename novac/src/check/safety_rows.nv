@@ -329,7 +329,11 @@ fn Checker mut @row_value(n Node, mut fl RowFlow, r int) -> RowTerm {
     if k == NodeKind.ClosureLit {
         ro saved = fl.report
         fl.report = false
-        mut marks = @row_walk(branch_children(n)[branch_children(n).len() - 1], fl, false, r)
+        // The expression returns from the closure, not the enclosing row.
+        ro kids = branch_children(n)
+        ro tail = kids[kids.len() - 1]
+        ro body = if tail.kind_of() == NodeKind.FnExprBody { branch_children(tail)[1] } else { tail }
+        mut marks = @row_walk(body, fl, false, r)
         fl.report = saved
         for cap in @chan.captures_of(n.id_of()) {
             if cap.by_ref {

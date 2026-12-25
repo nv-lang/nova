@@ -139,3 +139,19 @@ test "CONTROL: the blanket schema's edges keep the subset refusal -- no bound, a
     assert(errors[0].code == "E_NOVAC_SUBSET", messages(errors))
     assert(errors[1].message.contains("undeclared type name `NoSuch`"), messages(errors))
 }
+
+test "a method with type arguments cannot resolve as a free function" {
+    ro src = "fn read[T](x T) -> T => x\nfn main() {\n ro x = 1\n println(x.read[int](7))\n}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(messages(ds).contains("method calls with explicit type arguments"), messages(ds))
+    assert(c == "", "a qualified call cannot discard its receiver")
+}
+
+test "explicit type arguments require a generic declaration" {
+    ro head = "fn plain(x int) -> int => x\nfn main() {\n println("
+    ro (ok, output) = compile_to_c("${head}plain(7))\n}", std_decls())
+    assert(ok.len() == 0 && output != "", messages(ok))
+    ro (ds, c) = compile_to_c("${head}plain[int](7))\n}", std_decls())
+    assert(ds.len() == 1 && c == "", messages(ds))
+    assert(ds[0].code != "E_NOVAC_SUBSET" && ds[0].message.contains("declares none"), messages(ds))
+}

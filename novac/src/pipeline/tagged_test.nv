@@ -105,3 +105,62 @@ test "the pieces of a tagged template are decoded as ONE literal: the raw alphab
            "the common margin is trimmed, the rest kept: ${c2}")
     assert(!c2.contains("        a="), "the closing line's margin is not in the piece: ${c2}")
 }
+
+test "a tag is an ordinary callee: visible only through its import, refused BY NAME without it (D48, D29)" {
+    // L099 (examples/real_world/orm_decorators.nv) imports `Sql`, `Db`,
+    // `DbRow`, `DbError` from std.data.sql and writes `sql`...`` many times
+    // without importing the tag. The norm makes a tagged literal a call of
+    // an ordinary function, so the name meets the ordinary callee door: no
+    // tag is visible because its module has other members imported, and no
+    // tag is exempt from that door. The std stand-in exports the tag.
+    ro tag_decl = "module std.sqlem\nexport fn sql(parts []str, args []int) -> int {\n parts.len() + args.len()\n}\n"
+    mut decls = vec_std()
+    decls.push(tag_decl)
+    ro tag_call = "_sql__Vec_of_nova_str__Vec_of_nova_int__to_"
+
+    // POSITIVE IMPORT, both forms. The same two programs are the controls of
+    // the refusals below: with the tag imported nothing is refused, so a
+    // refusal without it is the missing name, never the literal.
+    ro imported = "import std.sqlem.{sql}\nfn main() {\n ro i = 1\n println(sql`SELECT * FROM users WHERE id = \${i}`)\n println(sql`SELECT 1`)\n}\n"
+    ro (ok, c) = compile_to_c(imported, decls)
+    assert(ok.len() == 0, messages(ok))
+    assert(c.contains("Vec____nova_str_static_new(2)") && c.contains("Vec____nova_int_static_new(1)"),
+           "the live form: two pieces, one slot value: ${c}")
+    assert(c.contains("Vec____nova_str_static_new(1)") && c.contains("\"SELECT 1\""), "the text-only form: ${c}")
+    mut tag_calls = 0
+    for piece in c.split("${tag_call}nova_int(_novac_tmp_t") { tag_calls += 1 }
+    assert(tag_calls == 3, "the tag is called once per literal, import or not: ${c}")
+
+    // NO IMPORT, the live form and the text-only form: each refused at the
+    // tag's own name, once -- the slots, the pieces and `println` add nothing.
+    ro live = "fn main() {\n ro i = 1\n println(sql`SELECT * FROM users WHERE id = \${i}`)\n}\n"
+    ro (d1, c1) = compile_to_c(live, decls)
+    assert(d1.len() == 1, messages(d1))
+    assert(d1[0].message.contains("`sql`"), "the refusal names the tag: ${messages(d1)}")
+    assert(!d1[0].message.contains("`println`") && !d1[0].message.contains("`i`"),
+           "no other name of the call is blamed: ${messages(d1)}")
+    assert(c1 == "", "a refused tag emits no C")
+
+    ro text_only = "fn main() {\n println(sql`SELECT 1`)\n}\n"
+    ro (d2, c2) = compile_to_c(text_only, decls)
+    assert(d2.len() == 1, messages(d2))
+    assert(d2[0].message.contains("`sql`"), "the text-only form is refused the same way: ${messages(d2)}")
+    assert(c2 == "", "a refused tag emits no C")
+
+    // A TAG IN AN ARGUMENT SLOT is the same call: `Db.query(sql`...`)` of L099
+    // is refused by the tag, not by the outer call.
+    ro nested = "fn take(n int) -> int {\n n\n}\nfn main() {\n println(take(sql`SELECT 1`))\n}\n"
+    ro (d3, _) = compile_to_c(nested, decls)
+    assert(d3.len() > 0, "an unimported tag is refused in an argument too")
+    assert(messages(d3).contains("`sql`") && !messages(d3).contains("`take`"), messages(d3))
+
+    // IMPORTING ANOTHER MEMBER of the tag's module is not importing the tag:
+    // the L099 shape itself.
+    ro typed_decl = "module std.sqlem\nexport type Sql { template str }\nexport fn sql(parts []str, args []int) -> int {\n parts.len() + args.len()\n}\n"
+    ro other = "import std.sqlem.{Sql}\nfn main() {\n ro q Sql = { template: \"SELECT 1\" }\n println(sql`SELECT 1`)\n println(q.template)\n}\n"
+    mut sibling = vec_std()
+    sibling.push(typed_decl)
+    ro (d4, _) = compile_to_c(other, sibling)
+    assert(d4.len() == 1, messages(d4))
+    assert(d4[0].message.contains("`sql`"), "a sibling import does not open the tag: ${messages(d4)}")
+}

@@ -788,3 +788,6 @@ fn unknown_callee_msg(cname str) -> str =>
 
 /// A source error even when the other operand would allow user arithmetic.
 const STR_PLUS_MSG = "E_STR_CONCAT_PLUS: string `+` is not part of the language. Use interpolation, explicit `.concat` or a `StringBuilder` with `.append` in a loop"
+
+/// Shared by constructor and ordinary call lookup after candidate resolution.
+const UNKNOWN_CALLABLE_MSG = "outside the subset: this name is not a callable novac knows (E2-b3)"

@@ -377,3 +377,46 @@ test "L099: a deferred operation name still refuses a wrong name and keeps ordin
     assert(on_point.len() == 1 && po == "", messages(on_point))
     assert(on_point[0].message.contains("no such method"), messages(on_point))
 }
+
+/// The `Db` shape (std.data.sql): an imported effect whose operations take a
+/// record and return a vector of records. The element is an imported value
+/// record, so no shell body of its vector exists.
+fn l099_db_program() -> str {
+    ro proxy = "fn proxy(real Effect[Feed]) -> Effect[Feed] => effect Feed {\n\
+ rows(n int) -> []Row => real.rows(n)\n\
+ count(q []Row) -> int => real.count(q)\n }\n"
+    ro main = "fn main() Io -> () {\n\
+ ro src = effect Feed { // Compile only.\n rows(n int) -> []Row { panic(\"empty source\") }\n\
+ count(q) -> int => q.len()\n }\n\
+ ro h = proxy(src)\n ro values = h.rows(8)\n\
+ with Feed = h { println(Feed.count(values)) }\n}\n"
+    "import std.sensor.{Feed}\n${proxy}${main}"
+}
+
+fn l099_db_decls(row str) -> []str {
+    mut decls = result_vec_std("mut data *mut T, mut len int, mut cap int")
+    decls.push("module std.v\nexport fn Vec[T] @len() -> int => @len\n")
+    decls.push("module std.sensor\n${row}\n")
+    decls.push("module std.sensor\nexport type Feed effect { fn rows(n int) -> []Row\n fn count(q []Row) -> int }\n")
+    decls
+}
+
+test "L099: an imported operation carries a vector of imported records in both directions" {
+    ro (ds, c) = compile_to_c(l099_db_program(), l099_db_decls("export type Row value { name str, tags []str }"))
+    assert(ds.len() == 0, messages(ds))
+    ro vec = "Nova_Vec____NovaValue_Row"
+    ro fwd_name = "typedef struct ${vec} ${vec};"
+    ro fwd = c.find(fwd_name) ?? -1
+    ro table_name = "} ${effect_vtable_c("Feed")};"
+    ro table = c.find(table_name) ?? -1
+    ro body_name = "struct ${vec} {\n    NovaValue_Row* data;"
+    ro body = c.find(body_name) ?? -1
+    assert(fwd >= 0 && table > fwd && body > table, "forward ${fwd}, table ${table}, body ${body}")
+    assert(c.contains(effect_op_dispatcher_c("Feed", "rows", direct: true)), c)
+    assert(c.contains(effect_op_dispatcher_c("Feed", "count")), c)
+    // An element the layout pass cannot rebuild (a plain record has no
+    // portable representation) still keeps its refusal.
+    ro (bad, out) = compile_to_c(l099_db_program(), l099_db_decls("export type Row { name str, tags []str }"))
+    assert(out == "", out)
+    assert(messages(bad).contains("has no runtime pieces"), messages(bad))
+}

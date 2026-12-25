@@ -706,8 +706,13 @@ fn Checker @effect_param_carried(t TyId) -> bool {
     if @ctx.tys.kind_of(t) == TypeKind.TkApp && @ctx.tys.arg_count(t) == 1 &&
         decl_of_ty(@ctx, t).name == SLICE_HEAD && @ctx.tys.is_concrete(t) {
         ro elem = @ctx.tys.arg(t, 0)
-        if !is_scalar_prim(@ctx.tys, elem) && !@effect_record(elem) { return false }
-        return @ctx.c_name_body_defined(c_struct(@ctx, t))
+        if is_scalar_prim(@ctx.tys, elem) { return @ctx.c_name_body_defined(c_struct(@ctx, t)) }
+        if !@effect_record(elem) { return false }
+        // A RECORD element names a program type (`Db.query -> []DbRow`), so
+        // no shell body of its vector exists to borrow. The emitter writes the
+        // struct beside the operation table (`@emit_local_effect`), as it does
+        // for a Result payload; the element's own layout is the condition.
+        return @dispatch_layout(elem)
     }
     @effect_record(t)
 }
@@ -745,6 +750,26 @@ fn Checker mut @request_dispatch(name str) -> () {
     if name == "" || @effect_is_local(name) { return }
     if !@can_import_dispatch(name) { return }
     @chan.local_effects.push(name)
+    @note_dispatch_layouts(name)
+}
+
+/// Register concrete vectors even if no constructor appears in the IR.
+fn Checker mut @note_dispatch_layouts(name str) -> () {
+    ro schema = @ctx.effects.def_of(name) ?? ice("check: missing dispatch schema")
+    for i in schema.op_off..schema.op_off + schema.op_cnt {
+        ro op = @ctx.effects.ops[i]
+        @note_dispatch_vector(op.ret_id)
+        for j in 0..op.param_cnt {
+            @note_dispatch_vector(@ctx.effects.op_params[op.param_off + j])
+        }
+    }
+}
+
+/// A signature can be the sole witness to a vector specialization.
+fn Checker mut @note_dispatch_vector(t TyId) -> () {
+    if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkApp || !@ctx.tys.is_concrete(t) { return }
+    if decl_of_ty(@ctx, t).name != SLICE_HEAD { return }
+    @chan.layout_types.push(t)
 }
 
 /// Name checking precedes typing and must not allocate a slot.

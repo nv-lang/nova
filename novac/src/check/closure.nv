@@ -25,7 +25,7 @@ module novac.check
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind, no_node}
 import ../sem.{branch_children, leaf_text, leaf_kind, closure_param_count, ParamMode, FnRow, raw_row, slot_binding_in}
-import ../sem.{decl_index_of_ty}
+import ../sem.{decl_index_of_ty, param_name_at, param_mode_at, param_type_at, ty_of_type_ref}
 import ../names.{DeclId}
 import ../builtins.{TypeKind}
 import ../types.{TyId, is_ty, no_ty}
@@ -76,6 +76,43 @@ fn Checker mut @type_closure_lit_in_scope(e Node, sig TyId) -> () {
     }
 }
 
+const FULL_CLOSURE_SIG_MSG = "outside the subset: a typed closure needs resolved parameter and return types, read-only parameters and no explicit effects (E5, D22)"
+
+/// Resolve an explicit signature once and report unsupported modes at the literal.
+fn Checker mut @checked_closure_type(kids []Node, infer bool) -> TyId {
+    ro sig = @written_closure_type(kids)
+    if !is_ty(sig) || infer {
+        @report_first_leaf_of(kids, FULL_CLOSURE_SIG_MSG)
+        return no_ty()
+    }
+    sig
+}
+
+/// D22 full literals carry their own signature. Do not silently erase
+/// effect rows or ownership modes which the closure ABI cannot yet carry.
+fn Checker mut @written_closure_type(kids []Node) -> TyId {
+    mut ts = []TyId.new()
+    mut ret = @ctx.prims.unit_id
+    for c in kids {
+        if c.kind_of() == NodeKind.EffectItem { return no_ty() }
+        if c.kind_of() != NodeKind.Param && c.kind_of() != NodeKind.RetType { continue }
+        ro pk = branch_children(c)
+        mut at = 1
+        if c.kind_of() == NodeKind.Param {
+            if param_mode_at(pk) != ParamMode.ModeRo { return no_ty() }
+            at = param_type_at(pk) ?? -1
+            if at < 0 { return no_ty() }
+        } else {
+            // The return arrow occupies the first slot.
+        }
+        ro t = ty_of_type_ref(pk, at, no_ty(), []str.new(), []TyId.new(), @ctx.types, @ctx.defs, @ctx.tys)
+        if !is_ty(t) { return no_ty() }
+        if c.kind_of() == NodeKind.Param { ts.push(t) } else { ret = t }
+    }
+    ts.push(ret)
+    @ctx.tys.fn_type(ts)
+}
+
 /// THE ONE CLOSURE-TYPING PATH (D22): params bind read-only from `cps`, the
 /// capture mark records every outer binding the body reads, and the body is
 /// judged by `@type_block` / `@type_tail_value`, with return state saved and restored.
@@ -92,12 +129,27 @@ fn Checker mut @type_closure_core(e Node, cps []TyId, ret_expect TyId, infer boo
         assert(@out.len() > 0, "check: a bodyless closure reached typing without a prior diagnostic")
         return no_ty()
     }
-    ro body = kids[kids.len() - 1]
+    ro tail = kids[kids.len() - 1]
+    ro body = if tail.kind_of() == NodeKind.FnExprBody { branch_children(tail)[1] } else { tail }
     ro before = @out.len()
     ro arity = cps.len()
+    if leaf_kind(kids[0]) == TokenKind.KwFn {
+        ro sig = @checked_closure_type(kids, infer)
+        // SILENT-OK: checked_closure_type reports a missing signature before returning no_ty.
+        if !is_ty(sig) {
+            return no_ty()
+        }
+        mut expected = []TyId.new()
+        expected.append(cps)
+        expected.push(ret_expect)
+        if sig != @ctx.tys.fn_type(expected) {
+            @reject_first_leaf_of(kids, "the declared closure signature differs from the expected function type")
+            return no_ty()
+        }
+    }
     ro pcnt = closure_param_count(e)
     if pcnt != arity {
-        @report_first_leaf_of(kids, "a closure literal takes ${arity} parameter(s) here -- the context's signature is `fn(...) -> ...` with ${arity}, and this one writes ${pcnt} (D22: a closure's signature comes from its context, the supervised-value wave)")
+        @reject_first_leaf_of(kids, "a closure literal takes ${arity} parameter(s) here -- the context's signature is `fn(...) -> ...` with ${arity}, and this one writes ${pcnt} (D22: a closure's signature comes from its context, the supervised-value wave)")
         return no_ty()
     }
     ro lexical = @scope.lexical
@@ -117,8 +169,15 @@ fn Checker mut @type_closure_core(e Node, cps []TyId, ret_expect TyId, infer boo
     mut pi = 0
     for i in 1..kids.len() - 1 {
         ro c = kids[i]
-        if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Ident {
-            ro pname = leaf_text(c)
+        if c.kind_of() != NodeKind.Param &&
+            !(c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Ident) { continue }
+        ro pname = if c.kind_of() == NodeKind.Param {
+            ro pk = branch_children(c)
+            if Some(idx) = param_name_at(pk) { leaf_text(pk[idx]) } else { "" }
+        } else {
+            leaf_text(c)
+        }
+        if pname != "" {
             if pname != "_" {
                 @bind_source(e.id_of(), pname, cps[pi], ParamMode.ModeRo)
             } else {
@@ -418,11 +477,21 @@ fn Checker mut @type_closure_arg(c Node, row FnRow, at int, recv_t TyId, pre []T
 /// block produces unit. For a value tail use the existing inference door.
 fn Checker mut @type_local_closure(e Node) -> () {
     ro kids = branch_children(e)
+    if kids.len() >= 2 && leaf_kind(kids[0]) == TokenKind.KwFn {
+        ro sig = @checked_closure_type(kids, false)
+        // SILENT-OK: checked_closure_type reports a missing signature before returning no_ty.
+        if !is_ty(sig) {
+            return
+        }
+        @type_closure_lit(e, sig)
+        return
+    }
     if closure_param_count(e) != 0 || kids.len() < 2 {
         @report_first_leaf_of(kids, CLOSURE_LIT_POSITION_MSG)
         return
     }
-    ro body = kids[kids.len() - 1]
+    ro tail = kids[kids.len() - 1]
+    ro body = if tail.kind_of() == NodeKind.FnExprBody { branch_children(tail)[1] } else { tail }
     if body.kind_of() == NodeKind.Block {
         ro bk = branch_children(body)
         ro last = last_branch_of(bk)
