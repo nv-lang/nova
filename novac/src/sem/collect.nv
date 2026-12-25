@@ -485,7 +485,8 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
             }
             fx.add(tname, fx.ops.len(), opcnt)
             for _ in 0..opcnt {
-                fx.ops.push(EffectOpSig { name: "", ret_id: no_ty(), param_off: 0, param_cnt: 0 })
+                fx.ops.push(EffectOpSig { fail_off: 0, fail_cnt: 0,
+                                          name: "", ret_id: no_ty(), param_off: 0, param_cnt: 0 })
             }
             types.push(TypeDef { kind: TypeKind.TkEffect, shape: RecordShape.Record,
                                  tparam_cnt: generic_names(nk).len(),

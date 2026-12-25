@@ -217,3 +217,47 @@ test "D25: a throw arm leaves the match without placing a result in either arm o
         assert(messages(bad).contains("throw requires a Fail effect"), messages(bad))
     }
 }
+
+/// std's own shape (data/sql.nv): an operation declares the Fail its
+/// handler may raise (D25, D65 rule 3). `peek` declares none.
+fn db_decl() -> []str {
+    mut std = fail_decl()
+    std.push("module std.e13\nexport type DbErr enum Bad\nexport type Worse enum Off\nexport type Db effect { fn exec(q int) Fail[DbErr] -> int\nfn peek(q int) -> int }\n")
+    std
+}
+
+test "L099: a handler-literal op may rethrow the Fail its operation declares (D25, D65)" {
+    ro d = compile_with("fn g() -> int {\n with Db = effect Db {\n  exec(q) -> int { if q > 0 { throw DbErr.Bad }\n 0 }\n  peek(q) -> int => 0\n } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}", parse_decls(db_decl()), interop_surface())
+    assert(d.len() == 0, messages(d))
+}
+
+test "L099: a sibling operation without Fail borrows nothing (D25)" {
+    // Exported: a private body infers its Fail (D28) and would not refuse.
+    ro d = compile_with("export fn g() -> int {\n with Db = effect Db {\n  exec(q) -> int => 0\n  peek(q) -> int { if q > 0 { throw DbErr.Bad }\n 0 }\n } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}", parse_decls(db_decl()), interop_surface())
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains("throw requires a Fail effect in this scope"), d[0].message)
+}
+
+test "L099: an operation's Fail admits no other error type (D65 rule 2)" {
+    ro d = compile_with("fn g() -> int {\n with Db = effect Db {\n  exec(q) -> int { if q > 0 { throw Worse.Off }\n 0 }\n  peek(q) -> int => 0\n } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}", parse_decls(db_decl()), interop_surface())
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains("throw requires DbErr for Fail[DbErr], found Worse"), d[0].message)
+}
+
+test "L099: a generic operation's Fail[E] means the application's argument (D25, D65)" {
+    mut std = fail_decl()
+    std.push("module std.e13\nexport type Store[E] effect { fn get(k int) Fail[E] -> int }\n")
+    ro prog = "type MyErr value { msg str }\ntype OtherErr value { code int }\n"
+    ro good = compile_with("${prog}fn g() -> int {\n with Store[MyErr] = |k| { if k > 0 { throw MyErr { msg: \"x\" } }\n 0 } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}", parse_decls(std), interop_surface())
+    assert(good.len() == 0, messages(good))
+    ro bad = compile_with("${prog}fn g() -> int {\n with Store[OtherErr] = |k| { if k > 0 { throw MyErr { msg: \"x\" } }\n 0 } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}", parse_decls(std), interop_surface())
+    assert(bad.len() == 1, messages(bad))
+    assert(bad[0].message.contains("throw requires OtherErr for Fail[OtherErr], found MyErr"), bad[0].message)
+}
+
+test "D25: a local effect keeps its operation error key and the next parameter mode" {
+    ro head = "type DbErr enum Bad\ntype Db effect { fn exec(q int) Fail[DbErr] -> int\nfn peek(q int) -> int }\n"
+    ro src = "fn main() Io {\n ro h = effect Db {\n  exec(q int) -> int { if q > 0 { throw DbErr.Bad }\n 0 }\n  peek(q int) -> int => q\n }\n with Db = h { println(Db.peek(2)) }\n}"
+    ro d = compile_with("${head}${src}", parse_decls(fail_decl()), interop_surface())
+    assert(d.len() == 0, messages(d))
+}

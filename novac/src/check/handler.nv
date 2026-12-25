@@ -42,6 +42,7 @@ import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_
 import ../sem.{param_type_at, ty_of_type_ref, call_callee_text, c_name_of_program_type}
 import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of, is_scalar_prim, decl_index_of_ty}
 import ../sem.{applied_args, subst_type, is_never_ty, program_result, option_payload, decl_of_ty, c_struct}
+import ../sem.{EffectOpSig}
 import ../types.{TyId, no_ty, is_ty}
 
 const FAIL_RETURN_MSG = "a Fail handler cannot return normally. Use `interrupt` or rethrow the error (D31, E_FAIL_HANDLER_RETURN)"
@@ -400,6 +401,12 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
     // does not cross into this body. Zeroed and restored with the rest.
     ro saved_split = @sup_split_depth
     @sup_split_depth = 0
+    // THE OPERATION'S DECLARED `Fail[E]` (D25, D65 rule 3): a handler body may
+    // rethrow what the operation it implements declares. Keyed to THIS op
+    // and taken back below; a sibling op's Fail is not borrowed. A handler
+    // literal names no application, so a generic `Fail[E]` stays unresolved
+    // and grants nothing here -- the handler-lambda door fixes it.
+    ro fail_mark = @push_op_fail_keys(sig, []TyId.new())
     @ret_ro = false
     @ret_expect = sig.ret_id
     @ret_unit = @returns_unit(sig.ret_id)
@@ -442,6 +449,33 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
     @ret_ro = saved_ro
     @sup_split_depth = saved_split
     @scope.release(pmark)
+    @restore_op_fails(fail_mark)
+}
+
+/// Install just this operation's Fail keys, resolving effect parameters
+/// against the application on the left of a handler lambda (D25, D65).
+fn Checker mut @push_op_fail_keys(sig EffectOpSig, args []TyId) -> int {
+    ro mark = @scope.fail_keys.len()
+    for i in sig.fail_off..sig.fail_off + sig.fail_cnt {
+        ro t = @ctx.effects.op_fails[i]
+        if !is_ty(t) {
+            @scope.fail_keys.push(@catch_all_type())
+            continue
+        }
+        if args.len() == 0 && !@ctx.tys.is_concrete(t) { continue }
+        ro key = if @ctx.tys.is_concrete(t) { t } else { subst_type(@ctx, t, args) }
+        if !is_ty(key) || !@ctx.tys.is_concrete(key) { continue }
+        @scope.fail_keys.push(key)
+        if @throw_payload(key) { @chan.layout_types.push(key) } else { continue }
+    }
+    mark
+}
+
+/// Restore the enclosing throw scope after one operation body.
+fn Checker mut @restore_op_fails(mark int) -> () {
+    while @scope.fail_keys.len() > mark {
+        ro _ = @scope.fail_keys.pop()
+    }
 }
 
 /// The effect's operation names as the E_HANDLER_OP_UNKNOWN sentence
@@ -544,6 +578,10 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
         ro saved_split = @sup_split_depth
         @sup_split_depth = 0
         @ret_ro = false
+        // THE OPERATION'S DECLARED `Fail[E]` (D25, D65 rule 3), fixed by the
+        // application on the left: a generic `Fail[E]` means the written
+        // argument. Keyed to this body alone and taken back below.
+        ro fail_mark = @push_op_fail_keys(sig, args)
         // The operation's return IN THIS APPLICATION: a generic effect's
         // `-> E` means the argument written on the left.
         ro ret = subst_type(@ctx, sig.ret_id, args)
@@ -589,6 +627,7 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
         @ret_unit = saved_unit
         @ret_ro = saved_ro
         @sup_split_depth = saved_split
+        @restore_op_fails(fail_mark)
     }
     @scope.release(pmark)
     ro _ = @cap_marks.pop()

@@ -35,10 +35,10 @@
 
 module novac.sem
 
-import ../types.{TyId, no_ty, Interner}
+import ../types.{TyId, no_ty, is_ty, Interner}
 import ../names.{NameTable, NamespaceId}
 import ../tree.{Node, NodeKind}
-import ../builtins.{UNIT_TYPE_NAME}
+import ../builtins.{UNIT_TYPE_NAME, FAIL_EFFECT, TypeKind}
 import ../diag.{ice}
 
 /// ONE operation of an effect's schema: `fn read(p str) -> []u8`.
@@ -50,6 +50,8 @@ export type EffectOpSig value {
     name str /// the operation's spelling, without `fn`
     ret_id TyId /// the declared return type; `no_ty()` = the declaration wrote none -- the ProtoSig precedent: the position is then NOT compared, the declaration's own refusal (in-source: the wholesale effect refusal) owns that sentence
     param_off int /// first parameter type of this operation in EffectTable.op_params
+    fail_off int /// first declared Fail payload in op_fails
+    fail_cnt int /// number of declared Fail payloads
     param_cnt int /// how many parameters the operation takes
 }
 
@@ -75,13 +77,14 @@ export type EffectTable {
     rows []EffectDef /// one row per declared effect
     ops []EffectOpSig /// operations of every effect, grouped by EffectDef.op_off/cnt
     op_modes []ParamMode /// access mode at the same offset as each parameter type
+    op_fails []TyId /// resolved payloads, with no_ty reserved for an explicit bare Fail
     op_params []TyId /// parameter types of every operation, grouped by EffectOpSig.param_off/cnt
 }
 
 /// Empty effect registry with its own namespace.
 fn EffectTable.new() -> EffectTable =>
     { names: NameTable.new(NamespaceId.NsEffects), rows: []EffectDef.new(),
-      ops: []EffectOpSig.new(), op_params: []TyId.new(), op_modes: []ParamMode.new() }
+      ops: []EffectOpSig.new(), op_fails: []TyId.new(), op_params: []TyId.new(), op_modes: []ParamMode.new() }
 
 /// Register one effect and return its row index. `op_off` is the CURRENT
 /// `ops.len()` -- the caller appends the placeholder rows, exactly the
@@ -146,8 +149,11 @@ fn fill_harvested_effect_ops(mut fx EffectTable, decl Node, tname str,
             fx.op_modes.push(param_mode_at(pk))
             pcnt += 1
         }
+        ro off = fx.op_fails.len()
+        collect_op_fails(fx, mk, tps, prow, types, defs, tys)
         fx.ops.push(EffectOpSig { name: leaf_text(mk[1]),
                                   ret_id: effect_op_ret_type_of(mk, tps, prow, types, defs, tys),
+                                  fail_off: off, fail_cnt: fx.op_fails.len() - off,
                                   param_off: poff, param_cnt: pcnt })
     }
     fx.add(tname, start, fx.ops.len() - start)
@@ -187,9 +193,12 @@ fn fill_own_effect_ops(mut fx EffectTable, decl Node, tname str,
             fx.op_modes.push(param_mode_at(pk))
             pcnt += 1
         }
+        ro off = fx.op_fails.len()
+        collect_op_fails(fx, mk, tps, prow, types, defs, tys)
         fx.ops[oi] = EffectOpSig { name: leaf_text(mk[1]),
                                    ret_id: effect_op_ret_type_of(mk, tps, prow, types, defs, tys),
-                                   param_off: poff, param_cnt: pcnt }
+                                   fail_off: off, fail_cnt: fx.op_fails.len() - off,
+                                  param_off: poff, param_cnt: pcnt }
         oi += 1
     }
 }
@@ -216,4 +225,23 @@ export fn effect_op_ret_type_of(mk []Node, tps []str, param_rows []TyId,
         return ty_of_type_ref(rk, from, no_ty(), tps, param_rows, types, defs, tys)
     }
     no_ty()
+}
+
+/// Keep the operation's own error types separate from its positional
+/// parameters. Only a syntactically bare Fail grants a universal key.
+fn collect_op_fails(mut fx EffectTable, mk []Node, tps []str, prow []TyId,
+                     types []TypeDef, defs DefTable, mut tys Interner) -> () {
+    for c in mk {
+        if c.kind_of() != NodeKind.EffectItem || first_ident_of(c) != FAIL_EFFECT { continue }
+        ro parts = branch_children(c)
+        if parts.len() == 1 {
+            fx.op_fails.push(no_ty())
+            continue
+        }
+        ro app = ty_of_type_ref(parts, 0, no_ty(), tps, prow, types, defs, tys)
+        if !is_ty(app) || tys.kind_of(app) != TypeKind.TkApp || tys.arg_count(app) != 1 { continue }
+        ro payload = tys.arg(app, 0)
+        if !is_ty(payload) { continue }
+        fx.op_fails.push(payload)
+    }
 }
