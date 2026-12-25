@@ -53,10 +53,11 @@ fn is_short_circuit(e Node) -> bool {
     }
 }
 
-/// An interpolation evaluates a conditional slot before the printer builds
-/// the string. The condition and its selected arm must stay on the same path.
+/// A binary match or interpolated conditional needs a temporary before
+/// printing. The condition and its selected arm must stay on the same path.
 fn conditional_slot(parent NodeKind, child Node) -> bool =>
-    parent == NodeKind.InterpStr && child.kind_of() == NodeKind.IfExpr
+    (parent == NodeKind.InterpStr && child.kind_of() == NodeKind.IfExpr) ||
+        ((parent == NodeKind.Bin || parent == NodeKind.Paren) && child.kind_of() == NodeKind.MatchExpr)
 
 /// D470 uses the same receiver for `index` and `end_index`. Even a
 /// name needs a snapshot if evaluating the lower bound could rebind it.
@@ -129,7 +130,12 @@ fn cond_needs_place(e Node) -> bool => contains_block_form(e) || contains_constr
 /// A block form, or a short-circuit whose right side holds one.
 fn needs_own_lowering(e Node) -> bool {
     if is_block_form(e.kind_of()) { return true }
-    is_short_circuit(e) && contains_block_form(branch_children(e)[2])
+    if !is_short_circuit(e) { return false }
+    // A direct match needs a destination even on the left. The right
+    // operand must stay inside the selected branch, including nested forms.
+    ro kids = branch_children(e)
+    conditional_slot(NodeKind.Bin, kids[0]) || conditional_slot(NodeKind.Bin, kids[2]) ||
+        contains_block_form(kids[2])
 }
 
 /// The expression a wrapper carries: a named argument's value, a constructor

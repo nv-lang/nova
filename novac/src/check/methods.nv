@@ -790,11 +790,10 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     }
     ro opname = onm.text
     ro schema = @ctx.effects.def_of(head_name) ?? ice("check: an effect declaration with no op schema reached the effect-op call door")
-    // (a) THE OPERATION MUST BE IN THE SCHEMA -- the call-side sibling of
-    // the handler literal's E_HANDLER_OP_UNKNOWN (one family, two
-    // positions; the literal's door names the same shape). The oracle's
-    // exact wording for a bad operation CALL was not probed -- this is the
-    // family wording, and a direct probe is filed for the followup.
+    if schema.unread {
+        @refuse(onm, incomplete_effect_msg(head_name))
+        return true
+    }
     mut sig_at = -1
     for i in schema.op_off..schema.op_off + schema.op_cnt {
         if @ctx.effects.ops[i].name == opname {

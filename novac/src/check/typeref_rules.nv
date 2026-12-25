@@ -37,7 +37,7 @@ module novac.check
 import ../builtins.{UNINIT_WORD}
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
-import ../builtins.{SELF_TYPE, SUM_MARKER, ALIAS_MARKER, VALUE_MARKER, PROTOCOL_MARKER}
+import ../builtins.{SELF_TYPE, ALIAS_MARKER, EFFECT_MARKER}
 import ../builtins.{HANDLER_CTOR, FORBID, is_safety_effect}
 import ../sem.{FnRow, raw_row}
 import ../sem.{branch_children, leaf_kind, leaf_text, generic_names, tparam_slot, param_type_at, field_type_at}
@@ -317,11 +317,6 @@ fn params_well_formed(fk []Node) -> bool {
     true
 }
 
-/// The words a type declaration writes between its name and its body or
-/// representation -- not type names, whatever the lexer made of them.
-fn is_decl_marker(word str) -> bool =>
-    word == SUM_MARKER || word == ALIAS_MARKER || word == VALUE_MARKER || word == PROTOCOL_MARKER
-
 /// Does the declaration carry a parse error anywhere in its signature -- a
 /// direct child, or inside its receiver, parameters, return, generics? (The
 /// body is not asked: a broken statement inside a fn says nothing about the
@@ -412,26 +407,64 @@ fn Checker mut @report_if_decl_types_undeclared(kids []Node) -> () {
     }
 }
 
-/// The refusal of a COMPOSITE representation, one sentence for the newtype
-/// and the alias (registry 1514).
-const COMPOSITE_REPR_MSG = "outside the subset: a newtype or an alias over a composite type (`[]T`, `T[A]`, `(A, B)`, a pointer) is not compiled yet -- novac reads a representation that is one declared name (E10)"
+/// D52 distinguishes a transparent alias from a distinct newtype (#1514).
+fn composite_repr_msg(is_alias bool) -> str {
+    ro form = if is_alias { "an alias" } else { "a newtype" }
+    "outside the subset: ${form} over a composite type is not compiled yet -- novac reads a representation that is one declared name (E10)"
+}
+
+/// Only the list following the declared name binds parameters.
+/// In an alias like Vec[Missing], Missing is a use, never a binder.
+fn declared_type_params(kids []Node) -> []str {
+    if kids.len() > 2 && kids[2].kind_of() == NodeKind.Generics {
+        return generic_names([]Node.of(kids[2]))
+    }
+    []str.new()
+}
+
+/// Where the written REPRESENTATION of a type declaration starts: after the
+/// declared name, its own generics and the `alias` word, whichever stand. -1
+/// for a UNIT declaration (D76: the name and its type parameters are all it
+/// has). A declaration with a body answers an index inside its body: the
+/// callers ask a bodiless declaration only.
+fn repr_ref_at(kids []Node) -> int {
+    // `type Counter effect` with no body (parse/type_decl.nv) is broken input
+    // the effect rules refuse: there is no representation to walk.
+    if kids.len() > 2 && kids[2].is_ident() && leaf_text(kids[2]) == EFFECT_MARKER { return -1 }
+    ro start = if kids.len() > 2 && kids[2].kind_of() == NodeKind.Generics { 3 } else { 2 }
+    if start >= kids.len() { return -1 }
+    ro first = kids[start]
+    ro alias_here = first.is_ident() && leaf_text(first) == ALIAS_MARKER
+    ro at = if alias_here { start + 1 } else { start }
+    if at >= kids.len() { return -1 }
+    at
+}
 
 /// A newtype or an alias over a COMPOSITE type is refused by name (registry
 /// 1514). Before this rule sem read the representation's first identifier as
 /// the whole type: `type Ids alias []Id` WAS `Id`, in silence. Only a
 /// declaration without a body has a representation; a record, a sum, a
 /// protocol answer "not one name" for their bodies and are not asked.
+///
+/// An UNDECLARED name inside the representation is the declaration's one
+/// sentence (`@report_if_type_body_undeclared` spoke at the name): the
+/// composite sentence waits for the next run, exactly as a misspelled
+/// parameter's second name does.
 fn Checker mut @report_if_composite_repr(kids []Node) -> () {
     if has_err_child(kids) || kids.len() < 2 || repr_is_one_name(kids) { return }
     // A unit declaration ends after its name and optional type parameters (D76).
     // Only a written representation can be composite.
-    if kids.len() == 2 || (kids.len() == 3 && kids[2].kind_of() == NodeKind.Generics) { return }
+    ro at = repr_ref_at(kids)
+    if at < 0 { return }
     // `type CDbHandle *()` and `type Hnd(*())` are newtypes novac reads (D214).
     if is_ptr_repr_tail(kids) { return }
     for c in kids {
         if c.kind_of() != NodeKind.LeafNode && c.kind_of() != NodeKind.Generics { return }
     }
-    @report_first_leaf_of([]Node.of(kids[1]), COMPOSITE_REPR_MSG)
+    if @undeclared_in_type_ref(kids, at, declared_type_params(kids)).is_some() { return }
+    ro is_alias = kids[at - 1].is_ident() && leaf_text(kids[at - 1]) == ALIAS_MARKER
+    ro msg = composite_repr_msg(is_alias)
+    @report_first_leaf_of([]Node.of(kids[1]), msg)
 }
 
 /// Every type name a TYPE declaration writes -- a record's fields, a newtype's
@@ -441,7 +474,7 @@ fn Checker mut @report_if_composite_repr(kids []Node) -> () {
 /// its `T`).
 fn Checker mut @report_if_type_body_undeclared(kids []Node) -> () {
     if has_err_child(kids) { return }
-    ro tps = generic_names(kids)
+    ro tps = declared_type_params(kids)
     // A SUM writes `enum` after its name, a VALUE RECORD `value`, a PROTOCOL
     // `protocol`, an ALIAS `alias`, and the parser keeps all four as identifier
     // leaves -- read as a newtype's representation each would be "undeclared"
@@ -457,19 +490,25 @@ fn Checker mut @report_if_type_body_undeclared(kids []Node) -> () {
             Branch { kind, .. } => { if kind != NodeKind.Generics { has_body = true } else { } }
         }
     }
-    mut i = 0
+    // A declaration without a body has a REPRESENTATION, and it is judged by
+    // the reference door every signature position uses: a generic argument at
+    // any depth, a slice element, a tuple component, a fn parameter. The leaf
+    // scan below saw only flat identifiers, so `type Box alias Vec[Nmbr]` was
+    // refused as a composite and never named `Nmbr`.
+    if !has_body {
+        ro at = repr_ref_at(kids)
+        if at >= 0 {
+            if @report_if_type_ref_undeclared(kids, at, tps) { return }
+        } else {
+            // A unit declaration: no name to judge.
+        }
+        return
+    }
     for c in kids {
         match c {
-            Leaf(t) => {
-                // `type Meters f64`: the representation is an identifier leaf
-                // after the name (index 1). `value` is a keyword, not a name.
-                if !has_body && i > 1 && t.kind == TokenKind.Ident && !is_decl_marker(t.text) &&
-                    !@type_name_is_declared(t.text, tps) {
-                    @report_first_leaf_of([]Node.of(c), undeclared_type_msg(t.text))
-                } else {
-                    // The keyword, the name, punctuation, or a declared representation.
-                }
-            }
+            // A bodiless declaration returned above; a body's leaves are its
+            // name, its markers and punctuation, never a type name.
+            Leaf(_) => {}
             Branch { kind, .. } => {
                 ro ck = branch_children(c)
                 if kind == NodeKind.Field {
@@ -500,7 +539,6 @@ fn Checker mut @report_if_type_body_undeclared(kids []Node) -> () {
                 }
             }
         }
-        i += 1
     }
 }
 

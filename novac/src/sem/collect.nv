@@ -483,7 +483,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
             for m in nk {
                 opcnt += if m.kind_of() == NodeKind.EffectOp { 1 } else { 0 }
             }
-            fx.add(tname, fx.ops.len(), opcnt)
+            fx.add(tname, fx.ops.len(), opcnt, effect_body_unread(nk))
             for _ in 0..opcnt {
                 fx.ops.push(EffectOpSig { fail_off: 0, fail_cnt: 0,
                                           name: "", ret_id: no_ty(), param_off: 0, param_cnt: 0 })

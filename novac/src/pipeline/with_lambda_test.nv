@@ -12,9 +12,13 @@
 // Used by: check-novac-module-tests (the one batch runner); nothing imports it.
 // Guarded by: the same guards as every test file; novac/fixtures/with_lambda.
 // novac/src/pipeline/with_lambda_test.nv -- the D31 handler-lambda, as novac writes it.
+// Plus the D459 pair of P04 (pilot, wave 1): an imported effect read in the
+// canonical `fn` form hands its operation to a call in another file; the
+// retracted bare form is refused and declares nothing.
 
 module novac.pipeline
-import ../sem.{effect_vtable_c, c_type}
+import ../sem.{InteropTable, effect_op_dispatcher_c, effect_vtable_c, c_type}
+import ../types.{is_ty}
 import ../names.{raw_decl}
 import ../lex.{lex}
 import ../parse.{parse}
@@ -260,4 +264,80 @@ test "D25: a local effect keeps its operation error key and the next parameter m
     ro src = "fn main() Io {\n ro h = effect Db {\n  exec(q int) -> int { if q > 0 { throw DbErr.Bad }\n 0 }\n  peek(q int) -> int => q\n }\n with Db = h { println(Db.peek(2)) }\n}"
     ro d = compile_with("${head}${src}", parse_decls(fail_decl()), interop_surface())
     assert(d.len() == 0, messages(d))
+}
+
+/// polaris' own `Log` (nova-polaris `log.nv`): five levels, one operation
+/// each, every one `(msg str) -> ()` -- the contract as the dependency
+/// writes it, nothing inferred.
+fn log_fn_decl() -> []str =>
+    []str.of("module polaris\nexport type Log effect {\n fn trace(msg str) -> ()\n fn debug(msg str) -> ()\n fn info(msg str) -> ()\n fn warn(msg str) -> ()\n fn error(msg str) -> ()\n}\n")
+
+/// The same declaration in the form D459 retracted: no `fn` before a name.
+fn log_bare_decl() -> []str =>
+    []str.of("module polaris\nexport type Log effect {\n trace(msg str) -> ()\n debug(msg str) -> ()\n info(msg str) -> ()\n warn(msg str) -> ()\n error(msg str) -> ()\n}\n")
+
+/// The shell that carries the dispatchers of the canonical five.
+fn log_shell() -> InteropTable {
+    mut s = interop_surface()
+    for op in []str.of("trace", "debug", "info", "warn", "error") {
+        s.add(effect_op_dispatcher_c("Log", op))
+    }
+    s
+}
+
+/// The call P04 refused: `net/serve.nv`'s own warning, spelled as it is there.
+fn log_warn_call() -> str =>
+    "fn main() Io -> () {\n Log.warn(\"rejected connection: max_inflight admission limit reached\")\n}"
+
+test "D459: an imported effect in the canonical fn form hands Log.warn its declared contract (P04)" {
+    ro decls = parse_decls(log_fn_decl())
+    // THE SCHEMA, read off the registry: five operations, `warn` the fourth,
+    // one parameter and a declared return.
+    ro ctx = context(parse(lex(log_warn_call())), decls, log_shell())
+    ro ed = ctx.effects.def_of("Log") ?? ice("test: expected the handed Log declaration is absent")
+    assert(ed.op_cnt == 5, "Log declares ${ed.op_cnt} operations, expected 5")
+    assert(!ed.unread, "the fn form is read whole")
+    ro warn = ctx.effects.ops[ed.op_off + 3]
+    assert(warn.name == "warn", warn.name)
+    assert(warn.param_cnt == 1, "warn takes ${warn.param_cnt} parameters, expected 1")
+    assert(is_ty(warn.ret_id), "warn declares a return type")
+    // THE CALL: green when the shell carries the dispatcher.
+    ro good = compile_with(log_warn_call(), decls, log_shell())
+    assert(good.len() == 0, messages(good))
+    // THE CONTRACT, through the call: the parameter is `str`, and one.
+    ro typed = compile_with("fn main() Io -> () {\n Log.warn(1)\n}", decls, log_shell())
+    assert(messages(typed).contains("argument 1 is `int`"), messages(typed))
+    assert(messages(typed).contains("declares `str`"), messages(typed))
+    ro counted = compile_with("fn main() Io -> () {\n Log.warn(\"a\", \"b\")\n}", decls, log_shell())
+    assert(messages(counted).contains("takes 1 parameter(s)"), messages(counted))
+}
+
+test "D459: the retracted bare form is refused -- the effect declares nothing a call may name (P04)" {
+    ro decls = parse_decls(log_bare_decl())
+    // P04's own sentence, about an effect that declares five operations in
+    // the old spelling: the reader takes `fn` operations only.
+    ro d = compile_with(log_warn_call(), decls, log_shell())
+    assert(messages(d).contains("incomplete declaration of effect `Log`"), messages(d))
+    ro ctx = context(parse(lex(log_warn_call())), decls, log_shell())
+    ro ed = ctx.effects.def_of("Log") ?? ice("test: expected the handed Log declaration is absent")
+    assert(ed.op_cnt == 0, "the bare form declares ${ed.op_cnt} operations, expected 0")
+    assert(ed.unread, "the bare body was not read whole")
+}
+
+test "D459: an effect declared in the file itself keeps the same pair" {
+    ro head = "type Log effect { fn warn(msg str) -> () }\n"
+    ro own = context(parse(lex("${head}${log_warn_call()}")), parse_decls(fail_decl()), log_shell())
+    ro ed = own.effects.def_of("Log") ?? ice("test: expected the own Log declaration is absent")
+    assert(ed.op_cnt == 1 && !ed.unread, "the own fn form is read whole")
+    ro old_form = "type Log effect { warn(msg str) -> () }\n${log_warn_call()}"
+    ro bare = context(parse(lex(old_form)), parse_decls(fail_decl()), log_shell())
+    ro bad = bare.effects.def_of("Log") ?? ice("test: expected the own bare Log declaration is absent")
+    assert(bad.op_cnt == 0 && bad.unread, "the own bare form declares nothing")
+}
+
+test "D459: a handler cannot implement operations from an incomplete imported declaration" {
+    ro src = "fn mk() -> Effect[Log] => effect Log { warn(msg str) -> () {} }\nfn main() {}"
+    ro d = compile_with(src, parse_decls(log_bare_decl()), log_shell())
+    assert(messages(d).contains("incomplete declaration of effect `Log`"), messages(d))
+    assert(!messages(d).contains("it declares: ."), messages(d))
 }

@@ -57,6 +57,7 @@ export type EffectOpSig value {
 
 /// One effect declaration: a NAME and the range of operations it declares.
 export type EffectDef value {
+    unread bool /// the parser found a gap in the operation declarations (D459)
     name str /// the effect's spelling as declared
     op_off int /// first operation in EffectTable.ops
     op_cnt int /// how many operations the effect declares
@@ -86,13 +87,21 @@ fn EffectTable.new() -> EffectTable =>
     { names: NameTable.new(NamespaceId.NsEffects), rows: []EffectDef.new(),
       ops: []EffectOpSig.new(), op_fails: []TyId.new(), op_params: []TyId.new(), op_modes: []ParamMode.new() }
 
+/// A syntax gap makes the list of declared operations incomplete.
+fn effect_body_unread(kids []Node) -> bool {
+    for c in kids {
+        if c.kind_of() == NodeKind.Err { return true }
+    }
+    false
+}
+
 /// Register one effect and return its row index. `op_off` is the CURRENT
 /// `ops.len()` -- the caller appends the placeholder rows, exactly the
 /// ProtoTable pass-1/pass-2 contract.
-fn EffectTable mut @add(name str, op_off int, op_cnt int) -> int {
+fn EffectTable mut @add(name str, op_off int, op_cnt int, unread bool) -> int {
     ro row = @rows.len()
     @names.put(name, row)
-    @rows.push(EffectDef { name, op_off, op_cnt })
+    @rows.push(EffectDef { name, op_off, op_cnt, unread })
     row
 }
 
@@ -156,7 +165,7 @@ fn fill_harvested_effect_ops(mut fx EffectTable, decl Node, tname str,
                                   fail_off: off, fail_cnt: fx.op_fails.len() - off,
                                   param_off: poff, param_cnt: pcnt })
     }
-    fx.add(tname, start, fx.ops.len() - start)
+    fx.add(tname, start, fx.ops.len() - start, effect_body_unread(dk))
 }
 
 /// Fill the operations of ONE effect declaration, the FILE'S OWN side:

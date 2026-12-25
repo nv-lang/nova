@@ -199,11 +199,13 @@ test "handler result: explicit return checks the operation against its schema (r
 }
 
 test "handler literal: unsupported positions are refused by name, never silent or ICE (registry 1312)" {
-    // Four unsupported positions from the K7 hunt, family A.
+    // Three unsupported positions from the K7 hunt, family A.
     mut srcs = []str.new()
     srcs.push("fn g(k int) -> int {\n ro h = match k {\n  0 => effect Fs { read(p str) -> str => p }\n  _ => effect Fs { read(p str) -> str => p }\n }\n 0\n}\nfn main() {\n println(g(0))\n}")
     srcs.push("fn use_h(h Effect[Fs]) -> int => 1\nfn main() {\n println(use_h(effect Fs { read(p str) -> str => p }))\n}")
-    srcs.push("fn mk() -> Effect[Fs] {\n effect Fs { read(p str) -> str => p }\n}\nfn main() {\n println(1)\n}")
+    ro tail = "fn mk() -> Effect[Fs] {\n effect Fs { read(p str) -> str => p }\n}\nfn main() {\n println(1)\n}"
+    ro accepted = compile_with(tail, parse_decls(handler_fx()), interop_surface())
+    assert(accepted.len() == 0, messages(accepted))
     srcs.push("fn g(c bool) -> int {\n ro h = if c {\n  effect Fs { read(p str) -> str => p }\n } else {\n  effect Fs { read(p str) -> str => p }\n }\n 0\n}\nfn main() {\n println(g(true))\n}")
     for s in srcs {
         ro d = compile_with(s, parse_decls(handler_fx()), interop_surface())
@@ -731,4 +733,22 @@ fn main() Io -> () {\n\
     assert(ok.len() == 0, messages(ok))
     ro (bad, _) = compile_to_c("${pre}ro${end}", std)
     assert(bad.len() == 1 && messages(bad).contains("E_READONLY_COERCE"), messages(bad))
+}
+
+test "D90: literal output can precede and separate registrations on a direct return" {
+    ro head = "fn work() Io -> int {\n println(\"before\")\n defer { println(\"first\") }\n"
+    ro tail = " defer { println(\"second\") }\n return 42\n}\nfn main() Io {\n println(work())\n}"
+    ro (d, c) = compile_to_c("${head} println(\"between\")\n${tail}", std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("first") && c.contains("second"), c)
+    ro (bad, _) = compile_to_c("${head} if true { return 7 }\n${tail}", std_decls())
+    assert(messages(bad).contains("`defer` is not compiled yet"), messages(bad))
+}
+
+test "D61: a handler literal at the block tail must match the declared result type" {
+    ro src = "fn mk() -> int {\n effect Fs { read(p str) -> str => p }\n}\nfn main() {\n println(1)\n}"
+    ro d = compile_with(src, parse_decls(handler_fx()), interop_surface())
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains("cannot return value of type"), messages(d))
+    assert(messages(d).contains("`-> int`"), messages(d))
 }

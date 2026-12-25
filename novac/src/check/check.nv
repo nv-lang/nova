@@ -237,7 +237,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // declares one. The three wrong answers this line went
                     // through are kept in the module test: "not a form of the
                     // language", then silent acceptance, then a named refusal.
-                    // Only an unbounded heap record has a layout supplied
+                    // Only an unbounded heap or value record has a layout supplied
                     // by concrete instances of the functions using it.
                     @report_if_misplaced_generics(children)
                     @report_if_generic_form(n, children)
@@ -925,10 +925,9 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // (`of_lparen_at < 0`), and its elements are legal
                       // positions the same way -- `@emit_array_lit`
                       // (emit_c.nv) already hoists each element through
-                      // `@hoist_array_lits` before printing it, so the
-                      // emission side needed no change once this gate
-                      // agreed.
+                      // `@hoist_array_lits` before printing it.
                       arg_pos: kind == NodeKind.Call || kind == NodeKind.MethodCall ||
+                               (kind == NodeKind.Bin && binary_match_operand(c)) ||
                                (c.kind_of() == NodeKind.ArrayLit && (component_values ||
                                 (kind == NodeKind.Bin && is_equality(bin_op_of(leaf_kind(children[1])))))) ||
                                (kind == NodeKind.InterpStr && c.kind_of() == NodeKind.IfExpr) ||
@@ -951,7 +950,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // (`with`, `=`, `,`), the effect's `EffectItem` (E.13)
                       // or the body Block, so a literal standing directly
                       // under it IS in the slot `@type_with_stmt` types.
-                      handler_pos: kind == NodeKind.WithStmt || (kind == NodeKind.Paren && handler_pos),
+                      handler_pos: kind == NodeKind.WithStmt || (kind == NodeKind.Paren && handler_pos) ||
+                                   (at == tail_at && n.id_of() == @tail_value_body),
                       if_branch: value_if && c.kind_of() == NodeKind.Block,
                       handler_tail: (kind == NodeKind.HandlerOp && at == children.len() - 1) ||
                                     (handler_tail && (at == if_tail_at || kind == NodeKind.Paren)),

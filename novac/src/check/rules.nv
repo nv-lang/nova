@@ -671,29 +671,18 @@ fn Checker mut @report_if_effect_type(decl Node) -> () {
     }
 }
 
-/// The BLANKET refusal — for declarations where type parameters are not in the
-/// subset at all: a generic TYPE (`type Box[T]`) and a generic RECEIVER
-/// (`fn[T] []T @map`). A free function's own parameters are admitted with
-/// E2-b2 (mono over explicit type arguments) and do NOT come here.
+/// Only parameters declared by a type introduce binders. Concrete instances
+/// provide layouts for unbounded heap and value records. Receiver parameters
+/// belong to the separate function declaration check.
 fn Checker mut @report_if_generic_form(n Node, kids []Node) -> () {
+    if kids.len() <= 2 || kids[2].kind_of() != NodeKind.Generics { return }
+    ro shape = shape_of_record_decl(n)
     if n.kind_of() == NodeKind.TypeDecl && shape_of_decl(n) == DeclShape.ShapeRecord &&
-        shape_of_record_decl(n) == RecordShape.Record && effect_marker_of(n).is_none() &&
+        (shape == RecordShape.Record || shape == RecordShape.ValueRecord) && effect_marker_of(n).is_none() &&
         !decl_marked_consume(n) && !generics_have_consume(kids) && !generics_have_protocol_bound(kids) {
         return
     }
-    for c in kids {
-        if c.kind_of() == NodeKind.Generics {
-            @report_first_leaf_of([]Node.of(c), GENERIC_MSG)
-            return
-        }
-        if c.kind_of() != NodeKind.Recv { continue }
-        for r in branch_children(c) {
-            if r.kind_of() == NodeKind.Generics {
-                @report_first_leaf_of([]Node.of(r), GENERIC_MSG)
-                return
-            }
-        }
-    }
+    @report_first_leaf_of([]Node.of(kids[2]), GENERIC_MSG)
 }
 
 /// A FN DECLARATION with type parameters: the FREE-function form is admitted

@@ -14,5 +14,46 @@ test "a unit declaration leaves a named function intact" {
 test "a function representation belongs to its newtype" {
     ro src = "module m\ntype Callback fn(int) -> int\nfn next(i int) -> int => i\n"
     assert(diagnose(src) == 1, diagnose_first_msg(src))
-    assert(diagnose_first_msg(src) == COMPOSITE_REPR_MSG, diagnose_first_msg(src))
+    assert(diagnose_first_msg(src) == composite_repr_msg(false), diagnose_first_msg(src))
+}
+
+test "an alias over a composite type is named as an alias, not as a newtype" {
+    ro src = "module m\ntype Callback alias fn(int) -> int\nfn next(i int) -> int => i\n"
+    assert(diagnose(src) == 1, diagnose_first_msg(src))
+    assert(diagnose_first_msg(src) == composite_repr_msg(true), diagnose_first_msg(src))
+    // The two sentences never stand in for each other (D52: an alias is
+    // transparent, a newtype is a type of its own).
+    assert(!composite_repr_msg(true).contains("a newtype over"), composite_repr_msg(true))
+    assert(!composite_repr_msg(false).contains("an alias over"), composite_repr_msg(false))
+}
+
+test "an undeclared name inside a representation is the declaration's one sentence" {
+    // A slice element and a fn parameter are flat leaves; a tuple component is
+    // read at its own start. Before: the composite sentence came on top of the
+    // undeclared one -- two sentences about one misspelled name.
+    ro slice = "module m\ntype Ids alias []Nmbr\n"
+    assert(diagnose(slice) == 1, diagnose_first_msg(slice))
+    assert(diagnose_first_msg(slice).contains("undeclared type name"), diagnose_first_msg(slice))
+    assert(diagnose_first_msg(slice).contains("`Nmbr`"), diagnose_first_msg(slice))
+    assert(!diagnose_first_msg(slice).contains("over a composite type"), diagnose_first_msg(slice))
+    ro pair = "module m\ntype Pair alias (int, Nmbr)\n"
+    assert(diagnose(pair) == 1, diagnose_first_msg(pair))
+    assert(diagnose_first_msg(pair).contains("undeclared type name"), diagnose_first_msg(pair))
+    ro call = "module m\ntype Cb fn(Nmbr) -> int\n"
+    assert(diagnose(call) == 1, diagnose_first_msg(call))
+    assert(diagnose_first_msg(call).contains("undeclared type name"), diagnose_first_msg(call))
+    assert(diagnose_first_msg(call).contains("`Nmbr`"), diagnose_first_msg(call))
+    // CONTROL: with the name declared the composite sentence is the one left.
+    ro known = "module m\ntype Nmbr int\ntype Ids alias []Nmbr\n"
+    assert(diagnose(known) == 1, diagnose_first_msg(known))
+    assert(diagnose_first_msg(known) == composite_repr_msg(true), diagnose_first_msg(known))
+}
+
+test "a newtype over an undeclared name and an alias to one are both refused at the name" {
+    ro nt = "module m\ntype Meters Nmbr\n"
+    assert(diagnose(nt) == 1, diagnose_first_msg(nt))
+    assert(diagnose_first_msg(nt).contains("undeclared type name `Nmbr`"), diagnose_first_msg(nt))
+    ro al = "module m\ntype Meters alias Nmbr\n"
+    assert(diagnose(al) == 1, diagnose_first_msg(al))
+    assert(diagnose_first_msg(al).contains("undeclared type name `Nmbr`"), diagnose_first_msg(al))
 }

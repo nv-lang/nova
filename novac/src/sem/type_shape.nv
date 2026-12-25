@@ -500,7 +500,7 @@ fn Ctx mut @mark_portable_records() -> () {
         // Pinned records may have a runtime-owned layout absent from the shell text.
         if td.share || (td.copy_pinned && !td.must_consume) { continue }
         if td.kind == TypeKind.TkSum {
-            @fields.portable[i] = @portable_sum(i)
+            pending.push(i)
             continue
         }
         if td.kind != TypeKind.TkRecord || td.tparam_cnt != 0 || !is_ty(td.ty_id) { continue }
@@ -512,7 +512,10 @@ fn Ctx mut @mark_portable_records() -> () {
     while changed {
         changed = false
         for i in pending {
-            if @fields.portable[i] || !@record_fields_ready(i) { continue }
+            if @fields.portable[i] { continue }
+            if @types[i].kind == TypeKind.TkSum {
+                if !@portable_sum(i) { continue }
+            } else if !@record_fields_ready(i) { continue }
             @fields.portable[i] = true
             changed = true
         }
@@ -565,7 +568,8 @@ fn FieldTable @layout_incomplete(owner TyId) -> bool {
 }
 
 /// A foreign sum can be rebuilt from its complete variant table when
-/// every payload is primitive and no part of its ABI belongs to the shell.
+/// each payload is primitive or a known sum. A nested shell sum needs
+/// a full definition. A forward name alone cannot establish its layout.
 fn Ctx @portable_sum(i int) -> bool {
     ro td = @types[i]
     ro t = td.ty_id
@@ -580,8 +584,16 @@ fn Ctx @portable_sum(i int) -> bool {
         if @interop.carries(c_maker(@, VariantRow(v))) { return false }
         for j in 0..vd.payload_cnt {
             ro part = @payload_types[vd.payload_off + j]
-            if !is_ty(part) || @tys.kind_of(part) != TypeKind.TkPrim { return false }
-            if is_any_ty(@tys, part) || is_never_ty(@tys, part) { return false }
+            if !is_ty(part) { return false }
+            if @tys.kind_of(part) == TypeKind.TkSum {
+                ro dep = decl_index_of_ty(@, part)
+                if dep < 0 || dep >= @fields.portable.len() { return false }
+                ro child = @types[dep]
+                if child.share || child.must_consume || child.copy_pinned || child.tparam_cnt != 0 { return false }
+                if !@fields.portable[dep] && !@c_name_body_defined(c_struct(@, part)) { return false }
+            } else if @tys.kind_of(part) != TypeKind.TkPrim || is_any_ty(@tys, part) || is_never_ty(@tys, part) {
+                return false
+            }
             has_payload = true
         }
     }

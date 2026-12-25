@@ -18,10 +18,12 @@ test "a `match` is a value in an argument and on the right of an assignment" {
     ro asg = "fn main() {\n ro k = 3\n mut x = 0\n x = match k {\n  3 => 300\n  _ => 0\n }\n println(x)\n}"
     ro (a, _) = compile_to_c(asg, std)
     assert(a.len() == 0, messages(a))
-    // CONTROL: an operand is no `if` value position either -- refused by name.
+    // D49: a binary operand is lowered before its enclosing operation.
     ro (c, _) = compile_to_c("fn main() {\n ro k = 3\n println(1 + match k {\n  3 => 30\n  _ => 40\n })\n}", std)
-    assert(c.len() == 1, messages(c))
-    assert(messages(c).contains("a `match` is compiled only as"), messages(c))
+    assert(c.len() == 0, messages(c))
+    ro gap = "fn main() {\n ro k = 3\n println(1 + match k {\n  3 => 30\n })\n}"
+    ro (bad, out) = compile_to_c(gap, std)
+    assert(bad.len() > 0 && out == "" && !messages(bad).contains("internal compiler error"), messages(bad))
 }
 
 test "a `match` is the scrutinee of another match" {
@@ -32,4 +34,18 @@ test "a `match` is the scrutinee of another match" {
     // CONTROL: its arms still must agree -- the one match door judges them.
     ro (c, _) = compile_to_c("fn main() {\n ro k = 3\n ro r = match match k {\n  3 => 1\n  _ => \"s\"\n } {\n  1 => 10\n  _ => 20\n }\n println(r)\n}", std)
     assert(c.len() > 0, messages(c))
+}
+
+test "D49: binary match operands retain type checking and short-circuit branches" {
+    ro head = "fn main() {\n ro k = 3\n"
+    ro truth = "match k {\n 3 => true\n _ => false\n }"
+    ro value = "match k {\n 3 => 30\n _ => 40\n }"
+    ro expressions = []str.of("false && ${truth}", "true || ${truth}", "${value} + 1",
+                              "1 == ${value}", "1 + ((${value}))", "false && (${truth})")
+    for expr in expressions {
+        ro (d, c) = compile_to_c("${head} ro v = ${expr}\n println(v)\n}", std_decls())
+        assert(d.len() == 0 && c != "", "${expr}: ${messages(d)}")
+    }
+    ro (bad, out) = compile_to_c("${head} println(-${value})\n}", std_decls())
+    assert(messages(bad).contains("a `match` is compiled only as") && out == "", messages(bad))
 }

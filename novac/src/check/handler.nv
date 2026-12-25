@@ -222,6 +222,10 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
             // Not this one; the next operation may carry the name.
         }
     }
+    if schema.unread {
+        @report_first_leaf_of([]Node.of(onm), incomplete_effect_msg(eff_name))
+        return
+    }
     if sig_at < 0 {
         ro what = effect_op_list(@ctx.effects, schema)
         match onm {
@@ -807,3 +811,8 @@ fn Checker @dispatch_layout(t TyId) -> bool {
     (i >= 0 && i < @ctx.fields.portable.len() && @ctx.fields.portable[i]) ||
         @ctx.c_name_body_defined(c_struct(@ctx, t))
 }
+
+
+/// A damaged effect cannot supply a reliable operation list.
+fn incomplete_effect_msg(name str) -> str =>
+    "incomplete declaration of effect `${name}`: check the braces and start each operation declaration with `fn` (D459)"

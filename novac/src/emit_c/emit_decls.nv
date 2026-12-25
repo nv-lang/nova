@@ -799,6 +799,15 @@ fn Emitter mut @emit_required_record(t TyId, mut done []bool) -> () {
     if c_name_of_program_type(@ctx, t) { return }
     done[i] = true
     if kind == TypeKind.TkSum {
+        // A constructor can mention another imported sum even when no
+        // expression in this unit constructs the inner variant directly.
+        ro variants = variant_range_of(@ctx.types[i]) ?? (no_vrow(), 0)
+        for v in raw_vrow(variants.0)..raw_vrow(variants.0) + variants.1 {
+            ro vd = @ctx.variant_rows[v]
+            for j in 0..vd.payload_cnt {
+                @emit_required_record(@ctx.payload_types[vd.payload_off + j], done)
+            }
+        }
         @open_once(c_struct(@ctx, t))
         @emit_type_fwd(i)
         @emit_sum_decl(i)

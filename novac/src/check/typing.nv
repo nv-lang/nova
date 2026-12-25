@@ -531,6 +531,18 @@ fn Checker mut @type_block(b Node) -> () {
         match c {
             Leaf(_) => {}
             Branch { .. } => {
+                if i == tail_at && c.kind_of() == NodeKind.HandlerLit {
+                    // Like an explicit return, a handler tail escapes the frame.
+                    ro mark = @out.len()
+                    @type_handler_result(c)
+                    if @out.len() == mark {
+                        @judge_return(c, @tail_type_of(c, TypeRead.Recorded))
+                    } else {
+                        // An invalid operation or capture already has its diagnostic.
+                    }
+                    i += 1
+                    continue
+                }
                 if i == tail_at && c.kind_of() == NodeKind.WithStmt && !stmt_terminates(c) {
                     ro mark = @out.len()
                     ro saved = @value_expect

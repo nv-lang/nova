@@ -108,6 +108,29 @@ test "a newtype or an alias over a COMPOSITE type is refused, not read as its fi
 }
 
 
+test "a composite representation: an undeclared name inside is named first, alias and newtype are told apart" {
+    // The pair of the registry 1514 test above. A generic ARGUMENT lives in a
+    // Generics branch the leaf scan never entered, so `Nmbr` was not named:
+    // the declaration was refused as a composite alone. Now the undeclared
+    // name is the declaration's one sentence; with every name declared, the
+    // composite sentence names the FORM (D52: an alias is transparent, a
+    // newtype is a type of its own).
+    mut std = std_decls()
+    std.push("module std.v\nexport type Vec[T] { n int }\nexport fn Vec[T] @len() -> int => 0\n")
+    ro (d, _) = compile_to_c("type Box alias Vec[Nmbr]\nfn main() {\n println(1)\n}", std)
+    assert(d.len() == 1, messages(d))
+    assert(messages(d).contains(UNDECLARED) && messages(d).contains("`Nmbr`"), messages(d))
+    assert(!messages(d).contains("over a composite type"), messages(d))
+    ro (s, _) = compile_to_c("type Ids alias []int\nfn main() {\n println(1)\n}", std)
+    assert(s.len() == 1, messages(s))
+    assert(messages(s).contains("an alias over a composite type"), messages(s))
+    assert(!messages(s).contains("a newtype over a composite type"), messages(s))
+    ro (n, _) = compile_to_c("type Nn []int\nfn main() {\n println(1)\n}", std)
+    assert(n.len() == 1, messages(n))
+    assert(messages(n).contains("a newtype over a composite type"), messages(n))
+    assert(!messages(n).contains("an alias over a composite type"), messages(n))
+}
+
 test "a call through a poisoned typed binding keeps the initializer diagnostic (#2502)" {
     ro (d, _) = compile_to_c("fn main() {\n ro task fn() -> () = missing\n task()\n}", std_decls())
     assert(d.len() == 1, messages(d))

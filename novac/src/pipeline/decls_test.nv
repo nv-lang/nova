@@ -354,3 +354,55 @@ test "#impl(P) on a method with a SLOT receiver: judged under that slot, an inde
     ro (b8, _) = compile_to_c(impl_prog("${peer}fn[T Serialize] T @compare(other int) -> int => 1\n"), std)
     assert(messages(b8).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(b8))
 }
+
+// A GENERIC `value` RECORD -- the L100 carriers `type Json[T] value { priv data T }`,
+// `PathParam[T]` and `Query[T]` (polaris response.nv, extract.nv) -- is compiled
+// per instance like a heap record: the instance struct has its own emitter door
+// (`@emit_instance_struct_of`, pinned for a handed owner by fixed_array_test.nv).
+// The blanket refusal (rules.nv `@report_if_generic_form`) exempted the heap
+// shape alone, so the declaration was refused by a condition and not by a
+// missing pass. The pair: every constraint and every other generic declaration
+// keeps its refusal -- a false admission would be a value laid out uncompiled.
+test "a generic value record is compiled per instance; constraints and other generic declarations keep their refusal" {
+    ro std = std_decls()
+    // Read and instantiated: a construction and a field read, in the measured
+    // form of the handed `Pair[int]`.
+    ro used = "type Wrapped[T] value { v T }\nfn main() {\n    ro w Wrapped[int] = { v: 3 }\n    println(w.v)\n}\n"
+    ro (ud, uc) = compile_to_c(used, std)
+    assert(ud.len() == 0, messages(ud))
+    assert(uc != "" && !uc.contains("internal compiler error"), uc)
+    // The carriers' own spelling: `export`, a `priv` field, declared and not
+    // instantiated (L100 hands these declarations to every unit of polaris).
+    ro carried = "export type Wrapped[T] value { priv v T }\nfn main() {\n    println(1)\n}\n"
+    ro (cd, _) = compile_to_c(carried, std)
+    assert(cd.len() == 0, messages(cd))
+    // A static method of the generic value owner: the row of a generic owner
+    // is read on either shape (`@static_generic_is_read`).
+    ro ctor = "type Wrapped[T] value { v T }\nfn Wrapped[T].of(x T) -> Wrapped[T] => { v: x }\nfn main() {\n    ro w = Wrapped[int].of(3)\n    println(w.v)\n}\n"
+    ro (sd, sc) = compile_to_c(ctor, std)
+    assert(sd.len() == 0, messages(sd))
+    assert(!sc.contains("internal compiler error"), sc)
+    // The INSTANCE method on the same owner stays refused: one diagnostic at
+    // the receiver brackets (the boundary static_args_test.nv holds for a heap
+    // owner; judging a value owner lifts nothing).
+    ro accessor = "type Wrapped[T] value { v T }\nfn Wrapped[T] @get() -> T => @v\nfn main() {\n    println(1)\n}\n"
+    ro (ad, _) = compile_to_c(accessor, std)
+    assert(ad.len() == 1, messages(ad))
+    assert(ad[0].code == "E_NOVAC_SUBSET", messages(ad))
+    assert(ad[0].message.contains("generic parameters are not compiled yet"), messages(ad))
+    // A LINEAR parameter: the exemption is for names only.
+    ro lin = "type Wrapped[T consume] value { v T }\nfn main() {\n    println(1)\n}\n"
+    ro (ld, _) = compile_to_c(lin, std)
+    assert(ld.len() == 2, messages(ld))
+    assert(ld[0].message.contains("needs linearity"), messages(ld))
+    assert(ld[1].message.contains("generic parameters are not compiled yet"), messages(ld))
+    // A BOUND on the parameter, the `Json[T Serialize]` spelling: not opened.
+    ro bounded = "type Sized protocol {\n    @size() -> int\n}\ntype Wrapped[T Sized] value { v T }\nfn main() {\n    println(1)\n}\n"
+    ro (bd, _) = compile_to_c(bounded, std)
+    assert(bd.len() == 1, messages(bd))
+    assert(bd[0].message.contains("generic parameters are not compiled yet"), messages(bd))
+    // A generic SUM: not this class.
+    ro sum = "type Flag[T] enum\n    | Nil\n    | Some(T)\nfn main() {\n    println(1)\n}\n"
+    ro (fd, _) = compile_to_c(sum, std)
+    assert(messages(fd).contains("generic parameters are not compiled yet"), messages(fd))
+}

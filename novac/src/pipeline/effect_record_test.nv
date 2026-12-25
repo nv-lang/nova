@@ -420,3 +420,26 @@ test "L099: an imported operation carries a vector of imported records in both d
     assert(out == "", out)
     assert(messages(bad).contains("has no runtime pieces"), messages(bad))
 }
+
+test "a Result error with nested imported variants requires all payload layouts" {
+    ro head = "import std.sensor.{OuterFault}\ntype Fetch effect { fn get(n int) -> Result[int, OuterFault] }\n"
+    ro src = "${head}fn main() {}\n"
+    ro outer = "module std.sensor\nexport type OuterFault enum Offline | Nested(InnerFault)\n"
+    ro inner = "module std.sensor\nexport type InnerFault enum Broken(str) | Timeout\n"
+    for first in [true, false] {
+        mut decls = applied_sum_decls()
+        decls.push(if first { outer } else { inner })
+        decls.push(if first { inner } else { outer })
+        ro (ds, c) = compile_to_c(src, decls)
+        assert(ds.len() == 0, messages(ds))
+        ro a = c.find("struct Nova_InnerFault {") ?? -1
+        ro b = c.find("struct Nova_OuterFault {") ?? -1
+        ro r = c.find("struct NovaRes_nova_int_Nova_OuterFault_p {") ?? -1
+        assert(a >= 0 && b > a && r > b, "nested sum at ${a}, carrier at ${b}, result at ${r}")
+    }
+    mut incomplete = applied_sum_decls()
+    incomplete.push(outer)
+    incomplete.push("module std.sensor\nexport type InnerFault enum Broken(UnknownPayload) | Timeout\n")
+    ro (bad, out) = compile_to_c(src, incomplete)
+    assert(bad.len() > 0 && out == "" && !messages(bad).contains("internal compiler error"), messages(bad))
+}

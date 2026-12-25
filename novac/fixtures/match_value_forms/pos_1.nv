@@ -17,6 +17,10 @@ fn found(k int) -> Option[int] {
 
 fn main() {
     ro k = 3
+    println(1 + match k {
+        3 => 30
+        _ => 40
+    })
     println(twice(match k {
         3 => 30
         _ => 40

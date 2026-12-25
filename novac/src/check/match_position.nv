@@ -12,7 +12,8 @@
 
 module novac.check
 
-import ../tree.{Node}
+import ../tree.{Node, NodeKind}
+import ../sem.{branch_children}
 
 /// Is this `match` standing where novac does not compile one yet? Refused by
 /// name and answered true then; false for a legal position, walked by the caller.
@@ -27,7 +28,8 @@ import ../tree.{Node}
 /// 9): a call or method argument, an array element, a constructor field, the
 /// right of `=`/`+=` and a scrutinee -- the `if` value's own positions, typed
 /// by `@type_expr` and placed by `@lower_value_source`, which had a `MatchExpr`
-/// arm all along.
+/// arm all along. Direct binary operands use the same path, with short-circuit
+/// operators placing the right operand only inside the selected branch.
 fn Checker mut @refuse_match_position(children []Node, init_pos bool, stmt_pos bool,
                                       arm_pos bool, arg_pos bool, scrut_pos bool) -> bool {
     if init_pos || stmt_pos || arm_pos || arg_pos || scrut_pos {
@@ -35,6 +37,13 @@ fn Checker mut @refuse_match_position(children []Node, init_pos bool, stmt_pos b
     } else {
         // Every legal position is named above; this one is not among them.
     }
-    @report_first_leaf_of(children, "outside the subset: a `match` is compiled only as an initializer, a statement, a body tail, a match arm's body, an argument, an element or field, the right of an assignment or a scrutinee -- other positions are not compiled yet (E2, the control-flow horizon)")
+    @report_first_leaf_of(children, "outside the subset: a `match` is compiled only as an initializer, a statement, a body tail, a match arm's body, a binary operand, an argument, an element or field, the right of an assignment or a scrutinee -- other positions are not compiled yet (E2, the control-flow horizon)")
     true
+}
+
+/// Only grouping parentheses preserve the binary operand position.
+fn binary_match_operand(c Node) -> bool {
+    if c.kind_of() != NodeKind.Paren { return c.kind_of() == NodeKind.MatchExpr }
+    ro inner = branch_children(c)
+    inner.len() == 3 && binary_match_operand(inner[1])
 }

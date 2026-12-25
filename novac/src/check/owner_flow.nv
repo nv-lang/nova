@@ -247,13 +247,11 @@ fn Checker @closed_output(n Node, fl OwnerFlow) -> bool {
     true
 }
 
-// A straight-line body ending in a literal return or throw has no call, transfer
-// or suspension after registration except the same built-in literal output
-// allowed inside a cleanup. No conditional or late registration is accepted.
-/// Prove a single literal return after a prefix of deferred outputs.
+/// A literal return or throw ends a straight-line block. Literal output
+/// may precede or separate registrations because it cannot branch away.
 fn direct_output_exit(body Node) -> bool {
     ro b = branch_children(body)
-    if b.len() < 4 || b[1].kind_of() != NodeKind.DeferStmt { return false }
+    if b.len() < 4 { return false }
     ro last = b.len() - 2
     ro raises = b[last].kind_of() == NodeKind.ThrowStmt
     if !raises && b[last].kind_of() != NodeKind.RetStmt { return false }
@@ -262,14 +260,13 @@ fn direct_output_exit(body Node) -> bool {
     ro t = branch_children(r[1])
     if t.len() != 1 || t[0].kind_of() != NodeKind.LeafNode { return false }
     if leaf_kind(t[0]) != TokenKind.IntLit && !(raises && leaf_kind(t[0]) == TokenKind.StrLit) { return false }
-    mut leading = true
+    mut registered = false
     for i in 1..last {
         if b[i].kind_of() != NodeKind.DeferStmt {
-            leading = false
             if b[i].kind_of() != NodeKind.Call || !cleanup_output_call(branch_children(b[i])) { return false }
             continue
         }
-        if !leading { return false }
+        registered = true
         ro d = branch_children(b[i])
         if d.len() != 2 || d[1].kind_of() != NodeKind.Block { return false }
         ro body = branch_children(d[1])
@@ -278,7 +275,7 @@ fn direct_output_exit(body Node) -> bool {
             if body[j].kind_of() != NodeKind.Call || !cleanup_output_call(branch_children(body[j])) { return false }
         }
     }
-    true
+    registered
 }
 
 /// Register only after checking both the exits and the binding of each printer.
