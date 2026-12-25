@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2670 (--strict-effects fixture, POSITIVE control).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// Must compile CLEAN both with and without --strict-effects, and run: the
+// handler is installed in the test around the call, so the effect is
+// discharged there (D414 §2). A test body stays a root: a handler can be
+// installed in it.
+
+module strict_effects.pos_2670_test_handled_effect
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+test "a handled effect in a test body raises nothing" {
+    with Db = effect Db { load() -> int => 1 } {
+        assert(timed(1) == 1)
+    }
+}

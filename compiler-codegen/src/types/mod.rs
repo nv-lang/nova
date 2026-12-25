@@ -1230,6 +1230,7 @@ fn check_module_impl(
 ) -> (ModuleEnv, Vec<Diagnostic>) {
     let mut env = ModuleEnv::default();
     let mut errors = Vec::new();
+    crate::strict_effects::begin_test_root_warnings(&module.name);
     let lowered = gen_result::prepare(module, sig_table, record_expr_types, &mut env, &mut errors);
     if !errors.is_empty() {
         return (env, errors);
@@ -44553,7 +44554,9 @@ impl<'a> CapabilityCtx<'a> {
         // promotion of "undeclared transitive effect" from the (currently
         // unimplemented) default warning to a hard error. No-op unless the
         // CLI flag is set — see `crate::strict_effects::strict_effects_enabled()`.
-        if crate::strict_effects::strict_effects_enabled() {
+        // №2670: in a test body the check runs in the default mode too, where
+        // it records a warning instead of pushing an error.
+        if crate::strict_effects::strict_effects_enabled() || state.effect_root {
             self.check_transitive_effect_strict(strict_effects, callee_label, state, span, errors);
         }
     }
@@ -44565,9 +44568,10 @@ impl<'a> CapabilityCtx<'a> {
     /// via an enclosing `with E = … { }` block (`state.with_handler_stack`
     /// — D62 "Альтернатива через with": a locally-installed handler
     /// discharges the obligation right there, D11 with-semantics
-    /// unchanged). `state.effect_root` (test-block bodies — D414 §2, no
-    /// enclosing signature to declare against) is exempt, mirroring the
-    /// existing `Detach`-effect `effect_root` exemption above (D50).
+    /// unchanged). A test-block body (`state.effect_root`, D414 §2) has no
+    /// signature to declare against: there the call is refused under
+    /// `--strict-effects` and recorded as a warning otherwise (№2670), while
+    /// the root's right to `detach` stays (D50).
     /// `Fail` is excluded — D62 §Правило 2 already makes `Fail`
     /// transitivity strict and UNCONDITIONAL (a separate, pre-existing
     /// concern, not gated by this experimental flag).
@@ -44588,10 +44592,13 @@ impl<'a> CapabilityCtx<'a> {
         span: Span,
         errors: &mut Vec<Diagnostic>,
     ) {
-        if state.effect_root {
-            return;
-        }
         let strict = crate::strict_effects::strict_effects_enabled();
+        // №2670 (D414 §2, note of 2026-12-25): a test body is an effect root for
+        // `detach` only. A callee's effect with no handler around the call is
+        // noticed there too: a refusal under `--strict-effects`, a warning that
+        // `lints::lint_module` reports otherwise. The root exemption used to
+        // cover every transitive effect.
+        let in_test = state.effect_root;
         for eff in callee_effects {
             let TypeRef::Named { path, .. } = eff else { continue; };
             let Some(name) = path.last() else { continue; };
@@ -44599,7 +44606,7 @@ impl<'a> CapabilityCtx<'a> {
                 crate::strict_effects::EffectClass::Control => continue,
                 crate::strict_effects::EffectClass::Marker => continue,
                 crate::strict_effects::EffectClass::Capability => {
-                    if !strict {
+                    if !strict && !in_test {
                         continue;
                     }
                 }
@@ -44608,6 +44615,24 @@ impl<'a> CapabilityCtx<'a> {
                 continue;
             }
             if state.with_handler_stack.iter().any(|h| h == name) {
+                continue;
+            }
+            if in_test {
+                let diag = Diagnostic::new(
+                    format!(
+                        "[E_UNDECLARED_TRANSITIVE_EFFECT] call to `{}` inside a test block \
+                         requires effect `{}`, and no handler is installed around it (D414 §2). \
+                         Hint: install `with {} = handler {{ … }}` around this call; under \
+                         --strict-effects this is an error.",
+                        callee_label, name, name
+                    ),
+                    span,
+                );
+                if strict {
+                    errors.push(diag);
+                } else {
+                    crate::strict_effects::record_test_root_warning(diag);
+                }
                 continue;
             }
             errors.push(Diagnostic::new(
@@ -44663,7 +44688,30 @@ impl<'a> CapabilityCtx<'a> {
         span: Span,
         errors: &mut Vec<Diagnostic>,
     ) {
-        if !state.is_export || state.effect_root {
+        // №2670: in a test body an effect operation with no handler around it
+        // is noticed like a call to a function carrying that effect.
+        if state.effect_root {
+            if state.with_handler_stack.iter().any(|h| h == eff_name) {
+                return;
+            }
+            let diag = Diagnostic::new(
+                format!(
+                    "[E_UNDECLARED_TRANSITIVE_EFFECT] effect operation `{}.{}` inside a test block \
+                     requires effect `{}`, and no handler is installed around it (D414 §2). \
+                     Hint: install `with {} = handler {{ … }}` around this call; under \
+                     --strict-effects this is an error.",
+                    eff_name, op_name, eff_name, eff_name
+                ),
+                span,
+            );
+            if crate::strict_effects::strict_effects_enabled() {
+                errors.push(diag);
+            } else {
+                crate::strict_effects::record_test_root_warning(diag);
+            }
+            return;
+        }
+        if !state.is_export {
             return;
         }
         if eff_name == "Fail" {

@@ -7427,6 +7427,18 @@ enclosing-`fn` (норма [D50](#d50), ранее не проверялась �
 `[E_DETACH_REQUIRES_EFFECT]`); pos `nova_tests/err173_2/detach_effect_ok_test`
 (fn с `Detach` + test-root).
 
+> **Уточнение 2026-12-25 (реестр 221.1 №2670, решение владельца).** Тело
+> `test`-блока остаётся корнем: обработчик в нём ставится, `detach` без
+> объявления остаётся. Но вызов функции с эффектом без обработчика `test`
+> обязан замечать: предупреждение о необъявленном транзитивном эффекте
+> ([D62](04-effects.md#current-d62), Правило 1) в обычном режиме, отказ под
+> `--strict-effects`. Освобождение корня относится к праву
+> писать `detach`, а не к чужим эффектам вызываемых. То же — для операции
+> эффекта, вызванной в теле теста без обработчика. Фикстуры:
+> `spec_tests/strict_effects/neg_2670_test_unhandled_effect.nv`,
+> `warn_2670_test_unhandled_effect.nv`, `pos_2670_test_handled_effect.nv`,
+> `pos_2670_test_pure_call.nv`.
+
 **Error-policy словарь (runtime).** Что происходит с ошибкой/паникой в detached-
 fiber'е (у сироты нет call-site, некому вернуть `Result`):
 - **`LogAndDrop` (default)** — throw из orphan-тела → `fprintf(stderr, …)` +
