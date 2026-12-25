@@ -149,6 +149,51 @@ pub fn strict_effects_enabled() -> bool {
     }
 }
 
+/// №2670 (D414 §2, note of 2026-12-25): a test body is an effect root for
+/// `detach` only. A call to a function whose signature carries an effect, with
+/// no handler around it, is noticed there as well: a refusal under
+/// `--strict-effects`, a warning otherwise. The refusal goes through the
+/// checker's `errors`; the warnings are recorded per module during the type
+/// walk and read by `lints::lint_module` right after it. The module name keeps
+/// a record from being read for another module.
+thread_local! {
+    static TEST_ROOT_WARNINGS: std::cell::RefCell<Option<(Vec<String>, Vec<crate::diag::Diagnostic>)>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Starts the record for `module_name`; a record of a previous module is dropped.
+pub(crate) fn begin_test_root_warnings(module_name: &[String]) {
+    TEST_ROOT_WARNINGS.with(|w| {
+        *w.borrow_mut() = Some((module_name.to_vec(), Vec::new()));
+    });
+}
+
+pub(crate) fn record_test_root_warning(diag: crate::diag::Diagnostic) {
+    TEST_ROOT_WARNINGS.with(|w| {
+        if let Some((_, diags)) = w.borrow_mut().as_mut() {
+            diags.push(diag);
+        }
+    });
+}
+
+/// Takes the warnings recorded for `module_name`. A record of another module
+/// stays where it is for that module's own lint pass.
+pub(crate) fn take_test_root_warnings(module_name: &[String]) -> Vec<crate::diag::Diagnostic> {
+    let taken = TEST_ROOT_WARNINGS.with(|w| w.borrow_mut().take());
+    match taken {
+        Some((name, diags)) if name == module_name => diags,
+        other => {
+            TEST_ROOT_WARNINGS.with(|w| {
+                let mut slot = w.borrow_mut();
+                if slot.is_none() {
+                    *slot = other;
+                }
+            });
+            Vec::new()
+        }
+    }
+}
+
 #[cfg(test)]
 mod fiber_unsafe_suggestion_tests {
     use super::fiber_unsafe_suggestion;
