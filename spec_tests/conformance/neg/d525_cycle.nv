@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_SPECIALIZATION_CYCLE
+module neg.d525_cycle
+
+type Task { title str }
+
+type Copy[T] {
+    // nova:expect E_FIELD_SPECIALIZATION_CYCLE -- The current layout depends on itself before it is complete.
+    for f in Copy[T] {
+        f
+    }
+}
+fn bad(x Copy[Task]) -> () {}
+fn main() -> () {}

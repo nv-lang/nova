@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_PROJECTION_BINDER
+module neg.d525_binder
+
+type Task { title str }
+
+type Copy[T] {
+    for f in T {
+        // nova:expect E_FIELD_PROJECTION_BINDER -- The emitted name must be the current binder.
+        other str
+    }
+}
+fn bad(x Copy[Task]) -> () {}
+fn main() -> () {}

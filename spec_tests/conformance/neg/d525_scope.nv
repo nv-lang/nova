@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_DESCRIPTOR_SCOPE
+module neg.d525_scope
+
+type Task { title str }
+
+type Copy[T] {
+    for f in T {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- A descriptor cannot escape as a runtime string.
+        ro f str = f
+    }
+}
+fn bad(x Copy[Task]) -> () {}
+fn main() -> () {}
