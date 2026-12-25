@@ -987,3 +987,14 @@ test "shape: an unterminated slot with a tail lambda ends at EOF, loses nothing,
         assert(count_err(parse(lex(src))) > 0, "the missing closer is named: ${src}")
     }
 }
+
+test "shape: `throw` as a match arm's body is a ThrowStmt through the statement door (registry TBD, L099)" {
+    for a in []str.of("None => throw e\n        Some(x) => x", "None => throw E.other(1), Some(x) => x") {
+        ro src = "fn m(e E) {\n    match o {\n        ${a}\n    }\n}\n"
+        assert(roundtrip(src) && count_err(parse(lex(src))) == 0, "errs ${count_err(parse(lex(src)))}")
+        ro mk = branch_children_of(first_of_kind(parse(lex(src)), NodeKind.MatchArm))
+        assert(mk.len() == (if a.contains(",") { 4 } else { 3 }) && leaf_kind_of(mk[1]) == TokenKind.FatArrow && mk[2].kind_of() == NodeKind.ThrowStmt, "pattern, arrow, throw")
+        assert(branch_children_of(mk[2]).len() == 2 && branch_children_of(first_of_kind(parse(lex(src)), NodeKind.MatchExpr)).len() == 6, "throw keeps its value; 6 in the match: kw, scrutinee, `{`, 2 arms, `}`")
+    }
+    assert(count_err(parse(lex("fn m(e E) {\n    match o {\n        None throw e\n        Some(x) => x\n    }\n}\n"))) > 0, "the MISSING ARROW is named")   // the fallback the two sources above must not hit
+}

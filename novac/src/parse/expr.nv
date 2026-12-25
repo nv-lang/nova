@@ -23,7 +23,7 @@ const MAX_NESTING_DEPTH = 512
 
 import ../lex.{Token, TokenKind, brace_delta, paren_delta}
 import ../tree.{Node, NodeKind, leaf, BinOp, is_binop, bin_op_of, is_unop}
-import ../builtins.{EFFECT_MARKER, PARALLEL_WORD, SUPERVISED_WORD, WITH_WORD}
+import ../builtins.{EFFECT_MARKER, PARALLEL_WORD, SUPERVISED_WORD, THROW_WORD, WITH_WORD}
 
 
 /// Binding power of a binary operator: the DECISION decides, not the token.
@@ -458,6 +458,14 @@ fn Cursor mut @match_expr() -> Node {
         } else if @peek() == TokenKind.KwBreak || @peek() == TokenKind.KwContinue {
             // `None => continue` (274.7 wave B10): a statement as the arm body,
             // through the one statement door, exactly as `return` below.
+            ak.push(@stmt())
+        } else if @peek_ident(THROW_WORD) {
+            // `None => throw E.Other("...")`: a statement as the arm body, the
+            // same door as `break` and `return` below. `throw` is a soft
+            // keyword, so it is asked for by word, not by token kind; the
+            // expression door does not start with it and the arm fell into
+            // the parser's fallback. Carrier: `examples/real_world/
+            // orm_decorators.nv`, the `strip_prefix` match of `exec`.
             ak.push(@stmt())
         } else if @peek() == TokenKind.KwReturn {
             // A BARE `return` AS THE ARM BODY: `None => return no_ty()`.
