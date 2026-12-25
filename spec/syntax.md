@@ -2357,3 +2357,5 @@ specified separately. [Report fields and programmatic access](effects.md#failure
   - <a id="type-sets"></a>[Type sets](protocols.md#type-sets)
 - <a id="contracts"></a>[Contracts](contracts.md#preconditions-and-postconditions)
   - <a id="verification"></a>[Verification](contracts.md#verification)
+
+[D414](decisions/06-concurrency.md#current-d414). A test body remains a root for installing handlers and using `detach`. An unhandled effect from a call or a direct operation in that body still produces an undeclared-effect warning, or an error under `--strict-effects`.
