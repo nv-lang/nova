@@ -7,7 +7,7 @@
 ```nova
 module columns
 
-export type RowField[Owner, V] value {
+export type RowField[O, V] value {
     source str
     wire str
 }
