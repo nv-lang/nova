@@ -51,3 +51,9 @@ fn binary_match_operand(c Node) -> bool {
     ro inner = branch_children(c)
     inner.len() == 3 && binary_match_operand(inner[1])
 }
+
+/// Only these expressions use initializer placement in the final child
+/// of a closure. The closure checker supplies the expected result type.
+fn closure_literal_body(n Node) -> bool {
+    n.kind_of() == NodeKind.MatchExpr || n.kind_of() == NodeKind.ArrayLit
+}

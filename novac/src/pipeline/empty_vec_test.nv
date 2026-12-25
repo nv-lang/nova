@@ -90,3 +90,12 @@ export type Vec[T] { n int }")
     // A leading bare `None` with no written type: still one refusal, never clean.
     assert(d2.len() == 1, messages(d2))
 }
+
+test "D38: the expression body of a closure uses the ordinary array literal rules" {
+    ro head = "fn main() {\n ro make = || "
+    ro tail = "\n ro result = make()\n println(1)\n}"
+    ro (good, c) = compile_to_c("${head}[42]${tail}", vec_std())
+    assert(good.len() == 0 && c.contains("novac_lambda_"), messages(good))
+    ro (bad, out) = compile_to_c("${head}[]${tail}", vec_std())
+    assert(messages(bad).contains("empty array literal needs a type") && out == "", messages(bad))
+}
