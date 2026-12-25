@@ -1316,6 +1316,8 @@ as in `Column() { Text("a") }`.
 
 [D527](decisions/03-syntax.md#current-d527) allows `ForEach(tasks) { |task| Card(task) }` as a final positional argument. The parenthesized argument list must be nonempty and entirely positional. In `make() { |x| x }` a parameterless block still returns a closure. A signature mismatch in the new form reports `E_TRAILING_CLOSURE_SIGNATURE`. To return a function from the block after a nonempty argument list, parenthesize it as in `make(2) { (|x| x + 1) }`.
 
+D527 covers method calls such as `obj.run(2) { |x| x + 1 }` and selection of a unique overload. Tests separately reject a closure with the wrong arity for a method and a closure with an incompatible result in an overloaded call.
+
 <!-- nova-example: ../spec_tests/conformance/standalone/spec_from_items_example.nv -->
 
 ```nova

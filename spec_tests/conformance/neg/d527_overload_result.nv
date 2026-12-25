@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_TRAILING_CLOSURE_SIGNATURE
+module neg.d527_overload_result
+
+fn run(seed int, body fn(int) -> int) -> int => body(seed)
+fn run(seed str, body fn(str) -> str) -> str => body(seed)
+fn main() -> () {
+    // nova:expect E_TRAILING_CLOSURE_SIGNATURE -- The integer overload requires an integer result.
+    ro result = run(2) { |x| "bad" }
+}
