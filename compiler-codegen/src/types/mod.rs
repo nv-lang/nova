@@ -1029,6 +1029,11 @@ pub struct ModuleEnv {
     pub select_endpoints: HashMap<crate::ast::ExprId, CheckedSelectEndpoint>,
     /// D43 blocks have no expression ID. Keep their result by enclosing call.
     pub trailing_results: HashMap<crate::ast::ExprId, TypeRef>,
+    /// Registry 221.1 №2562 (D523 §2a): the payload a `with Fail` header that wrote
+    /// no argument was bound to by the `throw`s of its block, by the `with`
+    /// expression's id. `number_exprs::write_header_payloads` writes it into the
+    /// header for code generation, which types the handler's parameter by it.
+    pub header_payloads: HashMap<crate::ast::ExprId, TypeRef>,
     /// №279 [M-nested-err-pattern-shared-variant-wrong-enum-tag]: per-pattern
     /// resolved-SUM-NAME channel (bare `Pattern::Variant`'s own `span` → the
     /// Nova sum type's simple name resolved structurally against the
@@ -2453,6 +2458,9 @@ fn check_module_impl(
     env.proven_const_values = type_check_ctx.proven_const_values_buf.take();
     // #1260: lift the sum-coercion kind channel (read by `annotate_map_literals`).
     env.sum_slots = type_check_ctx.sum_slots_buf.take();
+    // №2562: lift the payload each bare `with Fail` header was bound to (read by
+    // `number_exprs::write_header_payloads`).
+    env.header_payloads = type_check_ctx.header_payloads_buf.take();
     env.sum_name_wraps = type_check_ctx.sum_name_wraps_buf.take();
     env.sum_wrap_kinds = type_check_ctx.sum_wrap_kinds_buf.take();
     // D521: the effects of the omitted defaults, by the resolved type of each
@@ -4266,6 +4274,36 @@ impl<'c, 'a> Drop for FailPayloadScope<'c, 'a> {
     }
 }
 
+/// Registry 221.1 №2562: whose payload a `throw` value is judged against.
+#[derive(Clone, Copy)]
+enum PayloadOf {
+    /// The function's own `Fail[E]`.
+    Row,
+    /// A header that wrote its argument.
+    Header,
+    /// A header without an argument, as an earlier `throw` of its block named it.
+    Block,
+}
+
+/// Registry 221.1 №2562: the payload a `with Fail` header in force names.
+#[derive(Clone)]
+enum HeaderPayload {
+    /// `with Fail[E]`: the argument is the payload.
+    Typed(TypeRef),
+    /// `with Fail`: no argument is written. A bare header is `Fail[any]` at run
+    /// time -- it takes every value that reaches it -- so the block names its
+    /// payload: the first `throw` that reaches the header binds it (D523 §2a,
+    /// D65 rule 2).
+    Bare {
+        /// What the block named, once something did.
+        bound: Option<TypeRef>,
+        /// A `throw` of the block reached the header and named no declared type.
+        /// Failures that come from called functions are not read at all, and do
+        /// not set it.
+        unnamed: bool,
+    },
+}
+
 /// Registry 221.1 №2562: the payload a `with Fail[E]` header names stays on the
 /// stack of the headers in force for the block, and comes off on exit.
 struct HeaderPayloadScope<'c, 'a> {
@@ -4669,9 +4707,13 @@ struct TypeCheckCtx<'a> {
     /// Registry 221.1 №2562 (D65): the row in force names `Fail` without a declared
     /// payload (`Fail`, or an `E` that is no declared type); it takes any thrown value.
     fail_row_permissive: std::cell::Cell<bool>,
-    /// Registry 221.1 №2562 (D65 rule 2): the payloads named by the `with Fail[E]`
+    /// Registry 221.1 №2562 (D65 rule 2): the payloads named by the `with Fail`
     /// headers in force, the innermost last. Empty outside any `Fail` header.
-    header_fail_payloads: std::cell::RefCell<Vec<TypeRef>>,
+    header_fail_payloads: std::cell::RefCell<Vec<HeaderPayload>>,
+    /// Registry 221.1 №2562 (D523 §2a): the payload the block of a `with Fail` header
+    /// that wrote no argument named, by the `with` expression's id. Code generation
+    /// reads it instead of guessing (`number_exprs::write_header_payloads`).
+    header_payloads_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     /// Plan 81 Ф.2: префиксы импортированных модулей (alias + последний
     /// сегмент пути import'а) — для резолва module-qualified вызовов
     /// `alias.func(...)`.
@@ -4972,6 +5014,10 @@ struct TypeCheckCtx<'a> {
     /// The effect a handler literal is written for, by the literal's id: its
     /// path and its own type arguments, for the `with` that installs it.
     handler_lit_effects: std::cell::RefCell<HashMap<crate::ast::ExprId, (Vec<String>, Vec<TypeRef>)>>,
+    /// Registry 221.1 №2562 (D523 §2a): the operation parameters a handler literal
+    /// written without a type argument reads in its bodies, by the literal's id.
+    /// Such a literal bound to a name has no type for them where it is compiled.
+    handler_lit_reads: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<String>>>,
     select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
     /// Return values of the current light closure, scoped by f1_expr_expected.
     light_returns: std::cell::RefCell<Option<light_returns::LightReturns>>,
@@ -6077,6 +6123,7 @@ impl<'a> TypeCheckCtx<'a> {
             current_fail_payload: std::cell::RefCell::new(None),
             fail_row_permissive: std::cell::Cell::new(false),
             header_fail_payloads: std::cell::RefCell::new(Vec::new()),
+            header_payloads_buf: std::cell::RefCell::new(HashMap::new()),
             import_prefix_to_module_last,
             entry_imported_modules,
             entry_file_ids,
@@ -6135,6 +6182,7 @@ impl<'a> TypeCheckCtx<'a> {
             handler_lit_sites: std::cell::RefCell::new(HashMap::new()),
             handler_lit_bindings: std::cell::RefCell::new(Vec::new()),
             handler_lit_effects: std::cell::RefCell::new(HashMap::new()),
+            handler_lit_reads: std::cell::RefCell::new(HashMap::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
             light_returns: Default::default(),
             light_bindings: Default::default(),
@@ -6290,30 +6338,70 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// Registry 221.1 №2562 (D65 rule 2): a `with Fail[E]` header names a payload
     /// that a `throw` in its block may carry. The payload goes on the stack of the
-    /// headers in force for the block and comes off on exit. Only a header that
-    /// names a declared payload enters: a bare `with Fail` is `Fail[any]`, an `E`
-    /// that is no declared type is not judged, and a block under another effect
-    /// changes nothing. What a bare header of a generic effect does with the
-    /// handler's own instantiation is a question of the norm, not of this door.
+    /// headers in force for the block and comes off on exit. A header that wrote
+    /// no argument enters unbound: the block binds it (`check_throw_payload`,
+    /// D523 §2a). An `E` that is no declared type is not judged, and a block
+    /// under another effect changes nothing.
     fn enter_header_fail_payload(
         &self,
         bindings: &[crate::ast::WithBinding],
     ) -> Option<HeaderPayloadScope<'_, 'a>> {
         let effect = bindings.iter().rev().find_map(|b| match &b.effect {
             TypeRef::Named { path, generics, .. }
-                if path.len() == 1 && path[0] == "Fail" && generics.len() == 1 => Some(&b.effect),
+                if path.len() == 1 && path[0] == "Fail" && generics.len() <= 1 => Some(&b.effect),
             _ => None,
         })?;
-        let span = match effect {
-            TypeRef::Named { span, .. } => *span,
-            _ => return None,
-        };
+        let TypeRef::Named { span, .. } = effect else { return None };
+        if let TypeRef::Named { generics, .. } = effect {
+            if generics.is_empty() {
+                self.header_fail_payloads.borrow_mut()
+                    .push(HeaderPayload::Bare { bound: None, unnamed: false });
+                return Some(HeaderPayloadScope { ctx: self });
+            }
+        }
         let next = {
             let _fs = self.enter_file(span.file_id);
             self.declared_fail_payload(std::slice::from_ref(effect))
         }?;
-        self.header_fail_payloads.borrow_mut().push(next);
+        self.header_fail_payloads.borrow_mut().push(HeaderPayload::Typed(next));
         Some(HeaderPayloadScope { ctx: self })
+    }
+
+    /// Registry 221.1 №2562 (D523 §2a): a `with Fail` header that wrote no argument.
+    fn bare_fail_header(b: &crate::ast::WithBinding) -> bool {
+        matches!(&b.effect, TypeRef::Named { path, generics, .. }
+            if path.len() == 1 && path[0] == "Fail" && generics.is_empty())
+    }
+
+    /// Registry 221.1 №2562 (D523 §2a): the payload a bare `with Fail` header of
+    /// the `with` just walked was bound to, when its block named one. The entry
+    /// is the innermost one on the stack: the block's own headers are off it.
+    fn bound_header_payload(&self) -> Option<TypeRef> {
+        match self.header_fail_payloads.borrow().last()? {
+            HeaderPayload::Typed(t) => Some(t.clone()),
+            HeaderPayload::Bare { bound, .. } => bound.clone(),
+        }
+    }
+
+    /// Registry 221.1 №2562 (D523 §2a): the bare header of the `with` just walked
+    /// took a `throw` that named no declared type. With no payload named either,
+    /// a handler of that `with` cannot read the payload lawfully.
+    fn header_took_unnamed_throw(&self) -> bool {
+        matches!(self.header_fail_payloads.borrow().last(),
+            Some(HeaderPayload::Bare { bound: None, unnamed: true }))
+    }
+
+    /// Registry 221.1 №2562 (D523 §2a): the entry `idx` of the stack -- a header
+    /// without an argument -- takes what a source of the block named: the type,
+    /// or the fact that it named none.
+    fn bind_bare_header(&self, idx: usize, payload: Option<TypeRef>) {
+        if let HeaderPayload::Bare { bound, unnamed } = &mut self.header_fail_payloads.borrow_mut()[idx] {
+            match (&*bound, payload) {
+                (None, Some(t)) => *bound = Some(t),
+                (None, None) => *unnamed = true,
+                _ => {}
+            }
+        }
     }
 
     /// Registry 221.1 №2562 (D65 rule 2): a `throw` goes to the handler whose
@@ -6321,17 +6409,33 @@ impl<'a> TypeCheckCtx<'a> {
     /// function's own `Fail[E]`. Under a header it is legal for any header in force
     /// or for the row. When none takes it, the refusal is the row's; where the
     /// function names no payload, it is the innermost header's.
+    ///
+    /// A header that wrote no argument takes every value that reaches it, as it
+    /// does at run time: the first such `throw` names its payload, and a later
+    /// one of another type is refused on its own line (D523 §2a).
     fn check_throw_payload(&self, value: &Expr, gs: &GenericScope,
                            scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>) {
         let headers = self.header_fail_payloads.borrow().clone();
         if headers.is_empty() {
             let expected = self.current_fail_payload.borrow().clone();
-            self.check_throw_payload_for(value, expected, gs, scope, errors, false);
+            self.check_throw_payload_for(value, expected, gs, scope, errors, PayloadOf::Row);
             return;
         }
         let mut probe = Vec::new();
-        for expected in headers.iter().rev() {
-            self.check_throw_payload_for(value, Some(expected.clone()), gs, scope, &mut probe, true);
+        for (idx, header) in headers.iter().enumerate().rev() {
+            let expected = match header {
+                HeaderPayload::Typed(t) => t.clone(),
+                HeaderPayload::Bare { bound: None, .. } => {
+                    self.bind_bare_header(idx, self.thrown_payload_type(value, scope));
+                    return;
+                }
+                // Bound by an earlier `throw` of the block: nothing passes this header.
+                HeaderPayload::Bare { bound: Some(t), .. } => {
+                    self.check_throw_payload_for(value, Some(t.clone()), gs, scope, errors, PayloadOf::Block);
+                    return;
+                }
+            };
+            self.check_throw_payload_for(value, Some(expected), gs, scope, &mut probe, PayloadOf::Header);
             if probe.is_empty() {
                 return;
             }
@@ -6342,10 +6446,24 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let expected = self.current_fail_payload.borrow().clone();
         match expected {
-            Some(row) => self.check_throw_payload_for(value, Some(row), gs, scope, errors, false),
+            Some(row) => self.check_throw_payload_for(value, Some(row), gs, scope, errors, PayloadOf::Row),
             None => self.check_throw_payload_for(
-                value, headers.last().cloned(), gs, scope, errors, true),
+                value, self.bound_header_payload(), gs, scope, errors, PayloadOf::Header),
         }
+    }
+
+    /// Registry 221.1 №2562 (D523 §2a): the type a `throw` value names, when it
+    /// names one payload at all -- read as a row's `Fail[E]` is (`#441`): the
+    /// value's own type, when it is a primitive or a declared record or sum.
+    fn thrown_payload_type(&self, value: &Expr, scope: &HashMap<String, TypeRef>) -> Option<TypeRef> {
+        let thrown = self.infer_expr_type(value, scope)?;
+        let effect = TypeRef::Named {
+            path: vec!["Fail".to_string()],
+            generics: vec![self.spell_through_aliases(&thrown)],
+            span: value.span,
+        };
+        let _fs = self.enter_file(value.span.file_id);
+        self.declared_fail_payload(std::slice::from_ref(&effect))
     }
 
     /// [#441] Брошенное значение обязано укладываться в объявленную
@@ -6355,10 +6473,11 @@ impl<'a> TypeCheckCtx<'a> {
     ///
     /// D496 checks sum payloads through assignable. For record targets
     /// retain the syntactic check on named record literals.
-    /// One declared payload.
+    /// One declared payload. `of` says whose it is: it names the refusal when the
+    /// value is a record of another type.
     fn check_throw_payload_for(&self, value: &Expr, expected: Option<TypeRef>, gs: &GenericScope,
                                scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
-                               from_header: bool) {
+                               of: PayloadOf) {
         let Some(expected) = expected else { return };
         let Some(declared) = Self::typeref_named_base(&expected) else { return };
         if Self::is_primitive_type_name(declared) {
@@ -6413,16 +6532,22 @@ impl<'a> TypeCheckCtx<'a> {
         }
         // Registry 221.1 №2562: under a `with Fail[E]` header the header named the
         // payload, and the remedy is its argument.
-        if from_header {
+        if !matches!(of, PayloadOf::Row) {
+            let by = match of {
+                // D523 §2a: the header wrote no argument; the block named it.
+                PayloadOf::Block => format!(
+                    "an earlier `throw` of this block named the payload `{declared}` -- a header \
+                     without an argument takes every value that reaches it, so all its throws \
+                     carry one type. Either throw `{declared}` (or its variant, if this is a \
+                     sum), or name `Fail[{thrown}]` in the `with` header"),
+                _ => format!(
+                    "the `with` header named `Fail[{declared}]` -- these are different types, \
+                     and the failure handler is chosen by TYPE. Either throw `{declared}` (or \
+                     its variant, if this is a sum), or name `Fail[{thrown}]` in the `with` \
+                     header"),
+            };
             errors.push(Diagnostic::new(
-                format!(
-                    "[E_THROW_TYPE_MISMATCH] a `{thrown}` is thrown, but the `with` header \
-                     named `Fail[{declared}]` -- these are different types, and the failure \
-                     handler is chosen by TYPE. Either throw `{declared}` (or its variant, \
-                     if this is a sum), or name `Fail[{thrown}]` in the `with` header",
-                    thrown = thrown,
-                    declared = declared,
-                ),
+                format!("[E_THROW_TYPE_MISMATCH] a `{thrown}` is thrown, but {by}"),
                 value.span,
             ));
             return;
@@ -16730,8 +16855,12 @@ impl<'a> TypeCheckCtx<'a> {
                     // D523 §2: the type of a handler value that is neither a
                     // D31 lambda nor a literal -- before codegen.
                     self.check_handler_value(b, scope, errors);
-                    // It must be a handler of the effect this binding names.
-                    self.check_handler_effect(b, scope, errors);
+                    // It must be a handler of the effect this binding names. A `Fail`
+                    // header that wrote no argument is judged after the block: what
+                    // names its payload is in the block (D523 §2a).
+                    if !Self::bare_fail_header(b) {
+                        self.check_handler_effect(b, scope, errors);
+                    }
                 }
                 // Registry 221.1 №2562 (D25): a `with Fail[E]` header names the payload
                 // of the `throw`s in its block; the guard puts the function's row back.
@@ -16740,6 +16869,16 @@ impl<'a> TypeCheckCtx<'a> {
                 // №2357 (D61 §6/§10, D87): the body's type is known only after its walk.
                 for b in bindings {
                     self.check_with_interrupt(b, body, scope, errors);
+                }
+                // D523 §2a: the payload a header without an argument was bound to is
+                // code generation's too -- the handler's parameter takes its type.
+                if e.id.is_set() && bindings.iter().any(Self::bare_fail_header) {
+                    if let Some(payload) = self.bound_header_payload() {
+                        self.header_payloads_buf.borrow_mut().insert(e.id, payload);
+                    }
+                }
+                for b in bindings {
+                    self.check_handler_after_block(b, scope, errors);
                 }
             }
             ExprKind::Forall { range, body, .. }
@@ -63312,6 +63451,10 @@ pub fn annotate_map_literals(module: &mut Module, env: &ModuleEnv) {
     gen_result::lower(module, &env.gen_results);
     crate::number_exprs::add_record_lit_defaults(
         module, &env.record_lit_defaults, &env.empty_record_lits);
+    // Registry 221.1 №2562 (D523 §2a): a `with Fail` header that wrote no argument
+    // takes the payload its block named, so code generation types the handler's
+    // parameter by the header.
+    crate::number_exprs::write_header_payloads(module, &env.header_payloads);
     let ctx = MapLitCtx::build(module);
     let mut ann = MapLitAnnotator {
         ctx,
