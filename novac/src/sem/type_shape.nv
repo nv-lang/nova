@@ -418,7 +418,12 @@ export fn program_result(ctx Ctx, t TyId) -> bool {
     for i in 0..2 {
         ro arg = ctx.tys.arg(t, i)
         ro payload = option_payload(ctx, arg)
-        if is_ty(payload) && !c_name_of_program_type(ctx, payload) { return false }
+        // The emitter collects direct Option payloads before Result bodies.
+        // Anonymous pairs use the structural pass. Other foreign instances
+        // need an existing shell typedef.
+        if is_ty(payload) && !c_name_of_program_type(ctx, payload) &&
+            shape_of(ctx, payload) != RecordShape.AnonPositionalTuple &&
+            !ctx.c_name_body_defined(c_type(ctx, arg)) { return false }
         ro part = if is_ty(payload) { payload } else { arg }
         if !result_part_ready(ctx, part, false) { return false }
     }
@@ -433,6 +438,9 @@ fn result_part_ready(ctx Ctx, t TyId, nested bool) -> bool {
     if !is_ty(t) { return false }
     ro k = ctx.tys.kind_of(t)
     if k == TypeKind.TkPrim { return !is_any_ty(ctx.tys, t) && !is_never_ty(ctx.tys, t) }
+    // A scalar newtype uses the same C member and maker ABI as its
+    // carrier. Do not erase ownership through a composite representation.
+    if k == TypeKind.TkNewtype { return is_scalar_prim(ctx.tys, carrier_of(ctx, t)) }
     if k == TypeKind.TkTuple {
         for j in 0..ctx.tys.arg_count(t) {
             if !result_part_ready(ctx, ctx.tys.arg(t, j), true) { return false } else { continue }

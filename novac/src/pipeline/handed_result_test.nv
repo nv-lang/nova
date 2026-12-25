@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Role: the same omitted result across module boundaries and call forms.
+// Role: the same omitted result across module boundaries and call forms; and
+//   the layout of a Result the shell never met (D85) over the payloads a real
+//   package hands it: a scalar newtype and an optional record.
 // Used by: the pipeline tests with the program driver's import graph.
 
 module novac.pipeline
+
 
 test "D45: imported free functions and both kinds of methods infer the same results as written signatures" {
     ro paths = []str.of("p/main.nv", "p/unit/ops.nv")
@@ -57,5 +60,25 @@ test "D45: a local binding sees the same type with and without a result annotati
         ro bad = "fn main() Io {\n    ro n bool = answer()\n    println(n)\n}\n"
         assert_program_access(paths, []str.of("${scope}${ok}", source), "")
         assert_program_access(paths, []str.of("${scope}${bad}", source), "(E7301, D405)")
+    }
+}
+
+test "D85: a scalar newtype and an optional record have complete Result layouts" {
+    ro head = "type Handle(int)\ntype Session { n int }\ntype Fault enum Closed | Bad(str)\n"
+    for payload in []str.of("Handle", "Option[Session]") {
+        ro build = "fn build() -> Result[${payload}, Fault] => Err(Fault.Bad(\"no\"))\n"
+        ro (ds, c) = compile_to_c("${head}${build}fn main() { println(1) }", applied_sum_decls())
+        assert(ds.len() == 0, messages(ds))
+        ro signature = if payload == "Handle" {
+            "struct NovaRes_nova_int_Nova_Fault_p {"
+        } else {
+            "struct NovaRes_NovaOpt_Nova_Session_p_Nova_Fault_p {"
+        }
+        ro body = c.find(signature) ?? -1
+        assert(body >= 0, "missing Result for ${payload}")
+        if payload != "Handle" {
+            ro at = c.find("} NovaOpt_Nova_Session_p;") ?? -1
+            assert(at >= 0 && body > at, "option at ${at}, result at ${body}")
+        }
     }
 }

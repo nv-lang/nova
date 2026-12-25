@@ -472,18 +472,8 @@ fn Emitter @container_typedef_ids(insts []Instantiation, mut results []TyId, imp
         } else {
             // Fields and variants below supply the ordinary type dependencies.
         }
-        ro frange = field_range_of(td) ?? (no_frow(), 0)
-        for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {
-            cands.push(@ctx.fields.rows[j].type_id)
-        }
-        ro vrange = variant_range_of(td) ?? (no_vrow(), 0)
-        for v in raw_vrow(vrange.0)..raw_vrow(vrange.0) + vrange.1 {
-            ro vd = @ctx.variant_rows[v]
-            for k in 0..vd.payload_cnt {
-                cands.push(@ctx.payload_types[vd.payload_off + k])
-            }
-        }
     }
+    @local_member_types(cands)
     mut result_seen = []bool.new()
     for t in cands {
         if program_result(@ctx, t) { @note_result_layout(t, result_seen, results) } else { continue }
@@ -755,6 +745,26 @@ fn Emitter @collect_types(from []TyId, mut seen []bool, mut ts []TyId) -> () {
     }
 }
 
+/// Local fields and variant payloads can be the sole references to an
+/// imported layout. Both container discovery and body emission need them.
+fn Emitter @local_member_types(mut cands []TyId) -> () {
+    for d in @ctx.foreign_types_cnt..@ctx.types.len() {
+        ro td = @ctx.types[d]
+        ro frange = field_range_of(td) ?? (no_frow(), 0)
+        for j in raw_frow(frange.0)..raw_frow(frange.0) + frange.1 {
+            cands.push(@ctx.fields.rows[j].type_id)
+        }
+        ro vrange = variant_range_of(td) ?? (no_vrow(), 0)
+        for v in raw_vrow(vrange.0)..raw_vrow(vrange.0) + vrange.1 {
+            ro vd = @ctx.variant_rows[v]
+            for k in 0..vd.payload_cnt {
+                cands.push(@ctx.payload_types[vd.payload_off + k])
+            }
+        }
+    }
+}
+
+
 /// Emit only the handed layouts demanded by this unit. A Result can be
 /// present solely in a dispatcher signature, with no constructor in the IR.
 fn Emitter mut @emit_required_records(insts []Instantiation, results []TyId, imported []str) -> () {
@@ -773,7 +783,9 @@ fn Emitter mut @emit_required_records(insts []Instantiation, results []TyId, imp
             @emit_required_record(@ctx.tys.arg(t, j), done)
         }
     }
-    for t in @unit_types(insts) { @emit_required_record(t, done) }
+    mut required = @unit_types(insts)
+    @local_member_types(required)
+    for t in required { @emit_required_record(t, done) }
 }
 
 /// The semantic pass proves acyclicity and field completeness. Write

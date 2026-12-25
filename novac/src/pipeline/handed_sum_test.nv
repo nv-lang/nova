@@ -106,3 +106,16 @@ test "a handed variant whose payload is a handed NEWTYPE keeps its payload (part
     assert(d2.len() >= 1, "two names for a one-payload variant must be refused")
     assert(messages(d2).contains("payload count disagrees"), messages(d2))
 }
+
+test "local members alone require imported sum bodies before their holders" {
+    mut decls = applied_sum_decls()
+    decls.push("module std.sensor\nexport type InnerFault enum Broken(str) | Timeout\n")
+    ro head = "import std.sensor.{InnerFault}\n"
+    for holder in []str.of("enum Missing | Wrap(InnerFault)", "{ fault InnerFault }") {
+        ro (ds, c) = compile_to_c("${head}type LocalBox ${holder}\nfn main() {}\n", decls)
+        assert(ds.len() == 0, messages(ds))
+        ro inner = c.find("struct Nova_InnerFault {") ?? -1
+        ro outer = c.find("struct Nova_LocalBox {") ?? -1
+        assert(inner >= 0 && outer > inner, "imported sum at ${inner}, holder at ${outer}")
+    }
+}
