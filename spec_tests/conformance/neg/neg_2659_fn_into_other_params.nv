@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+//
+// Registry 221.1 №2659 (conformance fixture, NEGATIVE).
+// A function value reaches a parameter through other doors: a generic slot
+// with a written type argument, an array, a record, a string, an element of
+// a tuple, the payload of a variant, and a local bound from the function.
+module neg.neg_2659_fn_into_other_params
+
+fn meta() -> int => 73
+fn take(x int) -> int => x
+fn takeg[T](x T) -> int {
+    take(1)
+}
+fn takearr(a []int) -> int => a.len()
+type Rec value { n int }
+fn takerec(r Rec) -> int => r.n
+fn takestr(s str) -> str => s
+fn taket(t (int, int)) -> int => t.0
+fn takeo(o Option[int]) -> int {
+    match o {
+        Some(v) => v
+        None => 0
+    }
+}
+
+fn generic_slot() -> int {
+    // nova:expect E7301 -- the written argument makes the slot an `int` position
+    takeg[int](meta)
+}
+
+fn array_param() -> int {
+    // nova:expect E7301 -- a function value where an array is taken
+    takearr(meta)
+}
+
+fn record_param() -> int {
+    // nova:expect E7301 -- a function value where a record is taken
+    takerec(meta)
+}
+
+fn str_param() -> str {
+    // nova:expect E7301 -- a function value where a string is taken
+    takestr(meta)
+}
+
+fn tuple_element() -> int {
+    // nova:expect E7301 -- an element of a tuple of two numbers
+    taket((meta, 1))
+}
+
+fn option_payload() -> int {
+    // nova:expect E7301 -- the payload of `Some` over a number
+    takeo(Some(meta))
+}
+
+fn through_local() -> int {
+    ro m = meta
+    // nova:expect E7301 -- the local keeps the type of the function it was bound from
+    take(m)
+}

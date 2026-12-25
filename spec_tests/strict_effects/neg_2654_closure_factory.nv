@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2654, forms a1 / a5 / g4 / v7 (D530, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// Factories of closures: the declared result names a row the caller owes,
+// whether the factory is private or exported and whether its result is
+// called in place or through a name.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2654_closure_factory
+
+type Clock effect {
+    fn now() -> int
+}
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+fn pure_id(x int) -> int => x
+
+fn use_clock(call fn(int) -> int) -> fn(int) Clock -> int {
+    fn(x int) Clock -> int {
+        Clock.now()
+        call(x)
+    }
+}
+
+export fn use_clock_export(call fn(int) -> int) -> fn(int) Clock -> int {
+    fn(x int) Clock -> int {
+        Clock.now()
+        call(x)
+    }
+}
+
+fn make() -> fn(int) Db -> int {
+    fn(x int) Db -> int {
+        timed(x)
+    }
+}
+
+fn direct() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `use_clock` declares a `Clock` function as its result, and the caller declares no `Clock` (D530 §2)
+    use_clock(pure_id)(1)
+}
+
+fn through_name() -> int {
+    ro f = use_clock(pure_id)
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the name keeps the declared result of `use_clock`
+    f(1)
+}
+
+fn exported() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- an exported factory is read the same way
+    use_clock_export(pure_id)(1)
+}
+
+fn declared_row_literal() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `make` declares a `Db` function as its result, and the caller declares no `Db`
+    make()(1)
+}

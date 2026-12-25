@@ -129,7 +129,17 @@ check_warn_with_code "$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv" "E_UNDEC
 
 # Registry 221.1 №2654, D530 step A: a row variable of the callee is the
 # caller's obligation once the argument or the receiver instantiates it.
+# The same block, D530: the row a function value is known to have — through
+# a record field, the result of a call, a name bound from either — is read at
+# the call. Both halves share the `neg_2654_` prefix.
 for f in "$FIXTURES_DIR"/neg_2654_*.nv; do
+    check_pass "$f" "$(basename "$f") (no flag)"
+    check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
+done
+
+# Registry 221.1 №2657: a record literal whose row variable is not written is
+# not refused at the literal (D497 item 5); the obligation is the call's.
+for f in "$FIXTURES_DIR"/neg_2657_*.nv; do
     check_pass "$f" "$(basename "$f") (no flag)"
     check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
 done

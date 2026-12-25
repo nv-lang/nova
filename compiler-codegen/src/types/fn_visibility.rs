@@ -90,6 +90,90 @@ impl<'a> TypeCheckCtx<'a> {
         if hit.is_empty() { None } else { Some(hit) }
     }
 
+    /// Registry 221.1 row 2659: is `e` a function VALUE beyond doubt, for the
+    /// door that refuses one at a position that is not a function type?
+    ///
+    /// `assignable` reads a `Func` as the permissive `Any` category, so
+    /// `take(meta)` for `take(x int)` passed the check and the parameter
+    /// received a closure pointer as an `int`. The door may not simply trust
+    /// the inferred `Func`: a bare name missing from the checker's scope is
+    /// typed by `sig.fn_decls` across the whole compile unit (№101: a std
+    /// local `offset` met an unrelated `fn offset` of a conformance file). A
+    /// bare name therefore counts when it is a local the checker typed, or
+    /// when the single candidate is declared in this very file, or imported
+    /// by this file by that very name. Not a sibling file of the same module:
+    /// the conformance folder is one module of thousands of files, and a
+    /// record field `name` bound by a pattern met `fn name` of a neighbour
+    /// (d221, №2659). Everything else with a `Func` type is a declared
+    /// result — a call, a field, a method value — and needs no guess.
+    pub(super) fn is_certain_fn_value(
+        &self,
+        e: &Expr,
+        found: &TypeRef,
+        scope: &HashMap<String, TypeRef>,
+    ) -> bool {
+        if !matches!(found.strip_modifiers(), TypeRef::Func { .. }) {
+            return false;
+        }
+        match &e.kind {
+            ExprKind::ClosureFull(_)
+            | ExprKind::Lambda { .. }
+            | ExprKind::ClosureLight { .. } => true,
+            ExprKind::Ident(name) => {
+                if scope.contains_key(name) {
+                    return true;
+                }
+                let Some(decls) = self.sig.bare_fn_decls(name, e.span) else { return false };
+                let [fd] = decls.as_slice() else { return false };
+                if fd.receiver.is_some() || !fd.generics.is_empty() {
+                    return false;
+                }
+                let caller = e.span.file_id;
+                fd.span.file_id == caller
+                    || (!fd.file_private && self.imported_by_name_here(caller, name, fd))
+            }
+            _ => true,
+        }
+    }
+
+    /// Registry 221.1 row 2659: a method read as a VALUE off a receiver
+    /// (`c.get` where `get` is a method of `c`'s type and no field of it) —
+    /// `infer_expr_type` gives it no type, and it is a function all the same.
+    /// `Some` with what the diagnostic names as the found type.
+    pub(super) fn method_value_without_type(
+        &self,
+        e: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<String> {
+        let ExprKind::Member { obj, name } = &e.kind else { return None };
+        if name.starts_with('@') {
+            return None;
+        }
+        let obj_ty = self.infer_expr_type(obj, scope)?;
+        let base = Self::typeref_named_base(&obj_ty)?;
+        let methods = self.sig.method_table.get(base)?;
+        let overloads = methods.get(name.as_str())?;
+        overloads
+            .iter()
+            .any(|f| self.sig.method_visible_at(f, e.span))
+            .then(|| format!("a method value {}.{}", typeref_display(&obj_ty), name))
+    }
+
+    /// Is `fd` among the functions `caller` imports by the very `name`
+    /// (matched as in `narrow_by_fn_imports`)?
+    fn imported_by_name_here(&self, caller: crate::diag::FileId, name: &str, fd: &FnDecl) -> bool {
+        let Some(imports) = self.file_fn_imports.get(&caller) else { return false };
+        let modules = self.file_modules.borrow();
+        imports.iter().any(|(path, item)| {
+            item == name
+                && (modules.get(&fd.span.file_id).is_some_and(|m| m == path)
+                    || self
+                        .file_paths
+                        .get(&fd.span.file_id)
+                        .is_some_and(|p| Self::path_matches_import(p, path)))
+        })
+    }
+
     /// For a bare Ident naming a free fn with several declarations: the one it
     /// denotes in its file (file-private visibility, own module, then imports),
     /// recorded as `resolved_callees[ident.id]` when exactly one remains.
