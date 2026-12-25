@@ -235,3 +235,20 @@ fn Cursor mut @generics() -> Node {
     @node(NodeKind.Generics, kids)
 }
 
+/// In a bracket list, a slice type ends at the next comma or closing
+/// bracket. A dot instead belongs to a constructor expression such as
+/// m[[]int.new()]. Keep ordinary index expressions on the expression path.
+fn Cursor mut @index_item(mut kids []Node) -> () {
+    if @peek() == TokenKind.EmptyBrackets && @peek(skip: 1) == TokenKind.Ident && @peek_same_line(skip: 1) {
+        ro end = if @peek(skip: 2) == TokenKind.LBracket { @after_bracket_run() } else { @peek(skip: 2) }
+        if end == TokenKind.RBracket || end == TokenKind.Comma {
+            kids.append(@type_ref())
+            return
+        } else {
+            // A value constructor or an incomplete expression.
+        }
+    } else {
+        // An ordinary index or a name shared by the value and type grammars.
+    }
+    kids.push(@expr())
+}

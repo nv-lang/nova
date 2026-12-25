@@ -914,10 +914,10 @@ fn Cursor mut @atom() -> Node {
             // So the run is read losslessly and judged by name later
             // (`check/binds.nv:405`, `@type_index`). Before
             // this, the comma alone cost four refusals from one line.
-            ik.push(@expr())
+            @index_item(ik)
             while @peek() == TokenKind.Comma {
                 ik.push(@take())
-                ik.push(@expr())
+                @index_item(ik)
             }
             @push_expected(ik, TokenKind.RBracket)
             // The postfix loop of the CALLER picks the chain up from here

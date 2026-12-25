@@ -8,7 +8,7 @@
 
 module novac.parse
 
-import ../lex.{lex}
+import ../lex.{lex, TokenKind}
 import ../tree.{Node, NodeKind, tree_reserialize}
 
 /// How many DIRECT children of `kind` the LAST array literal in the tree
@@ -79,6 +79,67 @@ test "shape: a bracket run without a dot after it leaves the bare `[]` alone" {
     assert(last_lit_children(f, NodeKind.Generics) == 0)
     ro index = "fn f(v Box[int]) {\n    g([]v[0])\n}\n"
     assert(tree_reserialize(parse(lex(index))) == index)
+}
+
+/// The children of the FIRST `Index` node of the tree, pre-order; none when
+/// the tree holds no index.
+fn first_index_children(n Node) -> []Node {
+    if n.kind_of() == NodeKind.Index {
+        match n {
+            Branch { children, .. } => return children
+            Leaf(_) => {}
+        }
+    }
+    match n {
+        Branch { children, .. } => {
+            for c in children {
+                ro found = first_index_children(c)
+                if found.len() > 0 { return found }
+            }
+        }
+        Leaf(_) => {}
+    }
+    []Node.new()
+}
+
+test "shape: a type argument opening with `[]` before the dot is ONE argument, not an index" {
+    // P04 `Channel[[]u8].new(1)`. recv, '[', `[]`, 'u8', ']' -- then the dot
+    // and the constructor belong to the METHOD call around the run. The
+    // literal `[]` never becomes an array literal, the name never stands alone.
+    ro src = "fn f() {\n    ro (tx, rx) = Channel[[]u8].new(1)\n}\n"
+    ro f = parse(lex(src))
+    assert(tree_reserialize(f) == src)
+    ro ik = first_index_children(f)
+    assert(ik.len() == 5, "children ${ik.len()}")
+    assert(ik[0].kind_of() == NodeKind.Name)
+    assert(ik[1].kind_of() == NodeKind.LeafNode)
+    assert(ik[2].kind_of() == NodeKind.LeafNode && leaf_kind_of(ik[2]) == TokenKind.EmptyBrackets)
+    assert(ik[3].kind_of() == NodeKind.LeafNode && leaf_text_of(ik[3]) == "u8")
+    assert(ik[4].kind_of() == NodeKind.LeafNode && leaf_kind_of(ik[4]) == TokenKind.RBracket)
+    assert(count_err(f) == 0, "errs ${count_err(f)}")
+    assert(last_lit_children(f, NodeKind.Generics) < 0, "no array literal was built")
+    // The outer call: the run is its receiver, `.new(1)` its children.
+    assert(tree_reserialize(parse(lex("fn g() {\n    ro c = Channel[[]Vec[int]].new(2)\n}\n"))) ==
+        "fn g() {\n    ro c = Channel[[]Vec[int]].new(2)\n}\n")
+    for arg in []str.of("[]u8", "[]Vec[int]", "[]Box[Vec[int]]", "*mut u8", "int, []u8", "[4]u8") {
+        ro one = "fn f() {\n    ro c = Channel[${arg}].new(1)\n}\n"
+        ro t = parse(lex(one))
+        assert(tree_reserialize(t) == one, arg)
+    }
+}
+
+test "shape: an index before the dot stays an index" {
+    // The same `.` after the run, no item opening with `[]`: read as before.
+    for call in []str.of("a[i].field", "a[x].method()", "a[b[i]].field", "a[i + 1].f", "a[0].len()",
+        "m[k[[]j]].f", "m[[]int.new()].f", "m[[]Box[int].new()].f") {
+        ro src = "fn f(a int, i int, x int, b int, k int, j int) {\n    ro v = ${call}\n}\n"
+        ro f = parse(lex(src))
+        assert(tree_reserialize(f) == src, call)
+        ro ik = first_index_children(f)
+        // recv, '[', ONE index expression, ']'.
+        assert(ik.len() == 4, "${call}: children ${ik.len()}")
+        assert(ik[0].kind_of() == NodeKind.Name && ik[2].kind_of() != NodeKind.LeafNode, call)
+    }
 }
 
 test "D27: pointers and payloads retain the complete fixed type" {
