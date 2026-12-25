@@ -87,6 +87,7 @@ type Checker {
     /// not the private `Slot` of hash_map that declares one too (registry 1678).
     /// For the file, "its own" is what `variants_named` already asks.
     home_sums NameTable
+    selected_types NameTable /// Public type selections in a handed body.
     /// The body being typed returns its receiver (`-> @`, D409): a bare
     /// `return` is `return @`, and the tail is a statement.
     ret_self bool

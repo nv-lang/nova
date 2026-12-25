@@ -35,3 +35,22 @@ test "the program's own bare variant is still ambiguous between two handed sums"
     ro d = compile("import std.hb.{Lb}\nfn main() {\n mut a = Empty\n println(1)\n}", handed_variant_std())
     assert(d.len() > 0)
 }
+
+// Two sums of one name: `std.kinds` exports `Kind` with a `Good`, the
+// compiled file declares its own `Kind` without one, and `std.probe` imports
+// the first and projects onto it. The handed body is typed in the compiled
+// unit, whose table answers `Kind` with the FILE's row (the last put).
+test "a handed body's dotted head is the sum its own file imports (D29)" {
+    mut std = std_decls()
+    std.push("module std.kinds\nexport type Kind enum\n    | Good\n    | Bad(str)\n")
+    std.push("module std.probe\nimport std.kinds.{Kind}\nexport fn proj() -> Kind => Kind.Good\n")
+    ro file = "import std.probe.{proj}\ntype Kind enum\n    | Bad(str)\n"
+    ro (d, c) = compile_to_c("${file}fn main() {\n ro k = proj()\n println(1)\n}", std)
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("Good"), c)
+    // CONTROL: the compiled FILE's own `Kind.Good` still names its own sum,
+    // which declares no `Good` -- the refusal stays where it belongs.
+    ro own = compile("${file}fn main() {\n ro k = Kind.Good\n println(1)\n}", std)
+    assert(own.len() > 0)
+    assert(messages(own).contains("not one of its variants"), messages(own))
+}

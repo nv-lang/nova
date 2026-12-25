@@ -24,7 +24,7 @@ module novac.check
 // only list that cannot be stale.
 import ../lex.{Token, TokenKind}
 import ../tree.{Node, NodeKind}
-import ../sem.{branch_children, leaf_text, leaf_kind, expr_leaf_name}
+import ../sem.{branch_children, leaf_text, leaf_kind, expr_leaf_name, file_decls}
 import ../sem.{VariantRow, variants_named, variant_named_in, variant_range_of}
 import ../sem.{raw_vrow, no_vrow, is_vrow, raw_row}
 import ../diag.{ice}
@@ -34,7 +34,8 @@ import ../sem.{ty_of_decl}
 import ../sem.{prim_row_of}
 import ../sem.{decl_of_ty}
 import ../sem.{ty_source_name, c_name_of_program_type}
-import ../names.{raw_decl}
+import ../names.{raw_decl, DeclId, NameTable, NamespaceId}
+import ../sem.{Ctx}
 import ../types.{TyId, no_ty, is_ty}
 /// A VARIANT WITH A PAYLOAD NOVAC COULD NOT TYPE (registry 1512): collection
 /// keeps the position, so every door counts the declaration's arity, and names
@@ -103,6 +104,78 @@ fn Checker mut @judge_qualified_payload(e Node, kids []Node, vt Token, vrow Vari
 /// there is no second table to disagree with.
 fn Checker @is_known_variant(name str) -> bool => @variants_named_here(name).1 >= 1
 
+/// Resolve an absolute selection in the declaring file of a handed body.
+/// Other heads retain ordinary lookup. Never guess a relative module path.
+#realtime nogc
+fn Checker @head_type_as_imported(name str) -> TyId {
+    ro id = @selected_types.find(name)
+    if id < 0 { return no_ty() }
+    ty_of_decl(@ctx, DeclId(id))
+}
+
+/// Bind a handed file's type selections once. Own declarations shadow imports.
+fn selected_types_in(file Node, ctx Ctx, own bool) -> NameTable {
+    mut table = TypeSelections { names: NameTable.new(NamespaceId.NsDefs) }
+    if own { return table.names }
+    for d in file_decls(file) {
+        if d.kind_of() == NodeKind.ImportDecl {
+            index_type_selection(d, ctx, table)
+            continue
+        }
+        if d.kind_of() != NodeKind.TypeDecl && d.kind_of() != NodeKind.SumDecl { continue }
+        ro dk = branch_children(d)
+        if dk.len() < 2 || dk[1].kind_of() != NodeKind.LeafNode { continue }
+        table.names.put(leaf_text(dk[1]), -1)
+    }
+    table.names
+}
+
+/// Index under construction for one declaring file.
+type TypeSelections { names NameTable }
+
+/// Register only public types selected by an absolute brace import.
+fn index_type_selection(imp Node, ctx Ctx, mut table TypeSelections) -> () {
+    ro parts = branch_children(imp)
+    mut i = 0
+    mut owner = ""
+    for j in 1..parts.len() {
+        ro part = parts[j]
+        if part.kind_of() != NodeKind.LeafNode { return }
+        if leaf_text(part) == "{" {
+            i = j
+            break
+        }
+        if leaf_kind(part) == TokenKind.Dot { continue }
+        if !part.is_ident() { return }
+        ro segment = leaf_text(part)
+        owner = if owner == "" { segment } else { "${owner}.${segment}" }
+    }
+    if i == 0 { return }
+    i += 1
+    while i < parts.len() {
+        ro p = parts[i]
+        if p.kind_of() != NodeKind.LeafNode || !p.is_ident() { return }
+        ro original = leaf_text(p)
+        mut local = original
+        i += 1
+        if i + 1 < parts.len() && leaf_text(parts[i]) == "as" {
+            local = leaf_text(parts[i + 1])
+            i += 2
+        } else {
+            // The public spelling is unchanged.
+        }
+        match ctx.defs.exported_type(owner, original) {
+            Some(decl) => table.names.put(local, raw_decl(decl))
+            None => {}
+        }
+        if i >= parts.len() { return }
+        ro sep = leaf_text(parts[i])
+        if sep == "}" { return }
+        if sep != "," { return }
+        i += 1
+    }
+}
+
 /// `Sum.Variant` as a VALUE: a head that names a TYPE followed by the dot and
 /// one of ITS variants is the variant's value, not a field read -- and the head
 /// must not go through the name walk (a type name is no bound value). Answers
@@ -125,13 +198,19 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
         // A computed head (a call, a chain): an ordinary field access.
         return false
     }
-    mut head_t = no_ty()
-    match @ctx.defs.def_of(expr_leaf_name(kids[0])) {
-        None => {}
-        Some(hd) => match hd.target {
-            DefType(decl) => { head_t = ty_of_decl(@ctx, decl) }
-            DefFn(_) | DefConst(_) => {}
+    // A HANDED body reads the head as its own FILE does -- through the import
+    // it wrote (D29) -- before the unit's last-put row answers (`@head_type_as_imported`).
+    mut head_t = @head_type_as_imported(expr_leaf_name(kids[0]))
+    if !is_ty(head_t) {
+        match @ctx.defs.def_of(expr_leaf_name(kids[0])) {
+            None => {}
+            Some(hd) => match hd.target {
+                DefType(decl) => { head_t = ty_of_decl(@ctx, decl) }
+                DefFn(_) | DefConst(_) => {}
+            }
         }
+    } else {
+        // The declaring file already selected the type.
     }
     if !is_ty(head_t) {
         // The head is no type name: the operand walk owns the access.

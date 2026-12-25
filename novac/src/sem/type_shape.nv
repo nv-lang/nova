@@ -420,10 +420,12 @@ export fn program_result(ctx Ctx, t TyId) -> bool {
         ro payload = option_payload(ctx, arg)
         // The emitter collects direct Option payloads before Result bodies.
         // Anonymous pairs use the structural pass. Other foreign instances
-        // need an existing shell typedef.
+        // need an existing shell typedef. array.h supplies NovaOpt_nova_int
+        // through NOVA_ARRAY_DECL(nova_int), outside the scanned shell text.
         if is_ty(payload) && !c_name_of_program_type(ctx, payload) &&
             shape_of(ctx, payload) != RecordShape.AnonPositionalTuple &&
-            !ctx.c_name_body_defined(c_type(ctx, arg)) { return false }
+            !ctx.c_name_body_defined(c_type(ctx, arg)) &&
+            payload != ctx.prims.int_id { return false }
         ro part = if is_ty(payload) { payload } else { arg }
         if !result_part_ready(ctx, part, false) { return false }
     }

@@ -82,3 +82,24 @@ test "D85: a scalar newtype and an optional record have complete Result layouts"
         }
     }
 }
+
+test "D85: a Result over an Option of a primitive has a complete layout" {
+    ro head = "type Fault enum Closed | Bad(str)\n"
+    ro build = "fn build() -> Result[Option[int], Fault] => Err(Fault.Bad(\"no\"))\n"
+    ro (ds, c) = compile_to_c("${head}${build}fn main() { println(1) }", applied_sum_decls())
+    assert(ds.len() == 0, messages(ds))
+    ro body = c.find("struct NovaRes_NovaOpt_nova_int_Nova_Fault_p {") ?? -1
+    assert(body >= 0, "missing Result for Option[int]")
+    // The Option is the shell's family layout: the unit names it and does not define it.
+    assert(!c.contains("struct NovaOpt_nova_int {"), c)
+}
+
+// The gzip carrier: a declared `mut` binding takes `Ok(None)`, and a later
+// assignment builds the `Err` of the same instance.
+test "D85: a declared Result binding takes Ok(None) and a later Err" {
+    ro head = "type Fault enum Closed | Bad(str)\n"
+    ro body = "fn scan(cap int) -> Result[Option[int], Fault] {\n    mut result Result[Option[int], Fault] = Ok(None)\n    if cap > 0 {\n        result = Err(Fault.Bad(\"large\"))\n    }\n    result\n}\n"
+    ro (ds, c) = compile_to_c("${head}${body}fn main() { println(1) }", applied_sum_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("struct NovaRes_NovaOpt_nova_int_Nova_Fault_p {"), c)
+}
