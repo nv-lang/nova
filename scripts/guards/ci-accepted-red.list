@@ -27,4 +27,3 @@
 # (three "no verdict" deadline cuts + duplicate C name in novac-gate).
 # The exemption stays while the row is open.
 nova-gate / novac-gate #1442 sig:"check-novac-differential.sh: ОБРЫВ, вердикта нет" sig:"NOVAC-GATE FAIL: shell.tpl.c протух" differential cut by its limit without a verdict (stage 3 does not grow with the corpus) and shell.tpl.c stale after oracle emission changes (signatures from the real logs of runs 36947831053 on 2488a47be and 36812856352 on 9712b306f)
-carina-gate / carina-gate (oracle-free) #2664 sig:"check-carina-seed-drift FAIL: drift vs seed" sig:"check-carina-seed-drift.py" four files of the Oracle 0.1.19 release line drifted from the Carina seed without a task row in scripts/guards/carina-seed-drift.baseline (signatures from the log of run 51545320433 on c738e1caf)
