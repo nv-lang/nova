@@ -866,7 +866,8 @@ fn Cursor mut @atom() -> Node {
     }
     if @peek() == TokenKind.Ident {
         ro name = @take()
-        if @peek() == TokenKind.StrLit && @peek_same_line() && @peek_text().bytes()[0] == ('`' as u8) {
+        if @peek() == TokenKind.StrLit && @peek_same_line() && @peek_text() != "" &&
+           @peek_text().bytes()[0] == ('`' as u8) {
             // D48's text-only sugar is an ordinary call. Branches add no
             // bytes: every original token occurs once, so reserialization
             // remains lossless. The leafless array is the implicit empty
@@ -875,6 +876,11 @@ fn Cursor mut @atom() -> Node {
             ro parts = @node(NodeKind.ArrayLit, []Node.of(text))
             ro args = @node(NodeKind.ArrayLit, []Node.new())
             return @node(NodeKind.Call, []Node.of(name, parts, args))
+        }
+        if @peek() == TokenKind.StrFrag && @peek_same_line() && @peek_text() != "" &&
+           @peek_text().bytes()[0] == ('`' as u8) {
+            // The same sugar with LIVE slots (D467 s5): `@tagged_template`.
+            return @tagged_template(name)
         }
         if @peek() == TokenKind.LBracket && @peek_same_line() && @after_bracket_run() != TokenKind.LParen {
             // INDEX: `xs[0]` (274.5 wave B8). A bracket after a name stopped

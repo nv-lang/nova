@@ -45,8 +45,8 @@ fn Emitter mut @emit_interp_build(e Node) -> str {
     // alphabet's own value door, which reads the WHOLE literal's fragments
     // -- the common margin of a multiline body is asked of every line at
     // once. The first fragment carries the opening delimiter. A tagged
-    // backtick never gets here: the lexer keeps it whole and the checker
-    // refuses it by name.
+    // backtick never gets here: the parser reads it as a call, and its parts
+    // are built by `@emit_tag_parts` (emit_literals.nv).
     mut bt = []str.new()
     if kids.len() > 0 && kids[0].kind_of() == NodeKind.LeafNode &&
             leaf_kind(kids[0]) == TokenKind.StrFrag && is_backtick_literal(leaf_text(kids[0])) {

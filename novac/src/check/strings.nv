@@ -26,7 +26,7 @@ import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../sem.{leaf_kind, leaf_text, interp_slices, unicode_escape_end, is_backtick_literal}
 
-const BACKTICK_SLOTS_MSG = "outside the subset: live interpolation slots in a TAGGED backtick literal, or in a backtick nested inside another slot, are not compiled yet (D467 s5, 274.14 F1); a bare backtick is compiled"
+const BACKTICK_SLOTS_MSG = "outside the subset: a backtick literal with live interpolation slots nested inside another literal's slot is not compiled yet (D467 s5, 274.14 F1)"
 
 /// The escapes the subset knows. Everything else is REFUSED rather than
 /// copied into the C.
@@ -169,10 +169,10 @@ fn Checker mut @report_if_interpolated(kids []Node) -> () {
             @report_first_leaf_of(kids, BACKTICK_SLOTS_MSG)
             return
         }
-        // The lexer splits every top-level BARE interpolation (I2; a bare
-        // backtick since D467 s5), so a WHOLE literal with a live slot is a
-        // TAGGED backtick or a string nested inside another slot -- one
-        // refusal, one name (typing's judge is the backstop).
+        // The lexer splits every top-level BARE interpolation (I2; a bare or
+        // a TAGGED backtick since D467 s5 / D48), so a WHOLE literal with a
+        // live slot is a backtick nested inside another slot -- one refusal,
+        // one name (typing's judge is the backstop).
         @report_first_leaf_of(kids, NESTED_INTERP_MSG)
         return
     }
@@ -180,7 +180,7 @@ fn Checker mut @report_if_interpolated(kids []Node) -> () {
 
 /// Is this InterpStr a BARE backtick literal? Its first fragment is the one
 /// that carries the opening delimiter. A tagged backtick never gets here:
-/// the lexer keeps it whole.
+/// the parser reads it as a call (`@tagged_template`), whatever its slots.
 fn is_backtick_interp(kids []Node) -> bool =>
     kids.len() > 0 && kids[0].kind_of() == NodeKind.LeafNode &&
             leaf_kind(kids[0]) == TokenKind.StrFrag && is_backtick_literal(leaf_text(kids[0]))

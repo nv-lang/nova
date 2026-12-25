@@ -541,7 +541,7 @@ export fn generic_head_cnt(types []TypeDef, defs DefTable, name str) -> int {
 
 /// The same, over the table alone -- `collect_types` needs it while `Ctx` does
 /// not exist yet, and one rule must not have two bodies (P18).
-export fn ty_of_row(types []TypeDef, d DeclId) -> TyId
+fn ty_of_row(types []TypeDef, d DeclId) -> TyId
     requires is_decl(d), "sem: the type of `no declaration`"
     requires raw_decl(d) < types.len(), "sem: declaration id outside the table being built"
 {

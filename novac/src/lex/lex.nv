@@ -686,14 +686,14 @@ export fn lex(src str) -> []Token {
                 // Clean end: `kind` is already decided above.
             }
         } else if c == ('`' as u8) {
-            // The scan is `backtick_scan`'s (lex/backtick.nv). A BARE backtick
-            // with a live slot splits like a quoted one (D467 s5); a fragment
-            // is a slice of the source, a multiline body's indentation
-            // included -- the margin is the value door's (sem/backtick.nv). A
-            // TAGGED one stays whole: its parts/args are still refused by name.
+            // The scan is `backtick_scan`'s (lex/backtick.nv). A backtick
+            // with a live slot, BARE or TAGGED, splits like a quoted one
+            // (D467 s5, D48): a fragment is a slice of the source, a multiline
+            // body's indentation included -- the margin is the value door's
+            // (sem/backtick.nv); a tag is the parser's question, not the lexer's.
             ro (end, closed, slot) = backtick_scan(b, n, start)
             i = end
-            if closed && slot && !interp_mode && !backtick_tagged(toks, leading) {
+            if closed && slot && !interp_mode {
                 mut j = start + 1
                 while j < end && !(b[j] == INTERP_DOLLAR_B && b[j + 1] == INTERP_LBRACE_B) {
                     j += backtick_escape_len(b, j)

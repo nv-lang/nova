@@ -108,7 +108,7 @@ test "backtick lexes as one text literal, lossless (task 137, D467)" {
     assert(reserialize(mt) == multi)
 }
 
-test "a BARE backtick with a live slot splits into fragments; a TAGGED one stays whole (D467 s5)" {
+test "a backtick with a live slot splits into fragments, BARE or TAGGED (D467 s5, D48)" {
     // The split is the quoted literal's (wave I2): the opening backtick rides
     // the first fragment, the closing one the last, and the slot's expression
     // is real tokens between them.
@@ -160,14 +160,25 @@ test "a BARE backtick with a live slot splits into fragments; a TAGGED one stays
     assert(regex[6].text == "`")
     assert(reserialize(regex) == regex_src)
 
-    // THE TAG: an identifier right before, on the same line, keeps the literal
-    // WHOLE -- the parts and args are the tag's to receive, and a whole token
-    // is what the checker's named refusal reads. The parser's own rule.
+    // THE TAG: an identifier right before, on the same line, changes NOTHING
+    // for the lexer -- the literal splits exactly as a bare one, and the
+    // parser hands the pieces and the slots to the tag as two vectors (D48).
     ro tag = lex("sql`a=\${x}`")
     assert(tag[0].kind == TokenKind.Ident)
-    assert(tag[1].kind == TokenKind.StrLit)
-    assert(tag[1].text == "`a=\${x}`")
+    assert(tag[1].kind == TokenKind.StrFrag)
+    assert(tag[1].text == "`a=")
+    assert(tag[2].kind == TokenKind.InterpOpen)
+    assert(tag[3].kind == TokenKind.Ident)
+    assert(tag[4].kind == TokenKind.InterpClose)
+    assert(tag[5].kind == TokenKind.StrFrag)
+    assert(tag[5].text == "`")
     assert(reserialize(tag) == "sql`a=\${x}`")
+    // The empty edges are pieces too: `\${x}`\` is two empty texts.
+    ro edges = lex("tag`\${x}\${x}`")
+    assert(edges[1].kind == TokenKind.StrFrag && edges[1].text == "`")
+    assert(edges[5].kind == TokenKind.StrFrag && edges[5].text == "")
+    assert(edges[9].kind == TokenKind.StrFrag && edges[9].text == "`")
+    assert(reserialize(edges) == "tag`\${x}\${x}`")
     // The same name on the line ABOVE is no tag: the literal is bare.
     ro apart = lex("sql\n`a=\${x}`")
     assert(apart[1].kind == TokenKind.StrFrag)

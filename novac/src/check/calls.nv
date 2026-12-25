@@ -27,6 +27,7 @@ module novac.check
 
 import ../sem.{inout_param, embed_is_fn}
 import ../sem.{is_arg_node, arg_expr_of}
+import ../sem.{is_tag_args, tag_frags_of}
 import ../sem.{c_free_symbol}
 // Which arguments have an observable order (F65) -- the same door the rule and
 // the lowering ask, so the three cannot disagree on WHICH arguments they mean.
@@ -850,6 +851,30 @@ fn Checker mut @type_free_call(e Node) -> () {
             @param_expect(arg_row, argi, pre)
         }
         argi += 1
+        // A tagged literal with live slots (D48): `argi` is already past the
+        // argument, so 1 is the call's leafless PARTS and 2 the ARGS array
+        // whose raw fragments are the literal's pieces.
+        if argi == 1 && c.kind_of() == NodeKind.ArrayLit && branch_children(c).len() == 0 &&
+           kids.len() > 2 && is_tag_args(kids[2]) {
+            // A slot's Debug spec is refused first, at its token (D48, D229).
+            // SILENT-OK: the spec's refusal is out.
+            if !@judge_tag_args(kids[2]) {
+                @value_expect = saved_expect
+                return
+            }
+            // The parts are `[]str` by the norm, one piece per fragment.
+            mut typed = false
+            match tag_frags_of(kids[2]) {
+                Some(frags) => { typed = @type_tag_parts(c, frags) }
+                None => { typed = false }
+            }
+            // SILENT-OK: collection_vector reported the missing vector or the parser reported the gap.
+            if !typed {
+                @value_expect = saved_expect
+                return
+            }
+            continue
+        }
         if c.kind_of() == NodeKind.ArrayLit && branch_children(c).len() == 0 {
             @type_tag_args(c, want, kids)
             if @out.len() > before {

@@ -62,7 +62,7 @@ fn module_joined(file Node, sep str) -> str {
 /// ["encoding", "utf16"]) -- the one reader of the declaration; `module_path_c`
 /// joins them for the C name, `module_dotted` for the source spelling, and the
 /// shell symbol of a handed free function (wave W6) length-prefixes each.
-export fn module_segments(file Node) -> []str {
+fn module_segments(file Node) -> []str {
     mut segs = []str.new()
     for c in branch_children(file) {
         if c.kind_of() != NodeKind.ModuleDecl { continue }

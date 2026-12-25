@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: the same habit arg_order_test.nv is cut with -- a property asserted
+//        on the emitted C, not a golden file; NOT taken: the oracle's own
+//        lowering of a tagged template (D48 is the norm read here).
+// Role: acceptance tests of a TAGGED template with live slots (D48, D467
+//       s5): two separate vectors, the slots typed from the tag's signature,
+//       the empty edges pushed, the order of evaluation, and the text-only
+//       form unchanged beside it.
+// Used by: check-novac-module-tests (the one batch runner); nothing imports it.
+// Guarded by: check-novac-module-tests, check-novac-file-size.
+// novac/src/pipeline/tagged_test.nv -- what `tag`...${x}...`` promised.
+
+module novac.pipeline
+
+/// std with the vector the two vectors are built through.
+fn vec_std() -> []str => []str.of("module std.v\nexport type Vec[T] { n int }\nexport fn Vec[T] @len() -> int => @n\nexport fn Vec[T].new(cap int = 0) -> Self => { n: 0 }\nexport fn Vec[T] mut @push(v T) -> @ => @\n")
+
+test "a tagged template with live slots builds TWO vectors and calls the tag with both (D48)" {
+    // `a=${say(1)} b=${say(2)}` is parts ["a=", " b=", ""] and args [say(1),
+    // say(2)]: three texts and two values, each count exact, and the call
+    // takes the two vectors -- no builder chain, nothing is glued into a
+    // string before the tag sees it.
+    ro prog = "fn sql(parts []str, args []int) -> int {\n parts.len() + args.len()\n}\nfn say(n int) -> int {\n println(n)\n n\n}\nfn main() {\n println(sql`a=\${say(1)} b=\${say(2)}`)\n}"
+    ro (d, c) = compile_to_c(prog, vec_std())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("Vec____nova_str_static_new(3)"), "three text pieces, the empty edge counted: ${c}")
+    assert(c.contains("Vec____nova_int_static_new(2)"), "two slot values: ${c}")
+    ro tag_call = "_sql__Vec_of_nova_str__Vec_of_nova_int__to_"
+    assert(c.contains(tag_call), "the tag is called with both vectors: ${c}")
+    // No interpolation chain: the values never become text.
+    assert(!c.contains("_novac_isb_t"), "a tagged template builds no string: ${c}")
+    assert(!c.contains("int_display_spec(_novac_isb_t"), "a slot value is not displayed into text: ${c}")
+
+    // THE ORDER (D484): the slots run left to right, each exactly once, and
+    // all before the tag is called.
+    ro s1 = call_at(c, "_say__nova_int__to_nova_int(((nova_int)1LL))")
+    ro s2 = call_at(c, "_say__nova_int__to_nova_int(((nova_int)2LL))")
+    ro tc = call_at(c, "${tag_call}nova_int(_novac_tmp_t")
+    assert(s1 >= 0 && s1 < s2 && s2 < tc, "slots left to right, then the tag: ${c}")
+    mut calls = 0
+    for piece in c.split("_say__nova_int__to_nova_int(((nova_int)") { calls += 1 }
+    assert(calls == 3, "two calls delimit three pieces")
+    assert(c.contains("\"a=\", .len=2") && c.contains("\" b=\", .len=3"), c)
+
+    // THE EMPTY EDGE is pushed as a piece (D48: `parts.len() == args.len() + 1`).
+    ro empty = call_at(c, "\", .len=0});")
+    assert(empty >= 0, "the empty edge is a pushed piece: ${c}")
+}
+
+test "the slots take their type from the tag's signature; the parts are texts (D48, D489)" {
+    // A bare numeric slot under `[]u8` is a `u8`: the parameter's element
+    // type is the position's, as for any array literal's element.
+    ro narrow = "fn t8(parts []str, args []u8) -> int {\n parts.len()\n}\nfn main() {\n println(t8`a=\${7}`)\n}"
+    ro (d1, c1) = compile_to_c(narrow, vec_std())
+    assert(d1.len() == 0, messages(d1))
+    assert(c1.contains("Vec____nova_byte_static_new(1)"), "the args vector is the parameter's: ${c1}")
+
+    // An `int` name is no `u8` element: the ordinary refusal of a mistyped
+    // argument, not a tag-specific one.
+    ro wide = "fn t8(parts []str, args []u8) -> int {\n parts.len()\n}\nfn main() {\n ro i = 1\n println(t8`a=\${i}`)\n}"
+    ro (d2, _) = compile_to_c(wide, vec_std())
+    assert(d2.len() > 0, "an `int` slot under `[]u8` is refused")
+
+    // The parts are `[]str` by the norm: a tag asking for another vector in
+    // that slot does not take the literal.
+    ro not_text = "fn sql(parts []u8, args []int) -> int {\n 0\n}\nfn main() {\n println(sql`a=\${1}`)\n}"
+    ro (d3, _) = compile_to_c(not_text, vec_std())
+    assert(d3.len() > 0, "the parts of a tag are texts")
+
+    // ARITY: a tag takes exactly two vectors (D48). One parameter, or three,
+    // is the ordinary call's refusal -- nothing about the literal repairs it.
+    ro one = "fn t(parts []str) -> int {\n 0\n}\nfn main() {\n println(t`a=\${1}`)\n}"
+    ro (d4a, _) = compile_to_c(one, vec_std())
+    assert(d4a.len() > 0, "a one-parameter tag does not take the literal: ${messages(d4a)}")
+    ro three = "fn t(parts []str, args []int, extra int) -> int {\n 0\n}\nfn main() {\n println(t`a=\${1}`)\n}"
+    ro (d4b, _) = compile_to_c(three, vec_std())
+    assert(d4b.len() > 0, "a three-parameter tag does not take the literal: ${messages(d4b)}")
+
+    // A TAG WITH NO SLOT is the text-only form, unchanged: one piece, and the
+    // implicit empty args vector.
+    ro text_only = "fn tag(parts []str, args []str) -> int {\n parts.len()\n}\nfn main() {\n println(tag`hello`)\n}"
+    ro (d4, c4) = compile_to_c(text_only, vec_std())
+    assert(d4.len() == 0, messages(d4))
+    assert(c4.contains("Vec____nova_str_static_new(1)") && c4.contains("\"hello\""), c4)
+    assert(c4.contains("Vec____nova_str_static_new(0)"), "the implicit empty args: ${c4}")
+    assert(!c4.contains("_novac_isb_t"), c4)
+}
+
+test "the pieces of a tagged template are decoded as ONE literal: the raw alphabet and the block margin (D467 s6-s7)" {
+    // `\d` is text after the slot, and `\${i}` is text, not a second slot:
+    // ONE value `${i}\d` of 6 bytes, backslash included.
+    ro regex = "fn re(parts []str, args []int) -> int {\n parts.len()\n}\nfn main() {\n ro i = 1\n println(re`\\\${i}\\d\${i}`)\n}"
+    ro (d1, c1) = compile_to_c(regex, vec_std())
+    assert(d1.len() == 0, messages(d1))
+    assert(c1.contains("Vec____nova_str_static_new(2)") && c1.contains("Vec____nova_int_static_new(1)"), c1)
+    assert(c1.contains("\"\${i}\\\\d\", .len=6"), "one piece, the escaped dollar and the backslash kept: ${c1}")
+
+    // A block body: the common margin (the closing line's 4) is trimmed over
+    // every piece; the content keeps its 4 extra, and the piece after the
+    // slot is the one line break.
+    ro block = "fn q(parts []str, args []int) -> int {\n parts.len()\n}\nfn main() {\n ro i = 1\n println(q`\n        a=\${i}\n    `)\n}"
+    ro (d2, c2) = compile_to_c(block, vec_std())
+    assert(d2.len() == 0, messages(d2))
+    assert(c2.contains("\"    a=\", .len=6") && c2.contains("\"\\n\", .len=1"),
+           "the common margin is trimmed, the rest kept: ${c2}")
+    assert(!c2.contains("        a="), "the closing line's margin is not in the piece: ${c2}")
+}

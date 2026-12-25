@@ -2,17 +2,59 @@
 // Donor: Java text blocks' incidental indentation, as required by D467 s7.
 // Role: value spelling for backticks, text-only and split by live slots;
 //   lossless tokens stay untouched.
+//   From here the two readers of a TAGGED literal's ARGS array (D48) ask
+//   the same question: is it one, and which leaves are its text pieces.
 // Used by: literal_as_c_text (text-only) and backtick_pieces
-//   (literal_spelling.nv: the interpolation chain's pieces of a split one).
+//   (literal_spelling.nv: the interpolation chain's pieces of a split one);
+//   is_tag_args / tag_frags_of by check/tagged_args.nv and
+//   emit_c/emit_literals.nv (the PARTS vector of a tagged literal).
 // Guarded by: nova test spec_tests — runtime fixtures carina_text_backtick_tag.nv
 // and d467_bare_backtick_interp.nv; task 137 targeted negative probes cover
 // the refused boundaries; the split's edges by lex_test.nv and
 // check/backtick_interp_test.nv.
 module novac.sem
 
+import ../tree.{Node, NodeKind}
+import ../lex.{TokenKind}
+
 /// The delimiter distinguishes D467's escape alphabet from quoted strings.
 export fn is_backtick_literal(s str) -> bool {
     s != "" && s.bytes()[0] == ('`' as u8)
+}
+
+/// Is this the ARGS array of a tagged literal with live slots (D48)? Only
+/// `@tagged_template` (parse/tagged.nv) opens an array with a backtick
+/// fragment, the literal's first piece: the shape check and emit both read.
+export fn is_tag_args(c Node) -> bool {
+    if c.kind_of() != NodeKind.ArrayLit { return false }
+    ro kids = branch_children(c)
+    if kids.len() == 0 || kids[0].kind_of() != NodeKind.LeafNode { return false }
+    leaf_kind(kids[0]) == TokenKind.StrFrag && is_backtick_literal(leaf_text(kids[0]))
+}
+
+/// The text FRAGMENTS of a tagged literal's args array, in source order: the
+/// `StrFrag` leaves among the slots' expressions. None when a token is
+/// MISSING -- the parser's gap is an Err node wrapping a leaf of the wanted
+/// kind, a `StrFrag` among them, and such a leaf is no piece; the walk's
+/// recovery names it, nothing is built here.
+export fn tag_frags_of(args Node) -> Option[[]Node] {
+    ro kids = branch_children(args)
+    mut frags = []Node.new()
+    for i in 0..kids.len() {
+        if kids[i].kind_of() == NodeKind.Err { return None }
+        if kids[i].kind_of() != NodeKind.LeafNode { continue }
+        ro lk = leaf_kind(kids[i])
+        if lk == TokenKind.StrFrag {
+            frags.push(kids[i])
+        } else if lk == TokenKind.InterpOpen || lk == TokenKind.InterpClose ||
+                  lk == TokenKind.Colon || lk == TokenKind.Question {
+            // The punctuation of a slot.
+        } else {
+            return None
+        }
+    }
+    if frags.len() == 0 { return None }
+    Some(frags)
 }
 
 /// The width of the run of spaces/tabs that starts the line at `start`.

@@ -2,10 +2,10 @@
 // novac/src/check/backtick_interp_test.nv -- live slots in a backtick.
 //
 // Donor: none -- the tests pin the checker's own reading of D467 s5-s6: a
-//        bare backtick is the default tag and its slots are live; the tag's
-//        parts/args vectors are not compiled yet. No oracle behaviour is
-//        copied here; the runtime values are spec_tests' (standalone/
-//        d467_bare_backtick_interp.nv).
+//        bare backtick is the default tag and its slots are live; a TAGGED
+//        literal with slots is the call D48 desugars it to, two vectors. No
+//        oracle behaviour is copied here; the runtime values are spec_tests'
+//        (standalone/d467_bare_backtick_interp.nv).
 // Role: check (layer 7) -- module tests for the backtick form at the string
 //       judge: what is compiled, what stays refused and by what name. The
 //       lexer's split is lex_test.nv's; the value door (sem/backtick.nv) is
@@ -20,6 +20,23 @@
 module novac.check
 
 import ../sem.{backtick_values}
+import ../source.{SourceText}
+import ../lex.{lex}
+import ../parse.{parse}
+import ../sem.{collect, InteropTable}
+import ../tree.{Node}
+
+/// EVERY diagnostic's message of `text`, one per line -- for a refusal that
+/// must be found by NAME among others an empty shell causes (`parts[0]` asks
+/// the shell for `index`), which `diagnose_first_msg` would hide.
+fn diagnose_all(text str) -> str {
+    ro src = SourceText { text }
+    ro tree = parse(lex(text))
+    ro (diags, _) = check(tree, src, collect(tree, []Node.new(), InteropTable.new()))
+    mut all = ""
+    for d in diags { all = "${all}${d.message}\n" }
+    all
+}
 
 test "a BARE backtick with live slots is compiled, its raw alphabet untouched (D467 s5-s6)" {
     // The bare backtick is the default tag (D467 s5): its slots are live and
@@ -53,17 +70,18 @@ test "a BARE backtick with live slots is compiled, its raw alphabet untouched (D
     assert(diagnose(text_only) == 0, "a text-only backtick must stay clean -- got: ${diagnose_first_msg(text_only)}")
 }
 
-test "live slots in a TAGGED backtick, and in a backtick NESTED in a slot, stay refused by name (D467 s5)" {
-    // The tag receives two vectors, parts and args; that form is not compiled
-    // yet. The lexer keeps a tagged literal WHOLE, and the whole token is
-    // what this refusal reads -- so compiling the bare form took no refusal
-    // away: the message still names the form and its stage.
-    ro tagged = "module m\n\nfn sql(parts []str, args []int) -> str {\n    parts[0]\n}\n\nfn f(i int) -> str {\n    sql`a=\${i}`\n}\n"
-    assert(diagnose(tagged) > 0, "a tagged backtick with a live slot must stay refused")
-    assert(
-        diagnose_first_msg(tagged).contains("backtick"),
-        "the refusal must still name the form -- got: ${diagnose_first_msg(tagged)}",
-    )
+test "a Debug spec in a TAGGED slot is refused; a backtick NESTED in a slot stays refused by name (D467 s5, D48)" {
+    // The Debug spec belongs to a BARE interpolation (D229): a slot of a tag
+    // hands the tag the value itself, so `:?` is a language error here, said
+    // at its own token before any vector is asked for. The compiled shape of
+    // the two vectors is pipeline/tagged_test.nv's: it needs std's `Vec`.
+    ro spec = "module m\n\nfn sql(parts []str, args []int) -> str {\n    parts[0]\n}\n\nfn f(i int) -> str {\n    sql`a=\${i:?}`\n}\n"
+    assert(diagnose_all(spec).contains("Debug spec"), "the refusal must be named, among the shell's own -- got: ${diagnose_all(spec)}")
+    // THE CONTROL: the same literal without the spec compiles clean through
+    // the two vectors (pipeline/tagged_test.nv, std's `Vec`); here, with no
+    // shell, it says nothing of a spec.
+    ro plain = "module m\n\nfn sql(parts []str, args []int) -> str {\n    parts[0]\n}\n\nfn f(i int) -> str {\n    sql`a=\${i}`\n}\n"
+    assert(!diagnose_all(plain).contains("Debug spec"), "no spec, no refusal of a spec")
 
     // One level only: a backtick inside another literal's slot lexes whole
     // and is refused as nested, bare or not.
@@ -73,6 +91,8 @@ test "live slots in a TAGGED backtick, and in a backtick NESTED in a slot, stay 
         diagnose_first_msg(nested).contains("backtick"),
         "the nested refusal must still name the form -- got: ${diagnose_first_msg(nested)}",
     )
+    ro nested_tag = "module m\n\nfn h(parts []str, args []int) -> str {\n    parts[0]\n}\n\nfn g(s str) -> str {\n    s\n}\n\nfn f(i int) -> str {\n    \"\${g(h`a=\${i}`)}\"\n}\n"
+    assert(diagnose_all(nested_tag).contains("nested"), "a TAGGED backtick nested in a slot stays refused as nested -- got: ${diagnose_all(nested_tag)}")
 
     // THE CONTROL: the same nesting with a quoted inner literal and NO slot
     // in it was and stays legal -- the refusal above is about the slots.

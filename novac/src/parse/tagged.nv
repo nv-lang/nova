@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none -- the sugar is Nova's own (D48): a tagged template is an
+//   ordinary call of the tag with two vectors, and the tree needs no shape
+//   beyond the ones an array literal and a call already have.
+// Role: layer 3 (parse), a co-equal file of this module -- the tagged
+//   template with LIVE slots, read as the call D48 desugars it to.
+// Used by: expr.nv (the identifier branch of `@atom`: a name, then a
+//   backtick fragment on the same line).
+// Guarded by: check-novac-file-size.py, check-novac-line-length.py,
+//   check-novac-module-tests.sh (lex_test.nv reserializes the tokens;
+//   check/backtick_interp_test.nv and pipeline/tagged_test.nv read the tree);
+//   nova test spec_tests (standalone/spec_tagged_template_example.nv).
+// novac/src/parse/tagged.nv -- a tagged template with live slots, as the
+// call it desugars to.
+
+module novac.parse
+
+import ../tree.{Node, NodeKind}
+import ../lex.{TokenKind}
+
+/// A TAGGED template with live slots (D48, D467 s5): the ordinary call the
+/// text-only sugar in `expr.nv` makes, with both vectors of the desugaring.
+/// `parts` is the call's leafless array, filled by check and emit from the
+/// pieces; `args` holds the slots' expressions, and between them, exactly as
+/// written, the literal's `StrFrag` pieces and the `${` `}` leaves -- every
+/// token in source order, so reserialization remains lossless. The pieces are
+/// as many as slots plus one, the empty edges included. None is decoded here:
+/// the margin of a multiline body is read over the WHOLE literal, so the
+/// value is the emitter's question of the value door, and the vectors' types
+/// are the checker's, from the tag's signature.
+fn Cursor mut @tagged_template(name Node) -> Node {
+    mut args = []Node.of(@take())
+    while @peek() == TokenKind.InterpOpen {
+        args.push(@take())
+        args.push(@expr())
+        // `:?` is read and KEPT, for the checker to refuse by name: D229's
+        // Debug spec belongs to a bare interpolation, and a slot of a tag
+        // hands the tag the value itself. Dropped here, it would vanish.
+        if @peek() == TokenKind.Colon && @peek(skip: 1) == TokenKind.Question {
+            args.push(@take())
+            args.push(@take())
+        } else {
+            // The ordinary slot: no spec.
+        }
+        @push_expected(args, TokenKind.InterpClose)
+        // A missing closer or piece is a zero-width gap, for check to name.
+        @push_expected(args, TokenKind.StrFrag)
+    }
+    ro parts = @node(NodeKind.ArrayLit, []Node.new())
+    @node(NodeKind.Call, []Node.of(name, parts, @node(NodeKind.ArrayLit, args)))
+}

@@ -7,7 +7,8 @@
 //   body prints), and the record constructor (brace and positional). Split
 //   out of emit_c.nv (the 1000-line cap) by meaning.
 // Used by: emit_c.nv (@hoist_array_lits), emit_place.nv and emit_expr.nv
-//   (the ctor door at a binding and in statement position).
+//   (the ctor door at a binding and in statement position); the parts vector
+//   of a tagged literal (`@emit_tag_parts`) is read through the same hoist.
 // Guarded by: check-novac-module-tests.sh and check-novac-differential.sh;
 //   the split moves text only.
 
@@ -29,6 +30,7 @@ import ../sem.{c_ident}
 import ../sem.{c_struct, c_tag, c_tag_enum, c_maker, is_value_sum, VariantRow, raw_vrow, no_vrow}
 import ../sem.{field_range_of, variant_range_of, raw_frow, no_frow, file_decls, is_value_record, literal_elems}
 import ../sem.{recv_by_pointer_of}
+import ../sem.{backtick_pieces, is_tag_args, tag_frags_of}
 import ../sem.{vec_op_c}
 import ../sem.{decl_index_of_ty}
 import ../builtins.{bool_c_literal, RECV_C_NAME, LITERAL_PUSH, EMPTY_CTOR, VEC_LEN_METHOD, VEC_INDEX_METHOD}
@@ -154,6 +156,33 @@ fn Emitter mut @emit_array_lit(elems []Node, vtype TyId) -> str {
     tmp
 }
 
+/// The parts vector of a tagged literal with live slots (D48), built FROM THE
+/// CALL: its leafless array is the vector, the fragments among the ARGS
+/// array's slots are its pieces -- one per fragment, the empty edges included,
+/// so `parts.len()` is `args.len() + 1`. The whole literal is decoded
+/// together by the value door (a multiline margin is read over every piece).
+/// No slot value is read here: the args array is the ordinary array literal
+/// built beside it, so the text and the values reach the tag SEPARATELY, and
+/// the tag decides what a value becomes. The constructor and the push are
+/// the two names the checker asked the shell for (`@type_tag_parts`).
+fn Emitter mut @emit_tag_parts(args Node, vtype TyId) -> str {
+    // The same fragments the checker typed the parts from (sem `tag_frags_of`).
+    mut frags = []str.new()
+    if Some(fs) = tag_frags_of(args) {
+        for f in fs { frags.push(leaf_text(f)) }
+    } else { ice("emit: malformed tagged arguments after checking") }
+    ro pieces = backtick_pieces(frags)
+    ro tmp = "_novac_tmp_t${@fresh_uniq()}"
+    @body.append("    ${c_type(@ctx, vtype)} ${tmp} = ${vec_op_c(@ctx, vtype, EMPTY_CTOR, @out.vec_op_row(EMPTY_CTOR))}(${pieces.len()});\n")
+    ro push = vec_op_c(@ctx, vtype, LITERAL_PUSH, @out.vec_op_row(LITERAL_PUSH))
+    for i in 0..pieces.len() {
+        @body.append("    (void)${push}(${tmp}, (nova_str){.ptr=(const uint8_t*)\"")
+        @body.append(pieces[i].c_text)
+        @body.append("\", .len=${pieces[i].blen}});\n")
+    }
+    tmp
+}
+
 /// Hoist every array literal inside this expression tree into its temporary
 /// (post-order, so an element's literal lands before its parent's), and
 /// remember the name by node id -- the expression printer reads it back. The
@@ -184,6 +213,21 @@ fn Emitter mut @hoist_array_lits(e Node) -> () {
             if e.id_of() != @hoist_root && @lo.ir.local_of_node(e.id_of()) != no_local() { return }
             if Some(elems) = array_literal_items(e) {
                 @lit_tmp[raw_node(e.id_of())] = @emit_array_lit(elems, @out.type_of(e.id_of()))
+                return
+            }
+            // A TAGGED literal with live slots (D48) is one call carrying both
+            // vectors: its leafless parts are built HERE, from the fragments
+            // among the args array's slots, and nothing else is done with that
+            // node -- the generic walk below would build it as an empty vector.
+            // Then the call's other children, the args array among them, in
+            // the ordinary order.
+            if kind == NodeKind.Call && children.len() > 2 && is_tag_args(children[2]) {
+                @lit_tmp[raw_node(children[1].id_of())] =
+                    @emit_tag_parts(children[2], @out.type_of(children[1].id_of()))
+                for i in 0..children.len() {
+                    if i == 1 { continue }
+                    @hoist_array_lits(children[i])
+                }
                 return
             }
             if kind == NodeKind.TupleExpr {

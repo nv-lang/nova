@@ -4,7 +4,9 @@
 //   verbatim (the tree is lossless), so what an escape means is the value
 //   door's question (sem/backtick.nv).
 // Role: layer 1 (lex) -- where a backtick literal (D467 s5-s7) ends, whether
-//   it carries a live `${`, and which backslash pairs its body reads.
+//   it carries a live `${`, and which backslash pairs its body reads. Whether
+//   it is TAGGED is the parser's question (D48: a name on the same line),
+//   not the lexer's: bare and tagged split alike.
 //   Nothing is exported: the one reader is lex/lex.nv, this module.
 // Used by: lex/lex.nv (the backtick branch of `lex`).
 // Guarded by: check-novac-surface.py, check-novac-file-size.py (this file
@@ -55,10 +57,3 @@ fn backtick_escapes(next u8) -> bool =>
 /// (the sibling of `escape_len`, which reads the quoted alphabet).
 fn backtick_escape_len(b []u8, i int) -> int =>
     if b[i] == B_BACKSLASH && i + 1 < b.len() && backtick_escapes(b[i + 1]) { 2 } else { 1 }
-
-/// Is the backtick TAGGED -- an identifier right before it on the same line?
-/// The lexer's spelling of the parser's own tag rule (`parse/expr.nv`: a
-/// name, then a backtick literal, `@peek_same_line`), read from the token
-/// just made and the trivia between them: that trivia carries no line break.
-fn backtick_tagged(toks []Token, leading str) -> bool =>
-    toks.len() > 0 && toks[toks.len() - 1].kind == TokenKind.Ident && !leading.contains("\n")

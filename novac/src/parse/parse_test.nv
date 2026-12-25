@@ -98,6 +98,21 @@ test "tree reserialization: broken input survives -- recovery loses nothing" {
     assert(roundtrip("fn main() { } trailing ?? garbage"))
 }
 
+test "reserialization: a tagged template with live slots keeps every token in source order (D48)" {
+    // The tree groups a tagged literal as a call of two vectors, but a token
+    // never moves for it: the literal's text pieces stay beside the slots
+    // they were written between, empty edges included.
+    for src in []str.of(
+        "fn sql(p []str, a []int) -> int {\n    a[0]\n}\nfn f(i int) -> int {\n    sql`a=\${i} b=\${i + 1}`\n}\n",
+        "fn f(i int) -> int {\n    sql`\${i}`\n}\n",
+        "fn f(i int) -> int {\n    tag`x`\n}\n",
+        "fn f(i int) -> int {\n    ro q = sql`\n        a=\${i}\n          b\n    `\n    1\n}\n",
+        "fn f(i int) -> int {\n    sql`\${i:?}`\n}\n",
+        "fn f(i int) -> int {\n    println(sql`a=\${i}`, 1)\n}\n") {
+        assert(roundtrip(src), src)
+    }
+}
+
 test "shape: file holds module decl, fn decl, eof" {
     ro f = parse(lex("module a.b\nfn main() { }"))
     match f {
