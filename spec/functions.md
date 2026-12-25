@@ -839,3 +839,5 @@ the guarantee. Separate effects in a type argument with spaces, as in
 own row can contain a restriction.
 [Effects](effects.md) · [D63](decisions/04-effects.md#current-d63) ·
 [D448](decisions/04-effects.md#current-d448) → [D493](decisions/04-effects.md#current-d493)
+
+[D299](decisions/02-types.md#current-d299). For bulk copying, Contiguous[T] exposes the count of live contiguous elements through `@len()` and their address through `@ptr()`. The exclusive endpoint for slicing is defined separately by `@end_index()`.

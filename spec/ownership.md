@@ -63,7 +63,10 @@ as in `pp**.x`, with the stars and dot together. Neither `p*` nor
 on the target requires a writable pointer.
 [D483](decisions/02-types.md#current-d483)
 
-Use `p.x` and `p.read().x`. The forms `p*.x` and `p*.read()` are invalid.
+Auto-deref `p.x` on a pointer is removed (D483): the compiler reports
+`E_POINTER_AUTODEREF_REMOVED` and names `p*.x` as the replacement.
+`p.read().x` — read the whole value first, then its field — stays legal;
+`p*.x` is the canonical spelling.
 
 For initialized storage, `p.read()` and `p.write(v)` follow the pointer
 mode. Use `unsafe` for operations on `*uninit T` and for pointer

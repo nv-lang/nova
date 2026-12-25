@@ -858,3 +858,5 @@ true
 строке именованной функции запрет не пишется.
 [Эффекты](effects.ru.md) · [D63](decisions/04-effects.md#current-d63) ·
 [D448](decisions/04-effects.md#current-d448) → [D493](decisions/04-effects.md#current-d493)
+
+[D299](decisions/02-types.md#current-d299). Для массового копирования Contiguous[T] предоставляет число живых непрерывно расположенных элементов через `@len()` и их адрес через `@ptr()`. Исключающую границу среза отдельно задаёт `@end_index()`.

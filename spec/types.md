@@ -677,3 +677,5 @@ when any contiguous storage will do.
 > local variable, a field or a function result with `E7301`.
 
 [Conversion rules and executable examples](conversions.md).
+
+[D216](decisions/02-types.md#current-d216). Reach a typed pointer’s pointee with the glued postfix `*.`, with one star per pointer level. The pointer’s own methods use a plain dot. Writing a pointee field or calling a mutable method requires a mutable pointer.
