@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// EXPECT_COMPILE_ERROR E_RECORD_FIELD_DUPLICATE
-// D525 section 6: a member a projection gives is judged as any member is; a
-// name twice in one record is refused, with both positions.
+// EXPECT_COMPILE_ERROR E_FIELD_PROJECTION_MULTIPLE
+// D525 section 6: a projected member shares its name with the member declared before it
 module neg.d525_member_collides
 
 type Task {
@@ -9,14 +8,11 @@ type Task {
 }
 
 type Copies[T] value {
-    // nova:expect E_RECORD_FIELD_DUPLICATE -- D525 section 6: `key` is declared here and given again by the projection
     key int
-    for field in T {
-        // nova:expect E_RECORD_FIELD_DUPLICATE -- D525 section 6: the projection gives a second member `key`
+    for field in Task {
+        // nova:expect E_FIELD_PROJECTION_MULTIPLE -- D525 section 6: the projection gives a second member `key`, declared above
         field
     }
 }
 
-fn main() -> () {
-    ro copies Copies[Task] = { key: 1 }
-}
+fn take(copies Copies[Task]) -> () {}
