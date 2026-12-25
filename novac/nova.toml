@@ -601,7 +601,7 @@
 # 329 -> 330 (Oracle 0.1.19): D43/D102 bind a trailing block to the last
 #   formal (b463fd7cb). The shell now matches the Oracle 9264261c5 probe
 #   on Linux and Windows. This tracks emission, not a bootstrap dependency.
-#   spec-queue: 330
+#   spec-queue: 359
 #   oracle-pin: 9264261c5
 #   stage: E2
 # stage is the CURRENT stage of plan 274 (E1, E2, E2b1, E2b2, E2b3, E3, E4, E5,
