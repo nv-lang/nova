@@ -227,7 +227,8 @@ fn Checker mut @judge_impl_on_method(attr Node, decl Node) -> bool {
             if why == "" { return false }
             @reject_first_leaf_of(kids, impl_sig_mismatch_msg(p, @method_spelling(fd, t),
                 @sig_spelling(!fd.has_recv, @recv_mode_of(fd), @param_types_of(fd), fd.ret_id, fd.name),
-                @sig_spelling(sig.is_static, sig.mode, @sig_param_types(sig), sig.ret_id, sig.name), why))
+                @sig_spelling(sig.is_static, sig.mode, @contract_param_types(sig, t),
+                    @contract_ret(sig, t), sig.name), why))
             return true
         }
     }
@@ -252,12 +253,14 @@ fn Checker @recv_mode_of(fd FnDef) -> ParamMode =>
 
 /// Why the method `fd` on `t` does NOT meet the required `sig`: `None` when it
 /// does. An EMPTY text is "not judged" -- a position the registry did not
-/// resolve (`no_ty()`, a type parameter: a contract signature mentioning
-/// `Self`) -- and no refusal is built on it.
+/// resolve (`no_ty()`, a type parameter: a contract signature with type
+/// parameters of its own or a protocol parameter) -- and no refusal is built
+/// on it.
 ///
 /// Compared per D268: the FORM (static against instance), the receiver's mode
 /// (D209), the parameter count, every parameter type and the return type.
-fn Checker @sig_gap(fd FnDef, sig ProtoSig, t TyId) -> Option[str] {
+/// `Self` in a CONCRETE signature is `t` (check/impl_self.nv).
+fn Checker mut @sig_gap(fd FnDef, sig ProtoSig, t TyId) -> Option[str] {
     ro first = if fd.has_recv { 1 } else { 0 }
     if sig.is_static != (!fd.has_recv) {
         return Some(if sig.is_static {
@@ -279,16 +282,19 @@ fn Checker @sig_gap(fd FnDef, sig ProtoSig, t TyId) -> Option[str] {
         return Some("the contract takes ${sig.param_cnt} parameter(s) and the method ${fd.param_cnt - first}")
     }
     for i in 0..sig.param_cnt {
-        ro want = @ctx.protos.sig_params[sig.param_off + i]
+        ro at = sig.param_off + i
+        ro want = @contract_term(@ctx.protos.sig_params[at], @ctx.protos.marked_params[at], t)
         ro have = @ctx.fns.params[fd.param_off + first + i].type_id
         if !@term_known(want) || !@term_known(have) { return Some("") }
         if have != want {
             return Some("parameter ${i + 1} is `${ty_source_name(@ctx, have)}` where the contract requires `${ty_source_name(@ctx, want)}`")
         }
     }
-    if !@term_known(sig.ret_id) || !@term_known(fd.ret_id) { return Some("") }
-    if fd.ret_id != sig.ret_id {
-        return Some("the return type is `${ty_source_name(@ctx, fd.ret_id)}` where the contract requires `${ty_source_name(@ctx, sig.ret_id)}`")
+    // The contract's return with `Self` as `t`; an EMPTY text when it stays unread.
+    ro ret = @contract_ret(sig, t)
+    if !@term_known(ret) || !@term_known(fd.ret_id) { return Some("") }
+    if fd.ret_id != ret {
+        return Some("the return type is `${ty_source_name(@ctx, fd.ret_id)}` where the contract requires `${ty_source_name(@ctx, ret)}`")
     }
     None
 }
@@ -317,18 +323,10 @@ fn Checker @param_types_of(fd FnDef) -> []TyId {
     out
 }
 
-/// The parameter types the registry resolved for `sig`.
-fn Checker @sig_param_types(sig ProtoSig) -> []TyId {
-    mut out = []TyId.new()
-    for i in 0..sig.param_cnt {
-        out.push(@ctx.protos.sig_params[sig.param_off + i])
-    }
-    out
-}
-
 /// One signature as a person reads it: `@m(int) -> str`, `mut @m(int)`,
 /// `.m(int, str)`. A BUILDER, as `render_sig` does it in the resolver (that
 /// one is private to its module); an unresolved position is spelled `_`.
+/// The contract's side is spelled for the bound type, `Self` included.
 /// `mode` is read only for an instance signature; a static one passes any.
 fn Checker @sig_spelling(is_static bool, mode ParamMode, params []TyId, ret TyId, name str) -> str {
     consume sb = StringBuilder.new()

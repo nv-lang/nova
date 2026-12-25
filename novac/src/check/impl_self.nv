@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D268 protocol signature comparison in decl_forms.nv.
+// Role: the `Self` of a contract signature as the D268 door reads it -- the
+//   term a contract's position requires of the type an explicit method binds.
+// Used by: decl_forms.nv `@sig_gap` (the comparison) and `@judge_impl_on_method`
+//   (the refusal's spelling of the contract's signature).
+// Guarded by: nova test novac/src/pipeline (decls_test.nv, the D268 test).
+
+module novac.check
+import ../types.{TyId, no_ty, is_ty}
+import ../sem.{ProtoSig}
+
+/// The term a contract's position requires of `t` (D268: `Self` is the
+/// receiver's type): the registry's own term when the position names no `Self`,
+/// and the marked one with `t` in the placeholder's slot when it does.
+///
+/// `no_ty()` -- "not judged" to the caller -- when the marked term is absent
+/// or the substitution does not yield a concrete type. The registry marks a
+/// CONCRETE signature only (no type parameters of its own, no protocol
+/// parameter), so a parameter reaching the substitution here is the
+/// placeholder itself and nothing else.
+fn Checker mut @contract_term(erased TyId, marked TyId, t TyId) -> TyId {
+    if !is_ty(marked) || marked == erased { return erased }
+    ro term = @ctx.tys.subst(marked, []TyId.of(t))
+    if !is_ty(term) || !@ctx.tys.is_concrete(term) { return no_ty() }
+    term
+}
+
+/// The parameter terms the contract requires of `t`, position by position as
+/// the bound readers take them from `ProtoTable.sig_params`.
+fn Checker mut @contract_param_types(sig ProtoSig, t TyId) -> []TyId {
+    mut out = []TyId.new()
+    for i in 0..sig.param_cnt {
+        ro at = sig.param_off + i
+        out.push(@contract_term(@ctx.protos.sig_params[at], @ctx.protos.marked_params[at], t))
+    }
+    out
+}
+
+/// The return term the contract requires of `t`: the marked one stands in the
+/// reserved slot before the parameters; the registry's when there is none.
+fn Checker mut @contract_ret(sig ProtoSig, t TyId) -> TyId {
+    // The registry reserves the return's slot before every signature's parameters, so `param_off` is at least 1.
+    if sig.param_off < 1 || sig.param_off > @ctx.protos.marked_params.len() { return sig.ret_id }
+    @contract_term(sig.ret_id, @ctx.protos.marked_params[sig.param_off - 1], t)
+}

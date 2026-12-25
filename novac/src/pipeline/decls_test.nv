@@ -211,9 +211,51 @@ test "#impl(P) on a method binds it to the contract: met, or refused by D268's c
     // A contract the registry does not hold.
     ro (d10, _) = compile_to_c(impl_prog("${sized}#impl(Nope)\nfn Box @size(n int) -> int => @n"), std)
     assert_not_judged(d10)
-    // A contract signature mentioning `Self` is NOT resolved by the registry
-    // (the substitution of D268 is not read here): not compared, not accepted --
-    // the refusal is the subset's; its TEXT is `@judge_attr`'s deferred one.
-    ro (d11, _) = compile_to_c(impl_prog("type From protocol {\n    .from(n int) -> Self\n}\ntype Box { n int }\n#impl(From)\nfn Box.from(n int) -> Box => Box { n: n }"), std)
-    assert_not_judged(d11)
+    // `Self` in a contract signature is the type the method binds (D268): the
+    // bare word as a return, met ...
+    ro (d11, _) = compile_to_c(impl_prog("type From protocol {\n    .from(n int) -> Self\n}\ntype Box { n int }\n#impl(From)\nfn Box.from(n int) -> Box => { n: n }"), std)
+    assert(d11.len() == 0, messages(d11))
+    // ... and as a parameter of an instance method.
+    ro (d12, _) = compile_to_c(impl_prog("type Merge protocol {\n    @merge(other Self) -> int\n}\ntype Box { n int }\n#impl(Merge)\nfn Box @merge(other Box) -> int => other.n"), std)
+    assert(d12.len() == 0, messages(d12))
+    // Nested: `Self` inside an application.
+    mut richer = std_decls()
+    richer.push("module std.o\nexport type Result[T,E] enum Ok(T) | Err(E)\n")
+    ro req = "type HttpError { code int }\ntype ServerRequest { path str }\ntype FromRequest protocol {\n    .from_request(req ServerRequest) -> Result[Self, HttpError]\n}\ntype Box { n int }\n"
+    ro (d13, _) = compile_to_c(impl_prog("${req}#impl(FromRequest)\nfn Box.from_request(req ServerRequest) -> Result[Box, HttpError] => Err(HttpError { code: 1 })"), richer)
+    assert(d13.len() == 0, messages(d13))
+    // The SECOND signature of a contract: its marked return is addressed by
+    // its own offset, not the first signature's.
+    ro pick = "type Pick protocol {\n    .base(n int) -> int\n    @pick(n int) -> Self\n}\ntype Box { n int }\n"
+    ro (d14, _) = compile_to_c(impl_prog("${pick}#impl(Pick)\nfn Box.base(n int) -> int => n\n#impl(Pick)\nfn Box@pick(n int) -> Box => { n: n }"), std)
+    assert(d14.len() == 0, messages(d14))
+    // The PAIR of each: refused by the substituted term, and the contract's
+    // signature is spelled with the bound type in place of `Self`.
+    ro (de1, _) = compile_to_c(impl_prog("type From protocol {\n    .from(n int) -> Self\n}\ntype Box { n int }\n#impl(From)\nfn Box.from(n int) -> str => \"a\""), std)
+    assert(de1.len() == 1, messages(de1))
+    assert(messages(de1).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(de1))
+    assert(messages(de1).contains("the return type is `str` where the contract requires `Box`"), messages(de1))
+    assert(messages(de1).contains("does not match the protocol's `.from(int) -> Box`"), messages(de1))
+    ro (de2, _) = compile_to_c(impl_prog("type Merge protocol {\n    @merge(other Self) -> int\n}\ntype Box { n int }\n#impl(Merge)\nfn Box @merge(other str) -> int => 0"), std)
+    assert(de2.len() == 1, messages(de2))
+    assert(messages(de2).contains("parameter 1 is `str` where the contract requires `Box`"), messages(de2))
+    ro (de3, _) = compile_to_c(impl_prog("${req}#impl(FromRequest)\nfn Box.from_request(req ServerRequest) -> Result[Box, int] => Err(2)"), richer)
+    assert(de3.len() == 1, messages(de3))
+    assert(messages(de3).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(de3))
+    assert(messages(de3).contains("where the contract requires `Result[Box, HttpError]`"), messages(de3))
+    ro (de4, _) = compile_to_c(impl_prog("${pick}#impl(Pick)\nfn Box.base(n int) -> int => n\n#impl(Pick)\nfn Box@pick(n int) -> str => \"a\""), std)
+    assert(de4.len() == 1, messages(de4))
+    assert(messages(de4).contains("the return type is `str` where the contract requires `Box`"), messages(de4))
+    // NOT a concrete signature -- a contract with a protocol parameter keeps
+    // its `Self` unread: not compared, not accepted, the subset's refusal.
+    ro (de5, _) = compile_to_c(impl_prog("type Wrap[T] protocol {\n    @wrap(v T) -> Self\n}\ntype Box { n int }\n#impl(Wrap)\nfn Box @wrap(v int) -> Box => { n: v }"), std)
+    assert(de5.len() == 2, messages(de5))
+    assert(messages(de5).contains("generic parameters are not compiled"), messages(de5))
+    assert(messages(de5).contains("derived only"), messages(de5))
+    // A signature with type parameters of its OWN keeps its `Self` unread too,
+    // even where the method spells the substitution word for word: not judged.
+    ro (de6, _) = compile_to_c(impl_prog("type Swap[R] protocol {\n    .m[S](x S) -> Self\n}\ntype Box { n int }\n#impl(Swap)\nfn Box.m[S](x S) -> Box => { n: 0 }"), std)
+    assert(de6.len() == 2, messages(de6))
+    assert(messages(de6).contains("generic parameters are not compiled"), messages(de6))
+    assert(messages(de6).contains("derived only"), messages(de6))
 }

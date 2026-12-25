@@ -67,12 +67,14 @@ export type ProtoTable {
     sigs []ProtoSig /// signatures of every protocol, grouped by ProtoDef.sig_off/cnt
     sig_params []TyId /// parameter types of every signature, grouped by ProtoSig.param_off/cnt
     sig_names NameTable /// method name -> newest signature position (NsProtocols)
+    marked_params []TyId /// the positions of `sig_params`, each read WITH `Self` as slot zero, plus one reserved slot per signature right BEFORE its parameters: the marked RETURN, at `param_off - 1` (the same slot of `sig_params` holds `no_ty()` and is read by nobody). Only concrete signatures receive a marker. Read only by the D268 binding of an explicit method (check/decl_forms.nv); the bound readers see `sig_params`
 }
 
 /// Empty protocol registry with its own namespace.
 fn ProtoTable.new() -> ProtoTable =>
     { names: NameTable.new(NamespaceId.NsProtocols), rows: []ProtoDef.new(),
-      sigs: []ProtoSig.new(), sig_params: []TyId.new(), sig_names: NameTable.new(NamespaceId.NsProtocols) }
+      sigs: []ProtoSig.new(), sig_params: []TyId.new(), sig_names: NameTable.new(NamespaceId.NsProtocols),
+      marked_params: []TyId.new() }
 
 /// Register one protocol and return its row index.
 export fn ProtoTable mut @add(name str, sig_off int, sig_cnt int) -> int {
@@ -205,18 +207,37 @@ fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
         // signature: method parameters and protocol parameters have distinct scopes.
         ro owner = generic_names(branch_children(decl))
         ro output = if owner.len() == 1 && tps.len() == 0 {
-            ty_of_ret_node(mk, owner, types, defs, tys)
+            ty_of_ret_node(mk, owner, no_ty(), types, defs, tys)
         } else { no_ty() }
-        ro poff = protos.sig_params.len()
+        // `Self` is substituted (D268) in a CONCRETE signature only: one that
+        // declares no type parameters of its own and belongs to no protocol
+        // parameter, so slot zero -- the placeholder's -- is free.
+        ro concrete = tps.len() == 0 && owner.len() == 0
+        // The two pools grow in LOCKSTEP, one reserved slot per signature
+        // first (the return), then one per parameter: `param_off - 1` and
+        // `param_off + i` address the same position in both, in this
+        // signature and in every later one, the handed protocols' included.
+        ro poff = protos.sig_params.len() + 1
+        protos.sig_params.push(no_ty())
+        ro mark = if concrete { tys.param(0) } else { no_ty() }
+        ro marked_ret = ty_of_ret_node(mk, tps, mark, types, defs, tys)
+        protos.marked_params.push(marked_ret)
         mut pcnt = 0
         for pm in mk {
             if pm.kind_of() != NodeKind.Param { continue }
-            protos.sig_params.push(ty_of_param_node(pm, tps, types, defs, tys))
+            // Two readings of one position: `Self` is no type in the
+            // registry's, and the placeholder in the marked one. They are the
+            // same term wherever no `Self` stands.
+            protos.sig_params.push(ty_of_param_node(pm, tps, no_ty(), types, defs, tys))
+            if concrete {
+                protos.marked_params.push(ty_of_param_node(pm, tps, mark, types, defs, tys))
+            } else { protos.marked_params.push(no_ty()) }
             pcnt += 1
         }
+        ro ret = ty_of_ret_node(mk, tps, no_ty(), types, defs, tys)
         protos.sigs[si] = ProtoSig { name: proto_method_name(m) ?? "",
                                      output_id: output,
-                                     ret_id: ty_of_ret_node(mk, tps, types, defs, tys),
+                                     ret_id: ret,
                                      param_off: poff, param_cnt: pcnt,
                                      mode: proto_recv_mode(mk),
                                      is_static: proto_sig_is_static(m), previous: protos.sigs[si].previous }
