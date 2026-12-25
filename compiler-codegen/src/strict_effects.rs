@@ -149,13 +149,13 @@ pub fn strict_effects_enabled() -> bool {
     }
 }
 
-/// №2670 (D414 §2, note of 2026-12-25): a test body is an effect root for
-/// `detach` only. A call to a function whose signature carries an effect, with
-/// no handler around it, is noticed there as well: a refusal under
-/// `--strict-effects`, a warning otherwise. The refusal goes through the
-/// checker's `errors`; the warnings are recorded per module during the type
-/// walk and read by `lints::lint_module` right after it. The module name keeps
-/// a record from being read for another module.
+// №2670 (D414 §2, note of 2026-12-25): a test body is an effect root for
+// `detach` only. A call to a function whose signature carries an effect, with
+// no handler around it, is noticed there as well: a refusal under
+// `--strict-effects`, a warning otherwise. The refusal goes through the
+// checker's `errors`; the warnings are recorded per module during the type
+// walk and read by `lints::lint_module` right after it. The module name keeps
+// a record from being read for another module.
 thread_local! {
     static TEST_ROOT_WARNINGS: std::cell::RefCell<Option<(Vec<String>, Vec<crate::diag::Diagnostic>)>> =
         std::cell::RefCell::new(None);
