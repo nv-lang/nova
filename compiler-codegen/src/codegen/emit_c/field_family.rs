@@ -41,7 +41,7 @@ impl CEmitter {
         if let Some(found) = self.family_composed.get(&key) {
             return Ok(self.family_record(t, found));
         }
-        let found = self.family_compose(t, &[])?;
+        let found = self.family_compose(t, &[], "")?;
         self.family_composed.insert(key, found.clone());
         Ok(self.family_record(t, &found))
     }
@@ -58,8 +58,11 @@ impl CEmitter {
     }
 
     /// The composition of `t[args]`, from the checker, once per instance.
-    pub(super) fn family_compose(&mut self, t: &TypeDecl, args: &[TypeRef]) -> Result<Rc<Vec<RecordField>>, String> {
-        let key = crate::types::field_projection_key(&t.name, args);
+    pub(super) fn family_compose(&mut self, t: &TypeDecl, args: &[TypeRef], key: &str) -> Result<Rc<Vec<RecordField>>, String> {
+        // The key is the C name of the instance: what the emitter tells two
+        // instances apart by, a same-named type of another file and the length
+        // of a fixed array included.
+        let key = key.to_string();
         if let Some(found) = self.family_composed.get(&(t.span, key.clone())) {
             return Ok(found.clone());
         }
@@ -108,7 +111,7 @@ impl CEmitter {
                 template.generics.len()
             ));
         }
-        let found = self.family_compose(template, &args)?;
+        let found = self.family_compose(template, &args, mangled)?;
         Ok((self.family_record(template, &found), true))
     }
 
@@ -117,54 +120,76 @@ impl CEmitter {
     /// those lowerings: primitives by their names, a declared type by its C
     /// struct, a specialization by its instance.
     fn family_typeref_of_c(&self, c: &str) -> Option<TypeRef> {
+        let name = strip_pointer(c);
+        {
+            let mut table = self.family_c_types.borrow_mut();
+            if table.is_empty() {
+                *table = self.family_c_table();
+            }
+            if let Some(t) = table.get(&name) {
+                return Some(t.clone());
+            }
+        }
+        // What the table does not hold: a fixed array, by its length and its
+        // element, and an instance the unit registered after the table was
+        // built.
+        if let Some((n, elem)) = Self::parse_mono_fixed_array_name(&name) {
+            return self
+                .family_typeref_of_c(&elem)
+                .map(|e| TypeRef::FixedArray(n, Box::new(e), Span::default()));
+        }
+        let (base, args) = self.generic_type_instance_info.borrow().get(&name).cloned()?;
+        let generics = args.iter().map(|a| self.family_typeref_of_c(&self.arg_c(a))).collect::<Option<Vec<_>>>()?;
+        Some(TypeRef::Named { path: vec![base], generics, span: Span::default() })
+    }
+
+    /// The types of this unit by their C names: primitives, the declared types
+    /// and the instances registered so far.
+    fn family_c_table(&self) -> HashMap<String, TypeRef> {
         let named = |name: &str, generics: Vec<TypeRef>, span: Span| {
             TypeRef::Named { path: vec![name.to_string()], generics, span }
         };
-        if self.family_c_types.borrow().is_empty() {
-            let mut table: HashMap<String, TypeRef> = HashMap::new();
-            let lower = |tr: &TypeRef| self.type_ref_to_c(tr).ok().map(|c| strip_pointer(&c));
-            let primitives = [
-                "str", "int", "uint", "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64",
-                "char", "usize", "isize",
-            ];
-            for name in primitives {
-                let tr = named(name, Vec::new(), Span::default());
+        let mut table: HashMap<String, TypeRef> = HashMap::new();
+        let lower = |tr: &TypeRef| self.type_ref_to_c(tr).ok().map(|c| strip_pointer(&c));
+        let primitives = [
+            "str", "int", "uint", "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64",
+            "char", "usize", "isize",
+        ];
+        for name in primitives {
+            let tr = named(name, Vec::new(), Span::default());
+            if let Some(key) = lower(&tr) {
+                table.insert(key, tr);
+            }
+        }
+        if let Some(module) = &self.family_module {
+            use crate::ast::{Item, TypeDeclKind};
+            let mut items: Vec<&Item> = module.items.iter().collect();
+            for p in &module.peer_files {
+                items.extend(p.items_here.iter());
+            }
+            for item in items {
+                let Item::Type(td) = item else { continue };
+                let plain = matches!(td.kind, TypeDeclKind::Record(_) | TypeDeclKind::Sum(_) | TypeDeclKind::Newtype(_));
+                if td.generics.is_empty() && !plain {
+                    continue;
+                }
+                let tr = named(&td.name, Vec::new(), td.span);
                 if let Some(key) = lower(&tr) {
                     table.insert(key, tr);
                 }
             }
-            if let Some(module) = &self.family_module {
-                use crate::ast::{Item, TypeDeclKind};
-                let mut items: Vec<&Item> = module.items.iter().collect();
-                for p in &module.peer_files {
-                    items.extend(p.items_here.iter());
-                }
-                for item in items {
-                    let Item::Type(td) = item else { continue };
-                    let plain = matches!(td.kind, TypeDeclKind::Record(_) | TypeDeclKind::Sum(_) | TypeDeclKind::Newtype(_));
-                    if td.generics.is_empty() && !plain {
-                        continue;
-                    }
-                    let tr = named(&td.name, Vec::new(), td.span);
-                    if let Some(key) = lower(&tr) {
-                        table.insert(key, tr);
-                    }
-                }
-            }
-            for (mangled, (base, args)) in self.generic_type_instance_info.borrow().iter() {
-                let generics: Vec<TypeRef> = args
-                    .iter()
-                    .map(|a| self.arg_c(a))
-                    .filter_map(|c| table.get(&strip_pointer(&c)).cloned())
-                    .collect();
-                if generics.len() != args.len() {
-                    continue;
-                }
+        }
+        for (mangled, (base, args)) in self.generic_type_instance_info.borrow().iter() {
+            let generics: Vec<TypeRef> = args
+                .iter()
+                .map(|a| self.arg_c(a))
+                .filter_map(|c| table.get(&strip_pointer(&c)).cloned())
+                .collect();
+            if generics.len() == args.len() {
                 table.insert(mangled.clone(), named(base, generics, Span::default()));
             }
-            *self.family_c_types.borrow_mut() = table;
         }
-        self.family_c_types.borrow().get(&strip_pointer(c)).cloned()
+        table
     }
 }
 

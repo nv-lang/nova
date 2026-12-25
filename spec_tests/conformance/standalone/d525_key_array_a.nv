@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT payload payload
+// D525: the cache of compositions tells `[2]int` from `[3]int`; the owner with two is asked for first
+module standalone.d525_key_array_a
+
+import spec_tests.conformance.d525_support.columns.{Fields}
+import spec_tests.conformance.d525_support.domain.{Envelope}
+
+fn two(field RowField[Envelope[[2]int], [2]int]) -> str => field.source
+fn three(field RowField[Envelope[[3]int], [3]int]) -> str => field.source
+
+fn main() -> () {
+    ro a Fields[Envelope[[2]int]] = Fields {}
+    ro b Fields[Envelope[[3]int]] = Fields {}
+    println("${two(a.payload)} ${three(b.payload)}")
+}

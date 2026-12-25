@@ -32,8 +32,8 @@ pub(super) struct Specialization {
     pub(super) fields: Vec<RecordField>,
 }
 
-/// The key of an instance: the name and the arguments as types.
-pub(super) fn instance_key(base: &str, args: &[TypeRef]) -> String {
+/// An instance as its arguments are written, for a diagnostic.
+pub(super) fn instance_display(base: &str, args: &[TypeRef]) -> String {
     fn of(t: &TypeRef) -> String {
         match t.strip_modifiers() {
             TypeRef::Named { path, generics, .. } => {
@@ -104,7 +104,7 @@ impl<'a> TypeCheckCtx<'a> {
         at: Span,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<Rc<Specialization>> {
-        let key = instance_key(&td.name, args);
+        let key = self.instance_key(&td.name, args);
         let entry = (td.span, key.clone());
         if let Some(hit) = self.family_cache.borrow().get(&entry) {
             return hit.clone();
@@ -282,7 +282,15 @@ impl<'a> TypeCheckCtx<'a> {
             return self.family_refuse_source(there, at, &format!("has the open type parameter `{open}` among its arguments"), errors);
         }
         let here = family.span.file_id;
-        let Some(decl) = self.types_get_for_file(name, here).or_else(|| path.first().and_then(|first| self.types_get_for_file(first, here))) else {
+        // A written name resolves where it is written. An alias stands for one
+        // of several types of one name (`Point` of two modules); which one is
+        // known only to the file that imports it, not to the module of the
+        // family.
+        let Some(decl) = self
+            .family_decl_at(written, *span)
+            .or_else(|| self.types_get_for_file(name, here))
+            .or_else(|| path.first().and_then(|first| self.types_get_for_file(first, here)))
+        else {
             return self.family_refuse_source(there, at, &format!("names `{name}`, which is not a type the module of the family sees"), errors);
         };
         // An alias declared as a type keeps it too.
@@ -690,7 +698,7 @@ impl<'a> TypeCheckCtx<'a> {
                 format!(
                     "[E_FIELD_ITERATION_SOURCE] `{tname}` is a record family and `{}` names no complete \
                      specialization: a member is read from a composition, which needs a concrete owner (D525 §2 item 1).",
-                    if args.is_empty() { tname.to_string() } else { instance_key(tname, args) }
+                    if args.is_empty() { tname.to_string() } else { instance_display(tname, args) }
                 ),
                 at,
             ));
@@ -704,7 +712,7 @@ impl<'a> TypeCheckCtx<'a> {
             errors.push(Diagnostic::new(
                 format!(
                     "[E7320] no field or method `{name}` on type `{}`; its members are: {}",
-                    instance_key(tname, args),
+                    instance_display(tname, args),
                     found.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")
                 ),
                 at,
@@ -720,13 +728,13 @@ impl<'a> TypeCheckCtx<'a> {
                 format!(
                     "[E_FIELD_MODULE_PRIVATE] cannot read module-private field `{}.{name}` from outside its module; a \
                      member of a family keeps the privacy of its source (D281, D525).",
-                    instance_key(tname, args)
+                    instance_display(tname, args)
                 )
             } else {
                 format!(
                     "[E_PRIV_FIELD_READ] cannot read private field `{}.{name}`; a member of a family keeps the \
                      privacy of its source (D220, D525).",
-                    instance_key(tname, args)
+                    instance_display(tname, args)
                 )
             };
             errors.push(Diagnostic::new(why, at));
@@ -741,6 +749,60 @@ impl<'a> TypeCheckCtx<'a> {
         true
     }
 
+    /// The declaration a written name stands for. An import alias
+    /// (`left.{Point as Left}`) names its own module: of two types of one
+    /// name it is the only thing that tells them apart, and the table by bare
+    /// name answers with the first.
+    fn family_decl_at(&self, name: &str, at: Span) -> Option<&'a TypeDecl> {
+        let alias = self.import_alias_refs.get(&at).filter(|r| r.name == name)?;
+        // The module of a file is known by its last names; the import writes
+        // the whole path.
+        let same_tail = |module: &[String], path: &[String]| {
+            let k = module.len().min(path.len());
+            k > 0 && &module[module.len() - k..] == &path[path.len() - k..]
+        };
+        let modules = self.file_modules.borrow();
+        self.file_local_types.iter().find_map(|(fid, types)| {
+            let td = *types.get(&alias.name)?;
+            same_tail(modules.get(fid)?, &alias.path).then_some(td)
+        })
+    }
+
+    /// The key of an instance in the cache of compositions: nominal and
+    /// complete. A written name is no identity -- two modules declare `Point`
+    /// -- so a named argument is keyed by the declaration it reaches where it
+    /// is written, with all of its arguments; a fixed array by its length too.
+    pub(super) fn instance_key(&self, base: &str, args: &[TypeRef]) -> String {
+        fn of(ctx: &TypeCheckCtx<'_>, t: &TypeRef) -> String {
+            match t.strip_modifiers() {
+                TypeRef::Named { path, generics, span } => {
+                    let name = path.last().map(String::as_str).unwrap_or("");
+                    let nominal = match ctx.family_decl_at(name, *span) {
+                        Some(td) => format!("{name}@{:?}", td.span),
+                        None => path.join("."),
+                    };
+                    if generics.is_empty() {
+                        nominal
+                    } else {
+                        format!("{nominal}[{}]", generics.iter().map(|g| of(ctx, g)).collect::<Vec<_>>().join(", "))
+                    }
+                }
+                TypeRef::Array(inner, _) => format!("[]{}", of(ctx, inner)),
+                TypeRef::FixedArray(n, inner, _) => format!("[{n}]{}", of(ctx, inner)),
+                TypeRef::Tuple(items, _) => {
+                    format!("({})", items.iter().map(|i| of(ctx, i)).collect::<Vec<_>>().join(", "))
+                }
+                // A pointer keeps its modifier; the written form, span included, is complete.
+                other => format!("{other:?}"),
+            }
+        }
+        if args.is_empty() {
+            base.to_string()
+        } else {
+            format!("{base}[{}]", args.iter().map(|a| of(self, a)).collect::<Vec<_>>().join(", "))
+        }
+    }
+
     /// The type of `obj.name` where `obj` is a specialization of a record
     /// family; `None` for any other receiver. The faults of the composition
     /// were said by the member door.
@@ -751,9 +813,24 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         at: Span,
     ) -> Option<TypeRef> {
+        // The inference of a receiver comes back here for its own members: a
+        // chain `a.b.c` would ask twice at every link. A recorded type is read
+        // first, and the inference runs with the hook off.
+        let recorded = self
+            .resolved_types_buf
+            .borrow()
+            .get(&obj.id)
+            .cloned()
+            .and_then(|rt| Self::resolved_to_typeref_tp(&rt, at));
         let ty = match &obj.kind {
             ExprKind::Ident(n) => scope.get(n.as_str()).cloned(),
-            _ => self.infer_expr_type(obj, scope),
+            _ if self.family_member_depth.get() > 0 => None,
+            _ => recorded.or_else(|| {
+                self.family_member_depth.set(1);
+                let found = self.infer_expr_type(obj, scope);
+                self.family_member_depth.set(0);
+                found
+            }),
         }?;
         let TypeRef::Named { path, generics, span } = ty.strip_modifiers() else { return None };
         let tname = path.last()?;

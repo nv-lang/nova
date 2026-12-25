@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D525: a name is no identity -- two modules declare `Point`; each owner keeps its own composition, the right one asked for first
+module neg.d525_key_module_b
+
+import spec_tests.conformance.d525_support.columns.{Fields}
+import spec_tests.conformance.d525_support.left.{Point as Left}
+import spec_tests.conformance.d525_support.right.{Point as Right}
+
+fn left(field RowField[Left, str]) -> str => field.source
+fn right(field RowField[Right, int]) -> str => field.source
+
+fn main() -> () {
+    ro b Fields[Right] = Fields {}
+    ro a Fields[Left] = Fields {}
+    // nova:expect E7301 -- D525: `a` is composed of the left `Point`, whose `x` is `str`; it is not the right one
+    right(a.x)
+    // nova:expect E7301 -- D525: `b` is composed of the right `Point`, whose `x` is `int`; it is not the left one
+    left(b.x)
+}

@@ -1175,12 +1175,6 @@ pub fn check_module_with_expr_types_ide(module: &Module) -> ModuleEnv {
     check_module_impl(module, None, true).0
 }
 
-/// D525: the key of an instance of a record family, as the composition is
-/// cached by -- the family's name and its arguments as types.
-pub(crate) fn field_projection_key(base: &str, args: &[TypeRef]) -> String {
-    field_projection::instance_key(base, args)
-}
-
 /// D525: the composition of `family[args]`, for the emitter. The composition
 /// is the checker's to give -- the attributes are read, the conditions are
 /// computed and the values are judged there -- so a record family is asked
@@ -5085,6 +5079,9 @@ struct TypeCheckCtx<'a> {
     family_cache: std::cell::RefCell<HashMap<(Span, String), Option<std::rc::Rc<field_projection::Specialization>>>>,
     family_active: std::cell::RefCell<Vec<(Span, String, Span)>>,
     family_reported: std::cell::RefCell<HashSet<(String, Span)>>,
+    /// D525: the member-type hook is answering; the inference of a receiver
+    /// does not come back into it.
+    family_member_depth: std::cell::Cell<u8>,
     family_attr_values: std::cell::RefCell<HashMap<(Span, Span), Option<Vec<field_projection::AttrRecord>>>>,
     family_module: &'a Module,
     // D525: a literal of a record family and the arguments of the type expected of it.
@@ -6195,6 +6192,7 @@ impl<'a> TypeCheckCtx<'a> {
             family_cache: std::cell::RefCell::new(HashMap::new()),
             family_active: std::cell::RefCell::new(Vec::new()),
             family_reported: std::cell::RefCell::new(HashSet::new()),
+            family_member_depth: std::cell::Cell::new(0),
             family_attr_values: std::cell::RefCell::new(HashMap::new()),
             family_module: module,
             family_expected_lits: std::cell::RefCell::new(HashMap::new()),

@@ -14,4 +14,3 @@ fn main() -> () {
     ro schema Fields[Task] = Fields {}
     println("schema: ${source_of(schema.key)} ${source_of(schema.title)} ${source_of(schema.next_label)}")
 }
-

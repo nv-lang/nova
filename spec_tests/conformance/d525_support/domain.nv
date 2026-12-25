@@ -20,3 +20,11 @@ export type Task {
 export type Vault priv {
     token str
 }
+
+export type Envelope[T] {
+    payload T
+}
+
+export type Choice enum
+    | A(int)
+    | B(str)
