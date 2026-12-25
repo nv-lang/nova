@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7320
+// D525 section 2 item 2: a field the projection leaves out is not a member of
+// the specialization. The family is not empty here: the other fields give
+// members, and the missing one is still refused, by name.
+module neg.d525_member_missing
+
+import spec_tests.conformance.d525_support.columns.{Fields}
+import spec_tests.conformance.d525_support.domain.{Task}
+
+fn main() -> () {
+    ro schema Fields[Task] = Fields {}
+    println(schema.key.wire)
+    // nova:expect E7320 -- D525 section 2 item 2: `secret` is skipped by the projection; the specialization has no such member
+    println(schema.secret.wire)
+}
