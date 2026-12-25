@@ -677,3 +677,5 @@ D93 ·
 [D447](decisions/02-types.md#current-d447)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
+
+[D414](decisions/06-concurrency.md#current-d414). A test body remains a root for installing handlers and using `detach`. An unhandled effect from a call or a direct operation in that body still produces an undeclared-effect warning, or an error under `--strict-effects`.
