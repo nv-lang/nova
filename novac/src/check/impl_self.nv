@@ -15,14 +15,14 @@ import ../sem.{ProtoSig}
 /// and the marked one with `t` in the placeholder's slot when it does.
 ///
 /// `no_ty()` -- "not judged" to the caller -- when the marked term is absent
-/// or the substitution does not yield a concrete type. The registry marks a
+/// or the substitution does not yield a type. The registry marks a
 /// CONCRETE signature only (no type parameters of its own, no protocol
 /// parameter), so a parameter reaching the substitution here is the
-/// placeholder itself and nothing else.
+/// placeholder itself. Substitution may introduce the owner’s parameter slots.
 fn Checker mut @contract_term(erased TyId, marked TyId, t TyId) -> TyId {
     if !is_ty(marked) || marked == erased { return erased }
     ro term = @ctx.tys.subst(marked, []TyId.of(t))
-    if !is_ty(term) || !@ctx.tys.is_concrete(term) { return no_ty() }
+    if !is_ty(term) { return no_ty() }
     term
 }
 

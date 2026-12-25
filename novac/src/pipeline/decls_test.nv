@@ -259,3 +259,49 @@ test "#impl(P) on a method binds it to the contract: met, or refused by D268's c
     assert(messages(de6).contains("generic parameters are not compiled"), messages(de6))
     assert(messages(de6).contains("derived only"), messages(de6))
 }
+
+// D268 on a GENERIC owner's explicit method: `fn Json[T].from_request(req
+// ServerRequest) -> Result[Json[T], HttpError]` against `.from_request(req
+// ServerRequest) -> Result[Self, HttpError]`. The owner's parameters are
+// read on both sides; the method's own generics are not this door's.
+test "#impl(P) on a method of a GENERIC owner: judged under the owner's parameters, its own generics left alone" {
+    mut richer = std_decls()
+    richer.push("module std.o\nexport type Result[T,E] enum Ok(T) | Err(E)\n")
+    ro decls = "type HttpError { code int }\ntype ServerRequest { path str }\ntype FromRequest protocol {\n    .from_request(req ServerRequest) -> Result[Self, HttpError]\n}\ntype Json[T] { v T }\n"
+    ro feed = "type Feed protocol {\n    @feed(v Self) -> Self\n}\n"
+    // Met: the structural `Self` inside the return, the owner's `T` kept as a slot.
+    ro (g0, _) = compile_to_c(impl_prog("${decls}#impl(FromRequest)\nfn Json[T].from_request(req ServerRequest) -> Result[Json[T], HttpError] => Err(HttpError { code: 1 })"), richer)
+    assert(g0.len() == 0, messages(g0))
+    // A parameter that names no `Self` is compared as it is.
+    ro (g1, _) = compile_to_c(impl_prog("${decls}#impl(FromRequest)\nfn Json[T].from_request(req str) -> Result[Json[T], HttpError] => Err(HttpError { code: 1 })"), richer)
+    assert(g1.len() == 1, messages(g1))
+    assert(messages(g1).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(g1))
+    assert(messages(g1).contains("parameter 1 is `str` where the contract requires `ServerRequest`"), messages(g1))
+    // The structural `Self`: a wrong argument INSIDE the return's application.
+    ro (g2, _) = compile_to_c(impl_prog("${decls}#impl(FromRequest)\nfn Json[T].from_request(req ServerRequest) -> Result[Json[T], int] => Err(1)"), richer)
+    assert(g2.len() == 1, messages(g2))
+    assert(messages(g2).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(g2))
+    assert(messages(g2).contains("the return type is `Result[Json[a type parameter], int]` where the contract requires `Result[Json[a type parameter], HttpError]`"), messages(g2))
+    assert(messages(g2).contains("`#impl(FromRequest)` on `fn Json[a type parameter].from_request`"), messages(g2))
+    // The owner's own argument is not replaced by a name: `Self` is the
+    // scheme `Json[T]` here, and a `str` in its place is a mismatch.
+    ro (g3, _) = compile_to_c(impl_prog("${feed}type Json[T] { v T }\n#impl(Feed)\nfn Json[T] @feed(v str) -> Json[T] => @"), richer)
+    assert(messages(g3).contains("parameter 1 is `str` where the contract requires `Json[a type parameter]`"), messages(g3))
+    // The receiver's mode, on the generic receiver.
+    ro (g4, _) = compile_to_c(impl_prog("${feed}type Json[T] { v T }\n#impl(Feed)\nfn Json[T] mut @feed(v Json[T]) -> Json[T] => @"), richer)
+    assert(messages(g4).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(g4))
+    assert(messages(g4).contains("the receiver is `mut` where the contract requires `ro`"), messages(g4))
+    // The form: a static contract against a method with a receiver.
+    ro (g5, _) = compile_to_c(impl_prog("${decls}#impl(FromRequest)\nfn Json[T] @from_request(req ServerRequest) -> Result[Json[T], HttpError] => Err(HttpError { code: 1 })"), richer)
+    assert(messages(g5).contains("requires the static `.from_request` and this method takes a receiver"), messages(g5))
+    // The generic RECEIVER keeps its own refusal, met or not: judging the
+    // contract lifts nothing.
+    ro (g6, _) = compile_to_c(impl_prog("${feed}type Json[T] { v T }\n#impl(Feed)\nfn Json[T] @feed(v Json[T]) -> Json[T] => @"), richer)
+    assert(messages(g6).contains("generic parameters are not compiled"), messages(g6))
+    assert(!messages(g6).contains("E_IMPL"), messages(g6))
+    // The method's OWN generics are not the owner's parameters: not judged,
+    // the subset's refusal stays and no contract verdict is given.
+    ro (g7, _) = compile_to_c(impl_prog("${decls}#impl(FromRequest)\nfn Json[T].from_request[S](req ServerRequest) -> Result[Json[T], HttpError] => Err(HttpError { code: 1 })"), richer)
+    assert(messages(g7).contains("outside the subset"), messages(g7))
+    assert(!messages(g7).contains("E_IMPL"), messages(g7))
+}

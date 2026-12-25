@@ -210,7 +210,7 @@ fn Checker mut @judge_impl_on_method(attr Node, decl Node) -> bool {
         @reject_first_leaf_of(kids, impl_on_free_fn_msg(judged[0], fd.name))
         return true
     }
-    // A generic row's signature is a scheme and not a term to compare.
+    // A generic owner fixes the slots of its method, but independent method parameters remain unbound.
     ro t = @bound_owner(fd)
     if !is_ty(t) { return false }
     // The name: every contract is asked before any signature is.
@@ -236,12 +236,18 @@ fn Checker mut @judge_impl_on_method(attr Node, decl Node) -> bool {
 }
 
 /// The type the method binds: the receiver's for `fn T @m`, the named owner
-/// for `fn T.m`. `no_ty()` for a generic row (its signature is a scheme) and
-/// for an owner that is not a concrete type.
+/// for `fn T.m`. For an open application each parameter must belong to
+/// the owner in declaration order. The method already uses those slots.
 fn Checker @bound_owner(fd FnDef) -> TyId {
-    if fd.tparam_cnt != 0 { return no_ty() }
     ro t = if fd.has_recv { @ctx.fns.params[fd.param_off].type_id } else { fd.owner }
-    if !is_ty(t) || !@ctx.tys.is_concrete(t) { return no_ty() }
+    if !is_ty(t) { return no_ty() }
+    if fd.tparam_cnt == 0 { return if @ctx.tys.is_concrete(t) { t } else { no_ty() } }
+    if @ctx.tys.kind_of(t) != TypeKind.TkApp || @ctx.tys.arg_count(t) != fd.tparam_cnt { return no_ty() }
+    for i in 0..fd.tparam_cnt {
+        ro slot = @ctx.tys.arg(t, i)
+        if !is_ty(slot) || @ctx.tys.kind_of(slot) != TypeKind.TkParam { return no_ty() }
+        if @ctx.tys.param_slot_of(slot) != i { return no_ty() }
+    }
     t
 }
 
