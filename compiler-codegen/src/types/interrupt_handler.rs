@@ -214,6 +214,16 @@ fn lambda_params(h: &Expr) -> Option<Vec<LambdaParamRef<'_>>> {
     Some(params)
 }
 
+/// The return type a lambda declares: the `fn(..) -> R` form, or the old
+/// typed lambda. `None` for an untyped `|e|`, whose type is its body's.
+fn lambda_return(h: &Expr) -> Option<&TypeRef> {
+    match &h.kind {
+        ExprKind::ClosureFull(sb) => sb.return_type.as_ref(),
+        ExprKind::Lambda { return_type, .. } => return_type.as_ref(),
+        _ => None,
+    }
+}
+
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -439,7 +449,7 @@ impl<'a> TypeCheckCtx<'a> {
             return;
         }
         if let Some(params) = lambda_params(h) {
-            self.check_handler_lambda(want, want_args, &params, h.span, errors);
+            self.check_handler_lambda(want, want_args, &params, lambda_return(h), h.span, errors);
             return;
         }
         // A value: `Effect[E, ..]` is a handler of `E`.
@@ -512,6 +522,7 @@ impl<'a> TypeCheckCtx<'a> {
         effect: &str,
         args: &[TypeRef],
         params: &[LambdaParamRef<'_>],
+        ret: Option<&TypeRef>,
         span: crate::diag::Span,
         errors: &mut Vec<Diagnostic>,
     ) {
@@ -568,6 +579,31 @@ impl<'a> TypeCheckCtx<'a> {
                 ),
                 p.span,
             ));
+        }
+        // D31: the return type a typed lambda declares is the operation's too, by
+        // the rule that holds for a handler literal (D434). The checker did not
+        // read it: `nova check` was green and the build died in C on the two C
+        // types. An operation with no return type resumes with `()`.
+        if let Some(written) = ret {
+            let declared = op.return_type.as_ref()
+                .map(|t| instantiated(t.clone(), &td.generics, args));
+            let same = match &declared {
+                Some(d) => !typeref_mentions_any(d, &unbound) && self.same_written_type(written, d),
+                None => matches!(written, TypeRef::Unit(_)),
+            };
+            if !same {
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_HANDLER_LAMBDA_SIGNATURE] the lambda declares return type `{}`, but \
+                         `{effect}.{}` declares `{}`. The lambda's return type is the operation's \
+                         (D31).",
+                        typeref_display(written),
+                        op.name,
+                        declared.as_ref().map(typeref_display).unwrap_or_else(|| "()".to_string()),
+                    ),
+                    span,
+                ));
+            }
         }
     }
 

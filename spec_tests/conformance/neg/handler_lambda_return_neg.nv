@@ -1,0 +1,40 @@
+// EXPECT_COMPILE_ERROR E_HANDLER_LAMBDA_SIGNATURE
+//
+// Registry 221.1 №2653 (D31; the class of №2650): the return type a typed
+// lambda declares is the operation's, as a handler literal's is (D434). The
+// checker did not read it: `nova check` was green and the build died in C
+// ("returning `nova_int` from a function with result type `nova_str`"). An
+// untyped lambda keeps its body's type and is not judged here. The other side
+// is `standalone/handler_lambda_return_pos.nv`.
+
+module neg.handler_lambda_return_neg
+
+type Ask effect {
+    fn ask(x int) -> str
+}
+
+type Boom effect {
+    fn boom(x int) -> never
+}
+
+type Ping effect {
+    fn ping(x int)
+}
+
+fn main() Io {
+    // nova:expect E_HANDLER_LAMBDA_SIGNATURE -- the operation resumes with a `str`, the lambda declares `int`
+    ro a = with Ask = fn(x int) -> int { x + 1 } { Ask.ask(1) }
+
+    // nova:expect E_HANDLER_LAMBDA_SIGNATURE -- the operation declares `never`, the lambda returns an `int`
+    ro b = with Boom = fn(x int) -> int { x + 1 } { Boom.boom(1) }
+
+    // nova:expect E_HANDLER_LAMBDA_SIGNATURE -- the operation resumes with an `int`, the lambda declares `never`
+    ro c = with Add = fn(x int) -> never { interrupt x } { Add.add(1) }
+
+    // nova:expect E_HANDLER_LAMBDA_SIGNATURE -- the operation resumes with `()`, the lambda declares `int`
+    with Ping = fn(x int) -> int { x + 1 } { Ping.ping(1) }
+}
+
+type Add effect {
+    fn add(x int) -> int
+}
