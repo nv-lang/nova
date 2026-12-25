@@ -5,6 +5,9 @@
 //   body once, under the abstract `T`, and grew nothing; the emitter named the
 //   concrete instance anyway, and the linker refused it.
 // Used by: nova test novac/src/pipeline (the module-test batch of the gate).
+//   Since the Polaris wave: a BLANKET method of the file (`fn[T P] T @m`,
+//   D355) on the one supported schema -- instantiated per substitution, its
+//   bound a filter at the call.
 // Guarded by: check-novac-module-tests; the fixture generic_body_instance/pos_1
 //   through the differential.
 
@@ -88,4 +91,51 @@ test "D499, a receiver fixes the element type before a literal is admitted" {
     assert(messages(bad).contains("E7301"), messages(bad))
     ro (ok, good) = compile_to_c("${head} data.push(\"def\")\n}", body_std())
     assert(ok.len() == 0 && good != "", messages(ok))
+}
+
+/// A contract with one operation, two types that meet it and one that does not.
+fn blanket_std() -> str {
+    "type Sizer protocol {\n    @size() -> int\n}\n\
+type Bx {\n    n int\n}\n\
+fn Bx @size() -> int => @n\n\
+type Pair {\n    a int\n    b int\n}\n\
+fn Pair @size() -> int => @a + @b\n\
+type Plain {\n    v int\n}\n\
+fn[T Sizer] T @twice() -> int => 2 * @size()\n"
+}
+
+test "D355, a blanket method of the file is instantiated per receiver type that meets its bound" {
+    ro prog = "${blanket_std()}fn main() {\n println(Bx { n: 4 }.twice())\n println(Pair { a: 1, b: 2 }.twice())\n}"
+    ro (_, after) = instances_named(prog, body_std(), "twice")
+    // The file's walk sees the body under `T`; one instance per receiver grew.
+    assert(after == 2, "the blanket method did not grow one instance per receiver type")
+    ro (d, c) = compile_to_c(prog, body_std())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("twice"), "the instances of the blanket method are not defined")
+}
+
+test "D72, a call of a blanket method on a type that does not meet its bound is refused" {
+    ro prog = "${blanket_std()}fn main() {\n println(Plain { v: 1 }.twice())\n}"
+    ro (bad, c) = compile_to_c(prog, body_std())
+    assert(bad.len() == 1 && c == "", messages(bad))
+    assert(messages(bad).contains("E_BOUND_NOT_SATISFIED"), messages(bad))
+    assert(messages(bad).contains("`Plain` does not satisfy `Sizer` bound"), messages(bad))
+    assert(!messages(bad).contains("internal compiler error"), messages(bad))
+}
+
+test "CONTROL: the blanket schema's edges keep the subset refusal -- no bound, an unknown protocol, a parameter of the method's own" {
+    ro head = "type Sizer protocol {\n    @size() -> int\n}\n"
+    for body in []str.of("fn[T] T @m() -> int => 1\n",
+                         "fn[T Sizer + Sizer] T @m() -> int => 1\n",
+                         "fn[T, S] T @m() -> int => 1\n",
+                         "fn[T consume Sizer] T @m() -> int => 1\n") {
+        ro (d, c) = compile_to_c("${head}${body}fn main() {\n println(1)\n}", body_std())
+        assert(d.len() == 1 && c == "", "${body}: ${messages(d)}")
+        assert(d[0].code == "E_NOVAC_SUBSET" && !messages(d).contains("internal compiler error"), messages(d))
+    }
+    ro unknown = "${head}fn[T NoSuch] T @m() -> int => 1\nfn main() {\n println(1)\n}"
+    ro (errors, output) = compile_to_c(unknown, body_std())
+    assert(errors.len() == 2 && output == "", messages(errors))
+    assert(errors[0].code == "E_NOVAC_SUBSET", messages(errors))
+    assert(errors[1].message.contains("undeclared type name `NoSuch`"), messages(errors))
 }

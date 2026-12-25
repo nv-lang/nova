@@ -12,14 +12,22 @@
 //   arguments (`static_call.nv`), and the instance walk types the body under
 //   its substitution (`check_instance`). This door asks whether the REGISTRY
 //   holds exactly that row; every other receiver form keeps its refusal.
+//   The BLANKET method (`fn[T P] T @m`, D355; `@bound_owner`, D268) is read
+//   on one schema: the receiver IS the only type parameter, slot zero, and it
+//   carries one protocol the registry knows. Its bound is a FILTER at the call
+//   (`@bounds_hold`, D72) and its body is instantiated per substitution like a
+//   free generic function's. A boundless receiver, a linear parameter, an
+//   unknown protocol and a parameter of the method's own beside the receiver's
+//   keep the refusal.
 // Used by: check/decl_forms.nv `@judge_fn_decl`, in place of the bare door.
 // Guarded by: check-novac-module-tests.sh (static_args_test.nv: the same shape is
-//   read, instantiated and emitted, and the instance form stays refused).
+//   read, instantiated and emitted, and the instance form stays refused;
+//   generic_body_test.nv: the blanket schema, met and unmet).
 
 module novac.check
 
-import ../tree.{Node}
-import ../sem.{raw_row}
+import ../tree.{Node, NodeKind}
+import ../sem.{raw_row, branch_children}
 import ../sem.{decl_fn_row, decl_of_ty}
 import ../types.{is_ty}
 import ../builtins.{TypeKind}
@@ -55,13 +63,43 @@ fn Checker @static_generic_is_read(n Node) -> bool {
     true
 }
 
-/// The declaration's receiver-generics question, with the static form read
-/// above taken out of the refusal. An admitted declaration still meets the
+/// A BLANKET method on a bounded type variable (D355): the receiver is the
+/// type parameter itself. One schema is supported -- the row's only type
+/// parameter, in slot zero, not linear, bounded by one protocol the registry
+/// knows -- and it is `@bound_owner`'s own question (D268), so the two doors
+/// cannot disagree about what a bound receiver binds. The bound is judged
+/// where the type is known: at the call, by `@bounds_hold` (bounds.nv).
+fn Checker @blanket_method_is_read(n Node) -> bool {
+    match decl_fn_row(n, @ctx) {
+        None => return false
+        Some(row) => {
+            ro fd = @ctx.fns.rows[raw_row(row)]
+            if !fd.has_recv || fd.param_cnt == 0 { return false }
+            ro recv = @ctx.fns.params[fd.param_off].type_id
+            if !is_ty(recv) || @ctx.tys.kind_of(recv) != TypeKind.TkParam { return false }
+            if !is_ty(@bound_owner(fd)) { return false }
+        }
+    }
+    // The row carries only the first bound. Never drop a second
+    // obligation or erase a protocol argument when admitting this form.
+    for child in branch_children(n) {
+        if child.kind_of() != NodeKind.Recv { continue }
+        ro recv = branch_children(child)
+        if recv.len() == 0 || recv[0].kind_of() != NodeKind.Generics { return false }
+        ro terms = branch_children(recv[0])
+        return terms.len() == 4 && terms[1].is_ident() && terms[2].is_ident()
+    }
+    false
+}
+
+/// The declaration's receiver-generics question, with the two read forms --
+/// the static method of a generic owner and the bounded blanket method --
+/// taken out of the refusal. An admitted declaration still meets the
 /// position rule and its two constraint refusals; everything else goes to the
 /// door that refused it before -- one door, one text, narrowed by a fact of the
 /// registry and not by a spelling.
 fn Checker mut @report_if_uncompiled_generic_decl(n Node, kids []Node) -> () {
-    if @static_generic_is_read(n) {
+    if @static_generic_is_read(n) || @blanket_method_is_read(n) {
         @report_if_misplaced_generics(kids)
         return
     }
