@@ -535,7 +535,9 @@ fn harvest_fn(kids []Node, handed_from str, own_module str, types []TypeDef, mut
     ro recv_t = if is_free { no_ty() } else {
         ty_of_type_ref(recv_kids, recv_head_at(recv_kids, recv_at), no_ty(), tps, prow, types, defs, tys)
     }
-    mut bounds = recv_bounds(defs, tys, recv_t, recv_tp_cnt)
+    mut bounds = if is_ty(recv_t) && tys.kind_of(recv_t) == TypeKind.TkParam {
+        generic_bounds(recv_kids)
+    } else { recv_bounds(defs, tys, recv_t, recv_tp_cnt) }
     bounds.append(generic_bounds(kids))
     ro key = HarvestKey { name: mname, on: recv_t, free: is_free }
     if !ret_unit && ret_kids.len() < 2 { return key }

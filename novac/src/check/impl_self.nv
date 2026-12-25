@@ -9,6 +9,7 @@
 module novac.check
 import ../types.{TyId, no_ty, is_ty}
 import ../sem.{ProtoSig}
+import ../builtins.{TypeKind}
 
 /// The term a contract's position requires of `t` (D268: `Self` is the
 /// receiver's type): the registry's own term when the position names no `Self`,
@@ -20,7 +21,11 @@ import ../sem.{ProtoSig}
 /// parameter), so a parameter reaching the substitution here is the
 /// placeholder itself. Substitution may introduce the owner’s parameter slots.
 fn Checker mut @contract_term(erased TyId, marked TyId, t TyId) -> TyId {
-    if !is_ty(marked) || marked == erased { return erased }
+    // An unmarked protocol parameter has its own scope, even at slot zero.
+    if !is_ty(marked) || marked == erased {
+        if is_ty(erased) && !@ctx.tys.is_concrete(erased) { return no_ty() }
+        return erased
+    }
     ro term = @ctx.tys.subst(marked, []TyId.of(t))
     if !is_ty(term) { return no_ty() }
     term
@@ -35,6 +40,15 @@ fn Checker mut @contract_param_types(sig ProtoSig, t TyId) -> []TyId {
         out.push(@contract_term(@ctx.protos.sig_params[at], @ctx.protos.marked_params[at], t))
     }
     out
+}
+
+/// Is `t` the bound type's own slot? Only a blanket method binds a slot
+/// (`fn[T P] T @m`): there `Self` is the parameter, and a term naming it is
+/// resolved on both sides. Any other type parameter stays unresolved.
+fn Checker @term_is_owner_slot(t TyId, owner TyId) -> bool {
+    if !is_ty(t) || !is_ty(owner) { return false }
+    if @ctx.tys.kind_of(owner) != TypeKind.TkParam { return false }
+    @ctx.tys.kind_of(t) == TypeKind.TkParam && @ctx.tys.param_slot_of(t) == @ctx.tys.param_slot_of(owner)
 }
 
 /// The return term the contract requires of `t`: the marked one stands in the

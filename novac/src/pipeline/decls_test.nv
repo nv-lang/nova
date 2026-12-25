@@ -305,3 +305,52 @@ test "#impl(P) on a method of a GENERIC owner: judged under the owner's paramete
     assert(messages(g7).contains("outside the subset"), messages(g7))
     assert(!messages(g7).contains("E_IMPL"), messages(g7))
 }
+
+// D268 on a BLANKET method (P04–P15): `#impl(IntoResponse) export fn[T Serialize]
+// T consume @into_response() -> ServerResponse`. The receiver IS the owner's
+// only slot, so `Self` of the contract is that slot and every term naming it
+// is compared.
+test "#impl(P) on a method with a SLOT receiver: judged under that slot, an independent parameter still not" {
+    mut std = std_decls()
+    std.push("type Serialize protocol { @send() -> int }\n")
+    ro resp = "type ServerResponse { code int }\ntype IntoResponse protocol {\n    consume @into_response() -> ServerResponse\n}\n"
+    ro blanket = "#impl(IntoResponse)\nexport fn[T Serialize] T consume @into_response() -> ServerResponse => ServerResponse { code: 1 }\n"
+    // Met. The subset's other refusals of a generic receiver are not this
+    // door's and may stay; no contract verdict and no "outside the subset".
+    ro (b0, _) = compile_to_c(impl_prog("${resp}${blanket}"), std)
+    assert(!messages(b0).contains("E_IMPL"), messages(b0))
+    assert(!messages(b0).contains("outside the subset"), messages(b0))
+    // The pair: the receiver's mode, `consume` against a `ro` contract.
+    ro (b1, _) = compile_to_c(impl_prog("type ServerResponse { code int }\ntype IntoResponse protocol {\n    @into_response() -> ServerResponse\n}\n${blanket}"), std)
+    assert(messages(b1).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(b1))
+    assert(messages(b1).contains("the receiver is `consume` where the contract requires `ro`"), messages(b1))
+    assert(!messages(b1).contains("outside the subset"), messages(b1))
+    // The pair: the return.
+    ro (b2, _) = compile_to_c(impl_prog("${resp}#impl(IntoResponse)\nexport fn[T Serialize] T consume @into_response() -> int => 0\n"), std)
+    assert(messages(b2).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(b2))
+    assert(messages(b2).contains("the return type is `int` where the contract requires `ServerResponse`"), messages(b2))
+    // `Self` is the slot: met where the method returns its own parameter ...
+    ro selfp = "type IntoSelf protocol {\n    consume @into_self() -> Self\n}\n"
+    ro (b3, _) = compile_to_c(impl_prog("${selfp}#impl(IntoSelf)\nfn[T Serialize] T consume @into_self() -> T => @\n"), std)
+    assert(!messages(b3).contains("E_IMPL"), messages(b3))
+    assert(!messages(b3).contains("outside the subset"), messages(b3))
+    // ... and the pair: refused where it does not.
+    ro (b4, _) = compile_to_c(impl_prog("${selfp}#impl(IntoSelf)\nfn[T Serialize] T consume @into_self() -> int => 0\n"), std)
+    assert(messages(b4).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(b4))
+    assert(messages(b4).contains("the return type is `int` where the contract requires"), messages(b4))
+    // The receiver's slot beside an INDEPENDENT parameter is not the owner's
+    // whole scheme: not judged, the subset's refusal stays, no contract verdict.
+    ro (b5, _) = compile_to_c(impl_prog("${resp}#impl(IntoResponse)\nexport fn[T Serialize, U Serialize] T consume @into_response() -> ServerResponse => ServerResponse { code: 1 }\n"), std)
+    assert(messages(b5).contains("outside the subset"), messages(b5))
+    assert(!messages(b5).contains("E_IMPL"), messages(b5))
+    // A name the registry does not hold keeps its own refusal.
+    ro (b6, _) = compile_to_c(impl_prog("${resp}#impl(Nope)\nexport fn[T Serialize] T consume @into_response() -> ServerResponse => ServerResponse { code: 1 }\n"), std)
+    assert(messages(b6).contains("outside the subset"), messages(b6))
+    ro wrap = "type Wrap[T] protocol { consume @wrap(v T) -> T }\n"
+    ro method = "#impl(Wrap)\nfn[T Serialize] T consume @wrap(v T) -> T => v\n"
+    ro (b7, _) = compile_to_c(impl_prog("${wrap}${method}"), std)
+    assert(messages(b7).contains("outside the subset"), messages(b7))
+    ro peer = "type Peer protocol { @compare(other Self) -> int }\n#impl(Peer)\n"
+    ro (b8, _) = compile_to_c(impl_prog("${peer}fn[T Serialize] T @compare(other int) -> int => 1\n"), std)
+    assert(messages(b8).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(b8))
+}

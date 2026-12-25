@@ -238,9 +238,21 @@ fn Checker mut @judge_impl_on_method(attr Node, decl Node) -> bool {
 /// The type the method binds: the receiver's for `fn T @m`, the named owner
 /// for `fn T.m`. For an open application each parameter must belong to
 /// the owner in declaration order. The method already uses those slots.
+///
+/// A BLANKET method (`fn[T P] T @m`, P04–P15: `fn[T Serialize] T consume
+/// @into_response()`) binds its only slot: the receiver IS the type parameter,
+/// and `Self` of the contract is that slot. A slot beside another parameter
+/// of the method (`fn[T, S] T @m`) is not the owner's whole scheme: unbound.
 fn Checker @bound_owner(fd FnDef) -> TyId {
     ro t = if fd.has_recv { @ctx.fns.params[fd.param_off].type_id } else { fd.owner }
     if !is_ty(t) { return no_ty() }
+    if @ctx.tys.kind_of(t) == TypeKind.TkParam {
+        if !fd.has_recv || fd.tparam_cnt != 1 || @ctx.tys.param_slot_of(t) != 0 { return no_ty() }
+        ro bound = @ctx.fns.tbounds[fd.tparam_off]
+        if @ctx.fns.tlinear[fd.tparam_off] || bound == "" { return no_ty() }
+        if !is_derived_proto(bound) && !@ctx.protos.def_of(bound).is_some() { return no_ty() }
+        return t
+    }
     if fd.tparam_cnt == 0 { return if @ctx.tys.is_concrete(t) { t } else { no_ty() } }
     if @ctx.tys.kind_of(t) != TypeKind.TkApp || @ctx.tys.arg_count(t) != fd.tparam_cnt { return no_ty() }
     for i in 0..fd.tparam_cnt {
@@ -291,23 +303,24 @@ fn Checker mut @sig_gap(fd FnDef, sig ProtoSig, t TyId) -> Option[str] {
         ro at = sig.param_off + i
         ro want = @contract_term(@ctx.protos.sig_params[at], @ctx.protos.marked_params[at], t)
         ro have = @ctx.fns.params[fd.param_off + first + i].type_id
-        if !@term_known(want) || !@term_known(have) { return Some("") }
+        if !@term_known(want, t) || !@term_known(have, t) { return Some("") }
         if have != want {
             return Some("parameter ${i + 1} is `${ty_source_name(@ctx, have)}` where the contract requires `${ty_source_name(@ctx, want)}`")
         }
     }
     // The contract's return with `Self` as `t`; an EMPTY text when it stays unread.
     ro ret = @contract_ret(sig, t)
-    if !@term_known(ret) || !@term_known(fd.ret_id) { return Some("") }
+    if !@term_known(ret, t) || !@term_known(fd.ret_id, t) { return Some("") }
     if fd.ret_id != ret {
         return Some("the return type is `${ty_source_name(@ctx, fd.ret_id)}` where the contract requires `${ty_source_name(@ctx, ret)}`")
     }
     None
 }
 
-/// Is this a RESOLVED term: a type and not a type parameter?
-fn Checker @term_known(t TyId) -> bool =>
-    is_ty(t) && @ctx.tys.kind_of(t) != TypeKind.TkParam
+/// Is this a RESOLVED term against the bound type `owner`: a type, and not a
+/// type parameter -- save the owner's own slot, which every side reads alike.
+fn Checker @term_known(t TyId, owner TyId) -> bool =>
+    is_ty(t) && (@ctx.tys.kind_of(t) != TypeKind.TkParam || @term_is_owner_slot(t, owner))
 
 /// `fn T @m` / `fn T.m` / `fn T mut @m` as the reader wrote the method's head.
 fn Checker @method_spelling(fd FnDef, t TyId) -> str {
