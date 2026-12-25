@@ -1,7 +1,7 @@
 # Machine: CarinaCycle
 
 - machine: CarinaCycle
-- revision: 9
+- revision: 10
 - alula_version: 0.35
 - language: en
 
@@ -60,7 +60,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | Condition | Actions | To |
 |---|---|---|
 | status != 0 | notice = "Не удалось выдать задание исполнителю." | TransportFailure |
-| slot < total | slot = slot + 1<br>status = perform("assign", slot, attempt, wave) | FanOut |
+| slot < total && slot < 3 | slot = slot + 1<br>status = perform("assign", slot, attempt, wave) | FanOut |
 | else | slot = 1<br>status = perform("collect", slot, attempt, wave) | Collected |
 
 ### Collected — fork
@@ -96,8 +96,16 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 | status == 10 && attempt >= 3 | notice = "После трёх попыток рецензент не принял задачу."<br>result_code = 1 | ReviewExhausted |
 | status == 10 | attempt = attempt + 1<br>status = perform("revise", slot, attempt, wave) | Returned |
 | status != 0 | notice = "Не удалось завершить обработку ревью." | TransportFailure |
+| slot + 3 <= total | status = perform("assign", slot + 3, 1, wave) | Refilled |
 | slot < total | slot = slot + 1<br>attempt = 1<br>status = perform("collect", slot, attempt, wave) | Collected |
 | else | status = perform("prepare", 0, 0, wave) | Prepared |
+
+### Refilled — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status != 0 | notice = "Не удалось выдать задание исполнителю." | TransportFailure |
+| else | slot = slot + 1<br>attempt = 1<br>status = perform("collect", slot, attempt, wave) | Collected |
 
 ### Returned — fork
 

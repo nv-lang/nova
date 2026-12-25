@@ -345,6 +345,17 @@ for count in 0 26; do
     grep -Fxq $'next\tInvalidPlan' result
 done
 cycle 25 > result
+# A revision keeps its slot. Only the final approved retirement frees it.
+awk '
+    $1=="assign" {
+        if ($3!=1 || $2!=++issued[$4] || ++active>3) exit 1
+        if (active>peak) peak=active
+    }
+    $1=="collect" && ($2>issued[$4] || $2!=done[$4]+1) {exit 1}
+    $1=="retire" && $3==3 {done[$4]++; active--}
+    $1=="prepare" && (active || done[$4]!=25) {exit 1}
+    END {if (peak!=3 || active || done[1]!=25 || done[2]!=25) exit 1}
+' trace
 grep -Fxq $'next\tReadyForIntegrator' result
 test "$(wc -l < trace)" = 656
 for wave in 1 2; do
