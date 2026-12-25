@@ -961,11 +961,19 @@ fn Checker mut @callable_member(e Node, kids []Node, call []Node) -> bool {
     if @overflow_call(e, kids, owner) { return true }
     ro eff = handled_effect_name(@ctx, owner)
     @request_dispatch(eff)
-    if eff != "" && @effect_is_local(eff) {
+    ro name = match kids[2] {
+        Leaf(t) => t.text
+        Branch { .. } => { return false }
+    }
+    // Imported schemas still determine arity and argument types. When no
+    // runtime target exists the operation checker refuses before recording
+    // a callee. An installed shell dispatcher alone cannot serve a direct call.
+    if eff != "" && (@effect_is_local(eff) ||
+        (!@owner_proven && !@ctx.interop.has(effect_op_dispatcher_c(eff, name)) &&
+        @ctx.defs.type_decl(eff).is_some() && @ctx.effects.def_of(eff).is_some())) {
         @record(kids[0], owner)
         return @type_effect_op_call(e, kids, handler: eff)
     }
-    ro name = leaf_text(kids[2])
     ro base = @field_owner(owner)
     if !@fres.has_field(@ctx.fields, base, name) { return false }
     if @field_denial(owner, name, "E_PRIV_FIELD_READ") != "" { return false }

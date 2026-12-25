@@ -856,11 +856,10 @@ fn Checker @method_name_unknown(kids []Node) -> bool {
             // runtime's panic, not a check error).
             if @effect_op_head(kids) { return false }
             // D61 section 9. A direct call on a handler value has no
-            // effect-name head. Its receiver is known only at typing.
+            // effect-name head. Typing checks the receiver and its dispatcher.
             for ef in @ctx.effects.rows {
                 for at in ef.op_off..ef.op_off + ef.op_cnt {
-                    if @ctx.effects.ops[at].name != t.text { continue }
-                    if @effect_is_local(ef.name) || @can_import_dispatch(ef.name) { return false }
+                    if @ctx.effects.ops[at].name == t.text { return false }
                 }
             }
             // Primitive methods (D216, D423) have no declaration row. The

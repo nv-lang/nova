@@ -341,3 +341,39 @@ test "D61 handler blocks return typed vectors through a forwarded operation" {
     ro (bad, _) = compile_to_c("${schema}${proxy}${head}[false]${tail}", vec_std())
     assert(bad.len() > 0, "a bool vector cannot implement an int vector operation")
 }
+
+test "L099: an operation on an imported handler without a dispatcher is not an unknown method" {
+    // A consuming parameter keeps the imported schema off the native
+    // dispatcher path, and this shell carries no dispatcher of its own.
+    mut decls = applied_sum_decls()
+    ro sample = "module std.sensor\nexport type Sample consume value { id int }\n"
+    decls.push("${sample}export type Watch effect { fn take(consume s Sample) -> () }\n")
+    ro head = "import std.sensor.{Sample, Watch}\nfn relay(h Effect[Watch], consume x Sample) {\n"
+    ro end = "}\nfn main() {}\n"
+    ro (ds, c) = compile_to_c("${head} h.take(x)\n${end}", decls)
+    assert(c == "", c)
+    assert(messages(ds).contains("`Watch` has no runtime pieces"), messages(ds))
+    assert(!messages(ds).contains("no such method"), messages(ds))
+    // The decorator shape of the carrier: the name is deferred, the receiver decides.
+    ro proxy = "fn proxy(h Effect[Watch]) -> Effect[Watch] => effect Watch { take(s) -> () => h.take(s) }\n"
+    ro (ps, pc) = compile_to_c("import std.sensor.{Sample, Watch}\n${proxy}fn main() {}\n", decls)
+    assert(ps.len() == 1 && pc == "", messages(ps))
+    assert(ps[0].message.contains("has no runtime pieces") && !messages(ps).contains("no such method"), messages(ps))
+}
+
+test "L099: a deferred operation name still refuses a wrong name and keeps ordinary methods" {
+    ro point = "type Point value { n int }\nfn Point @twice() -> int { @n * 2 }\n"
+    ro feed = "type Feed effect { fn items(n int) -> int }\n"
+    ro proxy = "fn proxy(real Effect[Feed]) -> Effect[Feed] => effect Feed { items(n) -> int => real.items(n) }\n"
+    ro start = "${point}${feed}${proxy}fn main() Io -> () {\n ro p = Point { n: 21 }\n"
+    ro tail = "\n println(proxy(src).items(p.twice()))\n}\n"
+    ro (ok, c) = compile_to_c("${start} ro src = effect Feed { items(n) -> int => n }${tail}", std_decls())
+    assert(ok.len() == 0 && c != "", messages(ok))
+    assert(c.contains("_novac_direct_Feed_items("), c)
+    ro (bad, out) = compile_to_c("${start} ro src = effect Feed { items(n) -> int => n } ro h = proxy(src)\n println(h.item(1))\n}\n", std_decls())
+    assert(bad.len() == 1 && out == "", messages(bad))
+    assert(bad[0].message.contains("no such method"), messages(bad))
+    ro (on_point, po) = compile_to_c("${point}fn main() Io -> () {\n ro p = Point { n: 21 }\n println(p.items(1))\n}\n", std_decls())
+    assert(on_point.len() == 1 && po == "", messages(on_point))
+    assert(on_point[0].message.contains("no such method"), messages(on_point))
+}
