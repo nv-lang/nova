@@ -490,6 +490,18 @@ fn Cursor mut @effect_op() -> Node {
         // No parameter list: broken input. The RParen is absent rather than
         // invented, and `check` sees the absence.
     }
+    // THE EFFECT LIST between `)` and `->` (`Fail[DbError]` in std's
+    // `fn query(q Sql) Fail[DbError] -> []DbRow`, data/sql.nv; D3/D209, D25):
+    // read exactly as a signature's own list is (parse.nv, registry #1244)
+    // -- bare type references with no separator, each its own `EffectItem`
+    // sibling. Until L099 this reader looked only for the Arrow, so the list
+    // was never read: `Fail` became the operation's return type and the
+    // obligation was silently dropped from the tree. The list is KEPT, never
+    // skipped: whether an operation may demand an effect is the checker's
+    // question, and it can only ask it of a node that is still there.
+    while @peek() == TokenKind.Ident {
+        kids.push(@node(NodeKind.EffectItem, @type_ref()))
+    }
     if @peek() == TokenKind.Arrow {
         mut rt = []Node.of(@take())
         rt.append(@type_ref(qualified: true))

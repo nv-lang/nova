@@ -27,7 +27,6 @@ test "a parameter mode consumes input even without a name" {
         assert(count_err(parse(lex(ok))) == 0)
     }
 }
-
 test "a missing parameter name preserves the next declaration" {
     ro src = "fn bad(consume\nfn after() {}"
     ro f = parse(lex(src))
@@ -41,7 +40,6 @@ test "a missing parameter name preserves the next declaration" {
         Leaf(_) => assert(false)
     }
 }
-
 test "handler lambda parameter recovery preserves enclosing closers and the next declaration" {
     // Read the statement directly: reserialization alone cannot detect a
     // closer moved into an Err under the lambda instead of its outer form.
@@ -70,7 +68,6 @@ test "handler lambda parameter recovery preserves enclosing closers and the next
         Leaf(_) => assert(false)
     }
 }
-
 test "handler lambda valid parameter lists remain unchanged" {
     for params in []str.of("||", "|x|", "|x, y|") {
         ro src = "with E = ${params} 0 {}"
@@ -82,22 +79,18 @@ test "handler lambda valid parameter lists remain unchanged" {
         assert(p.at_eof())
     }
 }
-
 test "tree reserialization: hello program survives byte for byte" {
     assert(roundtrip("// greeting\nmodule basics.hello\n\nfn main() {\n    println(\"Hello, Nova!\")\n}\n"))
 }
-
 test "tree reserialization: arithmetic and calls survive" {
     assert(roundtrip("fn main() { f(1 + 2 * 3, \"x\") }"))
 }
-
 test "tree reserialization: broken input survives -- recovery loses nothing" {
     assert(roundtrip("?? fn ) main ( { +++ \"unterminated"))
     assert(roundtrip(""))
     assert(roundtrip("module"))
     assert(roundtrip("fn main() { } trailing ?? garbage"))
 }
-
 test "reserialization: a tagged template with live slots keeps every token in source order (D48)" {
     // The tree groups a tagged literal as a call of two vectors, but a token
     // never moves for it: the literal's text pieces stay beside the slots
@@ -112,7 +105,6 @@ test "reserialization: a tagged template with live slots keeps every token in so
         assert(roundtrip(src), src)
     }
 }
-
 test "shape: file holds module decl, fn decl, eof" {
     ro f = parse(lex("module a.b\nfn main() { }"))
     match f {
@@ -124,7 +116,6 @@ test "shape: file holds module decl, fn decl, eof" {
         Leaf(_) => assert(false)
     }
 }
-
 test "shape: file attributes stand ABOVE the module header -- the header is still the header (D99, D371, #1567)" {
     // std's `#prelude` files open so (`collections/vec/core.nv:45-46`); until
     // #1567 the header after them was wrapped as a stray declaration.
@@ -151,7 +142,6 @@ test "shape: file attributes stand ABOVE the module header -- the header is stil
         Leaf(_) => assert(false)
     }
 }
-
 test "shape: module-level `ro` parses as LetDecl (registry TBD, D184 Item::Let)" {
     // Before this door existed, EVERY module-level `ro` -- not just array
     // literals or record constructors, as the failing carrier's shape
@@ -166,7 +156,6 @@ test "shape: module-level `ro` parses as LetDecl (registry TBD, D184 Item::Let)"
     }
     assert(tree_reserialize(f) == "module a\n\nro x = 5")
 }
-
 test "shape: module-level `ro` with a declared type still parses (D184 type_opt)" {
     ro f = parse(lex("module a\n\nro x int = 5"))
     match f {
@@ -176,7 +165,6 @@ test "shape: module-level `ro` with a declared type still parses (D184 type_opt)
         Leaf(_) => assert(false)
     }
 }
-
 test "shape: unexpected top-level token becomes an Err branch, then parsing continues" {
     ro f = parse(lex("42 fn main() { }"))
     match f {
@@ -187,7 +175,6 @@ test "shape: unexpected top-level token becomes an Err branch, then parsing cont
         Leaf(_) => assert(false)
     }
 }
-
 test "arithmetic grammar: full file reserializes and shapes parse" {
     ro src = "module basics.a\n\
 \n\
@@ -218,7 +205,6 @@ fn main() {\n\
         Leaf(_) => assert(false)
     }
 }
-
 test "shape: binary chain is left-associative" {
     // 1 + 2 * 3 in the subset is ((1+2)*3) -- precedence is deliberately NOT
     // in the E1 grammar; recorded so the divergence ledger catches it when
@@ -226,7 +212,6 @@ test "shape: binary chain is left-associative" {
     ro f = parse(lex("fn m() { 1 + 2 * 3 }"))
     assert(tree_reserialize(f) == "fn m() { 1 + 2 * 3 }")
 }
-
 /// The Block of the first FnDecl in a File.
 fn ret_test_fn_block(f Node) -> ro Node {
     match f {
@@ -248,7 +233,6 @@ fn ret_test_fn_block(f Node) -> ro Node {
     }
     f
 }
-
 test "shape: a bare `return` at a match arm's end does not swallow the next arm (registry TBD)" {
     // `if @peek() != RBrace { ... }` used to be the whole check for "does
     // this bare `return` have a value" -- true for anything but `}`, so
@@ -282,7 +266,6 @@ test "shape: a bare `return` at a match arm's end does not swallow the next arm 
     }
     assert(tree_reserialize(f) == src)
 }
-
 test "shape: a leading `..` (open-left slice) parses as an Index, not the parser's fallback (registry #1241)" {
     // `..` is a BINARY operator only (is_binop/binding_power); it never
     // appears as a prefix, so `t[..2]` used to give `@primary()` no branch
@@ -306,7 +289,6 @@ test "shape: a leading `..` (open-left slice) parses as an Index, not the parser
     }
     assert(tree_reserialize(f) == src)
 }
-
 test "shape: an `else if` chain in value position parses as nested IfExpr (registry #1243)" {
     // The value-`if` reader's `else` arm checked ONLY `LBrace` for the else
     // branch -- no case for a chained `else if` at all, unlike the
@@ -346,7 +328,6 @@ test "shape: an `else if` chain in value position parses as nested IfExpr (regis
     }
     assert(tree_reserialize(f) == src)
 }
-
 test "shape: an effect_list before `->` parses as EffectItem siblings (registry #1244)" {
     // The signature reader checked ONLY `@peek() == Arrow` right after `)` --
     // no case for an effect_list (D3/D209) standing between `)` and `->` at
@@ -383,7 +364,6 @@ test "shape: an effect_list before `->` parses as EffectItem siblings (registry 
     }
     assert(tree_reserialize(f) == src)
 }
-
 test "shape: a with statement parses as one WithStmt, bindings and body intact (274.11 Э.4)" {
     // `with Fs = h, Os = h2 { body }` used to fall apart into THREE
     // plausible statements -- a `with` name, an assignment, and a record
@@ -421,7 +401,6 @@ test "shape: a with statement parses as one WithStmt, bindings and body intact (
     }
     assert(tree_reserialize(f) == src)
 }
-
 test "shape: a comma between brace-record fields parses, not just a newline (registry #1227)" {
     // The field loop's condition (`Ident` or a mode word) never matched a
     // `,` -- so the SECOND field of a one-line record looked like the end
@@ -454,7 +433,6 @@ test "shape: a comma between brace-record fields parses, not just a newline (reg
     }
     assert(tree_reserialize(f) == src)
 }
-
 test "shape: bare `unsafe fn` parses as FnDecl through both entry doors (registry #1226)" {
     // `unsafe` was only ever read as extern_decl's OPTIONAL leaf
     // (`extern "ABI" unsafe fn`, #815) -- a bare `unsafe fn`, with no
@@ -498,7 +476,6 @@ test "shape: bare `unsafe fn` parses as FnDecl through both entry doors (registr
     }
     assert(tree_reserialize(exported) == exported_src)
 }
-
 /// How many `NodeKind.Err` nodes stand anywhere in this tree -- a recovery
 /// count, not a shape check: a form the parser reads cleanly plants none.
 fn count_err(n Node) -> int {
@@ -513,7 +490,6 @@ fn count_err(n Node) -> int {
         }
     }
 }
-
 test "shape: a nested positional/record sub-pattern in a variant payload parses, not the parser's fallback (registry #1240, D157)" {
     // `Some((first, cnt))` used to fall through the payload loop entirely --
     // it read only a flat, comma-separated run of `Ident`, so the leading
@@ -549,7 +525,6 @@ test "shape: a nested positional/record sub-pattern in a variant payload parses,
     assert(count_err(rf) == 0, "the record sub-pattern form must plant no NodeKind.Err either")
 }
 
-
 test "tree reserialization: a handler literal loses nothing -- typed params, bare names, block body" {
     // The three measured spellings of the op (oracle, 2026-09-22): typed
     // params (`p str`), bare names (`q`), an expression body after `=>` and
@@ -560,7 +535,6 @@ test "tree reserialization: a handler literal loses nothing -- typed params, bar
     ro src = "fn g() -> int {\n    with Fs = effect Fs {\n        read(p str) -> []u8 => []u8.new()\n        seek(q) -> int {\n            return q\n        }\n    } {\n        1\n    }\n    0\n}\n"
     assert(roundtrip(src))
 }
-
 test "tree reserialization: a handler literal body may be a record constructor" {
     // The body is read with the constructor restriction LIFTED (the
     // @call_args reasoning): `=> Point { x: 1 }` must keep its brace as a
@@ -568,7 +542,6 @@ test "tree reserialization: a handler literal body may be a record constructor" 
     ro src = "fn g() -> int {\n    with Fs = effect Fs {\n        read(p str) -> Point => Point { x: 1 }\n    } {\n        1\n    }\n    0\n}\n"
     assert(roundtrip(src))
 }
-
 test "shape: a handler literal is one HandlerLit, ops are HandlerOps with every piece" {
     // `effect Fs { read(p str) -> []u8 => []u8.new() }` used to fall apart
     // -- `effect` read as a name, `Fs { ... }` as a record constructor --
@@ -624,7 +597,6 @@ test "shape: a handler literal is one HandlerLit, ops are HandlerOps with every 
     }
     assert(tree_reserialize(f) == src)
 }
-
 test "shape: a handler-literal op without `-> T` keeps the absence VISIBLE" {
     // The oracle REQUIRES the return type (E_INCOMPLETE_HANDLER_OP_DECL);
     // the parser must not plant a fake one. The absence is readable as: no
@@ -660,7 +632,6 @@ test "shape: a handler-literal op without `-> T` keeps the absence VISIBLE" {
     }
     assert(tree_reserialize(f) == src)
 }
-
 /// The with statement inside the test fn's body -- the shape tests walk the
 /// literal through it, and a helper keeps the four tests above readable.
 fn handler_lit_test_stmt(f Node) -> ro Node {
@@ -675,7 +646,6 @@ fn handler_lit_test_stmt(f Node) -> ro Node {
     ice("parse test: the fixture has no with statement")
 }
 
-
 test "tree reserialization: supervised { spawn { ... } } survives byte for byte" {
     // The carrier's exact concurrency shape (main.nv:286-330): a nested
     // spawn inside supervised. Every token -- both keywords, both brace
@@ -684,7 +654,6 @@ test "tree reserialization: supervised { spawn { ... } } survives byte for byte"
     ro src = "fn g() -> int {\n    supervised {\n        spawn {\n            1\n        }\n    }\n    0\n}\n"
     assert(roundtrip(src))
 }
-
 test "shape: supervised and spawn are their own statement nodes, bodies nested" {
     // Before these kinds the pair fell apart into a RecordCtor refusal and
     // the parser's fallback (plan 274.11 Э.7's measurement, item 5). The
@@ -723,7 +692,6 @@ test "shape: supervised and spawn are their own statement nodes, bodies nested" 
     }
     assert(tree_reserialize(f) == src)
 }
-
 /// The supervised statement inside the test fn's body -- the shape tests
 /// walk the spawn through it, and a helper keeps the three tests readable.
 fn supervised_test_stmt(f Node) -> ro Node {
@@ -737,7 +705,6 @@ fn supervised_test_stmt(f Node) -> ro Node {
     }
     ice("parse test: the fixture has no supervised statement")
 }
-
 test "shape: a signature without a body ends where the next declaration begins (#1439)" {
     // The shape of std/src/runtime/sync.nv: a bodyless `extern` method, then the
     // next declaration's attributes and a record with a body. Before the fix the
@@ -764,7 +731,6 @@ test "shape: a signature without a body ends where the next declaration begins (
     assert(errs == 0, "errs ${errs}")
     assert(roundtrip(src), "the tree lost bytes")
 }
-
 /// How many constructor fields in this tree are RECEIVER PUNNING (`@f`): a
 /// CtorField whose only child is a SelfField over `@` and the name.
 fn count_recv_puns(n Node) -> int {
@@ -780,7 +746,6 @@ fn count_recv_puns(n Node) -> int {
     }
     c
 }
-
 test "shape: receiver punning `T { @f }` is a CtorField over the SelfField, not the fallback (#1459, D52 rule 1)" {
     // novac's own `Fn { @locals, @blocks }` (lower/ir.nv) used to drop the `@`
     // into recovery: "novac did not parse this", and the file went untyped.
@@ -793,7 +758,6 @@ test "shape: receiver punning `T { @f }` is a CtorField over the SelfField, not 
     assert(count_recv_puns(f) == 8, "puns ${count_recv_puns(f)}")
     assert(roundtrip(src), "the tree lost bytes")
 }
-
 /// The children of a branch, none of a leaf.
 fn branch_children_of(n Node) -> []Node {
     match n {
@@ -997,4 +961,35 @@ test "shape: `throw` as a match arm's body is a ThrowStmt through the statement 
         assert(branch_children_of(mk[2]).len() == 2 && branch_children_of(first_of_kind(parse(lex(src)), NodeKind.MatchExpr)).len() == 6, "throw keeps its value; 6 in the match: kw, scrutinee, `{`, 2 arms, `}`")
     }
     assert(count_err(parse(lex("fn m(e E) {\n    match o {\n        None throw e\n        Some(x) => x\n    }\n}\n"))) > 0, "the MISSING ARROW is named")   // the fallback the two sources above must not hit
+}
+
+test "shape: an operation's effect_list before `->` parses as EffectItem siblings (registry TBD, L099)" {
+    // std's own `type Db effect` (data/sql.nv): the operation reader looked
+    // only for the Arrow after `)`, so `Fail` was read as the return type and
+    // the real one was junk. Two operations, each keeping its obligation as
+    // an `EffectItem` AND its declared return type.
+    ro src = "type Db effect {\n    fn query(q Sql) Fail[DbError] -> []DbRow\n    fn exec(q Sql) Fail[DbError]  -> int\n}\n"
+    ro f = parse(lex(src))
+    assert(roundtrip(src) && count_err(f) == 0, "errs ${count_err(f)}")
+    // `type`, name, `effect`, `{`, op, op, `}`
+    ro dk = branch_children_of(first_of_kind(f, NodeKind.TypeDecl))
+    assert(dk.len() == 7, "${dk.len()} in the declaration")
+    for i in []int.of(4, 5) {
+        // `fn`, name, `(`, param, `)`, effect, return
+        ro ok = branch_children_of(dk[i])
+        assert(ok.len() == 7 && ok[5].kind_of() == NodeKind.EffectItem &&
+               ok[6].kind_of() == NodeKind.RetType, "${ok.len()} in the operation")
+        assert(tree_reserialize(ok[5]) == " Fail[DbError]", "the obligation is kept whole")
+    }
+    ro q = branch_children_of(dk[4])
+    ro x = branch_children_of(dk[5])
+    assert(tree_reserialize(q[6]) == " -> []DbRow" && tree_reserialize(x[6]) == "  -> int",
+           "both returns follow the list")
+    // The NEGATIVE side: with the list read, an operation that writes NO
+    // return type has none -- the absence stays visible (no RetType), the
+    // list is not mistaken for a return, and nothing is invented.
+    ro neg = "type E effect {\n    fn exec(q Sql) Fail[DbError]\n}\n"
+    ro nr = branch_children_of(first_of_kind(parse(lex(neg)), NodeKind.EffectOp))
+    assert(tree_reserialize(nr[5]) == " Fail[DbError]", "the list is still read")
+    for c in nr { assert(c.kind_of() != NodeKind.RetType, "no return type was written") }
 }
