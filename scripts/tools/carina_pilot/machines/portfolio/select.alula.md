@@ -1,7 +1,7 @@
 # Machine: CarinaPortfolio
 
 - machine: CarinaPortfolio
-- revision: 2
+- revision: 3
 - alula_version: 0.35
 - language: en
 
@@ -20,6 +20,7 @@ Cause { key str, examples []str, packages []str, external bool, evidence str, ol
 ## Functions
 
 ```
+inventory(keys []str) -> str => keys.fold("", |s,k| if s == "" { k } else { concat(concat(s, ", "), k) })
 pair_label(k str) -> str => if k == "" { "Нет независимой задачи второй очереди." } else { concat(concat("Параллельная задача ", k), ".") }
 unique(ids []str) -> bool => !ids.any{|k| k == "" || length(ids.filter{|x| x == k}) != 1}
 stalled(c Cause) -> bool => c.flat >= 2 || (c.older >= 0 && c.prior >= c.older && c.remaining >= c.prior)
@@ -35,6 +36,8 @@ winner(rows []Cause) -> str => by_reach(eligible(rows))
 | name | type | initial | non_decreasing |
 |---|---|---|---|
 | causes | []Cause | input.causes | — |
+| batch | []str | [] | — |
+| portfolio | []str | [] | — |
 | ready | []Cause | [] | — |
 | available | []Cause | [] | — |
 | held | int | 0 | — |
@@ -61,7 +64,7 @@ winner(rows []Cause) -> str => by_reach(eligible(rows))
 
 | Actions | To |
 |---|---|
-| external = length(causes.filter{\|c\| c.external})<br>held = length(causes.filter{\|c\| !c.external && stalled(c)})<br>ready = causes.filter{\|c\| !c.external && !stalled(c)}<br>primary = winner(ready)<br>reach = best(eligible(ready))<br>available = ready.filter{\|c\| c.key != primary && c.compatible} | Pair |
+| portfolio = causes.map{\|c\| c.key}<br>external = length(causes.filter{\|c\| c.external})<br>held = length(causes.filter{\|c\| !c.external && stalled(c)})<br>ready = causes.filter{\|c\| !c.external && !stalled(c)}<br>primary = winner(ready)<br>reach = best(eligible(ready))<br>available = ready.filter{\|c\| c.key != primary && c.compatible} | Pair |
 
 ### Pair — fork
 
@@ -75,7 +78,7 @@ winner(rows []Cause) -> str => by_reach(eligible(rows))
 
 | Actions | To |
 |---|---|
-| notice = "Основная задача ${primary}, охват ${reach}. ${pair_label(secondary)} Внешних причин ${external}, без прогресса ${held}."<br>result_code = 0 | Plan |
+| batch = ready.filter{\|c\| c.key == primary \|\| c.compatible}.map{\|c\| c.key}<br>notice = "Основная задача ${primary}, охват ${reach}. ${pair_label(secondary)} Внешних причин ${external}, без прогресса ${held}. В одну партию — ${inventory(batch)}. Полная очередь для CarinaWorkload — ${inventory(portfolio)}."<br>result_code = 0 | Plan |
 
 ### Plan — end
 

@@ -1,7 +1,7 @@
 # Machine: CarinaFocus
 
 - machine: CarinaFocus
-- revision: 8
+- revision: 9
 - alula_version: 0.35
 - language: en
 
@@ -99,7 +99,7 @@ choose(reason str) -> str => concat(reason, "Выбери один ближай�
 | package_result == "PackageGatePassed" && package_count == 18 && package_key == "" | message = "Все 18 исходов подтверждены. Проверь оставшиеся условия выпуска 0.2.5, включая самосборку Linux и Windows без Oracle. Сохрани контроль ${key} в plan/focus." <br>owner = operator_id | Completed |
 | package_count < 0 \|\| package_count >= 18 \|\| package_key == "" \|\| package_path == "" | | Fault |
 | package_result == "Regression" \|\| package_result == "FalseAccept" | message = "Устрани потерю или ложный допуск ${package_key} (${package_path}). Решение ${package_result}. Подтверждено ${package_count}/18. Сохрани ${key} в plan/focus для контроля." <br>owner = operator_id | Completed |
-| package_result == "Repair" | message = "Пакет для сверки ${package_key} (${package_path}), принято ${package_count} из 18. До раздачи обязательно собери portfolio.json по README «Две очереди», выполни --snapshot machines/portfolio/select.alula.md registry/series.md и сохрани portfolio.decision. План определяет CarinaPortfolio. Веди обе очереди параллельно, учитывай внешние причины отдельно. Собери совместимые задачи через CarinaWorkload. Сохрани ${key} в plan/focus. После замеров пересчитай обе очереди." <br>owner = operator_id | Completed |
+| package_result == "Repair" | message = "Пакет для сверки ${package_key} (${package_path}), принято ${package_count} из 18. До раздачи обязательно собери portfolio.json по README «Две очереди», выполни --snapshot machines/portfolio/select.alula.md registry/series.md и сохрани portfolio.decision. План определяет CarinaPortfolio. Веди обе очереди параллельно, учитывай внешние причины отдельно. До раздачи распредели весь портфель по файлам. Включай все совместимые классы обеих очередей. Для CarinaWorkload передай полный portfolio, проверенные included и остаток queue. При Gather продолжай на том же SHA без самосборки. Сохрани ${key} в plan/focus. После замеров пересчитай обе очереди." <br>owner = operator_id | Completed |
 | else | | Fault |
 
 ### Queue — fork

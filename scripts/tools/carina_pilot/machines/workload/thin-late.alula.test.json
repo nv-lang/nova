@@ -1,0 +1,67 @@
+{
+  "kind": "test",
+  "machine": "CarinaWorkload",
+  "name": "thin-late",
+  "start_at": 1000,
+  "steps": [
+    {
+      "do": "feed",
+      "event": {
+        "kind": "start",
+        "input": {
+          "portfolio": [
+            "P04",
+            "L101",
+            "Db",
+            "parser"
+          ],
+          "included": [
+            "P04",
+            "L101"
+          ],
+          "queue": [
+            {
+              "$record": "Task",
+              "fields": {
+                "key": "Db",
+                "ready": true,
+                "compatible": true,
+                "needs_binary": false,
+                "flat": 0
+              }
+            },
+            {
+              "$record": "Task",
+              "fields": {
+                "key": "parser",
+                "ready": true,
+                "compatible": true,
+                "needs_binary": false,
+                "flat": 0
+              }
+            }
+          ],
+          "reviewed": true,
+          "release": false,
+          "repair": false,
+          "elapsed_s": 1668,
+          "prior_build_s": 646,
+          "prior_checks_s": 872
+        }
+      },
+      "expect": {
+        "state": "Gather",
+        "outcome": "answer:Gather",
+        "data": {
+          "result_code": 3,
+          "pending": [
+            "Db",
+            "parser"
+          ]
+        },
+        "open": [],
+        "sent": []
+      }
+    }
+  ]
+}

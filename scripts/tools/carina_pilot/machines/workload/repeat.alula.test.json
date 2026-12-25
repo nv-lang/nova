@@ -1,0 +1,40 @@
+{
+  "kind": "test",
+  "machine": "CarinaWorkload",
+  "name": "repeat",
+  "start_at": 1000,
+  "steps": [
+    {
+      "do": "feed",
+      "event": {
+        "kind": "start",
+        "input": {
+          "portfolio": [
+            "P04",
+            "L101"
+          ],
+          "included": [
+            "P04",
+            "P04"
+          ],
+          "queue": [],
+          "reviewed": true,
+          "release": false,
+          "repair": false,
+          "elapsed_s": 1668,
+          "prior_build_s": 646,
+          "prior_checks_s": 872
+        }
+      },
+      "expect": {
+        "state": "Hold",
+        "outcome": "answer:Hold",
+        "data": {
+          "result_code": 2
+        },
+        "open": [],
+        "sent": []
+      }
+    }
+  ]
+}

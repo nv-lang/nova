@@ -3,7 +3,7 @@
   "steps": [{
     "do": "feed",
     "event": {"kind": "start", "input": {
-      "queue": [{"$record":"Task","fields":{"key":"wait","ready":false,"compatible":true,"needs_binary":false,"flat":0}},
+      "portfolio":["a", "wait", "overlap", "dependent", "first", "second"], "included":["a"], "queue": [{"$record":"Task","fields":{"key":"wait","ready":false,"compatible":true,"needs_binary":false,"flat":0}},
                 {"$record":"Task","fields":{"key":"overlap","ready":true,"compatible":false,"needs_binary":false,"flat":0}},
                 {"$record":"Task","fields":{"key":"dependent","ready":true,"compatible":true,"needs_binary":true,"flat":0}},
                 {"$record":"Task","fields":{"key":"first","ready":true,"compatible":true,"needs_binary":false,"flat":0}},

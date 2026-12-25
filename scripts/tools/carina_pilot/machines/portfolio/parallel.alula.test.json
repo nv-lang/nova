@@ -94,6 +94,8 @@
     "outcome": "answer:Plan",
     "data": {
      "primary": "derive",
+     "portfolio": ["same", "external", "calls", "derive"],
+     "batch": ["calls", "derive"],
      "secondary": "calls",
      "held": 1,
      "external": 1,

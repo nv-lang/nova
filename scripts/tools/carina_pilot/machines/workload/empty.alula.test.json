@@ -3,7 +3,7 @@
   "steps": [{
     "do": "feed",
     "event": {"kind": "start", "input": {
-      "queue": [],
+      "portfolio":["a"], "included":["a"], "queue": [],
       "reviewed": true, "release": false, "repair": false,
       "elapsed_s": 446, "prior_build_s": 189, "prior_checks_s": 258
     }},

@@ -9,7 +9,7 @@
    "event": {
     "kind": "start",
     "input": {
-     "queue": [
+     "portfolio":["a", "P18", "tcp"], "included":["a"], "queue": [
       {
        "$record": "Task",
        "fields": {

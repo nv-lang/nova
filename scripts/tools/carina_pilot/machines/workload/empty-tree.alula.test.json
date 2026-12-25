@@ -1,0 +1,34 @@
+{
+  "kind": "test",
+  "machine": "CarinaWorkload",
+  "name": "empty-tree",
+  "start_at": 1000,
+  "steps": [
+    {
+      "do": "feed",
+      "event": {
+        "kind": "start",
+        "input": {
+          "portfolio": [],
+          "included": [],
+          "queue": [],
+          "reviewed": true,
+          "release": false,
+          "repair": false,
+          "elapsed_s": 1668,
+          "prior_build_s": 646,
+          "prior_checks_s": 872
+        }
+      },
+      "expect": {
+        "state": "Hold",
+        "outcome": "answer:Hold",
+        "data": {
+          "result_code": 2
+        },
+        "open": [],
+        "sent": []
+      }
+    }
+  ]
+}

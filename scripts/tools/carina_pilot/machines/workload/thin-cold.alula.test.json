@@ -1,0 +1,53 @@
+{
+  "kind": "test",
+  "machine": "CarinaWorkload",
+  "name": "thin-cold",
+  "start_at": 1000,
+  "steps": [
+    {
+      "do": "feed",
+      "event": {
+        "kind": "start",
+        "input": {
+          "portfolio": [
+            "P04",
+            "L101"
+          ],
+          "included": [
+            "P04"
+          ],
+          "queue": [
+            {
+              "$record": "Task",
+              "fields": {
+                "key": "L101",
+                "ready": true,
+                "compatible": true,
+                "needs_binary": false,
+                "flat": 0
+              }
+            }
+          ],
+          "reviewed": true,
+          "release": false,
+          "repair": false,
+          "elapsed_s": 0,
+          "prior_build_s": 0,
+          "prior_checks_s": 0
+        }
+      },
+      "expect": {
+        "state": "Gather",
+        "outcome": "answer:Gather",
+        "data": {
+          "result_code": 3,
+          "pending": [
+            "L101"
+          ]
+        },
+        "open": [],
+        "sent": []
+      }
+    }
+  ]
+}

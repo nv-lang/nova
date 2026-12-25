@@ -1,7 +1,7 @@
 # Machine: CarinaBuild
 
 - machine: CarinaBuild
-- revision: 5
+- revision: 6
 - alula_version: 0.35
 - language: en
 
@@ -24,6 +24,10 @@ bit(n int) -> bool => n == 0 || n == 1
 | name | type | initial | non_decreasing |
 |---|---|---|---|
 | decision | str | "" | — |
+| total_classes | int | -1 | — |
+| reviewed_classes | int | -1 | — |
+| remaining_classes | int | -1 | — |
+| available_classes | int | -1 | — |
 | workload | str | "" | — |
 | candidate | str | "" | — |
 | reviewed | str | "" | — |
@@ -69,6 +73,15 @@ bit(n int) -> bool => n == 0 || n == 1
 | attempted == 1 | notice = "Запуск уже зарегистрирован. Сверьте журнал и результат перед продолжением." | Hold |
 | release == 1 | action = "Build"<br>notice = "Чистая самосборка для релизной приёмки."<br>result_code = 0 | Build |
 | verified == 1 && inputs == prior | action = "Reuse"<br>notice = "Входы совпали. Используем проверенный компилятор, проверки партии остаются обязательными."<br>result_code = 0 | Reuse |
+| else | total_classes = measure("total_classes")<br>reviewed_classes = measure("reviewed_classes")<br>remaining_classes = measure("remaining_classes")<br>available_classes = measure("available_classes") | CheckBatch |
+
+### CheckBatch — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| workload != "Prepare" | notice = "Получите решение CarinaWorkload для общей партии." | Hold |
+| reviewed_classes < 1 \|\| remaining_classes < 0 \|\| available_classes < 0 \|\| available_classes > remaining_classes \|\| reviewed_classes > total_classes \|\| total_classes - reviewed_classes != remaining_classes | notice = "Состав партии не сходится с полным портфелем. Проверьте снимок накопления." | Hold |
+| reviewed_classes < 4 && available_classes > 0 | notice = "Партия слишком мала. Продолжайте добор на том же SHA." | Hold |
 | else | action = "Build"<br>notice = "Одна самосборка для всей проверенной партии."<br>result_code = 0 | Build |
 
 ### Recheck — fork

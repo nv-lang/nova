@@ -21,6 +21,11 @@ check() {
         "$3" "$4" "$5" "$6" "$7" "$8" "$9" >facts
     if (( $# > 9 )); then printf "input/outcome\t%s\ninput/failed_tree\t%s\ninput/failed_inputs\t%s\n" "${10}" "${11}" "${12}" >>facts; [[ -n ${12} ]] || sed -i '$d' facts; fi
     if [[ ${complete-1} != missing ]]; then printf "complete\t%s\n" "${complete-1}" >>facts; fi
+    if [[ ${snapshot-present} == present ]]; then
+        printf 'input/workload\tPrepare\ntotal_classes\t%s\nreviewed_classes\t%s\nremaining_classes\t%s\navailable_classes\t%s\n' \
+            "${total-6}" "${included-4}" "${remaining-2}" "${available-2}" >>facts
+    fi
+    if [[ ${snapshot-present} == bare ]]; then printf 'input/workload\tPrepare\n' >>facts; fi
     : >actions
     "$pilot" --supervise machine "$here/registry/series.md" facts "$PWD/runner" >result || rc=$?
     [[ $rc == "$code" ]]
@@ -42,6 +47,12 @@ check Hold 2 "$ready" candidate a a 1 0 1
 check Hold 2 "$ready" candidate a a 1 2 0
 check Hold 2 "$ready" candidate a '' 1 0 0
 check Hold 2 "$ready" candidate '' a 1 0 0
+snapshot=bare check Hold 2 "$ready" candidate b a 0 0 0
+snapshot=missing check Hold 2 "$ready" candidate b a 0 0 0
+total=5 included=3 check Hold 2 "$ready" candidate b a 0 0 0
+total=7 check Hold 2 "$ready" candidate b a 0 0 0
+available=3 check Hold 2 "$ready" candidate b a 0 0 0
+total=3 included=1 available=0 check Build 0 "$ready" candidate b a 0 0 0
 check Build 0 "$ready" candidate a '' 0 0 0
 check Build 0 "$ready" candidate a a 0 0 0
 check Build 0 "$ready" candidate b a 1 0 0
@@ -57,6 +68,11 @@ check Build 0 "$ready" candidate b a 0 0 1 BuildFailed old a
 touch fail
 check Build 1 "$ready" candidate b a 1 0 0
 rm fail
+sed -i 's/reviewed_classes < 4/reviewed_classes < 3/' machine
+total=5 included=3 check Build 0 "$ready" candidate b a 0 0 0
+cp "$here/machines/build.alula.md" machine
+total=5 included=3 check Hold 2 "$ready" candidate b a 0 0 0
+echo 'PASS batch threshold mutation and restored refusal'
 sed -i 's/verified == 1 \&\& inputs == prior/verified == 1/' machine
 check Reuse 0 "$ready" candidate b a 1 0 0
 echo 'PASS build admission, reuse, release, failed dispatch and changed-input mutation'
