@@ -2878,6 +2878,16 @@ pub struct Expr {
 }
 
 impl Expr {
+    /// A D513 field and its string have the same token span. A written
+    /// field (including shorthand) can never have this shape.
+    pub fn is_code_literal(&self) -> bool {
+        let ExprKind::RecordLit { type_name: Some(path), fields, .. } = &self.kind else { return false };
+        path.last().is_some_and(|n| matches!(n.split("__literal").next(), Some("JsCode" | "CssCode" | "HtmlCode")))
+            && matches!(fields.as_slice(), [field] if field.name == "text"
+                && field.value.as_ref().is_some_and(|v| v.span == field.span
+                    && matches!(v.kind, ExprKind::StrLit(_))))
+    }
+
     pub fn new(kind: ExprKind, span: Span) -> Self {
         Self {
             kind,

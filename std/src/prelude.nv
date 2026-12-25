@@ -32,7 +32,7 @@ module std.prelude
 // примитив, известен компилятору напрямую — как `int`/`bool`,
 // примитивы не объявляются и не re-export'ятся через prelude.
 // Ordering/Less/Equal/Greater удалены (Compare.compare -> int).
-export import std.prelude.core.{Option, Some, None, Result, Ok, Err, Error, sequence, partition}
+export import std.prelude.core.{JsCode, CssCode, HtmlCode, Option, Some, None, Result, Ok, Err, Error, sequence, partition}
 
 // Re-export runtime functions из std.prelude.runtime:
 // panic / exit / assert / print / println / suppressed — selective list.

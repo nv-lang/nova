@@ -2,10 +2,36 @@
 // EXPECT_COMPILE_ERROR E7301
 module neg.d526_code_wrong_neg
 
-fn run(code JsCode) -> () {}
+fn accept_js(value JsCode) -> () {}
+fn accept_css(value CssCode) -> () {}
+fn accept_html(value HtmlCode) -> () {}
+fn accept_string(value str) -> () {}
 fn main() -> () {
-    // nova:expect E7301 -- CSS cannot be passed to a JavaScript slot
-    run(css! {
-        a {}
+    // nova:expect E7301 -- js blocks cannot fill a css slot.
+    accept_css(js! {
+    })
+    // nova:expect E7301 -- js blocks cannot fill a html slot.
+    accept_html(js! {
+    })
+    // nova:expect E7301 -- js blocks cannot fill a string slot.
+    accept_string(js! {
+    })
+    // nova:expect E7301 -- css blocks cannot fill a js slot.
+    accept_js(css! {
+    })
+    // nova:expect E7301 -- css blocks cannot fill a html slot.
+    accept_html(css! {
+    })
+    // nova:expect E7301 -- css blocks cannot fill a string slot.
+    accept_string(css! {
+    })
+    // nova:expect E7301 -- html blocks cannot fill a js slot.
+    accept_js(html! {
+    })
+    // nova:expect E7301 -- html blocks cannot fill a css slot.
+    accept_css(html! {
+    })
+    // nova:expect E7301 -- html blocks cannot fill a string slot.
+    accept_string(html! {
     })
 }

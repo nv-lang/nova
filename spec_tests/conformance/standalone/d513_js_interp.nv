@@ -10,9 +10,9 @@ fn main() Io -> () {
       const t = `x ${missing}`
       // } "
       }
-    })}:${n}"
+    }.source())}:${n}"
     ro expected = "a\n  7:      const t = `x \${missing}`\n      // } \"\n      }\n:7"
     println("${actual == expected}")
     println("${n}:${js! {
-    }}ok:${n}")
+    }.source()}ok:${n}")
 }

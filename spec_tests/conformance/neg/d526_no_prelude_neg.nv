@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+// D526: with the prelude left out, the type a code literal builds is not
+// declared. The literal is refused by the existing code for an unknown type.
+#no_prelude
+module neg.d526_no_prelude_neg
+
+fn get() -> () {
+    // nova:expect E_UNKNOWN_TYPE -- D526: `JsCode` is declared by std.prelude.core, which #no_prelude leaves out
+    ro code = js! {
+        run()
+    }
+}
+
+fn main() -> () {}

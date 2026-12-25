@@ -796,10 +796,15 @@ impl<'a> Lexer<'a> {
         // is one token; the scanner runs before D452 sees the `!`. A second
         // `!` (the operator `!!` of D85) is not a `{`, so it opens nothing.
         if let TokenKind::Ident(name) = &kind {
-            if name == "js" && self.peek_at(0) == Some(b'!') {
-                if let Some(body) = self.scan_js_block(start)? {
+            if matches!(name.as_str(), "js" | "css" | "html") && self.peek_at(0) == Some(b'!') {
+                if let Some(body) = self.scan_code_block(start)? {
                     let value = self.src[body].replace("\r\n", "\n");
-                    return Ok(Token::new(TokenKind::JsBlock(value), self.span(start, self.pos)));
+                    let token = match name.as_str() {
+                        "css" => TokenKind::CssBlock(value),
+                        "html" => TokenKind::HtmlBlock(value),
+                        _ => TokenKind::JsBlock(value),
+                    };
+                    return Ok(Token::new(token, self.span(start, self.pos)));
                 }
             }
         }
@@ -807,7 +812,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// D513 (spec/decisions/03-syntax.md#current-d513): `js! { … }` — a
-    /// multi-line `str` literal whose body the compiler does not parse.
+    /// multi-line source literal whose body the compiler does not parse.
     /// Called with `self.pos` on the `!` that follows the identifier `js`.
     /// Returns `None` when no `{` follows: then `js` stays an identifier and
     /// the `!` is lexed as usual.
@@ -820,7 +825,17 @@ impl<'a> Lexer<'a> {
     ///   * a body line must be indented deeper.
     /// The value is the text as written: no dedent, no interpolation, no
     /// escapes; only `\r\n` becomes `\n`.
-    fn scan_js_block(&mut self, start: usize) -> Result<Option<std::ops::Range<usize>>, Diagnostic> {
+    fn scan_code_block(&mut self, start: usize) -> Result<Option<std::ops::Range<usize>>, Diagnostic> {
+        let name = &self.src[start..self.pos];
+        self.scan_code_body(start).map_err(|mut error| {
+            if name != "js" {
+                error.message = error.message.replace("js!", &format!("{name}!"));
+            }
+            error
+        })
+    }
+
+    fn scan_code_body(&mut self, start: usize) -> Result<Option<std::ops::Range<usize>>, Diagnostic> {
         let bang = self.pos;
         self.pos += 1; // `!`
         while matches!(self.peek_at(0), Some(b' ') | Some(b'\t')) {
@@ -1511,9 +1526,11 @@ impl Lexer<'_> {
             } else {
                 match b {
                     // D513: only the block scanner may interpret the body.
-                    b'j' if bytes[i..].starts_with(b"js!") && !is_ident_continue(bytes[i - 1]) => {
-                        let mut cursor = Lexer { pos: i + 2, ..*self };
-                        cursor.scan_js_block(i)?;
+                    b'j' | b'c' | b'h' if (i == 0 || !is_ident_continue(bytes[i - 1]))
+                        && ["js!", "css!", "html!"].iter().any(|tag| bytes[i..].starts_with(tag.as_bytes())) => {
+                        let width = match b { b'j' => 2, b'c' => 3, _ => 4 };
+                        let mut cursor = Lexer { pos: i + width, ..*self };
+                        cursor.scan_code_block(i)?;
                         i = cursor.pos;
                     }
                     b'/' if bytes.get(i + 1) == Some(&b'/') => {
@@ -1880,6 +1897,29 @@ mod interp_nested_string_tests {
         // not at the whole string / whole file.
         assert_eq!(err.span.start, 5);
         assert_eq!(err.span.end, 7);
+    }
+
+    #[test]
+    fn d526_literal_bytes_and_resume() {
+        for tag in ["js", "css", "html"] {
+            for body in ["", "  { `${untouched}` }\n  }\n"] {
+                let src = format!("{tag}! {{\n{body}}}.source()").replace('\n', "\r\n");
+                let tokens = lex(&src).unwrap();
+                let text = match (&tokens[0].kind, tag) {
+                    (TokenKind::JsBlock(s), "js")
+                    | (TokenKind::CssBlock(s), "css")
+                    | (TokenKind::HtmlBlock(s), "html") => s,
+                    value => panic!("wrong token: {value:?}"),
+                };
+                assert_eq!(text, body);
+                assert_eq!(&src[tokens[0].span.end..], ".source()");
+            }
+            let bad = format!("{tag}! {{\n\tinvalid\n}}");
+            let err = lex(&bad).unwrap_err();
+            assert!(err.message.contains("E_JS_TAB_INDENT"));
+            assert!(err.message.contains(&format!("{tag}!")));
+            assert_eq!(err.span.start, bad.find('\t').unwrap());
+        }
     }
 
     #[test]
