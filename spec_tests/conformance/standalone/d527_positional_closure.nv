@@ -7,6 +7,9 @@ fn[T] ForEach(task T, card fn(T) -> str) -> str => card(task)
 fn Card(task Task) -> str => task.title
 fn pair(a int, b int, op fn(int, int) -> int) -> int => op(a, b)
 fn make(seed int, body fn() -> fn(int) -> int) -> int => body()(seed)
+fn Task @run(seed int, body fn(int) -> int) -> int => body(seed)
+fn choose(seed int, body fn(int) -> int) -> int => body(seed)
+fn choose(seed str, body fn(str) -> str) -> str => body(seed)
 fn main() Io -> () {
     ro tasks Task = { title: "First" }
     ro label = ForEach(tasks) { |task| Card(task) }
@@ -14,5 +17,7 @@ fn main() Io -> () {
     ro bias = 3
     assert(pair(1, 2) { |x, y| ro sum = x + y; sum + bias } == 6)
     assert(make(2) { (|x| x + 1) } == 3)
+    assert(tasks.run(2) { |x| x + 1 } == 3)
+    assert(choose(2) { |x| x + 1 } == 3)
     println("ok")
 }

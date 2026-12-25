@@ -21858,6 +21858,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // `Compat::CoerceConflict` surfacing below is gated to
                         // `generic_param`-only — the source-check must NOT
                         // depend on that gate).
+                        self.check_braced_argument(arg.expr(), &exp_ty, gs, &callee_gs, scope, errors);
                         self.check_addrof_mut_from_ro_source(arg.expr(), &exp_ty, scope, errors);
                         let compat = self.assignable(arg.expr(), &exp_ty, gs, &callee_gs, scope);
                         // #1452: see `f1_check_call`.
@@ -21954,6 +21955,63 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// D527. The parser chooses the form. Only the resolved slot judges it.
+    fn check_braced_argument(
+        &self, value: &Expr, slot: &TypeRef, gs: &GenericScope, callee: &GenericScope,
+        scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
+    ) {
+        let ExprKind::ClosureLight { params, body } = &value.kind else { return };
+        let Some(pipe) = params.first().and_then(|p| p.trailing_pipe) else { return };
+        let reject = |why: String| Diagnostic::new(format!(
+            "[E_TRAILING_CLOSURE_SIGNATURE] {why}. Pass an explicit final argument, or use {{ (|x| x + 1) }} for a block returning a function."
+        ), pipe);
+        let Some(TypeRef::Func { params: inputs, return_type, .. }) = self.peel_func_shape_depth(slot, 0) else {
+            if !typeref_mentions_any(slot, callee) {
+                errors.push(reject(format!("expected a function slot, found {}", typeref_display(slot))));
+            }
+            return;
+        };
+        if params.len() != inputs.len() {
+            errors.push(reject(format!("expected {} closure parameters, found {}", inputs.len(), params.len())));
+            return;
+        }
+        let mut local = scope.clone();
+        for (p, ty) in params.iter().zip(inputs) {
+            if p.name != "_" { local.insert(p.name.clone(), ty); }
+        }
+        let result = match body {
+            ClosureBody::Expr(expr) => expr.as_ref(),
+            ClosureBody::Block(block) => {
+                // Reconstruct lexical bindings without replaying the statement
+                // checker or leaking closure locals into the caller.
+                for stmt in &block.stmts {
+                    if let Stmt::Let(d) = stmt {
+                        if let Some(name) = pattern_simple_name(&d.pattern) {
+                            let ty = d.ty.clone().or_else(|| self.infer_expr_type(&d.value, &local));
+                            local.remove(&name);
+                            if let Some(ty) = ty { local.insert(name, ty); }
+                        }
+                    }
+                }
+                let Some(tail) = block.trailing.as_deref() else { return };
+                tail
+            }
+        };
+        let unit = TypeRef::Unit(pipe);
+        let ret = return_type.as_deref().unwrap_or(&unit);
+        let reason = match self.assignable(result, ret, gs, callee, &local) {
+            Compat::Ok | Compat::Unknown => return,
+            Compat::Bad { found } => format!("expected closure result {}, found {found}", typeref_display(ret)),
+            Compat::Narrowing { from, to } => format!("closure result narrows {from} to {to}"),
+            Compat::OutOfRange { msg } | Compat::CoerceConflict { msg } | Compat::FnDoor { msg } => msg,
+            Compat::RecordLit { faults } => {
+                errors.extend(faults.into_iter().map(|(msg, span)| Diagnostic::new(msg, span)));
+                return;
+            }
+        };
+        errors.push(reject(reason));
+    }
+
     /// [M-fn-value-binding-untyped-silent] (реестр 221.1 №101 b): `f1_check_call`'s
     /// Ident-callee arm only resolves a callee through `sig.fn_decls` (global fn
     /// declarations) — a call through a LOCAL bound to a first-class `TypeRef::Func`
@@ -22023,6 +22081,7 @@ impl<'a> TypeCheckCtx<'a> {
         }
         for (arg, param_ty) in args.iter().zip(params.iter()) {
             let arg_expr = arg.expr();
+            self.check_braced_argument(arg_expr, param_ty, gs, gs, scope, errors);
             // №375 (window p375-ptr2): same source-check, fn-value call path.
             self.check_addrof_mut_from_ro_source(arg_expr, param_ty, scope, errors);
             match self.assignable(arg_expr, param_ty, gs, gs, scope) {
@@ -22530,6 +22589,20 @@ impl<'a> TypeCheckCtx<'a> {
                         if let Some(chosen) = chosen_opt {
                             if trailing.is_some() {
                                 Self::check_trailing_labels(chosen, args, errors);
+                            }
+                            // D527: this overload path returns before the ordinary
+                            // argument loop. Judge the final positional slot here too.
+                            if let Some(arg) = args.last() {
+                                if let Some(slot) = chosen.params.get(args.len() - 1) {
+                                    let generics = fn_generic_scope(chosen);
+                                    self.check_braced_argument(arg.expr(), &slot.ty, gs, &generics, scope, errors);
+                                    if matches!(&arg.expr().kind, ExprKind::ClosureLight { params, .. }
+                                        if params.first().is_some_and(|p| p.trailing_pipe.is_some()))
+                                        && !typeref_mentions_any(&slot.ty, &generics)
+                                    {
+                                        self.materialize_literal_coercion(arg.expr(), &slot.ty);
+                                    }
+                                }
                             }
                             self.resolved_callees.borrow_mut().insert(call_id, chosen.span);
                             if call_id.is_set() {
@@ -23587,6 +23660,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 None => checked_ty,
             };
+            self.check_braced_argument(arg.expr(), checked_ty, gs, &callee_gs, scope, errors);
             // D500: only after overload selection. A returned array has fresh
             // caller storage, so no sibling argument can invalidate its place;
             // a NAMED array (owner decision 2026-12-23) is valid in the enclosing

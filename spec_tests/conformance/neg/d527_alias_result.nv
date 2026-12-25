@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_TRAILING_CLOSURE_SIGNATURE
+module neg.d527_alias_result
+
+type Step alias fn(int) -> int
+fn apply_step(seed int, step Step) -> int => step(seed)
+fn main() -> () {
+    // nova:expect E_TRAILING_CLOSURE_SIGNATURE -- A block local returned from an aliased slot must still be an integer.
+    ro result = apply_step(2) { |x| ro value = "bad"; value }
+}
