@@ -179,6 +179,14 @@ every other handler value before code generation
 (`E_HANDLER_VALUE_TYPE`) ([D523](decisions/04-effects.md#current-d523)).
 Each `with` install keeps its own link fields, so one `Effect[Fail]` value
 shared by two fibers works in both.
+
+A `with Fail` header without a type argument is bound by what names the
+payload: the header's argument, or the first `throw` of the block to reach
+the header; every throw that reaches it carries one type. A handler of another instantiation is rejected
+(`E_HANDLER_EFFECT_MISMATCH`), and one that reads a payload the block's
+`throw` left unnamed with `E_HANDLER_PAYLOAD_UNTYPED`. A failure that comes
+from a called function is not judged under a bare header
+([D523, §2a](decisions/04-effects.md#current-d523)).
 The capture rule of D441 is also judged where a handler passed as `Effect[E]` is
 installed by the callee; the block that owns the rule is
 [D446](decisions/06-concurrency.md#current-d446).
@@ -621,5 +629,3 @@ The built-in `Fail[E]` has its own support.
 [D456](decisions/04-effects.md#current-d456)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
-
-[D31](decisions/04-effects.md#current-d31). The same return-type rule applies to a typed handler lambda and an operation in a handler literal. D456 names the diagnostic for the literal form. A handler lambda for an operation with no declared result returns `()`.
