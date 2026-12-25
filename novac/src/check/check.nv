@@ -980,13 +980,13 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // array literal may BE the body, and the literal's own
                       // typist judges the body against the op's return --
                       // the walk only has to not refuse the position.
-                      // (Any value position of the parent, not only an
-                      // initializer: the parent's own gate already admitted
-                      // it -- an argument's chain was refused until sweep 6.)
+                      // The parent gate already admitted this value position.
                       init_pos: (at == const_record_at && c.kind_of() == NodeKind.RecordCtor) ||
                                 (kind == NodeKind.Paren && init_pos) || (kind == NodeKind.IfExpr &&
                                  at == children.len() - 1 && c.kind_of() == NodeKind.IfExpr) ||
-                                (kind == NodeKind.HandlerOp && at == children.len() - 1))
+                                (kind == NodeKind.HandlerOp && at == children.len() - 1) ||
+                                (kind == NodeKind.ClosureLit && c.kind_of() == NodeKind.MatchExpr &&
+                                 at == children.len() - 1))
                 at += 1
             }
             @loop_depth = depth_before

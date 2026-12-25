@@ -49,3 +49,12 @@ test "D49: binary match operands retain type checking and short-circuit branches
     ro (bad, out) = compile_to_c("${head} println(-${value})\n}", std_decls())
     assert(messages(bad).contains("a `match` is compiled only as") && out == "", messages(bad))
 }
+
+test "match as the expression body of a typed closure" {
+    ro head = "fn main() {\n ro f = fn(a int) -> int => match a {\n  3 => 30\n  _ => "
+    ro end = "\n }\n println(f(3))\n}"
+    ro (d, c) = compile_to_c("${head}40${end}", std_decls())
+    assert(d.len() == 0 && c.contains("novac_lambda_"), messages(d))
+    ro (bad, out) = compile_to_c("${head}\"s\"${end}", std_decls())
+    assert(messages(bad).contains("match arms produce different types") && out == "", messages(bad))
+}

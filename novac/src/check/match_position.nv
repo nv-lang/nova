@@ -29,7 +29,11 @@ import ../sem.{branch_children}
 /// right of `=`/`+=` and a scrutinee -- the `if` value's own positions, typed
 /// by `@type_expr` and placed by `@lower_value_source`, which had a `MatchExpr`
 /// arm all along. Direct binary operands use the same path, with short-circuit
-/// operators placing the right operand only inside the selected branch.
+/// operators placing the right operand only inside the selected branch. THE
+/// EXPRESSION BODY OF A CLOSURE (`xs.map{|a| match a {..}}`) is the same two
+/// doors: `@type_closure_core` types it through `@type_tail_value` and
+/// `@emit_closure_fn` places it through `@lower_place` into the return place;
+/// the walk hands the literal's last child `init_pos` (check.nv).
 fn Checker mut @refuse_match_position(children []Node, init_pos bool, stmt_pos bool,
                                       arm_pos bool, arg_pos bool, scrut_pos bool) -> bool {
     if init_pos || stmt_pos || arm_pos || arg_pos || scrut_pos {
@@ -37,7 +41,7 @@ fn Checker mut @refuse_match_position(children []Node, init_pos bool, stmt_pos b
     } else {
         // Every legal position is named above; this one is not among them.
     }
-    @report_first_leaf_of(children, "outside the subset: a `match` is compiled only as an initializer, a statement, a body tail, a match arm's body, a binary operand, an argument, an element or field, the right of an assignment or a scrutinee -- other positions are not compiled yet (E2, the control-flow horizon)")
+    @report_first_leaf_of(children, "outside the subset: a `match` is compiled only as an initializer, a statement, a body tail, a match arm's body, the expression body of a closure, a binary operand, an argument, an element or field, the right of an assignment or a scrutinee -- other positions are not compiled yet (E2, the control-flow horizon)")
     true
 }
 
