@@ -9,6 +9,11 @@ impl CEmitter {
         type_subst: &[(String, String)],
         mangled: &str,
     ) -> Result<(), String> {
+        // D525: an instance of a record family is laid out as the composition
+        // of the specialization; its members are already the instance's.
+        let (resolved, family) = self.family_instance(template, type_subst, mangled)?;
+        let template = &*resolved;
+        let type_subst: &[(String, String)] = if family { &[] } else { type_subst };
         // [race-198 class-closure]: см. override_maps_scope_enter doc.
         let ovr_saved = self.override_maps_scope_enter();
         let r = self.emit_generic_type_instance_scoped_inner(template, type_subst, mangled);

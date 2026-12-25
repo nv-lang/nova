@@ -508,6 +508,21 @@ struct ResolvedField {
     wire: String,
 }
 
+/// D525 §5: the wire view of the fields of a record for a field descriptor,
+/// from the same `resolve_fields` the serializer and the deserializer read --
+/// one row per declared field: its name, whether it is skipped without a
+/// condition, and the name it has on the wire. A record without fields or
+/// one whose wire contract is refused is an error in the words of that refusal.
+pub(crate) fn field_wire_view(td: &TypeDecl) -> Result<Vec<(String, bool, String)>, String> {
+    let fields = iter_fields(td).ok_or_else(|| format!("`{}` declares no fields", td.name))?;
+    resolve_fields(td, &fields)
+        .map(|(_, rows)| rows.into_iter().map(|r| (r.field.name, r.opts.skip, r.wire)).collect())
+        .map_err(|e| match e {
+            DeriveError::SerdeTagging { message, .. } => message,
+            other => format!("{other:?}"),
+        })
+}
+
 /// Plan 180.1 Ф.1/Ф.10: resolve type + per-field serde options for a record
 /// type and validate the wire contract. Single entry point shared by
 /// `synthesize_serialize`/`synthesize_deserialize`.

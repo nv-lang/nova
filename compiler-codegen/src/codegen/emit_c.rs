@@ -25,6 +25,7 @@ mod variant_ctor_disarm; // #666, see its doc
 mod literal_contains;
 mod sum_placement;
 mod generic_type_instance;
+mod field_family; // D525: a record family and the composition of its specializations
 mod blanket_bindings;
 pub use sum_placement::ValueSumPlan; // Plan 172.14 F.2 A4, see its doc
 mod mono_nominal; // registry 221.1 #895, see its doc
@@ -2425,6 +2426,12 @@ pub struct CEmitter {
     /// context-independent `Raw` carrier, byte-identical to the pre-A1‴ stored string (deferring
     /// re-lowering to read time would re-bind residual type-params under a divergent mono context).
     generic_type_worklist: std::cell::RefCell<Vec<(String, Vec<crate::types::ResolvedType>, String)>>,
+    /// D525: the unit as the checker sees it, when it declares a record family.
+    family_module: Option<std::rc::Rc<Module>>,
+    /// D525: compositions already asked for, by the declaration and the instance.
+    family_composed: HashMap<(Span, String), std::rc::Rc<Vec<RecordField>>>,
+    /// D525: the reverse of the lowerings -- a C name and the type it stands for.
+    family_c_types: std::cell::RefCell<HashMap<String, TypeRef>>,
     /// Plan 48 Ф.3: already-emitted generic type instances (by mangled name).
     emitted_generic_type_instances: HashSet<String>,
     /// Plan 48 Ф.3: methods per generic type template.
@@ -3437,6 +3444,9 @@ impl CEmitter {
             extern_fn_tuple_protos: String::new(),
             generic_type_templates: HashMap::new(),
             generic_type_worklist: std::cell::RefCell::new(Vec::new()),
+            family_module: None,
+            family_composed: HashMap::new(),
+            family_c_types: std::cell::RefCell::new(HashMap::new()),
             emitted_generic_type_instances: HashSet::new(),
             generic_type_methods: HashMap::new(),
             tail_instance_methods: HashMap::new(),
@@ -6183,6 +6193,7 @@ impl CEmitter {
     }
 
     fn emit_module_inner(&mut self, module: &Module) -> Result<(String, Vec<String>), String> {
+        self.note_families(module);
         self.same_thread_types = module.items.iter().filter_map(|item| match item {
             Item::Type(td) if td.attrs.contains(&TypeAttr::ThreadSame) => Some(td.name.clone()),
             _ => None,
@@ -19694,6 +19705,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn emit_type_decl(&mut self, t: &TypeDecl) -> Result<(), String> {
+        // D525: a record family without type parameters is emitted as its composition.
+        let resolved = self.family_decl(t)?;
+        let t = &*resolved;
         // Plan 124.8 V2 (D226 §«codegen» V2 production): value-record
         // (`type X value { ... }`) emits as inline C struct (value type)
         // через emit_value_record_type — symmetric с NamedTuple path
