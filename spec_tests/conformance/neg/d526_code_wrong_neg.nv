@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d526_code_wrong_neg
+
+fn run(code JsCode) -> () {}
+fn main() -> () {
+    // nova:expect E7301 -- CSS cannot be passed to a JavaScript slot
+    run(css! {
+        a {}
+    })
+}

@@ -621,12 +621,9 @@ The program prints one line.
 alice: 42
 ```
 
-## JavaScript text — `js! { … }`
+## Typed source blocks
 
-Under [D513](decisions/03-syntax.md#current-d513), `js! {` opens a multi-line
-string literal of type `str`. The value is JavaScript text as written.
-Oracle and Carina support the literal in the development branch. The target release is provisional.
-The development branch also tests a literal nested in a Nova string interpolation.
+[D526](decisions/03-syntax.md#current-d526) preserves the literal text of [D513](decisions/03-syntax.md#current-d513). The forms `js!`, `css!` and `html!` produce `JsCode`, `CssCode` and `HtmlCode` respectively. Use `.source()` to obtain a string. Casting a string to a code type with `as` reports `E_CODE_LITERAL_CAST`. Version 0.1.19 has only the JavaScript block returning `str`.
 
 Write `js! {` with no space before `!`. After `{`, put only spaces up to the
 end of the line. Start the body on the next line. The compiler does not parse
@@ -656,10 +653,10 @@ fn main() Io -> () {
         b()
       }
     }
-    println(script.byte_len())
+    println(script.source().byte_len())
     println(wrap(js! {
       return n
-    }, 2))
+    }.source(), 2))
 }
 ```
 

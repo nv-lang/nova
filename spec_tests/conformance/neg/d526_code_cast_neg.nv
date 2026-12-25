@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CODE_LITERAL_CAST
+module neg.d526_code_cast_neg
+
+fn run(code JsCode) -> () {}
+fn main() -> () {
+    // nova:expect E_CODE_LITERAL_CAST -- A string cast cannot construct a code literal
+    ro code = "dynamic" as JsCode
+}

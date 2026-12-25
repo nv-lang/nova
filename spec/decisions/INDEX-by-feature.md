@@ -206,7 +206,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D497](02-types.md#current-d497) | — | [D53](02-types.md#current-d53), [D72](02-types.md#current-d72) |
 | [D511](03-syntax.md#current-d511) | [D516](03-syntax.md#current-d516) | [D40](03-syntax.md#current-d40), [D450](02-types.md#current-d450) |
 | [D512](03-syntax.md#current-d512) | [D521](02-types.md#current-d521) | [D43](03-syntax.md#current-d43) |
-| [D513](03-syntax.md#current-d513) | — | — |
+| [D513](03-syntax.md#current-d513) | [D526](03-syntax.md#current-d526) | — |
 | [D514](02-types.md#current-d514) | — | [D30](03-syntax.md#current-d30), [D72](02-types.md#current-d72), [D145](02-types.md#current-d145), [D355](02-types.md#current-d355) |
 | [D515](02-types.md#current-d515) | — | [D72](02-types.md#current-d72) |
 | [D516](03-syntax.md#current-d516) | — | [D40](03-syntax.md#current-d40), [D511](03-syntax.md#current-d511) |
@@ -214,3 +214,4 @@ This index covers decisions tagged for the consolidated specification.
 | [D520](03-syntax.md#current-d520) | [D524](03-syntax.md#current-d524) | [D96](09-tooling.md#current-d96), [D382](02-types.md#current-d382) |
 | [D521](02-types.md#current-d521) | — | [D62](04-effects.md#current-d62), [D482](02-types.md#current-d482), [D485](03-syntax.md#current-d485), [D512](03-syntax.md#current-d512) |
 | [D524](03-syntax.md#current-d524) | — | [D96](09-tooling.md#current-d96), [D105](09-tooling.md#current-d105), [D382](02-types.md#current-d382), [D520](03-syntax.md#current-d520) |
+| [D526](03-syntax.md#current-d526) | — | [D513](03-syntax.md#current-d513) |
