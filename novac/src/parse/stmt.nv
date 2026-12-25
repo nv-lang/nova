@@ -310,12 +310,12 @@ fn Cursor mut @stmt() -> Node {
     // 2026-08-21 novac did not read the form at all, and the refusal that came
     // out said "unknown name" about the USE -- blaming the reader for a form
     // the parser had silently dropped.
-    ro binds_here = @peek() == TokenKind.KwMut || @peek() == TokenKind.KwRo ||
+    ro binds_here = @peek() == TokenKind.KwConst || @peek() == TokenKind.KwMut || @peek() == TokenKind.KwRo ||
         (@peek() == TokenKind.KwConsume &&
          (@peek(skip: 1) == TokenKind.Ident || @peek(skip: 1) == TokenKind.LParen ||
           @peek(skip: 1) == TokenKind.LBrace || @peek(skip: 1) == TokenKind.LBracket))
     if binds_here {
-        // One BindStmt for all three: the first leaf keeps the keyword, C
+        // One BindStmt for all four: the first leaf keeps the keyword, C
         // locals are identical either way (the oracle emits no const). The
         // kind is recorded BEFORE the take: the scope-block door below asks
         // it, and a leaf's kind is not re-read in this layer (the parser
@@ -345,7 +345,7 @@ fn Cursor mut @stmt() -> Node {
         ro opens_pattern = @peek() == TokenKind.LParen || @peek() == TokenKind.LBrace ||
             @peek() == TokenKind.LBracket ||
             (@peek() == TokenKind.Ident && @pattern_head_ahead())
-        if opens_pattern {
+        if opens_pattern && kw_kind != TokenKind.KwConst {
             kids.push(@pattern())
             @push_expected(kids, TokenKind.Assign)
             kids.push(@expr())

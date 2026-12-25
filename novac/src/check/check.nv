@@ -54,7 +54,7 @@ import ../sem.{file_decls, sole_expr_of_unsafe}
 import ../sem.{slice_shape_of}
 // Where an arm keeps its body -- the door the lowering has read for waves.
 import ../sem.{arm_body_at, array_of_lparen_at}
-import ../sem.{is_constexpr, const_init_at}
+import ../sem.{const_init_at}
 import ../types.{TyId, no_ty, is_ty}
 import ../resolve.{FnIndex, FieldIndex}
 
@@ -98,6 +98,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
         Branch { kind, children, .. } => {
             ro depth_before = @loop_depth // restored after the children: see LoopCtl
             mut component_values = false
+            mut const_record_at = -1
             // ONE subject, ONE match (P31 p.2, owner 2026-08-17: "combine
             // several ifs into a match"). The chain this replaces had
             // fourteen `if kind == ...` in a row, each a decision about the
@@ -181,9 +182,10 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // What the walk DOES judge is the partition (D184): a
                     // runtime initializer is not a constant at all.
                     ro at = const_init_at(children)
+                    const_record_at = at
                     // A bracket literal under a WRITTEN `[N]T` is a value, not
                     // an allocation (D27, `@fixed_lit_const`): a constant too.
-                    if at >= 0 && !is_constexpr(children[at], @ctx) && !@fixed_lit_const(children, at) {
+                    if at >= 0 && !@module_constexpr(children[at]) && !@fixed_lit_const(children, at) {
                         @reject_first_leaf_of(children, CONST_NOT_CONSTEXPR_MSG)
                     } else {
                         // Constexpr, or no initializer -- the parser named that.
@@ -205,7 +207,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     // and the partition (D184): a constexpr initializer is
                     // a constant, written `const`.
                     ro at = const_init_at(children)
-                    if at >= 0 && is_constexpr(children[at], @ctx) {
+                    if at >= 0 && @module_constexpr(children[at]) {
                         @reject_first_leaf_of(children, RO_FOR_CONSTEXPR_MSG)
                     } else {
                         // A runtime value, or no initializer: `ro` is right.
@@ -981,7 +983,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // (Any value position of the parent, not only an
                       // initializer: the parent's own gate already admitted
                       // it -- an argument's chain was refused until sweep 6.)
-                      init_pos: (kind == NodeKind.Paren && init_pos) || (kind == NodeKind.IfExpr &&
+                      init_pos: (at == const_record_at && c.kind_of() == NodeKind.RecordCtor) ||
+                                (kind == NodeKind.Paren && init_pos) || (kind == NodeKind.IfExpr &&
                                  at == children.len() - 1 && c.kind_of() == NodeKind.IfExpr) ||
                                 (kind == NodeKind.HandlerOp && at == children.len() - 1))
                 at += 1

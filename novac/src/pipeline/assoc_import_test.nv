@@ -21,3 +21,20 @@ test "an associated value is imported with its type (D200)" {
     ro (r, _) = compile_to_c("fn main() {\n println(Lim.MAX + 1)\n}", std)
     assert(r.len() > 0, "an associated value of a type nobody imported was read")
 }
+
+test "D200 and D184: build a record constant at each read in its declaring unit" {
+    ro head = "type Code value { code int }\n"
+    ro body = "fn read() -> Code => Code.OK\nfn main() {\n ro c = Code.OK\n println(c.code)\n println(Code.OK.code + read().code)\n}"
+    for init in []str.of("{ code: 200 }", "Code { code: 200 }") {
+        ro (d, c) = compile_to_c("${head}const Code.OK Code = ${init}\n${body}", std_decls())
+        assert(d.len() == 0, messages(d))
+        assert(c.contains(".code = ((nova_int)200LL)"), init)
+    }
+    ro (r, bad) = compile_to_c("${head}const Code.OK Code = { typo: 200 }\n${body}", std_decls())
+    assert(r.len() == 1 && bad == "", messages(r))
+    assert(r[0].message.contains("field the type does not declare"), messages(r))
+    ro src = "fn make() -> int => 7\nconst Code.OK Code = { code: make() }\n"
+    ro (n, out) = compile_to_c("${head}${src}${body}", std_decls())
+    assert(n.len() == 1 && out == "", messages(n))
+    assert(n[0].message.contains("E_CONST_NOT_CONSTEXPR"), messages(n))
+}

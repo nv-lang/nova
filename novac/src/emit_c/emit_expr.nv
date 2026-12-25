@@ -390,7 +390,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // recorded only its type, and this arm printed `Type->NAME`.
         match @out.const_of(e.id_of()) {
             Some(row) => {
-                @emit_const_read(row, @out.type_of(e.id_of()))
+                @emit_const_read(row, @out.type_of(e.id_of()), e)
                 return
             }
             None => {

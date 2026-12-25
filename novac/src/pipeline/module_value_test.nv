@@ -181,3 +181,29 @@ export ro NOTYPE = Kind { name: \"c\" }\n")
     ro (dn, _) = compile_to_c("module kb\nimport kc.{NOTYPE}\nfn main() {\n    println(NOTYPE.name)\n}", decls)
     assert(dn.len() >= 1 && messages(dn).contains("unknown name"), messages(dn))
 }
+
+test "D29 and D286: imported methods remain visible through a value receiver chain" {
+    mut decls = std_decls()
+    decls.push("module std.k\nexport type Cfg value { n int }\nexport fn Cfg @scaled(k int) -> Cfg => { n: @n * k }\nexport fn Cfg @twice() -> int => @n * 2\n")
+    ro head = "import std.k.{Cfg}\nfn f(cfg Cfg) -> int => "
+    ro tail = "\nfn main() {\n println(3)\n}"
+    ro (d, c) = compile_to_c("${head}cfg.scaled(2).twice()${tail}", decls)
+    assert(d.len() == 0 && c != "", messages(d))
+    for call in []str.of("cfg.absent()", "cfg.scaled(2).absent()") {
+        ro (bad, out) = compile_to_c("${head}${call}${tail}", decls)
+        assert(bad.len() == 1 && out == "", messages(bad))
+        assert(bad[0].message.contains("no such method"), messages(bad))
+    }
+}
+
+test "D184: local constants follow scope and reject runtime initializers" {
+    ro src = "fn main() {\n const base = 128\n const cap int = base * 2\n if true {\n ro base = 7\n println(base)\n }\n const size = base + cap\n println(size)\n}"
+    ro (d, c) = compile_to_c(src, std_decls())
+    assert(d.len() == 0 && c != "", messages(d))
+    for init in []str.of("get()", "base", "base + 1") {
+        ro bad = "const base = 9\nfn get() -> int => 2\nfn main() {\n ro base = get()\n const n = ${init}\n println(n)\n}"
+        ro (r, out) = compile_to_c(bad, std_decls())
+        assert(r.len() == 1 && out == "", messages(r))
+        assert(r[0].message.contains("E_CONST_NOT_CONSTEXPR"), messages(r))
+    }
+}

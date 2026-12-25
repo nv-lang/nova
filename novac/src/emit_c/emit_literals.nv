@@ -211,6 +211,19 @@ fn Emitter mut @hoist_array_lits(e Node) -> () {
             // `while` or `if` condition with `[]T.new()` died as "never
             // hoisted" (task #23, whole-program emission of novac).
             if e.id_of() != @hoist_root && @lo.ir.local_of_node(e.id_of()) != no_local() { return }
+            // The initializer of a substituted constant is outside the read's
+            // subtree. Build its record at this use, before printing the line.
+            if Some(row) = @out.const_of(e.id_of()) {
+                if Some(init) = @constant_build(row, @out.type_of(e.id_of())) {
+                    @hoist_array_lits(init)
+                    @lit_tmp[raw_node(e.id_of())] = @lit_tmp[raw_node(init.id_of())]
+                    return
+                } else {
+                    // Scalar substitution, fixed array or module cell.
+                }
+            } else {
+                // An ordinary expression.
+            }
             if Some(elems) = array_literal_items(e) {
                 @lit_tmp[raw_node(e.id_of())] = @emit_array_lit(elems, @out.type_of(e.id_of()))
                 return

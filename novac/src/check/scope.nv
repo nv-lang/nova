@@ -46,6 +46,7 @@ type Scope {
     lexical NodeId /// the current lexical binding scope
     binding_site NodeId /// the source site used by pattern-binding recording
     names NameTable /// name -> row in `binds` (NsLocals namespace).
+    constants []bool /// True only for a local const, indexed like binds.
     binds []Binding /// What each binding row holds: its type AND how it was bound.
     /// The undo trail: for every binding made, the row its name pointed at
     /// BEFORE. Leaving a block restores them, which is what makes a block a
@@ -69,7 +70,7 @@ fn Scope.new() -> Scope =>
         fail_row: -1, fail_base: 0, fail_keys: []TyId.new(),
         owner: no_node(), lexical: no_node(), binding_site: no_node(),
         names: NameTable.new(NamespaceId.NsLocals),
-        binds: []Binding.new(),
+        binds: []Binding.new(), constants: []bool.new(),
         mutable_targets: []NodeId.new(), shadowed: []int.new(),
         shadowed_names: []str.new(),
         params_end: 0,
@@ -97,6 +98,7 @@ fn Scope mut @bind(name str, t TyId, mode ParamMode, interrupt_at int, plain boo
     @shadowed_names.push(name)
     @shadowed.push(@names.find(name))
     @names.put(name, @binds.len())
+    @constants.push(false)
     @binds.push(Binding { type_id: t, mode, interrupt_at, plain })
 }
 
@@ -209,4 +211,12 @@ fn Scope @mode_of_name(name str) -> ParamMode {
     ro row = @names.find(name)
     assert(row >= 0, "check: mode of an unbound name - resolve is check's ground")
     @binds[row].mode
+}
+
+/// Mark the newly bound row only. A refused declaration can leave the
+/// previous binding visible and must never turn it into a constant.
+fn Scope mut @mark_constant(name str, before int) -> () {
+    ro row = @row_of(name)
+    if row < before { return }
+    @constants[row] = true
 }

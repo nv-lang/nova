@@ -44,7 +44,15 @@ import ../sem.{payload_as_seen}
 fn Checker mut @type_bind(st Node) -> () {
     ro site = @scope.binding_site
     @scope.binding_site = st.id_of()
+    ro kids = branch_children(st)
+    ro before = @scope.row_count()
+    ro constant = @check_local_constant(kids)
     @type_bind_by_init(st)
+    if constant {
+        @scope.mark_constant(leaf_text(kids[1]), before)
+    } else {
+        // Runtime bindings keep the default flag.
+    }
     @note_embed_copy(st)
     @scope.binding_site = site
 }

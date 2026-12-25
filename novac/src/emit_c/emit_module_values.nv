@@ -18,9 +18,9 @@
 
 module novac.emit_c
 
-import ../tree.{Node}
+import ../tree.{Node, raw_node}
 import ../sem.{c_type, module_value_c_name, module_value_init_c_name, ConstRow, raw_crow, ConstDef, const_init_at}
-import ../sem.{literal_elems, branch_children}
+import ../sem.{literal_elems, branch_children, is_printer_build_kind}
 import ../types.{TyId, is_ty}
 import ../diag.{ice}
 import ../lower.{FnBuilder}
@@ -31,7 +31,7 @@ import ../lower.{FnBuilder}
 /// door for both read shapes, so the two cannot print a constant two ways.
 /// `ty` is the type the checker recorded on the reading node: a fixed array
 /// there sends a constant of the integer-literal shape to `@emit_fixed_const`.
-fn Emitter mut @emit_const_read(row ConstRow, ty TyId) -> () {
+fn Emitter mut @emit_const_read(row ConstRow, ty TyId, use_site Node) -> () {
     ro cd = @ctx.consts.rows[raw_crow(row)]
     if cd.once {
         ro key = if @reach.cells.contains(raw_crow(row)) { cell_key(cd) } else { cd.name }
@@ -39,6 +39,10 @@ fn Emitter mut @emit_const_read(row ConstRow, ty TyId) -> () {
     } else if is_ty(@fixed_of(ty)) && cd.init.len() > 0 &&
               literal_elems(branch_children(cd.init[0])).len() == @ctx.tys.fixed_len(@fixed_of(ty)) {
         @emit_fixed_const(cd.init[0], @fixed_of(ty))
+    } else if @constant_build(row, ty).is_some() {
+        ro tmp = @lit_tmp[raw_node(use_site.id_of())]
+        assert(tmp != "", "emit: record constant read without a temporary")
+        @body.append(tmp)
     } else if cd.init.len() > 0 {
         @emit_expr(cd.init[0])
     } else {
@@ -174,4 +178,20 @@ fn append_init(mut s StringBuilder, key str) -> () {
     ro c = module_value_c_name(key)
     s.append("    nova_gc_add_root(&${c}, (char*)(&${c}) + sizeof(${c}));\n")
     s.append("    ${c} = ${module_value_init_c_name(key)}();\n")
+}
+
+/// Follow local constant aliases to a record built at each read (D184).
+/// A handed declaration has no initializer identity in this unit. A module
+/// value has a cell, and a fixed array has its own literal substitution.
+fn Emitter @constant_build(row ConstRow, ty TyId) -> Option[Node] {
+    if is_ty(@fixed_of(ty)) { return None }
+    mut at = row
+    for _ in 0..@ctx.consts.rows.len() {
+        ro cd = @ctx.consts.rows[raw_crow(at)]
+        if cd.once || cd.origin >= 0 || cd.init.len() == 0 { return None }
+        ro init = cd.init[0]
+        if is_printer_build_kind(init.kind_of()) { return Some(init) }
+        at = @out.const_of(init.id_of())?
+    }
+    None
 }

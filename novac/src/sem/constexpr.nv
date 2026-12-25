@@ -29,6 +29,14 @@ import ../lex.{Token, TokenKind}
 import ../names.{NameTable, NamespaceId}
 import ../builtins.{is_bool_literal, BOOL_TYPE_NAME, INT_TYPE_NAME}
 
+/// A visible row shadows module names even if it is a runtime binding.
+/// The module pass has no local rows and never asks the name table.
+#realtime nogc
+fn constexpr_row(names NameTable, flags []bool, name str) -> int {
+    if flags.len() == 0 { return -1 }
+    names.find(name)
+}
+
 /// Is `e` constexpr-eligible (D184 / D199)? The spec's list and nothing else:
 /// a literal of a primitive type; arithmetic, bitwise or comparison over
 /// constexpr operands (unary included), and an `as` between primitives
@@ -38,50 +46,54 @@ import ../builtins.{is_bool_literal, BOOL_TYPE_NAME, INT_TYPE_NAME}
 /// an ALLOCATION (a `[...]` array literal is a Vec on the heap, so it is never
 /// constexpr, whatever its elements), a tuple literal (not in the list), a
 /// module VALUE (`ro`), an interpolated string.
-export fn is_constexpr(e Node, ctx Ctx) -> bool {
+export fn is_constexpr(e Node, ctx Ctx, names NameTable, flags []bool) -> bool {
     ro k = e.kind_of()
     if k == NodeKind.Lit { return true }
     if k == NodeKind.Name {
         ro n = expr_leaf_name(e)
+        ro local = constexpr_row(names, flags, n)
+        if local >= 0 { return flags[local] }
         // `true` / `false` are LITERALS (D184's list) that the tree reads as
         // names: until registry 1604 every `const` of a bool -- `const D = true
         // as u8` (D54 amendment 2026-10-01 point 1), `const F = false` -- was
         // refused as needing the runtime.
         return is_bool_literal(n) || names_a_constant(n, ctx) || names_a_variant(n, ctx)
     }
-    if k == NodeKind.FieldAccess { return qualified_constexpr(e, ctx) }
+    if k == NodeKind.FieldAccess { return qualified_constexpr(e, ctx, names, flags) }
     if k == NodeKind.Paren || k == NodeKind.Unary || k == NodeKind.Bin || k == NodeKind.Cast {
-        return expr_children_constexpr(e, ctx)
+        return expr_children_constexpr(e, ctx, names, flags)
     }
-    if k == NodeKind.RecordCtor { return record_fields_constexpr(e, ctx) }
-    if k == NodeKind.Call { return variant_ctor_constexpr(e, ctx) }
+    if k == NodeKind.RecordCtor { return record_fields_constexpr(e, ctx, names, flags) }
+    if k == NodeKind.Call { return variant_ctor_constexpr(e, ctx, names, flags) }
     false
 }
 
 /// Every EXPRESSION child is constexpr. Leaves (operators, punctuation) and
 /// non-expression branches (the type after `as`) are not values and are not
 /// asked; a named argument is asked for its value.
-fn expr_children_constexpr(e Node, ctx Ctx) -> bool {
+fn expr_children_constexpr(e Node, ctx Ctx, names NameTable, flags []bool) -> bool {
     for c in branch_children(e) {
         if c.kind_of() == NodeKind.LeafNode { continue }
         if c.kind_of() == NodeKind.NamedArg {
-            if !expr_children_constexpr(c, ctx) { return false }
+            if !expr_children_constexpr(c, ctx, names, flags) { return false }
             continue
         }
         if !is_expr_kind(c.kind_of()) { continue }
-        if !is_constexpr(c, ctx) { return false }
+        if !is_constexpr(c, ctx, names, flags) { return false }
     }
     true
 }
 
 /// `Type.NAME`: a qualified CONSTANT, or a payload-less VARIANT named through
 /// its sum (`Fam.FInt`). A field of a value (`p.x`) is neither.
-fn qualified_constexpr(e Node, ctx Ctx) -> bool {
+fn qualified_constexpr(e Node, ctx Ctx, names NameTable, flags []bool) -> bool {
     ro kids = branch_children(e)
     if kids.len() < 3 { return false }
     if kids[0].kind_of() != NodeKind.Name { return false }
     if kids[2].kind_of() != NodeKind.LeafNode { return false }
     ro head = expr_leaf_name(kids[0])
+    ro local = constexpr_row(names, flags, head)
+    if local >= 0 { return false }
     ro member = leaf_text(kids[2])
     if names_a_constant("${head}.${member}", ctx) { return true }
     names_a_type(head, ctx) && names_a_variant(member, ctx)
@@ -89,31 +101,36 @@ fn qualified_constexpr(e Node, ctx Ctx) -> bool {
 
 /// A call is constexpr only as a SUM-TYPE CONSTRUCTOR of constexpr arguments
 /// (`Pair(1, 2)`, `Fam.Pair(1, 2)`); a call to a function is runtime work.
-fn variant_ctor_constexpr(e Node, ctx Ctx) -> bool {
+fn variant_ctor_constexpr(e Node, ctx Ctx, names NameTable, flags []bool) -> bool {
     ro kids = branch_children(e)
     if kids.len() == 0 { return false }
-    if !callee_is_variant(kids[0], ctx) { return false }
+    if !callee_is_variant(kids[0], ctx, names, flags) { return false }
     mut i = 0
     for c in kids {
         i += 1
         if i == 1 { continue }
         if c.kind_of() == NodeKind.LeafNode { continue }
         if c.kind_of() == NodeKind.NamedArg {
-            if !expr_children_constexpr(c, ctx) { return false }
+            if !expr_children_constexpr(c, ctx, names, flags) { return false }
             continue
         }
         if !is_expr_kind(c.kind_of()) { continue }
-        if !is_constexpr(c, ctx) { return false }
+        if !is_constexpr(c, ctx, names, flags) { return false }
     }
     true
 }
 
 /// Does this callee name a sum-type CONSTRUCTOR -- bare (`Pair`) or through
 /// its sum (`Fam.Pair`)? Any other callee is a function: not constexpr.
-fn callee_is_variant(callee Node, ctx Ctx) -> bool {
-    if callee.kind_of() == NodeKind.Name { return names_a_variant(expr_leaf_name(callee), ctx) }
+fn callee_is_variant(callee Node, ctx Ctx, names NameTable, flags []bool) -> bool {
+    if callee.kind_of() == NodeKind.Name {
+        ro n = expr_leaf_name(callee)
+        return constexpr_row(names, flags, n) < 0 && names_a_variant(n, ctx)
+    } else {
+        // A qualified variant is checked below.
+    }
     if callee.kind_of() == NodeKind.FieldAccess {
-        return qualified_constexpr(callee, ctx) && !names_a_constant_path(callee, ctx)
+        return qualified_constexpr(callee, ctx, names, flags) && !names_a_constant_path(callee, ctx)
     }
     false
 }
@@ -121,7 +138,7 @@ fn callee_is_variant(callee Node, ctx Ctx) -> bool {
 /// A record literal: every field value constexpr, no spread. The type name at
 /// its head is not a value and is not asked; a SHORTHAND field (`{ name }`)
 /// reads the binding of that name, which must be a constant.
-fn record_fields_constexpr(e Node, ctx Ctx) -> bool {
+fn record_fields_constexpr(e Node, ctx Ctx, names NameTable, flags []bool) -> bool {
     for c in branch_children(e) {
         if c.kind_of() == NodeKind.CtorSpread { return false }
         if c.kind_of() != NodeKind.CtorField { continue }
@@ -130,9 +147,14 @@ fn record_fields_constexpr(e Node, ctx Ctx) -> bool {
         for f in fk {
             if f.kind_of() == NodeKind.LeafNode { continue }
             has_value = true
-            if !is_constexpr(f, ctx) { return false }
+            if !is_constexpr(f, ctx, names, flags) { return false }
         }
-        if !has_value && fk.len() > 0 && !names_a_constant(leaf_text(fk[0]), ctx) { return false }
+        if has_value || fk.len() == 0 { continue }
+        ro name = leaf_text(fk[0])
+        ro local = constexpr_row(names, flags, name)
+        if local >= 0 {
+            if !flags[local] { return false }
+        } else if !names_a_constant(name, ctx) { return false }
     }
     true
 }

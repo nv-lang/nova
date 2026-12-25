@@ -24,7 +24,7 @@ module novac.check
 import ../tree.{Node, NodeKind, is_node}
 import ../lex.{TokenKind}
 import ../sem.{ConstRow, raw_crow, const_init_at, const_type_at, ty_of_type_ref, leaf_kind, ty_source_name}
-import ../sem.{is_const_int_expr, branch_children}
+import ../sem.{is_constexpr, is_const_int_expr, branch_children}
 import ../sem.{literal_elems, leaf_text, prim_row_of}
 import ../diag.{ice}
 import ../types.{TyId, no_ty, is_ty}
@@ -226,3 +226,16 @@ fn Checker mut @written_const_type(kids []Node) -> TyId {
     ty_of_type_ref(kids, at, no_ty(), []str.new(), []TyId.new(), @ctx.types, @ctx.defs, @ctx.tys)
 }
 
+
+/// Module constants never see the current local bindings.
+fn Checker @module_constexpr(e Node) -> bool =>
+    is_constexpr(e, @ctx, @scope.names, []bool.new())
+
+/// D184 allows a local const only when all operands are compile-time
+/// values. Look up names before entering the new binding (shadowing).
+fn Checker mut @check_local_constant(kids []Node) -> bool {
+    if kids.len() < 4 || leaf_kind(kids[0]) != TokenKind.KwConst { return false }
+    if is_constexpr(kids[kids.len() - 1], @ctx, @scope.names, @scope.constants) { return true }
+    @reject_first_leaf_of(kids, CONST_NOT_CONSTEXPR_MSG)
+    false
+}
