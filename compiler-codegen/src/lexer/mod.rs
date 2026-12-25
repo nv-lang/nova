@@ -201,16 +201,28 @@ impl<'a> Lexer<'a> {
                     TokenKind::Plus
                 }
             },
-            b'*' => match self.peek_at(1) {
-                Some(b'=') => {
+            b'*' => {
+                // D483 §3: the deref postfix is a WHOLE lexeme — a run of N
+                // `*` immediately followed by `.` (`*.`, `**.`, `***.`), no
+                // whitespace inside. A run NOT followed by `.` keeps the old
+                // spellings (`*=` / bare `*`), so `p * x` still lexes a bare
+                // Star and `x * .5` still reaches the parser's refusal of a
+                // leading-dot operand (no such literal exists, D483 §3a).
+                let mut stars = 1usize;
+                while self.peek_at(stars) == Some(b'*') {
+                    stars += 1;
+                }
+                if self.peek_at(stars) == Some(b'.') {
+                    self.pos += stars + 1;
+                    TokenKind::StarDot(stars)
+                } else if stars == 1 && self.peek_at(1) == Some(b'=') {
                     self.pos += 2;
                     TokenKind::StarEq
-                }
-                _ => {
+                } else {
                     self.pos += 1;
                     TokenKind::Star
                 }
-            },
+            }
             b'/' => match self.peek_at(1) {
                 Some(b'=') => {
                     self.pos += 2;

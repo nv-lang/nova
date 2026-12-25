@@ -24,6 +24,6 @@ fn D387Box mut @peek(v int) -> () { @n = v }
 test "rejects the mut-arity overload of a ro/mut overload pair through a readonly pointer" {
     mut b = D387Box { n: 5 }
     ro p *D387Box = &b
-    p.peek(99)
+    p*.peek(99)
     assert(b.n == 99)
 }

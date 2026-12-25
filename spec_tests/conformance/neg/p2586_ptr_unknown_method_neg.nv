@@ -1,39 +1,46 @@
 // Registry 221.1 №2586 (D216 §5, plan 174.5 "everything through methods") — a method
-// a raw pointer does not have is a checker error (E_UNKNOWN_METHOD). A pointer answers
-// the operations of D216 and, through the one-level auto-deref, the methods of its
-// pointee. Before the fix `nova check` was green: on `*()` the emitter had no arm for
-// the name and wrote `NULL`, so `if p.is_null()` was constant false and a null pointer
-// printed "nonnull"; on `*u8` it wrote `p->is_null()` and only the C compiler refused.
+// a raw pointer does not have is a checker error. Under D483 the rule is spelled
+// through TWO channels. Pointer channel: the pointer's own member set is the D216
+// primitives only, so `p.is_null()` is `E_POINTER_AUTODEREF_REMOVED` — the pointer
+// no longer answers methods it does not have. Pointee channel: through the glued
+// postfix `p*.` the pointee's own member rules apply, and a method the pointee does
+// not have is `E_UNKNOWN_METHOD` (`*u8` sites below). Before the original fix
+// `nova check` was green: on `*()` the emitter had no arm for the name and wrote
+// `NULL`, so `if p.is_null()` was constant false and a null pointer printed
+// "nonnull"; on `*u8` it wrote `p->is_null()` and only the C compiler refused.
 // Same on 0.1.18. Positive half: p2586_ptr_methods_pos.nv.
+// The `*()` sites are spelled on the pointer channel: through `p*.` a unit pointee's
+// own member verdict is silent today (a direct `u.m()` on a unit value is silent
+// the same way — pre-existing gap, filed in 221.1; D483 does not change it).
 // EXPECT_COMPILE_ERROR E_UNKNOWN_METHOD
 
 module neg.p2586_ptr_unknown_method_neg
 
 fn unit_pointer(p *()) {
-    // nova:expect E_UNKNOWN_METHOD -- a null test is `p == (0 as *())`
+    // nova:expect E_POINTER_AUTODEREF_REMOVED -- the pointer itself has no such method; a null test is `p == (0 as *())`
     if p.is_null() { print("null") }
-    // nova:expect E_UNKNOWN_METHOD -- any other name is judged the same way
+    // nova:expect E_POINTER_AUTODEREF_REMOVED -- any other name is judged the same way
     if p.zzz_no_such_method() { print("null") }
 }
 
 fn byte_pointer(p *u8) {
     // nova:expect E_UNKNOWN_METHOD -- in a condition
-    if p.is_null() { print("null") }
+    if p*.is_null() { print("null") }
     // nova:expect E_UNKNOWN_METHOD -- as a value
-    ro zzz = p.zzz_no_such_method()
+    ro zzz = p*.zzz_no_such_method()
     // nova:expect E_UNKNOWN_METHOD -- negated
-    if !p.is_null() { print("nonnull") }
+    if !p*.is_null() { print("nonnull") }
     print(zzz)
 }
 
 fn negated_unit(p *()) {
-    // nova:expect E_UNKNOWN_METHOD -- `!` does not hide the call
+    // nova:expect E_POINTER_AUTODEREF_REMOVED -- `!` does not hide the call
     if !p.zzz_no_such_method() { print("nonnull") }
 }
 
 fn mutable_pointer(p *mut u8) {
     // nova:expect E_UNKNOWN_METHOD -- the pointee modifier is not a new method set
-    ro isn = p.is_null()
+    ro isn = p*.is_null()
     print(isn)
 }
 

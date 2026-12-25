@@ -3434,6 +3434,10 @@ fn expr_contains_invalidating_call_for(
         | ExprKind::As(e, _) | ExprKind::Is(e, _) | ExprKind::Unary { operand: e, .. } => {
             expr_contains_invalidating_call_for(e, fname, ipa)
         }
+        // D483: the `p*.` deref place walks through its root.
+        ExprKind::PtrDeref { obj: e, .. } => {
+            expr_contains_invalidating_call_for(e, fname, ipa)
+        }
         ExprKind::Coalesce(a, b) | ExprKind::Binary { left: a, right: b, .. } => {
             expr_contains_invalidating_call_for(a, fname, ipa)
                 || expr_contains_invalidating_call_for(b, fname, ipa)
@@ -3629,6 +3633,8 @@ fn expr_contains_write_to(e: &Expr, fname: &str) -> bool {
         ExprKind::Try(e) | ExprKind::Bang(e) | ExprKind::RefArg(e) | ExprKind::Member { obj: e, .. }
         | ExprKind::TurboFish { base: e, .. } | ExprKind::As(e, _) | ExprKind::Is(e, _)
         | ExprKind::Unary { operand: e, .. } => expr_contains_write_to(e, fname),
+        // D483: the `p*.` deref place walks through its root.
+        ExprKind::PtrDeref { obj: e, .. } => expr_contains_write_to(e, fname),
         ExprKind::Coalesce(a, b) | ExprKind::Binary { left: a, right: b, .. } => {
             expr_contains_write_to(a, fname) || expr_contains_write_to(b, fname)
         }
@@ -3791,6 +3797,8 @@ fn expr_contains_call(e: &Expr) -> bool {
         ExprKind::Try(e) | ExprKind::Bang(e) | ExprKind::RefArg(e) | ExprKind::Member { obj: e, .. }
         | ExprKind::TurboFish { base: e, .. } | ExprKind::As(e, _) | ExprKind::Is(e, _)
         | ExprKind::Unary { operand: e, .. } => expr_contains_call(e),
+        // D483: the `p*.` deref place walks through its root.
+        ExprKind::PtrDeref { obj: e, .. } => expr_contains_call(e),
         ExprKind::Coalesce(a, b) | ExprKind::Binary { left: a, right: b, .. } => {
             expr_contains_call(a) || expr_contains_call(b)
         }
@@ -4221,6 +4229,8 @@ fn analyze_expr_children(e: &Expr, fields: &HashMap<String, FieldKind>, a: &mut 
             }
         }
         ExprKind::Member { obj, .. } => analyze_expr(obj, fields, a),
+        // D483: the `p*.` deref place analyzes through its root.
+        ExprKind::PtrDeref { obj, .. } => analyze_expr(obj, fields, a),
         ExprKind::Index { obj, index } => {
             analyze_expr(obj, fields, a);
             analyze_expr(index, fields, a);
@@ -4527,6 +4537,8 @@ fn scan_expr(e: &Expr, fields: &HashMap<String, FieldKind>, out: &mut HashSet<St
             }
         }
         ExprKind::Member { obj, .. } => scan_expr(obj, fields, out),
+        // D483: the `p*.` deref place scans through its root.
+        ExprKind::PtrDeref { obj, .. } => scan_expr(obj, fields, out),
         ExprKind::Index { obj, index } => {
             scan_expr(obj, fields, out);
             scan_expr(index, fields, out);
@@ -5830,6 +5842,8 @@ fn rewrite_expr_children(e: &mut Expr, replace_map: &HashMap<String, String>) {
             }
         }
         ExprKind::Member { obj, .. } => rewrite_expr(obj, replace_map),
+        // D483: the `p*.` deref place rewrites through its root.
+        ExprKind::PtrDeref { obj, .. } => rewrite_expr(obj, replace_map),
         ExprKind::Index { obj, index } => {
             rewrite_expr(obj, replace_map);
             rewrite_expr(index, replace_map);
@@ -6389,6 +6403,10 @@ fn licm_expr(
         | ExprKind::Unary { operand: e, .. } => {
             licm_expr(e, fields, cfg, local_names, hoist_count, ipa);
         }
+        // D483: the `p*.` deref place is walked, never hoisted itself.
+        ExprKind::PtrDeref { obj: e, .. } => {
+            licm_expr(e, fields, cfg, local_names, hoist_count, ipa);
+        }
         ExprKind::Coalesce(a, b) | ExprKind::Binary { left: a, right: b, .. } => {
             licm_expr(a, fields, cfg, local_names, hoist_count, ipa);
             licm_expr(b, fields, cfg, local_names, hoist_count, ipa);
@@ -6919,6 +6937,8 @@ fn expr_contains_spawn(e: &Expr) -> bool {
         ExprKind::Try(e) | ExprKind::Bang(e) | ExprKind::RefArg(e) | ExprKind::Member { obj: e, .. }
         | ExprKind::TurboFish { base: e, .. } | ExprKind::As(e, _) | ExprKind::Is(e, _)
         | ExprKind::Unary { operand: e, .. } => expr_contains_spawn(e),
+        // D483: the `p*.` deref place walks through its root.
+        ExprKind::PtrDeref { obj: e, .. } => expr_contains_spawn(e),
         ExprKind::Coalesce(a, b) | ExprKind::Binary { left: a, right: b, .. } => {
             expr_contains_spawn(a) || expr_contains_spawn(b)
         }

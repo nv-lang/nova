@@ -245,6 +245,8 @@ impl<'a> Analyzer<'a> {
                 self.mark_address_taken_path(parts);
             }
             ExprKind::Member { obj, .. } => self.walk_expr(cur, recv, obj),
+            // D483: the `p*.` deref place walks through its root.
+            ExprKind::PtrDeref { obj, .. } => self.walk_expr(cur, recv, obj),
             ExprKind::Index { obj, index } => {
                 self.walk_expr(cur, recv, obj);
                 self.walk_expr(cur, recv, index);

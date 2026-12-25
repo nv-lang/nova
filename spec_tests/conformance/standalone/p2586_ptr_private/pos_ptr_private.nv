@@ -7,9 +7,9 @@ module p2586_ptr_private.pos_ptr_private
 
 import lib.{Ticket, TAlias, TOwned, read_private, inside}
 
-fn named(p *Ticket) -> int => p.token_of()
-fn alias_ptr(a *TAlias) -> int => a.token_of()
-fn alias_own(o *TOwned) -> int => o.own() + o.token_of()
+fn named(p *Ticket) -> int => p*.token_of()
+fn alias_ptr(a *TAlias) -> int => a*.token_of()
+fn alias_own(o *TOwned) -> int => o*.own() + o*.token_of()
 fn namesake() -> int => read_private()
 
 fn pointer_read(p *Ticket) -> Ticket {

@@ -755,6 +755,8 @@ impl DesugarCtx {
             }
             ExprKind::Unary { operand, .. } => self.desugar_expr(operand),
             ExprKind::Member { obj, .. } => self.desugar_expr(obj),
+            // D483: the `p*.` deref place desugars through its root.
+            ExprKind::PtrDeref { obj, .. } => self.desugar_expr(obj),
             ExprKind::Index { obj, index } => {
                 self.desugar_expr(obj);
                 self.desugar_expr(index);

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D483 §1 (ro/mut rules unchanged): `p*.field = v` writes THROUGH the
+// pointer, so it requires the `*mut T` opt-in — a readonly pointee
+// (`ro` source, inferred `*T`) is not writable.
+// EXPECT_COMPILE_ERROR E_POINTER_RO_ASSIGN
+
+module neg.d483_ro_assign_neg
+
+type Counter { n int }
+
+fn main() Io -> () {
+    ro src = Counter { n: 3 }
+    ro p = &src
+    // nova:expect E_POINTER_RO_ASSIGN -- `p*.n = v` writes through a `*T`; needs `*mut T`
+    p*.n = 1
+    println("n=${src.n}")
+}

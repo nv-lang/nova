@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D483 §2 (acceptance): a type with a method of the SAME NAME as a pointer
+// primitive. `p.read()` stays the pointer primitive (copies the whole Pt);
+// `p*.read()` is the pointee's own `@read`. The two spellings are DIFFERENT
+// calls — adding a method to your own type can no longer silently change a
+// far-away pointer call's meaning.
+// EXPECT_STDOUT prim=1
+// EXPECT_STDOUT target=777
+
+module standalone.d483_same_name_read_pos
+
+type Pt { x int, y int }
+
+fn Pt @read() -> int => 777
+
+fn main() Io -> () {
+    mut pt = Pt { x: 1, y: 2 }
+    ro p = &pt
+    // `p.read()` — the pointer primitive: a copy of the Pt value, NOT 777.
+    ro prim = p.read()
+    println("prim=${prim.x}")
+    // `p*.read()` — the pointee's own method.
+    ro target = p*.read()
+    println("target=${target}")
+}

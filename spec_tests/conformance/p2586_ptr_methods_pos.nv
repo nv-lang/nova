@@ -2,7 +2,8 @@
 // everything a raw pointer DOES answer stays legal under the unknown-method gate.
 // (1) the null test of D216 is `==` against a null pointer; (2) every operation of
 // D216 keeps its name on a `*u8` / `*mut u8` receiver; (3) a pointee's own methods
-// are reached through the one-level auto-deref (D216 §5, the №387 family).
+// are reached through the glued deref postfix `p*.` (D216 §5 as amended by D483 —
+// auto-deref removed; the №387 family).
 module spec_tests.conformance
 
 type P2586Counter { n int }
@@ -51,7 +52,7 @@ test "the D216 operations and the pointee's methods stay legal on a pointer rece
     mut c = P2586Counter { n: 1 }
     ro p *P2586Counter = &c
     mut q *mut P2586Counter = &c
-    q.bump()
-    assert(p.get() == 2)
+    q*.bump()
+    assert(p*.get() == 2)
     assert(c.n == 2)
 }

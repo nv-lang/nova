@@ -9945,6 +9945,8 @@ impl<'a> TypeCheckCtx<'a> {
                 self.walk_expr(b, gs, errors);
             }
             ExprKind::Member { obj, .. } => self.walk_expr(obj, gs, errors),
+            // D483: the `p*.` deref place walks through its root.
+            ExprKind::PtrDeref { obj, .. } => self.walk_expr(obj, gs, errors),
             ExprKind::Index { obj, index } => {
                 self.walk_expr(obj, gs, errors);
                 self.walk_expr(index, gs, errors);
@@ -13447,15 +13449,33 @@ impl<'a> TypeCheckCtx<'a> {
                 // "not this window" split as №377/№349/№353/№35x in the
                 // registry).
                 if let ExprKind::Member { obj, name } = &func.kind {
-                    if !matches!(
-                        name.as_str(),
-                        "write" | "write_at" | "write_unaligned" | "write_volatile"
-                            | "write_consume" | "write_consume_at"
-                            | "copy_from" | "copy_from_nonoverlapping"
-                            // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
-                            | "zero_elements" | "fill_bytes"
-                    ) {
-                        if let Some(ty) = self.infer_expr_type(obj, scope) {
+                    // D483: the receiver may be the glued deref postfix
+                    // (`p*.m()`) — the pointer lives one node down
+                    // (`PtrDeref.obj`), and this L3 gate is a property of
+                    // THAT pointer's type, not of the pointee the checker
+                    // now judges the call against. For a deref'd receiver the
+                    // write-family exclusion below does NOT apply either:
+                    // those names name the POINTEE's own methods there (the
+                    // pointer primitives stay on `p.`, covered by the
+                    // `.write()`-family gate above), so a mut-receiver
+                    // `.write()` of the target through a readonly pointer is
+                    // this gate's business.
+                    let gate_obj = match &obj.kind {
+                        ExprKind::PtrDeref { obj: inner, .. } => inner.as_ref(),
+                        _ => obj.as_ref(),
+                    };
+                    let deref_recv = matches!(&obj.kind, ExprKind::PtrDeref { .. });
+                    if deref_recv
+                        || !matches!(
+                            name.as_str(),
+                            "write" | "write_at" | "write_unaligned" | "write_volatile"
+                                | "write_consume" | "write_consume_at"
+                                | "copy_from" | "copy_from_nonoverlapping"
+                                // D216 bulk memory operations (plan 174.5, Oracle 0.1.12).
+                                | "zero_elements" | "fill_bytes"
+                        )
+                    {
+                        if let Some(ty) = self.infer_expr_type(gate_obj, scope) {
                             if let Some(false) = pointee_is_writable(&ty) {
                                 if let Some(TypeRef::Named { path, .. }) = pointee_named_type(&ty) {
                                     if let Some(pointee_name) = path.last() {
@@ -15224,6 +15244,16 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             ExprKind::Member { obj, name } => {
+                // D483 §3a/§4.2: a `p*.` postfix's star count must equal the
+                // receiver's pointer depth — one star per level; too many or
+                // too few is an error, not a silent no-op. Checked here (the
+                // member name is available, so the hint can spell the exact
+                // form) between the receiver walk and the member judgment;
+                // on a mismatch the judgment below naturally stays silent
+                // (the deref'd receiver infers to nothing).
+                if let ExprKind::PtrDeref { obj: deref_obj, stars } = &obj.kind {
+                    self.check_deref_star_count(deref_obj, *stars, name, e.span, scope, errors);
+                }
                 let is_call_func = self.in_call_func.replace(false);
                 self.f1_expr(obj, gs, scope, errors);
                 // Plan 172.1 U.4.4: thread the Member expr's `ExprId` so the
@@ -15259,6 +15289,25 @@ impl<'a> TypeCheckCtx<'a> {
                 // «Member int = недоверие» и ронял ~1300 ЧЕСТНЫХ int-полей в legacy.
                 // Незарезолвленный Member теперь БЕЗ аннотации → legacy-навигация;
                 // канал содержит только доверенные типы, guard у потребителя снят.
+            }
+            ExprKind::PtrDeref { obj, .. } => {
+                // D483: the glued `*.` postfix deref place — produced only by
+                // the parser's StarDot postfix, only as a Member's `obj`. The
+                // star count itself is judged by `check_deref_star_count` in
+                // the Member arm above (the member name lives there); this
+                // arm walks the receiver and, when the count matches, records
+                // the POINTEE type for codegen (Channel 2) — the member
+                // access / method call on top resolves against it like any
+                // ordinary record receiver.
+                self.f1_expr(obj, gs, scope, errors);
+                if e.id.is_set() {
+                    if let Some(tr) = self.infer_expr_type(e, scope) {
+                        if !typeref_mentions_any(&tr, gs) {
+                            let rt = ResolvedType::from_type_ref(&tr);
+                            self.resolved_types_buf.borrow_mut().insert(e.id, rt);
+                        }
+                    }
+                }
             }
             ExprKind::Index { obj, index } => {
                 // №367 (window p375-ptr2, D216/174.5 read-parity): consume
@@ -20077,6 +20126,10 @@ impl<'a> TypeCheckCtx<'a> {
             ExprKind::SelfAccess => self.current_recv_is_mut.get(),
             ExprKind::Member { obj, .. } => self.expr_mode_axis_mutable_place(obj),
             ExprKind::Index { obj, .. } => self.expr_mode_axis_mutable_place(obj),
+            // D483: a `p*.` deref chain inherits its root binding's axis,
+            // like a Member/Index chain (the pointee WRITE capability itself
+            // is the pointer's own L3 axis, judged separately).
+            ExprKind::PtrDeref { obj, .. } => self.expr_mode_axis_mutable_place(obj),
             _ => false,
         }
     }
@@ -20797,9 +20850,20 @@ impl<'a> TypeCheckCtx<'a> {
                         // as on a named local, including protocol projections.
                         // D239: a free function may spell its result as
                         // []T while the equivalent method returns Vec[T].
-                        let owner = match t.strip_modifiers() {
+                        // №2586/D483 migration find: judge the ALIASED type,
+                        // not the alias spelling. A receiver whose channel type
+                        // is an alias (`p *TAlias`, spelled through to
+                        // `Ticket`) owns no methods itself, so the old
+                        // name-based `needs_check` was always false and the
+                        // filter refused the receiver outright — the call
+                        // shipped to codegen unchecked, and a PRIVATE method
+                        // of the aliased type stayed silently callable across
+                        // the module boundary (the visibility verdict the
+                        // direct value call gets never spoke).
+                        let spelled = self.spell_through_aliases(t);
+                        let owner = match spelled.strip_modifiers() {
                             TypeRef::Array(..) => Some("Vec"),
-                            _ => Self::typeref_named_base(t),
+                            _ => Self::typeref_named_base(&spelled),
                         };
                         let needs_check = owner
                             .and_then(|n| self.method_overloads(n, method_name))
@@ -20808,14 +20872,29 @@ impl<'a> TypeCheckCtx<'a> {
                                     || !f.generics.is_empty()
                                     || !self.sig.method_visible_from(f, span.file_id)
                             }));
+                        // Plan 279 P31: the ALIAS'S OWN method of that name wins —
+                        // such a call must be judged on the alias's own
+                        // declaration, not dropped by this filter. D483 migration
+                        // find: `o*.own()` on `*TOwned` (own declared on the alias)
+                        // otherwise reaches the C-level name dispatch, which keys
+                        // by the receiver's C type — the alias identity is lost
+                        // there (`Nova_Ticket*`), and the alias's own method is
+                        // unreachable or refused against the spelled base type.
+                        let alias_own_declares = match t.strip_modifiers() {
+                            TypeRef::Named { path, .. } if path.len() == 1 => {
+                                self.method_overloads(&path[0], method_name).is_some()
+                            }
+                            _ => false,
+                        };
                         // #2479: call results must reach the fixed-array method gate.
                         // D514 and #2610 also dispatch on tuple and pointer results.
                         matches!(
-                            self.spell_through_aliases(t),
+                            spelled,
                             TypeRef::FixedArray(..) | TypeRef::Pointer(..) | TypeRef::Tuple(..)
                         )
                             || self.blanket_method_names.contains_key(method_name)
                             || needs_check
+                            || alias_own_declares
                             || matches!(t, TypeRef::Named { path, .. } if path.len() == 1 && self.unknown_primitive_method(t, &path[0], method_name)) || self.has_recv_consume_pair(t, method_name)
                             || self.has_linearity_pair(t, method_name)
                     })
@@ -23766,37 +23845,59 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         let Some(obj_tr) = inferred else { return; };
-        // Plan 118 D216 §5: a pointer receiver stays permissive for a FIELD read
-        // (`p.field` is the emitter's arrow path, Ф.4 followup work).
-        // Plan 118.5: pointer-like = Pointer | Mut | Unsafe (all auto-deref candidates).
+        // D483 §4.1 (replaces the D216 §5 auto-deref this block used to
+        // keep): a `.` member on a raw pointer no longer auto-derefs.
+        // `p.member` is ALWAYS the pointer's own member — the intrinsic
+        // primitives (`read`, `write`, `offset`, …) keep working through
+        // `p.` — and EVERYTHING else (a pointee field read, a pointee method
+        // call) is the error below: there is no member to choose between
+        // anymore, so a same-named method on the pointee cannot silently
+        // change a far-away call's meaning (D483 §2). The pointee is reached
+        // only through the glued postfix `p*.member` (one star per level,
+        // §3a); its member access arrives here as an ordinary Member over
+        // the PtrDeref place and is judged below like any direct receiver.
+        // An assignment target (`p.field = v`) is diagnosed on the WRITE
+        // path instead — the Assign arm holds `assign_target_top` set for
+        // the whole target walk, and `check_target_readonly` carries the
+        // pointer-write diagnostics (its №349 gate).
+        if pointer_depth_and_pointee(&obj_tr).is_some() {
+            if is_call_func && (is_raw_pointer_intrinsic_method(name) || name == "dist") {
+                return; // pointer primitive — unchanged by D483
+            }
+            if !self.assign_target_top.get() {
+                let root = Self::assign_root_ident(obj).unwrap_or("p");
+                let pointee_form = if is_call_func {
+                    format!("`{}*.{}()`", root, name)
+                } else {
+                    format!("`{}*.{}`", root, name)
+                };
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_POINTER_AUTODEREF_REMOVED] auto-deref through `.` is removed \
+                         (D483): `{}{}{}` on a pointer receiver no longer reaches the \
+                         pointee. The pointer's own primitives stay on `{}` (`{}.read()`, \
+                         `{}.write(v)`, …); the pointee's member is spelled with the glued \
+                         deref postfix — {} (one `*` per pointer level).",
+                        root, ".", name, root, root, root, pointee_form
+                    ),
+                    span,
+                ));
+            }
+            return;
+        }
+        // Plan 118.5: `mut`/`uninit` CONTENT-view wrappers over NON-pointer
+        // values stay permissive (defer to codegen; unchanged by D483).
         if matches!(obj_tr, TypeRef::Mut(_, _) | TypeRef::Uninit(_, _)) {
             return; // permissive — defer to codegen + Ф.4 full integration
         }
-        // №2586 (221.1): a method CALL on a typed pointer is the one-level
-        // auto-deref of D216 §5, so its pointee is the receiver this pass judges --
-        // the same rules as a direct call on that type (before, the pointer left
-        // here unjudged and `p.nope()` with `p *Counter` died in the emitter).
-        // A field read keeps the permissive way: `p.field` is the emitter's arrow
-        // path, not this fix.
-        let (obj_tr, member_id) = match &obj_tr {
-            TypeRef::Pointer(inner, _) if is_call_func => {
-                // The pointer's own operations are not the pointee's members: left to
-                // the arms below, `p.read()` on a record pointee would be refused.
-                if is_raw_pointer_intrinsic_method(name) || name == "dist" {
-                    return;
-                }
-                let pointee = self.method_receiver_identity(inner.strip_modifiers(), name);
-                // Nothing is materialized into the channel for a deref'd receiver:
-                // the member is the pointer's expression, not the pointee's.
-                (pointee, crate::ast::ExprId::UNSET)
-            }
-            TypeRef::Pointer(_, _) => return, // permissive — a field read, see above
-            // A direct receiver spelled through an alias is the same call on the
-            // aliased type (`a.nope()` with `a Alias` died in the emitter too). The
-            // identity is applied to a CALL only: a member read `a.field` on an
-            // alias keeps its way, it is the field block's, not this fix's.
-            _ if is_call_func => (self.method_receiver_identity(&obj_tr, name), member_id),
-            _ => (obj_tr, member_id),
+        // A direct receiver spelled through an alias is the same call on the
+        // aliased type (`a.nope()` with `a Alias` died in the emitter too). The
+        // identity is applied to a CALL only: a member read `a.field` on an
+        // alias keeps its way, it is the field block's, not this fix's.
+        let (obj_tr, member_id) = if is_call_func {
+            (self.method_receiver_identity(&obj_tr, name), member_id)
+        } else {
+            (obj_tr, member_id)
         };
         // Plan 172.1 U.4.4 generic-Member: capture the receiver's type-args (`recv_type_args`)
         // so a generic field's type can be substituted before the channel gate (see the hook
@@ -31167,6 +31268,19 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 None
             }
+            // D483: the `p*.` postfix deref place — the pointee type after N
+            // pointer levels, when the star count EQUALS the receiver's
+            // depth (a mismatch infers to nothing; the one diagnostic lives
+            // in `check_deref_star_count`). Mirrors the Unary Deref arm's
+            // wrapper-stripping, which this node replaces for glued postfix
+            // spellings (`*p` itself stays retracted, №367).
+            ExprKind::PtrDeref { obj, stars } => {
+                let ty = self.infer_expr_type(obj, scope)?;
+                match pointer_depth_and_pointee(&ty) {
+                    Some((depth, pointee)) if depth == *stars => Some(pointee),
+                    _ => None,
+                }
+            }
             // Plan 172.1 §0a: Binary expr type inference.
             // Comparison/logical ops → bool (always safe).
             // Arithmetic/bitwise: infer from left ONLY if left is NOT an IntLit/FloatLit/CharLit
@@ -34834,6 +34948,62 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// D483 §3a/§4.2: the `p*.` postfix's star count must equal the
+    /// receiver's pointer depth — one star per level (`p*.f` on `*T`,
+    /// `p**.f` on `**T`); too many or too few stars is an ERROR, not a
+    /// silent no-op, and so is the postfix on a non-pointer receiver. The
+    /// exact spelling goes into the hint; the member judgment stays silent
+    /// on a mismatch because the deref'd receiver infers to nothing.
+    fn check_deref_star_count(
+        &self,
+        deref_obj: &Expr,
+        stars: usize,
+        member: &str,
+        span: crate::diag::Span,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let Some(ty) = self.infer_expr_type(deref_obj, scope) else {
+            return; // receiver type unknown — nothing to count against
+        };
+        let root = Self::assign_root_ident(deref_obj).unwrap_or("p");
+        match pointer_depth_and_pointee(&ty) {
+            Some((depth, _)) if depth == stars => {}
+            Some((depth, _)) => {
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_POINTER_DEREF_LEVEL_MISMATCH] the deref postfix has {} star(s) \
+                         but `{}` is {} pointer level(s) deep — one star per level: write \
+                         `{}{}.{}` (D483 §3a).",
+                        stars,
+                        root,
+                        depth,
+                        root,
+                        "*".repeat(depth),
+                        member
+                    ),
+                    span,
+                ));
+            }
+            None => {
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_POINTER_DEREF_LEVEL_MISMATCH] `{}` is not a pointer, so the \
+                         deref postfix `{}{}{}` has nothing to deref (D483) — member \
+                         access needs no stars: `{}.{}`.",
+                        root,
+                        "*".repeat(stars),
+                        ".",
+                        member,
+                        root,
+                        member
+                    ),
+                    span,
+                ));
+            }
+        }
+    }
+
     /// Check if an assignment target is readonly and emit an error if so.
     /// Handles D175 (readonly fields) and D176 (readonly T index writes).
     fn check_target_readonly(
@@ -34844,6 +35014,66 @@ impl<'a> TypeCheckCtx<'a> {
     ) {
         match &target.kind {
             ExprKind::Member { obj, name: field_name } => {
+                // D483 §1/§4: a write through the glued postfix
+                // `p*.field = v` — the L3 pointee-writability gate is a
+                // property of the pointer one node down (`PtrDeref.obj`),
+                // and the pointee's own `ro`/`priv` field attributes are
+                // checked against the pointee's named type. Same verdicts as
+                // the direct-pointer №349 gate below carried before D483 for
+                // the now-removed `p.field = v` spelling.
+                if let ExprKind::PtrDeref { obj: inner, .. } = &obj.kind {
+                    if let Some(ptr_ty) = self.infer_expr_type(inner, scope) {
+                        if let Some(writable) = pointee_is_writable(&ptr_ty) {
+                            if !writable {
+                                let root = Self::assign_root_ident(inner).unwrap_or("p");
+                                errors.push(Diagnostic::new(
+                                    format!(
+                                        "[E_POINTER_RO_ASSIGN] cannot assign to `{}{}{}` \
+                                         through a readonly pointer — `*T` is a \
+                                         readonly pointee (the L3 default is `ro`: \
+                                         `*T ≡ *ro T`, Plan 147 / D246). A writable \
+                                         pointee requires the `*mut T` opt-in \
+                                         on the pointer's TYPE. Pointer reassignability \
+                                         (`mut {}`) does NOT make the pointee writable.",
+                                        root, "*.", field_name, root,
+                                    ),
+                                    target.span,
+                                ));
+                            } else if let Some(pointee_named) = pointee_named_type(&ptr_ty) {
+                                self.check_field_write_attrs(
+                                    &pointee_named,
+                                    field_name,
+                                    target,
+                                    errors,
+                                );
+                            }
+                        }
+                    }
+                    return;
+                }
+                // D483 §4.1: `p.field = v` with a DIRECT pointer receiver is
+                // the removed auto-deref write form — the D216 §5 spelling is
+                // gone, so the form itself is the error and the fix is the
+                // glued postfix `p*.field = v` (which the gate above then
+                // judges by the pointee's writability). The №349 gate below
+                // stays as a safety net for shapes this peel does not see.
+                if let Some(obj_ty) = self.infer_expr_type(obj, scope) {
+                    if pointer_depth_and_pointee(&obj_ty).is_some() {
+                        let root = Self::assign_root_ident(obj).unwrap_or("p");
+                        errors.push(Diagnostic::new(
+                            format!(
+                                "[E_POINTER_AUTODEREF_REMOVED] auto-deref through `.` is \
+                                 removed (D483): `{}{}{} = ...` no longer writes the \
+                                 pointee. Write through the glued deref postfix — \
+                                 `{}*.{}` = ... — with the pointer opted into `*mut T` \
+                                 (a readonly `*T` pointee is not writable).",
+                                root, ".", field_name, root, field_name,
+                            ),
+                            target.span,
+                        ));
+                        return;
+                    }
+                }
                 // **№349 fix (D246 L3, Ф.3-companion):** `p.field = v` where
                 // `p`'s type is a raw pointer is auto-deref sugar for
                 // `(*p).field = v` (D216 §5) — a WRITE THROUGH THE POINTER.
@@ -36932,6 +37162,34 @@ fn pointee_named_type(ty: &TypeRef) -> Option<TypeRef> {
     }
 }
 
+/// D483 §3a: how many pointer levels `ty` peels to, and the final pointee.
+/// Transparent over the L1/L2 modifier wrappers and over each level's own
+/// pointee-mutability modifier (`*mut *T` is 2 levels; `*mut T` is 1, its
+/// pointee `T`). `None` when `ty` is not a pointer at all.
+fn pointer_depth_and_pointee(ty: &TypeRef) -> Option<(usize, TypeRef)> {
+    match ty {
+        TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) | TypeRef::Uninit(inner, _) => {
+            pointer_depth_and_pointee(inner)
+        }
+        TypeRef::Pointer(pointee, _) => {
+            // This level's pointee, with its own `mut`/`ro`/`uninit`
+            // modifier stripped (`*mut T` → T); a following pointer level
+            // is counted by the recursion, not eaten here.
+            let stripped = match pointee.as_ref() {
+                TypeRef::Mut(inner, _)
+                | TypeRef::Readonly(inner, _)
+                | TypeRef::Uninit(inner, _) => (**inner).clone(),
+                other => other.clone(),
+            };
+            match pointer_depth_and_pointee(&stripped) {
+                Some((deeper, pointee)) => Some((deeper + 1, pointee)),
+                None => Some((1, stripped)),
+            }
+        }
+        _ => None,
+    }
+}
+
 /// D216 bulk memory operations (plan 174.5, Oracle 0.1.12): is the pointee
 /// of a byte method's pointer CONCRETELY wider than a byte? A one-letter
 /// uppercase name no declaration backs is a residual type parameter (`a.ptr()`
@@ -38924,6 +39182,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             ExprKind::As(e, _) => self.walk_expr(e, scope, errors),
             ExprKind::Is(e, _) => self.walk_expr(e, scope, errors),
             ExprKind::Member { obj, .. } => self.walk_expr(obj, scope, errors),
+            // D483: the `p*.` deref place walks through its root.
+            ExprKind::PtrDeref { obj, .. } => self.walk_expr(obj, scope, errors),
             ExprKind::Index { obj, index } => {
                 self.walk_expr(obj, scope, errors);
                 self.walk_expr(index, scope, errors);
@@ -43114,6 +43374,8 @@ impl<'a> CapabilityCtx<'a> {
             ExprKind::As(e, _) => self.walk_expr(e, state, errors),
             ExprKind::Is(e, _) => self.walk_expr(e, state, errors),
             ExprKind::Member { obj, .. } => self.walk_expr(obj, state, errors),
+            // D483: the `p*.` deref place walks through its root.
+            ExprKind::PtrDeref { obj, .. } => self.walk_expr(obj, state, errors),
             ExprKind::Index { obj, index } => {
                 self.walk_expr(obj, state, errors);
                 self.walk_expr(index, state, errors);
@@ -46126,6 +46388,8 @@ impl NameResCtx {
 
             // Member-access: проверяем obj (это expr), но НЕ name (field/method).
             ExprKind::Member { obj, .. } => self.walk_expr(obj, file_id, scope, errors),
+            // D483: the `p*.` deref place walks through its root.
+            ExprKind::PtrDeref { obj, .. } => self.walk_expr(obj, file_id, scope, errors),
             ExprKind::Index { obj, index } => {
                 self.walk_expr(obj, file_id, scope, errors);
                 self.walk_expr(index, file_id, scope, errors);
@@ -49363,6 +49627,10 @@ fn walk_expr_for_handler_lits(e: &Expr, never_ops: &HashSet<(String, String)>, i
         }
         ExprKind::As(e2, _) | ExprKind::Is(e2, _) => walk_expr_for_handler_lits(e2, never_ops, in_supervisor, errors),
         ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } | ExprKind::TurboFish { base: obj, .. } => {
+            walk_expr_for_handler_lits(obj, never_ops, in_supervisor, errors);
+        }
+        // D483: the `p*.` deref place walks through its root.
+        ExprKind::PtrDeref { obj, .. } => {
             walk_expr_for_handler_lits(obj, never_ops, in_supervisor, errors);
         }
         ExprKind::Range { start, end, .. } => {
@@ -59007,6 +59275,8 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
             consume_walk_expr(ctx, obj, errors);
             consume_walk_expr(ctx, index, errors);
         }
+        // D483: a `p*.` deref chain is a place through its root binding.
+        ExprKind::PtrDeref { obj, .. } => consume_walk_expr(ctx, obj, errors),
         ExprKind::TurboFish { base, .. } => consume_walk_expr(ctx, base, errors),
         ExprKind::Try(inner) | ExprKind::Bang(inner) => {
             consume_walk_expr(ctx, inner, errors);
@@ -61781,6 +62051,8 @@ impl MapLitCtx {
             }
             ExprKind::Unary { operand, .. } => self.walk_expr(operand, None, errors),
             ExprKind::Member { obj, .. } => self.walk_expr(obj, None, errors),
+            // D483: the `p*.` deref place walks through its root.
+            ExprKind::PtrDeref { obj, .. } => self.walk_expr(obj, None, errors),
             ExprKind::Index { obj, index } => {
                 self.walk_expr(obj, None, errors);
                 self.walk_expr(index, None, errors);
@@ -63777,6 +64049,8 @@ impl MapLitAnnotator<'_> {
             }
             ExprKind::Unary { operand, .. } => self.walk_expr(operand, None),
             ExprKind::Member { obj, .. } => self.walk_expr(obj, None),
+            // D483: the `p*.` deref place walks through its root.
+            ExprKind::PtrDeref { obj, .. } => self.walk_expr(obj, None),
             ExprKind::Index { obj, index } => {
                 self.walk_expr(obj, None);
                 self.walk_expr(index, None);
@@ -65639,6 +65913,10 @@ fn walk_expr_for_handler_op_decls(
         }
         ExprKind::As(e2, _) | ExprKind::Is(e2, _) => walk_expr_for_handler_op_decls(e2, effect_decls, errors),
         ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } | ExprKind::TurboFish { base: obj, .. } => {
+            walk_expr_for_handler_op_decls(obj, effect_decls, errors);
+        }
+        // D483: the `p*.` deref place walks through its root.
+        ExprKind::PtrDeref { obj, .. } => {
             walk_expr_for_handler_op_decls(obj, effect_decls, errors);
         }
         ExprKind::Range { start, end, .. } => {
