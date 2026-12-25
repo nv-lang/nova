@@ -59,6 +59,7 @@ test "an extern C fn returning unit is declared void (D282 rule 5)" {
     ro proto = extern_proto_line(c, "noop")
     assert(proto != "", c)
     assert(proto.contains("void noop("), proto)
+    assert(c.contains(", NOVA_UNIT)"), "a C void call yields Nova unit")
     assert(!has_c_definition(c, "noop"), c)
 }
 

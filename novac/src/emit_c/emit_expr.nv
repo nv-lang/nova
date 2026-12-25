@@ -526,6 +526,8 @@ fn Emitter mut @emit_expr(e Node) -> () {
         ro static = !@ctx.fns.rows[raw_row(cr.callable_row())].has_recv
         // A fluent `-> @` of a `value` receiver by pointer returns the POINTER (1654).
         ro deref = !static && row_returns_recv_pointer(@ctx, cr.callable_row())
+        ro unit_call = @c_returns_void(cr.callable_row())
+        @body.append(if unit_call { "(" } else { "" })
         @body.append(if deref { "(*" } else { "" })
         // ONE question decides whose body this is (`Ctx @instantiates` asks the
         // shell by `c_overload_symbol`), and the name printed below is that
@@ -559,6 +561,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // A static method takes no receiver: its slots are its written arguments.
         @emit_bound_args(kids, 3, !static, e.id_of(), cr.callable_row(), false)
         @body.append(if deref { "))" } else { ")" })
+        @body.append(if unit_call { ", NOVA_UNIT)" } else { "" })
     } else if k == NodeKind.Call && @out.embed_row_at(e.id_of()) >= 0 {
         // `embed("path")` (D412): the checker noted the door's row; the blob is printed.
         @emit_embed(e)
@@ -638,6 +641,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
                 // `emit_extern_c_protos`; handed rows spell by the shell,
                 // ours by `c_callable` (instances: `body_ours`).
                 if @ctx.fns.extern_c(row) {
+                    @body.append(if @c_returns_void(row) { "(" } else { "" })
                     @body.append("${extern_c_symbol(@ctx, row)}(")
                 } else if !@ctx.body_ours(row, @out.callee_subst_of(e.id_of())) {
                     @body.append("${c_free_symbol(@ctx, row)}(")
@@ -685,7 +689,8 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // one is filled from the declaration. Which argument means which
         // parameter is the CHECKER's decision, and this reads it.
         @emit_bound_args(kids, 1, false, e.id_of(), callee_row_or_none(cr), false)
-        @body.append(")")
+        // A C void call has no value. A Nova unit expression has one.
+        @body.append(if @c_returns_void(callee_row_or_none(cr)) { "), NOVA_UNIT)" } else { ")" })
     } else if k == NodeKind.Index {
         // Two checked forms, one door (D470 section 5: an index is the call
         // `xs.index(i)`; a slice is `xs.index(Range { start, end })`):

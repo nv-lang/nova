@@ -63,6 +63,8 @@ test "D483, pointer target depth and permission belong to the receiver" {
     assert(messages(call).contains("E_POINTER_RO_MUT_METHOD"), messages(call))
     ro extra = compile("${shared} println(p**.x)\n}", std)
     assert(messages(extra).contains("D483"), messages(extra))
+    ro implicit = compile("${writable} p.bump()\n}", std)
+    assert(messages(implicit).contains("raw-pointer methods only"), messages(implicit))
     ro few = compile("${shared} println(q*.x)\n}", std)
     assert(messages(few).contains("D483"), messages(few))
 }

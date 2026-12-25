@@ -429,6 +429,10 @@ fn Emitter mut @emit_file_protos(file Node) -> () {
 /// (decision 12), and a helper nobody else reads belongs with its pair.
 fn extern_c_symbol(ctx Ctx, row FnRow) -> str => ctx.fns.rows[raw_row(row)].name
 
+/// A C void result needs a Nova unit value when the call is an expression.
+fn Emitter @c_returns_void(row FnRow) -> bool =>
+    @ctx.fns.extern_c(row) && is_unit_ty(@ctx, @ctx.fns.rows[raw_row(row)].ret_id)
+
 /// One `extern-C fn` prototype per FFI symbol this unit REACHES, written
 /// from the ROW's own types -- the declaration's C signature, so the call
 /// sites below it compile against a declared symbol instead of C's implicit
@@ -452,6 +456,10 @@ fn Emitter mut @emit_extern_c_protos() -> () {
         if !@reach.has(row) { continue }
         if !@ctx.fns.extern_c(row) { continue }
         ro fd = @ctx.fns.rows[r]
+        // D407: net.h owns the typed prototypes. The Nova FFI erases
+        // NovaNetAddr pointers to void pointers, including out parameters.
+        ro net = fd.handed_from == "std.net"
+        @body.append(if net { "#ifndef NOVA_RT_NET_H\n" } else { "" })
         @body.append("extern ")
         if is_unit_ty(@ctx, fd.ret_id) {
             @body.append("void")
@@ -470,6 +478,7 @@ fn Emitter mut @emit_extern_c_protos() -> () {
         }
         @body.append(if first { "void" } else { "" })
         @body.append(");\n")
+        @body.append(if net { "#endif\n" } else { "" })
     }
 }
 
