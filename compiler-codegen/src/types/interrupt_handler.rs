@@ -22,7 +22,7 @@ fn sites(
     match &e.kind {
         ExprKind::Interrupt(Some(v)) => {
             if let Some(tr) = env.infer_expr_type(v, scope) {
-                out.push((ResolvedType::from_type_ref(&tr), e.span));
+                out.push((ResolvedType::from_type_ref(&env.spell_through_aliases(&tr)), e.span));
             }
         }
         ExprKind::HandlerLit { .. }
@@ -263,7 +263,8 @@ impl<'a> TypeCheckCtx<'a> {
         if type_ref_is_never(w) {
             return;
         }
-        let w_rt = ResolvedType::from_type_ref(w);
+        let w = self.spell_through_aliases(w);
+        let w_rt = ResolvedType::from_type_ref(&w);
         if absorbs(&w_rt) {
             return;
         }
@@ -281,7 +282,7 @@ impl<'a> TypeCheckCtx<'a> {
                          block, not of the operation (D61 §6, D87).",
                         type_name(ty),
                         yields,
-                        typeref_display(w)
+                        typeref_display(&w)
                     ),
                     *span,
                 ));
@@ -331,7 +332,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // A value typed `Effect[E, IRT]`: the declaration speaks (D87, R1).
                 // `never` says nothing about a literal behind the name: that
                 // literal may interrupt (its own refusal is at the binding).
-                let hty = self.infer_expr_type(&binding.handler, scope);
+                let hty = self.handler_value_type(&binding.handler, scope);
                 let declared = hty.as_ref().and_then(declared_irt).filter(|t| !absorbs(t));
                 if let Some(irt) = declared {
                     let span = binding.handler.span;
@@ -387,7 +388,7 @@ impl<'a> TypeCheckCtx<'a> {
                 return;
             }
         }
-        let hty = self.infer_expr_type(&binding.handler, scope);
+        let hty = self.handler_value_type(&binding.handler, scope);
         // A value typed `Effect[E]` / `Effect[E, IRT]` is used as is (D87, R1).
         if hty.as_ref().is_some_and(|t| declared_irt(t).is_some()) {
             return;
@@ -442,13 +443,19 @@ impl<'a> TypeCheckCtx<'a> {
             return;
         }
         // A value: `Effect[E, ..]` is a handler of `E`.
-        let Some(ty) = self.infer_expr_type(h, scope) else { return };
+        let Some(ty) = self.handler_value_type(h, scope) else { return };
         if declared_irt(&ty).is_none() { return; }
         let TypeRef::Named { generics, .. } = &ty else { return };
         let Some(TypeRef::Named { path: got_path, generics: got_args, .. }) = generics.first() else {
             return;
         };
         self.check_same_effect(want, want_args, got_path, got_args, h.span, errors);
+    }
+
+    /// The type of a handler value, its type aliases spelled through:
+    /// `type H alias Effect[E, IRT]` is `Effect[E, IRT]` (D523 §1, D87).
+    fn handler_value_type(&self, h: &Expr, scope: &HashMap<String, TypeRef>) -> Option<TypeRef> {
+        self.infer_expr_type(h, scope).map(|t| self.spell_through_aliases(&t))
     }
 
     /// `E_HANDLER_EFFECT_MISMATCH` when a handler written for `got` is
@@ -604,6 +611,9 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let ExprKind::HandlerLit { effect_name, generics: lit_generics, methods } = &value.kind else { return };
+        // Through a type alias: `type H alias Effect[E, IRT]` is `Effect[E, IRT]`.
+        let spelled = self.spell_through_aliases(ret);
+        let ret = &spelled;
         let TypeRef::Named { generics, .. } = ret else { return };
         let Some(irt) = declared_irt(ret) else { return };
         let sites: Sites = self.interrupt_sites(effect_name, lit_generics, methods, scope)
@@ -669,7 +679,9 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let ExprKind::HandlerLit { effect_name, generics: lit_generics, methods } = &decl.value.kind else { return };
         // `ro h Effect[E, T] = effect E { ... interrupt v ... }`: judged as a factory is.
-        if let Some(irt) = decl.ty.as_ref().and_then(declared_irt) {
+        // Through a type alias: `type H alias Effect[E, IRT]` is `Effect[E, IRT]`.
+        let spelled = decl.ty.as_ref().map(|t| self.spell_through_aliases(t));
+        if let Some(irt) = spelled.as_ref().and_then(declared_irt) {
             if matches!(irt.peel_view(), ResolvedType::Never) {
                 if let Some((ty, span)) = self.interrupt_sites(effect_name, lit_generics, methods, scope).into_iter().find(|(t, _)| !absorbs(t)) {
                     errors.push(Diagnostic::new(
@@ -678,13 +690,13 @@ impl<'a> TypeCheckCtx<'a> {
                              binding is declared `{}`. `Effect[E]` is `Effect[E, never]`: a \
                              handler that interrupts declares its interrupt type (D87).",
                             type_name(&ty),
-                            typeref_display(decl.ty.as_ref().unwrap())
+                            typeref_display(spelled.as_ref().unwrap())
                         ),
                         span,
                     ));
                 }
             } else if !absorbs(&irt) {
-                let TypeRef::Named { generics, .. } = decl.ty.as_ref().unwrap() else { return };
+                let TypeRef::Named { generics, .. } = spelled.as_ref().unwrap() else { return };
                 let Some(irt_ref) = generics.get(1) else { return };
                 let sites: Sites = self.interrupt_sites(effect_name, lit_generics, methods, scope)
                     .into_iter()

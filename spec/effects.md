@@ -193,7 +193,9 @@ another instantiation (`effect Fail[str] { … }` under `with Fail[int]`), is
 `E_HANDLER_EFFECT_MISMATCH`. A lambda is the one operation of the effect and
 its parameters are that operation's: an effect with another number of
 operations, another parameter count, or a parameter of another declared type
-is `E_HANDLER_LAMBDA_SIGNATURE`.
+is `E_HANDLER_LAMBDA_SIGNATURE`. Type aliases are spelled wherever a handler
+is judged: `type H alias Effect[E, IRT]` is `Effect[E, IRT]`, and `Fail[MyInt]`
+with `MyInt alias int` interrupts with an `int`.
 
 ## Effects in function types
 
