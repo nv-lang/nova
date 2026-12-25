@@ -312,6 +312,7 @@ impl Collector {
                 }
             }
             ExprKind::Member { obj, .. } => self.walk_expr(obj),
+            ExprKind::PtrDeref { obj, .. } => self.walk_expr(obj),
             ExprKind::Index { obj, index } => {
                 self.walk_expr(obj);
                 self.walk_expr(index);
