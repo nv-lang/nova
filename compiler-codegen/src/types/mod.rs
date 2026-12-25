@@ -1194,16 +1194,25 @@ pub(crate) fn family_composition(module: &Module, family: &TypeDecl, args: &[Typ
     }
     let arena = FnDeclArena::new();
     let ctx = TypeCheckCtx::build(module, &arena, &sig);
-    let mut ignored = Vec::new();
-    ctx.check_module(module, &mut ignored);
     let mut errors = Vec::new();
+    // The walk of the unit fills what a read of the source needs -- the module
+    // of every file, the callee of every call -- and asks, on its way, for the
+    // compositions the unit uses. Its own faults were said by the check that
+    // admitted the program; the ones below are the composition's.
+    let mut walked = Vec::new();
+    ctx.check_module(module, &mut walked);
     let found = ctx.family_specialization(family, args, family.span, &mut errors);
     match found {
         Some(found) => Ok(found.fields.clone()),
-        None => Err(errors
-            .first()
-            .map(|d| format!("{} (at byte {} of file {:?})", d.message, d.span.start, d.span.file_id))
-            .unwrap_or_else(|| "the composition is refused".to_string())),
+        None => {
+            let deferred = ctx.family_deferred.borrow().clone();
+            Err(deferred
+                .iter()
+                .chain(errors.iter())
+                .next()
+                .map(|d| format!("{} (at byte {} of file {:?})", d.message, d.span.start, d.span.file_id))
+                .unwrap_or_else(|| "the composition is refused".to_string()))
+        }
     }
 }
 

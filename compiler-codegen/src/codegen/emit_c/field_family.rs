@@ -31,7 +31,6 @@ impl CEmitter {
     /// parameters has no members of its own; its specializations are emitted
     /// as their instances (`family_instance`).
     pub(super) fn family_decl(&mut self, t: &TypeDecl) -> Result<Rc<TypeDecl>, String> {
-        use crate::ast::TypeDeclKind;
         if t.iterations.is_empty() {
             return Ok(Rc::new(t.clone()));
         }
@@ -123,7 +122,7 @@ impl CEmitter {
         };
         if self.family_c_types.borrow().is_empty() {
             let mut table: HashMap<String, TypeRef> = HashMap::new();
-            let mut lower = |tr: &TypeRef| self.type_ref_to_c(tr).ok().map(|c| strip_pointer(&c));
+            let lower = |tr: &TypeRef| self.type_ref_to_c(tr).ok().map(|c| strip_pointer(&c));
             let primitives = [
                 "str", "int", "uint", "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64",
                 "char", "usize", "isize",

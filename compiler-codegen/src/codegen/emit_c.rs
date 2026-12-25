@@ -35794,8 +35794,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.type_ref_span_modules.entry(decl.value.span).or_insert(m);
                     }
                 }
+                // D525 §2 item 5: a literal that names a record family has no
+                // member to infer its arguments from; the annotation names the
+                // specialization (`ro schema Fields[Task] = Fields {}`).
+                let named_family = match (&decl.ty, &decl.value.kind) {
+                    (Some(_), ExprKind::RecordLit { type_name: Some(path), .. }) => path
+                        .last()
+                        .and_then(|n| self.generic_template(n))
+                        .is_some_and(|t| !t.iterations.is_empty()),
+                    _ => false,
+                };
                 let saved_expected = self.expected_record_type.clone();
-                if decl.ty.is_some() && direct_typeless_record {
+                if decl.ty.is_some() && (direct_typeless_record || named_family) {
                     self.expected_record_type = Self::debt_struct_name_from_c_type(&ty_c);
                 }
                 // Plan 127 Ф.3: if escape analysis flagged this binding as
@@ -56106,6 +56116,30 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let mut type_args_c: Vec<String> = template.generics.iter()
                         .map(|_| "nova_int".to_string())
                         .collect();
+                    // D525 §2 item 5: a record family spells out no member to
+                    // infer an argument from, and a member typed `RowField[T, v.type]`
+                    // gives no field to read `T` off. The type expected of the
+                    // literal names the instance (`Fields____Nova_Task_p`); when
+                    // that instance is one this unit registered, the literal is of it.
+                    let mut from_expected = false;
+                    if let Some(instance) = self
+                        .expected_record_type
+                        .as_deref()
+                        .and_then(|expected| expected.strip_prefix(&format!("{struct_name}____")))
+                    {
+                        // A value record's C name carries `NovaValue_`; the instance is registered under either.
+                        let registered = {
+                            let info = self.generic_type_instance_info.borrow();
+                            [format!("Nova_{struct_name}____{instance}"), format!("NovaValue_{struct_name}____{instance}")]
+                                .iter()
+                                .find_map(|key| info.get(key))
+                                .map(|(_, args)| args.iter().map(|a| self.arg_c(a)).collect::<Vec<_>>())
+                        };
+                        if let Some(args) = registered.filter(|args| args.len() == template.generics.len()) {
+                            type_args_c = args;
+                            from_expected = true;
+                        }
+                    }
                     // Plan 138.1 Ф.3 (D239): in a monomorphized context (e.g. the
                     // body of `Vec[T].new()` being emitted for `T = Nova_Point*`),
                     // each generic param is already bound in `current_type_subst`.
@@ -56116,6 +56150,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // `Vec { data: ..., len: 0, cap: 0 }` defaulted every arg to
                     // `nova_int` → `Nova_Vec____nova_int` regardless of T.
                     for (i, g) in template.generics.iter().enumerate() {
+                        if from_expected {
+                            break;
+                        }
                         if let Some(c) = self.subst_c(&g.name) {
                             if !c.is_empty() && c != "void*" {
                                 type_args_c[i] = c;
@@ -56124,6 +56161,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                     if let TypeDeclKind::Record(field_decls) = &template.kind {
                         for (i, g) in template.generics.iter().enumerate() {
+                            if from_expected {
+                                break;
+                            }
                             // Skip params already resolved via current_type_subst.
                             if type_args_c[i] != "nova_int"
                                 || self.current_type_subst.contains_key(&g.name)

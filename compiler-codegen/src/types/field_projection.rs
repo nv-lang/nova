@@ -256,10 +256,15 @@ impl<'a> TypeCheckCtx<'a> {
         at: Span,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<Source<'a>> {
-        let TypeRef::Named { path, generics, .. } = source.strip_modifiers() else {
+        let TypeRef::Named { path, generics, span } = source.strip_modifiers() else {
             return self.family_refuse_source(there, at, "is not a named record", errors);
         };
-        let name = path.last()?;
+        // §2 item 1: an import alias keeps the identity of the type.
+        let written = path.last()?.as_str();
+        let name = match self.import_alias_refs.get(span).filter(|r| r.alias == written) {
+            Some(alias) => alias.name.as_str(),
+            None => written,
+        };
         // D514: a type parameter is one capital letter. One that still stands
         // here has no argument: the composition is asked for without an owner.
         if is_open(name) {
@@ -272,8 +277,10 @@ impl<'a> TypeCheckCtx<'a> {
             return self.family_refuse_source(there, at, &format!("has the open type parameter `{open}` among its arguments"), errors);
         }
         let here = family.span.file_id;
-        let decl = self.types_get_for_file(name, here).or_else(|| path.first().and_then(|first| self.types_get_for_file(first, here)))?;
-        // An alias keeps the identity of the type.
+        let Some(decl) = self.types_get_for_file(name, here).or_else(|| path.first().and_then(|first| self.types_get_for_file(first, here))) else {
+            return self.family_refuse_source(there, at, &format!("names `{name}`, which is not a type the module of the family sees"), errors);
+        };
+        // An alias declared as a type keeps it too.
         let decl = match &decl.kind {
             TypeDeclKind::Alias(inner) if decl.generics.is_empty() => {
                 return self.family_source(inner.strip_modifiers(), family, there, at, errors);
@@ -845,7 +852,17 @@ impl<'a> TypeCheckCtx<'a> {
         let snake = attr_name_of(&name);
         let attr = self.family_attr_named(&snake, here, at, errors)?;
         // The type the name reaches is the attribute, whatever it is called.
-        self.types_get_for_file(&name, here).is_some_and(|t| t.span == attr.decl.span).then_some(attr)
+        if !self.types_get_for_file(&name, here).is_some_and(|t| t.span == attr.decl.span) {
+            self.family_push(
+                Diagnostic::new(
+                    format!("[E_ATTR_UNKNOWN] `{name}` is not a type the module of the family sees (D520 §4)."),
+                    at,
+                ),
+                errors,
+            );
+            return None;
+        }
+        Some(attr)
     }
 
     /// D520 §3: the values an attribute has on the field of the descriptor --
@@ -896,9 +913,8 @@ impl<'a> TypeCheckCtx<'a> {
         attr: &SeenAttr,
         d: &Described,
         _at: Span,
-        errors: &mut Vec<Diagnostic>,
+        _errors: &mut Vec<Diagnostic>,
     ) -> Option<AttrRecord> {
-        let name = attr_name_of(&attr.visible);
         let mut record: AttrRecord = Vec::new();
         let mut fault = false;
         let mut explicitly = self.family_evaluator(d.field.span.file_id);
@@ -1304,6 +1320,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// D520 §4 "Атрибут поля": the short form. Applied, it is the merged
     /// value; not applied, the defaults of all its fields, computed here.
     fn family_short(&self, d: &Described, attr: &SeenAttr, at: Span, live: bool, errors: &mut Vec<Diagnostic>) -> Found {
+        let name = attr_name_of(&attr.visible);
         let Some(values) = self.family_attr_values(d, attr, at, errors) else { return Found::Fault };
         if let [record] = values.as_slice() {
             return Found::Value(self.record_expr(attr, record, at));
@@ -1311,7 +1328,6 @@ impl<'a> TypeCheckCtx<'a> {
         // Not applied: every field needs a default, and each is computed in
         // the module of the attribute.
         let TypeDeclKind::Record(fields) = &attr.decl.kind else { return Found::Fault };
-        let name = attr_name_of(&attr.visible);
         let mut record: AttrRecord = Vec::new();
         let mut by_default = self.family_evaluator(attr.decl.span.file_id);
         for field in fields {

@@ -6889,7 +6889,6 @@ impl Parser {
             };
             if let Some((key, attrs)) = read {
                 let marker = if negative { crate::ast::FIELD_NOT_MEMBERSHIP_READ } else { crate::ast::FIELD_MEMBERSHIP_READ };
-                let span = expr.span;
                 return re(&expr, ExprKind::Call {
                     func: Box::new(re(&expr, ExprKind::Ident(marker.to_string()))),
                     args: vec![CallArg::Item(key), CallArg::Item(attrs)],

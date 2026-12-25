@@ -308,10 +308,10 @@ impl<'a> TypeCheckCtx<'a> {
         // composition of the specialization the expected type names, and this
         // door owns its completeness.
         let named = self.named_lit_schema(path, e.span);
-        let (schema, owns_missing) = match self.family_lit_schema(path, e) {
-            Some(schema) => (schema, true),
+        let (schema, owns_missing, family) = match self.family_lit_schema(path, e) {
+            Some(schema) => (schema, true, true),
             None => match named {
-                Some(found) => found,
+                Some((schema, owns_missing)) => (schema, owns_missing, false),
                 None => return,
             },
         };
@@ -322,9 +322,10 @@ impl<'a> TypeCheckCtx<'a> {
                 self.lock_concrete_records.borrow_mut().insert(e.id, decl.span);
             }
         }
-        if !owns_missing {
+        if !owns_missing || family {
             // D521: `Self { … }` and a record variant declare no defaults today;
-            // the door is here so that they get them by the same rule.
+            // the door is here so that they get them by the same rule. D525: the
+            // members a family gives are the literal's own to default.
             self.record_lit_omitted_defaults(e, &schema, fields, gs, scope, errors);
         }
         self.note_lock_initializers(e.id, fields, &schema);
@@ -362,6 +363,15 @@ impl<'a> TypeCheckCtx<'a> {
         };
         self.family_flush(errors);
         let found = found?;
+        // The literal is of the specialization: the emitter reads the type of
+        // an expression from the checker, and the arguments are not to be
+        // inferred from members a family does not spell out.
+        if e.id.is_set() {
+            self.resolved_types_buf.borrow_mut().insert(
+                e.id,
+                ResolvedType::from_type_ref(&TypeRef::Named { path: vec![last.to_string()], generics: args, span: e.span }),
+            );
+        }
         Some(LitSchema {
             display: last.to_string(),
             fields: std::borrow::Cow::Owned(found.fields.clone()),
@@ -494,7 +504,7 @@ impl<'a> TypeCheckCtx<'a> {
 /// last (registry 221.1, the entry of this merge). A record of a family is
 /// judged by the same rule where it is composed (`family_judge_result`).
 pub(super) fn check_record_field_names(module: &Module, errors: &mut Vec<Diagnostic>) {
-    fn judge(owner: &str, fields: &[RecordField], at: Span, errors: &mut Vec<Diagnostic>) {
+    fn judge(owner: &str, fields: &[RecordField], errors: &mut Vec<Diagnostic>) {
         for (i, f) in fields.iter().enumerate() {
             let Some(first) = fields[..i].iter().find(|o| o.name == f.name) else { continue };
             let text = format!(
@@ -512,11 +522,11 @@ pub(super) fn check_record_field_names(module: &Module, errors: &mut Vec<Diagnos
     for item in items {
         let Item::Type(td) = item else { continue };
         match &td.kind {
-            TypeDeclKind::Record(fields) => judge(&td.name, fields, td.span, errors),
+            TypeDeclKind::Record(fields) => judge(&td.name, fields, errors),
             TypeDeclKind::Sum(variants) => {
                 for v in variants {
                     if let crate::ast::SumVariantKind::Record(fields) = &v.kind {
-                        judge(&format!("{}.{}", td.name, v.name), fields, v.span, errors);
+                        judge(&format!("{}.{}", td.name, v.name), fields, errors);
                     }
                 }
             }
