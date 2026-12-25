@@ -1,14 +1,14 @@
 # Machine: CarinaWorkload
 
 - machine: CarinaWorkload
-- revision: 2
+- revision: 3
 - alula_version: 0.35
 - language: en
 
 ## Types
 
 ```alula
-Task { key str, ready bool, compatible bool, needs_binary bool }
+Task { key str, ready bool, compatible bool, needs_binary bool, flat int }
 ```
 
 ## Input
@@ -52,7 +52,7 @@ batch_keys(keys []str) -> str => keys.fold("", |prior, k| if prior == "" { k } e
 
 | Actions | To |
 |---|---|
-| pending = queue.filter{\|t\| t.ready && t.compatible && !t.needs_binary}.map{\|t\| t.key} | Decide |
+| pending = queue.filter{\|t\| t.flat < 2 && t.ready && t.compatible && !t.needs_binary}.map{\|t\| t.key} | Decide |
 
 ### Decide — fork
 
@@ -60,7 +60,7 @@ batch_keys(keys []str) -> str => keys.fold("", |prior, k| if prior == "" { k } e
 |---|---|---|
 | !reviewed | notice = "Завершите ревью и быстрые проверки общего дерева." | Hold |
 | elapsed_s < 0 \|\| prior_build_s < 0 \|\| prior_checks_s < 0 | notice = "Проверьте длительности." | Hold |
-| queue.any{\|t\| t.key == "" \|\| length(queue.filter{\|x\| x.key == t.key}) != 1} | notice = "У задач должны быть разные непустые ключи." | Hold |
+| queue.any{\|t\| t.flat < 0 \|\| t.key == "" \|\| length(queue.filter{\|x\| x.key == t.key}) != 1} | notice = "Проверьте ключи задач и число попыток без продвижения." | Hold |
 | repair \|\| release | notice = "Проверка выпуска или восстановление. Сверяем комплект без добора задач."<br>result_code = 0 | Prepare |
 | length(pending) == 0 | notice = "Нет совместимых задач без зависимости от нового компилятора. Готовим один комплект."<br>result_code = 0 | Prepare |
 | elapsed_s - prior_build_s >= prior_checks_s | notice = "Истекло время накопления. Передаём общее дерево на проверку комплекта."<br>result_code = 0 | Prepare |

@@ -3,11 +3,11 @@
   "steps": [{
     "do": "feed",
     "event": {"kind": "start", "input": {
-      "queue": [{"$record":"Task","fields":{"key":"wait","ready":false,"compatible":true,"needs_binary":false}},
-                {"$record":"Task","fields":{"key":"overlap","ready":true,"compatible":false,"needs_binary":false}},
-                {"$record":"Task","fields":{"key":"dependent","ready":true,"compatible":true,"needs_binary":true}},
-                {"$record":"Task","fields":{"key":"first","ready":true,"compatible":true,"needs_binary":false}},
-                {"$record":"Task","fields":{"key":"second","ready":true,"compatible":true,"needs_binary":false}}],
+      "queue": [{"$record":"Task","fields":{"key":"wait","ready":false,"compatible":true,"needs_binary":false,"flat":0}},
+                {"$record":"Task","fields":{"key":"overlap","ready":true,"compatible":false,"needs_binary":false,"flat":0}},
+                {"$record":"Task","fields":{"key":"dependent","ready":true,"compatible":true,"needs_binary":true,"flat":0}},
+                {"$record":"Task","fields":{"key":"first","ready":true,"compatible":true,"needs_binary":false,"flat":0}},
+                {"$record":"Task","fields":{"key":"second","ready":true,"compatible":true,"needs_binary":false,"flat":0}}],
       "reviewed": true, "release": false, "repair": false,
       "elapsed_s": 446, "prior_build_s": 189, "prior_checks_s": 258
     }},

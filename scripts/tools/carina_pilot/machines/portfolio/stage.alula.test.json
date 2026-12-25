@@ -1,0 +1,102 @@
+{
+ "kind": "test",
+ "machine": "CarinaPortfolio",
+ "name": "stage",
+ "start_at": 1000,
+ "steps": [
+  {
+   "do": "feed",
+   "event": {
+    "kind": "start",
+    "input": {
+     "causes": [
+      {
+       "$record": "Cause",
+       "fields": {
+        "key": "broad",
+        "examples": [],
+        "packages": [
+         "P04",
+         "P05",
+         "P06",
+         "P07",
+         "P08",
+         "P09",
+         "P10",
+         "P11",
+         "P12",
+         "P13",
+         "P14",
+         "P15"
+        ],
+        "external": false,
+        "evidence": "verified",
+        "compatible": true,
+        "near": [],
+        "flat": 0,
+        "older": 10,
+        "prior": 8,
+        "remaining": 6
+       }
+      },
+      {
+       "$record": "Cause",
+       "fields": {
+        "key": "tcp",
+        "examples": [
+         "L094",
+         "L095"
+        ],
+        "packages": [],
+        "external": false,
+        "evidence": "verified",
+        "compatible": true,
+        "near": [
+         "L094",
+         "L095"
+        ],
+        "flat": 0,
+        "older": 10,
+        "prior": 8,
+        "remaining": 6
+       }
+      },
+      {
+       "$record": "Cause",
+       "fields": {
+        "key": "flat",
+        "examples": [
+         "L099"
+        ],
+        "packages": [],
+        "external": false,
+        "evidence": "verified",
+        "compatible": true,
+        "near": [
+         "L099"
+        ],
+        "flat": 2,
+        "older": 10,
+        "prior": 8,
+        "remaining": 6
+       }
+      }
+     ]
+    }
+   },
+   "expect": {
+    "state": "Plan",
+    "outcome": "answer:Plan",
+    "data": {
+     "primary": "tcp",
+     "secondary": "broad",
+     "held": 1,
+     "external": 0,
+     "reach": 2
+    },
+    "open": [],
+    "sent": []
+   }
+  }
+ ]
+}

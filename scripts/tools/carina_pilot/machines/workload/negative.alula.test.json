@@ -3,7 +3,7 @@
   "steps": [{
     "do": "feed",
     "event": {"kind": "start", "input": {
-      "queue": [{"$record":"Task","fields":{"key":"P18","ready":true,"compatible":true,"needs_binary":false}}],
+      "queue": [{"$record":"Task","fields":{"key":"P18","ready":true,"compatible":true,"needs_binary":false,"flat":0}}],
       "reviewed": true, "release": false, "repair": false,
       "elapsed_s": 446, "prior_build_s": 189, "prior_checks_s": -1
     }},

@@ -1,0 +1,29 @@
+{
+ "kind": "test",
+ "machine": "CarinaMilestone",
+ "name": "overflow",
+ "start_at": 1000,
+ "steps": [
+  {
+   "do": "feed",
+   "event": {
+    "kind": "start",
+    "input": {
+     "emitted": 118,
+     "inputs": 18,
+     "examples": 0,
+     "packages": 18
+    }
+   },
+   "expect": {
+    "state": "Invalid",
+    "outcome": "answer:Invalid",
+    "data": {
+     "result_code": 2
+    },
+    "open": [],
+    "sent": []
+   }
+  }
+ ]
+}

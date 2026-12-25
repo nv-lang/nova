@@ -1,14 +1,14 @@
 # Machine: CarinaPortfolio
 
 - machine: CarinaPortfolio
-- revision: 1
+- revision: 2
 - alula_version: 0.35
 - language: en
 
 ## Types
 
 ```alula
-Cause { key str, examples []str, packages []str, external bool, evidence str, older int, prior int, remaining int, compatible bool }
+Cause { key str, examples []str, packages []str, external bool, evidence str, older int, prior int, remaining int, compatible bool, near []str, flat int }
 ```
 
 ## Input
@@ -22,10 +22,12 @@ Cause { key str, examples []str, packages []str, external bool, evidence str, ol
 ```
 pair_label(k str) -> str => if k == "" { "Нет независимой задачи второй очереди." } else { concat(concat("Параллельная задача ", k), ".") }
 unique(ids []str) -> bool => !ids.any{|k| k == "" || length(ids.filter{|x| x == k}) != 1}
-stalled(c Cause) -> bool => c.older >= 0 && c.prior >= c.older && c.remaining >= c.prior
+stalled(c Cause) -> bool => c.flat >= 2 || (c.older >= 0 && c.prior >= c.older && c.remaining >= c.prior)
 impact(c Cause) -> int => length(c.examples) + length(c.packages)
 best(rows []Cause) -> int => rows.fold(0, |n,c| if impact(c) > n { impact(c) } else { n })
-winner(rows []Cause) -> str => rows.filter{|c| impact(c) == best(rows)}.fold("", |k,c| if k == "" { c.key } else { k })
+eligible(rows []Cause) -> []Cause => rows.filter{|c| length(c.near) == rows.fold(0, |n,x| if length(x.near) > n { length(x.near) } else { n })}
+by_reach(rows []Cause) -> str => rows.filter{|c| impact(c) == best(rows)}.fold("", |k,c| if k == "" { c.key } else { k })
+winner(rows []Cause) -> str => by_reach(eligible(rows))
 ```
 
 ## Data
@@ -52,14 +54,14 @@ winner(rows []Cause) -> str => rows.filter{|c| impact(c) == best(rows)}.fold("",
 | Condition | Actions | To |
 |---|---|---|
 | !unique(causes.map{\|c\| c.key}) | | Invalid |
-| causes.any{\|c\| c.evidence == "" \|\| c.older < -1 \|\| c.prior < -1 \|\| (c.older >= 0 && c.prior < 0) \|\| c.remaining <= 0 \|\| impact(c) == 0 \|\| !unique(c.examples + c.packages)} | | Invalid |
+| causes.any{\|c\| c.evidence == "" \|\| c.older < -1 \|\| c.prior < -1 \|\| (c.older >= 0 && c.prior < 0) \|\| c.flat < 0 \|\| !unique(c.near) \|\| c.near.any{\|id\| !(c.examples + c.packages).any{\|k\| k == id}} \|\| c.remaining <= 0 \|\| impact(c) == 0 \|\| !unique(c.examples + c.packages)} | | Invalid |
 | else | | Rank |
 
 ### Rank — operation
 
 | Actions | To |
 |---|---|
-| external = length(causes.filter{\|c\| c.external})<br>held = length(causes.filter{\|c\| !c.external && stalled(c)})<br>ready = causes.filter{\|c\| !c.external && !stalled(c)}<br>primary = winner(ready)<br>reach = best(ready)<br>available = ready.filter{\|c\| c.key != primary && c.compatible} | Pair |
+| external = length(causes.filter{\|c\| c.external})<br>held = length(causes.filter{\|c\| !c.external && stalled(c)})<br>ready = causes.filter{\|c\| !c.external && !stalled(c)}<br>primary = winner(ready)<br>reach = best(eligible(ready))<br>available = ready.filter{\|c\| c.key != primary && c.compatible} | Pair |
 
 ### Pair — fork
 

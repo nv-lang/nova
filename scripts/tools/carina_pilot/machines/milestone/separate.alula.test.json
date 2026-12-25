@@ -1,0 +1,29 @@
+{
+ "kind": "test",
+ "machine": "CarinaMilestone",
+ "name": "separate",
+ "start_at": 1000,
+ "steps": [
+  {
+   "do": "feed",
+   "event": {
+    "kind": "start",
+    "input": {
+     "emitted": 118,
+     "inputs": 18,
+     "examples": 0,
+     "packages": 0
+    }
+   },
+   "expect": {
+    "state": "Report",
+    "outcome": "answer:Report",
+    "data": {
+     "result_code": 0
+    },
+    "open": [],
+    "sent": []
+   }
+  }
+ ]
+}

@@ -13,6 +13,8 @@
       {
        "$record": "Cause",
        "fields": {
+        "near": [],
+        "flat": 0,
         "key": "bad",
         "examples": [
          "L100",

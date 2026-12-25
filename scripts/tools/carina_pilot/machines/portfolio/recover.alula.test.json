@@ -13,6 +13,8 @@
       {
        "$record": "Cause",
        "fields": {
+        "near": [],
+        "flat": 0,
         "key": "again",
         "examples": [],
         "packages": [
@@ -29,6 +31,8 @@
       {
        "$record": "Cause",
        "fields": {
+        "near": [],
+        "flat": 0,
         "key": "external",
         "examples": [
          "L078"

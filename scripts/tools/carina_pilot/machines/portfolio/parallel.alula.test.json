@@ -13,6 +13,8 @@
       {
        "$record": "Cause",
        "fields": {
+        "near": [],
+        "flat": 0,
         "key": "same",
         "examples": [],
         "packages": [
@@ -29,6 +31,8 @@
       {
        "$record": "Cause",
        "fields": {
+        "near": [],
+        "flat": 0,
         "key": "external",
         "examples": [
          "L078"
@@ -45,6 +49,8 @@
       {
        "$record": "Cause",
        "fields": {
+        "near": [],
+        "flat": 0,
         "key": "calls",
         "examples": [
          "L086",
@@ -62,6 +68,8 @@
       {
        "$record": "Cause",
        "fields": {
+        "near": [],
+        "flat": 0,
         "key": "derive",
         "examples": [
          "L100"
