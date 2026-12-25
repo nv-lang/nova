@@ -508,7 +508,7 @@ For a read-only array `a` of type `[2]int`, `ro p *mut int = a.ptr()` is invalid
 
 ### Static field iteration
 
-[D525](decisions/02-types.md#current-d525) — A named record family specializes on the nominal owner. Two packages importing the same family and owner share one type. Two fields of the same type keep distinct declaration identities even when their projected values have the same type. Visibility is checked from the family declaration. The effective wire name and skip flag come from the serializer. Oracle support is tracked separately.
+[D525](decisions/02-types.md#current-d525) — A named record family specializes on the nominal owner. Two packages importing the same family and owner share one type. Two fields of the same type keep distinct declaration identities even when their projected values have the same type. Visibility is checked from the family declaration. The effective wire name and skip flag come from the serializer. The integrator accepted the draft on 2026-12-25. Oracle implementation and release approval are separate steps.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/d525_family_example.nv -->
 

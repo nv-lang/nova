@@ -1853,7 +1853,7 @@ a supported escape sequence for a control character under
 
 ### Static field iteration
 
-[D525](decisions/02-types.md#current-d525) — Inside a record declaration, `for field in T` iterates at compile time. Each source field emits at most one member with the same name. The binder is local to the loop. A pure static boolean condition can exclude a field. This is the first context for reading field attributes under [D520](decisions/03-syntax.md#current-d520). Oracle support is tracked separately.
+[D525](decisions/02-types.md#current-d525) — Inside a record declaration, `for field in T` iterates at compile time. Each source field emits at most one member with the same name. The binder is local to the loop. A pure static boolean condition can exclude a field. This is the first context for reading field attributes under [D520](decisions/03-syntax.md#current-d520). The integrator accepted the draft on 2026-12-25. Oracle implementation and release approval are separate steps.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/d525_family_example.nv -->
 
