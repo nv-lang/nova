@@ -7,7 +7,7 @@ import std.runtime.sync.{AtomicInt}
 type Handle value { priv rc *mut AtomicInt }
 
 fn Handle @share() -> Handle {
-    @rc.fetch_add(1)
+    @rc*.fetch_add(1)
     Handle { @rc }
 }
 

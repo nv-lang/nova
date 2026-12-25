@@ -12,5 +12,5 @@ export type TOwned alias Ticket
 fn TOwned @own_private() -> int => 11
 export fn TOwned @own() -> int => 12
 // The declaring module reaches its own private method through a pointer.
-export fn inside(p *Ticket) -> int => p.read_private()
+export fn inside(p *Ticket) -> int => p*.read_private()
 export fn Ticket @peek() -> int => @token

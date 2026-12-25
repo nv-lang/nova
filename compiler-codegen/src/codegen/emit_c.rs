@@ -21607,6 +21607,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         match &obj.kind {
             ExprKind::Ident(name) => self.var_mutable.contains(name.as_str()),
             ExprKind::SelfAccess => self.current_receiver_is_mut,
+            // D483: a `p*.` receiver keeps its root binding's mutability for
+            // the ro/mut overload tiebreak, exactly as the pre-D483
+            // auto-deref receiver (`p` itself) did.
+            ExprKind::PtrDeref { obj, .. } => self.is_obj_mutable(obj),
             _ => false,
         }
     }
@@ -21622,6 +21626,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ExprKind::SelfAccess => self.current_receiver_is_mut,
             ExprKind::Member { obj, .. } => self.is_place_mutable(obj),
             ExprKind::Index { obj, .. } => self.is_place_mutable(obj),
+            // D483: a deref chain is a place through its root binding.
+            ExprKind::PtrDeref { obj, .. } => self.is_place_mutable(obj),
             _ => false,
         }
     }
@@ -21638,6 +21644,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 | ExprKind::SelfAccess
                 | ExprKind::Member { .. }
                 | ExprKind::Index { .. }
+                // D483: a deref chain fronts a real place, not a temporary.
+                | ExprKind::PtrDeref { .. }
         )
     }
 
@@ -22292,6 +22300,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // [E_COALESCE_RETURN_FALLBACK]: checker always rejects `X ?? return R`
             // before codegen; walked defensively like `Interrupt`.
             | ExprKind::CoalesceReturnFallback(Some(obj)) => {
+                Self::collect_array_elem_typerefs_in_expr(obj, out);
+            }
+            // D483: the `p*.` deref place walks through its root.
+            ExprKind::PtrDeref { obj, .. } => {
                 Self::collect_array_elem_typerefs_in_expr(obj, out);
             }
             ExprKind::Index { obj, index } => {
@@ -40238,6 +40250,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 checked
             }
 
+            ExprKind::PtrDeref { obj, stars } => {
+                // D483: the glued `*.` postfix deref place — N stars peel N
+                // C pointer levels off the receiver (`Nova_T**` → `(*p)`,
+                // `Nova_T***` → `(*(*p))`). The Member / Call built on top
+                // resolves the member against the POINTEE's C type (the
+                // checker records it in the channel for this node), so a
+                // field lands as `(*p)->f` and a method receives the
+                // pointee's own pointer ABI directly.
+                let mut o = self.emit_expr(obj)?;
+                for _ in 0..*stars {
+                    o = format!("(*{})", o);
+                }
+                Ok(o)
+            }
             ExprKind::Member { obj, name } => {
                 if self.resolved_callees.contains_key(&expr.id)
                     && matches!(&obj.kind, ExprKind::Ident(q) if self.imported_modules.contains(q))
@@ -47765,6 +47791,110 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                     };
                     if let Some(rt) = recv_type_name {
+                        // №2610/D483, channel-first (U.4.3 c2.2 precedent): the
+                        // checker resolved THIS call site and recorded the chosen
+                        // FnDecl span in `resolved_callees`. The C receiver type
+                        // loses ALIAS identity (`p *Own2610` emits the place as
+                        // `Nova_Ticket*`), so the `(rt, method)` bucket below can
+                        // hold a DIFFERENT method of the base type than the one
+                        // the checker picked (own-first, Plan 279 P31 —
+                        // `Own2610.get` vs `Ticket.get`). When the recorded span
+                        // is NOT in that bucket, trust the channel: emit the
+                        // recorded callee directly (mirrors the primitive-
+                        // extension dispatch's emission shape). Normal calls —
+                        // record inside the bucket — keep the legacy path
+                        // byte-identical. Monomorphized/generic bodies (whose
+                        // sigs are not plain registry entries) have no record-to-
+                        // bucket mismatch here and keep the mono-routing below.
+                        // Alias-identity gate + channel-first dispatch (see the
+                        // comment above the recorded-callee lookup): the fix
+                        // under the negative proof is RESTORED here.
+                        let channel_sig: Option<MethodSig> =
+                            if !matches!(&obj.kind, ExprKind::PtrDeref { .. }) {
+                                // Only the D483 postfix shape (`p*.` receiver):
+                                // Ident/Member receivers keep the legacy dispatch
+                                // (std-internal records legitimately disagree with
+                                // the C-key bucket — mono/protocol specializations).
+                                None
+                            } else {
+                                self.resolved_callees.get(&call_id).and_then(|sp| {
+                                    let bucket_hit = self
+                                        .method_overloads
+                                        .get(&(rt.clone(), method.clone()))
+                                        .into_iter()
+                                        .flatten()
+                                        .any(|s| s.fn_span.as_ref() == Some(sp));
+                                    if bucket_hit {
+                                        return None;
+                                    }
+                                    self.method_overloads
+                                        .values()
+                                        .flat_map(|v| v.iter())
+                                        .find(|s| s.is_instance && s.fn_span.as_ref() == Some(sp))
+                                        .cloned()
+                                })
+                            };
+                        // Alias-identity gate: apply the channel callee ONLY when
+                        // the found sig's declared receiver is a type whose C
+                        // type EQUALS the receiver's C type (`Own2610` →
+                        // `Nova_Ticket*` — the alias identity the C key lost).
+                        // Everything else keeps the legacy dispatch: monomorphized
+                        // bodies (`Vec[T] @push` for a concrete `Vec[X]` push —
+                        // measured `Nova_Vec_method_push` C2172), generic-param
+                        // receivers (`T`, erased) and std-internal registrations
+                        // (`Vec.len` / `u64.widening_mul` under mono keys) all
+                        // mismatch here and are handled by the paths below.
+                        let channel_sig = channel_sig.filter(|sig| {
+                            let recv_name = sig
+                                .c_name
+                                .strip_prefix("Nova_")
+                                .and_then(|rest| rest.split("_method_").next())
+                                .and_then(|rest| rest.split("_static_").next())
+                                .unwrap_or("");
+                            !recv_name.is_empty()
+                                && !self.generic_types.contains(recv_name)
+                                && self
+                                    .type_ref_to_c(&crate::ast::TypeRef::Named {
+                                        path: vec![recv_name.to_string()],
+                                        generics: Vec::new(),
+                                        span: crate::diag::Span::dummy(),
+                                    })
+                                    .map(|c| self.recv_key_from_c(&c))
+                                    .ok()
+                                    .is_some_and(|key| key == rt)
+                        });
+                        if let Some(sig) = channel_sig {
+                            let obj_c = self.emit_expr(obj)?;
+                            let obj_ty_local =
+                                self.recv_c_type_materialized(obj).unwrap_or_default();
+                            let forced = self.sig_recv_forced_ptr(&sig);
+                            let obj_c = self.prepare_method_recv_for(
+                                &obj_c,
+                                &obj_ty_local,
+                                sig.recv_mutable,
+                                forced,
+                                Some(obj),
+                            );
+                            let mut arg_strs = vec![obj_c];
+                            for a in args {
+                                arg_strs.push(self.emit_expr(a.expr())?);
+                            }
+                            // D178: fill in default values for omitted trailing
+                            // params (mirrors the primitive-extension dispatch).
+                            let n_explicit = args.len();
+                            let n_params = sig.param_c_types.len();
+                            if n_explicit < n_params {
+                                for i in n_explicit..n_params {
+                                    let default_c = sig
+                                        .param_defaults
+                                        .get(i)
+                                        .and_then(|d| d.as_deref())
+                                        .unwrap_or("0LL");
+                                    arg_strs.push(default_c.to_string());
+                                }
+                            }
+                            return Ok(format!("{}({})", sig.c_name, arg_strs.join(", ")));
+                        }
                         // want_instance: true unless obj is Ident(known-type)
                         // ИЛИ Ident(type-параметр в mono-контексте) — Plan 88
                         // Ф.1.2: резолвленный typevar — это static-вызов.
@@ -62494,6 +62624,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ExprKind::Ident(_) | ExprKind::SelfAccess => true,
             ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } =>
                 Self::is_lvalue_receiver(obj),
+            // D483: `(*p)` is a place — the pointee's own storage — so a
+            // `p*.f` receiver chain stays addressable like `p.f` was.
+            ExprKind::PtrDeref { obj, .. } => Self::is_lvalue_receiver(obj),
             ExprKind::TurboFish { base, .. } =>
                 Self::is_lvalue_receiver(base),
             _ => false,

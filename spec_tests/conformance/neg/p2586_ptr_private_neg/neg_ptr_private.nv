@@ -13,27 +13,27 @@ fn value(t Ticket) -> int {
 
 fn named_ptr(p *Ticket) -> int {
     // nova:expect E_UNKNOWN_METHOD -- the same method through `*Ticket`
-    p.read_private()
+    p*.read_private()
 }
 
 fn alias_ptr(a *TAlias) -> int {
     // nova:expect E_UNKNOWN_METHOD -- an alias pointee is the aliased type
-    a.read_private()
+    a*.read_private()
 }
 
 fn mut_ptr(mut m *mut Ticket) -> int {
     // nova:expect E_UNKNOWN_METHOD -- a mutable pointer changes no visibility
-    m.read_private()
+    m*.read_private()
 }
 
 fn alias_own_ptr(o *TOwned) -> int {
     // nova:expect E_UNKNOWN_METHOD -- the alias's own private method
-    o.own_private()
+    o*.own_private()
 }
 
 fn wrong_type(i *int) -> int {
     // nova:expect E_UNKNOWN_METHOD -- no such method: the raw-pointer rule, not visibility
-    i.read_private()
+    i*.read_private()
 }
 
 fn main() Io -> () { print(0) }

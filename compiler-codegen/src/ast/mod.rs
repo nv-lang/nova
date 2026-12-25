@@ -2962,6 +2962,19 @@ pub enum ExprKind {
         obj: Box<Expr>,
         name: String,
     },
+    /// D483: the postfix deref place `p**.` — N stars peel N pointer levels
+    /// off `obj` (`*T` → T, `**T` → T). Produced ONLY by the parser's
+    /// `StarDot` postfix (the glued `*.`-lexeme), and only as the `obj` of
+    /// the `Member` node built on top of it: `p*.f` →
+    /// `Member { obj: PtrDeref { .. }, name: "f" }`, `p*.m()` →
+    /// `Call { func: Member { obj: PtrDeref { .. }, .. } }`. The star count
+    /// is checked against `obj`'s pointer depth at type-check
+    /// (`E_POINTER_DEREF_LEVEL_MISMATCH`); codegen emits the place as
+    /// `(*(*p))`, so the member access lowers to the ordinary C forms.
+    PtrDeref {
+        obj: Box<Expr>,
+        stars: usize,
+    },
     /// `arr[index]`
     Index {
         obj: Box<Expr>,
@@ -3736,6 +3749,9 @@ pub fn addr_of_chain_root(mut k: &ExprKind) -> AddrChainRoot {
             }
             ExprKind::TurboFish { base, .. } => k = &base.kind,
             ExprKind::Unary { op: UnOp::Deref, operand } => k = &operand.kind,
+            // D483: the glued postfix deref is the same deref-link class as
+            // the explicit `(*p)` above — `&p*.field` roots in `p`.
+            ExprKind::PtrDeref { obj, .. } => k = &obj.kind,
             ExprKind::Index { .. } => return AddrChainRoot::IndexInChain,
             _ => return AddrChainRoot::Rvalue,
         }

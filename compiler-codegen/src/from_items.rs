@@ -996,6 +996,8 @@ fn w_expr(v: &mut impl Visit, e: &mut Expr, ctx: Ctx) {
         ExprKind::Binary { left, right, .. } => { w_expr(v, left, inner); w_expr(v, right, inner) }
         ExprKind::Unary { operand, .. } => w_expr(v, operand, inner),
         ExprKind::Member { obj, .. } => w_expr(v, obj, inner),
+        // D483: the `p*.` deref place visits through its root.
+        ExprKind::PtrDeref { obj, .. } => w_expr(v, obj, inner),
         ExprKind::Index { obj, index } => { w_expr(v, obj, inner); w_expr(v, index, inner) }
         ExprKind::If { cond, then, else_ } => {
             w_expr(v, cond, inner);

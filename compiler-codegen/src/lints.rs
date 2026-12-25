@@ -1295,6 +1295,10 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
                 }
             }
         }
+        // D483: the `p*.` deref place collects through its root.
+        ExprKind::PtrDeref { obj, .. } => {
+            collect_expr(obj, out);
+        }
         ExprKind::Index { obj, index } => {
             collect_expr(obj, out);
             collect_expr(index, out);
@@ -2746,6 +2750,8 @@ fn walk_expr_lints(e: &Expr, out: &mut Vec<LintWarning>) {
         }
         ExprKind::Unary { operand, .. } => walk_expr_lints(operand, out),
         ExprKind::Member { obj, .. } => walk_expr_lints(obj, out),
+        // D483: the `p*.` deref place walks through its root.
+        ExprKind::PtrDeref { obj, .. } => walk_expr_lints(obj, out),
         ExprKind::Index { obj, index } => {
             walk_expr_lints(obj, out); walk_expr_lints(index, out);
         }

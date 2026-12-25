@@ -21,6 +21,6 @@ fn D387Counter mut @bump() -> () { @n += 1 }
 test "rejects a mut-receiver method called through an explicitly readonly pointer" {
     mut c = D387Counter { n: 0 }
     ro p *D387Counter = &c
-    p.bump()
+    p*.bump()
     assert(c.n == 1)
 }

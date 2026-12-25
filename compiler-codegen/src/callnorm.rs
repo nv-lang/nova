@@ -388,6 +388,8 @@ fn walk_children(e: &mut Expr, sigs: &Sigs) {
         }
         ExprKind::Unary { operand, .. } => normalize_expr(operand, sigs),
         ExprKind::Member { obj, .. } => normalize_expr(obj, sigs),
+        // D483: the `p*.` deref place normalizes through its root.
+        ExprKind::PtrDeref { obj, .. } => normalize_expr(obj, sigs),
         ExprKind::Index { obj, index } => {
             normalize_expr(obj, sigs); normalize_expr(index, sigs);
         }
@@ -1027,6 +1029,8 @@ fn is_addressable_receiver(e: &Expr) -> bool {
         ExprKind::Ident(_) | ExprKind::SelfAccess => true,
         ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } =>
             is_addressable_receiver(obj),
+        // D483: `(*p)` is addressable through its root binding.
+        ExprKind::PtrDeref { obj, .. } => is_addressable_receiver(obj),
         ExprKind::TurboFish { base, .. } => is_addressable_receiver(base),
         _ => false,
     }
@@ -1100,6 +1104,8 @@ fn rename_idents(e: &mut Expr, map: &std::collections::HashMap<String, String>) 
             }
         }
         ExprKind::TurboFish { base, .. } => rename_idents(base, map),
+        // D483: the `p*.` deref place renames through its root.
+        ExprKind::PtrDeref { obj, .. } => rename_idents(obj, map),
         ExprKind::Try(x) | ExprKind::Bang(x) | ExprKind::RefArg(x) => rename_idents(x, map),
         ExprKind::Coalesce(a, b) => { rename_idents(a, map); rename_idents(b, map); }
         ExprKind::As(x, _) | ExprKind::Is(x, _) => rename_idents(x, map),
