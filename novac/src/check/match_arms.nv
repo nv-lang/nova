@@ -844,7 +844,8 @@ fn Checker mut @type_arm_in_scope(arm Node, scr_t TyId) -> Option[TyId] {
     // is half the work; the other half is every judge the form now
     // reaches.
     // `None => continue` leaves the same way (274.7 B10): no value to offer either.
-    if body.kind_of() == NodeKind.RetStmt || body.kind_of() == NodeKind.LoopCtl {
+    if body.kind_of() == NodeKind.RetStmt || body.kind_of() == NodeKind.LoopCtl ||
+       body.kind_of() == NodeKind.ThrowStmt {
         @type_stmt(body)
         @scope.release(mark)
         // SILENT-OK: the statement judged itself, and the arm has no type

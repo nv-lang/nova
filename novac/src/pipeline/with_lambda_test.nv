@@ -200,3 +200,20 @@ test "handler-lambda: a normally completing Fail arm cannot resume the operation
     assert(d[0].code == "E_NOVAC_LANG", d[0].code)
     assert(d[0].message.contains("E_FAIL_HANDLER_RETURN"), d[0].message)
 }
+
+test "D25: a throw arm leaves the match without placing a result in either arm order" {
+    mut std = fail_decl()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None\n")
+    ro err = "type MyErr value { msg str }\n"
+    ro reject = "None => throw MyErr { msg: \"empty\" }"
+    for arms in []str.of("Some(i) => i\n ${reject}", "${reject}\n Some(i) => i") {
+        ro body = "{\n ro n = match x {\n ${arms}\n }\n n\n}\nfn main() {\n println(1)\n}"
+        ro (good, c) = compile_to_c("${err}fn pick(x Option[int]) Fail[MyErr] -> int ${body}", std)
+        assert(good.len() == 0 && c != "", messages(good))
+        ro (inferred, out2) = compile_to_c("${err}fn pick(x Option[int]) -> int ${body}", std)
+        assert(inferred.len() == 0 && out2 != "", messages(inferred))
+        ro (bad, out) = compile_to_c("${err}export fn pick(x Option[int]) -> int ${body}", std)
+        assert(bad.len() == 1 && out == "", messages(bad))
+        assert(messages(bad).contains("throw requires a Fail effect"), messages(bad))
+    }
+}
