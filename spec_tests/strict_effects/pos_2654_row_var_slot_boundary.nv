@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT 1
+// EXPECT_STDOUT 1
+//
+// Registry 221.1 №2654 (D530 step A, --strict-effects fixture, POSITIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// Must compile CLEAN both with and without --strict-effects, and run: two
+// independent row variables of a slot stay exact. A pure argument makes the
+// result pure for its caller; a `Db` argument makes it `Db`, and the caller
+// declares it. D530 changes neither.
+
+module strict_effects.pos_2654_row_var_slot_boundary
+
+type Clock effect {
+    fn now() -> int
+}
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+fn pure(x int) -> int => x
+
+fn use_clock[E forbid Exclusive](call fn(int) E forbid Exclusive -> int) -> fn(int) E forbid Exclusive -> int {
+    fn(x int) E -> int {
+        Clock.now()
+        call(x)
+    }
+}
+
+fn only_unknown() -> int {
+    use_clock(pure)(1)
+}
+
+fn with_db() Db -> int {
+    use_clock(timed)(1)
+}
+
+fn main() Io -> () {
+    with Clock = effect Clock { now() -> int => 0 } {
+        println("${only_unknown()}")
+        with Db = effect Db { load() -> int => 7 } {
+            println("${with_db()}")
+        }
+    }
+}

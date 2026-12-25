@@ -377,6 +377,17 @@ argument's effects; a guarantee travels only through an explicit bound.
 Several effects in a type argument are written with spaces:
 `Handler[Net Time]`. Marker checking applies in every build.
 
+The instantiated row is the caller's obligation wherever the argument's
+static type determines it. A parameter typed by a wrapper over a function
+type (`Handler[Db]`) and a parameter constrained by a protocol with a row
+variable (`gen[Routes[E]]`) are judged like a function value: the row is
+read from the declared result of a call, from a name bound to it, or from
+the caller's own input. A method called through a value reads the row
+variable of the receiver's own type instantiated by the receiver's type
+arguments. A caller that cannot be read statically — a closure literal, a
+name without a declared type, an overload set — is left unchecked
+([D530](decisions/04-effects.md#current-d530)).
+
 Lock isolation requires a checked contract when a call accepts a
 protected view or takes ownership. The effect row is checked separately.
 A protected view cannot escape in an effect payload.

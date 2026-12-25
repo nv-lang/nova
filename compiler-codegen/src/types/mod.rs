@@ -42990,6 +42990,11 @@ struct ScopeBinding {
     /// (D448) and says nothing about what the value does beyond it, while
     /// this snapshot does. See `callee_effect_rows`.
     fn_value_effects: Option<Vec<TypeRef>>,
+    /// D530: the declared result type of a binding without an annotation whose
+    /// init is a bare call of a single free function (`ro r = routes(3)`).
+    /// Read only by the row instantiation at the argument door; `ty` stays as
+    /// it was, so no capture or linearity check changes.
+    init_result_decl: Option<TypeRef>,
 }
 
 /// Registry 221.1 (129b): can this overload accept this call's argument list?
@@ -43108,6 +43113,10 @@ struct CapState {
     /// (`v.tk()` with `fn f[T Ticker]`) resolve the method through the
     /// bound's protocol declaration. Empty for closures/tests.
     current_generics: Vec<(String, Vec<String>)>,
+    /// D530: the same generics with their written bounds — a protocol-
+    /// constrained input of the enclosing fn (`gen[Routes[E]]`) is resolved
+    /// through them when its value is passed on.
+    current_generic_params: Vec<GenericParam>,
 }
 
 impl CapState {
@@ -43343,7 +43352,7 @@ impl<'a> CapabilityCtx<'a> {
     fn walk_closure_full(&self, sb: &crate::ast::FnSigBody, state: &mut CapState, errors: &mut Vec<Diagnostic>) {
         let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
         for p in &sb.params {
-            frame.insert(p.name.clone(), ScopeBinding { mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None });
+            frame.insert(p.name.clone(), ScopeBinding { mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_result_decl: None });
         }
         state.scopes.push(frame);
         self.with_closure_row(&sb.effects, state, |state| match &sb.body {
@@ -43378,11 +43387,12 @@ impl<'a> CapabilityCtx<'a> {
                 .collect();
             (g.name.clone(), bounds)
         }).collect();
+        state.current_generic_params = f.generics.clone();
         // Plan 173.3 (D415 §2): fn-params scope frame — outermost frame a
         // spawn/parallel-for capture-check can see a captured name bound in.
         let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
         for p in &f.params {
-            frame.insert(p.name.clone(), ScopeBinding { mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None });
+            frame.insert(p.name.clone(), ScopeBinding { mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_result_decl: None });
         }
         state.scopes.push(frame);
         match &f.body {
@@ -43481,6 +43491,10 @@ impl<'a> CapabilityCtx<'a> {
                     Pattern::Ident { .. } => self.fn_value_init_effects(&d.value, state),
                     _ => None,
                 };
+                let init_result_decl: Option<TypeRef> = match &d.pattern {
+                    Pattern::Ident { .. } => self.static_call_result_decl(&d.value, state),
+                    _ => None,
+                };
                 if let Some(frame) = state.scopes.last_mut() {
                     for (i, (name, pat_mut, pat_consume)) in names.into_iter().enumerate() {
                         let elem_ty = elem_tys.as_ref().map(|v| v[i].clone()).or_else(|| ty.clone());
@@ -43501,6 +43515,7 @@ impl<'a> CapabilityCtx<'a> {
                             linear_pattern: pat_consume || d.consume,
                             closure_free_vars: closure_vars.clone(),
                             fn_value_effects: fn_value_effects.clone(),
+                            init_result_decl: init_result_decl.clone(),
                         });
                     }
                 }
@@ -43787,7 +43802,7 @@ impl<'a> CapabilityCtx<'a> {
                 // invisible — no frame was ever pushed here).
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for (name, is_mut, is_consume) in pattern_capture_names(pattern) {
-                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None });
+                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_result_decl: None });
                 }
                 state.scopes.push(frame);
                 if let Some(g) = guard { self.walk_expr(g, state, errors); }
@@ -43813,7 +43828,7 @@ impl<'a> CapabilityCtx<'a> {
                     // see them.
                     let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                     for (name, is_mut, is_consume) in pattern_capture_names(&arm.pattern) {
-                        frame.insert(name, ScopeBinding { mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None });
+                        frame.insert(name, ScopeBinding { mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_result_decl: None });
                     }
                     state.scopes.push(frame);
                     if let Some(g) = &arm.guard { self.walk_expr(g, state, errors); }
@@ -43875,7 +43890,7 @@ impl<'a> CapabilityCtx<'a> {
                 // Registry 221.1 (129b): lambda params shadow same-named globals.
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for p in params {
-                    frame.insert(p.name.clone(), ScopeBinding { mutable: false, ty: p.ty.clone(), linear_pattern: false, closure_free_vars: None, fn_value_effects: None });
+                    frame.insert(p.name.clone(), ScopeBinding { mutable: false, ty: p.ty.clone(), linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_result_decl: None });
                 }
                 state.scopes.push(frame);
                 self.with_closure_row(effects, state, |state| self.walk_expr(body, state, errors));
@@ -43889,7 +43904,7 @@ impl<'a> CapabilityCtx<'a> {
             ExprKind::ClosureLight { params, body } => {
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for p in params {
-                    frame.insert(p.name.clone(), ScopeBinding { mutable: false, ty: None, linear_pattern: false, closure_free_vars: None, fn_value_effects: None });
+                    frame.insert(p.name.clone(), ScopeBinding { mutable: false, ty: None, linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_result_decl: None });
                 }
                 state.scopes.push(frame);
                 let cleanup = std::mem::take(&mut state.in_cleanup);
@@ -44007,7 +44022,7 @@ impl<'a> CapabilityCtx<'a> {
                 // local, not shared across siblings).
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for (name, is_mut, is_consume) in pattern_capture_names(pattern) {
-                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: elem_type.clone(), linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None });
+                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: elem_type.clone(), linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_result_decl: None });
                 }
                 state.scopes.push(frame);
                 self.check_capture_boundary(body, state, errors);
@@ -44019,7 +44034,7 @@ impl<'a> CapabilityCtx<'a> {
                 self.walk_expr(iter, state, errors);
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for (name, is_mut, is_consume) in pattern_capture_names(pattern) {
-                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: elem_type.clone(), linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None });
+                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: elem_type.clone(), linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_result_decl: None });
                 }
                 state.scopes.push(frame);
                 for s in &body.stmts { self.walk_stmt(s, state, errors); }
@@ -44039,7 +44054,7 @@ impl<'a> CapabilityCtx<'a> {
                 // capturing it is checked.
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for (name, is_mut, is_consume) in pattern_capture_names(pattern) {
-                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None });
+                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_result_decl: None });
                 }
                 state.scopes.push(frame);
                 if let Some(g) = guard { self.walk_expr(g, state, errors); }
@@ -44357,7 +44372,6 @@ impl<'a> CapabilityCtx<'a> {
         span: Span,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let is_row_var = |g: &GenericParam| g.effects_bound || !g.forbid.is_empty();
         if !callee.generics.iter().any(is_row_var) {
             return;
         }
@@ -44374,7 +44388,16 @@ impl<'a> CapabilityCtx<'a> {
         let mut rows_actual: HashMap<String, Vec<TypeRef>> = HashMap::new();
         for (pi, binding) in bindings.iter().enumerate() {
             let Some(param) = callee.params.get(pi) else { continue };
-            let TypeRef::Func { effects, .. } = peel_fn_wrappers(&param.ty) else { continue };
+            // D530: the parameter's type names the callee's row variables
+            // either in the row of a fn-shaped type (a fn type, an instantiated
+            // fn-shaped alias `Handler[E]`) or among the type arguments of a
+            // protocol-constrained parameter (`gen[Routes[E]]`). The first is
+            // read off the argument's own row, the second off the protocol
+            // type the argument's static type names.
+            let fn_row = self.param_fn_row(&param.ty);
+            let protocol_slot =
+                if fn_row.is_some() { None } else { self.param_protocol_slot(&param.ty, callee) };
+            if fn_row.is_none() && protocol_slot.is_none() { continue; }
             let arg_index = match binding {
                 crate::argbind::ArgBinding::Positional(i) | crate::argbind::ArgBinding::Named(i) => {
                     Some(*i)
@@ -44383,10 +44406,23 @@ impl<'a> CapabilityCtx<'a> {
             };
             let Some(arg) = args.get(arg_index.unwrap_or(usize::MAX)) else { continue };
             for (gi, g) in callee.generics.iter().enumerate() {
-                if !is_row_var(g) || !effects.iter().any(|e| effect_named(e, &g.name)) {
+                if !is_row_var(g) {
                     continue;
                 }
-                let actual = self.arg_fn_row(arg.expr(), state);
+                let actual = match (&fn_row, &protocol_slot) {
+                    (Some(effects), _)
+                        if effects.iter().any(|e| effect_named(e, &g.name)) =>
+                    {
+                        self.arg_fn_row(arg.expr(), state)
+                    }
+                    (_, Some((protocol, positions)))
+                        if positions.iter().any(|(var, _)| *var == gi) =>
+                    {
+                        let pos = positions.iter().find(|(var, _)| *var == gi).map(|(_, pos)| *pos);
+                        pos.and_then(|pos| self.arg_protocol_row(arg.expr(), state, protocol, pos))
+                    }
+                    _ => continue,
+                };
                 let row: Vec<TypeRef> = match explicit.and_then(|tas| tas.get(gi)) {
                     // `call_via[Net Time](f)`: the written row may be a tuple of names.
                     Some(TypeRef::Tuple(members, _)) => members.clone(),
@@ -44473,6 +44509,114 @@ impl<'a> CapabilityCtx<'a> {
             return None;
         }
         Some(fd.effects.clone())
+    }
+
+    /// D530: the row of a fn-shaped parameter type — a fn type, or an
+    /// instantiated fn-shaped alias (`Handler[E]` for `type Handler[E effects]
+    /// fn(int) E -> int`), expanded with the written arguments.
+    fn param_fn_row(&self, ty: &TypeRef) -> Option<Vec<TypeRef>> {
+        if let TypeRef::Func { effects, .. } = peel_fn_wrappers(ty) {
+            return Some(effects.clone());
+        }
+        match expand_fn_alias(ty, 0, |n| self.type_decls.get(n).copied()) {
+            Some(TypeRef::Func { effects, .. }) => Some(effects),
+            _ => None,
+        }
+    }
+
+    /// D530: a protocol-constrained parameter — `gen[Routes[E]]` (lowered by
+    /// D514 to an anonymous input bounded by `Routes[E]`) or `Routes[E]`
+    /// written out. Returns the protocol's name and, per row variable of the
+    /// callee, the position its name takes among the protocol's type
+    /// arguments.
+    fn param_protocol_slot(
+        &self,
+        ty: &TypeRef,
+        callee: &FnDecl,
+    ) -> Option<(String, Vec<(usize, usize)>)> {
+        let (path, _) = named_parts(ty)?;
+        let is_callee_generic = |g: &GenericParam| path.last().is_some_and(|n| n == &g.name);
+        let bounds: Vec<(&Vec<String>, &Vec<TypeRef>)> =
+            match callee.generics.iter().find(|g| is_callee_generic(g)) {
+                Some(input) => input.bounds.iter().filter_map(|b| named_parts(b)).collect(),
+                None => vec![named_parts(ty)?],
+            };
+        for (path, generics) in bounds {
+            let mut positions = Vec::new();
+            for (pos, written) in generics.iter().enumerate() {
+                for (gi, g) in callee.generics.iter().enumerate() {
+                    if is_row_var(g) && row_arg_names(written, &g.name) {
+                        positions.push((gi, pos));
+                    }
+                }
+            }
+            if !positions.is_empty() {
+                return path.last().map(|protocol| (protocol.clone(), positions));
+            }
+        }
+        None
+    }
+
+    /// D530: the declared result type of a bare call of a single non-generic
+    /// free function — what the syntax states, no inference. For a hidden
+    /// result the declaration is read: the registry carries the concrete type
+    /// the implementation chose, the declared constraint names the row.
+    fn static_call_result_decl(&self, call: &Expr, state: &CapState) -> Option<TypeRef> {
+        let ExprKind::Call { func, .. } = &call.kind else { return None };
+        let ExprKind::Ident(n) = &func.kind else { return None };
+        if self.lookup_binding(n, state).is_some() {
+            return None;
+        }
+        let overloads = self.sig.fn_decls.get(n)?;
+        let [fd] = overloads.as_slice() else { return None };
+        if fd.receiver.is_some() || !fd.generics.is_empty() {
+            return None;
+        }
+        self.sig
+            .gen_declarations
+            .get(&fd.span)
+            .and_then(|d| d.return_type.clone())
+            .or_else(|| fd.return_type.clone())
+    }
+
+    /// D530: the row an argument writes into a protocol's row variable. The
+    /// argument is a bare call of a single non-generic free function whose
+    /// result is that protocol type — `routes(3)` for `-> gen[Routes[Db]]` —
+    /// or a name bound from one (`ro r = routes(3)`), or an input of the
+    /// enclosing fn constrained by the protocol (`r gen[Routes[E]]`: its
+    /// bound names the caller's own row variable). Anything else stays
+    /// undecidable and silent.
+    fn arg_protocol_row(
+        &self,
+        arg: &Expr,
+        state: &CapState,
+        protocol: &str,
+        pos: usize,
+    ) -> Option<Vec<TypeRef>> {
+        let ty = match &arg.kind {
+            ExprKind::Ident(name) => {
+                let b = self.lookup_binding(name, state)?;
+                b.ty.clone().or_else(|| b.init_result_decl.clone())?
+            }
+            ExprKind::Call { .. } => self.static_call_result_decl(arg, state)?,
+            _ => return None,
+        };
+        let written = ty.gen_result_bound().unwrap_or(&ty);
+        let (path, generics) = named_parts(written)?;
+        let Some(name) = path.last() else { return None };
+        if name == protocol {
+            return generics.get(pos).and_then(row_of_type_arg);
+        }
+        state
+            .current_generic_params
+            .iter()
+            .find(|g| g.name == *name)?
+            .bounds
+            .iter()
+            .filter_map(named_parts)
+            .find(|(bound_path, _)| bound_path.last().is_some_and(|n| n == protocol))
+            .and_then(|(_, generics)| generics.get(pos))
+            .and_then(row_of_type_arg)
     }
 
     /// Registry 221.1 №1916/№1917: effect-rows form of `check_callee_effects`.
@@ -45101,32 +45245,50 @@ impl<'a> CapabilityCtx<'a> {
     /// literal's type, a call's declared return type, a record field's type.
     /// A generic type param contributes its bound names. Empty = unknown.
     fn value_receiver_types(&self, obj: &Expr, state: &CapState) -> Vec<String> {
-        let from_ty = |t: &TypeRef| -> Vec<String> {
-            let Some(base) = TypeCheckCtx::typeref_named_base(t) else { return vec![] };
-            let mut v = vec![base.to_string()];
-            if let Some((_, bounds)) = state.current_generics.iter().find(|(n, _)| n == base) {
-                v.extend(bounds.iter().cloned());
-            }
-            v
-        };
+        self.value_receiver_type_refs(obj, state)
+            .iter()
+            .flat_map(|t| {
+                let Some(base) = TypeCheckCtx::typeref_named_base(t) else { return vec![] };
+                let mut v = vec![base.to_string()];
+                if let Some((_, bounds)) = state.current_generics.iter().find(|(n, _)| n == base) {
+                    v.extend(bounds.iter().cloned());
+                }
+                v
+            })
+            .collect()
+    }
+
+    /// The same candidate receiver types WITH their type arguments
+    /// (`StaticRoutes[Db]` of a call's declared result). `value_receiver_types`
+    /// keeps only the names; the arguments are what instantiates a row
+    /// variable of the receiver's own type (D530).
+    fn value_receiver_type_refs(&self, obj: &Expr, state: &CapState) -> Vec<TypeRef> {
         match &obj.kind {
             ExprKind::Ident(name) => self
                 .lookup_binding(name, state)
-                .and_then(|b| b.ty.as_ref())
-                .map(from_ty)
-                .unwrap_or_default(),
-            ExprKind::SelfAccess => state.current_receiver_type.iter().cloned().collect(),
-            ExprKind::TurboFish { base, .. } => self.value_receiver_types(base, state),
-            ExprKind::RecordLit { type_name: Some(path), .. } => {
-                path.last().map(|n| vec![n.clone()]).unwrap_or_default()
-            }
+                .and_then(|b| b.ty.clone())
+                .into_iter()
+                .collect(),
+            ExprKind::SelfAccess => state
+                .current_receiver_type
+                .iter()
+                .map(|t| TypeRef::Named { path: vec![t.clone()], generics: Vec::new(), span: obj.span })
+                .collect(),
+            ExprKind::TurboFish { base, .. } => self.value_receiver_type_refs(base, state),
+            ExprKind::RecordLit { type_name: Some(path), .. } => path
+                .last()
+                .map(|n| TypeRef::Named { path: vec![n.clone()], generics: Vec::new(), span: obj.span })
+                .into_iter()
+                .collect(),
             ExprKind::Call { func, args, .. } => self
                 .static_callee_decls(func, args, state)
                 .unwrap_or_default()
                 .iter()
-                .filter_map(|fd| fd.return_type.as_ref())
-                .flat_map(from_ty)
+                .filter_map(|fd| fd.return_type.clone())
                 .collect(),
+            // A field's own type is read whole, arguments included. The
+            // owner may be known through a generic bound — hence the names
+            // of `value_receiver_types`, bounds among them.
             ExprKind::Member { obj: inner, name } => {
                 let mut out = Vec::new();
                 for owner in self.value_receiver_types(inner, state) {
@@ -45134,7 +45296,7 @@ impl<'a> CapabilityCtx<'a> {
                         self.type_decls.get(&owner).map(|td| &td.kind)
                     {
                         if let Some(f) = fields.iter().find(|f| f.name == *name) {
-                            out.extend(from_ty(&f.ty));
+                            out.push(f.ty.clone());
                         }
                     }
                 }
@@ -45142,6 +45304,31 @@ impl<'a> CapabilityCtx<'a> {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// D530: a row variable of the receiver's OWN type — `E` of a protocol
+    /// `Routes[E effects]` or of a type `StaticRoutes[E effects]` — is read
+    /// instantiated by the type argument the receiver's type writes there:
+    /// the method's declared `E` becomes that row. A receiver known by name
+    /// only (a generic-bound parameter) keeps the row as declared; the caller
+    /// then declares the variable itself.
+    fn instantiate_type_row(&self, type_name: &str, args: &[TypeRef], row: &[TypeRef]) -> Vec<TypeRef> {
+        if args.is_empty() {
+            return row.to_vec();
+        }
+        let Some(td) = self.type_decls.get(type_name) else { return row.to_vec() };
+        let mut out = Vec::new();
+        for e in row {
+            let instantiated = effect_name(e).and_then(|name| {
+                let i = td.generics.iter().position(|g| is_row_var(g) && g.name == name)?;
+                args.get(i).and_then(row_of_type_arg)
+            });
+            match instantiated {
+                Some(row) => out.extend(row),
+                None => out.push(e.clone()),
+            }
+        }
+        out
     }
 
     /// Registry 221.1 №1916/№1917: declarations of a callee written as a
@@ -45221,13 +45408,25 @@ impl<'a> CapabilityCtx<'a> {
                 };
                 let mut rows: Vec<(String, Vec<TypeRef>, Option<Vec<TypeRef>>)> = Vec::new();
                 let bare = name.trim_start_matches('@');
+                let refs = self.value_receiver_type_refs(obj, state);
+                let args_of: HashMap<String, &[TypeRef]> = refs
+                    .iter()
+                    .filter_map(|rt| match rt {
+                        TypeRef::Named { path, generics, .. } => {
+                            path.last().map(|n| (n.clone(), generics.as_slice()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
                 for t in self.value_receiver_types(obj, state) {
+                    let type_args = args_of.get(&t).copied().unwrap_or(&[]);
                     if let Some(methods) = self.sig.method_table.get(&t) {
                         for (mname, fns) in methods {
                             if mname.trim_start_matches('@') != bare { continue; }
                             for fd in fns {
                                 if !cap_call_arity_matches(fd, args) { continue; }
-                                rows.push((label.clone(), fd.effects.clone(), None));
+                                let row = self.instantiate_type_row(&t, type_args, &fd.effects);
+                                rows.push((label.clone(), row, None));
                             }
                         }
                     }
@@ -45238,7 +45437,8 @@ impl<'a> CapabilityCtx<'a> {
                     {
                         for m in methods {
                             if m.name.trim_start_matches('@') != bare { continue; }
-                            rows.push((label.clone(), m.effects.clone(), None));
+                            let row = self.instantiate_type_row(&t, type_args, &m.effects);
+                            rows.push((label.clone(), row, None));
                         }
                     }
                 }
@@ -48045,6 +48245,39 @@ fn effect_name(e: &TypeRef) -> Option<String> {
 /// Plan 279: does the row entry `e` name the effect `n`?
 fn effect_named(e: &TypeRef, n: &str) -> bool {
     effect_name(e).as_deref() == Some(n)
+}
+
+/// Plan 279 Э1 (D493 §2): is `g` a row variable (`[E effects]`, or a bound
+/// that carries `forbid`)?
+fn is_row_var(g: &GenericParam) -> bool {
+    g.effects_bound || !g.forbid.is_empty()
+}
+
+/// D530: a named type with its type arguments, view wrappers peeled.
+fn named_parts(t: &TypeRef) -> Option<(&Vec<String>, &Vec<TypeRef>)> {
+    match peel_fn_wrappers(t) {
+        TypeRef::Named { path, generics, .. } => Some((path, generics)),
+        _ => None,
+    }
+}
+
+/// D530: does a type argument of a protocol type stand for the row variable
+/// `n` — written alone (`Routes[E]`) or among a tuple of rows?
+fn row_arg_names(a: &TypeRef, n: &str) -> bool {
+    match a {
+        TypeRef::Tuple(members, _) => members.iter().any(|m| effect_named(m, n)),
+        _ => effect_named(a, n),
+    }
+}
+
+/// D530: the row a type argument writes into a row variable: one name
+/// (`Db`) or a tuple of names.
+fn row_of_type_arg(a: &TypeRef) -> Option<Vec<TypeRef>> {
+    match a {
+        TypeRef::Named { .. } => Some(vec![a.clone()]),
+        TypeRef::Tuple(members, _) => Some(members.clone()),
+        _ => None,
+    }
 }
 
 /// Plan 279 (D493 §3): names of `forbid_lists` that the concrete row

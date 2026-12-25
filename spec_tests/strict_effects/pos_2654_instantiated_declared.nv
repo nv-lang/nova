@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT 1
+// EXPECT_STDOUT 1
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+//
+// Registry 221.1 №2654, cases 3, 6 and 3a (D530 step A, --strict-effects
+// fixture, POSITIVE). Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// Must compile CLEAN both with and without --strict-effects, and run: the
+// same four instantiations that refuse a pure caller pass in a function
+// that declares the row.
+
+module strict_effects.pos_2654_instantiated_declared
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Handler[E effects] fn(int) E -> int
+
+fn run[E effects](h Handler[E]) E -> int {
+    h(1)
+}
+
+type Routes[E effects] protocol {
+    @dispatch(id int) E -> int
+}
+
+type Pair value {
+    n int
+}
+
+#impl(Routes[Db])
+fn Pair @dispatch(id int) Db -> int => Db.load()
+
+fn routes(n int) -> gen[Routes[Db]] => Pair { n }
+
+fn serve[E effects](r gen[Routes[E]]) E -> int => r.dispatch(2)
+
+fn via_fn() Db -> int {
+    run(timed)
+}
+
+fn via_newtype() Db -> int {
+    ro h Handler[Db] = timed
+    run(h)
+}
+
+fn via_result() Db -> int {
+    serve(routes(3))
+}
+
+fn via_name() Db -> int {
+    ro r = routes(3)
+    serve(r)
+}
+
+fn main() Io -> () {
+    with Db = effect Db { load() -> int => 7 } {
+        println("${via_fn()}")
+        println("${via_newtype()}")
+        println("${via_result()}")
+        println("${via_name()}")
+    }
+}

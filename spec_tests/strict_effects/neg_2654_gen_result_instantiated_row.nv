@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2654, case 3a (D530 step A, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A parameter constrained by a protocol with a row variable reads the row
+// from the protocol type argument of the argument's static type. For a
+// hidden result (D515) the declared constraint names the row. The refusal
+// names the effect after the substitution: `Db` for `Routes[Db]`, `Audit`
+// for `Routes[Audit]`. The first function is the control that already held:
+// a direct call through the result.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2654_gen_result_instantiated_row
+
+type Routes[E effects] protocol {
+    @dispatch(id int) E -> int
+}
+
+type Db effect {
+    fn load() -> int
+}
+
+type Audit effect {
+    fn log() -> int
+}
+
+type Pair value {
+    n int
+}
+
+type PairA value {
+    n int
+}
+
+#impl(Routes[Db])
+fn Pair @dispatch(id int) Db -> int => Db.load()
+
+#impl(Routes[Audit])
+fn PairA @dispatch(id int) Audit -> int => Audit.log()
+
+fn routes(n int) -> gen[Routes[Db]] => Pair { n }
+
+fn routes_audit(n int) -> gen[Routes[Audit]] => PairA { n }
+
+fn serve[E effects](r gen[Routes[E]]) E -> int => r.dispatch(2)
+
+fn control_direct() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- a direct call through the result already required `Db` (D515)
+    routes(3).dispatch(2)
+}
+
+fn via_serve() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the argument's constraint is `Routes[Db]`: `E` is `Db`, and the caller declares none (D530 §1)
+    serve(routes(3))
+}
+
+fn via_other_impl() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the constraint is `Routes[Audit]`: the caller owes `Audit`, not `Db`
+    serve(routes_audit(3))
+}
+
+fn via_name() -> int {
+    ro r = routes(3)
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `r` is bound from a call whose declared result is `Routes[Db]` (D530 §1)
+    serve(r)
+}
