@@ -621,3 +621,5 @@ The built-in `Fail[E]` has its own support.
 [D456](decisions/04-effects.md#current-d456)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
+
+[D31](decisions/04-effects.md#current-d31). The same return-type rule applies to a typed handler lambda and an operation in a handler literal. D456 names the diagnostic for the literal form. A handler lambda for an operation with no declared result returns `()`.
