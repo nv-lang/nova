@@ -232,6 +232,50 @@ fn op_names(ops: &[crate::ast::EffectMethod]) -> String {
     ops.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ")
 }
 
+/// Registry 221.1 №2562 (D523 §2a): whether a handler body reads one of the
+/// operation's own parameters: the name is free in the body. A binding of the
+/// same name inside it (`ro e = ..`, a nested closure's `|e|`) is not a read.
+fn reads_param(free: &HashSet<String>, names: &[String]) -> Option<String> {
+    names.iter().find(|n| free.contains(*n)).cloned()
+}
+
+fn free_names_block(b: &Block) -> HashSet<String> {
+    let mut free = HashSet::new();
+    super::capture_scan_block(b, &mut HashSet::new(), &mut free);
+    free
+}
+
+fn free_names_expr(e: &Expr) -> HashSet<String> {
+    let mut free = HashSet::new();
+    super::capture_scan_expr(e, &mut HashSet::new(), &mut free);
+    free
+}
+
+/// The first parameter a handler literal's operations read, when any.
+fn literal_reads(methods: &[crate::ast::HandlerMethod]) -> Option<String> {
+    for m in methods {
+        let names: Vec<String> = m.params.iter().map(|p| p.name.clone()).collect();
+        let free = match &m.body {
+            HandlerMethodBody::Expr(e) => free_names_expr(e),
+            HandlerMethodBody::Block(b) => free_names_block(b),
+        };
+        if let Some(p) = reads_param(&free, &names) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// The first parameter an untyped `|e| body` reads, when any.
+fn light_reads(params: &[crate::ast::ClosureLightParam], body: &crate::ast::ClosureBody) -> Option<String> {
+    let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+    let free = match body {
+        crate::ast::ClosureBody::Expr(e) => free_names_expr(e),
+        crate::ast::ClosureBody::Block(b) => free_names_block(b),
+    };
+    reads_param(&free, &names)
+}
+
 /// `(value E)` -- the operation's parameters as declared.
 fn op_signature(op: &crate::ast::EffectMethod) -> String {
     let params: Vec<String> = op.params.iter()
@@ -323,10 +367,21 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let Some(w) = self.with_body_type(body, scope) else { return };
+        // D523 §2a (D61 §11): a `Fail` literal that wrote no argument of its own
+        // takes the payload from its header -- the argument, or what bound a
+        // header without one.
+        let named = self.header_named_payload(binding);
         match &binding.handler.kind {
             // A literal: its own interrupt sites.
             ExprKind::HandlerLit { effect_name, generics, methods } => {
-                let sites = self.interrupt_sites(effect_name, generics, methods, scope);
+                let bare = generics.is_empty() && effect_name.last().map(String::as_str) == Some("Fail");
+                if bare && named.is_none() && literal_reads(methods).is_some() {
+                    // Refused by `check_handler_after_block`; judged here, its
+                    // sites would be typed by the bare `E`.
+                    return;
+                }
+                let args: Vec<TypeRef> = if bare { named.iter().cloned().collect() } else { generics.clone() };
+                let sites = self.interrupt_sites(effect_name, &args, methods, scope);
                 self.check_interrupt_with_type(&sites, &w, WITH, errors);
             }
             // A lambda handler: its body is the one handler method.
@@ -348,6 +403,10 @@ impl<'a> TypeCheckCtx<'a> {
                     let span = binding.handler.span;
                     self.check_interrupt_with_type(&[(irt, span)], &w, WITH, errors);
                 } else if let ExprKind::Ident(name) = &binding.handler.kind {
+                    if self.named_bare_literal_reads(binding).is_some() {
+                        // Refused by `check_handler_after_block`.
+                        return;
+                    }
                     // `ro h = effect E { ... }` bound to a name: the literal's
                     // sites, while the name still refers to it.
                     let lit = self.handler_lit_bindings.borrow().iter().rev()
@@ -460,6 +519,199 @@ impl<'a> TypeCheckCtx<'a> {
             return;
         };
         self.check_same_effect(want, want_args, got_path, got_args, h.span, errors);
+    }
+
+    /// D523 §2a: the payload a `Fail` binding's header names once its block is
+    /// walked -- the argument it wrote, or, for a header that wrote none, what
+    /// the block bound it to.
+    fn header_named_payload(&self, binding: &crate::ast::WithBinding) -> Option<TypeRef> {
+        let TypeRef::Named { path, generics, .. } = &binding.effect else { return None };
+        if path.len() != 1 || path[0] != "Fail" {
+            return None;
+        }
+        generics.first().cloned().or_else(|| self.bound_header_payload())
+    }
+
+    /// Registry 221.1 №2562 (D523 §2a): the handler is a name bound to a `Fail`
+    /// literal that wrote no type argument and reads its payload. Such a literal
+    /// is compiled where it is written: no header gives its parameter a type.
+    /// The name and the parameter read.
+    fn named_bare_literal_reads(&self, binding: &crate::ast::WithBinding) -> Option<(String, String)> {
+        let ExprKind::Ident(name) = &binding.handler.kind else { return None };
+        let lit = self.handler_lit_bindings.borrow().iter().rev()
+            .find(|(n, _)| n == name).map(|(_, id)| *id)?;
+        let bare = self.handler_lit_effects.borrow().get(&lit)
+            .is_some_and(|(_, generics)| generics.is_empty());
+        if !bare {
+            return None;
+        }
+        let param = self.handler_lit_reads.borrow().get(&lit)?.first().cloned()?;
+        Some((name.clone(), param))
+    }
+
+    /// `E_HANDLER_PAYLOAD_UNTYPED`: a handler reads a payload that has no type
+    /// where the handler is compiled. `named` is the payload the header names,
+    /// when it names one.
+    fn refuse_payload_untyped(
+        &self,
+        what: &str,
+        param: &str,
+        named: Option<&TypeRef>,
+        span: crate::diag::Span,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let text = match named {
+            // The header names no payload type, and a `throw` of the block named none.
+            None => format!(
+                "[E_HANDLER_PAYLOAD_UNTYPED] the {what} reads the payload `{param}`, but this `with` \
+                 header names no payload type and a `throw` of its block names no declared type. \
+                 Name the argument in the header (`with Fail[T] = ..`), or remove the read (D523)."
+            ),
+            // The header names it here; a literal bound to a name is compiled elsewhere.
+            Some(t) => format!(
+                "[E_HANDLER_PAYLOAD_UNTYPED] the {what} reads the payload `{param}`, but is written \
+                 without a type argument: bound to a name, it is compiled where it is written, and \
+                 only this `with` header names the type (`{t}`). Write the argument in the literal \
+                 (`effect Fail[{t}] {{ .. }}`), or write the literal at the `with` (D523).",
+                t = typeref_display(t),
+            ),
+        };
+        errors.push(Diagnostic::new(text, span));
+    }
+
+    /// `E_HANDLER_EFFECT_MISMATCH`: under a header that names no payload type, a
+    /// handler is written for one instantiation. At run time the header takes
+    /// every value that reaches it, and the handler would read another type.
+    fn refuse_instantiated_handler(
+        &self,
+        what: &str,
+        want: &str,
+        arg: &TypeRef,
+        span: crate::diag::Span,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        errors.push(Diagnostic::new(
+            format!(
+                "[E_HANDLER_EFFECT_MISMATCH] {what} is written for `{want}[{arg}]`, but this `with` \
+                 names `{want}` with no payload type and no `throw` of its block names one. Write \
+                 the argument in the `with` (`with {want}[{arg}] = ..`), or write the handler for \
+                 bare `{want}` and leave the payload unread (D523).",
+                arg = typeref_display(arg),
+            ),
+            span,
+        ));
+    }
+
+    /// Registry 221.1 №2562 (D523 §2a, D65 rule 2): the handler of a `Fail`
+    /// binding against the payload its header names once the block is walked.
+    /// A header that wrote its argument was judged before the block; what is
+    /// left for it is a literal without an argument, bound to a name, that
+    /// reads the payload. A header that wrote no argument is judged here only:
+    /// its payload is what the block bound it to, and a handler written for
+    /// another instantiation, or one that reads a payload nobody named, is
+    /// refused. A handler that reads nothing is lawful unnamed (D523 §2a).
+    pub(super) fn check_handler_after_block(
+        &self,
+        binding: &crate::ast::WithBinding,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let TypeRef::Named { path, generics: want_args, .. } = &binding.effect else { return };
+        if path.len() != 1 || path[0] != "Fail" {
+            return;
+        }
+        let want = "Fail";
+        let h = &binding.handler;
+        // The argument the header wrote, else what the block bound it to.
+        let named = want_args.first().cloned().or_else(|| self.bound_header_payload());
+        if let Some((name, param)) = self.named_bare_literal_reads(binding) {
+            let what = format!("handler literal bound to `{name}`");
+            self.refuse_payload_untyped(&what, &param, named.as_ref(), h.span, errors);
+            return;
+        }
+        if !want_args.is_empty() {
+            return;
+        }
+        // D523 §2a: a read of an unnamed payload is refused for a failure
+        // written in the block itself. One that comes from a called function
+        // is not read here: its type is the callee's row, which this step
+        // does not infer from.
+        let unnamed_throw = self.header_took_unnamed_throw();
+        let args: Vec<TypeRef> = named.iter().cloned().collect();
+        // A literal written here, or a name bound to one: the literal's own effect.
+        let literal = match &h.kind {
+            ExprKind::HandlerLit { effect_name, generics, .. } => {
+                Some((effect_name.clone(), generics.clone()))
+            }
+            ExprKind::Ident(name) => self.handler_lit_bindings.borrow().iter().rev()
+                .find(|(n, _)| n == name)
+                .and_then(|(_, id)| self.handler_lit_effects.borrow().get(id).cloned()),
+            _ => None,
+        };
+        if let Some((got_path, got_args)) = literal {
+            let same_effect = got_path.last().map(String::as_str) == Some(want);
+            match (same_effect, named.as_ref(), got_args.first()) {
+                (false, _, _) => self.check_same_effect(want, &args, &got_path, &got_args, h.span, errors),
+                (true, Some(t), Some(_)) => {
+                    self.check_same_effect(want, std::slice::from_ref(t), &got_path, &got_args, h.span, errors)
+                }
+                (true, None, Some(g)) => {
+                    self.refuse_instantiated_handler("the handler", want, g, h.span, errors)
+                }
+                // A literal without an argument, written here: its parameter takes
+                // the header's payload in code generation -- when one was named.
+                (true, None, None) if unnamed_throw => {
+                    let ExprKind::HandlerLit { methods, .. } = &h.kind else { return };
+                    if let Some(param) = literal_reads(methods) {
+                        self.refuse_payload_untyped("handler literal", &param, None, h.span, errors);
+                    }
+                }
+                (true, None, None) => {}
+                (true, Some(_), None) => {}
+            }
+            return;
+        }
+        if let Some(params) = lambda_params(h) {
+            let untyped = match &h.kind {
+                ExprKind::ClosureLight { params: lp, body, .. } => light_reads(lp, body),
+                _ => None,
+            };
+            match named.as_ref() {
+                Some(t) => self.check_handler_lambda(
+                    want, std::slice::from_ref(t), &params, lambda_return(h), h.span, errors),
+                None => match params.iter().find(|p| p.ty.is_some()) {
+                    // A typed parameter is a written instantiation.
+                    Some(p) => self.refuse_instantiated_handler(
+                        &format!("the lambda's parameter `{}`", p.name), want,
+                        p.ty.as_ref().unwrap(), p.span, errors),
+                    None => match untyped.filter(|_| unnamed_throw) {
+                        Some(param) => self.refuse_payload_untyped(
+                            "lambda", &param, None, h.span, errors),
+                        None => self.check_handler_lambda(
+                            want, &args, &params, lambda_return(h), h.span, errors),
+                    },
+                },
+            }
+            return;
+        }
+        // A value: `Effect[E, ..]` is a handler of `E`.
+        let Some(ty) = self.handler_value_type(h, scope) else { return };
+        if declared_irt(&ty).is_none() { return; }
+        let TypeRef::Named { generics, .. } = &ty else { return };
+        let Some(TypeRef::Named { path: got_path, generics: got_args, .. }) = generics.first() else {
+            return;
+        };
+        let same_effect = got_path.last().map(String::as_str) == Some(want);
+        match (same_effect, named.as_ref(), got_args.first()) {
+            (false, _, _) => self.check_same_effect(want, &args, got_path, got_args, h.span, errors),
+            (true, Some(t), Some(_)) => {
+                self.check_same_effect(want, std::slice::from_ref(t), got_path, got_args, h.span, errors)
+            }
+            (true, None, Some(g)) => {
+                self.refuse_instantiated_handler("the handler", want, g, h.span, errors)
+            }
+            (true, _, None) => {}
+        }
     }
 
     /// The type of a handler value, its type aliases spelled through:
@@ -686,6 +938,13 @@ impl<'a> TypeCheckCtx<'a> {
         if e.id.is_set() {
             self.handler_lit_effects.borrow_mut()
                 .insert(e.id, (effect_name.clone(), generics.clone()));
+        }
+        // №2562 (D523 §2a): what a `Fail` literal that wrote no argument reads
+        // of its parameters -- installed by a name, it has no type for them.
+        if e.id.is_set() && generics.is_empty() && effect_name.last().map(String::as_str) == Some("Fail") {
+            if let Some(param) = literal_reads(methods) {
+                self.handler_lit_reads.borrow_mut().insert(e.id, vec![param]);
+            }
         }
         let sites = self.interrupt_sites(effect_name, generics, methods, scope);
         if e.id.is_set() {
