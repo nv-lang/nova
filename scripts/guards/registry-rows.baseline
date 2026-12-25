@@ -2642,7 +2642,10 @@ stale_gaps=0
 # 2026-12-02, merge of origin/integrate/red-runtime (No.2146 window A) into the 0.1.11 line:
 #   rows 2155, 2159, 2160 arrive with the branch and leave gaps= (2155 was main's gap too);
 #   counted on the merged tree: rows 2072 -> 2075, max stays 2167, no duplicates.
-gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,1658-1660,1666-1667,1671-1672,1686-1687,1698,1820-1822,1832-1839,1841-1849,1851-1855,1873,1890-1891,2150,2665,2667-2668,2671
+gaps=174-208,210-215,653-654,743,1062,1103,1210-1211,1356,1497,1647,1650,1652,1658-1660,1666-1667,1671-1672,1686-1687,1698,1820-1822,1832-1839,1841-1849,1851-1855,1873,1890-1891,2150,2665,2667-2668,2671,2676
+# 2026-12-25: 2676 is reserved by thr_v2hq9nvjqb (a block closure argument returns a value of the wrong
+#   type through an explicit return and passes nova check; a class apart from the D527 row 2665);
+#   the merge that brings its row removes it.
 # 2026-12-25: 2665 is reserved by the D527 branch (trailing closure signature); the merge that brings its row removes it.
 # 2026-12-24, integrator, merge of D524 into the 0.1.20 line: rows 2566 -> 2572;
 #   rows 2654, 2657, 2658, 2659, 2662 and 2663 arrive with it; no number of the
