@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2670 (--strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A test body is an effect root for `detach` only (D414 §2). A call to a
+// function whose signature carries an effect, and an effect operation, with
+// no handler around it, are noticed there: refused under --strict-effects,
+// a warning without the flag (warn_2670_test_unhandled_effect.nv).
+// Must FAIL with --strict-effects.
+
+module strict_effects.neg_2670_test_unhandled_effect
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+test "a callee's unhandled effect is noticed in a test body" {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `timed` carries `Db` and no handler is installed around the call (D414 §2, №2670)
+    assert(timed(1) == 1)
+}
+
+test "an effect operation with no handler is noticed in a test body" {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `Db.load` needs `Db` and no handler is installed around the call (D414 §2, №2670)
+    assert(Db.load() == 1)
+}

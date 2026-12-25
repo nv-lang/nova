@@ -36,6 +36,14 @@ pub fn lint_module(m: &Module) -> Vec<LintWarning> {
     let effect_names = collect_effect_names(m);
     let protocol_names = collect_protocol_names(m);
 
+    // №2670 (D414 §2): a test body notices the unhandled effect of a callee.
+    // The type walk recorded these warnings for this module; lints run after it.
+    warnings.extend(
+        crate::strict_effects::take_test_root_warnings(&m.name)
+            .into_iter()
+            .map(|diag| LintWarning { rule: "test-unhandled-effect", diag }),
+    );
+
     // Plan 90.1 Ф.5: module-level suppress for W_VIEW_EXTEND_DETACH.
     let view_extend_suppressed = m.attrs.iter()
         .any(|a| matches!(a.kind, crate::ast::ModuleAttrKind::AllowViewExtendDetach));

@@ -65,6 +65,22 @@ check_fail_with_code() {
     fi
 }
 
+# №2670: the file must pass without the flag AND carry the code as a warning.
+check_warn_with_code() {
+    local file="$1"; local code="$2"
+    if ! "$NOVA_BIN" check "$file" >/tmp/strict_effects_smoke.out 2>&1; then
+        echo "FAIL  $file (no flag, expected PASS with $code as a warning, got FAIL)"
+        sed 's/^/      /' /tmp/strict_effects_smoke.out
+        fail_count=$((fail_count + 1))
+    elif grep -q "\[$code\]" /tmp/strict_effects_smoke.out; then
+        echo "PASS  $file (no flag, warning $code as expected)"
+        pass_count=$((pass_count + 1))
+    else
+        echo "FAIL  $file (no flag, expected the warning $code, got none)"
+        fail_count=$((fail_count + 1))
+    fi
+}
+
 for f in "$FIXTURES_DIR"/pos_*.nv; do
     check_pass "$f" "$f (no flag)"
     check_pass "$f" "$f (--strict-effects)" --strict-effects
@@ -104,6 +120,12 @@ for f in "$FIXTURES_DIR"/neg_d521_*.nv; do
     check_pass "$f" "$(basename "$f") (no flag)"
     check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
 done
+# Registry 221.1 №2670: a test body notices the unhandled effect of a callee.
+for f in "$FIXTURES_DIR"/neg_2670_*.nv; do
+    check_pass "$f" "$(basename "$f") (no flag)"
+    check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
+done
+check_warn_with_code "$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
 
 echo
 echo "===== strict_effects_smoke: $pass_count passed, $fail_count failed ====="
