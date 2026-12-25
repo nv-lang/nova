@@ -1,0 +1,29 @@
+// EXPECT_COMPILE_ERROR E_INTERRUPT_WITH_TYPE
+//
+// Registry 221.1 №2666: the interrupt type declared through a type alias is
+// compared with the `with` block (D87). `type IntHandler alias
+// Effect[Fail[int], int]` and `type StrIrt alias Effect[Fail[int], str]`
+// declare the interrupt type after their second argument. A factory's
+// literal interrupting with a `str`, and a value whose alias declares `str`
+// installed by a block yielding an `int`, are refused. Before the checker
+// spelled aliases, both were refused at the `with` as not `Effect[..]`.
+
+module neg.handler_alias_interrupt_type_neg
+
+type IntHandler alias Effect[Fail[int], int]
+type StrIrt alias Effect[Fail[int], str]
+
+fn make() -> IntHandler {
+// nova:expect E_INTERRUPT_WITH_TYPE -- the function declares the interrupt type `int`
+    effect Fail[int] { fail(e) -> never { interrupt "text" } }
+}
+
+fn take(h StrIrt) -> int {
+// nova:expect E_INTERRUPT_WITH_TYPE -- the alias declares `str`, the block yields `int`
+    with Fail[int] = h { throw 7; 0 }
+}
+
+fn main() Io {
+    ro a = with Fail[int] = make() { throw 7; 0 }
+    ro b = take(effect Fail[int] { fail(e) -> never { interrupt "text" } })
+}

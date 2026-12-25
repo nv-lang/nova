@@ -13375,12 +13375,14 @@ impl Parser {
             self.bump();
             path.push(self.parse_ident()?.0);
         }
-        // Опциональные generic-параметры эффекта (Fail[Error], etc.)
-        // — парсим, но в bootstrap не используем (хранится в name path).
-        if matches!(self.peek().kind, TokenKind::LBracket) {
-            // Пропускаем generic-аргументы целиком
-            let _ = self.parse_type_args()?;
-        }
+        // Опциональные generic-параметры эффекта (Fail[Error], etc.).
+        // Хранятся в узле: они типизируют параметры операций литерала
+        // (`effect Fail[int] { fail(e) -> never { interrupt e } }` даёт `e: int`).
+        let generics = if matches!(self.peek().kind, TokenKind::LBracket) {
+            self.parse_type_args()?
+        } else {
+            Vec::new()
+        };
         self.expect(&TokenKind::LBrace)?;
         self.skip_newlines();
         let methods = self.parse_handler_methods()?;
@@ -13388,6 +13390,7 @@ impl Parser {
         Ok(Expr::new(
             ExprKind::HandlerLit {
                 effect_name: path,
+                generics,
                 methods,
             },
             start.merge(end),

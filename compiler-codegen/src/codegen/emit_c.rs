@@ -14495,6 +14495,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let lit_expr = Expr::new(
             ExprKind::HandlerLit {
                 effect_name: effect_path.clone(),
+                generics: Vec::new(),
                 methods: vec![synth_method],
             },
             handler.span,
@@ -14565,9 +14566,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     fn emit_handler_lit(
         &mut self,
         effect_name: &[String],
+        generics: &[TypeRef],
         methods: &[HandlerMethod],
     ) -> Result<String, String> {
         let eff = effect_name.join("_");
+        // D61 §11: the literal's own type arguments instantiate the effect for
+        // the operation parameters. `effect Fail[int] { fail(e) -> never { .. } }`
+        // is a typed `Fail[int]` handler wherever it is then installed -- a
+        // literal bound outside a `with` header has no `expected_fail_payload`
+        // to inherit, and used to get the erased `nova_str`.
+        let lit_fail_payload: Option<String> = if eff == "Fail" {
+            generics.first().and_then(|g| self.type_ref_to_c(g).ok())
+        } else {
+            None
+        };
 
         // Collect method return types from effect schema
         let schema = self.effect_schemas.get(&eff).cloned()
@@ -15009,9 +15021,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // reads garbage (toml: the handler saw a wrong-typed
                     // payload and both asserts fired). A with header without a
                     // concrete E (bare `Fail`) keeps the erased legacy path.
+                    // The literal's own argument comes first: it is what the
+                    // checker typed the operation body with.
                     let inferred_c: Option<String> = match &p.ty {
                         Some(ty) => self.type_ref_to_c(ty).ok(),
-                        None => self.expected_fail_payload.clone(),
+                        None => lit_fail_payload.clone().or_else(|| self.expected_fail_payload.clone()),
                     };
                     {
                         if let Some(annot_c) = inferred_c {
@@ -18354,7 +18368,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     fn scan_expr_fwd(&mut self, expr: &Expr, h: &mut usize) -> Result<(), String> {
         match &expr.kind {
-            ExprKind::HandlerLit { effect_name, methods } => {
+            ExprKind::HandlerLit { effect_name, generics: _, methods } => {
                 let eff = effect_name.join("_");
                 let handler_id = format!("_nova_handler_lit_{}", *h);
                 *h += 1;
@@ -41809,8 +41823,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ExprKind::With { bindings, body } => {
                 self.emit_with(bindings, body)
             }
-            ExprKind::HandlerLit { effect_name, methods } => {
-                self.emit_handler_lit(effect_name, methods)
+            ExprKind::HandlerLit { effect_name, generics, methods } => {
+                self.emit_handler_lit(effect_name, generics, methods)
             }
             // Plan 97.1 Ф.2 (D142): protocol-литерал
             // (`protocol Name { method-impl* }` в expression-position).

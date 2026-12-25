@@ -1,0 +1,27 @@
+// EXPECT_COMPILE_ERROR E_HANDLER_EFFECT_MISMATCH
+//
+// Registry 221.1 №2666 (D523 para 2a), the other side of
+// `standalone/handler_alias_pos.nv`: a handler value is judged by the effect
+// its type names, through a type alias. `type StrHandler alias
+// Effect[Fail[str], int]` is a handler of `Fail[str]`: installed by a `with`
+// that names `Fail[int]`, it is the same mismatch as without the alias.
+// Before the checker spelled aliases, this form was refused as "neither a
+// lambda, nor a handler literal, nor `Effect[..]`" -- which it is.
+
+module neg.handler_value_alias_neg
+
+type StrHandler alias Effect[Fail[str], int]
+
+fn take(h StrHandler) -> int {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- the alias names `Fail[str]`
+    with Fail[int] = h { throw 7; 0 }
+}
+
+fn main() Io {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- the same, made by a factory
+    ro v = with Fail[int] = make() { throw 7; 0 }
+}
+
+fn make() -> StrHandler {
+    effect Fail[str] { fail(e) -> never { interrupt e.len() } }
+}

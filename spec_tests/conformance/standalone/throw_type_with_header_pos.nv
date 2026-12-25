@@ -1,0 +1,68 @@
+// EXPECT_STDOUT value: seven | literal: eight
+// EXPECT_STDOUT lambda: nine | typed: ten
+// EXPECT_STDOUT row after the block: 99 | 1
+// EXPECT_STDOUT inner block: 5
+// EXPECT_STDOUT nested: outer
+// EXPECT_STDOUT row's own throw: 7 | any row: 0
+//
+// Registry 221.1 №2562 (D65 rule 2), the other side of
+// `neg/throw_type_with_header_neg.nv`: under `with Fail[str]` a thrown `str`
+// reaches its handler in every form. A `throw` that is the function's own
+// passes through a header of another payload; one that is an outer header's
+// passes through the inner one; after the block the row judges alone again; a
+// bare `Fail` row takes any payload.
+
+module standalone.throw_type_with_header_pos
+
+fn row_then_header(threw int) Fail[int] -> int {
+    // inside the block the `str` is the header's; after it, the `int` is the row's
+    ro a = with Fail[str] = effect Fail[str] { fail(e) -> never { interrupt 99 } } { throw "inside"; 0 }
+    if threw > 0 {
+        throw threw
+    }
+    a
+}
+
+fn passes_through(h Effect[Fail[str]]) Fail[int] -> int {
+    // the row's `int` is not the header's `str`: it travels on to the row's handler
+    with Fail[str] = h { throw 7; 0 }
+}
+
+fn any_row(h Effect[Fail[str]]) Fail -> int {
+    // a bare `Fail` row takes any payload
+    with Fail[str] = h { throw 7; 0 }
+}
+
+fn main() Io {
+    ro h = effect Fail[str] { fail(e) -> never { interrupt e } }
+    // 1. a value
+    ro a = with Fail[str] = h { throw "seven"; "" }
+    // 2. a literal on the spot
+    ro b = with Fail[str] = effect Fail[str] { fail(e) -> never { interrupt e } } { throw "eight"; "" }
+    // 3. a lambda on the spot
+    ro c = with Fail[str] = |e| { interrupt e } { throw "nine"; "" }
+    // 4. a typed lambda on the spot
+    ro d = with Fail[str] = fn(e str) -> never { interrupt e } { throw "ten"; "" }
+    println("value: ${a} | literal: ${b}")
+    println("lambda: ${c} | typed: ${d}")
+
+    // the row judges again after the block: `99` came back, `1` is thrown to the row's handler
+    ro caught = with Fail[int] = |e| { interrupt e } { row_then_header(1) }
+    println("row after the block: ${row_then_header(0)} | ${caught}")
+
+    // a nested block judges by its own header, then the enclosing one is in force again
+    ro nested = with Fail[str] = h {
+        ro inner = with Fail[int] = |e| { interrupt e } { throw 5; 0 }
+        println("inner block: ${inner}")
+        if inner > 0 {
+            throw "outer"
+        }
+        "not reached"
+    }
+    println("nested: ${nested}")
+
+    // the row's own throw passes the `str` header; a bare `Fail` row takes the `int` too
+    ro own = with Fail[int] = |e| { interrupt e } { passes_through(h) }
+    ro any = with Fail = |e| { interrupt 0 } { any_row(h) }
+    println("row's own throw: ${own} | any row: ${any}")
+}

@@ -490,6 +490,7 @@ pub(super) fn check(
                 }
                 if let ExprKind::HandlerLit {
                     effect_name,
+                    generics: _,
                     methods,
                 } = &value.kind
                 {

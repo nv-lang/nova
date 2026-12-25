@@ -119,6 +119,9 @@ A handler literal contains only operation methods. To keep state, capture
 a local variable or a factory parameter. To inspect the state after
 `with`, store it in a record whose `@as_handler` method returns a handler
 that accesses the record fields.
+A literal of a generic effect is instantiated by the type arguments written
+in it: in `effect Fail[int] { fail(e) -> never { interrupt e } }` the
+parameter `e` is an `int`, wherever the literal is later installed.
 State is local to a fiber by default. When children inherit a handler,
 ensure thread-safe access to shared state.
 
@@ -183,6 +186,25 @@ A handler literal bound before the block is judged for capture exactly like one
 written at the block.
 
 
+
+The handler must be for the effect the `with` names, in the same
+instantiation. A literal or an `Effect[E]` value of another effect, or of
+another instantiation (`effect Fail[str] { … }` under `with Fail[int]`), is
+`E_HANDLER_EFFECT_MISMATCH`. A lambda is the one operation of the effect and
+its parameters are that operation's: an effect with another number of
+operations, another parameter count, or a parameter of another declared type
+is `E_HANDLER_LAMBDA_SIGNATURE`; since 2026-12-25 so is another declared
+return type (the rule of a literal's operation; an untyped lambda is not
+judged by it). Type aliases are spelled wherever a handler
+is judged: `type H alias Effect[E, IRT]` is `Effect[E, IRT]`, and `Fail[MyInt]`
+with `MyInt alias int` interrupts with an `int`.
+
+Under a `with Fail[E]` header a `throw` is judged by every payload that may take
+it: the type of each header in force and the `Fail[E]` of the function's effect
+row (D65, rule 2); one that fits none is `E_THROW_TYPE_MISMATCH`:
+`with Fail[str] = … { throw 7; 0 }` in a function whose row names no `Fail[E]`.
+A value of the row's type, or of an outer header's, passes through the other
+header.
 
 ## Effects in function types
 
