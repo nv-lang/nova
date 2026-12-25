@@ -700,8 +700,9 @@ impl<'a> Rw<'a> {
                 }
                 self.block(body);
             }
-            ExprKind::HandlerLit { effect_name, methods } => {
+            ExprKind::HandlerLit { effect_name, generics, methods } => {
                 self.type_path(effect_name, at);
+                self.tys(generics);
                 self.handler_methods(methods);
             }
             ExprKind::ProtocolLit { proto_name, methods } => {

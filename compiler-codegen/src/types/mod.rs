@@ -49282,7 +49282,7 @@ fn walk_expr_for_handler_lits(e: &Expr, never_ops: &HashSet<(String, String)>, i
                 }
             }
         }
-        ExprKind::HandlerLit { effect_name, methods } => {
+        ExprKind::HandlerLit { effect_name, generics: _, methods } => {
             // effect_name — Vec<String>, последний компонент = effect's last name.
             let eff_last = effect_name.last().cloned().unwrap_or_default();
             for m in methods {
@@ -59585,7 +59585,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                 .collect();
             consume_walk_fnbody_isolated(ctx, &ps, &sig.body, errors);
         }
-        ExprKind::HandlerLit { effect_name, methods } => {
+        ExprKind::HandlerLit { effect_name, generics: _, methods } => {
             // #2467: the same effect declaration that transfers the caller's
             // argument supplies the mode and omitted type at the receiving end.
             for m in methods {
@@ -65506,7 +65506,7 @@ fn walk_expr_for_handler_op_decls(
                 }
             }
         }
-        ExprKind::HandlerLit { effect_name, methods } => {
+        ExprKind::HandlerLit { effect_name, generics: _, methods } => {
             let eff_last = effect_name.last().cloned().unwrap_or_default();
             if let Some(schema_methods) = effect_decls.get(&eff_last) {
                 for m in methods {

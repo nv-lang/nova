@@ -3155,6 +3155,10 @@ pub enum ExprKind {
     /// (Plan 97 Ф.3: keyword `handler` → `effect`).
     HandlerLit {
         effect_name: Vec<String>,
+        /// The type arguments written after the effect name: `effect Fail[int] { .. }`.
+        /// They instantiate the declaration for the operation parameters of
+        /// this literal (D61 §11). Empty when none are written.
+        generics: Vec<TypeRef>,
         methods: Vec<HandlerMethod>,
     },
     /// Plan 97 Ф.4 (D142): protocol-литерал в expression-position —

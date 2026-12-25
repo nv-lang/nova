@@ -903,7 +903,7 @@ impl Interpreter {
             // Plan 97 Ф.4 (D142): protocol-литерал — в interpreter'е
             // обрабатывается тождественно handler-литералу (closure-
             // bundle с захватом env). Field name отличается, делегируем.
-            ExprKind::HandlerLit { effect_name, methods }
+            ExprKind::HandlerLit { effect_name, generics: _, methods }
             | ExprKind::ProtocolLit { proto_name: effect_name, methods } => {
                 let mut map = HashMap::new();
                 for m in methods {

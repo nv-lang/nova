@@ -1618,7 +1618,7 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
         // Plan 97 Ф.4 (D142): protocol-литерал — collect-name walk
         // идентичен handler-литералу. Field name отличается (effect_name
         // / proto_name) — паттерн-биндинг через alias.
-        ExprKind::HandlerLit { effect_name, methods }
+        ExprKind::HandlerLit { effect_name, generics: _, methods }
         | ExprKind::ProtocolLit { proto_name: effect_name, methods } => {
             for seg in effect_name {
                 out.insert(seg.clone());

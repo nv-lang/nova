@@ -100,22 +100,51 @@ fn op_scope(
     scope: &HashMap<String, TypeRef>,
     env: &TypeCheckCtx,
     effect: &str,
+    generics: &[TypeRef],
     m: &crate::ast::HandlerMethod,
 ) -> HashMap<String, TypeRef> {
     let mut s = scope.clone();
     for (i, p) in m.params.iter().enumerate() {
         s.remove(&p.name);
-        if let Some(ty) = declared_param_type(env, effect, &m.name, i) {
+        if let Some(ty) = declared_param_type(env, effect, &m.name, i, generics) {
             s.insert(p.name.clone(), ty);
         }
     }
     s
 }
 
-fn declared_param_type(env: &TypeCheckCtx, effect: &str, op: &str, i: usize) -> Option<TypeRef> {
+fn declared_param_type(
+    env: &TypeCheckCtx,
+    effect: &str,
+    op: &str,
+    i: usize,
+    generics: &[TypeRef],
+) -> Option<TypeRef> {
     let td = env.types_get_here(effect)?;
     let crate::ast::TypeDeclKind::Effect(methods) = &td.kind else { return None };
-    methods.iter().find(|m| m.name == op)?.params.get(i).map(|p| p.ty.clone())
+    let declared = methods.iter().find(|m| m.name == op)?.params.get(i).map(|p| p.ty.clone())?;
+    Some(instantiated(declared, &td.generics, generics))
+}
+
+/// The operation parameter as the literal instantiates the effect: a type
+/// parameter of the declaration takes the literal's own argument for it --
+/// `effect Fail[int] { fail(e) -> never { interrupt e } }` types `e` as `int`
+/// (D61 §11). An argument the literal does not write leaves the type as
+/// declared.
+fn instantiated(
+    ty: TypeRef,
+    params: &[crate::ast::GenericParam],
+    args: &[TypeRef],
+) -> TypeRef {
+    if params.is_empty() || args.is_empty() {
+        return ty;
+    }
+    let subst: HashMap<String, TypeRef> = params
+        .iter()
+        .zip(args.iter())
+        .map(|(p, a)| (p.name.clone(), a.clone()))
+        .collect();
+    super::subst_typeref(&ty, &subst)
 }
 
 /// `Effect[E, IRT]` -> `IRT`; a bare `Effect[E]` is `Effect[E, never]` (D87).
@@ -165,13 +194,14 @@ impl<'a> TypeCheckCtx<'a> {
     fn interrupt_sites(
         &self,
         effect_name: &[String],
+        generics: &[TypeRef],
         methods: &[crate::ast::HandlerMethod],
         scope: &HashMap<String, TypeRef>,
     ) -> Sites {
         let mut out = Vec::new();
         let effect = effect_name.last().map(String::as_str).unwrap_or("");
         for m in methods {
-            let s = op_scope(scope, self, effect, m);
+            let s = op_scope(scope, self, effect, generics, m);
             match &m.body {
                 HandlerMethodBody::Expr(e) => sites(self, e, &s, &mut out),
                 HandlerMethodBody::Block(b) => sites_block(self, b, &s, &mut out),
@@ -243,8 +273,8 @@ impl<'a> TypeCheckCtx<'a> {
         let Some(w) = self.with_body_type(body, scope) else { return };
         match &binding.handler.kind {
             // A literal: its own interrupt sites.
-            ExprKind::HandlerLit { effect_name, methods } => {
-                let sites = self.interrupt_sites(effect_name, methods, scope);
+            ExprKind::HandlerLit { effect_name, generics, methods } => {
+                let sites = self.interrupt_sites(effect_name, generics, methods, scope);
                 self.check_interrupt_with_type(&sites, &w, WITH, errors);
             }
             // A lambda handler: its body is the one handler method.
@@ -346,10 +376,10 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let ExprKind::HandlerLit { effect_name, methods } = &value.kind else { return };
+        let ExprKind::HandlerLit { effect_name, generics: lit_generics, methods } = &value.kind else { return };
         let TypeRef::Named { generics, .. } = ret else { return };
         let Some(irt) = declared_irt(ret) else { return };
-        let sites: Sites = self.interrupt_sites(effect_name, methods, scope)
+        let sites: Sites = self.interrupt_sites(effect_name, lit_generics, methods, scope)
             .into_iter()
             .filter(|(t, _)| !absorbs(t))
             .collect();
@@ -379,8 +409,8 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let ExprKind::HandlerLit { effect_name, methods } = &e.kind else { return };
-        let sites = self.interrupt_sites(effect_name, methods, scope);
+        let ExprKind::HandlerLit { effect_name, generics, methods } = &e.kind else { return };
+        let sites = self.interrupt_sites(effect_name, generics, methods, scope);
         if e.id.is_set() {
             self.handler_lit_sites.borrow_mut().insert(e.id, sites.clone());
         }
@@ -406,11 +436,11 @@ impl<'a> TypeCheckCtx<'a> {
             }
             return;
         }
-        let ExprKind::HandlerLit { effect_name, methods } = &decl.value.kind else { return };
+        let ExprKind::HandlerLit { effect_name, generics: lit_generics, methods } = &decl.value.kind else { return };
         // `ro h Effect[E, T] = effect E { ... interrupt v ... }`: judged as a factory is.
         if let Some(irt) = decl.ty.as_ref().and_then(declared_irt) {
             if matches!(irt.peel_view(), ResolvedType::Never) {
-                if let Some((ty, span)) = self.interrupt_sites(effect_name, methods, scope).into_iter().find(|(t, _)| !absorbs(t)) {
+                if let Some((ty, span)) = self.interrupt_sites(effect_name, lit_generics, methods, scope).into_iter().find(|(t, _)| !absorbs(t)) {
                     errors.push(Diagnostic::new(
                         format!(
                             "[E_EFFECT_NEVER_INTERRUPTS] handler interrupts with `{}`, but the \
@@ -425,7 +455,7 @@ impl<'a> TypeCheckCtx<'a> {
             } else if !absorbs(&irt) {
                 let TypeRef::Named { generics, .. } = decl.ty.as_ref().unwrap() else { return };
                 let Some(irt_ref) = generics.get(1) else { return };
-                let sites: Sites = self.interrupt_sites(effect_name, methods, scope)
+                let sites: Sites = self.interrupt_sites(effect_name, lit_generics, methods, scope)
                     .into_iter()
                     .filter(|(t, _)| !absorbs(t))
                     .collect();

@@ -119,6 +119,9 @@ A handler literal contains only operation methods. To keep state, capture
 a local variable or a factory parameter. To inspect the state after
 `with`, store it in a record whose `@as_handler` method returns a handler
 that accesses the record fields.
+A literal of a generic effect is instantiated by the type arguments written
+in it: in `effect Fail[int] { fail(e) -> never { interrupt e } }` the
+parameter `e` is an `int`, wherever the literal is later installed.
 State is local to a fiber by default. When children inherit a handler,
 ensure thread-safe access to shared state.
 
