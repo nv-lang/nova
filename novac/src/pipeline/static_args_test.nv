@@ -340,3 +340,48 @@ test "a HANDED static of two namespace types: each call takes its OWN module's r
     assert(messages(bad_shelf).contains("cannot pass `int` as argument `s` of type `str`"), messages(bad_shelf))
     assert(!messages(bad_shelf).contains("internal compiler error"), messages(bad_shelf))
 }
+
+test "D102, a `None` default of an Option parameter: omitted and explicit, typed from the parameter" {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None\n")
+    ro need = "a default of `None` needs a parameter of type `Option[T]`"
+    ro subset = "a default parameter value is a number or a boolean here"
+    ro defs = "fn pick(n int, extra Option[int] = None) -> int => extra ?? n\n\
+fn word(tag str, extra Option[str] = None) -> str => \"ok\"\n"
+    ro (good, c) = compile_to_c("${defs}fn main() {\n ro a = pick(1)\n ro b = pick(2, extra: None)\n ro c = pick(3, extra: Some(9))\n println(a)\n println(b)\n println(c)\n println(word(\"w\"))\n}", std)
+    assert(good.len() == 0, messages(good))
+    assert(c.contains("NOVA_TAG_Option_None"), "the omitted and the explicit None print as the Option's None")
+    assert(c.contains("NOVA_TAG_Option_Some"), "CONTROL: the written Some prints as Some")
+    assert(!c.contains("internal compiler error"), c)
+    // INCOMPATIBLE TYPE: a `None` default on a parameter that is no Option.
+    ro (bad, _) = compile_to_c("fn pick(n int, extra int = None) -> int => n\nfn main() {\n println(pick(1))\n}", std)
+    assert(bad.len() == 1 && messages(bad).contains(need), messages(bad))
+    std.push("module std.r\nexport type Result[T,E] enum Ok(T) | Err(E)\n")
+    ro (bad2, _) = compile_to_c("fn pick(n int, extra Result[int, str] = None) -> int => n\nfn main() {\n println(1)\n}", std)
+    assert(bad2.len() == 1 && messages(bad2).contains(need), messages(bad2))
+    // IDENTITY (class): the None is taken from the PARAMETER's own sum, never by
+    // name. A file-local `Option` with no None is no fit, whatever std declares.
+    ro own = "${defs}type Node enum Leaf(int) | None\n"
+    ro (other, _) = compile_to_c("type Option[T] enum Some(T) | Nope\nfn pick(n int, extra Option[int] = None) -> int => extra ?? n\nfn main() {\n println(1)\n}", std)
+    assert(other.len() == 2 && messages(other).contains(need), messages(other))
+    // ... and a file-local sum that merely DECLARES a `None` hides nothing:
+    // the parameter is still std's Option, and the call compiles (D46).
+    ro (local, cl) = compile_to_c("${own}fn main() {\n ro a = pick(1)\n println(a)\n}", std)
+    assert(local.len() == 0, messages(local))
+    assert(cl.contains("NOVA_TAG_Option_None"), cl)
+    // ARBITRARY NAMES and another variant are no default here: the subset rule.
+    for d in []str.of("None_", "nobody", "Some") {
+        ro (odd, _) = compile_to_c("fn pick(extra Option[int] = ${d}) -> int => extra ?? 1\nfn main() {\n println(1)\n}", std)
+        assert(odd.len() == 1 && messages(odd).contains(subset),
+               "${d}: ${messages(odd)}")
+    }
+}
+
+test "D102: an unrelated generic sum with a nullary None is outside Option default support" {
+    mut std = std_decls()
+    std.push("module std.node\nexport type Node[T] enum Leaf(T) | None\n")
+    ro src = "fn read(arg Node[int] = None) -> int => 1\nfn main() {\n println(1)\n}"
+    ro (bad, c) = compile_to_c(src, std)
+    assert(bad.len() == 1 && c == "", messages(bad))
+    assert(messages(bad).contains("a default of `None` needs a parameter of type `Option[T]`"), messages(bad))
+}

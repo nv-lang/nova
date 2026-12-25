@@ -350,7 +350,7 @@ fn Checker mut @report_if_default_order(kids []Node) -> () {
 }
 
 /// The default's EXPRESSION, judged against the subset: a numeric literal
-/// (`= 0`, `= -1`) or a boolean (`= false`).
+/// (`= 0`, `= -1`), a boolean (`= false`), or a bare `None` (mut_args.nv).
 /// [INV-GUARD: check-novac-no-cascade.sh] Answers whether it REPORTED, and the
 /// caller stopping is held by a MECHANISM rather than by memory: a caller that
 /// walks on emits a second diagnostic for one mistake, and the cascade guard
@@ -368,6 +368,7 @@ fn Checker mut @report_if_default_not_value(pk []Node) -> bool {
     } else {
         // Any other expression would be read in the caller's scope.
     }
+    if is_none_default(d) { return @judge_none_default(pk) } // D102, mut_args.nv
     // ONE named exception, and it is not a hole in the rule above but its
     // inverse: `caller_loc()` EXISTS to be read in the caller's scope (D468).
     // Everything else is refused because reading the caller's scope would be an

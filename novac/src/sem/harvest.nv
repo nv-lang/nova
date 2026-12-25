@@ -30,7 +30,7 @@
 module novac.sem
 
 import ../tree.{Node, NodeKind, NodeId, branch, no_node}
-import ../builtins.{COERCE_ATTR, SELF_TYPE, UNIT_TYPE_NAME, RECV_BINDING, is_bool_literal}
+import ../builtins.{COERCE_ATTR, SELF_TYPE, UNIT_TYPE_NAME, RECV_BINDING, is_bool_literal, option_variant}
 import ../types.{TyId, no_ty, is_ty}
 import ../names.{raw_decl, DeclId, NameTable, NamespaceId}
 
@@ -920,13 +920,12 @@ fn handed_literal(n Node) -> Option[Node] {
 
 /// A HANDED function's DEFAULT (registry 1576, the class of 1563): the call that
 /// omits the slot prints it at the CALL SITE (D102), so a node of the handed
-/// tree is emitted in the compiled file -- and every reader of a literal asks the
-/// channel by the node's id, an id of ANOTHER tree's space. Measured: a string
+/// tree is emitted in the compiled file, and every reader of a literal asks the
+/// channel by the node's id, an id of ANOTHER tree's space (measured: a string
 /// default of a larger handed file died as "array: index 421 out of bounds for
-/// length 6" (the literal-temporaries table of the compiled file). A literal and
-/// `true` / `false` are rebuilt WITHOUT an identity, as a handed constant's
-/// literal is (`handed_literal`); any other default keeps its node -- no default
-/// of another form is handed in novac's own source, and the row says so here.
+/// length 6"). A literal and `true` / `false` are rebuilt WITHOUT an identity, as
+/// a handed constant's literal is (`handed_literal`), and so is a bare `None` --
+/// D102: typed from the PARAMETER (check/mut_args.nv), never resolved in the caller.
 fn handed_default(slot Option[Node]) -> Option[Node] {
     match slot {
         None => None
@@ -934,7 +933,8 @@ fn handed_default(slot Option[Node]) -> Option[Node] {
             match handed_literal(d) {
                 Some(lit) => Some(lit)
                 None => {
-                    if d.kind_of() == NodeKind.Name && is_bool_literal(leaf_text(branch_children(d)[0])) {
+                    if d.kind_of() == NodeKind.Name && (is_bool_literal(expr_leaf_name(d)) ||
+                            expr_leaf_name(d) == option_variant(false)) {
                         return Some(branch(no_node(), NodeKind.Name, branch_children(d)))
                     }
                     // Any other form keeps its node (see the doc above).

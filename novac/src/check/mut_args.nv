@@ -20,6 +20,51 @@ import ../sem.{ArgSpec, ArgClass, CallForm, is_heap_type}
 import ../resolve.{FnLookup}
 import ../tree.{Node, NodeKind}
 import ../sem.{FnRow, raw_row, no_row, branch_children, inout_param, call_arg_at, subst_type, ParamMode}
+import ../builtins.{TypeKind, OPTION_SUM, option_variant}
+import ../sem.{decl_of_ty, decl_index_of_ty, expr_leaf_name}
+import ../sem.{param_type_at, ty_of_type_ref}
+import ../types.{TyId, no_ty, is_ty}
+
+
+/// Does a `None` default FIT a parameter of type `t` (D102)? Two questions:
+/// `t` is an instance of the language's `Option`, and THAT SUM declares a
+/// payload-less variant `None`. The variant is taken from the parameter's own
+/// declaration, walking `variant_rows` by its sum -- never by name: a name
+/// lookup reads the caller's scope, where a sum of the caller's own (`Leaf(T)
+/// | None`) would answer instead, and a `None` that is not the parameter's
+/// fits nothing.
+fn Checker @none_default_fits(t TyId) -> bool {
+    if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkApp { return false }
+    if decl_of_ty(@ctx, t).name != OPTION_SUM { return false }
+    ro d = decl_index_of_ty(@ctx, t)
+    if d < 0 { return false }
+    mut n = 0
+    mut bare = false
+    for r in 0..@ctx.variant_rows.len() {
+        ro vd = @ctx.variant_rows[r]
+        if vd.name != option_variant(false) { continue }
+        if decl_index_of_ty(@ctx, vd.sum_id) != d { continue }
+        n += 1
+        bare = vd.payload_cnt == 0
+    }
+    n == 1 && bare
+}
+
+const NONE_DEFAULT_MSG = "a default of `None` needs a parameter of type `Option[T]` (D102): the None is the one of the parameter's own Option, and is read in no caller's scope"
+
+/// The DECLARATION's `None` default (rules.nv `@report_if_default_not_value`):
+/// judged against the parameter's written type. An unreadable type is left to
+/// the signature checker; answers whether it REPORTED.
+fn Checker mut @judge_none_default(pk []Node) -> bool {
+    ro at = param_type_at(pk) ?? -1
+    ro t = if at < 0 { no_ty() } else {
+        ty_of_type_ref(pk, at, no_ty(), []str.new(), @substs, @ctx.types, @ctx.defs, @ctx.tys)
+    }
+    if !is_ty(t) { return false }
+    if @none_default_fits(t) { return false }
+    @report_first_leaf_of(pk, NONE_DEFAULT_MSG)
+    true
+}
 
 /// Does any argument of this key stand as an owned temporary of a heap type?
 fn Checker @has_heap_temp(key []ArgSpec) -> bool {
@@ -85,6 +130,15 @@ fn Checker mut @judge_resolved_call(e Node) -> () {
     for s in 0..cr.slot_cnt {
         if @chan.arg_slots[cr.slot_off + s].arg_row >= 0 { continue }
         if Some(d) = @ctx.fns.params[fd.param_off + s].default_expr {
+            if is_none_default(d) {
+                // D102: the typed `None` -- judged at the call for a HANDED
+                // declaration too, whose default the declaration rule never
+                // saw. The node itself is never resolved in the caller.
+                ro pt = subst_type(@ctx, @ctx.fns.params[fd.param_off + s].type_id, @chan.callee_subst_of(id))
+                if @none_default_fits(pt) { continue }
+                @report_first_leaf_of(branch_children(e), NONE_DEFAULT_MSG)
+                continue
+            }
             if !default_is_caller_loc(d) { continue }
             ro (file, line) = @caller_site(@first_leaf_offset(e))
             @chan.arg_slots[cr.slot_off + s].caller_file = file
@@ -134,3 +188,11 @@ fn Checker mut @judge_inout_args(e Node, row FnRow) -> () {
         }
     }
 }
+
+/// D102: is this default the bare variant `None`? Such a default has no value
+/// of its own -- the PARAMETER names the Option instance it is the None of --
+/// so it is never read in the caller's scope: neither typed nor looked up
+/// there, only judged against the declaration (`@none_default_fits`) and
+/// printed from the parameter's type (`emit_args.nv`).
+fn is_none_default(d Node) -> bool =>
+    d.kind_of() == NodeKind.Name && expr_leaf_name(d) == option_variant(false)

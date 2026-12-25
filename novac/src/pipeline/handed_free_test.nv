@@ -300,3 +300,38 @@ test "a HANDED body with a parse gap is refused by name in its instance, never i
     assert(d[0].file == body_file, d[0].file)
     assert(d[0].lo == d[0].hi, messages(d))
 }
+
+test "D102, a HANDED `None` default: typed from the handed parameter, never looked up in the caller (class of 1576)" {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None\n")
+    std.push("module std.optm\nexport fn lift(n int, extra Option[int] = None) -> int => extra ?? n\n\
+export fn bad(n int, tag str = None) -> int => n\n")
+    ro decls = parse_decls(std)
+    ro need = "a default of `None` needs a parameter of type `Option[T]`"
+    // POSITIVE: the omitted slot and the explicit argument -- each prints the
+    // None of the handed parameter's own Option instance.
+    ro prog = "import std.optm.{lift}\nfn main() {\n ro a = lift(1)\n ro b = lift(2, extra: None)\n println(a)\n println(b)\n}"
+    ro (d0, c0) = compile_to_c_with(prog, decls, described_bare(std))
+    assert(d0.len() == 0, messages(d0))
+    assert(c0.contains("NOVA_TAG_Option_None"), c0)
+    assert(!c0.contains("internal compiler error"), c0)
+    // The caller's own `None`-like names are never searched for the default.
+    ro (d1, c1) = compile_to_c_with("const NONE_ int = 7\nimport std.optm.{lift}\nfn main() {\n ro a = lift(1)\n println(a)\n}", decls, described_bare(std))
+    assert(d1.len() == 0, messages(d1))
+    assert(c1.contains("NOVA_TAG_Option_None"), c1)
+    // The caller's OWN sum declares a `None` too: the default is still the None
+    // of the handed parameter's Option, found by the sum, not by the name.
+    ro both = "type Node enum Leaf(int) | None\nimport std.optm.{lift}\nfn main() {\n ro a = lift(1)\n println(a)\n}"
+    ro (d1b, c1b) = compile_to_c_with(both, decls, described_bare(std))
+    assert(d1b.len() == 0, messages(d1b))
+    assert(c1b.contains("NOVA_TAG_Option_None") && !c1b.contains("NOVA_TAG_Node_None"), c1b)
+    // NEGATIVE: the handed declaration's `None` on a non-Option parameter is
+    // refused where the call omits the slot -- the caller's scope is not asked.
+    ro call = "import std.optm.{bad}\nfn main() {\n println(bad(1))\n}"
+    ro (d2, _) = compile_to_c_with(call, decls, described_bare(std))
+    assert(d2.len() == 1 && messages(d2).contains(need), messages(d2))
+    // CONTROL: the slot WRITTEN at the call needs no default.
+    ro written = "import std.optm.{bad}\nfn main() {\n println(bad(1, tag: \"x\"))\n}"
+    ro (d3, _) = compile_to_c_with(written, decls, described_bare(std))
+    assert(d3.len() == 0, messages(d3))
+}

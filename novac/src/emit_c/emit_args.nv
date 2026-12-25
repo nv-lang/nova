@@ -13,12 +13,12 @@
 
 module novac.emit_c
 
-import ../tree.{Node, NodeId}
-import ../builtins.{caller_loc_name}
+import ../tree.{Node, NodeId, NodeKind}
+import ../builtins.{caller_loc_name, option_variant}
 import ../sem.{c_struct}
 import ../diag.{ice}
 import ../sem.{inout_param, subst_type, ParamMode, c_type}
-import ../sem.{call_arg_at, raw_row, slot_default_of, no_row, row_recv_by_pointer}
+import ../sem.{call_arg_at, raw_row, slot_default_of, no_row, row_recv_by_pointer, expr_leaf_name}
 import ../lower.{no_local}
 
 /// A D32 argument passes the address of the caller's place. Receivers
@@ -67,10 +67,10 @@ fn Emitter mut @emit_bound_args(kids []Node, from int, recv_slot bool,
                 ro p = @ctx.fns.params[@ctx.fns.rows[raw_row(row)].param_off + s]
                 ro ct = c_type(@ctx, subst_type(@ctx, p.type_id, @out.callee_subst_of(id)))
                 @body.append("(${ct}[]){ ")
-                @emit_slot_default(row, s)
+                @emit_slot_default(row, s, id)
                 @body.append(" }")
             } else {
-                @emit_slot_default(row, s)
+                @emit_slot_default(row, s, id)
             }
         } else if recv_slot && at == 0 {
             ro by_ptr = raw_row(row) >= 0 && row_recv_by_pointer(@ctx, row, @out.callee_subst_of(id))
@@ -114,7 +114,7 @@ fn Emitter mut @emit_bound_args(kids []Node, from int, recv_slot bool,
 /// An absent default here is not a user mistake but a broken channel: the
 /// checker recorded -1 for a slot whose declaration writes nothing, and emitting
 /// anything at all would invent a value. So it ices.
-fn Emitter mut @emit_slot_default(row FnRow, s int) -> () {
+fn Emitter mut @emit_slot_default(row FnRow, s int, id NodeId) -> () {
     if raw_row(row) < 0 {
         ice("emit_c: a call with no callable row left a slot to a default")
     } else {
@@ -122,10 +122,30 @@ fn Emitter mut @emit_slot_default(row FnRow, s int) -> () {
     }
     ro fd = @ctx.fns.rows[raw_row(row)]
     match slot_default_of(@ctx.fns.params, fd.param_off, s) {
-        Some(d) => @emit_expr(d)
+        Some(d) => {
+            if @emit_typed_none(d, fd.param_off + s, id) { return }
+            @emit_expr(d)
+        }
         None => ice("emit_c: a call left a slot to a default its declaration does not write")
     }
 }
+
+/// D102: a `None` default is the None of the PARAMETER's Option instance,
+/// under this call's substitution -- printed from the type, never from the
+/// node, which may belong to a handed tree and which no caller's scope may be
+/// searched for. The checker judged the fit (`@none_default_fits`). Answers
+/// whether the default was a `None`.
+fn Emitter mut @emit_typed_none(d Node, p int, id NodeId) -> bool {
+    if d.kind_of() != NodeKind.Name || expr_leaf_name(d) != option_variant(false) { return false }
+    ro pt = subst_type(@ctx, @ctx.fns.params[p].type_id, @out.callee_subst_of(id))
+    if @is_option_inst(pt) {
+        @emit_option_none(pt)
+    } else {
+        ice("emit_c: a `None` default reached a parameter that is not an Option instance")
+    }
+    true
+}
+
 
 /// The CALLABLE row a decision names, or `no_row()` when it names something
 /// else -- a variant or a type. The emission of the arguments is the same for
