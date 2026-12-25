@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0\n// EXPECT_COMPILE_ERROR E7301
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
 // D526: a local type named like a code type is another type. The literal
 // builds the declaration of the prelude; the message names that one,
 // qualified.
