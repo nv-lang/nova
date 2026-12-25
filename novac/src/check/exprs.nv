@@ -795,39 +795,37 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
         // And again: `left op right`, three children, by construction.
         ro kids = branch_children(e)
         assert(kids.len() >= 3, "check: a binary expression without its three parts")
-        // Operands first (they are what can be unknown), then the answer for
-        // THIS node: the whole expression's type decides the emitted shape
-        // (f64 is raw C, int is the checked helper).
-        // The mark is taken BEFORE the left operand (274.5, found by the
-        // census: `@names.find(s) >= 0` on a field of an unhanded type). A
-        // refusal inside EITHER operand makes this expression's own answers
-        // untrustworthy, and asking the lattice about a refused method call
-        // is the pass-order ice by design. The mark, not the file's count:
-        // a refusal in an EARLIER declaration must not stop this walk
-        // (probe 2026-08-20) -- the question is about THIS expression.
+        // Resolve operands before dispatch. A refusal in either makes a
+        // lattice query unsafe. Only refusals from this expression count.
         ro before = @out.len()
         ro eq = is_equality(bin_op_of(leaf_kind(kids[1])))
-        ro reverse = eq && @is_none_operand(kids[0])
-        // Only a bare, unshadowed variant can move behind the other operand.
+        ro reverse = eq && (@is_none_operand(kids[0]) || empty_vector_operand(kids[0]))
         ro first = if reverse { kids[2] } else { kids[0] }
         ro second = if reverse { kids[0] } else { kids[2] }
         @type_expr(first)
-        ro against_none = reverse || (eq && @is_none_operand(second))
-        if !against_none {
+        ro against_none = eq && @is_none_operand(second)
+        ro empty = eq && empty_vector_operand(second)
+        if !against_none && (!empty || @out.len() > before) {
             @type_expr(second)
         } else {
-            // The bare variant takes its type below, after the other operand.
+            // The first operand supplies the context.
         }
         if @out.len() > before { return }
-        if !against_none && @report_if_operator_needs_protocol(e, kids) { return }
         ro first_ty = type_of(first, @ctx, @scope, @chan)
+        if empty && is_ty(first_ty) {
+            @type_vector_operand(second, first_ty)
+            if @out.len() > before { return }
+        } else {
+            // Ordinary operands were typed above.
+        }
+        if !against_none && @report_if_operator_needs_protocol(e, kids) { return }
         if against_none {
             @type_none_comparison(e, first, second, first_ty)
             // SILENT-OK: the comparison door records both operands and the result.
             return
         }
-        @record(kids[0], first_ty)
-        @record(kids[2], type_of(kids[2], @ctx, @scope, @chan))
+        @record(first, first_ty)
+        @record(second, type_of(second, @ctx, @scope, @chan))
         @record(e, type_of(e, @ctx, @scope, @chan))
         // Only the checker resolves dispatch. Other operators keep their C form.
         @record_operator_callee(e, kids)

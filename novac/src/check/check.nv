@@ -97,6 +97,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
         Leaf(t) => @report_if_error_token(t)
         Branch { kind, children, .. } => {
             ro depth_before = @loop_depth // restored after the children: see LoopCtl
+            mut component_values = false
             // ONE subject, ONE match (P31 p.2, owner 2026-08-17: "combine
             // several ifs into a match"). The chain this replaces had
             // fourteen `if kind == ...` in a row, each a decision about the
@@ -306,6 +307,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     @report_if_return_form(children)
                 }
                 TupleExpr => {
+                    component_values = true
                     // COMPILED since B15 step 4a: the walk descends into the
                     // components like any other node's children; typing interns
                     // the pair term (step 3) and the emitter lays it into a
@@ -925,6 +927,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // emission side needed no change once this gate
                       // agreed.
                       arg_pos: kind == NodeKind.Call || kind == NodeKind.MethodCall ||
+                               (c.kind_of() == NodeKind.ArrayLit && (component_values ||
+                                (kind == NodeKind.Bin && is_equality(bin_op_of(leaf_kind(children[1])))))) ||
                                (kind == NodeKind.InterpStr && c.kind_of() == NodeKind.IfExpr) ||
                                kind == NodeKind.CtorField || kind == NodeKind.NamedArg ||
                                (kind == NodeKind.ArrayLit && (of_lparen_at < 0 || at > of_lparen_at)) ||

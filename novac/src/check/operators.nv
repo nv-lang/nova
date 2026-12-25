@@ -15,7 +15,7 @@ module novac.check
 import ../builtins.{primitive_method, PrimitiveMethod}
 import ../sem.{arg_count, arg_name_of, arg_expr_of, is_arg_node}
 
-import ../tree.{Node, BinOp, bin_op_of, un_op_of}
+import ../tree.{Node, NodeKind, BinOp, bin_op_of, un_op_of}
 import ../sem.{LitArg, leaf_kind, leaf_text}
 import ../sem.{carrier_of, is_int_prim, is_numeric_prim, prim_row_of}
 import ../types.{TyId, no_ty, is_ty}
@@ -498,4 +498,21 @@ fn Checker mut @overflow_call(e Node, kids []Node, owner TyId) -> bool {
     @record(kids[0], owner)
     @record_product(e, []TyId.of(owner, @ctx.prims.bool_id))
     true
+}
+
+/// Only the two brackets defer to the other operand (D38, D46).
+fn empty_vector_operand(n Node) -> bool {
+    if n.kind_of() != NodeKind.ArrayLit { return false }
+    ro k = branch_children(n)
+    if k.len() == 1 { return leaf_kind(k[0]) == TokenKind.EmptyBrackets }
+    k.len() == 2 && leaf_kind(k[0]) == TokenKind.LBracket && leaf_kind(k[1]) == TokenKind.RBracket
+}
+
+/// A comparison supplies the vector type, never the outer boolean expectation.
+fn Checker mut @type_vector_operand(second Node, t TyId) -> () {
+    if @is_vec_inst(t) {
+        @type_arg_expecting(second, t)
+    } else {
+        @type_expr(second)
+    }
 }

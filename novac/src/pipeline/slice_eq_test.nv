@@ -34,3 +34,25 @@ fn main() {\n\
     assert(d0.len() == 0, messages(d0))
     assert(!c0.contains("_method_equal(zq"), "CONTROL: an int compares with the C operator")
 }
+
+test "D38 and D46: the opposite vector types an empty operand without changing equality dispatch" {
+    mut std = slice_std()
+    std.push("module std.v\nexport fn Vec[T consume] @equal(other Vec[T]) -> bool => true")
+    for expr in []str.of("zq == []", "[] == zq", "zq != []", "[] != zq", "zq == [1, 2]", "zq == [ ]") {
+        ro src = "fn eq(zq []int) -> bool => ${expr}\nfn main() {\n println(eq([1]))\n}"
+        ro (d, c) = compile_to_c(src, std)
+        assert(d.len() == 0, "${expr}: ${messages(d)}")
+        assert(c.contains("_method_equal("), expr)
+    }
+    for expr in []str.of("1 == []", "[] != 1", "[] == []") {
+        ro (d, c) = compile_to_c("fn main() {\n println(${expr})\n}", std)
+        assert(d.len() == (if expr == "[] == []" { 2 } else { 1 }) && c == "", expr)
+        assert(messages(d).contains("empty array literal needs a type"), messages(d))
+    }
+}
+
+test "D38: array constructors and literals as return components" {
+    ro src = "fn pair() -> (int, []int, []int) {\n return (3, []int.new(), [7])\n}\nfn main() {\n ro (n, a, b) = pair()\n println(n)\n}"
+    ro (d, c) = compile_to_c(src, vec_std())
+    assert(d.len() == 0 && c != "", messages(d))
+}
