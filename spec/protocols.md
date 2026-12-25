@@ -328,3 +328,5 @@ The program prints these lines.
 ```
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
+
+[D515](decisions/02-types.md#current-d515). A hidden concrete result exposes its declared protocol bound and its effect row. The caller must declare the effects required when using that bound under D530.

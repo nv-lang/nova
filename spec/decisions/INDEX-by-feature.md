@@ -84,6 +84,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D463](08-runtime.md#current-d463) | — | [D462](08-runtime.md#current-d462) |
 | [D492](04-effects.md#current-d492) | — | [D453](04-effects.md#current-d453) |
 | [D523](04-effects.md#current-d523) | — | [D31](04-effects.md#current-d31), [D446](06-concurrency.md#current-d446) |
+| [D530](04-effects.md#current-d530) | — | — |
 
 ## modules
 
