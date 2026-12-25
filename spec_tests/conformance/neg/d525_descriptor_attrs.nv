@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_DESCRIPTOR_SCOPE
+// D525 section 6: `field.attrs` is no way to read the descriptor. `field.attrs` is read by `T in field.attrs`, `field.attrs[T]` or `field.attrs.all[T]()` (D520 section 4)
+module neg.d525_descriptor_attrs
+
+type Task {
+    title str
+}
+
+type Copies[T] value {
+    for field in T {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- D525 section 6: `field.attrs` is read by `T in field.attrs`, `field.attrs[T]` or `field.attrs.all[T]()` (D520 section 4)
+        ro field str = field.attrs
+    }
+}
+
+fn take(copies Copies[Task]) -> () {}

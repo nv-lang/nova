@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT schema: key|key title|title next_label|nextLabel
+// D525 section 1 and section 3: the example of the decision. `Fields[Task]`
+// is composed where it is built with a concrete owner; the skipped field is
+// left out; a function taking any `RowField[Task, str]` takes both members.
+module standalone.d525_family_specialization
+
+import spec_tests.conformance.d525_support.columns.{Fields, RowField}
+import spec_tests.conformance.d525_support.domain.{Task}
+
+fn source_of(field RowField[Task, str]) -> str => "${field.source}|${field.wire}"
+
+fn main() -> () {
+    ro schema Fields[Task] = Fields {}
+    println("schema: ${source_of(schema.key)} ${source_of(schema.title)} ${source_of(schema.next_label)}")
+}
+

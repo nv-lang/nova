@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_TARGET_MISMATCH
+// D520 section 4: the target of the read is one the attribute is declared
+// for. `Route` is declared for functions.
+module neg.d525_read_target
+
+import spec_tests.conformance.d520_support.route.{Route}
+import spec_tests.conformance.d525_support.domain.{Task}
+
+type Routed {
+    for field in Task {
+        // nova:expect E_ATTR_TARGET_MISMATCH -- D520 section 4: `Route` is declared for `fn` and is read from a field
+        ro field bool = Route in field.attrs
+    }
+}
+
+fn main() -> () {}

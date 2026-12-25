@@ -346,20 +346,46 @@ impl<'a> TypeCheckCtx<'a> {
             return None;
         }
         let mut errors = Vec::new();
-        let args = self.family_expected_lits.borrow().get(&e.id).cloned().unwrap_or_default();
-        let found = if args.len() == td.generics.len() {
-            self.family_specialization(td, &args, e.span, &mut errors)
-        } else {
-            errors.push(Diagnostic::new(
-                format!(
-                    "[E_FIELD_ITERATION_SOURCE] the literal `{}{{ … }}` names the record family `{last}`, whose \
-                     composition needs a concrete owner: give the expected type its arguments, as in \
-                     `ro value {last}[Owner] = {last} {{ … }}` (D525 §2 item 1).",
-                    path.join(".")
+        // A generic function that builds the family for its own parameter
+        // (`fn make[T]() -> Copies[T] { Copies {} }`) names that parameter;
+        // the composition then refuses the open source where it stands.
+        let own_parameters: Option<Vec<TypeRef>> = {
+            let generics = self.current_fn_generics.borrow();
+            let named: Option<Vec<TypeRef>> = td
+                .generics
+                .iter()
+                .map(|g| generics.iter().find(|p| p.name == g.name))
+                .collect::<Option<Vec<_>>>()
+                .map(|found| found.into_iter()
+                .map(|p| TypeRef::Named { path: vec![p.name.clone()], generics: Vec::new(), span: e.span })
+                .collect());
+            named
+        };
+        let args = self
+            .family_expected_lits
+            .borrow()
+            .get(&e.id)
+            .cloned()
+            .filter(|args| args.len() == td.generics.len())
+            .or(own_parameters);
+        let args = args.unwrap_or_default();
+        let unowned = args.is_empty() && !td.generics.is_empty();
+        let found = if unowned {
+            self.family_push(
+                Diagnostic::new(
+                    format!(
+                        "[E_FIELD_ITERATION_SOURCE] the literal `{}{{ … }}` names the record family `{last}`, whose \
+                         composition needs a concrete owner: give the expected type its arguments, as in \
+                         `ro value {last}[Owner] = {last} {{ … }}` (D525 §2 item 1).",
+                        path.join(".")
+                    ),
+                    e.span,
                 ),
-                e.span,
-            ));
+                &mut errors,
+            );
             None
+        } else {
+            self.family_specialization(td, &args, e.span, &mut errors)
         };
         self.family_flush(errors);
         let found = found?;
@@ -496,57 +522,6 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let faults = self.record_lit_faults(&all, &schema, expr.span, true, expr_gs, exp_gs, scope);
         Some(if faults.is_empty() { Compat::Ok } else { Compat::RecordLit { faults } })
-    }
-}
-
-/// A record has one member per name. The compiler did not say so: `type Pair
-/// { a int, a str }` was accepted, and the literal took whichever field came
-/// last (registry 221.1, the entry of this merge). A record of a family is
-/// judged by the same rule where it is composed (`family_judge_result`).
-pub(super) fn check_record_field_names(module: &Module, errors: &mut Vec<Diagnostic>) {
-    fn judge(owner: &str, fields: &[RecordField], errors: &mut Vec<Diagnostic>) {
-        for (i, f) in fields.iter().enumerate() {
-            let Some(first) = fields[..i].iter().find(|o| o.name == f.name) else { continue };
-            let text = format!(
-                "[E_RECORD_FIELD_DUPLICATE] field `{}` of `{}` is declared twice; a record has one member \
-                 per name.",
-                f.name, owner
-            );
-            if !errors.iter().any(|d| d.message == text && d.span == first.span) {
-                errors.push(Diagnostic::new(text.clone(), first.span));
-            }
-            errors.push(Diagnostic::new(text, f.span));
-        }
-    }
-    let items = module.items.iter().chain(module.peer_files.iter().flat_map(|p| p.items_here.iter()));
-    for item in items {
-        let Item::Type(td) = item else { continue };
-        match &td.kind {
-            TypeDeclKind::Record(fields) => judge(&td.name, fields, errors),
-            TypeDeclKind::Sum(variants) => {
-                for v in variants {
-                    if let crate::ast::SumVariantKind::Record(fields) = &v.kind {
-                        judge(&format!("{}.{}", td.name, v.name), fields, errors);
-                    }
-                }
-            }
-            TypeDeclKind::NamedTuple(fields) => {
-                for (i, f) in fields.iter().enumerate() {
-                    if let Some(first) = fields[..i].iter().find(|o| o.name == f.name) {
-                        errors.push(Diagnostic::new(
-                            format!(
-                                "[E_RECORD_FIELD_DUPLICATE] slot `{}` of `{}` is declared twice; a named tuple \
-                                 has one slot per name.",
-                                f.name, td.name
-                            ),
-                            f.span,
-                        ));
-                        let _ = first;
-                    }
-                }
-            }
-            _ => {}
-        }
     }
 }
 

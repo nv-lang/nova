@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7320
+// D520 section 4: a field of the value of the short form is one the
+// attribute declares.
+module neg.d525_read_field_unknown
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+import spec_tests.conformance.d525_support.domain.{Task}
+
+type Labels[T] value {
+    for field in T {
+        // nova:expect E7320 -- D520 section 4: `Ui` has `label`, `hidden` and `order`, not `caption`
+        ro field str = field.ui.caption
+    }
+}
+
+fn main() -> () {
+    ro labels Labels[Task] = Labels {}
+}

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D520 section 1 item 1: a repeatable attribute of a field, for `all`.
+module d525_support.note
+
+#attr(field, repeatable)
+export type Note {
+    text str
+}

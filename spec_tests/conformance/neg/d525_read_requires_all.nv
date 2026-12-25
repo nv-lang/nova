@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_REQUIRES_ALL
+// D520 section 4: a repeatable attribute is read through `all`, at any
+// number of its records; the short form and `attrs[T]` are refused.
+module neg.d525_read_requires_all
+
+import spec_tests.conformance.d525_support.note.{Note}
+import spec_tests.conformance.d525_support.domain.{Task}
+
+type Copies {
+    for field in Task {
+        // nova:expect E_ATTR_REQUIRES_ALL -- D520 section 4: `Note` is repeatable; its records are read with `field.attrs.all[Note]()`
+        ro field Note = field.note
+    }
+}
+
+fn main() -> () {}

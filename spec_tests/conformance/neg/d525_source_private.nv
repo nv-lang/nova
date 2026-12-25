@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7320
+// D525 section 2 item 2: a field the module of the family may not read is
+// not enumerated, and nothing about it is said: the member is not there.
+module neg.d525_source_private
+
+import spec_tests.conformance.d525_support.columns.{Fields}
+import spec_tests.conformance.d525_support.domain.{Vault}
+
+fn main() -> () {
+    ro sealed Fields[Vault] = Fields {}
+    // nova:expect E7320 -- D525 section 2 item 2: `token` is private to its type; the family does not enumerate it, and the specialization has no such member
+    println(sealed.token.wire)
+}

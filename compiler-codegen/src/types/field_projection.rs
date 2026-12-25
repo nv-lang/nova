@@ -147,6 +147,9 @@ impl<'a> TypeCheckCtx<'a> {
         let TypeDeclKind::Record(own) = &td.kind else { return None };
         let mut out: Vec<RecordField> = Vec::new();
         let mut broken = false;
+        // The members the projections give, by position in the result: a name
+        // they share with another member is theirs to answer for (§6).
+        let mut projected: HashSet<usize> = HashSet::new();
         for i in 0..=own.len() {
             for it in td.iterations.iter().filter(|it| it.before == i) {
                 let source = subst_typeref(&it.source, &subst);
@@ -155,7 +158,7 @@ impl<'a> TypeCheckCtx<'a> {
                     None => broken = true,
                     Some(found) => {
                         let Source { decl, args } = found;
-                        for field in self.family_source_fields(decl, &args, &source, at, errors) {
+                        for field in self.family_source_fields(decl, &args, &source, source_at, errors) {
                             let wire = self.family_wire(decl, it, errors).and_then(|rows| {
                                 rows.into_iter().find(|(name, _, _)| *name == field.name).map(|(_, _, wire)| wire)
                             });
@@ -167,7 +170,9 @@ impl<'a> TypeCheckCtx<'a> {
                                 subst: subst.clone(),
                             };
                             let mut path = None;
+                            let before = out.len();
                             self.family_project(&it.body, &mut described, &mut out, true, &mut path, at, errors);
+                            projected.extend(before..out.len());
                         }
                     }
                 }
@@ -182,7 +187,7 @@ impl<'a> TypeCheckCtx<'a> {
         if broken {
             return None;
         }
-        self.family_judge_result(td, &out, at, errors);
+        self.family_judge_result(td, &out, &projected, at, errors);
         Some(out)
     }
 
@@ -538,19 +543,41 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     /// The record a specialization is, judged as any record is (§2 item 5):
-    /// no two members of one name, with both positions; a member without a
-    /// default does not follow one with a default (D521).
-    fn family_judge_result(&self, td: &TypeDecl, fields: &[RecordField], at: Span, errors: &mut Vec<Diagnostic>) {
+    /// no name given twice where a projection is involved (§6), and a member
+    /// without a default does not follow one with a default (D521).
+    fn family_judge_result(
+        &self,
+        td: &TypeDecl,
+        fields: &[RecordField],
+        projected: &HashSet<usize>,
+        at: Span,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        // §6: a projected member gives no second name. A name two members
+        // share is refused when at least one of them is projected, on the
+        // conflicting member, with the position of the first in the message.
+        // Two ordinary members are the business of records at large (№2667).
         for (i, f) in fields.iter().enumerate() {
-            if let Some(first) = fields[..i].iter().rev().find(|o| o.name == f.name && !o.is_embed && !f.is_embed) {
-                let text = format!(
-                    "[E_RECORD_FIELD_DUPLICATE] field `{}` of `{}` is declared twice; a record has one member \
-                     per name (D525 §2 item 3).",
-                    f.name, td.name
-                );
-                self.family_push(Diagnostic::new(text.clone(), first.span).with_note_at("the specialization that makes this record", at), errors);
-                self.family_push(Diagnostic::new(text, f.span), errors);
+            if f.is_embed {
+                continue;
             }
+            let Some((first_at, first)) = fields[..i].iter().enumerate().rev().find(|(_, o)| o.name == f.name && !o.is_embed) else { continue };
+            if !projected.contains(&first_at) && !projected.contains(&i) {
+                continue;
+            }
+            self.family_push(
+                Diagnostic::new(
+                    format!(
+                        "[E_FIELD_PROJECTION_MULTIPLE] the projected member `{}` of `{}` shares its name with the \
+                         member noted below; a composition has one member per name (D525 §6).",
+                        f.name,
+                        td.name
+                    ),
+                    f.span,
+                )
+                .with_note_at("the member it shares the name with", first.span),
+                errors,
+            );
         }
         let mut defaulted = false;
         for f in fields {
@@ -582,18 +609,20 @@ impl<'a> TypeCheckCtx<'a> {
     /// D525 §2 item 1. A family declared without type parameters has one
     /// composition, known where it is declared; its faults are reported
     /// there. A family with parameters is composed where an instance is
-    /// used. Then the faults of the compositions asked for along the way
-    /// join the check.
+    /// used: every type the unit writes with concrete arguments -- a field, a
+    /// parameter, a result, a binding, a cast, a test -- asks for it here, so
+    /// the fault stands in the source, where the type is. Then the faults of
+    /// the compositions asked for along the check join it.
     pub(super) fn check_families(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
         let here = module.span.file_id;
         let own = module
             .items
             .iter()
             .chain(module.peer_files.iter().filter(|p| p.file_id != here).flat_map(|p| p.items_here.iter()));
-        let mut seen = HashSet::new();
+        let mut seen: HashSet<Span> = HashSet::new();
         for item in own {
             let Item::Type(td) = item else { continue };
-            if !Self::is_family(td) || td.generics.len() != 0 || !seen.insert(td.span) {
+            if !Self::is_family(td) || !td.generics.is_empty() || !seen.insert(td.span) {
                 continue;
             }
             let Some(decl) = self.type_decl_at_ref(&td.name, td.span) else { continue };
@@ -601,8 +630,40 @@ impl<'a> TypeCheckCtx<'a> {
             self.family_specialization(decl, &[], td.span, &mut faults);
             self.family_flush(faults);
         }
+        let mut walker = Walker { list: Vec::new(), seen: HashSet::new() };
+        let items = module.items.iter().chain(module.peer_files.iter().flat_map(|p| p.items_here.iter()));
+        for item in items {
+            walker.item(item);
+        }
+        let mut faults = Vec::new();
+        for written in &walker.list {
+            self.family_written(written, &mut faults);
+        }
+        self.family_flush(faults);
         let deferred = std::mem::take(&mut *self.family_deferred.borrow_mut());
         errors.extend(deferred);
+    }
+
+    /// A type the unit writes: a family with complete, concrete arguments is
+    /// asked for its composition. A name that is no family, or an argument
+    /// still open, is left to the place that reads a member or builds a value.
+    fn family_written(&self, written: &TypeRef, errors: &mut Vec<Diagnostic>) {
+        let _file = self.enter_file(written.span().file_id);
+        let TypeRef::Named { path, generics, span } = written.strip_modifiers() else { return };
+        let Some(name) = path.last() else { return };
+        if generics.is_empty() || path.len() != 1 {
+            return;
+        }
+        let Some(td) = self.type_decl_at_ref(name, *span) else { return };
+        if !Self::is_family(td) || generics.len() != td.generics.len() {
+            return;
+        }
+        // §2 item 1: an argument that is still a type parameter defers the
+        // composition to the place that needs a value.
+        if generics.iter().any(|g| mentions_open(g)) {
+            return;
+        }
+        self.family_specialization(td, generics, *span, errors);
     }
 
     /// §2 item 5: a member read on a specialization of a record family. True
@@ -612,13 +673,14 @@ impl<'a> TypeCheckCtx<'a> {
         &self,
         tname: &str,
         args: &[TypeRef],
+        written_at: Span,
         at: Span,
         name: &str,
         member_id: crate::ast::ExprId,
         errors: &mut Vec<Diagnostic>,
     ) -> bool {
-        let _file = self.enter_file(at.file_id);
-        let Some(td) = self.type_decl_at_ref(tname, at) else { return false };
+        let _file = self.enter_file(written_at.file_id);
+        let Some(td) = self.type_decl_at_ref(tname, written_at) else { return false };
         if !Self::is_family(td) {
             return false;
         }
@@ -681,7 +743,7 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// A fault is reported once per check, whatever number of places ask
     /// for the same composition.
-    fn family_push(&self, d: Diagnostic, errors: &mut Vec<Diagnostic>) {
+    pub(super) fn family_push(&self, d: Diagnostic, errors: &mut Vec<Diagnostic>) {
         if self.family_reported.borrow_mut().insert((d.message.clone(), d.span)) {
             errors.push(d);
         }
@@ -690,9 +752,13 @@ impl<'a> TypeCheckCtx<'a> {
     /// The faults of a composition asked for where no sink is at hand; they
     /// join the check's own at its end.
     pub(super) fn family_flush(&self, faults: Vec<Diagnostic>) {
+        // Each door they came through already said it once; two doors may
+        // still meet on one fault, so the sink keeps one of each.
         let mut sink = self.family_deferred.borrow_mut();
         for d in faults {
-            self.family_push(d, &mut sink);
+            if !sink.iter().any(|seen| seen.message == d.message && seen.span == d.span) {
+                sink.push(d);
+            }
         }
     }
 
@@ -850,7 +916,7 @@ impl<'a> TypeCheckCtx<'a> {
             None => name,
         };
         let snake = attr_name_of(&name);
-        let attr = self.family_attr_named(&snake, here, at, errors)?;
+        let attr = self.family_attr_for_field(&snake, here, at, errors)?;
         // The type the name reaches is the attribute, whatever it is called.
         if !self.types_get_for_file(&name, here).is_some_and(|t| t.span == attr.decl.span) {
             self.family_push(
@@ -1092,7 +1158,7 @@ impl<'a> TypeCheckCtx<'a> {
                         self.family_push(
                             Diagnostic::new(
                                 format!(
-                                    "[E_FIELD_DESCRIPTOR_PROPERTY] `{}.type` names a type: it stands in a type \
+                                    "[E_FIELD_DESCRIPTOR_SCOPE] `{}.type` names a type: it stands in a type \
                                      argument, as in `Src[T, {}.type]` (D525 §2 item 3).",
                                     d.var, d.var
                                 ),
@@ -1106,7 +1172,7 @@ impl<'a> TypeCheckCtx<'a> {
                         self.family_push(
                             Diagnostic::new(
                                 format!(
-                                    "[E_FIELD_DESCRIPTOR_PROPERTY] `{}.attrs` is read by `T in {}.attrs`, \
+                                    "[E_FIELD_DESCRIPTOR_SCOPE] `{}.attrs` is read by `T in {}.attrs`, \
                                      `{}.attrs[T]` or `{}.attrs.all[T]()` (D520 §4).",
                                     d.var, d.var, d.var, d.var
                                 ),
@@ -1119,7 +1185,7 @@ impl<'a> TypeCheckCtx<'a> {
                     "serde" => {
                         self.family_push(
                             Diagnostic::new(
-                                format!("[E_FIELD_DESCRIPTOR_PROPERTY] `{}.serde` has `name` and `skip` (D525 §5).", d.var),
+                                format!("[E_FIELD_DESCRIPTOR_SCOPE] `{}.serde` has `name` and `skip` (D525 §5).", d.var),
                                 at,
                             ),
                             errors,
@@ -1130,6 +1196,9 @@ impl<'a> TypeCheckCtx<'a> {
                     // the type is reached under.
                     short => {
                         let Some(attr) = self.family_attr_for_field(short, here, at, errors) else { return Found::Fault };
+                        if attr.repeatable {
+                            return self.family_requires_all(d, &attr, at, errors);
+                        }
                         self.family_short(d, &attr, at, live, errors)
                     }
                 };
@@ -1149,7 +1218,7 @@ impl<'a> TypeCheckCtx<'a> {
                                     self.family_push(
                                         Diagnostic::new(
                                             format!(
-                                                "[E_FIELD_DESCRIPTOR_PROPERTY] field `{}` of `{}` has no wire name: its \
+                                                "[E_FIELD_DESCRIPTOR_SCOPE] field `{}` of `{}` has no wire name: its \
                                                  record refuses the wire contract (D525 §5).",
                                                 d.field.name,
                                                 d.field.ty.span()
@@ -1166,7 +1235,7 @@ impl<'a> TypeCheckCtx<'a> {
                             self.family_push(
                                 Diagnostic::new(
                                     format!(
-                                        "[E_FIELD_DESCRIPTOR_PROPERTY] `{}.serde` has `name` and `skip`, not `{other}` (D525 §5).",
+                                        "[E_FIELD_DESCRIPTOR_SCOPE] `{}.serde` has `name` and `skip`, not `{other}` (D525 §5).",
                                         d.var
                                     ),
                                     at,
@@ -1182,6 +1251,30 @@ impl<'a> TypeCheckCtx<'a> {
             if let Some((inner, short)) = member(obj) {
                 if is_var(inner) {
                     let Some(attr) = self.family_attr_for_field(short, here, at, errors) else { return Found::Fault };
+                    if attr.repeatable {
+                        return self.family_requires_all(d, &attr, at, errors);
+                    }
+                    let TypeDeclKind::Record(declared) = &attr.decl.kind else { return Found::Fault };
+                    // A branch not chosen is judged for its form: the field is
+                    // one the attribute declares; its value is not computed.
+                    if !live {
+                        return if declared.iter().any(|f| f.name == prop) {
+                            Found::Value(literal(&ConstValue::Unit, at))
+                        } else {
+                            self.family_push(
+                                Diagnostic::new(
+                                    format!(
+                                        "[E7320] no field or method `{prop}` on type `{}`; its members are: {} (D520 §4).",
+                                        attr.visible,
+                                        declared.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")
+                                    ),
+                                    at,
+                                ),
+                                errors,
+                            );
+                            Found::Fault
+                        };
+                    }
                     let Found::Value(value) = self.family_short(d, &attr, at, live, errors) else { return Found::Fault };
                     let ExprKind::RecordLit { fields, .. } = &value.kind else { return Found::Other };
                     return match fields.iter().find(|f| f.name == prop) {
@@ -1190,7 +1283,7 @@ impl<'a> TypeCheckCtx<'a> {
                             self.family_push(
                                 Diagnostic::new(
                                     format!(
-                                        "[E_FIELD_DESCRIPTOR_PROPERTY] `{}` has no field `{prop}`; its fields are: {} (D525 §4).",
+                                        "[E7320] no field or method `{prop}` on type `{}`; its members are: {} (D520 §4).",
                                         attr.visible,
                                         fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")
                                     ),
@@ -1226,20 +1319,7 @@ impl<'a> TypeCheckCtx<'a> {
                 if is_var(inner) {
                     let Some(attr) = self.family_attr_of_type(index, d, at, errors) else { return Found::Fault };
                     if attr.repeatable {
-                        self.family_push(
-                            Diagnostic::new(
-                                format!(
-                                    "[E_ATTR_REQUIRES_ALL] `#{}` is repeatable: read its records with \
-                                     `{}.attrs.all[{}]()`, at any number of them (D520 §4).",
-                                    attr_name_of(&attr.visible),
-                                    d.var,
-                                    attr.visible
-                                ),
-                                at,
-                            ),
-                            errors,
-                        );
-                        return Found::Fault;
+                        return self.family_requires_all(d, &attr, at, errors);
                     }
                     // §4: never computes a default; `None` when not applied.
                     let Some(values) = self.family_attr_values(d, &attr, at, errors) else { return Found::Fault };
@@ -1260,14 +1340,25 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
-        // `v.attrs.all[T]()`
+        // `v.attrs.all[T]()`: written with brackets or as a turbofish
         if let ExprKind::Call { func, args, .. } = &expr.kind {
             if args.is_empty() {
-                if let ExprKind::Index { obj, index } = &func.kind {
+                // The parser reads `a.b[T]()` as a turbofish on `a.b`.
+                let indexed = match &func.kind {
+                    ExprKind::Index { obj, index } => Some((obj.as_ref(), Box::new(Expr::new(index.kind.clone(), index.span)))),
+                    ExprKind::TurboFish { base, type_args } => type_args.first().and_then(|t| match t.strip_modifiers() {
+                        TypeRef::Named { path, generics, span } if generics.is_empty() => path.last().map(|n| {
+                            (base.as_ref(), Box::new(Expr::new(ExprKind::Ident(n.clone()), *span)))
+                        }),
+                        _ => None,
+                    }),
+                    _ => None,
+                };
+                if let Some((obj, index)) = indexed {
                     if let Some((inner, "all")) = member(obj) {
                         if let Some((base, "attrs")) = member(inner) {
                             if is_var(base) {
-                                let Some(attr) = self.family_attr_of_type(index, d, at, errors) else { return Found::Fault };
+                                let Some(attr) = self.family_attr_of_type(&index, d, at, errors) else { return Found::Fault };
                                 if !attr.repeatable {
                                     self.family_push(
                                         Diagnostic::new(
@@ -1317,10 +1408,34 @@ impl<'a> TypeCheckCtx<'a> {
         Found::Other
     }
 
+    /// D520 §4 "Диагностики чтения": a repeatable attribute is read through
+    /// `all` only, at any number of its records.
+    fn family_requires_all(&self, d: &Described, attr: &SeenAttr, at: Span, errors: &mut Vec<Diagnostic>) -> Found {
+        self.family_push(
+            Diagnostic::new(
+                format!(
+                    "[E_ATTR_REQUIRES_ALL] `#{}` is repeatable: its records are read with `{}.attrs.all[{}]()`, \
+                     at any number of them (D520 §4).",
+                    attr_name_of(&attr.visible),
+                    d.var,
+                    attr.visible
+                ),
+                at,
+            ),
+            errors,
+        );
+        Found::Fault
+    }
+
     /// D520 §4 "Атрибут поля": the short form. Applied, it is the merged
     /// value; not applied, the defaults of all its fields, computed here.
     fn family_short(&self, d: &Described, attr: &SeenAttr, at: Span, live: bool, errors: &mut Vec<Diagnostic>) -> Found {
         let name = attr_name_of(&attr.visible);
+        if !live {
+            // A branch not chosen computes no default; every field needs one,
+            // and that is judged where a value is.
+            return Found::Value(literal(&ConstValue::Unit, at));
+        }
         let Some(values) = self.family_attr_values(d, attr, at, errors) else { return Found::Fault };
         if let [record] = values.as_slice() {
             return Found::Value(self.record_expr(attr, record, at));
@@ -1347,9 +1462,6 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 return Found::Fault;
             };
-            if !live {
-                continue;
-            }
             match by_default.eval(expr) {
                 Ok(v) => record.push((field.name.clone(), v)),
                 Err(_) => {
@@ -1368,9 +1480,6 @@ impl<'a> TypeCheckCtx<'a> {
                     return Found::Fault;
                 }
             }
-        }
-        if !live {
-            return Found::Value(self.record_expr(attr, &Vec::new(), at));
         }
         Found::Value(self.record_expr(attr, &record, at))
     }
@@ -1399,12 +1508,280 @@ impl<'a> TypeCheckCtx<'a> {
     }
 }
 
+/// Does a type still name a type parameter? A parameter is one capital
+/// letter (D514), inside its arguments too.
+fn mentions_open(t: &TypeRef) -> bool {
+    match t.strip_modifiers() {
+        TypeRef::Named { path, generics, .. } => {
+            path.last().is_some_and(|n| is_open(n)) || generics.iter().any(mentions_open)
+        }
+        TypeRef::Array(inner, _) | TypeRef::Pointer(inner, _) => mentions_open(inner),
+        TypeRef::FixedArray(_, inner, _) => mentions_open(inner),
+        TypeRef::Tuple(items, _) => items.iter().any(mentions_open),
+        _ => false,
+    }
+}
+
 /// `obj.name` of a member expression.
 fn member_of(e: &Expr) -> Option<(&Expr, &str)> {
     match &e.kind {
         ExprKind::Member { obj, name } => Some((obj.as_ref(), name.as_str())),
         _ => None,
     }
+}
+
+/// The types a unit writes, collected without judging them: the places a
+/// specialization of a record family can be named in.
+struct Walker {
+    list: Vec<TypeRef>,
+    seen: HashSet<Span>,
+}
+
+impl Walker {
+    fn item(&mut self, item: &Item) {
+        match item {
+            Item::Type(td) => match &td.kind {
+                TypeDeclKind::Record(fields) => fields.iter().for_each(|f| self.ty(&f.ty)),
+                TypeDeclKind::NamedTuple(fields) => fields.iter().for_each(|f| self.ty(&f.ty)),
+                TypeDeclKind::Newtype(inner) | TypeDeclKind::Alias(inner) => self.ty(inner),
+                TypeDeclKind::Sum(variants) => {
+                    for v in variants {
+                        match &v.kind {
+                            crate::ast::SumVariantKind::Tuple(ts) => ts.iter().for_each(|t| self.ty(t)),
+                            crate::ast::SumVariantKind::Record(fs) => fs.iter().for_each(|f| self.ty(&f.ty)),
+                            crate::ast::SumVariantKind::Unit => {}
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Item::Fn(f) => {
+                if let Some(receiver) = &f.receiver {
+                    receiver.generics.iter().for_each(|g| self.ty(g));
+                }
+                f.params.iter().for_each(|p| self.ty(&p.ty));
+                if let Some(ret) = &f.return_type {
+                    self.ty(ret);
+                }
+                match &f.body {
+                    crate::ast::FnBody::Expr(e) => self.expr_root(e),
+                    crate::ast::FnBody::Block(b) => self.block(b),
+                    crate::ast::FnBody::External => {}
+                }
+            }
+            Item::Const(c) => {
+                if let Some(t) = &c.ty {
+                    self.ty(t);
+                }
+                self.expr_root(&c.value);
+            }
+            _ => {}
+        }
+    }
+
+    fn ty(&mut self, t: &TypeRef) {
+        if !self.seen.insert(t.span()) {
+            return;
+        }
+        self.list.push(t.clone());
+        match t.strip_modifiers() {
+            TypeRef::Named { generics, .. } => generics.iter().for_each(|g| self.ty(g)),
+            TypeRef::Array(inner, _) | TypeRef::Pointer(inner, _) => self.ty(inner),
+            TypeRef::FixedArray(_, inner, _) => self.ty(inner),
+            TypeRef::Tuple(items, _) => items.iter().for_each(|g| self.ty(g)),
+            _ => {}
+        }
+    }
+
+    // The walk is iterative: an expression of the corpus nests deeper than
+    // a thread's stack holds frames.
+    fn block(&mut self, b: &crate::ast::Block) {
+        self.run(vec![Job::Block(b)]);
+    }
+
+    fn expr_root(&mut self, e: &Expr) {
+        self.run(vec![Job::Expr(e)]);
+    }
+
+    fn run(&mut self, jobs: Vec<Job>) {
+        let mut jobs = jobs;
+        while let Some(job) = jobs.pop() {
+            match job {
+                Job::Block(b) => {
+                    if let Some(t) = &b.trailing {
+                        jobs.push(Job::Expr(t));
+                    }
+                    for s in b.stmts.iter().rev() {
+                        jobs.push(Job::Stmt(s));
+                    }
+                }
+                Job::Stmt(s) => self.stmt(s, &mut jobs),
+                Job::Expr(e) => self.expr(e, &mut jobs),
+            }
+        }
+    }
+
+    fn stmt<'i>(&mut self, s: &'i Stmt, jobs: &mut Vec<Job<'i>>) {
+        match s {
+            Stmt::Let(l) => {
+                if let Some(t) = &l.ty {
+                    self.ty(t);
+                }
+                jobs.push(Job::Expr(&l.value));
+            }
+            Stmt::Const(c) => {
+                if let Some(t) = &c.ty {
+                    self.ty(t);
+                }
+                jobs.push(Job::Expr(&c.value));
+            }
+            Stmt::Expr(e) => jobs.push(Job::Expr(e)),
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
+                if let Some(e) = value {
+                    jobs.push(Job::Expr(e));
+                }
+            }
+            Stmt::Throw { value, .. } => jobs.push(Job::Expr(value)),
+            Stmt::Defer { body, .. } => jobs.push(Job::Expr(body)),
+            Stmt::AssertStatic { expr, .. } => jobs.push(Job::Expr(expr)),
+            Stmt::Assign { target, value, .. } => {
+                jobs.push(Job::Expr(target));
+                jobs.push(Job::Expr(value));
+            }
+            Stmt::TupleAssign { lhs, rhs, .. } => {
+                lhs.iter().for_each(|e| jobs.push(Job::Expr(e)));
+                rhs.iter().for_each(|e| jobs.push(Job::Expr(e)));
+            }
+            Stmt::ConsumeScope { type_annot, init, body, .. } => {
+                if let Some(t) = type_annot {
+                    self.ty(t);
+                }
+                jobs.push(Job::Expr(init));
+                jobs.push(Job::Block(body));
+            }
+            Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
+            _ => {}
+        }
+    }
+
+    fn expr<'i>(&mut self, e: &'i Expr, jobs: &mut Vec<Job<'i>>) {
+        macro_rules! both {
+            ($($e:expr),* $(,)?) => {{ $( jobs.push(Job::Expr($e)); )* }};
+        }
+        match &e.kind {
+            ExprKind::RecordLit { fields, .. } => {
+                for f in fields {
+                    if let Some(v) = &f.value {
+                        jobs.push(Job::Expr(v));
+                    }
+                }
+            }
+            ExprKind::As(inner, t) | ExprKind::Is(inner, t) => {
+                self.ty(t);
+                jobs.push(Job::Expr(inner));
+            }
+            ExprKind::TurboFish { base, type_args } => {
+                type_args.iter().for_each(|t| self.ty(t));
+                jobs.push(Job::Expr(base));
+            }
+            ExprKind::Block(b) => jobs.push(Job::Block(b)),
+            ExprKind::If { cond, then, else_ } => {
+                jobs.push(Job::Expr(cond));
+                jobs.push(Job::Block(then));
+                self.else_(else_.as_ref(), jobs);
+            }
+            ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
+                jobs.push(Job::Expr(scrutinee));
+                if let Some(g) = guard {
+                    jobs.push(Job::Expr(g));
+                }
+                jobs.push(Job::Block(then));
+                self.else_(else_.as_ref(), jobs);
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                jobs.push(Job::Expr(scrutinee));
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        jobs.push(Job::Expr(g));
+                    }
+                    match &arm.body {
+                        crate::ast::MatchArmBody::Expr(e) => jobs.push(Job::Expr(e)),
+                        crate::ast::MatchArmBody::Block(b) => jobs.push(Job::Block(b)),
+                    }
+                }
+            }
+            ExprKind::For { iter, body, elem_type, .. } => {
+                jobs.push(Job::Expr(iter));
+                if let Some(t) = elem_type {
+                    self.ty(t);
+                }
+                jobs.push(Job::Block(body));
+            }
+            ExprKind::While { cond, body, .. } => {
+                jobs.push(Job::Expr(cond));
+                jobs.push(Job::Block(body));
+            }
+            ExprKind::Loop { body, .. } => jobs.push(Job::Block(body)),
+            ExprKind::Lambda { params, effects, return_type, body, .. } => {
+                for p in params {
+                    if let Some(t) = &p.ty {
+                        self.ty(t);
+                    }
+                }
+                effects.iter().for_each(|t| self.ty(t));
+                if let Some(t) = return_type {
+                    self.ty(t);
+                }
+                jobs.push(Job::Expr(body));
+            }
+            ExprKind::ClosureLight { body, .. } => match body {
+                crate::ast::ClosureBody::Expr(e) => jobs.push(Job::Expr(e)),
+                crate::ast::ClosureBody::Block(b) => jobs.push(Job::Block(b)),
+            },
+            ExprKind::Call { func, args, trailing } => {
+                jobs.push(Job::Expr(func));
+                for a in args {
+                    jobs.push(Job::Expr(a.expr()));
+                }
+                match trailing {
+                    Some(crate::ast::Trailing::Block(b)) => jobs.push(Job::Block(b)),
+                    Some(crate::ast::Trailing::LegacyBlockWithParams(t)) => jobs.push(Job::Block(&t.body)),
+                    _ => {}
+                }
+            }
+            ExprKind::Binary { left, right, .. } => both!(left, right),
+            ExprKind::Unary { operand, .. }
+            | ExprKind::Try(operand)
+            | ExprKind::Bang(operand)
+            | ExprKind::RefArg(operand) => jobs.push(Job::Expr(operand)),
+            ExprKind::Coalesce(a, b) => both!(a, b),
+            ExprKind::Member { obj, .. } => jobs.push(Job::Expr(obj)),
+            ExprKind::Index { obj, index } => both!(obj, index),
+            ExprKind::TupleLit(items) => items.iter().for_each(|i| jobs.push(Job::Expr(i))),
+            ExprKind::ArrayLit(list) => {
+                for item in list.items() {
+                    match item {
+                        crate::ast::ArrayElem::Item(i) | crate::ast::ArrayElem::Spread(i) => jobs.push(Job::Expr(i)),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn else_<'i>(&mut self, branch: Option<&'i crate::ast::ElseBranch>, jobs: &mut Vec<Job<'i>>) {
+        match branch {
+            Some(crate::ast::ElseBranch::Block(b)) => jobs.push(Job::Block(b)),
+            Some(crate::ast::ElseBranch::If(e)) => jobs.push(Job::Expr(e)),
+            None => {}
+        }
+    }
+}
+
+enum Job<'i> {
+    Stmt(&'i Stmt),
+    Expr(&'i Expr),
+    Block(&'i crate::ast::Block),
 }
 
 /// What a read of the descriptor gave.

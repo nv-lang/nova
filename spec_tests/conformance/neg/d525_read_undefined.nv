@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_READ_UNDEFINED
+// D520 section 4: the short form without an application takes the defaults
+// of every field; `Tag.name` has none.
+module neg.d525_read_undefined
+
+import spec_tests.conformance.d520_support.tag.{Tag}
+import spec_tests.conformance.d525_support.domain.{Task}
+
+type Tags {
+    for field in Task {
+        // nova:expect E_ATTR_READ_UNDEFINED -- D520 section 4: no application of `Tag` and its field `name` has no default
+        ro field Tag = field.tag
+    }
+}
+
+fn main() -> () {}

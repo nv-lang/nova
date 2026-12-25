@@ -2441,7 +2441,6 @@ fn check_module_impl(
     // pass-through to the C compiler. See `check_effect_generic_refusal`.
     check_effect_generic_refusal(module, &mut errors);
     record_lit_schema::check_record_default_order(module, &mut errors);
-    record_lit_schema::check_record_field_names(module, &mut errors);
 
     // Plan 172.1 U.3.4: lift the per-call resolved-callee channel (call-site `ExprId` →
     // chosen callee `FnDecl` span) out of the checker into the `ModuleEnv` so the pipeline
@@ -24043,7 +24042,7 @@ impl<'a> TypeCheckCtx<'a> {
         let Some(tname) = path.last() else { return; };
         // D525: a field of a record family is read from the composition of the
         // specialization, not from the members the declaration spells out.
-        if !is_call_func && self.family_member(tname, recv_type_args, *obj_tr_span, name, member_id, errors) {
+        if !is_call_func && self.family_member(tname, recv_type_args, *obj_tr_span, span, name, member_id, errors) {
             return;
         }
         // Plan 152.1 Ф.4 (D249): str's bare length / codepoint-access / byte-access

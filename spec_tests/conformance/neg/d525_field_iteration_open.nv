@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_ITERATION_SOURCE
+// D525 section 2 item 1: a composition is asked for where the owner is
+// still open. The family is declared here, so the type after `in` is the
+// place of the refusal; the specialization that asked is its note.
+module neg.d525_field_iteration_open
+
+type Copies[T] value {
+    // nova:expect E_FIELD_ITERATION_SOURCE -- D525 section 2 item 1: `T` has no argument in the body of a generic function; a composition needs a concrete owner
+    for field in T {
+        field
+    }
+}
+
+fn make[T]() -> Copies[T] {
+    Copies {}
+}
+
+fn main() -> () {}
