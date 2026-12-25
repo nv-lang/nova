@@ -11,7 +11,7 @@
 //   `is_static`), the call site interns its instance from the written
 //   arguments (`static_call.nv`), and the instance walk types the body under
 //   its substitution (`check_instance`). This door asks whether the REGISTRY
-//   holds exactly that row; every other receiver form keeps its refusal.
+//   holds that row or an instance method with the same owner slots.
 //   The BLANKET method (`fn[T P] T @m`, D355; `@bound_owner`, D268) is read
 //   on one schema: the receiver IS the only type parameter, slot zero, and it
 //   carries one protocol the registry knows. Its bound is a FILTER at the call
@@ -32,26 +32,28 @@ import ../sem.{decl_fn_row, decl_of_ty}
 import ../types.{is_ty}
 import ../builtins.{TypeKind}
 
-/// A static method on a generic owner can use the owner's own slots
+/// A method on a generic owner can use the owner's own slots
 /// (D182, D499). The collector binds a name to its first occurrence, so
 /// an arity check alone would admit Pair[A, A] for Pair[A, B]. Compare the
-/// actual slot identities as well. Method-level parameters, instance
-/// receivers and linear type parameters still reach the existing refusal.
-fn Checker @static_generic_is_read(n Node) -> bool {
+/// actual slot identities as well. Method-level parameters
+/// and linear type parameters still reach the existing refusal.
+fn Checker @owner_generic_is_read(n Node) -> bool {
     match decl_fn_row(n, @ctx) {
         None => return false
         Some(row) => {
             ro fd = @ctx.fns.rows[raw_row(row)]
-            // A method takes a receiver; a free function owns no type. Neither
-            // is a static method of a generic owner.
-            if fd.has_recv || fd.tparam_cnt == 0 || !is_ty(fd.owner) { return false }
-            if @ctx.tys.kind_of(fd.owner) != TypeKind.TkApp { return false }
+            if fd.tparam_cnt == 0 || (fd.has_recv && fd.param_cnt == 0) { return false }
+            // An instance method stores its applied owner in the receiver
+            // slot. Use this declaration's row even if a sibling overload
+            // has the same spelling and a different set of type parameters.
+            ro owner = if fd.has_recv { @ctx.fns.params[fd.param_off].type_id } else { fd.owner }
+            if !is_ty(owner) || @ctx.tys.kind_of(owner) != TypeKind.TkApp { return false }
             // The same arity three times: the row, the owner's application,
             // the owner's own declaration.
-            if @ctx.tys.arg_count(fd.owner) != fd.tparam_cnt { return false }
-            if decl_of_ty(@ctx, fd.owner).tparam_cnt != fd.tparam_cnt { return false }
+            if @ctx.tys.arg_count(owner) != fd.tparam_cnt { return false }
+            if decl_of_ty(@ctx, owner).tparam_cnt != fd.tparam_cnt { return false }
             for i in 0..fd.tparam_cnt {
-                ro arg = @ctx.tys.arg(fd.owner, i)
+                ro arg = @ctx.tys.arg(owner, i)
                 if @ctx.tys.kind_of(arg) != TypeKind.TkParam { return false }
                 if @ctx.tys.param_slot_of(arg) != i { return false }
             }
@@ -93,13 +95,13 @@ fn Checker @blanket_method_is_read(n Node) -> bool {
 }
 
 /// The declaration's receiver-generics question, with the two read forms --
-/// the static method of a generic owner and the bounded blanket method --
+/// a method of a generic owner and the bounded blanket method --
 /// taken out of the refusal. An admitted declaration still meets the
 /// position rule and its two constraint refusals; everything else goes to the
 /// door that refused it before -- one door, one text, narrowed by a fact of the
 /// registry and not by a spelling.
 fn Checker mut @report_if_uncompiled_generic_decl(n Node, kids []Node) -> () {
-    if @static_generic_is_read(n) || @blanket_method_is_read(n) {
+    if @owner_generic_is_read(n) || @blanket_method_is_read(n) {
         @report_if_misplaced_generics(kids)
         return
     }

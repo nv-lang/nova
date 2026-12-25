@@ -11,7 +11,7 @@
 // Used by: nova test novac/src/pipeline (the module-test batch of the gate).
 //   Since the i118 generics step also: a static method on a GENERIC type of
 //   the file -- read, instantiated, its C asked of the registry, and its
-//   instance form refused by name.
+//   both forms admitted by row.
 // Guarded by: check-novac-module-tests, check-novac-file-size.py.
 //
 // The cells the integrator named: a static method of the PROGRAM, one HANDED
@@ -201,7 +201,7 @@ fn own_row_of(tree Node, ctx Ctx, want str) -> FnRow {
     ice("test: the compiled file declares no readable row named `${want}`")
 }
 
-test "a static method on a GENERIC type: instantiated to C, instance form refused by name, never iced" {
+test "a static method on a GENERIC type: instantiated to C, both forms admitted by row, never iced" {
     // FOUND BY THE CORPUS BATCH 2026-08-23: `novac check` over the corpus
     // exited rc=2 with `E_NOVAC_ICE ... leaf_kind on a branch node`. Carrier: a
     // regression fixture of the aggregator: a static constructor declared on
@@ -210,8 +210,8 @@ test "a static method on a GENERIC type: instantiated to C, instance form refuse
     // Fixed at the class (`mode_of_leaf`); the pin of the ICE lives here.
     //
     // The walk used to reject a row the collector had read and the instance walk
-    // could type. The refusal now covers the INSTANCE form of the same class
-    // as well as an extra method-level parameter. [INV-GUARD:
+    // could type. Both forms use the owner slots. The refusal still covers
+    // an extra method-level parameter. [INV-GUARD:
     // check-novac-module-tests.sh]
     ro declaration = "type Pg[A] { fst A }\n"
     ro mk = "fn Pg[A].mk(a A) -> Self => { fst: a }\n"
@@ -257,15 +257,9 @@ test "a static method on a GENERIC type: instantiated to C, instance form refuse
     assert(ic.contains("pg = ${called_at_str}("), "the static instance is not called")
     assert(!ic.contains("${called_at_int}("), "an instance nobody called is generated")
 
-    // THE INSTANCE FORM of the same class stays refused: ONE diagnostic, its
-    // cause, at the carrier brackets of the receiver.
     ro inst = "${declaration}fn Pg[A] @fst() -> A => @fst\n${main_body}"
-    ro (mdiags, _) = compile_to_c(inst, std_decls())
-    assert(mdiags.len() == 1, messages(mdiags))
-    assert(mdiags[0].code == "E_NOVAC_SUBSET")
-    assert(mdiags[0].message.contains("generic parameters are not compiled yet"))
-    assert(!mdiags[0].message.contains("internal compiler error"))
-    assert(mdiags[0].lo == declaration.byte_len() + "fn Pg".byte_len())
+    ro (mdiags, mc) = compile_to_c(inst, std_decls())
+    assert(mdiags.len() == 0 && mc != "", messages(mdiags))
 }
 
 test "D499, every supplied argument fits the substituted static method parameter" {

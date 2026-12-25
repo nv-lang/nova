@@ -12,7 +12,25 @@
 
 module novac.pipeline
 
-import ../diag.{Diagnostic}
+import ../diag.{Diagnostic, ice}
+import ../tree.{Node, NodeKind}
+import ../parse.{parse}
+import ../sem.{Ctx, FnRow, InteropTable, c_callable, decl_fn_row, file_decls, raw_row}
+import ../types.{TyId}
+
+/// The row the compiled file declares under `want` (static_args_test.nv has
+/// the same lookup for its own carrier).
+fn row_named(tree Node, ctx Ctx, want str) -> FnRow {
+    for c in file_decls(tree) {
+        if c.kind_of() != NodeKind.FnDecl { continue }
+        if Some(row) = decl_fn_row(c, ctx) {
+            if ctx.fns.rows[raw_row(row)].name == want { return row }
+        } else {
+            // A declaration the collector did not read: not the row asked for.
+        }
+    }
+    ice("test: the compiled file declares no readable row named `${want}`")
+}
 
 test "a shadowing type carries the module in its C name; a primitive's name is closed" {
     // Both halves are the NORM's, found by the owner's question (2026-09-01;
@@ -294,11 +312,13 @@ test "#impl(P) on a method of a GENERIC owner: judged under the owner's paramete
     // The form: a static contract against a method with a receiver.
     ro (g5, _) = compile_to_c(impl_prog("${decls}#impl(FromRequest)\nfn Json[T] @from_request(req ServerRequest) -> Result[Json[T], HttpError] => Err(HttpError { code: 1 })"), richer)
     assert(messages(g5).contains("requires the static `.from_request` and this method takes a receiver"), messages(g5))
-    // The generic RECEIVER keeps its own refusal, met or not: judging the
-    // contract lifts nothing.
-    ro (g6, _) = compile_to_c(impl_prog("${feed}type Json[T] { v T }\n#impl(Feed)\nfn Json[T] @feed(v Json[T]) -> Json[T] => @"), richer)
-    assert(messages(g6).contains("generic parameters are not compiled"), messages(g6))
+    // The generic RECEIVER is read since the generic-owner instance wave
+    // (static_generic.nv `@owner_generic_is_read`): the contract is judged and
+    // is met here word for word -- no subset refusal, no verdict, a clean unit.
+    ro (g6, gc) = compile_to_c(impl_prog("${feed}type Json[T] { v T }\n#impl(Feed)\nfn Json[T] @feed(v Json[T]) -> Json[T] => @"), richer)
+    assert(g6.len() == 0, messages(g6))
     assert(!messages(g6).contains("E_IMPL"), messages(g6))
+    assert(gc != "" && !gc.contains("internal compiler error"), gc)
     // The method's OWN generics are not the owner's parameters: not judged,
     // the subset's refusal stays and no contract verdict is given.
     ro (g7, _) = compile_to_c(impl_prog("${decls}#impl(FromRequest)\nfn Json[T].from_request[S](req ServerRequest) -> Result[Json[T], HttpError] => Err(HttpError { code: 1 })"), richer)
@@ -382,14 +402,13 @@ test "a generic value record is compiled per instance; constraints and other gen
     ro (sd, sc) = compile_to_c(ctor, std)
     assert(sd.len() == 0, messages(sd))
     assert(!sc.contains("internal compiler error"), sc)
-    // The INSTANCE method on the same owner stays refused: one diagnostic at
-    // the receiver brackets (the boundary static_args_test.nv holds for a heap
-    // owner; judging a value owner lifts nothing).
-    ro accessor = "type Wrapped[T] value { v T }\nfn Wrapped[T] @get() -> T => @v\nfn main() {\n    println(1)\n}\n"
-    ro (ad, _) = compile_to_c(accessor, std)
-    assert(ad.len() == 1, messages(ad))
-    assert(ad[0].code == "E_NOVAC_SUBSET", messages(ad))
-    assert(ad[0].message.contains("generic parameters are not compiled yet"), messages(ad))
+    // The INSTANCE method on the same owner is READ (it used to be one
+    // diagnostic at the receiver brackets): declared and not called, the
+    // carriers' own spelling -- `export`, a `priv` field.
+    ro accessor = "export type Wrapped[T] value { priv v T }\nexport fn Wrapped[T] @get() -> T => @v\nfn main() {\n    println(1)\n}\n"
+    ro (ad, ac) = compile_to_c(accessor, std)
+    assert(ad.len() == 0, messages(ad))
+    assert(!ac.contains("internal compiler error"), ac)
     // A LINEAR parameter: the exemption is for names only.
     ro lin = "type Wrapped[T consume] value { v T }\nfn main() {\n    println(1)\n}\n"
     ro (ld, _) = compile_to_c(lin, std)
@@ -405,4 +424,58 @@ test "a generic value record is compiled per instance; constraints and other gen
     ro sum = "type Flag[T] enum\n    | Nil\n    | Some(T)\nfn main() {\n    println(1)\n}\n"
     ro (fd, _) = compile_to_c(sum, std)
     assert(messages(fd).contains("generic parameters are not compiled yet"), messages(fd))
+}
+
+// An INSTANCE METHOD on a GENERIC owner -- the L100 carriers `Repo[T]
+// @find_by_id`, `Query[T] mut @limit` and the L100/Polaris accessors
+// `JwtClaims[T] @claims()`, `PathParam[T] @data()` -- is compiled per
+// instance: the refusal (rules.nv `@report_if_generic_decl`) was the only
+// link missing, the call door, mono and the instance walk being those of a
+// handed `Vec[T] @len` (274.11 E.10 4b/4c). The pair: a parameter of the
+// method's own, a linear slot and another arity keep their refusal.
+test "an instance method on a GENERIC owner is compiled per instance; the edges of the form keep their refusal" {
+    ro std = std_decls()
+    // Two instances, two C functions: each call names the instance of its
+    // receiver's type arguments, and both are defined in the unit.
+    ro heap = "type Box[T] { v T }\nfn Box[T].of(x T) -> Box[T] => { v: x }\nfn Box[T] @get() -> T => @v\nfn main() {\n    ro a = Box[int].of(3)\n    ro b = Box[str].of(\"s\")\n    println(a.get())\n    println(b.get())\n}\n"
+    ro (hd, hc) = compile_to_c(heap, std)
+    assert(hd.len() == 0, messages(hd))
+    assert(!hc.contains("internal compiler error"), hc)
+    ro ctx = context(parse(tokens_of(heap)), parse_decls(std), InteropTable.new())
+    ro grow = row_named(parse(tokens_of(heap)), ctx, "get")
+    ro at_int = c_callable(ctx, grow, []TyId.of(ctx.prims.int_id))
+    ro at_str = c_callable(ctx, grow, []TyId.of(ctx.prims.str_id))
+    assert(at_int != at_str, "one method, two substitutions -- and one C name")
+    assert(hc.contains(at_int), "the instance `Box[int] @get` is not defined")
+    assert(hc.contains(at_str), "the instance `Box[str] @get` is not defined")
+    // An instance body calls another instance method on its own receiver --
+    // the L100 `@list_with(..)` shape: the callee grows under the CALLER's
+    // substitution, and both instances reach C.
+    ro chain = "type Repo[T] { n T }\nfn Repo[T].of(x T) -> Repo[T] => { n: x }\nfn Repo[T] @one() -> int => 1\nfn Repo[T] @two() -> int => @one() + 1\nfn main() {\n    println(Repo[int].of(3).two())\n}\n"
+    ro (cd, cc) = compile_to_c(chain, std)
+    assert(cd.len() == 0, messages(cd))
+    ro cctx = context(parse(tokens_of(chain)), parse_decls(std), InteropTable.new())
+    ro cone = row_named(parse(tokens_of(chain)), cctx, "one")
+    assert(cc.contains(c_callable(cctx, cone, []TyId.of(cctx.prims.int_id))), "missing Repo[int] @one")
+    // A `value` owner, called.
+    ro value = "type Wrapped[T] value { v T }\nfn Wrapped[T].of(x T) -> Wrapped[T] => { v: x }\nfn Wrapped[T] @get() -> T => @v\nfn main() {\n    ro w = Wrapped[int].of(3)\n    println(w.get())\n}\n"
+    ro (vd, vc) = compile_to_c(value, std)
+    assert(vd.len() == 0, messages(vd))
+    assert(vc != "" && !vc.contains("internal compiler error"), vc)
+    // THE PAIR. A parameter of the METHOD's own (`@bulk_load[K]`): not opened.
+    ro own = "type Box[T] { v T }\nfn Box[T] @pick[U]() -> U => @v\nfn main() {\n    println(1)\n}\n"
+    ro (od, oc) = compile_to_c(own, std)
+    assert(messages(od).contains("generic parameters are not compiled yet"), messages(od))
+    assert(oc == "", messages(od))
+    // Another arity than the owner's: no row reads the receiver, the refusal stays.
+    ro wide = "type Box[T] { v T }\nfn Box[A, B] @get() -> A => @v\nfn main() {\n    println(1)\n}\n"
+    ro (wd, wc) = compile_to_c(wide, std)
+    assert(messages(wd).contains("generic parameters are not compiled yet"), messages(wd))
+    assert(wc == "", messages(wd))
+    // A LINEAR slot of the owner: the form is for names only.
+    ro lin = "type Box[T consume] { v T }\nfn Box[T] @get() -> T => @v\nfn main() {\n    println(1)\n}\n"
+    ro (ld, lc) = compile_to_c(lin, std)
+    assert(messages(ld).contains("needs linearity"), messages(ld))
+    assert(messages(ld).contains("generic parameters are not compiled yet"), messages(ld))
+    assert(lc == "", messages(ld))
 }
