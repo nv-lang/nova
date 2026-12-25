@@ -17,8 +17,10 @@
 //   carries one protocol the registry knows. Its bound is a FILTER at the call
 //   (`@bounds_hold`, D72) and its body is instantiated per substitution like a
 //   free generic function's. A boundless receiver, a linear parameter, an
-//   unknown protocol and a parameter of the method's own beside the receiver's
-//   keep the refusal.
+//   unknown protocol and a parameter of the method's own beside a BLANKET
+//   receiver keep the refusal. On a GENERIC owner the method's own parameters
+//   are read beside the owner's, in separate slots (decls_test.nv: the
+//   `@bulk_load[K]` carrier, a linear slot, an unfixed slot and a clash).
 // Used by: check/decl_forms.nv `@judge_fn_decl`, in place of the bare door.
 // Guarded by: check-novac-module-tests.sh (static_args_test.nv: the same shape is
 //   read, instantiated and emitted, and the instance form stays refused;
@@ -28,15 +30,18 @@ module novac.check
 
 import ../tree.{Node, NodeKind}
 import ../sem.{raw_row, branch_children}
-import ../sem.{decl_fn_row, decl_of_ty}
-import ../types.{is_ty}
+import ../sem.{decl_fn_row, decl_of_ty, FnRow, slot_binding_in}
+import ../types.{is_ty, TyId}
 import ../builtins.{TypeKind}
 
 /// A method on a generic owner can use the owner's own slots
 /// (D182, D499). The collector binds a name to its first occurrence, so
 /// an arity check alone would admit Pair[A, A] for Pair[A, B]. Compare the
-/// actual slot identities as well. Method-level parameters
-/// and linear type parameters still reach the existing refusal.
+/// actual slot identities as well. The METHOD's own parameters are the slots
+/// after the owner's (D38, `Repo[T] @bulk_load[K]`): the row carries them like
+/// a free generic function's, the receiver fixes the owner's and the arguments
+/// fix the rest (`@deduce_from_args`). A method's own slot beside a BLANKET
+/// receiver and linear type parameters still reach the existing refusal.
 fn Checker @owner_generic_is_read(n Node) -> bool {
     match decl_fn_row(n, @ctx) {
         None => return false
@@ -48,14 +53,26 @@ fn Checker @owner_generic_is_read(n Node) -> bool {
             // has the same spelling and a different set of type parameters.
             ro owner = if fd.has_recv { @ctx.fns.params[fd.param_off].type_id } else { fd.owner }
             if !is_ty(owner) || @ctx.tys.kind_of(owner) != TypeKind.TkApp { return false }
-            // The same arity three times: the row, the owner's application,
-            // the owner's own declaration.
-            if @ctx.tys.arg_count(owner) != fd.tparam_cnt { return false }
-            if decl_of_ty(@ctx, owner).tparam_cnt != fd.tparam_cnt { return false }
-            for i in 0..fd.tparam_cnt {
+            // Receiver parameters occupy the leading slots. Only support
+            // method slots that can be inferred from argument types.
+            ro own = @ctx.tys.arg_count(owner)
+            if own == 0 || own > fd.tparam_cnt { return false }
+            if decl_of_ty(@ctx, owner).tparam_cnt != own { return false }
+            for i in 0..own {
                 ro arg = @ctx.tys.arg(owner, i)
                 if @ctx.tys.kind_of(arg) != TypeKind.TkParam { return false }
                 if @ctx.tys.param_slot_of(arg) != i { return false }
+            }
+            if !fd.has_recv && own != fd.tparam_cnt { return false }
+            for slot in own..fd.tparam_cnt {
+                mut found = false
+                for j in fd.param_off + 1..fd.param_off + fd.param_cnt {
+                    if @argument_mentions_slot(@ctx.fns.params[j].type_id, slot) {
+                        found = true
+                        break
+                    }
+                }
+                if !found { return false }
             }
             for slot in fd.tparam_off..fd.tparam_off + fd.tparam_cnt {
                 if @ctx.fns.tlinear[slot] { return false }
@@ -106,4 +123,30 @@ fn Checker mut @report_if_uncompiled_generic_decl(n Node, kids []Node) -> () {
         return
     }
     @report_if_generic_decl(kids)
+}
+
+/// A method slot may occur under a collection or a callback parameter.
+fn Checker @argument_mentions_slot(t TyId, slot int) -> bool {
+    if !is_ty(t) { return false }
+    if @ctx.tys.kind_of(t) == TypeKind.TkParam { return @ctx.tys.param_slot_of(t) == slot }
+    for i in 0..@ctx.tys.arg_count(t) {
+        if @argument_mentions_slot(@ctx.tys.arg(t, i), slot) { return true }
+    }
+    false
+}
+/// An argument with no recorded type -- refused, or a form the lattice has no
+/// answer for -- fixes nothing. Parameter zero is the receiver: not an argument.
+fn Checker mut @fix_slots_by_arg(row FnRow, slot int, arg Node, mut pre []TyId, before int) -> () {
+    if @out.len() != before || raw_row(row) < 0 || pre.len() == 0 { return }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    if slot <= 0 || slot >= fd.param_cnt { return }
+    ro at = @tail_type_of(arg, if arg.kind_of() == NodeKind.Name { TypeRead.Tail } else { TypeRead.Recorded })
+    if !is_ty(at) { return }
+    ro pt = @ctx.fns.params[fd.param_off + slot].type_id
+    for s in 0..fd.tparam_cnt {
+        if s >= pre.len() || is_ty(pre[s]) { continue }
+        ro b = slot_binding_in(@ctx.tys, pt, at, s)
+        if !is_ty(b) || !@ctx.tys.is_concrete(b) { continue }
+        pre[s] = b
+    }
 }

@@ -431,8 +431,9 @@ test "a generic value record is compiled per instance; constraints and other gen
 // `JwtClaims[T] @claims()`, `PathParam[T] @data()` -- is compiled per
 // instance: the refusal (rules.nv `@report_if_generic_decl`) was the only
 // link missing, the call door, mono and the instance walk being those of a
-// handed `Vec[T] @len` (274.11 E.10 4b/4c). The pair: a parameter of the
-// method's own, a linear slot and another arity keep their refusal.
+// handed `Vec[T] @len` (274.11 E.10 4b/4c), and so is a parameter of the
+// method's own beside the owner's. The pair: an unfixed and a clashing slot
+// of the method's own, a linear slot and another arity keep their refusal.
 test "an instance method on a GENERIC owner is compiled per instance; the edges of the form keep their refusal" {
     ro std = std_decls()
     // Two instances, two C functions: each call names the instance of its
@@ -462,11 +463,48 @@ test "an instance method on a GENERIC owner is compiled per instance; the edges 
     ro (vd, vc) = compile_to_c(value, std)
     assert(vd.len() == 0, messages(vd))
     assert(vc != "" && !vc.contains("internal compiler error"), vc)
-    // THE PAIR. A parameter of the METHOD's own (`@bulk_load[K]`): not opened.
-    ro own = "type Box[T] { v T }\nfn Box[T] @pick[U]() -> U => @v\nfn main() {\n    println(1)\n}\n"
+    ro wrong = "type Box[T] { v T }\nfn Box[T] @pick[U]() -> U => @v\nfn main() {\n    println(1)\n}\n"
+    ro (wd, wc) = compile_to_c(wrong, std)
+    assert(messages(wd).contains("generic parameters are not compiled yet"), messages(wd))
+    assert(wc == "", messages(wd))
+    // THE PAIR. A parameter of the METHOD's own beside the owner's -- the L100
+    // `Repo[T] @bulk_load[K]` (D38): the owner's slots and the method's are
+    // judged apart (static_generic.nv `@owner_generic_is_read`). The receiver
+    // fixes T, the argument fixes U, and each `(T, U)` is one C function.
+    ro own = "type Box[T] { v T }\nfn Box[T].of(x T) -> Box[T] => { v: x }\nfn Box[T] @pick[U](x U) -> U => x\nfn main() {\n    ro b = Box[int].of(3)\n    println(b.pick(\"s\"))\n    println(b.pick(7))\n}\n"
     ro (od, oc) = compile_to_c(own, std)
-    assert(messages(od).contains("generic parameters are not compiled yet"), messages(od))
-    assert(oc == "", messages(od))
+    assert(od.len() == 0, messages(od))
+    assert(oc != "" && !oc.contains("internal compiler error"), oc)
+    ro octx = context(parse(tokens_of(own)), parse_decls(std), InteropTable.new())
+    ro pick = row_named(parse(tokens_of(own)), octx, "pick")
+    ro pick_str = c_callable(octx, pick, []TyId.of(octx.prims.int_id, octx.prims.str_id))
+    ro pick_int = c_callable(octx, pick, []TyId.of(octx.prims.int_id, octx.prims.int_id))
+    assert(pick_str != pick_int, "one method, two substitutions of the METHOD's slot -- and one C name")
+    assert(oc.contains(pick_str), "the instance `Box[int] @pick[str]` is not defined")
+    assert(oc.contains(pick_int), "the instance `Box[int] @pick[int]` is not defined")
+    // Declared and not called: nothing to instantiate, and nothing to refuse.
+    ro idle = "type Box[T] { v T }\nfn Box[T] @pick[U](x U) -> U => x\nfn main() {\n    println(1)\n}\n"
+    ro (id, ic) = compile_to_c(idle, std)
+    assert(id.len() == 0, messages(id))
+    assert(ic != "", messages(id))
+    // A slot of the METHOD's own that no argument and no position fixes: the
+    // call is refused by name, and no C names a guess.
+    ro unfixed = "type Box[T] { v T }\nfn Box[T].of(x T) -> Box[T] => { v: x }\nfn Box[T] @tag[U]() -> int => 1\nfn main() {\n    println(Box[int].of(3).tag())\n}\n"
+    ro (ud, uc) = compile_to_c(unfixed, std)
+    assert(messages(ud).contains("generic parameters are not compiled yet"), messages(ud))
+    assert(uc == "", messages(ud))
+    // Two arguments demanding different types for the METHOD's slot (typed
+    // ones, so no numeric family is in play): the conflict is named, not chosen.
+    ro clash = "type Box[T] { v T }\nfn Box[T].of(x T) -> Box[T] => { v: x }\nfn Box[T] @same[U](a U, b U) -> U => a\nfn main() {\n    ro n = 1\n    println(Box[int].of(3).same(n, \"s\"))\n}\n"
+    ro (kd, kc) = compile_to_c(clash, std)
+    assert(messages(kd).contains("already fixed this type parameter"), messages(kd))
+    assert(kc == "", messages(kd))
+    // A LINEAR slot of the METHOD's own: the form is for names only, as for
+    // the owner's.
+    ro own_lin = "type Box[T] { v T }\nfn Box[T] @pick[U consume](x U) -> U => x\nfn main() {\n    println(1)\n}\n"
+    ro (yld, ylc) = compile_to_c(own_lin, std)
+    assert(messages(yld).contains("needs linearity"), messages(yld))
+    assert(ylc == "", messages(yld))
     // Another arity than the owner's: no row reads the receiver, the refusal stays.
     ro wide = "type Box[T] { v T }\nfn Box[A, B] @get() -> A => @v\nfn main() {\n    println(1)\n}\n"
     ro (wd, wc) = compile_to_c(wide, std)
@@ -478,4 +516,56 @@ test "an instance method on a GENERIC owner is compiled per instance; the edges 
     assert(messages(ld).contains("needs linearity"), messages(ld))
     assert(messages(ld).contains("generic parameters are not compiled yet"), messages(ld))
     assert(lc == "", messages(ld))
+}
+
+test "D38 generic receiver and closure inferred from a slice" {
+    ro std = vec_std()
+    ro head = "type Box[T] { v T }\nfn Box[T].of(x T) -> Box[T] => { v: x }\n"
+    // THE CARRIER'S SHAPE: `@bulk_load[K](.., keys []K, key_to_sql fn(K) -> ..)`
+    // called on the result of a call. `keys` fixes K STRUCTURALLY (the slot
+    // inside `[]K`), and the closure after it takes its signature from
+    // `fn(K) -> R` with K already bound (methods.nv, `@closure_pre`). The
+    // literal's body computes on its parameter: a K that stayed unbound would
+    // refuse the literal, not compile it.
+    ro src = "${head}fn Box[T] @load[K](keys []K, to_sql fn(K) -> int) -> int => to_sql(keys[0])\nfn main() {\n    ro xs []int = [3, 4]\n    ro out = Box[str].of(\"k\").load(xs, |k| k + 1)\n    println(out)\n}\n"
+    ro (d, c) = compile_to_c(src, std)
+    assert(d.len() == 0, messages(d))
+    assert(c != "" && !c.contains("internal compiler error"), c)
+    ro fish = "${head}fn Box[T] @pick[U](x U) -> U => x\nfn main() {\n    ro b = Box[int].of(3)\n    println(b.pick[str](\"s\"))\n}\n"
+    ro (td, tc) = compile_to_c(fish, std)
+    assert(messages(td).contains("method calls with explicit type arguments"), messages(td))
+    assert(!messages(td).contains("generic parameters are not compiled yet"), messages(td))
+    assert(tc == "", messages(td))
+
+}
+
+// A function-typed FIELD whose row carries a parameterized effect: the
+// collector reads it through sem/typeref.nv `ty_of_type_ref`. The row belongs
+// to the function only when the arrow follows it; before, the reader stopped
+// at `Fail` and took the result for unit by omission. The type is read from
+// the collected field row: the result is `str`, the parameter `int`.
+test "a function-typed field keeps its result behind a parameterized effect row" {
+    mut std = std_decls()
+    std.push("module std.e13\nexport type Fail[E] effect { fn fail(e E) -> never }\n")
+    std.push("module std.f\nexport type Fault[E] enum Bad(E)\n")
+    for row in []str.of("Fail[int]", "Db Fail[Fault[str]]", "Db Net") {
+        ro src = "type Repo {\n ro read fn(int) ${row} -> str\n}\n"
+        mut ctx = context(parse(tokens_of(src)), parse_decls(std), InteropTable.new())
+        ro args = []TyId.of(ctx.prims.int_id, ctx.prims.str_id)
+        ro expected = ctx.tys.fn_type(args)
+        mut found = false
+        for f in ctx.fields.rows {
+            if f.name != "read" { continue }
+            found = true
+            assert(f.type_id == expected, "${row}: the field is not a function type")
+            assert(ctx.tys.arg(f.type_id, 1) == ctx.prims.str_id, "${row}: the result is not str")
+            assert(ctx.tys.arg(f.type_id, 0) == ctx.prims.int_id, "${row}: the parameter is not int")
+        }
+        assert(found, "${row}: the field is not collected")
+        assert(ctx.fields.omitted.len() == 0, "${row}: a field was omitted")
+    }
+    // An unclosed effect argument: the row has no end, so no result is read.
+    ro bad = "type Bad {\n ro f fn(int) Fail[E -> str\n}\n"
+    ro (errors, output) = compile_to_c("${bad}fn main() { println(1) }", std)
+    assert(errors.len() > 0 && output == "", "malformed effect row must not emit C")
 }
