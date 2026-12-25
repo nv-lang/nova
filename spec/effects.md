@@ -179,6 +179,14 @@ every other handler value before code generation
 (`E_HANDLER_VALUE_TYPE`) ([D523](decisions/04-effects.md#current-d523)).
 Each `with` install keeps its own link fields, so one `Effect[Fail]` value
 shared by two fibers works in both.
+
+A `with Fail` header without a type argument is bound by what names the
+payload: the header's argument, or the first `throw` of the block to reach
+the header; every throw that reaches it carries one type. A handler of another instantiation is rejected
+(`E_HANDLER_EFFECT_MISMATCH`), and one that reads a payload the block's
+`throw` left unnamed with `E_HANDLER_PAYLOAD_UNTYPED`. A failure that comes
+from a called function is not judged under a bare header
+([D523, §2a](decisions/04-effects.md#current-d523)).
 The capture rule of D441 is also judged where a handler passed as `Effect[E]` is
 installed by the callee; the block that owns the rule is
 [D446](decisions/06-concurrency.md#current-d446).

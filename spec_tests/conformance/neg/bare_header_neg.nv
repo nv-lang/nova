@@ -1,0 +1,107 @@
+// EXPECT_COMPILE_ERROR E_HANDLER_EFFECT_MISMATCH
+//
+// Registry 221.1 №2562 (D523 §2a, D65 rule 2): a `with Fail` header that wrote
+// no argument names no payload type by itself. What names it: a `throw` of its
+// block -- the first one to reach the header, and all of them one type. At run
+// time such a header takes every value that reaches it,
+// so a handler written for another instantiation, or one that reads a payload
+// a `throw` of the block left unnamed, read another type: the checker was
+// silent, and an integer read as a string printed a placeholder. A failure
+// that comes from a called function is not read here. A handler that reads
+// nothing is lawful unnamed -- that, and a payload bound by the block, is
+// `standalone/bare_header_pos.nv`.
+
+module neg.bare_header_neg
+
+type CleanupErr value { msg str }
+
+fn risky_cleanup() Fail[CleanupErr] -> () {
+    throw CleanupErr { msg: "cleanup failed" }
+}
+
+fn literal_of_instantiation() -> () {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- a handler for `Fail[str]`, and nothing names a payload
+    with Fail = effect Fail[str] { fail(e) -> never { interrupt () } } {
+        risky_cleanup()
+    }
+}
+
+fn value_of_instantiation(h Effect[Fail[str]]) -> int {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- a value typed `Effect[Fail[str]]`, and nothing names a payload
+    with Fail = h { risky_cleanup(); 0 }
+}
+
+fn typed_lambda_unnamed() -> int {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- the lambda types `e` as `str`: a handler of `Fail[str]`, and nothing names a payload
+    ro a = with Fail = fn(e str) -> never { interrupt 0 } { risky_cleanup(); 0 }
+    a
+}
+
+fn typed_lambda_another_type() -> int {
+    // nova:expect E_HANDLER_LAMBDA_SIGNATURE -- the block's `throw` named `int`; the lambda declares `str`
+    ro a = with Fail = fn(e str) -> never { interrupt 0 } { throw 7; 0 }
+    a
+}
+
+fn literal_another_type() -> int {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- the block's `throw` named `int`; the handler is for `Fail[str]`
+    ro a = with Fail = effect Fail[str] { fail(e) -> never { interrupt 0 } } { throw 7; 0 }
+    a
+}
+
+fn value_another_type(h Effect[Fail[str]]) -> int {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- the block's `throw` named `int`; the value is `Effect[Fail[str]]`
+    ro a = with Fail = h { throw 7; 0 }
+    a
+}
+
+fn named_literal_another_type() -> int {
+    ro h = effect Fail[str] { fail(e) -> never { interrupt 0 } }
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- the block's `throw` named `int`; the literal bound to `h` is for `Fail[str]`
+    ro a = with Fail = h { throw 7; 0 }
+    a
+}
+
+fn two_types(k int) -> int {
+    with Fail = effect Fail { fail(_msg) -> never { interrupt 0 } } {
+        if k > 0 {
+            throw "text"
+        }
+        // nova:expect E_THROW_TYPE_MISMATCH -- an earlier `throw` of this block named `str`; this one is an `int`
+        throw 7
+    }
+}
+
+fn literal_reads_unnamed_throw() -> int {
+    // nova:expect E_HANDLER_PAYLOAD_UNTYPED -- the literal reads `e`, and the block's `throw` names no declared type (a tuple)
+    ro a = with Fail = effect Fail { fail(e) -> never { println("e = ${e}"); interrupt 0 } } { throw (1, 2); 0 }
+    a
+}
+
+fn lambda_reads_unnamed_throw() -> int {
+    // nova:expect E_HANDLER_PAYLOAD_UNTYPED -- the lambda reads `e`, and the block's `throw` names no declared type (a tuple)
+    ro a = with Fail = |e| { println("e = ${e}"); interrupt 0 } { throw (1, 2); 0 }
+    a
+}
+
+fn named_literal_reads_typed_header() -> int {
+    ro h = effect Fail { fail(e) -> never { println("e = ${e}"); interrupt 0 } }
+    // nova:expect E_HANDLER_PAYLOAD_UNTYPED -- a literal bound to a name is compiled where it is written: its `e` has no type there
+    ro a = with Fail[int] = h { throw 7; 0 }
+    a
+}
+
+fn named_literal_reads_bare_header() -> int {
+    ro h = effect Fail { fail(e) -> never { println("e = ${e}"); interrupt 0 } }
+    // nova:expect E_HANDLER_PAYLOAD_UNTYPED -- the block named `int`, but the literal is compiled at its binding
+    ro a = with Fail = h { throw 7; 0 }
+    a
+}
+
+fn main() Io {
+    ro h = effect Fail[str] { fail(_e) -> never { interrupt 0 } }
+    println("unused ${literal_of_instantiation()} ${value_of_instantiation(h)} ${typed_lambda_unnamed()}")
+    println("unused ${typed_lambda_another_type()} ${literal_another_type()} ${value_another_type(h)}")
+    println("unused ${named_literal_another_type()} ${two_types(0)} ${literal_reads_unnamed_throw()}")
+    println("unused ${lambda_reads_unnamed_throw()} ${named_literal_reads_typed_header()} ${named_literal_reads_bare_header()}")
+}
