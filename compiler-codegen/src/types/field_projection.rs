@@ -502,6 +502,9 @@ impl<'a> TypeCheckCtx<'a> {
     /// its parameters, and the type of the field where `v.type` stands.
     fn family_type(&self, written: &TypeRef, d: &Described, at: Span, errors: &mut Vec<Diagnostic>) -> Option<TypeRef> {
         let subst = subst_typeref(written, &d.subst);
+        if !self.family_judge_descriptor_type(&subst, &d.var, errors) {
+            return None;
+        }
         let open = matches!(d.field.ty.strip_modifiers(), TypeRef::Named { path, .. } if path.last().is_some_and(|n| is_open(n)));
         if open && mentions(&subst, &d.var) {
             self.family_push(
@@ -518,6 +521,57 @@ impl<'a> TypeCheckCtx<'a> {
             return None;
         }
         Some(replace_descriptor(&subst, &d.var, &d.field.ty))
+    }
+
+    /// §2 item 3, the whole class: in a type the descriptor is read as
+    /// `v.type` and as nothing else -- not `v.name`, not `v.serde.skip`, not
+    /// with arguments of its own -- wherever the type nests it.
+    fn family_judge_descriptor_type(&self, t: &TypeRef, var: &str, errors: &mut Vec<Diagnostic>) -> bool {
+        let mut whole = true;
+        match t.strip_modifiers() {
+            TypeRef::Named { path, generics, span } => {
+                // `v.name`, `v.serde.skip`: any path that starts with the
+                // descriptor is a read of it.
+                if path.len() >= 2 && path[0] == *var {
+                    whole = false;
+                    let why = if path[1] != "type" {
+                        format!(
+                            "[E_FIELD_DESCRIPTOR_SCOPE] `{}` in a type: of the descriptor only `{var}.type` is a \
+                             type (D525 §2 item 3); a read of it is a value.",
+                            path.join(".")
+                        )
+                    } else if !generics.is_empty() {
+                        format!("[E_FIELD_DESCRIPTOR_SCOPE] `{var}.type` is the type of the field as it is declared; it takes no type arguments (D525 §2 item 3).")
+                    } else {
+                        return true;
+                    };
+                    self.family_push(Diagnostic::new(why, *span), errors);
+                } else {
+                    for g in generics {
+                        whole &= self.family_judge_descriptor_type(g, var, errors);
+                    }
+                }
+            }
+            TypeRef::Array(inner, _) | TypeRef::Pointer(inner, _) | TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) => {
+                whole &= self.family_judge_descriptor_type(inner, var, errors);
+            }
+            TypeRef::FixedArray(_, inner, _) => whole &= self.family_judge_descriptor_type(inner, var, errors),
+            TypeRef::Tuple(items, _) => {
+                for item in items {
+                    whole &= self.family_judge_descriptor_type(item, var, errors);
+                }
+            }
+            TypeRef::Func { params, return_type, .. } => {
+                for param in params {
+                    whole &= self.family_judge_descriptor_type(param, var, errors);
+                }
+                if let Some(ret) = return_type {
+                    whole &= self.family_judge_descriptor_type(ret, var, errors);
+                }
+            }
+            _ => {}
+        }
+        whole
     }
 
     /// §2 item 5: the value of a member is judged with the type of its field.
@@ -1945,7 +1999,9 @@ fn same_type(a: &TypeRef, b: &TypeRef) -> bool {
 
 fn replace_descriptor(t: &TypeRef, var: &str, with: &TypeRef) -> TypeRef {
     match t {
-        TypeRef::Named { path, .. } if path.len() == 2 && path[0] == var => with.clone(),
+        TypeRef::Named { path, generics, .. } if path.len() == 2 && path[0] == var && path[1] == "type" && generics.is_empty() => {
+            with.clone()
+        }
         TypeRef::Named { path, generics, span } => TypeRef::Named {
             path: path.clone(),
             generics: generics.iter().map(|g| replace_descriptor(g, var, with)).collect(),

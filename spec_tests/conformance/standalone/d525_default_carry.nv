@@ -2,8 +2,9 @@
 // EXPECT_STDOUT carry 17 17 17 17 override 31
 // D525 section 2 item 4: the default of the source travels with the member
 // while its type is the same -- not spelled, spelled again, read off the
-// descriptor, or named inside another type. A member with a type of its own
-// has no default to travel.
+// descriptor -- bare or as the element of `[]`, `[N]` and `*` -- or named
+// inside another type. A member with a type of its own has no default to
+// travel.
 module standalone.d525_default_carry
 
 type Source {
@@ -40,11 +41,31 @@ type Inside[T] value {
     }
 }
 
+type OfSlice[T] value {
+    for f in T {
+        ro f []f.type
+    }
+}
+
+type OfFixed[T] value {
+    for f in T {
+        ro f [3]f.type
+    }
+}
+
+type OfPointer[T] value {
+    for f in T {
+        ro f *f.type
+    }
+}
+
 type Over[T] value {
     for f in T {
         ro f int = 31
     }
 }
+
+fn take(s OfSlice[Source], x OfFixed[Source], p OfPointer[Source]) -> () {}
 
 fn main() -> () {
     ro a Implicit[Source] = Implicit {}

@@ -6821,19 +6821,46 @@ impl Parser {
             TokenKind::Newline | TokenKind::Semicolon | TokenKind::Comma | TokenKind::RBrace | TokenKind::Eq | TokenKind::Eof
         ) {
             None
-        } else if matches!(&self.peek().kind, TokenKind::Ident(n) if *n == name)
-            && matches!(self.peek_at(1).kind, TokenKind::Dot)
-            && matches!(self.peek_at(2).kind, TokenKind::KwType)
-        {
+        } else if let Some(prefix) = Self::descriptor_type_ahead(self.peek(), self.peek_at(1), self.peek_at(2), self.peek_at(3), self.peek_at(4), self.peek_at(5), &name) {
             // `ro f f.type` (D525 3): the binder is read above; what follows
-            // is the type of the field itself, read through the descriptor.
+            // is the type of the field itself, read through the descriptor --
+            // bare, or as the element of `[]`, `[N]` or `*`.
+            let start = self.peek().span;
+            let length = match prefix {
+                TokenKind::LBracket => {
+                    self.bump();
+                    let n = match self.peek().kind {
+                        TokenKind::Int(n) => {
+                            self.bump();
+                            Some(n as usize)
+                        }
+                        _ => None,
+                    };
+                    self.expect(&TokenKind::RBracket)?;
+                    n
+                }
+                TokenKind::Star => {
+                    self.bump();
+                    None
+                }
+                _ => None,
+            };
             self.bump();
             self.bump();
             let end = self.bump().span;
-            Some(TypeRef::Named {
+            let span = start.merge(end);
+            let inner = TypeRef::Named {
                 path: vec![name.clone(), "type".to_string()],
                 generics: Vec::new(),
-                span: name_span.merge(end),
+                span,
+            };
+            Some(match prefix {
+                TokenKind::LBracket => match length {
+                    Some(n) => TypeRef::FixedArray(n, Box::new(inner), span),
+                    None => TypeRef::Array(Box::new(inner), span),
+                },
+                TokenKind::Star => TypeRef::Pointer(Box::new(inner), span),
+                _ => inner,
             })
         } else {
             Some(self.parse_type()?)
@@ -6865,6 +6892,38 @@ impl Parser {
         };
         let end = value.as_ref().map(|v| v.span).or(ty.as_ref().map(|t| t.span())).unwrap_or(name_span);
         Ok(crate::ast::FieldEmit { mode, name, name_span, ty, value, span: start.merge(end) })
+    }
+
+    /// D525 3: is the type that starts at these tokens a read of the
+    /// descriptor's type -- `v.type`, `[]v.type`, `[N]v.type`, `*v.type`?
+    /// Returns the token the type starts with.
+    fn descriptor_type_ahead(
+        t0: &Token,
+        t1: &Token,
+        t2: &Token,
+        t3: &Token,
+        t4: &Token,
+        t5: &Token,
+        var: &str,
+    ) -> Option<TokenKind> {
+        let is_read = |name: &Token, dot: &Token, ty: &Token| {
+            matches!(&name.kind, TokenKind::Ident(n) if n == var)
+                && matches!(dot.kind, TokenKind::Dot)
+                && matches!(ty.kind, TokenKind::KwType)
+        };
+        if is_read(t0, t1, t2) {
+            return Some(TokenKind::Ident(var.to_string()));
+        }
+        if matches!(t0.kind, TokenKind::LBracket) && matches!(t1.kind, TokenKind::RBracket) && is_read(t2, t3, t4) {
+            return Some(TokenKind::LBracket);
+        }
+        if matches!(t0.kind, TokenKind::LBracket) && matches!(t1.kind, TokenKind::Int(_)) && matches!(t2.kind, TokenKind::RBracket) && is_read(t3, t4, t5) {
+            return Some(TokenKind::LBracket);
+        }
+        if matches!(t0.kind, TokenKind::Star) && is_read(t1, t2, t3) {
+            return Some(TokenKind::Star);
+        }
+        None
     }
 
     /// D525: `T in v.attrs` in a projection is a read of the descriptor, not
