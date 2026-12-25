@@ -327,3 +327,17 @@ test "D61: imported dispatch transfers an owner to a consuming slot" {
     ro twice = compile_with("${head} Watch.take(x)\n${end}", parse_decls(decls), shell)
     assert(messages(twice).contains("used after"), messages(twice))
 }
+
+test "D61 handler blocks return typed vectors through a forwarded operation" {
+    ro schema = "type Feed effect { fn items(n int) -> []int }\n"
+    ro proxy = "fn proxy(real Effect[Feed]) -> Effect[Feed] => effect Feed { items(n) -> []int => real.items(n) }\n"
+    ro head = "fn main() Io -> () {\n ro src = effect Feed { items(n) -> []int {\n"
+    ro tail = "\n } }\n ro h = proxy(src)\n ro values = h.items(8)\n println(values.len())\n}"
+    for result in []str.of("[n, n + 1]", "[]") {
+        ro (d, c) = compile_to_c("${schema}${proxy}${head}${result}${tail}", vec_std())
+        assert(d.len() == 0, messages(d))
+        assert(c.contains(effect_op_dispatcher_c("Feed", "items", direct: true)))
+    }
+    ro (bad, _) = compile_to_c("${schema}${proxy}${head}[false]${tail}", vec_std())
+    assert(bad.len() > 0, "a bool vector cannot implement an int vector operation")
+}
