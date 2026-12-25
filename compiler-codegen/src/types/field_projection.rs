@@ -741,6 +741,31 @@ impl<'a> TypeCheckCtx<'a> {
         true
     }
 
+    /// The type of `obj.name` where `obj` is a specialization of a record
+    /// family; `None` for any other receiver. The faults of the composition
+    /// were said by the member door.
+    pub(super) fn family_member_type(
+        &self,
+        obj: &Expr,
+        name: &str,
+        scope: &HashMap<String, TypeRef>,
+        at: Span,
+    ) -> Option<TypeRef> {
+        let ty = match &obj.kind {
+            ExprKind::Ident(n) => scope.get(n.as_str()).cloned(),
+            _ => self.infer_expr_type(obj, scope),
+        }?;
+        let TypeRef::Named { path, generics, span } = ty.strip_modifiers() else { return None };
+        let tname = path.last()?;
+        let td = self.type_decl_at_ref(tname, *span)?;
+        if !Self::is_family(td) || generics.len() != td.generics.len() {
+            return None;
+        }
+        let _file = self.enter_file(at.file_id);
+        let found = self.family_specialization(td, generics, at, &mut Vec::new())?;
+        found.fields.iter().find(|f| f.name == name).map(|f| f.ty.clone())
+    }
+
     /// A fault is reported once per check, whatever number of places ask
     /// for the same composition.
     pub(super) fn family_push(&self, d: Diagnostic, errors: &mut Vec<Diagnostic>) {

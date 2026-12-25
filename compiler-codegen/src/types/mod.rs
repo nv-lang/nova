@@ -31185,6 +31185,12 @@ impl<'a> TypeCheckCtx<'a> {
             // Generic records are excluded — field types may reference type params that the
             // bare Named{name} annotation cannot reproduce without generic mono args.
             ExprKind::Member { obj, name } => {
+                // D525 §2 item 5: a member of a specialization of a record family
+                // has the type the composition gives it. The declaration spells
+                // out no member to read a type off.
+                if let Some(ty) = self.family_member_type(obj, name, scope, expr.span) {
+                    return Some(ty);
+                }
                 // [Plan 228 Ф.1(b), реестр 221.1 №94-v2 mechanism (b)] Method-value
                 // expression `Type.@method` (UNBOUND form — the bound form `x.@len`
                 // was retracted Plan 132, D35 §6081/§6082, so `obj` here is always a
