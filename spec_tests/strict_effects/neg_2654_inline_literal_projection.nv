@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2654, case 1 (D530, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A function value reached as a record field carries the row the field is
+// known to have: what the field's type declares plus what the value written
+// into the literal is known to do. The third function is a control that
+// already held: a bare name bound from the function itself.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2654_inline_literal_projection
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Entry value {
+    h fn(int) -> int
+}
+
+fn inline_projection() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the literal writes `timed` into `h`, and the caller declares no `Db` (D530 §2)
+    Entry { h: timed }.h(1)
+}
+
+fn through_name() -> int {
+    ro e = Entry { h: timed }
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the name keeps what the literal wrote into `h`
+    e.h(1)
+}
+
+fn control() -> int {
+    ro g = timed
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- a bare name bound from the function (held before this change)
+    g(1)
+}

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2654, case 5 (D530, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A factory of function values: the result is a function type with a
+// concrete row. Called in place or through a name bound from the call.
+// The third function is a control that already held: an annotated name.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2654_factory_result
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+fn mkf() -> fn(int) Db -> int => timed
+
+fn direct() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `mkf` declares a `Db` function as its result, and the caller declares no `Db` (D530 §2)
+    mkf()(1)
+}
+
+fn through_name() -> int {
+    ro f = mkf()
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the name keeps the declared result of `mkf`
+    f(1)
+}
+
+fn control() -> int {
+    ro f fn(int) Db -> int = mkf()
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- an annotated name (held before this change)
+    f(1)
+}

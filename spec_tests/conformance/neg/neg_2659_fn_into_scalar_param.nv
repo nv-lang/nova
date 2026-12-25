@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+//
+// Registry 221.1 №2659 (conformance fixture, NEGATIVE).
+// A function value is not a number. Passed to an `int` parameter by name,
+// as a closure literal, and as a function whose own result is a `str`.
+module neg.neg_2659_fn_into_scalar_param
+
+fn meta() -> int => 73
+fn textual() -> str => "s"
+fn take(x int) -> int => x
+
+fn by_name() -> int {
+    // nova:expect E7301 -- `meta` is a function value; the parameter takes an `int`
+    take(meta)
+}
+
+fn closure_literal() -> int {
+    // nova:expect E7301 -- a closure literal is a function value
+    take(fn() -> int => 73)
+}
+
+fn other_result() -> int {
+    // nova:expect E7301 -- a function value whatever its own result is
+    take(textual)
+}

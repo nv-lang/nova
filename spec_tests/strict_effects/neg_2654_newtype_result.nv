@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2654, case 2 (D530, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// The result of a call is read off the result the callee declares: a
+// newtype over a function type with a concrete row. Called in place or
+// through a name bound from the call.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2654_newtype_result
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Handler[E effects] fn(int) E -> int
+
+fn mk() -> Handler[Db] => timed
+
+fn direct() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `mk` declares `Handler[Db]` as its result, and the caller declares no `Db` (D530 §2)
+    mk()(1)
+}
+
+fn through_name() -> int {
+    ro f = mk()
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the name keeps the declared result of `mk`
+    f(1)
+}

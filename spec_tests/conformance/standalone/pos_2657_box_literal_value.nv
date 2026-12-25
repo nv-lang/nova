@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT 9
+//
+// Registry 221.1 №2657 (D497 item 5, conformance fixture, POSITIVE).
+// Seven shapes of the field's value, none refused at the literal: a function
+// reached through a local (pure and with a row), a type declared without
+// `value` (both), a local with an annotation that matches, a closure
+// literal (pure and with a declared row). Two more forms join to make nine:
+// the bare function, both pure and with a row.
+
+module standalone.pos_2657_box_literal_value
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+fn puref(x int) -> int => x
+
+type Holder[E effects] value {
+    h fn(int) E -> int
+}
+
+type Plain[E effects] {
+    h fn(int) E -> int
+}
+
+fn forms() -> int {
+    ro a = Holder { h: puref }
+    ro b = Holder { h: timed }
+    ro c = Plain { h: puref }
+    ro d = Plain { h: timed }
+    ro p = puref
+    ro t = timed
+    ro e = Holder { h: p }
+    ro f = Holder { h: t }
+    ro g Holder[Db] = { h: timed }
+    ro h = Holder { h: fn(x int) -> int => x }
+    ro i = Holder { h: fn(x int) Db -> int { Db.load(); x } }
+    9
+}
+
+fn main() -> () {
+    println("${forms()}")
+}

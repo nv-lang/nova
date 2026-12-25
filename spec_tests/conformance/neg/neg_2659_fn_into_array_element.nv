@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+//
+// Registry 221.1 №2659 (conformance fixture, NEGATIVE).
+// A function value as an element of an array of numbers.
+module neg.neg_2659_fn_into_array_element
+
+fn meta() -> int => 73
+
+fn go() -> int {
+    // nova:expect E7301 -- two elements of an `[]int` literal
+    ro a []int = [meta, meta]
+    a[0]
+}

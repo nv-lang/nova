@@ -201,7 +201,16 @@ impl<'a> TypeCheckCtx<'a> {
                 continue;
             };
             let declared = subst_typeref(&decl.ty, &schema.subst);
-            if typeref_mentions_any(&declared, &schema.own_generics) {
+            // Registry 221.1 №2657: `typeref_mentions_any` reads a fn type's
+            // parameters and return, not its effect row. A row variable of
+            // the record's own parameters (`h fn(int) E -> int`) is a mention
+            // all the same: a bare literal writes no type arguments
+            // (`E_GENERIC_TURBOFISH_LIT`), so `E` is not a demand here. It
+            // used to be judged as one -- `BoxE { h: pure }` and `{ h: timed }`
+            // alike were refused before any argument could be read off the field.
+            if typeref_mentions_any(&declared, &schema.own_generics)
+                || self.fn_row_mentions(&declared, &schema.own_generics)
+            {
                 continue;
             }
             // `{ name }` punning (D52): the value is the binding of that name.
@@ -389,6 +398,14 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
+    }
+
+    /// №2657: does the effect row of a fn-shaped type — through an
+    /// instantiated alias — name any of `names`?
+    fn fn_row_mentions(&self, ty: &TypeRef, names: &HashSet<String>) -> bool {
+        let expanded = self.fn_alias_expand(ty, 0).unwrap_or_else(|| ty.clone());
+        let TypeRef::Func { effects, forbid, .. } = &expanded else { return false };
+        effects.iter().chain(forbid.iter()).any(|e| typeref_mentions_any(e, names))
     }
 
     pub(super) fn anon_record_lit_compat(

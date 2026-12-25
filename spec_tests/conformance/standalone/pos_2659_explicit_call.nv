@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT 73
+// EXPECT_STDOUT 73
+// EXPECT_STDOUT 73
+// EXPECT_STDOUT 5
+// EXPECT_STDOUT 5
+//
+// Registry 221.1 №2659 (conformance fixture, POSITIVE).
+// The controls: the result of an explicit call, a function value where a
+// function is taken (a bare function type, a newtype, a slot of a generic
+// function), and a local that shadows a same-named function and wins.
+
+module standalone.pos_2659_explicit_call
+
+fn meta() -> int => 73
+fn inc(x int) -> int => x + 1
+fn take(x int) -> int => x
+fn takefn(f fn() -> int) -> int => f()
+type Handler fn() -> int
+fn takeh(h Handler) -> int => h()
+fn apply[T](f fn(T) -> T, x T) -> T {
+    f(x)
+}
+
+fn shadow() -> int {
+    ro meta int = 5
+    take(meta)
+}
+
+fn main() -> () {
+    println("${take(meta())}")
+    println("${takefn(meta)}")
+    println("${takeh(meta)}")
+    println("${apply(inc, 4)}")
+    println("${shadow()}")
+}

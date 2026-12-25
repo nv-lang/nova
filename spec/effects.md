@@ -385,7 +385,11 @@ read from the declared result of a call, from a name bound to it, or from
 the caller's own input. A method called through a value reads the row
 variable of the receiver's own type instantiated by the receiver's type
 arguments. A caller that cannot be read statically — a closure literal, a
-name without a declared type, an overload set — is left unchecked
+name without a declared type, an overload set — is left unchecked. A function
+value reached as a record field, as the declared result of a call, or through
+a name bound from either carries every row known about it: what its type
+declares and what the value written into a visible literal is known to do. A
+bare slot behind a parameter stays opaque
 ([D530](decisions/04-effects.md#current-d530)).
 
 Lock isolation requires a checked contract when a call accepts a

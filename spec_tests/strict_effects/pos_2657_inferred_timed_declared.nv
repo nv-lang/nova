@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT 1
+//
+// Registry 221.1 №2657 (D530, --strict-effects fixture, POSITIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// Must compile CLEAN both with and without --strict-effects, and run: the
+// literal is not refused, and a caller that declares the row of the value
+// written into the field calls it under a handler.
+
+module strict_effects.pos_2657_inferred_timed_declared
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Holder[E effects] value {
+    h fn(int) E -> int
+}
+
+fn build() Db -> int {
+    ro b = Holder { h: timed }
+    b.h(1)
+}
+
+fn main() Io -> () {
+    with Db = effect Db { load() -> int => 7 } {
+        println("${build()}")
+    }
+}

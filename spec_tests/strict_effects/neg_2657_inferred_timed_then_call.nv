@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2657 (D497 item 5 / D530, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A record literal whose row variable is not written: the literal itself is
+// no longer refused (the variable is read off the field, not demanded), and
+// the obligation moves to the call of the field, where the value is known.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2657_inferred_timed_then_call
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Holder[E effects] value {
+    h fn(int) E -> int
+}
+
+fn build() -> int {
+    ro b = Holder { h: timed }
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the literal writes `timed` into the field, and the caller declares no `Db` (D530 §2)
+    b.h(1)
+}

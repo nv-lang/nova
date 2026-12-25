@@ -76,12 +76,21 @@ test "D63 barrier: opaque fn parameter" panics "effect R1916Counter is forbidden
     }
 }
 
+// The holder is built where its literal stands and crosses a PARAMETER into
+// the block: the field's type is a bare slot and the value written into it is
+// not visible at the call. A literal written in the same function IS seen by
+// the compile-time check (D530: what the field is known to hold), so that
+// spelling no longer stands for an invisible shape.
+fn r1916_through_field(holder R1916Holder) -> int {
+    forbid R1916Counter {
+        holder.f()
+    }
+}
+
 test "D63 barrier: record field holding a fn" panics "effect R1916Counter is forbidden in current scope" {
     with R1916Counter = effect R1916Counter { next() -> int => 7 } {
         ro holder = R1916Holder { f: r1916_tick }
-        forbid R1916Counter {
-            ro _ = holder.f()
-        }
+        ro _ = r1916_through_field(holder)
     }
 }
 

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2657 (D497 item 5 / D530, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// The row variable is written and matches the value, so the literal passes;
+// the field's type then declares the row, and a caller without it owes it.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2657_explicit_db_call_pure
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Holder[E effects] value {
+    h fn(int) E -> int
+}
+
+fn build() -> int {
+    ro b Holder[Db] = { h: timed }
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the field's type declares `Db`, and the caller declares no `Db` (D530 §2)
+    b.h(1)
+}
