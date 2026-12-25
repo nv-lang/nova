@@ -1936,8 +1936,11 @@ fn is_open(name: &str) -> bool {
     name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase()
 }
 
+/// The same type as written, whatever the positions: `int` written in the
+/// projection and `int` of the source field are one type, and the default of
+/// the source travels with it (D525 2 item 4).
 fn same_type(a: &TypeRef, b: &TypeRef) -> bool {
-    format!("{:?}", a.strip_modifiers()) == format!("{:?}", b.strip_modifiers())
+    super::typeref_equal(a.strip_modifiers(), b.strip_modifiers())
 }
 
 fn replace_descriptor(t: &TypeRef, var: &str, with: &TypeRef) -> TypeRef {

@@ -6821,6 +6821,20 @@ impl Parser {
             TokenKind::Newline | TokenKind::Semicolon | TokenKind::Comma | TokenKind::RBrace | TokenKind::Eq | TokenKind::Eof
         ) {
             None
+        } else if matches!(&self.peek().kind, TokenKind::Ident(n) if *n == name)
+            && matches!(self.peek_at(1).kind, TokenKind::Dot)
+            && matches!(self.peek_at(2).kind, TokenKind::KwType)
+        {
+            // `ro f f.type` (D525 3): the binder is read above; what follows
+            // is the type of the field itself, read through the descriptor.
+            self.bump();
+            self.bump();
+            let end = self.bump().span;
+            Some(TypeRef::Named {
+                path: vec![name.clone(), "type".to_string()],
+                generics: Vec::new(),
+                span: name_span.merge(end),
+            })
         } else {
             Some(self.parse_type()?)
         };

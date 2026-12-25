@@ -32,6 +32,7 @@ export type Fields[T] value {
                 ro f str = f.audit.key
                 ro f []Ui = f.attrs.all[Ui]()
                 ro f Ui = f.ui
+                ro f f.type
             }
         }
     }
@@ -71,11 +72,11 @@ fn iteration_conditions_and_emits_read_as_written() {
 
     let [inner] = cond.els.as_slice() else { panic!("the `else` has one projection") };
     let nova_codegen::ast::FieldProjection::Cond(inner) = inner else { panic!("a condition in the `else`") };
-    assert_eq!(inner.then.len(), 7);
+    assert_eq!(inner.then.len(), 8);
     let modes: Vec<M> = inner.then.iter().map(|p| emit(p).mode).collect();
     assert_eq!(
         modes,
-        [M::ClearReadonly, M::SetMutable, M::Carry, M::ClearMutable, M::SetReadonly, M::SetReadonly, M::SetReadonly]
+        [M::ClearReadonly, M::SetMutable, M::Carry, M::ClearMutable, M::SetReadonly, M::SetReadonly, M::SetReadonly, M::SetReadonly]
     );
     // `f` alone: the binder carries name, type and mode.
     let bare = emit(&inner.then[2]);
@@ -86,6 +87,10 @@ fn iteration_conditions_and_emits_read_as_written() {
     assert_eq!(path.as_slice(), ["RowField"]);
     assert_eq!(generics.len(), 2);
     assert!(matches!(&lit.value.as_ref().unwrap().kind, ExprKind::RecordLit { type_name: Some(path), .. } if path.as_slice() == ["RowField"]));
+    // `ro f f.type`: the type of the field itself, bare after the binder.
+    let bare_type = emit(&inner.then[7]);
+    assert!(bare_type.value.is_none());
+    assert!(matches!(bare_type.ty.as_ref().unwrap().strip_modifiers(), nova_codegen::ast::TypeRef::Named { path, .. } if path.as_slice() == ["f", "type"]));
 }
 
 #[test]
