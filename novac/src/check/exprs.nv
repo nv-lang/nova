@@ -348,7 +348,7 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
                                 @record(c, st)
                                 @chan.record_implicit(c.id_of(),
                                     CalleeTarget.CalleeSynthDisplay(st),
-                                    []TyId.new(), identity_slots(1))
+                                    []TyId.new(), identity_slots(1), no_ty())
                             } else if !@type_interp_to_str(c, st, ikids) {
                                 @report_first_leaf_of(ikids, INTERP_TYPE_MSG)
                                 return
@@ -397,7 +397,7 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
                             // emitter reads for variant values -- the ICE the first
                             // carrier hit).
                             @chan.record_implicit(c.id_of(), CalleeTarget.CalleeFn(row),
-                                targs, identity_slots(1))
+                                targs, identity_slots(1), no_ty())
                         }
                     }
                 }

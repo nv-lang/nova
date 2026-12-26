@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ready
+import std.net.{TcpStream, TcpListener, SocketAddr, real_net}
+fn fresh(port int) Net -> TcpStream {
+    match TcpStream.connect(SocketAddr.loopback(port)) { Ok(v) => v, Err(_) => panic("connect") }
+}
+fn check_eof(mut stream TcpStream) Net {
+    mut buf = []u8.new()
+    buf.push(0 as u8)
+    ro n = match stream.read(buf) { Ok(k) => k, Err(_) => -1 }
+    assert(n == 0)
+}
+fn check_closed(mut listener TcpListener) Net {
+    consume remote = match listener.accept() { Ok(v) => v, Err(_) => panic("accept") }
+    check_eof(remote)
+    remote.close()
+}
+fn exercise() Net Io {
+    consume listener = match TcpListener.bind(SocketAddr.loopback(0)) { Ok(v) => v, Err(_) => panic("bind") }
+    ro port = listener.local_port()
+    consume s = fresh(port)
+    consume peer = match listener.accept() { Ok(v) => v, Err(_) => { s.close(); listener.close(); return } }
+    consume (a,b) = s.into_split()
+    assert(a.local_port() == b.local_port())
+    a.close()
+    mut buf = []u8.new()
+    buf.push(42 as u8)
+    ro sent = match b.write(buf) { Ok(k) => k, Err(_) => 0 }
+    assert(sent == 1)
+    b.close()
+    buf[0] = 0 as u8
+    ro received = match peer.read(buf) { Ok(k) => k, Err(_) => -1 }
+    assert(received == 1 && buf[0] == 42 as u8)
+    check_eof(peer)
+    peer.close()
+    // Keep the read half open so a full socket close cannot account for EOF.
+    consume second = fresh(port)
+    consume remote = match listener.accept() { Ok(v) => v, Err(_) => { second.close(); listener.close(); return } }
+    consume (reader, writer) = second.into_split()
+    writer.close()
+    check_eof(remote)
+    reader.close()
+    remote.close()
+    ro installed = Net.stream_local_port(fresh(port))
+    check_closed(listener)
+    ro direct = real_net().stream_local_port(fresh(port))
+    check_closed(listener)
+    assert(installed > 0 && direct > 0)
+    listener.close()
+    println("ready")
+}
+fn main() Io { with Net = real_net() { exercise() } }

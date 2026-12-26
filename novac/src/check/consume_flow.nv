@@ -712,7 +712,11 @@ fn Checker mut @flow_expr(e Node, mut fl ConsumeFlow, moved bool) -> () {
                 }
             }
         }
-        if k == NodeKind.Try {
+        // Intrinsics such as panic have no callee row. Their arguments
+        // run first, then a never result ends this path (D26, D131).
+        if k == NodeKind.Call && !fl.dead && is_never_ty(@ctx.tys, t) {
+            @flow_diverge(e, fl)
+        } else if k == NodeKind.Try {
             @flow_try_exit(e, fl)
         } else {
             // No early exit in this form.

@@ -636,7 +636,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
         } else if k == NodeKind.FnDecl {
             ro fk = branch_children(c)
             if fk.len() < 2 { continue }
-            if fk[1].kind_of() != NodeKind.LeafNode {
+            if has_recv(fk) {
                 // A METHOD DECLARED IN THIS FILE (wave 3g). Until 2026-08-23
                 // this branch dropped it: a method puts a `Recv` BRANCH where a
                 // free function has its name leaf, the collector required a
@@ -648,10 +648,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
                 // (`harvest_fn`), because plan 273 says a method is a function
                 // whose first parameter is the receiver: one form, one reader.
                 // Two readers would be the very split that plan closed.
-                // NOT a receiver group -- recovery debris, or `fn[T] ...`
-                // with type parameters before the name, which `check` refuses
-                // by position. The TERMINATOR is the branch (P21).
-                if fk[1].kind_of() != NodeKind.Recv { continue }
+                // Leading unsafe and ABI leaves shift the receiver. Read its kind.
                 if Some(mrow) = harvest_own_method(fk, types, defs, tys, fns,
                                                     target_mask: target_mask,
                                                     target_unknown_mask: target_unknown_mask,
@@ -673,6 +670,8 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
                 }
                 continue
             }
+            // Keep rejecting recovery debris and misplaced leading type parameters.
+            if fk[1].kind_of() != NodeKind.LeafNode { continue }
             // THIS declaration's type parameters, and a TYPE for each slot it
             // binds (E2-b2; donor: rustc `TyKind::Param`, a parameter is known
             // by its INDEX in its owner's generics, not by its name). One row

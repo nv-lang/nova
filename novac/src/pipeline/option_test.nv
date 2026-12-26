@@ -118,3 +118,35 @@ fn check_option_closure_layout(c str) -> () {
     }
     assert(defs == 1, c)
 }
+
+test "D54: a checked any downcast tests the id before reading the payload" {
+    mut lib = std_decls()
+    lib.push("module std.o\nexport type Option[T] enum Some(T) | None\n")
+    ro (d, c) = compile_to_c("fn cast(x any) -> Option[str] => x.try_as[str]()\nfn main() {}", lib)
+    assert(d.len() == 0, messages(d))
+    ro miss = "return !nova_any_is(x, NOVA_TID_nova_str) ? ((NovaOpt_nova_str){.tag = NOVA_TAG_Option_None})"
+    ro hit = "(NovaOpt_nova_str){.tag = NOVA_TAG_Option_Some, .value = *(nova_str*)nova_any_data(x)};"
+    assert(c.contains("${miss} : ${hit}"), c)
+}
+
+test "D54: try_as requires a single target, no values and an erased receiver" {
+    mut lib = std_decls()
+    lib.push("module std.o\nexport type Option[T] enum Some(T) | None\n")
+    for src in []str.of("x.try_as[int](1)", "x.try_as[str, int]()", "x.try_as[Missing]()",
+                        "x.try_as[[]int]()", "1.try_as[int]()") {
+        ro (d, c) = compile_to_c("fn cast(x any) {\n ro v = ${src}\n}\nfn main() {}", lib)
+        assert(d.len() > 0 && c == "", src)
+        assert(!messages(d).contains("ICE"), messages(d))
+    }
+}
+
+test "D54: a downcast used only by an imported cell has its helper" {
+    mut texts = std_decls()
+    texts.push("module std.o\nexport type Option[T] enum Some(T) | None\n")
+    ro abort = "panic"
+    texts.push("module std.seedm\nfn source() -> any => ${abort}(\"probe\")\nro ITEM Option[str] = source().try_as[str]()\nexport fn item() -> Option[str] => ITEM\n")
+    ro prog = "import std.seedm.{item}\nfn main() {\n ro x = item()\n}"
+    ro (d, c) = compile_to_c_with(prog, parse_decls(texts), described_bare(texts))
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("static inline NovaOpt_nova_str novac_try_as_NovaOpt_nova_str(void *x) {"), "missing helper")
+}

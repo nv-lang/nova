@@ -40,3 +40,12 @@ test "D486, a binder inside a tuple or a variant checks its own component" {
         assert(bad == "1|E_NOVAC_LANG a pattern binder must have the matched type -- written `str`, matched `int`; the annotation checks, it does not convert (D486 s2)", bad)
     }
 }
+
+test "D58, a head bound poisoned is silent: one cause, one diagnostic, no stand-in type" {
+    // The initializer is refused where it stands; the loop over the name adds
+    // no second word and the loop variable is bound untyped, as the binder of
+    // a refused pattern is.
+    ro poisoned = check_pattern_body(" ro p = nosuch_call()\n for k in p {\n  println(k)\n }\n")
+    // Before the fix the same body answered `2|`: the cascade named the head.
+    assert(poisoned.starts_with("1|"), poisoned)
+}

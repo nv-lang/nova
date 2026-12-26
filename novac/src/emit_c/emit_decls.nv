@@ -306,6 +306,7 @@ fn Emitter mut @emit_type_decls(insts []Instantiation, mut layouts []TyId, impor
     // A Result is held by pointer. Its own union needs both complete payloads.
     for t in results { @emit_result_vectors(t, layouts) }
     for t in results { @emit_result_layout(t) }
+    @emit_downcasts(insts)
 }
 
 /// The C typedef of every STRUCTURAL term the unit's bodies were typed with
@@ -726,6 +727,7 @@ fn Emitter @unit_types(insts []Instantiation) -> []TyId {
     mut seen = []bool.new()
     mut ts = []TyId.new()
     @collect_types(@out.types, seen, ts)
+    for cell in @reach.cell_checks { @collect_types(cell.types, seen, ts) }
     for inst in insts {
         @collect_types(inst.chan.types, seen, ts)
     }

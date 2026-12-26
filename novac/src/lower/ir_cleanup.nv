@@ -96,6 +96,15 @@ fn FnBuilder mut @cleanup_call(c CleanupCall) -> () {
     @cur.push(Stmt.Cleanup(c))
 }
 
+/// An effect qualifier names the dispatcher and is not a value receiver.
+fn Lowerer @effect_qualifier(call Node) -> bool {
+    if !@out.has_callee(call.id_of()) { return false }
+    if CalleeEffectOp(op) = @out.callee_of(call.id_of()).target {
+        return !op.direct
+    }
+    false
+}
+
 /// D476: a call some of whose arguments are fresh values of an affine type handed to
 /// a view -- the checker recorded each at the call (`cleanups` rows whose site IS
 /// the call). Every argument is laid down in written order, each in a temporary
@@ -107,6 +116,7 @@ fn Lowerer mut @d476_args(call Node) -> []CleanupCall {
     ro first = @out.cleanup_first(call.id_of())
     if first < 0 { return out }
     ro is_method = call.kind_of() == NodeKind.MethodCall
+    ro receiver = is_method && !@effect_qualifier(call)
     ro from = if is_method { 3 } else { 1 }
     mut i = 0
     for c in branch_children(call) {
@@ -116,7 +126,7 @@ fn Lowerer mut @d476_args(call Node) -> []CleanupCall {
             Leaf(_) => continue
             Branch { .. } => {}
         }
-        ro is_arg = (is_method && at == 0) || at >= from
+        ro is_arg = (receiver && at == 0) || at >= from
         if !is_arg || c.kind_of() == NodeKind.NamedArg { continue }
         ro t = @ir.temp(@out.type_of(c.id_of()))
         @lower_place(c, t)

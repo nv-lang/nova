@@ -110,3 +110,19 @@ test "D131: a consuming receiver is accessible only until consume @" {
     assert_refused_code("${head} consume @\n @phase${tail}", "used after it was consumed")
     assert_refused_code("${head} consume @\n @phase = 8\n 0${tail}", "used after it was consumed")
 }
+
+test "D131: a never intrinsic exits after its arguments, a returning call joins" {
+    ro head = "type Handle consume { n int, msg str }\nfn Handle consume @close() { consume @ }\nfn Handle consume @split() {\n if @n != 1 {\n @close()\n "
+    ro tail = "\n }\n consume @\n}\nfn main() {}"
+    ro abort = "panic"
+    assert_compiles("${head}${abort}(\"closed\")${tail}")
+    assert_refused_code("${head}assert(false)${tail}", "possibly consumed")
+    assert_refused_code("${head}${abort}(@msg)${tail}", "used after it was consumed")
+}
+
+test "D133: transferring the last field does not transfer the receiver" {
+    ro head = "${COUNTER}type Box consume { consume item Counter }\nfn Box consume @close() {\n @item.finish()\n"
+    ro tail = "\n}\nfn main() {}"
+    assert_refused_code("${head}${tail}", "D133-not-consumed")
+    assert_compiles("${head} consume @${tail}")
+}

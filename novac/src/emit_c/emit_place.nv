@@ -29,10 +29,11 @@ import ../sem.{c_type, vec_op_c, raw_vrow, is_value_record, payload_as_seen, Var
 // callee spell, what are the children) and the output printer asks the carrier of a type.
 import ../sem.{branch_children, is_expr_kind, carrier_of, slice_shape_of, literal_elems}
 import ../sem.{FnRow, raw_row, c_callable, coerce_shell_symbol, c_shell_method, row_recv_by_pointer}
+import ../sem.{c_overload_symbol}
 import ../sem.{is_shell_outcome, variant_is_record}
 import ../types.{TyId, is_ty}
 import ../lower.{Local, LocalDecl, AssignStmt, StoreStmt, Rvalue, Operand, OutputStmt, no_local}
-import ../builtins.{VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_LEN_METHOD, NEXT_METHOD, bool_c_literal}
+import ../builtins.{VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_LEN_METHOD, bool_c_literal}
 import ../builtins.{TypeKind}
 
 
@@ -162,12 +163,17 @@ fn Emitter mut @emit_assign(a AssignStmt) -> () {
             // shell's for std's; the receiver by pointer where its row takes it
             // so (D488: `mut @` of a value record) -- the oracle's `next(&it)`.
             ro rd = @lo.ir.decl_of(r.recv)
-            ro sym = if @ctx.body_ours(r.row, no_subst()) {
-                c_callable(@ctx, r.row, no_subst())
+            // A GENERIC iterator (`ValuesIter[K, V] @next`) carries the slots its
+            // receiver fixed: our instance by `c_callable`, the shell's by the
+            // overload spelling the checker asked it with (D58).
+            ro sym = if @ctx.body_ours(r.row, r.ids) {
+                c_callable(@ctx, r.row, r.ids)
+            } else if r.ids.len() == 0 {
+                c_shell_method(@ctx, rd.ty, @ctx.fns.rows[raw_row(r.row)].name)
             } else {
-                c_shell_method(@ctx, rd.ty, NEXT_METHOD)
+                c_overload_symbol(@ctx, r.row, rd.ty, r.ids)
             }
-            ro amp = if row_recv_by_pointer(@ctx, r.row, []TyId.new()) { "&" } else { "" }
+            ro amp = if row_recv_by_pointer(@ctx, r.row, r.ids) { "&" } else { "" }
             @emit_assign_head(d)
             @body.append("${sym}(${amp}${rd.name});\n")
         }

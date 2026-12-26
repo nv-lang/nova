@@ -347,7 +347,7 @@ fn Checker mut @type_interp_to_str(c Node, st TyId, ikids []Node) -> bool {
             }
             @record(c, st)
             @chan.record_implicit(c.id_of(), CalleeTarget.CalleeFn(row),
-                []TyId.new(), identity_slots(1))
+                []TyId.new(), identity_slots(1), no_ty())
             true
         }
     }
@@ -916,7 +916,8 @@ fn Checker mut @type_effect_op_call(e Node, kids []Node, handler str = "") -> bo
     // operation it is -- the emitter prints the dispatcher from this record
     // and looks nothing up (274.4 rule E).
     @record(e, sig.ret_id)
-    @chan.record_callee(e.id_of(), CalleeTarget.CalleeEffectOp(EffectOpRef { eff: head_name, op: sig_at }),
+    ro op = EffectOpRef { eff: head_name, op: sig_at, direct: handler != "" }
+    @chan.record_callee(e.id_of(), CalleeTarget.CalleeEffectOp(op),
         []TyId.new(), identity_slots(args.len()))
     true
 }

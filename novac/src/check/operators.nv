@@ -469,7 +469,7 @@ fn Checker mut @overflow_call(e Node, kids []Node, owner TyId) -> bool {
     ro method = primitive_method(leaf_text(kids[2]))
     match method {
         OverflowAdd | OverflowSub | OverflowMul => {}
-        OrdinaryMethod | PointerAccess | PointerBulk => { return false }
+        OrdinaryMethod | PointerAccess | PointerBulk | AnyDowncast => { return false }
     }
     if arg_count(kids, 3) != 1 {
         @reject_first_leaf_of(kids, "an overflowing operation needs one integer argument (D423)")

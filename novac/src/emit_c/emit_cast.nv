@@ -162,7 +162,7 @@ fn Emitter mut @emit_overflow(e Node, kids []Node) -> bool {
         OverflowAdd => "add"
         OverflowSub => "sub"
         OverflowMul => "mul"
-        OrdinaryMethod | PointerAccess | PointerBulk => { return false }
+        OrdinaryMethod | PointerAccess | PointerBulk | AnyDowncast => { return false }
     }
     ro t = @out.type_of(kids[0].id_of())
     ro scalar = c_type(@ctx, t)

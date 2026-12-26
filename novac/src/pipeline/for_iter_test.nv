@@ -20,3 +20,88 @@ test "a `for` over a program's own iterator calls its `next` each turn (D58)" {
     assert(r.len() == 1, messages(r))
     assert(messages(r).contains("neither a vector"), messages(r))
 }
+
+test "D58, a GENERIC iterator's `for` fixes its slots from the receiver and calls the instance's `next` (L100 `storage.values()`)" {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None")
+    // The receiver `Steps[int]` fixes T; the loop's element is `int`.
+    ro src = "type Steps[T] { item T, pos int }\nfn Steps[T].of(x T) -> Steps[T] => { item: x, pos: 0 }\nfn Steps[T] mut @next() -> Option[T] {\n if @pos >= 1 {\n  return None\n }\n ro v = @item\n @pos += 1\n Some(v)\n}\nfn main() {\n ro s = Steps[int].of(42)\n for k in s {\n  println(k)\n }\n}"
+    ro (d, c) = compile_to_c(src, std)
+    assert(d.len() == 0, messages(d))
+    ro both = "${src}\nfn Steps[T] mut @next(limit int = 1) -> Option[T] => None\n"
+    ro (over, body) = compile_to_c(both, std)
+    assert(over.len() == 0 && body != "", messages(over))
+    // The instance under the receiver's slots, through the same name door as
+    // any call of ours: a `next` that takes the `int` instance.
+    ro call = " = novac_fn_next__m_Steps_of_nova_int__to_Option_of_nova_int__nova_int(_novac_l"
+    assert(c.contains(call), "each turn calls next on Steps[int], D58")
+    assert(body.contains(call), "a defaulted overload must not hide the protocol method")
+    ro (bad, refused) = compile_to_c("type Steps[T] { item T, pos int }\nfn Steps[T].of(x T) -> Steps[T] => { item: x, pos: 0 }\nfn Steps[T] mut @next() -> Option[T] {\n if @pos >= 1 {\n  return None\n }\n ro v = @item\n @pos += 1\n Some(v)\n}\nfn main() {\n ro s = Steps[int].of(42)\n for k str in s {\n  println(k)\n }\n}", std)
+    assert(refused == "" && bad.len() == 1, messages(bad))
+    assert(messages(bad).contains("iterator yields elements of type `int`"), messages(bad))
+    // CONTROL: a slot the receiver does not fix is fixed by nothing -- refused
+    // by name, never bound to a guessed type.
+    ro (r, _) = compile_to_c("type Loose[T] { n int }\nfn Loose[T].of(x T) -> Loose[T] => { n: x }\nfn Loose[T] mut @next[U]() -> Option[U] => None\nfn main() {\n ro l = Loose[int].of(1)\n for x in l {\n  println(x)\n }\n}", std)
+    assert(r.len() == 1, messages(r))
+    assert(messages(r).contains("generic parameters are not compiled yet"), messages(r))
+}
+
+test "D58 rejects an iterator with a default argument" {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None")
+    ro src = "type Steps[T] { item T, pos int }\nfn Steps[T].of(x T) -> Steps[T] => { item: x, pos: 0 }\nfn Steps[T] mut @next(limit int = 1) -> Option[T] {\n if @pos >= 1 {\n  return None\n }\n ro v = @item\n @pos += 1\n Some(v)\n}\nfn main() {\n ro s = Steps[int].of(42)\n for k in s {\n  println(k)\n }\n}"
+    ro (d, c) = compile_to_c(src, std)
+    assert(c == "" && d.len() == 1, messages(d))
+    assert(messages(d).contains("neither a vector"), messages(d))
+}
+
+test "D58 rejects an iterator with a read-only receiver" {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None")
+    ro src = "type Steps[T] { item T, pos int }\nfn Steps[T].of(x T) -> Steps[T] => { item: x, pos: 0 }\nfn Steps[T] @next() -> Option[T] {\n if @pos >= 1 {\n  return None\n }\n ro v = @item\n Some(v)\n}\nfn main() {\n ro s = Steps[int].of(42)\n for k in s {\n  println(k)\n }\n}"
+    ro (d, c) = compile_to_c(src, std)
+    assert(c == "" && d.len() == 1, messages(d))
+    assert(messages(d).contains("neither a vector"), messages(d))
+}
+
+test "D58 chooses iter before next even if the collection has its own next" {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None")
+    ro src = "type Source[T] { item T }\nfn Source[T].of(x T) -> Source[T] => { item: x }\ntype Cursor { n int }\nfn Source[T] @iter() -> Cursor => { n: 1 }\nfn Source[T] mut @next() -> Option[str] => None\nfn Cursor mut @next() -> Option[int] => None\nfn main() {\n ro s = Source[int].of(2)\n for k int in s {\n println(k)\n }\n}"
+    ro (d, c) = compile_to_c(src, std)
+    assert(d.len() == 0, messages(d))
+    assert(c.contains(" = novac_fn_iter__"), "missing iterator construction")
+    assert(c.contains(" = novac_fn_next__m_Cursor"), "missing cursor advancement")
+}
+
+test "D58 applies the unsafe call boundary to both implicit methods" {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None")
+    ro decl = "type It { n int }\nfn It @iter() -> It => { n: 1 }\nfn It mut @next() -> Option[int] => None\n"
+    ro walk = "ro it = It { n: 1 }\n for k in it {\n println(k)\n }"
+    for method in []str.of("fn It @iter", "fn It mut @next") {
+        ro prefix = decl.replace(method, "unsafe ${method}")
+        ro (bad, refused) = compile_to_c("${prefix}fn main() {\n ${walk}\n}", std)
+        assert(refused == "" && bad.len() == 1, messages(bad))
+        assert(messages(bad).contains("E_UNSAFE_REQUIRED"), messages(bad))
+        ro (good, c) = compile_to_c("${prefix}fn main() {\n unsafe {\n ${walk}\n }\n}", std)
+        assert(good.len() == 0 && c != "", messages(good))
+    }
+}
+
+test "D58 falls back to next only in the absence of a parameterless iter" {
+    mut std = std_decls()
+    std.push("module std.o\nexport type Option[T] enum Some(T) | None")
+    ro head = "type It { n int }\nfn It mut @next() -> Option[int] => None\n"
+    ro tail = "fn main() {\n ro it = It { n: 1 }\n for k in it {\n println(k)\n }\n}"
+    ro (good, c) = compile_to_c("${head}${tail}", std)
+    assert(good.len() == 0 && c != "", messages(good))
+    for params in []str.of("limit int", "limit int = 1") {
+        ro (diagnostics, body) = compile_to_c("${head}fn It @iter(${params}) -> It => { n: 1 }\n${tail}", std)
+        assert(diagnostics.len() == 0, messages(diagnostics))
+        assert(body.contains(" = novac_fn_next__m_It"), "missing direct next call")
+        assert(!body.contains(" = novac_fn_iter__"), "iter with a parameter is outside the protocol")
+    }
+    ro (bad, refused) = compile_to_c("${head}fn It mut @iter() -> It => { n: 1 }\n${tail}", std)
+    assert(bad.len() == 1 && refused == "", messages(bad))
+}

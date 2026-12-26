@@ -1,65 +1,44 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // novac/src/check/for_iter.nv -- a `for` over an ITERATOR (D58).
 //
-// Donor: rustc `for` desugaring (`IntoIterator::into_iter` then `next` in a
-// `loop` with `match`); NOT taken: the trait-based `into_iter` step for a
-// collection -- the subset reads only heads that ARE iterators.
-// Role: layer 4 (check) -- decides the `next` row and the element type of a
-//   `for` whose head is not a vector, and records both on the loop for the
-//   lowering (`@lower_for_iter`, lower/lowering.nv).
-// Used by: check/typing.nv (the `for` arm), when `for_head_elem` has no answer.
-// Guarded by: check-novac-differential.sh (novac/fixtures/for_iter, byte-for-
-//   byte with the oracle), nova test of pipeline/for_iter_test.nv.
-//
-// D58: `for x in c` is `{ mut _it = c.iter(); loop { match _it.next() {
-// Some(x) => body, None => break } } }`, and an iterator's `iter()` is itself
-// (Plan 138). A head whose type has `next` IS the iterator; the oracle calls
-// `next` on it directly (`Nova_CharsIter_method_next(&it)`), and so does this.
-// A head that needs `iter()` first -- a collection other than `[]T` -- stays
-// refused by name (FOR_CALL_HEAD_MSG, its stage named there).
-
+// Donor: rustc IntoIterator desugaring. D58 also admits a direct next
+// when iter is absent. Both method instances use the receiver's type slots.
+// Role: check both iterator calls and bind the element type.
+// Used by: check/typing_stmt.nv for non-vector loop heads.
+// Guarded by: nova test of pipeline/for_iter_test.nv.
 module novac.check
 
 import ../tree.{Node}
-import ../types.{TyId, is_ty}
+import ../types.{TyId, is_ty, no_ty}
 import ../sem.{ArgSpec, ArgClass, CallForm, CalleeTarget, LitArg, ParamMode, identity_slots}
-import ../sem.{decl_index_of_ty, option_payload, ty_source_name, c_shell_method, raw_row}
+import ../sem.{option_payload, ty_source_name, c_shell_method, raw_row}
+import ../sem.{c_overload_symbol}
 import ../resolve.{FnLookup}
-import ../builtins.{NEXT_METHOD}
+import ../builtins.{iteration_method}
 
 /// A `for` whose head is no vector: an iterator -- its type has `next() ->
 /// Option[T]` -- binds `T` each turn; anything else is refused by name. The
 /// `next` row is recorded as the loop's callee and its Option type as the
 /// loop's own type (the lowering reads both, the channel rule).
 fn Checker mut @type_for_iterator(st Node, kids []Node, ht TyId) -> () {
-    ro key = [ArgSpec { type_id: ht, cls: ArgClass.ArgMut, name: "", lit: LitArg.NotLit }]
-    ro row = match @res.lookup(@ctx.fns, @ctx.tys, NEXT_METHOD, key, CallForm.MethodCall) {
-        FnFound(r) => r
-        FnOverloaded(_) | FnUnknown => {
-            @report_first_leaf_of(kids, FOR_CALL_HEAD_MSG)
-            return
-        }
-    }
-    ro ot = @ctx.fns.rows[raw_row(row)].ret_id
-    ro elem = option_payload(@ctx, ot)
-    if !is_ty(elem) || !@ctx.tys.is_concrete(ot) {
+    // THE RECEIVER'S TYPE IS READ, NOT ASSUMED: an iterator is a concrete
+    // type, and a head with no type (a refused initializer upstream) names
+    // no row -- the refusal by name, never a stand-in type.
+    if !is_ty(ht) || !@ctx.tys.is_concrete(ht) {
         @report_first_leaf_of(kids, FOR_CALL_HEAD_MSG)
         return
     } else {
-        // `next` hands back a concrete Option: its payload is the element.
+        // A concrete receiver: the row is asked by name.
     }
-    ro decl = decl_index_of_ty(@ctx, ht)
-    ro local = decl >= 0 && decl < @ctx.fields.portable.len() && @ctx.fields.portable[decl] &&
-        @ctx.instantiates(row, []TyId.new())
-    if !local && !@ctx.fns.compiles_body(row) && !@ctx.interop.has(c_shell_method(@ctx, ht, NEXT_METHOD)) {
-        @report_first_leaf_of(kids, no_shell_method_msg(NEXT_METHOD, ty_source_name(@ctx, ht)))
-        return
-    } else {
-        // Our own body, or std's carried by the shell: the call has a name.
-    }
+    ro it = @iteration_step(st, kids, ht, false)
+    // SILENT-OK: a present but invalid iter has already been diagnosed.
+    if !is_ty(it) { return }
+    ro ot = @iteration_step(st, kids, it, true)
+    // SILENT-OK: next has already been diagnosed.
+    if !is_ty(ot) { return }
+    ro elem = option_payload(@ctx, ot)
     @record(kids[3], ht)
     @record(st, ot)
-    @chan.record_callee(st.id_of(), CalleeTarget.CalleeFn(row), []TyId.new(), identity_slots(1))
     ro mark = @scope.mark()
     if !@bind_pattern(kids[1], elem, kids, ParamMode.ModeRo, PatPos.PosFor) {
         @bind_names_untyped(kids[1])
@@ -67,4 +46,83 @@ fn Checker mut @type_for_iterator(st Node, kids []Node, ht TyId) -> () {
     }
     @type_loop_body(kids[4])
     @scope.release(mark)
+}
+
+/// D58: only an absent iter falls back to the original receiver.
+fn Checker mut @iteration_step(st Node, kids []Node, ht TyId, advance bool) -> TyId {
+    ro method = iteration_method(advance)
+    ro mode = if advance { ArgClass.ArgMut } else { ArgClass.ArgRo }
+    ro key = [ArgSpec { type_id: ht, cls: mode, name: "", lit: LitArg.NotLit }]
+    ro row = match @res.lookup_in(@ctx.fns, @ctx.tys, method, key, CallForm.MethodCall, "", iterator: true) {
+        FnFound(r) => r
+        FnUnknown => {
+            if !advance {
+                // A zero-argument iter with a forbidden mode still rules out
+                // fallback. Keep the protocol arity and admit all modes.
+                ro probe = [ArgSpec { type_id: ht, cls: ArgClass.ArgTempRecv, name: "", lit: LitArg.NotLit }]
+                match @res.lookup_in(@ctx.fns, @ctx.tys, method, probe, CallForm.MethodCall, "", iterator: true) {
+                    FnUnknown => return ht
+                    FnFound(_) | FnOverloaded(_) => {}
+                }
+            } else {
+                // No next method fits the iterator.
+            }
+            @report_first_leaf_of(kids, FOR_CALL_HEAD_MSG)
+            return no_ty()
+        }
+        FnOverloaded(_) => {
+            @report_first_leaf_of(kids, FOR_CALL_HEAD_MSG)
+            return no_ty()
+        }
+    }
+    // SILENT-OK: the shared call check reports a missing unsafe block.
+    if !@call_context_ok(row, kids) { return no_ty() }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    // THE SLOTS THE RECEIVER FIXES, and no others: `next` takes no written
+    // argument, so a slot its receiver does not name is fixed by nothing.
+    ro ids = @method_ids(row, no_ty(), key)
+    for slot in 0..ids.len() {
+        if !is_ty(ids[slot]) || !@ctx.tys.is_concrete(ids[slot]) {
+            @report_first_leaf_of(kids, FOR_CALL_HEAD_MSG)
+            return no_ty()
+        } else {
+            // Fixed by the receiver; the next slot decides.
+        }
+    }
+    // SILENT-OK: the bound checker reports the unmet obligation.
+    if !@bounds_hold(kids, row, ids) { return no_ty() }
+    if !is_ty(fd.ret_id) {
+        @report_first_leaf_of(kids, FOR_CALL_HEAD_MSG)
+        return no_ty()
+    } else {
+        // Both iterator methods return a value.
+    }
+    ro ot = @ctx.tys.subst(fd.ret_id, ids)
+    if !is_ty(ot) || !@ctx.tys.is_concrete(ot) || (advance && !is_ty(option_payload(@ctx, ot))) {
+        @report_first_leaf_of(kids, FOR_CALL_HEAD_MSG)
+        return no_ty()
+    } else {
+        // `next` hands back a concrete Option: its payload is the element.
+    }
+    // The shell is asked by the spellings its two families carry: the plain
+    // method for a row without slots, the instance overload for one with.
+    ro carried = if ids.len() == 0 {
+        c_shell_method(@ctx, ht, method)
+    } else {
+        c_overload_symbol(@ctx, row, ht, ids)
+    }
+    if !@ctx.body_ours(row, ids) &&
+        !@ctx.interop.has(carried) {
+        @report_first_leaf_of(kids, no_shell_method_msg(method, ty_source_name(@ctx, ht)))
+        return no_ty()
+    } else {
+        // Our own body, an instance of a handed one, or std's carried by the shell.
+    }
+    @intern_instance_sig(row, ids)
+    if advance {
+        @chan.record_callee(st.id_of(), CalleeTarget.CalleeFn(row), ids, identity_slots(1))
+    } else {
+        @chan.record_implicit(st.id_of(), CalleeTarget.CalleeFn(row), ids, identity_slots(1), ot)
+    }
+    ot
 }

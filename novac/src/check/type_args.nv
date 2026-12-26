@@ -13,7 +13,9 @@
 
 module novac.check
 
-import ../tree.{Node}
+import ../tree.{Node, NodeKind}
+import ../builtins.{OPTION_SUM, PrimitiveMethod, primitive_method}
+import ../sem.{branch_children, leaf_text, is_arg_node, is_any_ty, any_tid_c}
 import ../sem.{raw_row, generic_names, is_expr_kind}
 import ../types.{TyId, no_ty, is_ty}
 
@@ -63,4 +65,48 @@ fn Checker mut @type_size_of(e Node, kids []Node) -> () {
 /// forms take a type argument.
 fn Checker mut @report_type_arg_unknown(kids []Node) -> () {
     @report_first_leaf_of(kids, TYPE_ARG_UNKNOWN_MSG)
+}
+
+/// Only the builtin on an erased receiver is an optional downcast (D54).
+fn Checker mut @type_any_downcast(e Node, kids []Node) -> bool {
+    // SILENT-OK: other call forms stay with the ordinary method checker.
+    if kids[0].kind_of() != NodeKind.FieldAccess { return false }
+    ro member = branch_children(kids[0])
+    // SILENT-OK: a different method belongs to the caller.
+    if member.len() != 3 || primitive_method(leaf_text(member[2])) != PrimitiveMethod.AnyDowncast { return false }
+    ro before = @out.len()
+    @type_expr(member[0])
+    // SILENT-OK: the receiver itself already reported its error.
+    if @out.len() != before { return true }
+    ro recv = @tail_type_of(member[0], TypeRead.Expression)
+    // SILENT-OK: the same spelling on another type is an ordinary method.
+    if !is_any_ty(@ctx.tys, recv) { return false }
+    ro given = generic_names(kids)
+    mut values = 0
+    for i in 1..kids.len() {
+        values += if is_arg_node(kids[i]) { 1 } else { 0 }
+    }
+    if given.len() != 1 || values != 0 || branch_children(kids[1]).len() != 3 {
+        @reject_first_leaf_of(kids, "an any downcast takes one type and no values (D54)")
+        return true
+    }
+    ro target = @type_arg_named(given[0])
+    if !is_ty(target) {
+        @report_type_arg_unknown(kids)
+        return true
+    }
+    if any_tid_c(@ctx, target).is_none() {
+        // SILENT-OK: leave unsupported targets to the existing explicit-method refusal.
+        return false
+    }
+    if Some(d) = @ctx.defs.type_decl(OPTION_SUM) {
+        ro result = @ctx.tys.app(d, []TyId.of(target))
+        @record(member[0], recv)
+        @record(e, result)
+        @chan.record_subst(e.id_of(), []TyId.of(target))
+    } else {
+        // SILENT-OK: without Option the caller reports the unsupported method.
+        return false
+    }
+    true
 }

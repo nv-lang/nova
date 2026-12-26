@@ -30,6 +30,8 @@
 module novac.emit_c
 
 import ../tree.{Node}
+import ../sem.{any_tid_c, branch_children, CheckOut}
+import ../diag.{ice}
 import ../types.{TyId, is_ty}
 import ../lower.{no_local}
 import ../builtins.{TypeKind, OPTION_SUM, option_tag}
@@ -109,5 +111,47 @@ fn Emitter mut @emit_none_comparison(operand Node, negated bool) -> () {
     @body.append("((")
     @emit_expr(operand)
     @body.append(if negated { @option_some_test(inst, ")") } else { @option_none_test(inst, ")") })
+    @body.append(")")
+}
+
+/// Only substituted calls returning Option request a downcast helper.
+fn Emitter @collect_downcasts(ch CheckOut, mut seen []bool, mut needed []TyId) -> () {
+    for i in 0..ch.res.len() {
+        match ch.res[i] {
+            Subst(_) => {
+                if !@is_option_inst(ch.types[i]) { continue }
+                @collect_types([]TyId.of(ch.types[i]), seen, needed)
+            }
+            Unresolved | Callee(_) | Const(_) | Contract(_) => {}
+        }
+    }
+}
+
+/// A C function parameter evaluates even an effectful receiver exactly once.
+fn Emitter mut @emit_downcasts(insts []Instantiation) -> () {
+    mut seen = []bool.new()
+    mut needed = []TyId.new()
+    @collect_downcasts(@out, seen, needed)
+    for cell in @reach.cell_checks { @collect_downcasts(cell, seen, needed) }
+    for inst in insts { @collect_downcasts(inst.chan, seen, needed) }
+    for t in needed {
+        ro payload = @ctx.tys.arg(t, 0)
+        ro pc = c_type(@ctx, payload)
+        ro tid = any_tid_c(@ctx, payload) ?? ice("emit: missing any downcast type id")
+        ro ct = c_type(@ctx, t)
+        @open_once("novac_try_as_${ct}")
+        @body.append("static inline ${ct} novac_try_as_${ct}(void *x) {\n")
+        @body.append("return !nova_any_is(x, ${tid}) ? ")
+        @emit_option_none(t)
+        @body.append(" : (${ct}){.tag = ${option_tag(true)}, .value = *(${pc}*)nova_any_data(x)};\n}\n")
+        @close_once()
+    }
+}
+
+/// A checked downcast has a single receiver and no written arguments.
+fn Emitter mut @emit_downcast(e Node) -> () {
+    ro member = branch_children(branch_children(e)[0])
+    @body.append("novac_try_as_${c_type(@ctx, @out.type_of(e.id_of()))}(")
+    @emit_expr(member[0])
     @body.append(")")
 }

@@ -24,7 +24,7 @@ import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../diag.{ice}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, decl_fn_row, file_decls, c_type, is_unit_ty}
-import ../sem.{ty_source_name, handled_effect_name, EffectOpRef, no_row}
+import ../sem.{ty_source_name, EffectOpRef, no_row}
 import ../sem.{effect_vtable_c, effect_slot_c, effect_op_dispatcher_c, CaptureRow, EffectDef, EffectOpSig}
 import ../sem.{applied_args, subst_type, is_never_ty, is_any_ty}
 import ../builtins.{TypeKind, UNIT_C_NAME, FAIL_EFFECT}
@@ -552,8 +552,7 @@ fn Emitter mut @emit_direct_operation(name str, vt str, op EffectOpSig, ret str)
 fn Emitter mut @emit_operation(e Node, kids []Node, op EffectOpRef) -> () {
     // A type name in E.op has no value. A receiver in h.op always has
     // its checked Effect[E] type, including a complex receiver expression.
-    ro recv = @out.type_if_known(kids[0].id_of())
-    ro direct = is_ty(recv) && handled_effect_name(@ctx, recv) == op.eff
+    ro direct = op.direct
     @body.append("${effect_op_dispatcher_c(op.eff, @ctx.effects.ops[op.op].name, direct: direct)}(")
     if direct { @emit_expr(kids[0]) } else { // Installed dispatch only receives its operation arguments.
     }

@@ -299,10 +299,24 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
             @type_expr(head)
             if @out.len() > before { return }
             ro ht = type_of(head, @ctx, @scope, @chan)
-            ro elem = for_head_elem(@ctx, ht)
+            // A POISONED HEAD (L100 `posts`): the head reads a name whose own
+            // initializer was refused, and is bound with no type. The refusal
+            // is the decision -- the head's type is not replaced by a stand-in
+            // and no second word is said (one cause, one diagnostic; the name
+            // stays silent for the same reason `@bind_poisoned` binds it).
+            if !is_ty(ht) && reads_poisoned(head, @scope) {
+                ro poisoned_mark = @scope.mark()
+                @bind_names_untyped(pat)
+                @type_loop_body(kids[4])
+                @scope.release(poisoned_mark)
+                // SILENT-OK: the initializer already failed, and the scoped body has been checked.
+                return
+            }
+            ro elem = for_head_elem(@ctx, ht, vector_only: true)
             if !is_ty(elem) {
                 // Not a vector: an ITERATOR head (D58), or the refusal by name.
                 @type_for_iterator(st, kids, ht)
+                // SILENT-OK: iterator lookup records the call or reports the head.
                 return
             }
             @record(head, ht)

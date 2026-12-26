@@ -94,6 +94,7 @@ export type CalleeTarget enum
 /// The effect owns the dispatcher name. Its selected operation row supplies
 /// both the parameter modes for flow analysis and the operation name for C.
 export type EffectOpRef value {
+    direct bool /// true for an evaluated handler receiver, false for an installed effect
     eff str /// the effect, as the call's head names it
     op int /// selected row in EffectTable.ops, including the argument modes
 }
@@ -101,6 +102,7 @@ export type EffectOpRef value {
 /// What a resolved `Call` targets, plus the type arguments it was written with
 /// -- so the emitter reads a DECISION instead of repeating the lookup by name.
 export type CalleeRef value {
+    implicit_result TyId /// Checked result when an implicit call supplies a temporary, otherwise no_ty().
     target CalleeTarget /// WHICH callable, variant or type -- each in its own space, because the sum carries the row
     subst_off int /// First type argument of this call in `subst_args`; 0 with subst_cnt 0 = not generic
     subst_cnt int /// How many type arguments the call was written with; 0 = a plain call
@@ -165,7 +167,7 @@ fn same_target(a CalleeTarget, b CalleeTarget) -> bool {
         // operation of the same effect (E.9 step 2).
         CalleeEffectOp(x) => {
             match b {
-                CalleeEffectOp(y) => x.eff == y.eff && x.op == y.op
+                CalleeEffectOp(y) => x.eff == y.eff && x.op == y.op && x.direct == y.direct
                 CalleeFn(_) | CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeLocal(_) => false
             }
         }
@@ -379,7 +381,7 @@ export fn CheckOut mut @record_wanted(row FnRow, subst []TyId) -> () {
     ro off = @subst_args.len()
     @subst_args.append(subst)
     @wanted.push(CalleeRef { target: CalleeTarget.CalleeFn(row), subst_off: off, subst_cnt: subst.len(),
-                             slot_off: 0, slot_cnt: 0 })
+                             slot_off: 0, slot_cnt: 0, implicit_result: no_ty() })
 }
 
 /// The row an implicit vector operation calls when novac makes its instance
@@ -649,7 +651,7 @@ export fn CheckOut mut @record_callee(id NodeId, target CalleeTarget, subst []Ty
     ro slot_off = @arg_slots.len()
     @arg_slots.append(slots)
     @res[raw_node(id)] = Resolution.Callee(CalleeRef { target, subst_off, subst_cnt: subst.len(),
-                                                      slot_off, slot_cnt: slots.len() })
+                                                      slot_off, slot_cnt: slots.len(), implicit_result: no_ty() })
 }
 
 /// Record what one `requires` clause shows on violation: the condition's
@@ -770,7 +772,7 @@ export fn CheckOut @has_callee(id NodeId) -> bool
 /// table, because the node itself may be a call (`${f()}`) and `res` is taken.
 /// One writer: check (the slot judge).
 export fn CheckOut mut @record_implicit(id NodeId, target CalleeTarget, subst []TyId,
-                                       slots []SlotBind) -> ()
+                                       slots []SlotBind, result_ty TyId) -> ()
     requires is_node(id) && raw_node(id) < @implicit.len(), "sem: channel asked about an implicit call outside this file's id space"
     requires target_present(target), "sem: channel implicit-callee write with no row -- absence is not a decision"
 {
@@ -785,7 +787,8 @@ export fn CheckOut mut @record_implicit(id NodeId, target CalleeTarget, subst []
     ro slot_off = @arg_slots.len()
     @arg_slots.append(slots)
     @implicit[raw_node(id)] = Resolution.Callee(CalleeRef { target, subst_off, subst_cnt: subst.len(),
-                                                           slot_off, slot_cnt: slots.len() })
+                                                           slot_off, slot_cnt: slots.len(),
+                                                           implicit_result: result_ty })
 }
 
 /// The implicit call recorded at this node. TOTAL, like `callee_of`: ask

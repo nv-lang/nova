@@ -61,11 +61,16 @@ export type TcpWriteHalf consume value priv { handle *() }
 
 // ─── Package-private factories / helpers ──────────────────────────────────────
 
+/// Release a non-owning half adapter without closing the shared native handle.
+fn TcpStream consume @discard_adapter() { consume @ }
+
 fn TcpListener.from_raw(h *()) -> TcpListener => { handle: h }
 // Свежий стрим = единственный владелец (rc=1). NB: эфемерные
 // `from_raw(@handle)`-обёртки в half-методах ниже тоже аллоцируют rc —
 // мелкая GC-аллокация на вызов (перф-заметка; половины хранят
 // голый handle, их close идёт мимо nv-rc через C-side split-refcount).
+// Consume each adapter explicitly. Its handle belongs to the half and must not
+// be closed by automatic cleanup after a view operation (D476).
 fn TcpStream.from_raw(h *()) -> TcpStream {
     // Plan 248 (wave 3): heap-escape-promoted counter cell (D216 §4 escape
     // analysis) — `&counter` outlives this frame, valid for every share()
@@ -408,7 +413,7 @@ export fn TcpStream consume @into_split() Net -> (TcpReadHalf, TcpWriteHalf) {
     }
     @rc*.fetch_sub(1)
     ro h = @handle
-    Net.mark_split(TcpStream.from_raw(h))
+    Net.mark_split(@)
     consume @
     split_pair(TcpReadHalf.from_raw(h), TcpWriteHalf.from_raw(h))
 }
@@ -418,20 +423,28 @@ export fn TcpStream consume @into_split() Net -> (TcpReadHalf, TcpWriteHalf) {
 /// Read up to `buf.len()` bytes into `buf`; `Ok(0)` = EOF.
 #stable(since = "0.1")
 export fn TcpReadHalf mut @read(mut buf []u8) Net -> Result[int, NetError] {
-    Net.read(TcpStream.from_raw(@handle), buf)
+    consume view = TcpStream.from_raw(@handle)
+    ro result = Net.read(view, buf)
+    view.discard_adapter()
+    result
 }
 
 /// Local port of this read half. `int`, not `u16` — see
 /// [`SocketAddr.loopback`] (addr.nv).
 #stable(since = "0.1")
 export fn TcpReadHalf @local_port() Net -> int {
-    Net.stream_local_port(TcpStream.from_raw(@handle))
+    consume view = TcpStream.from_raw(@handle)
+    ro result = Net.stream_local_port(view)
+    view.discard_adapter()
+    result
 }
 
 /// Close the read half (consume). Closes the socket if the write half is gone.
 #stable(since = "0.1")
 export fn TcpReadHalf consume @close() Net {
-    Net.close_stream(TcpStream.from_raw(@handle))
+    consume view = TcpStream.from_raw(@handle)
+    Net.close_stream(view)
+    view.discard_adapter()
     consume @
 }
 
@@ -444,14 +457,20 @@ export fn TcpReadHalf consume @cleanup(_outcome ScopeOutcome) Net -> () {
 /// Write `data` to the write half; returns `Ok(n)` bytes accepted.
 #stable(since = "0.1")
 export fn TcpWriteHalf mut @write(data []u8) Net -> Result[int, NetError] {
-    Net.write(TcpStream.from_raw(@handle), data)
+    consume view = TcpStream.from_raw(@handle)
+    ro result = Net.write(view, data)
+    view.discard_adapter()
+    result
 }
 
 /// Local port of this write half. `int`, not `u16` — see
 /// [`SocketAddr.loopback`] (addr.nv).
 #stable(since = "0.1")
 export fn TcpWriteHalf @local_port() Net -> int {
-    Net.stream_local_port(TcpStream.from_raw(@handle))
+    consume view = TcpStream.from_raw(@handle)
+    ro result = Net.stream_local_port(view)
+    view.discard_adapter()
+    result
 }
 
 /// Close the write half (consume): sends a real TCP FIN (half-close,
@@ -476,9 +495,11 @@ export fn TcpWriteHalf consume @close() Net {
     // next — the split-refcounted close below still runs either way.
     // Правило не читает поясняющий комментарий, хотя его текст это обещает
     // (реестр 221.1 №504); подавление обязано стоять СТРОКОЙ ВЫШЕ находки.
+    consume view = TcpStream.from_raw(@handle)
     // nova:allow W_RESULT_DISCARDED -- best-effort/advisory по замыслу: отказ shutdown не меняет того, что делает close() дальше
-    ro _ = Net.shutdown(TcpStream.from_raw(@handle))
-    Net.close_stream(TcpStream.from_raw(@handle))
+    ro _ = Net.shutdown(view)
+    Net.close_stream(view)
+    view.discard_adapter()
     consume @
 }
 

@@ -844,12 +844,9 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
         ice("check: match without arms past check")
     }
     if k == NodeKind.Call {
-        // `size_of[T]()` (D216) is no row's call: the checker recorded its
-        // type with its substitution (274.11 E.10 step 4c-2).
-        if chan.has_subst(e.id_of()) { return ctx.prims.int_id }
-        // `embed("path")` (D412) is no row's call either: the checker recorded
-        // its `[]u8` beside the door's row (check/embed_call.nv).
-        if chan.embed_row_at(e.id_of()) >= 0 { return chan.type_of(e.id_of()) }
+        // Intrinsics without callable rows record their own results:
+        // size_of (D216), try_as (D54) and embed (D412).
+        if chan.has_subst(e.id_of()) || chan.embed_row_at(e.id_of()) >= 0 { return chan.type_of(e.id_of()) }
         // `assert(..)` and `panic(..)` are no row's calls either: the intrinsic
         // door noted the call and recorded its type (`()`, `never`).
         if chan.contract_of(e.id_of()).is_some() { return chan.type_of(e.id_of()) }

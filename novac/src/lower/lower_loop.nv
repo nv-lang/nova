@@ -143,7 +143,7 @@ fn Lowerer mut @lower_for_range(kids []Node) -> () {
 fn Lowerer mut @lower_for_each(kids []Node) -> () {
     ro head = kids[3]
     ro ht = @out.type_of(head.id_of())
-    ro elem_t = for_head_elem(@ctx, ht)
+    ro elem_t = for_head_elem(@ctx, ht, vector_only: true)
     // Both the collection and the index are TEMPORARIES of the body, named by their
     // indices (274.8 M3).
     ro lv = @ir.temp(ht)
@@ -187,14 +187,24 @@ fn Lowerer mut @lower_for_each(kids []Node) -> () {
 /// callee and the Option type as the loop's own.
 fn Lowerer mut @lower_for_iter(st Node, kids []Node) -> () {
     ro head = kids[3]
-    ro it = @ir.temp(@out.type_of(head.id_of()))
-    @lower_place(head, it)
+    ro source = @ir.temp(@out.type_of(head.id_of()))
+    @lower_place(head, source)
+    mut it = source
+    if @out.has_implicit(st.id_of()) {
+        ro call = @out.implicit_of(st.id_of())
+        ro row = call.callable_row()
+        ro ids = @out.subst_of_ref(call)
+        it = @ir.temp(call.implicit_result)
+        @ir.call_next(it, row, source, ids)
+    } else {
+        // Direct iterator fallback.
+    }
     ro ot = @out.type_of(st.id_of())
     ro elem_t = option_payload(@ctx, ot)
     ro c = @ir.begin_loop(LoopHead.Forever)
     ro lo = @ir.temp(ot)
     ro next = @out.callee_of(st.id_of())
-    @ir.call_next(lo, next.callable_row(), it)
+    @ir.call_next(lo, next.callable_row(), it, @out.callee_subst_of(st.id_of()))
     ro exit_c = @ir.begin_if(Cond.NotSome(lo), ElseShape.NoElse)
     @ir.break_loop()
     @ir.end_if(exit_c)

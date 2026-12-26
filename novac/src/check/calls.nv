@@ -726,6 +726,8 @@ fn Checker mut @record_arg_types(kids []Node, from int) -> () {
 fn Checker mut @type_free_call(e Node) -> () {
     ro kids = branch_children(e)
     if kids[0].kind_of() == NodeKind.FieldAccess || kids[0].kind_of() == NodeKind.SelfField {
+        // SILENT-OK: the downcast recorded a result or diagnosed its operands.
+        if @type_any_downcast(e, kids) { return }
         @report_first_leaf_of(kids, "outside the subset: method calls with explicit type arguments need method specialization (E2-b3, D38)")
         return
     }

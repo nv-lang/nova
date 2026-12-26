@@ -10,7 +10,7 @@ import ../tree.{Node, NodeKind, is_node, raw_node}
 import ../sem.{attr_kids_name, detached, first_ident_of, SafetyContract, SafetyMarks, no_marks}
 import ../sem.{slot_forbids, result_forbids, expr_leaf_name}
 import ../sem.{branch_children, leaf_text, param_name_at, decl_fn_row, raw_row, call_arg_at}
-import ../sem.{pattern_head_text, for_head_elem, ctor_field_name, arg_count}
+import ../sem.{pattern_head_text, option_payload, for_head_elem, ctor_field_name, arg_count}
 
 import ../types.{TyId, is_ty}
 import ../sem.{ParamMode, is_int_prim}
@@ -428,6 +428,14 @@ fn admits_detach(kids []Node) -> bool {
     false
 }
 
+/// An iterator may yield a callback unrelated to its first argument.
+fn Checker mut @loop_payload(n Node, ht TyId) -> TyId {
+    if @chan.has_callee(n.id_of()) {
+        return option_payload(@ctx, @tail_type_of(n, TypeRead.Recorded))
+    }
+    for_head_elem(@ctx, ht, vector_only: true)
+}
+
 /// Propagate call dependencies and enforce slot and fiber boundaries on the reporting pass.
 fn Checker mut @row_walk(n Node, mut fl RowFlow, remote bool, r int) -> RowTerm {
     ro k = n.kind_of()
@@ -437,7 +445,8 @@ fn Checker mut @row_walk(n Node, mut fl RowFlow, remote bool, r int) -> RowTerm 
     if k == NodeKind.ForStmt && kids.len() >= 5 {
         ro head = kids[3]
         ro ht = @tail_type_of(head, TypeRead.Recorded)
-        if is_ty(ht) && @fn_slot(for_head_elem(@ctx, ht)) {
+        ro item = @loop_payload(n, ht)
+        if is_ty(ht) && @fn_slot(item) {
             ro pat = kids[1]
             ro id = @chan.binding_site_first(pat.id_of(), @chan.source_name_id(pattern_head_text(pat)))
             if id >= 0 {

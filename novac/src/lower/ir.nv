@@ -247,6 +247,7 @@ export type ElemRead value {
 export type NextRead value {
     row FnRow /// the `next` method's row
     recv Local /// the iterator local
+    ids []TyId /// the type arguments the receiver fixed; empty for a plain iterator
 }
 
 /// `dest = src` -- the ONE way a value reaches a place in the lowered body.
@@ -791,9 +792,10 @@ export fn FnBuilder mut @take_payload(dest Local, opt Local) -> () {
     @cur.push(Stmt.Assign(AssignStmt { dest, src: Rvalue.SomePayload(opt) }))
 }
 
-/// `dest = recv.next()`: one turn of a `for` over an iterator (D58), `row` is its `next`.
-fn FnBuilder mut @call_next(dest Local, row FnRow, recv Local) -> () {
-    @cur.push(Stmt.Assign(AssignStmt { dest, src: Rvalue.CallNext(NextRead { row, recv }) }))
+/// `dest = recv.next()`: one turn of a `for` over an iterator (D58), `row` is its
+/// `next` and `ids` the substitution the checker recorded for it on the loop.
+fn FnBuilder mut @call_next(dest Local, row FnRow, recv Local, ids []TyId) -> () {
+    @cur.push(Stmt.Assign(AssignStmt { dest, src: Rvalue.CallNext(NextRead { row, recv, ids }) }))
 }
 
 /// `dest = None` of dest's own Option type: the early return of `x?` (D85) writes it into

@@ -575,6 +575,10 @@ fn Emitter mut @emit_expr(e Node) -> () {
             @emit_assert(e, ik)
         }
     } else if k == NodeKind.Call && @out.has_subst(e.id_of()) {
+        if @is_option_inst(@out.type_of(e.id_of())) {
+            @emit_downcast(e)
+            return
+        }
         // `size_of[T]()` (D216, 274.11 E.10 step 4c-2): the checker recorded
         // the type argument as the node's substitution; the value is C's size.
         @body.append("((nova_int)sizeof(${c_type(@ctx, @out.subst_of(e.id_of())[0])}))")
