@@ -44961,7 +44961,6 @@ impl<'a> CapabilityCtx<'a> {
             _ => None,
         };
         let Ok(bindings) = crate::argbind::bind_call_args(&callee.params, args) else { return };
-        let has_pack = callee.params.iter().any(|param| param.is_static_pack);
         // Declared order, one entry per row variable: `None` = not instantiated.
         let mut rows: Vec<Option<(Vec<TypeRef>, Span)>> = callee.generics.iter().map(|_| None).collect();
         // The rows of the values themselves, by variable name.
@@ -45089,7 +45088,9 @@ impl<'a> CapabilityCtx<'a> {
                     ));
                 }
             }
-            if has_pack && !callee.effects.iter().any(|effect| effect_named(effect, &g.name)) {
+            // A row used only in the callback's type belongs to that value.
+            // Constructing, storing or returning it does not run it.
+            if !callee.effects.iter().any(|effect| effect_named(effect, &g.name)) {
                 continue;
             }
             // D493 §4: `[E forbid X]` forbids the conditional inheritance

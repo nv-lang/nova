@@ -5663,6 +5663,24 @@ impl CEmitter {
         } else {
             format!("{}_{}", module.join("_"), name)
         };
+        // A bare effect-only value carrier is the empty-row instance.
+        // Keep its C layout identical to the explicitly written Carrier[()].
+        let empty_rows;
+        let args = if args.is_empty() {
+            if let Some(template) = self.generic_template(&full).filter(|template| {
+                matches!(template.kind, crate::ast::TypeDeclKind::Record(_))
+                    && matches!(template.allocation, crate::ast::AllocKind::Value)
+                    && !template.generics.is_empty()
+                    && template.generics.iter().all(|g| g.effects_bound || !g.forbid.is_empty())
+            }) {
+                empty_rows = vec![crate::types::ResolvedType::Unit; template.generics.len()];
+                empty_rows.as_slice()
+            } else {
+                args
+            }
+        } else {
+            args
+        };
         // Type-param mono-subst (mirrors type_ref_to_c top: only for empty type-args).
         if args.is_empty() {
             if let Some(concrete) = self.type_subst_overrides.borrow().get(&full) {
@@ -5900,20 +5918,33 @@ impl CEmitter {
                 // driven by ResolvedType — type-args lowered via resolved_type_to_c
                 // (parity-protected recursion), erased (None→"nova_int") EXACTLY like
                 // type_ref_to_c's `unwrap_or(nova_int)` partial-mono tolerance.
-                if !args.is_empty() && self.generic_template(&full).is_some() {
+                if let Some(template) = self.generic_template(&full).filter(|_| !args.is_empty()) {
                     let key = full.clone();
                     // 172.1.2 Шаг 1: TypeParam-Err ПРОПАГИРУЕТСЯ (channel-miss → legacy),
                     // не стирается в nova_int; для прочих Err — прежняя partial-mono
                     // толерантность (byte-identical, пока продюсеры не мигрированы).
                     let mut type_args_c: Vec<String> = Vec::with_capacity(args.len());
-                    for a in args {
+                    for (index, a) in args.iter().enumerate() {
                         let c = if matches!(a, crate::types::ResolvedType::TypeParam(_)) {
                             self.resolved_type_to_c(a)?
                         } else {
                             self.resolved_type_to_c(a)
                                 .unwrap_or_else(|_| "nova_int".to_string())
                         };
-                        type_args_c.push(c);
+                        // A record's effect parameter can occur in an erased
+                        // generic body. It contributes no data layout, and
+                        // must not be emitted as an unresolved value record.
+                        let erased = template.generics.get(index).is_some_and(|g| {
+                            (g.effects_bound || !g.forbid.is_empty())
+                                && c.strip_prefix("Nova_")
+                                    .is_some_and(|name| {
+                                        let name = name.trim_end_matches('*');
+                                        name.len() == 1
+                                            && name.as_bytes()[0].is_ascii_uppercase()
+                                            && !self.effect_schemas.contains_key(name)
+                                    })
+                        });
+                        type_args_c.push(if erased { "Nova_EffectRow".to_owned() } else { c });
                     }
                     let mangled = self.compute_generic_type_c_name(&full, &type_args_c);
                     if !self.emitted_generic_type_instances.contains(&mangled) {
@@ -20220,10 +20251,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Ok(inner_c) = self.type_ref_to_c(inner) {
                         if !inner_c.is_empty() {
                             // Plan 134: inner *() → "void*"; inner *T → "const T*"; etc.
-                            self.line(&format!(
-                                "typedef {} Nova_{};",
-                                inner_c, t.name
-                            ));
+                            if Self::decl_is_row_only_fn_type(t) {
+                                // A row-parameterized callable newtype is
+                                // referenced by value records emitted early.
+                                self.user_type_fwd_decls.push_str(&format!(
+                                    "typedef {} Nova_{};\n", inner_c, t.name,
+                                ));
+                            } else {
+                                self.line(&format!("typedef {} Nova_{};", inner_c, t.name));
+                            }
                             self.type_aliases.insert(t.name.clone(), inner_c);
                         }
                     }
@@ -29887,6 +29923,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let fwd = format!("typedef struct {0} {0};\n", mangled);
                     if !self.user_type_fwd_decls.contains(&fwd) {
                         self.user_type_fwd_decls.push_str(&fwd);
+                    }
+                    // Vec stores a pointer to its element. A value record
+                    // with by-value dependencies can be defined after
+                    // this Vec, so it needs its own early declaration.
+                    if let Some(elem) = type_args_c.first().map(|arg| self.arg_c(arg)) {
+                        if elem.starts_with("NovaValue_") && elem.contains("____")
+                            && !elem.ends_with('*')
+                        {
+                            let fwd = format!("typedef struct {0} {0};\n", elem);
+                            if !self.user_type_fwd_decls.contains(&fwd) {
+                                self.user_type_fwd_decls.push_str(&fwd);
+                            }
+                        }
                     }
                 }
                 // [реестр 221.1 №139 Round 3] Snapshot BEFORE emitting —
@@ -53960,13 +54009,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // Same carve-out shape as the `_NovaTuple_` exception right
                     // above it — a NovaOpt_ name is already the correct, final
                     // C spelling and must never be re-desanitized.
-                    let binding_c_ty = if elem_c_ty.starts_with("_NovaTuple_")
-                        || elem_c_ty.starts_with("NovaOpt_")
-                    {
-                        elem_c_ty.clone()
-                    } else {
-                        Self::desanitize_c_from_ident(&elem_c_ty)
-                    };
+                    // Prefer the registered representation of Option's
+                    // actual payload. A value-record name can itself end in
+                    // _p when one of its generic arguments is pointer-mangled.
+                    let binding_c_ty = self.novaopt_value_types.borrow()
+                        .get(&elem_c_ty)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            if elem_c_ty.starts_with("_NovaTuple_")
+                                || elem_c_ty.starts_with("NovaOpt_")
+                            {
+                                elem_c_ty.clone()
+                            } else {
+                                Self::desanitize_c_from_ident(&elem_c_ty)
+                            }
+                        });
                     self.line(&format!(
                         "{} {} = {}.value;", binding_c_ty, Self::mangle_field_name(&binding), opt_tmp));
                     self.var_types.insert(binding.clone(), binding_c_ty);
@@ -64056,6 +64113,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // those are handled by the `find` walking past `NovaValue_`.
                 if !tok.is_empty()
                     && tok != "Value"
+                    // An inferred effect row has no runtime value, but
+                    // its mono tag is concrete for a record carrying it.
+                    && tok != "EffectRow"
                     && !self.record_schemas.contains_key(tok)
                     && !self.sum_schemas.contains_key(tok)
                     && !self.is_generic(tok)
@@ -69638,6 +69698,22 @@ mod c_literal_tests {
         assert!(!generated.as_bytes().contains(&0));
         assert!(generated.contains(&format!(r#"{symbol}_buf[] = "a\0007b";"#)));
         assert!(generated.contains(".len = 4"));
+    }
+}
+
+#[cfg(test)]
+mod effect_row_mono_tests {
+    use super::*;
+
+    #[test]
+    fn inferred_effect_row_is_not_an_unresolved_record_argument() {
+        let emitter = CEmitter::new();
+        let names = ["E".to_owned()].into_iter().collect();
+        let record_arg = crate::types::ResolvedType::Raw("Nova_EffectRow".into());
+        assert!(!emitter.debt_worklist_arg_is_placeholder(&record_arg, &names, true));
+        assert!(!emitter.debt_mangled_has_nested_placeholder("NovaValue_MatchResult____Nova_EffectRow"));
+        let unresolved = crate::types::ResolvedType::Raw("Nova_E*".into());
+        assert!(emitter.debt_worklist_arg_is_placeholder(&unresolved, &names, true));
     }
 }
 
