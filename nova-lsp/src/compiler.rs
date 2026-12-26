@@ -331,7 +331,8 @@ fn resolve_for_check(
             ));
             None
         }
-        Ok(Err(nova_codegen::check_pipeline::PrepareError::FromItems(diags))) => {
+        Ok(Err(nova_codegen::check_pipeline::PrepareError::FromItems(diags)
+            | nova_codegen::check_pipeline::PrepareError::StaticPacks(diags))) => {
             import_diags.extend(diags);
             None
         }

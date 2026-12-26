@@ -1149,6 +1149,8 @@ pub struct ModuleEnv {
 #[derive(Debug, Clone)]
 pub struct StaticPackCall {
     pub callee: Span,
+    pub at: Span,
+    pub written_name: String,
     pub positions: Vec<StaticPackPosition>,
     /// Expanded parameters with the ordinary type bindings known at the call
     /// and the D530 projections derived from the pack.
@@ -1272,6 +1274,26 @@ pub(crate) fn resolve_items_callees(module: &Module) -> HashMap<ExprId, Span> {
     let ctx = TypeCheckCtx::build(module, &arena, &sig);
     ctx.check_module(module, &mut Vec::new());
     ctx.resolved_callees.take()
+}
+
+/// Discover calls before lowering D529 templates. Keep the existing type
+/// walk and its argument diagnostics; specialized bodies get the full
+/// module check once the lowering pass installs them.
+pub(crate) fn resolve_static_pack_calls(
+    module: &Module,
+) -> Result<HashMap<ExprId, StaticPackCall>, Vec<Diagnostic>> {
+    let mut sig = crate::sig_registry::SigRegistry::build_base(module);
+    for builtin in crate::codegen::external_registry::builtin_sig_modules() {
+        sig.merge_module_fns(builtin);
+    }
+    let arena = FnDeclArena::new();
+    let mut ctx = TypeCheckCtx::build(module, &arena, &sig);
+    ctx.discover_static_packs = true;
+    let mut errors = Vec::new();
+    ctx.check_module(module, &mut errors);
+    let attrs = ctx.check_declared_attributes(module, &mut errors);
+    ctx.specialize_static_pack_bodies(&attrs, &mut errors);
+    if errors.is_empty() { Ok(ctx.static_pack_calls.take()) } else { Err(errors) }
 }
 
 /// Internal implementation shared by [`check_module`] and
@@ -5038,6 +5060,7 @@ struct TypeCheckCtx<'a> {
     /// check walk is `&self` (mirrors the other `RefCell` side-tables here). ADDITIVE —
     /// not yet consumed by codegen (U.4.3), so byte-identical.
     static_pack_calls: std::cell::RefCell<HashMap<ExprId, StaticPackCall>>,
+    discover_static_packs: bool,
     resolved_callees: std::cell::RefCell<HashMap<crate::ast::ExprId, Span>>,
     lock_associations: lock_isolation::Associations,
     stdlib_files: &'a HashMap<crate::diag::FileId, std::path::PathBuf>,
@@ -6259,6 +6282,7 @@ impl<'a> TypeCheckCtx<'a> {
             sig_table: crate::imports::ModuleSigTable::new(),
             // Plan 172.1 U.3.4: empty callee channel; filled during the check walk.
             static_pack_calls: Default::default(),
+            discover_static_packs: false,
             resolved_callees: std::cell::RefCell::new(HashMap::new()),
             tuple_call_choices: std::cell::RefCell::new(HashMap::new()),
             tuple_bounds: Default::default(),
@@ -8306,10 +8330,12 @@ impl<'a> TypeCheckCtx<'a> {
 
     fn check_fn(&self, fd: &FnDecl, errors: &mut Vec<Diagnostic>) {
         if let Some(pack) = fd.params.iter().find(|param| param.is_static_pack) {
-            errors.push(Diagnostic::new(
-                "static pack specialization is not implemented yet (D529)",
-                pack.span,
-            ));
+            if !self.discover_static_packs {
+                errors.push(Diagnostic::new(
+                    "static pack declaration reached the checker before specialization (D529)",
+                    pack.span,
+                ));
+            }
             return;
         }
 
@@ -23961,8 +23987,17 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                     if call_id.is_set() {
                         let signature = StaticPackSignature::build(callee, &positions, Some(&shared_subst));
+                        let written_name = match &func.unwrap_turbofish().kind {
+                            ExprKind::Ident(name) => name.clone(),
+                            ExprKind::Path(path) => path.first().cloned().unwrap_or_else(|| callee.name.clone()),
+                            ExprKind::Member { obj, .. } => match &obj.kind {
+                                ExprKind::Ident(name) => name.clone(),
+                                _ => callee.name.clone(),
+                            },
+                            _ => callee.name.clone(),
+                        };
                         self.static_pack_calls.borrow_mut().insert(call_id, StaticPackCall {
-                            callee: callee.span, positions, signature, body: None,
+                            callee: callee.span, at: func.span, written_name, positions, signature, body: None,
                         });
                     }
                     continue;
@@ -49560,58 +49595,8 @@ fn trial() -> int => example({supplied})
         use crate::test_runner::{self, BuildOpts, GcKind, Mode, ToolchainOpts, ToolchainPref};
         use std::{fs, path::PathBuf, process::Command, time::Duration};
 
-        let mut module = crate::parser::parse(r#"module pack_jumps
-extern "C" fn putchar(ch i32) Io -> i32
-
-fn a() Io -> () { putchar(65) }
-fn b() Io -> () { putchar(66) }
-fn c() Io -> () { putchar(67) }
-
-fn outer_break(funcs ...fn() Io -> ()) Io {
-    for (i, f) in funcs {
-        if i == 1 { break }
-        f()
-    }
-}
-
-fn outer_continue(funcs ...fn() Io -> ()) Io {
-    for (i, f) in funcs {
-        if i == 1 { continue }
-        f()
-    }
-}
-
-fn inner_break(funcs ...fn() Io -> ()) Io {
-    for f in funcs {
-        for j in 0..3 {
-            if j == 1 { break }
-            f()
-        }
-        f()
-    }
-}
-
-fn inner_continue(funcs ...fn() Io -> ()) Io {
-    for f in funcs {
-        for j in 0..3 {
-            if j == 1 { continue }
-            f()
-        }
-        f()
-    }
-}
-
-fn main() Io -> () {
-    outer_break(a, b, c)
-    putchar(10)
-    outer_continue(a, b, c)
-    putchar(10)
-    inner_break(a, b, c)
-    putchar(10)
-    inner_continue(a, b, c)
-    putchar(10)
-}
-"#).unwrap();
+        let source = include_str!("../../../spec_tests/conformance/standalone/pos_d529_pack_jumps.nv");
+        let mut module = crate::parser::parse(source).unwrap();
         crate::number_exprs::number_exprs(&mut module);
         let mut calls = check_module_with_expr_types_ide(&module).static_pack_calls;
         assert_eq!(calls.len(), 4);

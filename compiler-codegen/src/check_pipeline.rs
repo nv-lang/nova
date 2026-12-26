@@ -97,11 +97,8 @@ pub struct PreparedModule {
     pub resolved_types_seed: std::collections::HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
 }
 
-/// Why [`prepare_module_for_check`] could not finish. Both variants carry
-/// enough to render a diagnostic the way each existing call site already
-/// did (`anyhow` message for import errors, a `Diagnostic` list for embed
-/// errors) — this enum does not change how any caller reports failure, only
-/// removes the duplicated pass sequence leading up to it.
+/// Why [`prepare_module_for_check`] could not finish. Imports return their
+/// own error, while AST passes report source diagnostics.
 pub enum PrepareError {
     /// `resolve_imports_inline_ex` failed (import cycle, missing peer,
     /// unreadable file).
@@ -111,6 +108,8 @@ pub enum PrepareError {
     /// D511: a `#from_items` type breaks its contract, or an items body
     /// has a `return` or a statement that is not an item.
     FromItems(Vec<Diagnostic>),
+    /// D529: a pack call or its specialization could not be resolved.
+    StaticPacks(Vec<Diagnostic>),
 }
 
 /// Run every pass a parsed `Module` needs before
@@ -205,6 +204,10 @@ pub fn prepare_module_for_check_with(
         return Err(PrepareError::FromItems(from_items_errors));
     }
     if let Some(seed) = seed {
+        resolved_types_seed = seed;
+    }
+
+    if let Some(seed) = crate::static_packs::lower_module(module).map_err(PrepareError::StaticPacks)? {
         resolved_types_seed = seed;
     }
 

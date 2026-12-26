@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+module neg.neg_d529_pack_effect_upper_bound
+
+type Db effect { fn load() -> int }
+fn read() Db -> int => Db.load()
+fn pure_only(funcs ...fn() -> int) {}
+
+fn main() {
+    pure_only(read) // nova:expect E_FN_EFFECT_ROW_MISSING
+}
