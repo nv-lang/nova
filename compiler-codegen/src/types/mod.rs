@@ -45166,12 +45166,13 @@ impl<'a> CapabilityCtx<'a> {
     ) -> Option<(String, Vec<(usize, usize)>)> {
         let (path, _) = named_parts(ty)?;
         let is_callee_generic = |g: &GenericParam| path.last().is_some_and(|n| n == &g.name);
-        let bounds: Vec<(&Vec<String>, &Vec<TypeRef>)> =
-            match callee.generics.iter().find(|g| is_callee_generic(g)) {
-                Some(input) => input.bounds.iter().filter_map(|b| named_parts(b)).collect(),
-                None => vec![named_parts(ty)?],
-            };
-        for (path, generics) in bounds {
+        let bounds = match callee.generics.iter().find(|g| is_callee_generic(g)) {
+            Some(input) => input.bounds.as_slice(),
+            None => std::slice::from_ref(ty),
+        };
+        for bound in bounds {
+            let bound = self.expand_row_carrier_alias(bound);
+            let Some((path, generics)) = named_parts(&bound) else { continue };
             let mut positions = Vec::new();
             for (pos, written) in generics.iter().enumerate() {
                 for (gi, g) in callee.generics.iter().enumerate() {
@@ -45377,7 +45378,8 @@ impl<'a> CapabilityCtx<'a> {
             _ => return None,
         };
         let written = ty.gen_result_bound().unwrap_or(&ty);
-        let (path, generics) = named_parts(written)?;
+        let expanded = self.expand_row_carrier_alias(written);
+        let (path, generics) = named_parts(&expanded)?;
         let Some(name) = path.last() else { return None };
         if name == protocol {
             return generics.get(pos).and_then(row_of_type_arg);
@@ -45388,10 +45390,28 @@ impl<'a> CapabilityCtx<'a> {
             .find(|g| g.name == *name)?
             .bounds
             .iter()
-            .filter_map(named_parts)
-            .find(|(bound_path, _)| bound_path.last().is_some_and(|n| n == protocol))
-            .and_then(|(_, generics)| generics.get(pos))
-            .and_then(row_of_type_arg)
+            .find_map(|bound| {
+                let bound = self.expand_row_carrier_alias(bound);
+                let (path, generics) = named_parts(&bound)?;
+                (path.last()? == protocol).then_some(())?;
+                generics.get(pos).and_then(row_of_type_arg)
+            })
+    }
+
+    fn expand_row_carrier_alias(&self, ty: &TypeRef) -> TypeRef {
+        let mut current = ty.clone();
+        let mut seen = HashSet::new();
+        while let Some((path, args)) = named_parts(&current) {
+            let Some(name) = path.last() else { break };
+            let Some(decl) = self.type_decls.get(name) else { break };
+            let TypeDeclKind::Alias(target) = &decl.kind else { break };
+            if decl.generics.len() != args.len() || !seen.insert(name.clone()) {
+                break;
+            }
+            let subst = decl.generics.iter().map(|g| g.name.clone()).zip(args.iter().cloned()).collect();
+            current = subst_typeref(target, &subst);
+        }
+        current
     }
 
     /// Registry 221.1 №1916/№1917: effect-rows form of `check_callee_effects`.
