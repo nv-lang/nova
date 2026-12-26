@@ -30194,15 +30194,14 @@ impl<'a> TypeCheckCtx<'a> {
                 ),
             });
         }
-        // п.6 method effect rows: required.effects(FOUND) ⊆ provided.effects(SLOT).
-        let missing = effect_row_missing(&found.effects, &slot.effects);
-        if !missing.is_empty() {
+        // A supplied protocol method must fit the effect bound the callee expects.
+        let excess = effect_row_missing(&slot.effects, &found.effects);
+        if !excess.is_empty() {
             return Some(Compat::FnDoor {
                 msg: format!(
-                    "[E_FN_PROTO_METHOD_EFFECT_MISSING] protocol method `{}`: callee (FOUND) \
-                     requires effect(s) `{}` that the slot (SLOT) method does not carry (D497 \
-                     item 6 / D448 inclusion: required.effects subset-of provided.effects).",
-                    name, missing.join(", "),
+                    "[E_FN_PROTO_METHOD_EFFECT_MISSING] protocol method `{}`: the callee's \
+                     method contract does not permit effect(s) `{}` of the supplied method (D497 item 6).",
+                    name, excess.join(", "),
                 ),
             });
         }
@@ -30236,6 +30235,36 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
     ) -> Option<Compat> {
         self.fn_type_mismatch_judge(expr, expected, expr_gs, exp_gs, &[], scope)
+    }
+
+    /// D448: an open slot defers row instantiation to the binder. For a closed
+    /// slot, compare ordinary effects here. D493 checks markers separately.
+    fn closed_function_row_mismatch(
+        expected: &[TypeRef],
+        actual: &[TypeRef],
+        generics: &GenericScope,
+    ) -> Option<Compat> {
+        if expected.iter().any(|effect| {
+            matches!(effect, TypeRef::Named { path, .. } if path.last().is_some_and(|name| {
+                generics.get(name).is_some_and(|p| p.effects_bound || !p.forbid.is_empty())
+            }))
+        }) {
+            return None;
+        }
+        let excess: Vec<_> = effect_row_missing(actual, expected)
+            .into_iter()
+            .filter(|name| crate::strict_effects::classify(name) != crate::strict_effects::EffectClass::Marker)
+            .collect();
+        if excess.is_empty() {
+            return None;
+        }
+        Some(Compat::FnDoor {
+            msg: format!(
+                "[E_FN_EFFECT_ROW_MISSING] function slot does not permit effect(s) `{}` \
+                 of the supplied function (D448).",
+                excess.join(", "),
+            ),
+        })
     }
 
     /// The body of `fn_type_mismatch_found`; `extra_forbids` carries the
@@ -30272,7 +30301,9 @@ impl<'a> TypeCheckCtx<'a> {
                 .filter(|p| !p.forbid.is_empty())
                 .map(|p| p.forbid.clone())
                 .collect();
-            return self.fn_type_mismatch_judge(expr, &expanded, expr_gs, &alias_gs, &forbids, scope);
+            let mut expanded_scope = exp_gs.clone();
+            expanded_scope.extend(alias_gs);
+            return self.fn_type_mismatch_judge(expr, &expanded, expr_gs, &expanded_scope, &forbids, scope);
         };
         // №101/p1642 (2026-11-15): a CLOSURE literal's inferred Func shape is
         // partial — judging it excluded legitimate overload candidates.
@@ -30299,6 +30330,9 @@ impl<'a> TypeCheckCtx<'a> {
                         msg: "[E_LOCK_SLOT_UNVERIFIED] the closure's parameter modes do not satisfy the isolation contract".to_string(),
                     });
                 }
+            }
+            if let ExprKind::ClosureFull(body) = &expr.kind {
+                return Self::closed_function_row_mismatch(exp_effects, &body.effects, exp_gs);
             }
             return None;
         }
@@ -30409,36 +30443,8 @@ impl<'a> TypeCheckCtx<'a> {
             // unit-returning vs value-returning — a genuine, decidable mismatch.
             _ => return Some(Compat::Bad { found: found_display }),
         }
-        // D497 п.5: fn-type effect rows by D448 inclusion — the SLOT's row is a
-        // LOWER bound the value must carry: expected.effects ⊆ found.effects. An
-        // empty slot row demands nothing (accepts any value). Refuse only when the
-        // slot demands an effect the (decidable) found fn-type does not carry.
-        // Closure literals / never / generic pieces already returned None above
-        // (п.7 permissive); erased/Any shapes keep their Any-collapse.
-        // Plan 279 Э1.д (D493 §2): a row VARIABLE of the slot's row is not a
-        // demand — it is INSTANTIATED by the row of the value written into
-        // the slot (`run[E effects](f fn() E -> ())` at `run(io_fn)`: `E` is
-        // `Io`). Only the concrete part of the slot's row is a lower bound
-        // here; the instantiated row is judged at the call
-        // (`check_row_instantiation`).
-        let is_row_var = |e: &TypeRef| {
-            matches!(e, TypeRef::Named { path, .. } if path.last().is_some_and(|n| {
-                exp_gs.get(n).is_some_and(|p| p.effects_bound || !p.forbid.is_empty())
-            }))
-        };
-        let required: Vec<TypeRef> =
-            exp_effects.iter().filter(|e| !is_row_var(e)).cloned().collect();
-        let missing = effect_row_missing(&required, found_effects);
-        if !missing.is_empty() {
-            return Some(Compat::FnDoor {
-                msg: format!(
-                    "[E_FN_EFFECT_ROW_MISSING] fn-type slot demands effect(s) `{}` that the passed \
-                     function value does not carry (D497 item 5 / D448: a signature's effect row is \
-                     a LOWER bound — expected.effects subset-of found.effects). Add the effect(s) to \
-                     the value's fn-type, or discharge them before passing.",
-                    missing.join(", "),
-                ),
-            });
+        if let Some(mismatch) = Self::closed_function_row_mismatch(exp_effects, found_effects, exp_gs) {
+            return Some(mismatch);
         }
         // D493 §3: `[E forbid …]` — the slot's row variable may not be
         // instantiated by a value carrying a forbidden effect. The contract

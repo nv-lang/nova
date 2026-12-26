@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.pos_d448_pure_fn_widens
+
+type Db effect { fn load() -> int }
+
+fn pure_value() -> int => 42
+fn use_cb(cb fn() Db -> int) Db -> int => cb()
+fn main() Io -> () {
+    with Db = effect Db { load() -> int => 0 } {
+        println("${use_cb(pure_value)}")
+    }
+}
