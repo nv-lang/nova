@@ -47,8 +47,8 @@ checkout() {
 submit() {
     local role=$1 tree=$2
     bb thread spawn --project "$PILOT_PROJECT" --machine selectel --environment "$tree" \
-        --parent-self --parent-notifications off --provider acp-zcode-mikkovirtanen \
-        --model 'account:zai-individual-coding-plan\GLM-5.4' --reasoning-level low \
+        --parent-self --parent-notifications off --provider acp-codex-davidanderson-selectel \
+        --model 'gpt-6.2-sol' --reasoning-level low \
         --title "Pilot $wave/$slot/$attempt $role" --prompt-file "$dir/$role.prompt" --json > "$dir/$role.json"
     jq -er '.id | select(test("^thr_[a-z0-9]+$"))' "$dir/$role.json" > "$dir/$role.id"
     progress "$role $(cat "$dir/$role.id"): $(title)"
@@ -65,8 +65,8 @@ receive() {
         .thread.id == $id and .thread.status == "idle" and
         (.thread.runtime | has("failure")) and .thread.runtime.failure == null and
         .thread.queuedMessageCount == 0 and .environment.path == $path and
-        .thread.providerId == "acp-zcode-mikkovirtanen" and
-        .executionOptions.model == "account:zai-individual-coding-plan\\GLM-5.4" and
+        .thread.providerId == "acp-codex-davidanderson-selectel" and
+        .executionOptions.model == "gpt-6.2-sol" and
         .executionOptions.reasoningLevel == "low"
     ' > "$dir/$role.verified"
     pilot_read_bb "$root" "$PILOT_BIN" "$api" output "$id" --json | jq -er '.output | select(type=="string") | sub("[[:space:]]+$";"") | select(length>0)' > "$dir/$role.report"

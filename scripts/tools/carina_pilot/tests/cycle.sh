@@ -128,7 +128,7 @@ show)
         esac
     fi
     state=${state:-idle} queue=${queue:-0}
-    provider=${provider:-acp-zcode-mikkovirtanen} model=${model:-'account:zai-individual-coding-plan\GLM-5.4'}
+    provider=${provider:-acp-codex-davidanderson-selectel} model=${model:-'gpt-6.2-sol'}
     failure=${failure:-null}
     if [[ $CASE == wrongdir ]]; then path=/wrong; fi
     if [[ $CASE == quota ]]; then failure='{"code":1308}'; fi
