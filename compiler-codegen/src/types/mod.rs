@@ -44669,7 +44669,7 @@ impl<'a> CapabilityCtx<'a> {
             let fn_row = self.param_fn_row(&param.ty);
             let protocol_slot =
                 if fn_row.is_some() { None } else { self.param_protocol_slot(&param.ty, callee) };
-            if fn_row.is_none() && protocol_slot.is_none() { continue; }
+            if !param.is_static_pack && fn_row.is_none() && protocol_slot.is_none() { continue; }
             let indices = match binding {
                 crate::argbind::ArgBinding::Positional(i) | crate::argbind::ArgBinding::Named(i) => {
                     std::slice::from_ref(i)
@@ -44680,15 +44680,29 @@ impl<'a> CapabilityCtx<'a> {
             let pack_rows = param.is_static_pack.then(|| {
                 indices.iter().filter_map(|&index| {
                     let arg = args.get(index)?;
-                    Some((arg, self.value_fn_row(arg.expr(), state)))
+                    let own = self.value_fn_row(arg.expr(), state);
+                    let declared = self.arg_fn_row(arg.expr(), state);
+                    let row = match (declared, own) {
+                        (Some(declared), Some(own)) => Some(union_rows(declared, own)),
+                        (one, other) => one.or(other),
+                    };
+                    Some((arg, row))
                 }).collect::<Vec<_>>()
             });
             if let Some(pack_rows) = &pack_rows {
                 if callee.effects.iter().any(|effect| is_pack_effect_projection(effect, &param.name)) {
-                    // A callable slot must have a known static row at this
-                    // stage. Unknown rows cannot contribute a pure result.
-                    if let Some(row) = pack_effect_union(pack_rows.iter().map(|(_, row)| row.as_deref())) {
-                        self.check_callee_effect_rows(callee_label, &row, &row, state, span, errors);
+                    let row = known_pack_effects(pack_rows.iter().filter_map(|(_, row)| row.as_deref()));
+                    self.check_callee_effect_rows(callee_label, &row, &row, state, span, errors);
+                    // The known obligations apply even when another position
+                    // cannot provide a row. Refuse that position until it has
+                    // a statically visible function signature.
+                    for (arg, row) in pack_rows {
+                        if row.is_none() {
+                            errors.push(Diagnostic::new(
+                                format!("cannot determine the effect row of an argument in static pack `{}` (D530)", param.name),
+                                arg.expr().span,
+                            ).with_note_at(format!("pack `{}` declared here", param.name), param.span));
+                        }
                     }
                 }
             }
@@ -48799,10 +48813,8 @@ fn is_pack_effect_projection(ty: &TypeRef, pack_name: &str) -> bool {
         if path.as_slice() == [pack_name, "effects"] && generics.is_empty())
 }
 
-fn pack_effect_union<'a>(positions: impl IntoIterator<Item = Option<&'a [TypeRef]>>) -> Option<Vec<TypeRef>> {
-    positions.into_iter().try_fold(Vec::new(), |row, position| {
-        Some(union_rows(row, position?.to_vec()))
-    })
+fn known_pack_effects<'a>(positions: impl IntoIterator<Item = &'a [TypeRef]>) -> Vec<TypeRef> {
+    positions.into_iter().fold(Vec::new(), |row, position| union_rows(row, position.to_vec()))
 }
 
 #[cfg(test)]
@@ -48817,12 +48829,50 @@ mod static_pack_row_tests {
     fn d530_pack_effect_union_is_independent_of_position_order() {
         let rows = [vec![], vec![effect("Db")], vec![effect("Db"), effect("Time")]];
         for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
-            let union = pack_effect_union(order.map(|i| Some(rows[i].as_slice()))).unwrap();
+            let union = known_pack_effects(order.map(|i| rows[i].as_slice()));
             let names: Vec<_> = union.iter().filter_map(effect_name).collect();
             assert_eq!(names, ["Db", "Time"]);
         }
-        assert!(pack_effect_union([]).unwrap().is_empty());
-        assert!(pack_effect_union([None]).is_none());
+        assert!(known_pack_effects([]).is_empty());
+    }
+
+    #[test]
+    fn d530_mixed_pack_checks_known_and_unknown_rows_at_the_call() {
+        let source = r#"module pack_test
+type Db effect { fn load() -> int }
+fn reads() Db -> int => Db.load()
+fn opaque_callback() -> any => reads
+fn invoke(callbacks ...fn() E -> int) callbacks.effects -> int => 0
+test "pack effects" {
+    ro opaque any = opaque_callback()
+    invoke(reads, opaque)
+    invoke(opaque, reads)
+    invoke()
+}
+"#;
+        let module = crate::parser::parse(source).expect("pack signatures parse");
+        let sig = crate::sig_registry::SigRegistry::build_base(&module);
+        let mut errors = Vec::new();
+        crate::strict_effects::begin_test_root_warnings(&module.name);
+        CapabilityCtx::build(&module, &sig).check_module(&module, &mut errors);
+        let warnings = crate::strict_effects::take_test_root_warnings(&module.name);
+        let db_diagnostics: Vec<_> = errors.iter().chain(&warnings).filter(|diag| {
+            diag.message.contains("requires effect `Db`")
+        }).collect();
+        let db_calls: Vec<_> = db_diagnostics.iter().map(|diag| {
+            &source[diag.span.start..diag.span.end]
+        }).collect();
+        assert_eq!(db_calls, ["invoke(reads, opaque)", "invoke(opaque, reads)"]);
+        if crate::strict_effects::strict_effects_enabled() {
+            assert!(warnings.is_empty());
+            assert!(db_diagnostics.iter().all(|diag| {
+                diag.message.contains("E_UNDECLARED_TRANSITIVE_EFFECT")
+            }));
+        }
+        let unknown_args: Vec<_> = errors.iter().filter(|diag| {
+            diag.message.contains("cannot determine the effect row")
+        }).map(|diag| &source[diag.span.start..diag.span.end]).collect();
+        assert_eq!(unknown_args, ["opaque", "opaque"]);
     }
 
     #[test]
