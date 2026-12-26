@@ -99,10 +99,10 @@ an empty row. An undeclared direct effect is an error. An undeclared
 transitive effect is an error with `--strict-effects`. A sequential call
 does not require a transitive marker declaration. The compiler still
 checks the owner required by `SameThread` (D493). In a function
-value's type, the row specifies a minimum under
-[D448](decisions/04-effects.md#current-d448). At a fiber boundary the
-minimum rule has one exception: a function value passes only from a
-slot that forbids both `Exclusive` and `SameThread` (D493).
+value's type, a closed row sets the upper bound for ordinary effects
+under [D448](decisions/04-effects.md#current-d448). At a fiber boundary,
+D493 also requires proof of a compatible owner or explicit exclusions
+of the relevant marker effects.
 
 A `#thread(new)` entry allows direct calls only. A function value cannot
 represent it. Returning a resource preserves its owner (D493, D441).

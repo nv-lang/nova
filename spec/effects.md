@@ -216,12 +216,12 @@ header.
 
 ## Effects in function types
 
-A slot for a function value lists the required minimum effects. A value
-can fill that slot if it declares every effect the slot requires and
-the rest of the signature is compatible. An empty effect list on the
-slot accepts any effect list. Storing or passing the function preserves
-its effect obligations. The checker applies those obligations at the
-call. Use `forbid` to restrict which effects may run in a block.
+A closed function type lists the allowed ordinary effects. A compatible
+function can use any subset of that list. For example, `fn() Db -> int`
+accepts a pure function or a function that uses `Db`. A function that
+uses `Clock` exceeds that upper bound. An empty closed row admits only
+pure functions. Calls through the slot use the row in its type. Use
+`forbid` to restrict which effects may run in a block.
 [D448](decisions/04-effects.md#current-d448) · [D63](decisions/04-effects.md#current-d63)
 
 ### Restricting effects
@@ -274,9 +274,9 @@ effect produces a warning. You can suppress it with `#allow_transit`
 or with `transit_effects = "off"` in `nova.toml`. In
 `--strict-effects` mode, an undeclared transitive effect produces
 `E_UNDECLARED_TRANSITIVE_EFFECT`. This check also applies to private
-functions. The mode still applies the minimum rule for function slots;
-at a fiber boundary a function slot also needs an explicit
-`forbid Exclusive SameThread` (D493).
+functions. The upper bound for function slots applies in both modes.
+At a fiber boundary D493 separately checks owner compatibility and
+marker exclusions, such as `forbid Exclusive SameThread`.
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D448](decisions/04-effects.md#current-d448)
 

@@ -327,9 +327,3 @@ The program prints these lines.
 ```
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
-
-[D514](decisions/02-types.md#current-d514). During traversal from the receiver through the input parameters, the first free reserved name introduces a parameter of its category. Explicit parameters are visible from the start. The result and body do not introduce ordinary type parameters.
-
-[D515](decisions/02-types.md#current-d515). A hidden concrete result exposes its declared protocol bound and its effect row. The caller must declare the effects required when using that bound under D530.
-
-[D524](decisions/03-syntax.md#current-d524). Write an attribute’s named argument as `name: value`. The colon identifies the parameter of the attribute declaration.
