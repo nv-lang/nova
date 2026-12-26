@@ -24003,6 +24003,38 @@ impl<'a> TypeCheckCtx<'a> {
                             ty: actual, effects, declaration,
                         });
                     }
+                    // Read the original slot here: an explicit substitution
+                    // has already removed its row variable from the expanded type.
+                    if let Some(slot) = self.static_pack_function_row(&param.ty) {
+                        let shared_rows: HashSet<_> = slot.iter().filter_map(effect_name)
+                            .filter(|name| callee_gs.get(name).is_some_and(is_row_var))
+                            .collect();
+                        if shared_rows.len() == 1 {
+                            let name = shared_rows.into_iter().next().unwrap();
+                            let bound = &callee_gs[&name].forbid;
+                            if shared_subst.contains_key(&name) {
+                                // The function door checks the bound before inference,
+                                // but an explicit argument has substituted it away.
+                                for pos in positions.iter().filter(|_| !bound.is_empty()) {
+                                    let Some(row) = &pos.effects else { continue };
+                                    let residual = effect_row_residual(row, &slot, |variable| variable == name);
+                                    let forbidden = forbidden_row_found(std::slice::from_ref(bound), &residual);
+                                    if !forbidden.is_empty() {
+                                        errors.push(Diagnostic::new(format!(
+                                            "[E_EFFECT_ROW_FORBID_BOUND] shared row `{name}` forbids effect(s) `{}` (D493)",
+                                            forbidden.join(", "),
+                                        ), pos.argument_span).with_note_at("static pack declared here", param.span));
+                                    }
+                                }
+                            } else if let Some(rows) = positions.iter()
+                                .map(|pos| pos.effects.as_deref()).collect::<Option<Vec<_>>>()
+                            {
+                                let actual = known_pack_effects(rows);
+                                let residual = effect_row_residual(&actual, &slot, |variable| variable == name);
+                                shared_subst.insert(name, effect_row_argument(residual, func.span));
+                            }
+                        }
+                    }
                     if call_id.is_set() {
                         let signature = StaticPackSignature::build(callee, &positions, Some(&shared_subst));
                         let written_name = match &func.unwrap_turbofish().kind {

@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 0
+// EXPECT_STDOUT 0
+// EXPECT_STDOUT 42
+module standalone.pos_d529_shared_row
+type Db effect { fn get() -> int }
+type Clock effect { fn tick() -> int }
+type Handler alias fn() E -> int
+fn db() Db -> int => Db.get()
+fn clock() Clock -> int => Clock.tick()
+fn pure() -> int => 0
+fn shared[E effects](funcs ...Handler[E]) E -> int {
+    mut total = 0
+    for f in funcs { total += f() }
+    total
+}
+fn separate(funcs ...Handler[E]) funcs.effects -> int {
+    mut total = 0
+    for f in funcs { total += f() }
+    total
+}
+type WithDb alias fn() Db E -> int
+fn shared_fixed[E effects](funcs ...WithDb[E]) Db E -> int {
+    mut total = 0
+    for f in funcs { total += f() }
+    total
+}
+
+fn main() Io {
+    with Db = effect Db { get() -> int => 40 }, Clock = effect Clock { tick() -> int => 2 } {
+        println(shared[Db Clock](pure, db, clock))
+        println(shared(pure, db, clock))
+        println(shared(clock, db, pure))
+        println(separate(pure, db, clock))
+        println(shared(pure))
+        println(shared())
+        println(shared_fixed(db, clock))
+    }
+}
