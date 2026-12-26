@@ -83,6 +83,8 @@ with a suggested correction (D241).
 | `type Choice enum First(int) \| Second(str)` | Named sum type |
 | `type Numeric set int \| f64` | Type set for bounds |
 
+A record, a record variant or a named tuple can declare each field name only once. Different variants may share a field name.
+
 [D17](decisions/02-types.md#current-d17) · [D52](decisions/02-types.md#current-d52) ·
 [D215](decisions/02-types.md#current-d215) ·
 [D310](decisions/02-types.md#current-d310) · [D406](decisions/02-types.md#current-d406).
@@ -742,5 +744,3 @@ when any contiguous storage will do.
 > local variable, a field or a function result with `E7301`.
 
 [Conversion rules and executable examples](conversions.md).
-
-[D216](decisions/02-types.md#current-d216). Reach a typed pointer’s pointee with the glued postfix `*.`, with one star per pointer level. The pointer’s own methods use a plain dot. Writing a pointee field or calling a mutable method requires a mutable pointer.

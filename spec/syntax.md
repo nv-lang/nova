@@ -591,6 +591,8 @@ When a field and its source variable share a name, write that name
 once. Shorthand can appear alongside explicit fields, as in
 `Entry { key, value, source: "example" }` (D52).
 
+Each field name in the declaration must be unique.
+
 In a pattern, `key: name` binds the field `key` to the name `name`.
 Use `..` when omitting fields, as required by D486 §3. The condition
 after `if` is checked after the pattern matches.
@@ -2357,7 +2359,3 @@ specified separately. [Report fields and programmatic access](effects.md#failure
   - <a id="type-sets"></a>[Type sets](protocols.md#type-sets)
 - <a id="contracts"></a>[Contracts](contracts.md#preconditions-and-postconditions)
   - <a id="verification"></a>[Verification](contracts.md#verification)
-
-[D414](decisions/06-concurrency.md#current-d414). A test body remains a root for installing handlers and using `detach`. An unhandled effect from a call or a direct operation in that body still produces an undeclared-effect warning, or an error under `--strict-effects`.
-
-[D519](decisions/03-syntax.md#current-d519). Membership uses the right-hand receiver’s method and requires a Boolean result. D84 governs ambiguous argument modes, and D296 governs chained comparisons.
