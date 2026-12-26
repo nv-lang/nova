@@ -396,9 +396,26 @@ before updating from 0.1.15.
 
 ## [0.1.14] - 2026-12-11
 
+See [Upgrading](docs/dev/oracle-release-notes-v0.1.14.md#upgrading) for
+callback contracts, recursive variants and Linux linker requirements.
+
 ### Changed
 
-- Effects in a `forbid` block and in a `#forbid` file attribute are separated
+- **Breaking:** Oracle infers `Exclusive` from captured state and checks
+  callbacks at fiber boundaries. Both competitors in `race2` must exclude
+  `Exclusive`. The `NOVA_EXCLUSIVE` and `NOVA_FIBER_INDIRECT` switches
+  no longer control checking.
+- **Breaking:** Supply type arguments for generic protocols in value positions.
+  Use a concrete implementation instead of a generic protocol literal.
+- **Breaking:** Oracle represents sums by value, including concrete generic instances,
+  `Option` payloads and `Vec` elements (D477, D488, D507). Recursive variants
+  need explicit `indirect` where their payload would otherwise have infinite
+  size. `NOVA_KILL_A4=1` restores the previous representation.
+- **Breaking:** The `std.concurrency.nvchan` property setters follow the one-name rule
+  (D84, D117): `SelectArms.set_arm_at(i, v)` is the fluent writer
+  `arm_at(i, v) -> @` of the reader `arm_at(i)`, and `SelectRecv.set_pos`
+  with `SelectSend.set_pos` are `pos(v) -> @`. The old names are gone.
+- **Breaking:** Effects in a `forbid` block and in a `#forbid` file attribute are separated
   by a space, not a comma: `forbid Net Fs Db { ... }`, `#forbid Net Fs`
   (D63 amendment). A comma in that list is now a compile error with a hint
   naming the replacement; code written as `forbid Net, Db { ... }` must be
@@ -418,10 +435,8 @@ before updating from 0.1.15.
   for each compilation profile. On the Canopus stand a private function
   edit rebuilt 2 of 91 objects instead of 91. Returning to either warm
   profile reused all 91 objects. Ownership checks share a constructor index.
-- Oracle represents sums by value, including concrete generic instances,
-  `Option` payloads and `Vec` elements (D477, D488, D507). Recursive variants
-  need explicit `indirect` where their payload would otherwise have infinite
-  size. `NOVA_KILL_A4=1` restores the previous representation.
+- Atomic updates on `AtomicIntCell` and `AtomicBoolCell` no longer require a
+  mutable receiver.
 - Literal memory orders passed to `AtomicInt.load` and `AtomicInt.store`
   reuse the existing runtime ABI without allocating.
 
@@ -435,13 +450,18 @@ before updating from 0.1.15.
   the built-in `Channel` -- 15-30% faster (plan 244, step 3). Freezes
   are not gone: one class is fixed below, another stays open (registry
   221.1, fibers left in DISPATCHED: 3 of 300 runs under load).
-- The `std.concurrency.nvchan` property setters follow the one-name rule
-  (D84, D117): `SelectArms.set_arm_at(i, v)` is the fluent writer
-  `arm_at(i, v) -> @` of the reader `arm_at(i)`, and `SelectRecv.set_pos`
-  with `SelectSend.set_pos` are `pos(v) -> @`. The old names are gone.
 
 ### Fixed
 
+- A type alias can use its target's constructors. An alias's own methods and
+  constructors take precedence over target members of the same name.
+- Explicit method type arguments no longer bypass effect checks. Receiving a
+  function through a channel or matching it inside `Option` keeps its signature.
+- A `select` with no enabled arms takes its default when present. A parked
+  value-only select reports an error when all its channels close.
+- Cancelling the first semaphore waiter can unblock queued callers without
+  another release. A failed timer setup in `Condvar.wait_for` no longer
+  tries to acquire a mutex the caller still owns.
 - `nova test`, `nova test-build` and `nova build` keep their temporary files
   in a private directory of their own process, `<16 random hex>-nova_tests`
   under `TMPDIR` (`TEMP` on Windows, `/tmp` by default), mode `0700`. Until
@@ -573,17 +593,11 @@ before updating from 0.1.15.
   message (`once_call_once_body_cancelled`, 20 of 20 runs, now 20 of 20
   passing).
 
-### Announced for 0.1.15
+### Added
 
-- The behaviour of `supervised` is unchanged in 0.1.14: a final
-  expression that produces a value is evaluated after all children have
-  joined, and when a wait is cancelled in the block's own body the called
-  layer still runs its code after that wait. The drafts of D414 (variant
-  B) and D442 (case 2) published with this release describe the runtime
-  rework of 0.1.15, not this release: there the whole body, the final
-  expression included, is evaluated before the children are joined, and a
-  cancel is thrown straight out of the wait for the owner and the child
-  alike.
+- Generic functions can propagate callback effects through `[E effects]`.
+  Use `forbid Exclusive` on a callback type or `[E forbid Exclusive]` on a
+  row parameter to require callbacks safe for execution in another fiber.
 
 ## [0.1.13] - 2026-12-06
 
