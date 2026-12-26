@@ -342,7 +342,7 @@ fn Checker mut @type_closure_arg(c Node, row FnRow, at int, recv_t TyId, pre []T
         @report_first_leaf_of(kids, CLOSURE_ARG_NEEDS_FN_MSG)
         return
     }
-    ro p = @ctx.fns.params[fd.param_off + at].type_id
+    ro p = @callable_arg_want(@ctx.fns.params[fd.param_off + at].type_id, c)
     if !is_ty(p) || @ctx.tys.kind_of(p) != TypeKind.TkFn {
         @report_first_leaf_of(kids, CLOSURE_ARG_NEEDS_FN_MSG)
         return

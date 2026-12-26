@@ -104,19 +104,31 @@ fn Checker mut @judge_qualified_payload(e Node, kids []Node, vt Token, vrow Vari
 /// there is no second table to disagree with.
 fn Checker @is_known_variant(name str) -> bool => @variants_named_here(name).1 >= 1
 
-/// Resolve an absolute selection in the declaring file of a handed body.
-/// Other heads retain ordinary lookup. Never guess a relative module path.
-#realtime nogc
-fn Checker @head_type_as_imported(name str) -> TyId {
-    ro id = @selected_types.find(name)
-    if id < 0 { return no_ty() }
-    ty_of_decl(@ctx, DeclId(id))
+/// Keep the token slice so the caller can check the original file in a joined unit.
+type SelectedType {
+    spelling str /// Local spelling at the import site.
+    decl DeclId /// Public type selected by that import.
+    previous int /// Prior selection of this spelling, or -1.
 }
 
-/// Bind a handed file's type selections once. Own declarations shadow imports.
-fn selected_types_in(file Node, ctx Ctx, own bool) -> NameTable {
-    mut table = TypeSelections { names: NameTable.new(NamespaceId.NsDefs) }
-    if own { return table.names }
+/// Resolve a selection at the use site without scanning unrelated names.
+fn Checker @head_type_as_imported(head Node) -> TyId {
+    mut link = @selected_types.first(expr_leaf_name(head))
+    mut found = no_ty()
+    while link >= 0 {
+        ro item = @selected_types.items[link]
+        link = item.previous
+        if !@in_handed_body() && !@alias_in_file(head, item.spelling) { continue }
+        ro ty = ty_of_decl(@ctx, item.decl)
+        if is_ty(found) && found != ty { return no_ty() }
+        found = ty
+    }
+    found
+}
+
+/// Bind absolute type selections once. Own declarations shadow imports.
+fn selected_types_in(file Node, ctx Ctx) -> TypeSelections {
+    mut table = TypeSelections { names: NameTable.new(NamespaceId.NsDefs), items: []SelectedType.new() }
     for d in file_decls(file) {
         if d.kind_of() == NodeKind.ImportDecl {
             index_type_selection(d, ctx, table)
@@ -127,11 +139,18 @@ fn selected_types_in(file Node, ctx Ctx, own bool) -> NameTable {
         if dk.len() < 2 || dk[1].kind_of() != NodeKind.LeafNode { continue }
         table.names.put(leaf_text(dk[1]), -1)
     }
-    table.names
+    table
 }
 
 /// Index under construction for one declaring file.
-type TypeSelections { names NameTable }
+type TypeSelections {
+    names NameTable /// Last selection by local name.
+    items []SelectedType /// Selection chains in source order.
+}
+
+/// Return the index of the last selection or -1.
+#realtime nogc
+fn TypeSelections @first(name str) -> int => @names.find(name)
 
 /// Register only public types selected by an absolute brace import.
 fn index_type_selection(imp Node, ctx Ctx, mut table TypeSelections) -> () {
@@ -165,7 +184,11 @@ fn index_type_selection(imp Node, ctx Ctx, mut table TypeSelections) -> () {
             // The public spelling is unchanged.
         }
         match ctx.defs.exported_type(owner, original) {
-            Some(decl) => table.names.put(local, raw_decl(decl))
+            Some(decl) => {
+                ro previous = table.first(local)
+                table.names.put(local, table.items.len())
+                table.items.push(SelectedType { spelling: local, decl, previous })
+            }
             None => {}
         }
         if i >= parts.len() { return }
@@ -200,7 +223,7 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
     }
     // A HANDED body reads the head as its own FILE does -- through the import
     // it wrote (D29) -- before the unit's last-put row answers (`@head_type_as_imported`).
-    mut head_t = @head_type_as_imported(expr_leaf_name(kids[0]))
+    mut head_t = @head_type_as_imported(kids[0])
     if !is_ty(head_t) {
         match @ctx.defs.def_of(expr_leaf_name(kids[0])) {
             None => {}

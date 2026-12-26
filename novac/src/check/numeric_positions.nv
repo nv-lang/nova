@@ -82,6 +82,8 @@ fn Checker mut @judge_value_in(e Node, want TyId, place str) -> () {
     if !is_ty(rec) && e.kind_of() == NodeKind.RecordCtor { return }
     ro have = @concrete(if is_ty(rec) { rec } else { type_of(e, @ctx, @scope, @chan) })
     if !is_ty(have) || have == want || @ctx.tys.kind_of(have) == TypeKind.TkParam { return }
+    // D55 lifts a literal with the exact underlying signature at the call site.
+    if e.kind_of() == NodeKind.ClosureLit && @callable_arg_want(want, e) == have { return }
     // A value of type `never` (D26) -- `ice(..)` in the field -- produces none.
     if is_never_ty(@ctx.tys, have) { return }
     match coerce_row(@ctx, have, want) {

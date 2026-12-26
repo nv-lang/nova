@@ -110,8 +110,9 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false,
         ret_ro: false,
         self_ty: no_ty(),
         substs: []TyId.new(),
+        shape_row: no_row(),
         inst_row: no_row(),
-        selected_types: NameTable.new(NamespaceId.NsDefs),
+        selected_types: selected_types_in(file, ctx),
         home_sums: NameTable.new(NamespaceId.NsDefs),
         ret_self: false,
     }
@@ -427,8 +428,9 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
         ret_ro: false,
         self_ty: no_ty(),
         substs,
+        shape_row: no_row(),
         inst_row: row,
-        selected_types: selected_types_in(body_file, ctx, ctx.fns.compiles_body(row)),
+        selected_types: selected_types_in(body_file, ctx),
         home_sums: if ctx.fns.compiles_body(row) {
             NameTable.new(NamespaceId.NsDefs)
         } else {

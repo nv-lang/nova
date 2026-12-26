@@ -51,7 +51,7 @@ import ../diag.{Diagnostic, ice}
 import ../sem.{Ctx, CheckOut, param_type_at, branch_children, call_callee_text, is_expr_kind, leaf_text, leaf_kind}
 import ../sem.{match_scrutinee_at, expr_leaf_name, is_value_record}
 import ../sem.{file_decls, sole_expr_of_unsafe}
-import ../sem.{slice_shape_of}
+import ../sem.{slice_shape_of, decl_fn_row, no_row}
 // Where an arm keeps its body -- the door the lowering has read for waves.
 import ../sem.{arm_body_at, array_of_lparen_at}
 import ../sem.{const_init_at}
@@ -898,6 +898,12 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
             // A TAIL `if` of a value body or an arm body is a value too: the
             // block's tail slot (`tail_at`) walks it with `arm_pos`, and the
             // statement spelling (`IfStmt`) is the one a block tail parses to.
+            ro enclosing = @shape_row
+            if kind == NodeKind.FnDecl {
+                @shape_row = decl_fn_row(n, @ctx) ?? no_row()
+            } else {
+                // Inner blocks keep the enclosing callable.
+            }
             ro ffi = kind == NodeKind.FnDecl && @extern_kw_at(children).is_some()
             ro value_if = (kind == NodeKind.IfExpr && (init_pos || arg_pos || arm_pos)) ||
                           (kind == NodeKind.IfStmt && arm_pos)
@@ -905,18 +911,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
             for c in children {
                 // D268: an `#impl(P)` binds to the declaration RIGHT AFTER it (decl_forms.nv).
                 ro impl_judged = at + 1 < children.len() && @impl_attr_judged(c, children[at + 1])
-                // STATEMENT POSITION is "a direct child of a Block" (274.5
-                // wave B5) and ARGUMENT POSITION is "a direct child of a call
-                // or a constructor field" (wave B8): both flags are computed
-                // in this ONE recursion, the same way init_pos is computed at
-                // its two call sites -- a position has a single definition.
-                //
-                // INDEX POSITION joins them (registry 1170): it is not "a
-                // child of an Index" but the child at slot 2 -- `recv`, `[`,
-                // index -- because the RECEIVER is a child too, and marking
-                // it would call `(a..b)[i]` a slice of itself. `@type_index`
-                // reads the same three slots, and the two agree by counting
-                // the same way rather than by remembering each other.
+                // Only immediate children of a block are statements.
+                // Index and argument positions are likewise direct child slots.
                 @walk(c, impl_judged: impl_judged, stmt_pos: kind == NodeKind.Block, extern_sig: ffi,
                       // AN ORDINARY ELEMENT OF `[a, b]` IS AN ARGUMENT
                       // POSITION TOO (registry #TBD): `.of(...)`'s own
@@ -989,6 +985,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                                  at == children.len() - 1))
                 at += 1
             }
+            @shape_row = enclosing
             @loop_depth = depth_before
         }
     }

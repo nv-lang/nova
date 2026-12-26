@@ -30,6 +30,7 @@ import ../builtins.{TypeKind}
 import ../sem.{is_arg_node, arg_expr_of, identity_slots, generic_names, CalleeTarget}
 import ../types.{no_ty, is_ty, TyId}
 import ../sem.{type_admits, call_arg_at}
+import ../sem.{Ctx}
 
 /// The LOCAL step of the free-call door: `true` when the name is a bound
 /// local and this door answered for the call (a decision or a refusal by
@@ -46,12 +47,31 @@ fn Checker mut @type_local_call(e Node, kids []Node, cname str) -> bool {
     // The failed initializer already reported the cause. A poisoned binding
     // shadows outer functions but has no signature to inspect.
     if !is_ty(t) { return true }
-    if @ctx.tys.kind_of(t) != TypeKind.TkFn {
+    // A NEWTYPE over a function type is called THROUGH that function type
+    // (D52 call-through, the one newtype kind that forwards an operation):
+    // `h(req)` with `h Handler`. The signature is the representation's, read
+    // by one door -- and only a NEWTYPE's: the name stays its own type
+    // everywhere else (`Handler` is never handed out as `fn(..)`).
+    ro fn_t = if @ctx.tys.kind_of(t) == TypeKind.TkFn { t } else { fn_behind_newtype(@ctx, t) }
+    if !is_ty(fn_t) {
         @reject_first_leaf_of(kids,
             "this value is not a function -- `${cname}` is bound to a non-function type, and only a function value is callable")
         return true
     }
-    return @type_callable_value(e, kids, t, cname)
+    return @type_callable_value(e, kids, fn_t, cname)
+}
+
+/// The expectation a written argument of a callable value meets at its
+/// parameter. A CLOSURE LITERAL at a parameter that is itself a newtype over
+/// a function type (`fn(next Handler) -> Handler`, D52/D55) takes the
+/// function type's own signature -- the one obvious single-wrapper lift,
+/// for a literal only (D55, amendment 2026-08-21: a variable is wrapped by
+/// the constructor alone). Every other argument meets the parameter as
+/// written, and a fn-typed VARIABLE at a `Handler` parameter is refused.
+fn Checker @callable_arg_want(want TyId, arg Node) -> TyId {
+    if arg.kind_of() != NodeKind.ClosureLit { return want }
+    ro under = fn_behind_newtype(@ctx, want)
+    if is_ty(under) { under } else { want }
 }
 
 /// A field call has the same positional ABI. Its receiver has already
@@ -103,7 +123,7 @@ fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str,
     mut argi = 0
     for c in kids {
         if !is_arg_node(c) { continue }
-        @type_arg_expecting(arg_expr_of(c), @ctx.tys.arg(t, argi))
+        @type_arg_expecting(arg_expr_of(c), @callable_arg_want(@ctx.tys.arg(t, argi), arg_expr_of(c)))
         argi += 1
     }
     @value_expect = saved_expect
@@ -121,7 +141,8 @@ fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str,
     if e.kind_of() == NodeKind.MethodCall || grouped {
         for j in 0..arity {
             ro arg = call_arg_at(kids, 1, j)
-            if !type_admits(@ctx.tys, @ctx.tys.arg(t, j), @tail_type_of(arg, TypeRead.Expression)) {
+            ro want = @callable_arg_want(@ctx.tys.arg(t, j), arg)
+            if !type_admits(@ctx.tys, want, @tail_type_of(arg, TypeRead.Expression)) {
                 @reject_first_leaf_of(kids, "this argument does not match the callable field's signature")
                 return true
             }
@@ -153,7 +174,8 @@ fn Checker mut @type_callable_value(e Node, kids []Node, t TyId, cname str,
 fn Checker mut @judge_local_args(kids []Node, t TyId, arity int) -> bool {
     ro before = @out.len()
     for j in 0..arity {
-        @judge_value_in(call_arg_at(kids, 1, j), @ctx.tys.arg(t, j), "as argument ${j + 1}")
+        ro arg = call_arg_at(kids, 1, j)
+        @judge_value_in(arg, @callable_arg_want(@ctx.tys.arg(t, j), arg), "as argument ${j + 1}")
         if @out.len() > before {
             return false
         }
@@ -162,18 +184,38 @@ fn Checker mut @judge_local_args(kids []Node, t TyId, arity int) -> bool {
 }
 
 /// A parenthesized callable is a value. Its expression owns the read and
-/// its signature supplies argument types, just as for a callable field.
+/// its signature supplies argument types, just as for a callable field. A
+/// value of a newtype over a function type is called through that function
+/// type here too (D52 call-through, as `@type_local_call` does).
 fn Checker mut @type_group_call(e Node, kids []Node) -> () {
     ro before = @out.len()
     @type_arg_expecting(kids[0], no_ty())
     // SILENT-OK: the callee expression already reported its failure.
     if @out.len() != before { return }
     ro t = @tail_type_of(kids[0], TypeRead.Expression)
-    if !is_ty(t) || @ctx.tys.kind_of(t) != TypeKind.TkFn {
+    ro fn_t = if !is_ty(t) || @ctx.tys.kind_of(t) == TypeKind.TkFn { t } else { fn_behind_newtype(@ctx, t) }
+    if !is_ty(fn_t) {
         @reject_first_leaf_of(kids, "this parenthesized value is not a function")
         return
     }
     mut args = []Node.new()
     for i in 1..kids.len() { args.push(kids[i]) }
-    ro _ = @type_callable_value(e, args, t, "", grouped: true)
+    ro _ = @type_callable_value(e, args, fn_t, "", grouped: true)
+}
+
+/// The FUNCTION TYPE a newtype is declared over (D52 call-through), or no
+/// type: `type Handler fn(ServerRequest) -> ServerResponse` answers its
+/// representation; anything else answers for itself.
+///
+/// ONE level, by the TERM: the name above the function type is not erased
+/// (`Handler` is not `fn(..)`, and `type Mid Handler` is not callable), and
+/// the question is asked where the call goes through the VALUE -- the local
+/// call door. A value of the newtype is laid out as its function type
+/// (`c_layout`), so the call reads the same fn/env pair.
+fn fn_behind_newtype(ctx Ctx, t TyId) -> TyId {
+    if !is_ty(t) { return no_ty() }
+    if ctx.tys.kind_of(t) != TypeKind.TkNewtype || ctx.tys.arg_count(t) != 1 { return no_ty() }
+    ro under = ctx.tys.arg(t, 0)
+    if ctx.tys.kind_of(under) != TypeKind.TkFn { return no_ty() }
+    under
 }

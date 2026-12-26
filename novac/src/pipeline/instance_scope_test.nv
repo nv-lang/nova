@@ -210,3 +210,15 @@ type Outer {\n c Ctr\n}\nfn main() {\n ro o = Outer { c: Ctr { n: 0 } }\n printl
     ro (d1, _) = compile_to_c(src.replace("ro o =", "mut o ="), decls)
     assert(d1.len() == 0, messages(d1))
 }
+
+test "generic local annotations use declaration slots only inside their body" {
+    ro src = "fn echo_value[T](v T) -> T {\n    ro result T = v\n    result\n}\nfn gather[T](v T) -> []T {\n    mut out []T = []T.new()\n    out.push(echo_value(v))\n    out\n}\nfn main() {\n    ro xs = gather(42)\n    println(xs[0])\n}\n"
+    ro (ds, c) = compile_to_c(src, vec_std())
+    assert(ds.len() == 0 && c != "", messages(ds))
+    ro leak = "fn id[T](x T) -> T => x\nfn main() {\n ro v T = 42\n println(v)\n}\n"
+    ro (bad, empty) = compile_to_c(leak, vec_std())
+    assert(messages(bad).contains("no type named `T`") && empty == "", messages(bad))
+    ro wrong = "fn bad[T](x T) -> T {\n ro v T = 42\n v\n}\nfn main() { println(bad(\"s\")) }"
+    ro (mismatch, out) = compile_to_c(wrong, vec_std())
+    assert(mismatch.len() > 0 && out == "", "concrete substitution must check the initializer")
+}

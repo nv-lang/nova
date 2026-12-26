@@ -109,6 +109,12 @@ fn Checker mut @record_newtype_ctor(e Node, kids []Node, type_id TyId) -> () {
     } else {
         // Another type than the newtype itself: the representation rule below.
     }
+    // A newtype over a FUNCTION type constructs the same way (D52):
+    // `Handler(fn(req ServerRequest) -> ServerResponse { ... })`. The walk
+    // typed the literal against this door's own expectation -- the
+    // representation, a whole `fn(..) -> ..` term -- so the comparison below
+    // is by that term, and a DIFFERENT newtype over the same function type is
+    // not admitted: the name is the type (D52, the reverse-coercion rule).
     if is_ty(args[0].type_id) && args[0].type_id != representation_of(@ctx, type_id) {
         @report_first_leaf_of(kids,
             "outside the subset: this argument is not the newtype's representation")

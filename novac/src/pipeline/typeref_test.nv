@@ -151,3 +151,92 @@ test "D27: a fixed annotation is kept in every carrier and compiled inline" {
     ro (ok, _) = compile_to_c("fn first(xs []int) -> int => xs[0]\nfn main() {\n println(first([1, 2]))\n}", std)
     assert(ok.len() == 0, messages(ok))
 }
+
+test "D52 call-through: a newtype over a function type is constructed and called through its value" {
+    // The canon's own carrier (02-types.md D52, `type Handler fn(..)`, and
+    // spec_tests rc6_callback_newtype): the representation is the WHOLE
+    // function type -- parameters and result -- and the name stays a type of
+    // its own over it. The constructor takes the function's value; the call
+    // `h(v)` goes through the value's fn/env pair, the same C a fn-typed
+    // local gives (the newtype is laid out as its function type).
+    ro (d, c) = compile_to_c("type Handler fn(int) -> int\nfn call(h Handler, v int) -> int => h(v)\nfn main() {\n ro h = Handler(fn(x int) -> int => x + 1)\n println(call(h, 41))\n}", std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains(")->fn"), c)
+    assert(c.contains("->env"), c)
+    // A parenthesized value is called through the same way.
+    ro (g, gc) = compile_to_c("type Handler fn() -> int\nfn main() {\n ro h = Handler(fn() -> int => 7)\n println((h)())\n}", std_decls())
+    assert(g.len() == 0, messages(g))
+    assert(gc.contains(")->fn"), gc)
+}
+
+test "D52/D55: a closure literal lifts into the newtype at a parameter of a function value" {
+    // `Middleware.new(fn(next Handler) -> Handler => ..)`: the literal is
+    // written against the FUNCTION type, and its own parameter is the
+    // newtype. `next(41)` inside the body is the call-through; the literal
+    // handed to `run` meets `Handler` by the one obvious single-wrapper
+    // lift (D55), typed with the function type's own signature.
+    ro (d, c) = compile_to_c("type Handler fn(int) -> int\nfn go(run fn(Handler) -> int) -> int => run(fn(x int) -> int => x + 1)\nfn main() {\n println(go(fn(next Handler) -> int => next(41)))\n}", std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains(")->fn"), c)
+}
+
+test "D52 call-through: the name stays a type -- everything but the function type is refused by name" {
+    // A newtype over anything else is not callable: the non-function refusal.
+    ro (n, _) = compile_to_c("type Meters int\nfn call(m Meters) -> int => m(1)\nfn main() {\n println(1)\n}", std_decls())
+    assert(n.len() >= 1, messages(n))
+    assert(messages(n).contains("is bound to a non-function type"), messages(n))
+    // ONE level, by the term: a newtype over the newtype is not the function
+    // type either.
+    ro (mid, _) = compile_to_c("type Handler fn(int) -> int\ntype Mid Handler\nfn call(m Mid) -> int => m(1)\nfn main() {\n println(1)\n}", std_decls())
+    assert(mid.len() >= 1, messages(mid))
+    assert(messages(mid).contains("is bound to a non-function type"), messages(mid))
+    // CONTROL: the same declarations WITHOUT the call are clean -- the refusal
+    // is the call door's, not the declaration's.
+    ro (ok, _) = compile_to_c("type Handler fn(int) -> int\ntype Mid Handler\nfn main() {\n println(1)\n}", std_decls())
+    assert(ok.len() == 0, messages(ok))
+    // The arity and the argument types are the FUNCTION TYPE's own.
+    ro (ar, _) = compile_to_c("type Handler fn(int) -> int\nfn call(h Handler) -> int => h(1, 2)\nfn main() {\n println(1)\n}", std_decls())
+    assert(ar.len() >= 1, messages(ar))
+    assert(messages(ar).contains("the local function value's signature takes 1"), messages(ar))
+    ro (ty, _) = compile_to_c("type Handler fn(int) -> int\nfn call(h Handler) -> int => h(\"x\")\nfn main() {\n println(1)\n}", std_decls())
+    assert(ty.len() >= 1, messages(ty))
+    assert(messages(ty).contains("stands as argument 1"), messages(ty))
+    // TWO newtypes over ONE function type are two types (D52, the
+    // reverse-coercion rule): neither constructs the other, and neither
+    // stands where the other is expected. No ice on either.
+    ro (rewrapped, _) = compile_to_c("type Handler fn(int) -> int\nfn main() {\n ro h = Handler(fn(x int) -> int => x)\n ro again = Handler(h)\n println(1)\n}", std_decls())
+    assert(rewrapped.len() >= 1, messages(rewrapped))
+    assert(messages(rewrapped).contains("E_NEWTYPE_CTOR_SELF"), messages(rewrapped))
+    assert(!messages(rewrapped).contains("internal compiler error"), messages(rewrapped))
+    ro (two, _) = compile_to_c("type One fn(int) -> int\ntype Two fn(int) -> int\nfn take(t Two, v int) -> int => t(v)\nfn main() {\n ro o = One(fn(x int) -> int => x)\n println(take(o, 1))\n}", std_decls())
+    assert(two.len() >= 1, messages(two))
+    assert(messages(two).contains("this argument's type is not the one"), messages(two))
+    assert(!messages(two).contains("internal compiler error"), messages(two))
+}
+
+test "D52 calls a function newtype through the receiver and checks the signature" {
+    ro head = "type Handler fn(int) -> int\nfn Handler @apply(n int) -> int => "
+    ro tail = "\nfn main() {\n ro h = Handler(fn(x int) -> int => x + 1)\n println(h.apply(8))\n}"
+    ro (ds, c) = compile_to_c("${head}@(n)${tail}", std_decls())
+    assert(ds.len() == 0 && c.contains("novac_field_"), messages(ds))
+    ro (bad, out) = compile_to_c("${head}@(false)${tail}", std_decls())
+    assert(messages(bad).contains("does not match") && out == "", messages(bad))
+}
+
+test "D52/D55: a declared function can take a literal at a nominal callback parameter" {
+    ro head = "type Handler fn(int) -> int\nfn run(h Handler) -> int => h(41)\nfn main() {\n"
+    ro (ds, c) = compile_to_c("${head} println(run(fn(x int) -> int => x + 1))\n}", std_decls())
+    assert(ds.len() == 0 && c.contains(")->fn"), messages(ds))
+    ro (bad, out) = compile_to_c("${head} println(run(fn(x int) -> bool => true))\n}", std_decls())
+    assert(bad.len() > 0 && out == "", messages(bad))
+}
+
+test "D52/D55: method lookup lifts the matching literal but not a typed variable" {
+    ro head = "type Handler fn(int) -> int\ntype Router { v int }\nfn Router @apply(h Handler) -> int => h(@v)\n"
+    ro src = "${head}fn main() {\n ro r = Router { v: 4 }\n println(r.apply(fn(x int) -> int => x + 1))\n}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0 && c.contains(")->fn"), messages(ds))
+    ro neg = "${head}fn run(r Router, f fn(int) -> int) -> int => r.apply(f)\nfn main() {\n println(1)\n}"
+    ro (bad, out) = compile_to_c(neg, std_decls())
+    assert(bad.len() > 0 && out == "", messages(bad))
+}

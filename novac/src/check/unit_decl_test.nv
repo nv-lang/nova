@@ -11,10 +11,24 @@ test "a unit declaration leaves a named function intact" {
     assert(diagnose(src) == 0, diagnose_first_msg(src))
 }
 
-test "a function representation belongs to its newtype" {
+test "a function representation belongs to its newtype (D52)" {
+    // The front pin CONVERTED: until the call-through wave this declaration
+    // was refused as a newtype over a composite type. The tail `fn(int) -> int`
+    // is read WHOLE by the reference door, and the name stays a type of its
+    // own over it. An empty parameter list is the same form -- no identifier
+    // stands behind the name, and it is not a record.
     ro src = "module m\ntype Callback fn(int) -> int\nfn next(i int) -> int => i\n"
-    assert(diagnose(src) == 1, diagnose_first_msg(src))
-    assert(diagnose_first_msg(src) == composite_repr_msg(false), diagnose_first_msg(src))
+    assert(diagnose(src) == 0, diagnose_first_msg(src))
+    assert(diagnose_first_msg(src) != composite_repr_msg(false), diagnose_first_msg(src))
+    ro unit_tail = "module m\ntype Stop fn()\nfn next(i int) -> int => i\n"
+    assert(diagnose(unit_tail) == 0, diagnose_first_msg(unit_tail))
+    // An undeclared name in the RESULT of the function type is the
+    // declaration's one sentence, as a parameter name is.
+    ro res = "module m\ntype Cb fn() -> Nmbr\n"
+    assert(diagnose(res) == 1, diagnose_first_msg(res))
+    assert(diagnose_first_msg(res).contains("undeclared type name"), diagnose_first_msg(res))
+    assert(diagnose_first_msg(res).contains("`Nmbr`"), diagnose_first_msg(res))
+    assert(!diagnose_first_msg(res).contains("over a composite type"), diagnose_first_msg(res))
 }
 
 test "an alias over a composite type is named as an alias, not as a newtype" {

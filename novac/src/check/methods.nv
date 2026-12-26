@@ -131,7 +131,7 @@ fn key_fully_typed(key []ArgSpec) -> bool {
 /// The key is TYPED since E2-b3 M1, so the lookup narrows an overload set by
 /// the argument types and modes; what it cannot narrow is a real D84 tie,
 /// refused in the verdict below.
-fn Checker mut @record_method_callee(e Node, kids []Node, recv_t TyId) -> () {
+fn Checker mut @record_method_callee(e Node, kids []Node, recv_t TyId, arg_row FnRow) -> () {
     if kids.len() < 3 {
         return
     } else {
@@ -144,6 +144,7 @@ fn Checker mut @record_method_callee(e Node, kids []Node, recv_t TyId) -> () {
         // the binding, and its refusal needs it to name which rule failed.
         Leaf(t) => {
             mut key = @method_call_key(kids, recv_t)
+            @lift_callback_args(kids, 3, 1, arg_row, key)
             ro exact = @local_method_lookup(kids[0], t.text, key)
             match exact {
                 FnUnknown => @judge_method_lookup(e, t, key, @method_view_lookup(t.text, key), true)
@@ -727,7 +728,7 @@ fn Checker mut @type_method_call(e Node) -> () {
         // the receiver's type. That is two answers to one question, the
         // shape plan 196 exists to remove, and it is why the mangling door
         // had to be two doors. Same lookup door the diagnostics use.
-        @record_method_callee(e, kids, recv_t)
+        @record_method_callee(e, kids, recv_t, arg_row)
         // D227 rule 2: a bare literal argument now takes the type of the
         // parameter the binding gave it (and rule 3 judges its range).
         @adapt_literal_args(e, kids, 3, 1)

@@ -37,7 +37,7 @@ import ../lower.{no_local}
 /// The indirect call: cast, fn read, env, then the written arguments in
 /// slot order through the one bound-args door (a local has no defaults).
 fn Emitter mut @emit_local_call(e Node, kids []Node, t TyId) -> () {
-    if kids[0].kind_of() == NodeKind.Paren {
+    if kids[0].kind_of() == NodeKind.Paren || kids[0].kind_of() == NodeKind.SelfExpr {
         @emit_field_call(e, kids, t)
         return
     } else {

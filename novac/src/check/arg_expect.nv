@@ -22,7 +22,7 @@ module novac.check
 import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind}
 import ../sem.{FnRow, raw_row, slot_binding_in, branch_children}
-import ../sem.{ArgSpec, bind_slot_of, slot_is_required}
+import ../sem.{ArgSpec, bind_slot_of, slot_is_required, call_arg_at}
 import ../types.{TyId, no_ty, is_ty}
 
 /// The type arguments the CALL'S POSITION fixes: for each type parameter of
@@ -84,8 +84,9 @@ fn Checker @param_expect(row FnRow, at int, pre []TyId) -> TyId {
 /// typing names why it does not fit.
 fn Checker mut @type_arg_expecting(c Node, want TyId) -> () {
     if c.kind_of() == NodeKind.ClosureLit {
-        if is_ty(want) && @ctx.tys.kind_of(want) == TypeKind.TkFn {
-            @type_closure_lit(c, want)
+        ro signature = @callable_arg_want(want, c)
+        if is_ty(signature) && @ctx.tys.kind_of(signature) == TypeKind.TkFn {
+            @type_closure_lit(c, signature)
         } else if is_ty(@chan.type_if_known(c.id_of())) {
             // SILENT-OK: the ARGUMENT door already typed this literal with the
             // full inference (`@type_closure_arg`, E2-b3) -- a generic method's
@@ -124,4 +125,21 @@ fn Checker @method_ids(row FnRow, expect TyId, shape []ArgSpec) -> []TyId {
         ids[slot] = t
     }
     ids
+}
+
+/// D55 changes the lookup key only for a literal whose exact signature
+/// matches a single nominal wrapper. Its closure body still uses the fn term.
+fn Checker @lift_callback_args(kids []Node, from int, offset int, row FnRow, mut key []ArgSpec) -> () {
+    if raw_row(row) < 0 { return }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    for i in offset..key.len() {
+        ro arg = key[i]
+        if !is_ty(arg.type_id) || @ctx.tys.kind_of(arg.type_id) != TypeKind.TkFn { continue }
+        ro slot = if arg.name == "" { i } else { @named_arg_slot(row, key, i) }
+        if slot < 0 || slot >= fd.param_cnt { continue }
+        ro want = @ctx.fns.params[fd.param_off + slot].type_id
+        if fn_behind_newtype(@ctx, want) != arg.type_id { continue }
+        if call_arg_at(kids, from, i - offset).kind_of() != NodeKind.ClosureLit { continue }
+        key[i] = ArgSpec { type_id: want, cls: arg.cls, name: arg.name, lit: arg.lit }
+    }
 }

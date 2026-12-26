@@ -134,7 +134,7 @@ fn payload_name_of(pj Node) -> str {
 /// nothing, and check judges the duplicate. Payload type names resolve through
 /// the registry as it stands at the call: a payload naming a type not yet
 /// registered is skipped, as it always was.
-fn register_sum_variants(c Node, mut types []TypeDef, mut defs DefTable,
+fn register_sum_variants(c Node, home str, mut types []TypeDef, mut defs DefTable,
                          mut variant_rows []VariantDef, mut payload_types []TyId,
                          mut payload_names []str,
                          mut variant_names NameTable, mut tys Interner) -> () {
@@ -154,7 +154,9 @@ fn register_sum_variants(c Node, mut types []TypeDef, mut defs DefTable,
     }
     if skids[1].kind_of() != NodeKind.LeafNode { return }
     ro sname = leaf_text(skids[1])
-    ro sum_decl = defs.type_decl(sname) ?? no_decl()
+    ro sum_decl = if home == "" { defs.type_decl(sname) ?? no_decl() } else {
+        defs.declared_type(home, sname, true) ?? no_decl()
+    }
     if !is_decl(sum_decl) { return }
     if raw_decl(sum_decl) >= types.len() { return }
     ro srow = types[raw_decl(sum_decl)]
@@ -365,7 +367,8 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
     for d in decls {
         for c in file_decls(d) {
             if c.kind_of() != NodeKind.SumDecl { continue }
-            register_sum_variants(c, types, defs, variant_rows, payload_types, payload_names, variant_names, tys)
+            register_sum_variants(c, module_dotted(d), types, defs, variant_rows, payload_types,
+                                  payload_names, variant_names, tys)
         }
     }
     // THE TYPE BOUNDARY IS FIXED HERE, beside the name boundary, because the two
@@ -628,7 +631,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
             // ONE door for the file's own sums and the handed ones (the loop
             // after `harvest_types` above): the variants of a sum are
             // registered by `register_sum_variants`, whichever side declared it.
-            register_sum_variants(c, types, defs, variant_rows, payload_types, payload_names, variant_names, tys)
+            register_sum_variants(c, "", types, defs, variant_rows, payload_types, payload_names, variant_names, tys)
         } else if k == NodeKind.FnDecl {
             ro fk = branch_children(c)
             if fk.len() < 2 { continue }

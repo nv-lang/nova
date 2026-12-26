@@ -360,10 +360,16 @@ fn DefTable mut @read_as(home str) -> () {
 /// Resolve only a public type from the module selected by the import.
 #realtime nogc
 export fn DefTable @exported_type(home str, name str) -> Option[DeclId] {
+    @declared_type(home, name, false)
+}
+
+/// Look up a declaration in its defining module, including private sums during collection.
+#realtime nogc
+fn DefTable @declared_type(home str, name str, include_private bool) -> Option[DeclId] {
     if home == "" { return None }
     mut i = @first_def(name)
     while i >= 0 {
-        if @home_at(i) == home && !@is_private(i) {
+        if @home_at(i) == home && (include_private || !@is_private(i)) {
             match @def_at(i).target {
                 DefType(id) => return Some(id)
                 DefConst(_) | DefFn(_) => {}

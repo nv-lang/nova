@@ -50,12 +50,13 @@ import ../names.{DeclId, no_decl, is_decl}
 export type ReprSpec value {
     under_decl DeclId /// the representation's DECLARATION -- this door has no type table, and a name resolves to a declaration first (wave B8)
     is_alias bool /// `type Row alias int` -- the same type under a second name
-    is_ptr bool /// `type CDbHandle *()`, `type Buf *u8`, `type MutBuf *mut int` (D214): a newtype over a POINTER. `under_decl` is not set: a pointer declares nothing, and its term is interned by `fill_newtype_term`
+    is_ptr bool /// Pointer representation without a named declaration.
+    is_fn bool /// `type Handler fn(ServerRequest) -> ServerResponse` (D52): a newtype over a FUNCTION type, read whole by `ty_of_type_ref` -- parameters and result, the name kept as its own type
 }
 
 /// D214 accepts a pointer to a named type or unit, with optional outer parentheses.
 /// Check the entire representation so aliases, generics and extra components stay distinct.
-export fn is_ptr_repr_tail(kids []Node) -> bool {
+fn is_ptr_repr_tail(kids []Node) -> bool {
     if kids.len() < 4 || !kids[1].is_ident() { return false }
     ro parens = is_leaf_kind(kids[2], TokenKind.LParen)
     ro last = if parens { kids.len() - 1 } else { kids.len() }
@@ -66,6 +67,22 @@ export fn is_ptr_repr_tail(kids []Node) -> bool {
     if at >= last { return false }
     if kids[at].is_ident() { return at + 1 == last }
     at + 2 == last && is_leaf_kind(kids[at], TokenKind.LParen) && is_leaf_kind(kids[at + 1], TokenKind.RParen)
+}
+
+/// Is the written representation of a NEWTYPE a function type (D52):
+/// `type Handler fn(ServerRequest) -> ServerResponse`, the `fn` word right
+/// after the declared name and its parameter list opening behind it. The
+/// parser keeps the whole type flat (type_ref.nv), so the tail is read by the
+/// one reference door every signature position uses.
+///
+/// Only the NEWTYPE: an `alias` word before the tail answers FALSE, because an
+/// alias resolves to a DECLARATION and a function type has none -- that form
+/// keeps its refusal. A modifier between the name and the tail is not read
+/// either: the composite refusal names it.
+fn is_fn_repr_tail(kids []Node) -> bool {
+    if kids.len() < 4 || !kids[1].is_ident() { return false }
+    // Generic heads need a parameter environment in the representation reader.
+    is_leaf_kind(kids[2], TokenKind.KwFn) && is_leaf_kind(kids[3], TokenKind.LParen)
 }
 
 /// WHAT a `type` declaration IS, read from the TREE alone.
@@ -91,6 +108,10 @@ export fn shape_of_decl(decl Node) -> DeclShape {
     // `type CDbHandle *()` and `type Hnd(*())`: a pointer tail IS a newtype
     // (D214), read before the loop can call its punctuation a record's trivia.
     if is_ptr_repr_tail(branch_children(decl)) { return DeclShape.ShapeNewtype }
+    // `type Handler fn(int) -> int`, and `type Stop fn()` too: the tail is a
+    // function type, not a name (D52). The loop below calls the second one a
+    // record -- no identifier stands behind the declared name.
+    if is_fn_repr_tail(branch_children(decl)) { return DeclShape.ShapeNewtype }
     for c in branch_children(decl) {
         if c.kind_of() == NodeKind.Field { return DeclShape.ShapeRecord }
         if !c.is_ident() { continue }
@@ -192,7 +213,14 @@ export fn shape_of_record_decl(decl Node) -> RecordShape {
 fn repr_of_decl(decl Node, defs DefTable) -> Option[ReprSpec] {
     // A POINTER is read as the representation (D214).
     if is_ptr_repr_tail(branch_children(decl)) {
-        return Some(ReprSpec { under_decl: no_decl(), is_alias: false, is_ptr: true })
+        return Some(ReprSpec { under_decl: no_decl(), is_alias: false, is_ptr: true, is_fn: false })
+    }
+    // A FUNCTION type is the representation (D52): read WHOLE, parameters and
+    // result, and the declared name stays a type of its own over it. Like a
+    // pointer it declares nothing, so the collector reads the reference at the
+    // tail's own slot (`fill_newtype_term`, harvest.nv).
+    if is_fn_repr_tail(branch_children(decl)) {
+        return Some(ReprSpec { under_decl: no_decl(), is_alias: false, is_ptr: false, is_fn: true })
     }
     // A COMPOSITE representation is not read at all (registry 1514): its
     // first identifier is not the type it names, and check refuses it.
@@ -235,12 +263,15 @@ fn repr_of_decl(decl Node, defs DefTable) -> Option[ReprSpec] {
         }
     }
     if !is_decl(under) { return None }
-    Some(ReprSpec { under_decl: under, is_alias: marks_alias, is_ptr: false })
+    Some(ReprSpec { under_decl: under, is_alias: marks_alias, is_ptr: false, is_fn: false })
 }
 
 /// Is the representation a type declaration writes ONE name (`type Row int`,
 /// `type Row alias Cel`)? A composite one -- `[]T`, `T[A]`, a tuple, a
-/// pointer -- is not, and novac does not read it yet (registry 1514). Until
+/// pointer, a function type -- is not, and novac does not read it here
+/// (registry 1514). The pointer and the function tail are read by their own
+/// doors (`is_ptr_repr_tail`, `is_fn_repr_tail`) before this one is asked.
+/// Until
 /// this door the representation was its FIRST identifier after the name, so
 /// `type Ids alias []Id` silently named `Id` and `alias IndexMap[str, V]` the
 /// bare head: a wrong type, not a refusal. Asked by `repr_of_decl` and by
@@ -554,3 +585,6 @@ export fn const_init_interpolates(ctx Ctx, row ConstRow) -> bool {
     if leaf_kind(t) != TokenKind.StrLit { return false }
     interp_slices(leaf_text(t)).len() > 1
 }
+
+/// Structural representations read by the full type-reference reader.
+export fn structural_repr_tail(kids []Node) -> bool => is_ptr_repr_tail(kids) || is_fn_repr_tail(kids)

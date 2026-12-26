@@ -54,3 +54,20 @@ test "a handed body's dotted head is the sum its own file imports (D29)" {
     assert(own.len() > 0)
     assert(messages(own).contains("not one of its variants"), messages(own))
 }
+
+test "selective type imports keep the defining sum despite a later namesake" {
+    mut std = std_decls()
+    std.push("module std.first\nexport type Kind enum\n    | Good\n    | Bad(str)\n")
+    std.push("module std.second\nexport type Kind enum\n    | Other\n    | Missing(str)\n")
+    ro src = "import std.first.{Kind}\nfn main() {\n ro k = Kind.Good\n println(1)\n}"
+    ro (ds, c) = compile_to_c(src, std)
+    assert(ds.len() == 0 && c != "", messages(ds))
+    mut reverse = std_decls()
+    reverse.push("module std.second\nexport type Kind enum\n    | Other\n    | Missing(str)\n")
+    reverse.push("module std.first\nexport type Kind enum\n    | Good\n    | Bad(str)\n")
+    ro (ds2, c2) = compile_to_c(src, reverse)
+    assert(ds2.len() == 0 && c2 != "", messages(ds2))
+    ro bad = "import std.first.{Kind}\nfn main() {\n ro k = Kind.Other\n println(1)\n}"
+    ro (errors, output) = compile_to_c(bad, std)
+    assert(messages(errors).contains("not one of its variants") && output == "", messages(errors))
+}

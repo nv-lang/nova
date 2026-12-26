@@ -729,7 +729,7 @@ fn Checker mut @type_free_call(e Node) -> () {
         @report_first_leaf_of(kids, "outside the subset: method calls with explicit type arguments need method specialization (E2-b3, D38)")
         return
     }
-    if kids[0].kind_of() == NodeKind.Paren {
+    if kids[0].kind_of() == NodeKind.Paren || kids[0].kind_of() == NodeKind.SelfExpr {
         @type_group_call(e, kids)
         // SILENT-OK: local_call.nv records the grouped call or reports a diagnostic.
         return
@@ -914,7 +914,8 @@ fn Checker mut @type_free_call(e Node) -> () {
             // query, and `byte_len("abc")` reached `str @byte_len()` by
             // arity alone -- accepted here, refused by the oracle, and
             // emitted as one string argument to a two-parameter function.
-            ro key = typed_free_key(kids, @ctx, @scope, @chan, @fres)
+            mut key = typed_free_key(kids, @ctx, @scope, @chan, @fres)
+            @lift_callback_args(kids, 1, 0, arg_row, key)
             match @lookup_call(cname, key, CallForm.FreeCall) {
                 FnFound(row) => {
                     ro rmark = @out.len()

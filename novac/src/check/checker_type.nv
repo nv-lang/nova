@@ -80,6 +80,7 @@ type Checker {
     /// node->row table (`decl_fn_row`) cannot answer for them: it would answer
     /// None, or worse, the row of whichever own declaration shares the id.
     inst_row FnRow
+    shape_row FnRow /// Enclosing declaration during the file shape walk.
     /// The SUMS the body's own module declares, by name -- set for a HANDED
     /// body only (a std body this unit instantiates), empty for the file's own.
     /// A bare variant name resolves to its own module's sum first, as the
@@ -87,7 +88,7 @@ type Checker {
     /// not the private `Slot` of hash_map that declares one too (registry 1678).
     /// For the file, "its own" is what `variants_named` already asks.
     home_sums NameTable
-    selected_types NameTable /// Public type selections in a handed body.
+    selected_types TypeSelections /// Public selections in the declaring source.
     /// The body being typed returns its receiver (`-> @`, D409): a bare
     /// `return` is `return @`, and the tail is a statement.
     ret_self bool

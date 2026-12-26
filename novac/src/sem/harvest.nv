@@ -315,10 +315,10 @@ fn harvest_types_pass(decls []Node, imports []RelativeModule, mut types []TypeDe
             if defs.def_of(tname).is_some() {
                 // A selected public declaration has its own identity even when
                 // another module already registered the same spelling.
-                if hidden || imports.len() == 0 { continue }
+                if hidden || (imports.len() == 0 && k != NodeKind.SumDecl) { continue }
                 ro home = module_dotted(d)
                 if defs.exported_type(home, tname).is_some() { continue }
-                mut selected = false
+                mut selected = k == NodeKind.SumDecl && home != ""
                 for m in imports {
                     if m.home == home && m.original == tname {
                         selected = true
@@ -952,8 +952,8 @@ fn handed_default(slot Option[Node]) -> Option[Node] {
 fn fill_newtype_term(c Node, owner DeclId, mut types []TypeDef, defs DefTable, mut tys Interner) -> () {
     if types[raw_decl(owner)].kind != TypeKind.TkNewtype || is_ty(types[raw_decl(owner)].ty_id) { return }
     if Some(spec) = repr_of_decl(c, defs) {
-        if spec.is_ptr {
-            // A newtype over a POINTER (D214): the tail is read by the one
+        if spec.is_ptr || spec.is_fn {
+            // A pointer or function newtype (D214, D52): the tail is read by the one
             // reference door every signature position uses, so `*()`, `*u8` and
             // `*mut T` intern here exactly as they do in a parameter.
             ro nk = branch_children(c)

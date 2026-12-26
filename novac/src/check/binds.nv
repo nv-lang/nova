@@ -143,15 +143,23 @@ fn Checker mut @type_bind_by_init(st Node) -> () {
 fn Checker mut @declared_local_type(kids []Node) -> TyId {
     if kids.len() < 5 { return no_ty() }
     mut tps = []str.new()
-    if raw_row(@inst_row) >= 0 {
-        ro fd = @ctx.fns.rows[raw_row(@inst_row)]
+    ro inst = raw_row(@inst_row) >= 0
+    ro row = if inst { @inst_row } else { @shape_row }
+    mut slots = []TyId.new()
+    if raw_row(row) >= 0 {
+        ro fd = @ctx.fns.rows[raw_row(row)]
         tps.append(@ctx.fns.tparams[fd.tparam_off..fd.tparam_off + fd.tparam_cnt])
+        if !inst {
+            // Before specialization use the same symbolic slots as signature collection.
+            for i in 0..tps.len() { slots.push(@ctx.tys.param(i)) }
+        } else {
+            // The instance already carries the concrete substitutions.
+        }
     } else {
-        // A body of the file: no generic is typed outside an instance.
+        // Outside a callable only declared types are visible.
     }
-    // The type's leaves stop before `=`: the door reads from position 2 and
-    // takes the run it recognises.
-    ty_of_type_ref(kids[..kids.len() - 2], 2, no_ty(), tps, @substs, @ctx.types, @ctx.defs, @ctx.tys)
+    ro args = if inst { @substs } else { slots }
+    ty_of_type_ref(kids[..kids.len() - 2], 2, no_ty(), tps, args, @ctx.types, @ctx.defs, @ctx.tys)
 }
 
 /// The binding WITHOUT a declared type's judgement: the initializer decides.
