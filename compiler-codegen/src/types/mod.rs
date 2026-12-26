@@ -2144,6 +2144,7 @@ fn check_module_impl(
     type_check_ctx.check_declared_record_defaults(module, &mut errors);
     // D520: the declarations of attributes and every application of them.
     env.static_function_attributes = type_check_ctx.check_declared_attributes(module, &mut errors);
+    type_check_ctx.specialize_static_pack_bodies(&env.static_function_attributes, &mut errors);
     // Dependent operands and structural overloads need the full call type.
     pending_bounds.extend(type_check_ctx.tuple_bounds.take());
     if !pending_bounds.is_empty() || !peer_bounds.is_empty() {
@@ -23959,18 +23960,9 @@ impl<'a> TypeCheckCtx<'a> {
                         });
                     }
                     if call_id.is_set() {
-                        let mut signature = StaticPackSignature::build(callee, &positions, Some(&shared_subst));
-                        let body = signature.as_mut().and_then(|signature| {
-                            match crate::alpha_rename::specialize_pack_body(callee, signature, &positions) {
-                                Ok(body) => Some(body),
-                                Err(diagnostics) => {
-                                    errors.extend(diagnostics);
-                                    None
-                                }
-                            }
-                        });
+                        let signature = StaticPackSignature::build(callee, &positions, Some(&shared_subst));
                         self.static_pack_calls.borrow_mut().insert(call_id, StaticPackCall {
-                            callee: callee.span, positions, signature, body,
+                            callee: callee.span, positions, signature, body: None,
                         });
                     }
                     continue;
@@ -28722,6 +28714,34 @@ impl<'a> TypeCheckCtx<'a> {
             _ => false,
         };
         certain.then(|| typeref_display(found))
+    }
+
+    fn specialize_static_pack_bodies(
+        &self,
+        attributes: &StaticFunctionAttributes,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let mut calls = self.static_pack_calls.borrow_mut();
+        if calls.is_empty() {
+            return;
+        }
+        let templates: HashMap<_, _> = self.sig.fn_decls.values().flatten()
+            .filter(|decl| decl.params.last().is_some_and(|param| param.is_static_pack))
+            .map(|&decl| (decl.span, decl)).collect();
+        let metadata = |position: &StaticPackPosition, query, span| {
+            self.materialize_pack_metadata(attributes, position, query, span)
+        };
+        let mut ids: Vec<_> = calls.keys().copied().collect();
+        ids.sort_unstable_by_key(|id| id.0);
+        for id in ids {
+            let call = calls.get_mut(&id).unwrap();
+            let (Some(template), Some(signature)) = (templates.get(&call.callee), &mut call.signature)
+            else { continue };
+            match crate::alpha_rename::specialize_pack_body(template, signature, &call.positions, &metadata) {
+                Ok(body) => call.body = Some(body),
+                Err(diagnostics) => errors.extend(diagnostics),
+            }
+        }
     }
 
     fn static_pack_named_value(
@@ -49489,6 +49509,8 @@ fn trial() -> int => example({supplied})
                 let mut errors = Vec::new();
                 ctx.f1_check_call(func, args, None, &GenericScope::new(), &HashMap::new(),
                                   &mut errors, id, None);
+                let attributes = ctx.check_declared_attributes(&module, &mut errors);
+                ctx.specialize_static_pack_bodies(&attributes, &mut errors);
                 assert!(errors.is_empty(), "{errors:?}");
                 let pack = ctx.static_pack_calls.borrow().get(&id).cloned().unwrap();
                 pack
@@ -49654,6 +49676,127 @@ fn main() Io -> () {
         assert_eq!(lines.next(), Some("AABBCC"), "inner break");
         assert_eq!(lines.next(), Some("AAABBBCCC"), "inner continue");
         assert_eq!(lines.next(), None, "unexpected calls");
+    }
+
+    #[test]
+    fn d528_materializes_metadata_in_specialized_bodies() {
+        let mut module = crate::parser::parse(r#"module descriptors
+type Option[T consume] enum Some(T) | None
+type Verb enum Read | Write
+#attr(fn)
+type RouteTag {
+    ro name str
+    ro verb Verb = Verb.Read
+}
+#attr(fn)
+type Extra { ro number int }
+#attr(fn, repeatable)
+type Label { ro text str }
+
+#route_tag(name: "/users")
+#extra(number: 42)
+#label(text: "first")
+#label(text: "second")
+fn users() -> int => 1
+
+#route_tag(name: "/admins", verb: Verb.Write)
+fn admins() -> int => 2
+
+fn inspect(funcs ...fn() -> int) {
+    for f in funcs {
+        ro function = f.name
+        ro route = f.attrs.required[RouteTag]
+        ro extra = f.attrs[Extra]
+        ro present = Extra in f.attrs
+        ro labels = f.attrs.all[Label]()
+        if true {
+            ro f = route
+            ro field_name = f.name
+        }
+    }
+}
+
+fn probe() { inspect(users, admins) }
+"#).unwrap();
+        crate::number_exprs::number_exprs(&mut module);
+        let mut calls = check_module_with_expr_types_ide(&module).static_pack_calls;
+        assert_eq!(calls.len(), 1);
+        let (_, call) = calls.drain().next().unwrap();
+        let body = call.body.expect("metadata reads specialize");
+        let FnBody::Block(block) = &body else { panic!("expected specialized body") };
+        let expanded = block.trailing.as_ref().expect("expected static expansion");
+        let ExprKind::Block(expanded) = &expanded.kind else { panic!("expected two position scopes") };
+        for (i, (name, path, verb)) in [("users", "/users", "Read"), ("admins", "/admins", "Write")].into_iter().enumerate() {
+            let Stmt::Expr(scope) = &expanded.stmts[i] else { panic!("expected position") };
+            let ExprKind::Block(scope) = &scope.kind else { panic!("expected position scope") };
+            let value = |index: usize| {
+                let Stmt::Let(binding) = &scope.stmts[index] else { panic!("expected binding") };
+                &binding.value.kind
+            };
+            assert!(matches!(value(1), ExprKind::StrLit(actual) if actual == name));
+            let ExprKind::RecordLit { fields, .. } = value(2) else { panic!("expected required RouteTag") };
+            assert!(matches!(&fields[0].value.as_ref().unwrap().kind, ExprKind::StrLit(actual) if actual == path));
+            let variant = &fields[1].value.as_ref().unwrap().kind;
+            assert!(matches!(variant, ExprKind::Path(parts) if parts == &["Verb", verb])
+                || matches!(variant, ExprKind::Member { name, .. } if name == verb));
+            assert!(matches!(value(3), ExprKind::Call { .. } if i == 0)
+                || matches!(value(3), ExprKind::Member { name, .. } if i == 1 && name == "None"));
+            let ExprKind::Block(presence) = value(4) else { panic!("expected membership wrapper") };
+            let Stmt::Let(presence) = &presence.stmts[0] else { panic!("expected membership result") };
+            assert!(matches!(presence.value.kind, ExprKind::BoolLit(present) if present == (i == 0)));
+            let ExprKind::Block(labels) = value(5) else { panic!("expected typed attribute sequence") };
+            let Stmt::Let(labels) = &labels.stmts[0] else { panic!("expected sequence binding") };
+            let ExprKind::ArrayLit(labels) = &labels.value.kind else { panic!("expected sequence literal") };
+            if i == 0 {
+                for (entry, expected) in labels.iter().zip(["first", "second"]) {
+                    let ArrayElem::Item(entry) = entry else { panic!("expected a label") };
+                    let ExprKind::RecordLit { fields, .. } = &entry.kind else { panic!("expected label record") };
+                    assert!(matches!(&fields[0].value.as_ref().unwrap().kind, ExprKind::StrLit(actual) if actual == expected));
+                }
+                assert_eq!(labels.len(), 2);
+            } else {
+                assert!(labels.is_empty());
+            }
+            let Stmt::Expr(shadow) = &scope.stmts[6] else { panic!("expected shadow block") };
+            let ExprKind::If { then, .. } = &shadow.kind else { panic!("expected shadow block") };
+            let Stmt::Let(field) = &then.stmts[1] else { panic!("expected ordinary field access") };
+            assert!(matches!(&field.value.kind, ExprKind::Member { name, .. } if name == "name"));
+        }
+        let signature = call.signature.unwrap();
+        let Item::Fn(template) = module.items.iter_mut().find(|item| matches!(item, Item::Fn(f) if f.name == "inspect")).unwrap()
+        else { unreachable!() };
+        template.params = signature.params;
+        template.body = body;
+        crate::number_exprs::number_exprs(&mut module);
+        if let Err(errors) = check_module(&module) {
+            panic!("specialized metadata body must type check: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn d528_distinguishes_unavailable_declaration_from_missing_attribute() {
+        let source = r#"module descriptors
+#attr(fn)
+type Tag { ro text str }
+fn untagged() -> int => 0
+fn inspect(funcs ...fn() -> int) {
+    for f in funcs {
+        ro tag = f.attrs.required[Tag]
+    }
+}
+fn probe() {
+    ro opaque fn() -> int = untagged
+    inspect(untagged)
+    inspect(opaque)
+}
+"#;
+        let mut module = crate::parser::parse(source).unwrap();
+        crate::number_exprs::number_exprs(&mut module);
+        let Err(errors) = check_module(&module) else { panic!("both invalid reads must be refused") };
+        let missing = errors.iter().find(|e| e.message.contains("untagged` is missing required attribute `Tag")).unwrap();
+        assert_eq!(&source[missing.span.start..missing.span.end], "f.attrs.required[Tag]");
+        let no_declaration = errors.iter().find(|e| e.message.contains("requires a visible named declaration for this static pack argument")).unwrap();
+        assert_eq!(&source[no_declaration.span.start..no_declaration.span.end], "opaque");
     }
 
     #[test]

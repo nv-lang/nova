@@ -192,6 +192,124 @@ fn nearest<'i>(name: &str, known: impl Iterator<Item = &'i String>) -> Option<St
 }
 
 impl<'a> TypeCheckCtx<'a> {
+    pub(super) fn materialize_pack_metadata(
+        &self,
+        attributes: &StaticFunctionAttributes,
+        position: &super::StaticPackPosition,
+        query: crate::alpha_rename::PackMetadata,
+        at: Span,
+    ) -> Result<Expr, Diagnostic> {
+        use crate::alpha_rename::PackMetadata;
+        let unavailable = || Diagnostic::new(
+            "function metadata requires a visible named declaration for this static pack argument (D528)",
+            position.argument_span,
+        ).with_note_at("metadata read here", at);
+        let declaration = position.declaration.as_ref().map(|decl| decl.span)
+            .ok_or_else(unavailable)?;
+        let PackMetadata::Attribute(key, access) = query else {
+            let name = attributes.function_name(declaration).ok_or_else(unavailable)?;
+            return Ok(Expr::new(ExprKind::StrLit(name.to_owned()), at));
+        };
+        let TypeRef::Named { path, generics, span } = key.strip_modifiers() else {
+            return Err(Diagnostic::new("an attribute key must be a declared attribute type (D520)", key.span()));
+        };
+        let attribute = if let [name] = path.as_slice() {
+            self.attribute_type_at(name, *span)
+        } else {
+            self.select_type_decl_at(path, *span)
+        }.filter(|_| generics.is_empty()).ok_or_else(|| Diagnostic::new(
+            format!("`{}` is not a visible declared attribute type (D520)", path.join(".")), *span,
+        ))?;
+        let nominal = TypeRef::Named {
+            path: vec![attribute.name.clone()], generics: Vec::new(), span: attribute.span,
+        };
+        let record = |value: &StaticAttributeValue| {
+            self.materialize_attribute_record(Some(vec![attribute.name.clone()]), &value.fields, attribute.span)
+        };
+        let read = attributes.read(declaration, attribute.span, access, at)
+            .map_err(|error| error.with_note_at("static pack argument supplied here", position.argument_span))?;
+        let value = match read {
+            StaticAttributeRead::Presence(value) => Expr::new(ExprKind::BoolLit(value), at),
+            StaticAttributeRead::One(Some(value)) if matches!(access, StaticAttributeAccess::Required) => record(value),
+            StaticAttributeRead::One(value) => {
+                let base = Expr::new(ExprKind::TurboFish {
+                    base: Box::new(Expr::new(ExprKind::Ident("Option".into()), at)),
+                    type_args: vec![nominal],
+                }, at);
+                let ctor = |name: &str| Expr::new(ExprKind::Member {
+                    obj: Box::new(base), name: name.into(),
+                }, at);
+                match value {
+                    Some(value) => Expr::new(ExprKind::Call {
+                        func: Box::new(ctor("Some")), args: vec![CallArg::Item(record(value))], trailing: None,
+                    }, at),
+                    None => ctor("None"),
+                }
+            }
+            StaticAttributeRead::All(values) => {
+                // An explicit type also gives the empty sequence its element type.
+                let name = "__d528_attr_values";
+                let array = Expr::new(ExprKind::ArrayLit(
+                    values.iter().map(|value| ArrayElem::Item(record(value))).collect::<Vec<_>>().into(),
+                ), at);
+                Expr::new(ExprKind::Block(Block {
+                    placement: None, span: at, is_unsafe: false,
+                    stmts: vec![Stmt::Let(LetDecl {
+                        thread_storage: None, mutable: false, span: at,
+                        pattern: Pattern::Ident { name: name.into(), span: at, is_mut: false, is_consume: false },
+                        ty: Some(TypeRef::Array(Box::new(nominal), at)), value: array,
+                        is_ghost: false, consume: false,
+                    })],
+                    trailing: Some(Box::new(Expr::new(ExprKind::Ident(name.into()), at))),
+                }), at)
+            }
+        };
+        Ok(value)
+    }
+
+    fn materialize_attribute_record(
+        &self,
+        constructor: Option<Vec<String>>,
+        fields: &[(String, std::sync::Arc<StaticAttributeConstant>)],
+        span: Span,
+    ) -> Expr {
+        let fields = fields.iter().map(|(name, value)| {
+            let expr = match &value.kind {
+                StaticAttributeConstantKind::Value(constant) => constant.to_literal_expr(value.span),
+                StaticAttributeConstantKind::UnitVariant { declaration, original } => {
+                    let owner = self.file_local_types.get(&declaration.file_id).and_then(|types| {
+                        types.values().find(|ty| ty.span == *declaration)
+                    });
+                    let variant = match &original.kind {
+                        ExprKind::Member { name, .. } => Some(name),
+                        ExprKind::Path(path) => path.last(),
+                        _ => None,
+                    };
+                    match (owner, variant) {
+                        (Some(owner), Some(variant)) => Expr::new(
+                            ExprKind::Path(vec![owner.name.clone(), variant.clone()]), *declaration,
+                        ),
+                        _ => original.clone(),
+                    }
+                }
+                StaticAttributeConstantKind::Record { constructor, fields } => {
+                    let constructor = constructor.clone().or_else(|| {
+                        let TypeRef::Named { path, .. } = value.ty.strip_modifiers() else { return None };
+                        Some(path.clone())
+                    });
+                    self.materialize_attribute_record(constructor, fields, value.span)
+                }
+            };
+            RecordLitField {
+                name: name.clone(), span: value.span, value: Some(expr),
+                is_spread: false, at_shorthand: false,
+            }
+        }).collect();
+        Expr::new(ExprKind::RecordLit {
+            type_name: constructor, fields, inferred_map_v: None, inferred_target_type: None,
+        }, span)
+    }
+
     /// D520. Judge the declarations of this module and every application in it.
     pub(super) fn check_declared_attributes(
         &self,

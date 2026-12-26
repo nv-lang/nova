@@ -92,12 +92,24 @@ pub fn alpha_rename(module: &mut Module) -> RebindTables {
     tables
 }
 
+pub(crate) enum PackMetadata {
+    Name,
+    Attribute(TypeRef, crate::types::StaticAttributeAccess),
+}
+
+pub(crate) type PackMetadataResolver<'a> = dyn Fn(
+    &crate::types::StaticPackPosition,
+    PackMetadata,
+    Span,
+) -> Result<Expr, crate::diag::Diagnostic> + 'a;
+
 /// Prepare a concrete D529 body using the same lexical traversal as ordinary
 /// rebinding. A cloned iteration must not retain the template's expression IDs.
 pub(crate) fn specialize_pack_body(
     template: &FnDecl,
     signature: &mut crate::types::StaticPackSignature,
     positions: &[crate::types::StaticPackPosition],
+    metadata: &PackMetadataResolver<'_>,
 ) -> Result<FnBody, Vec<crate::diag::Diagnostic>> {
     let (pack, fixed) = template.params.split_last().expect("static pack parameter");
     let mut body = template.body.clone();
@@ -122,6 +134,7 @@ pub(crate) fn specialize_pack_body(
         names,
         bindings: signature.bindings.clone(),
         positions,
+        metadata,
         loop_jumps: 0,
         errors: Vec::new(),
     });
@@ -139,6 +152,7 @@ struct PackBody<'a> {
     names: Vec<String>,
     bindings: HashMap<String, TypeRef>,
     positions: &'a [crate::types::StaticPackPosition],
+    metadata: &'a PackMetadataResolver<'a>,
     loop_jumps: usize,
     errors: Vec<crate::diag::Diagnostic>,
 }
@@ -247,6 +261,7 @@ fn rename_item(item: &mut Item, tables: &mut RebindTables) {
 /// One lexical scope.
 #[derive(Default)]
 struct Scope {
+    pack_element: Option<(String, String, usize)>,
     /// original base name → current active unique name for declarations made in
     /// THIS scope (inherited outer bindings are found by searching enclosing
     /// scopes).
@@ -617,6 +632,81 @@ impl<'t> Renamer<'t> {
         self.pack.as_mut().unwrap().errors.push(crate::diag::Diagnostic::new(message, span));
     }
 
+    fn pack_position(&self, receiver: &Expr) -> Option<usize> {
+        let ExprKind::Ident(name) = &receiver.kind else { return None };
+        let scope = self.scopes.iter().rev().find(|scope| scope.map.contains_key(name))?;
+        let (source, bound, position) = scope.pack_element.as_ref()?;
+        (source == name && scope.map.get(name) == Some(bound)).then_some(*position)
+    }
+
+    fn lower_pack_metadata(&mut self, expr: &mut Expr) -> bool {
+        use crate::types::StaticAttributeAccess as Access;
+        fn member<'a>(expr: &'a Expr, expected: &str) -> Option<&'a Expr> {
+            let ExprKind::Member { obj, name } = &expr.kind else { return None };
+            (name == expected).then_some(obj)
+        }
+        fn key(expr: &Expr) -> Option<TypeRef> {
+            fn path(expr: &Expr) -> Option<Vec<String>> {
+                match &expr.kind {
+                    ExprKind::Ident(name) => Some(vec![name.clone()]),
+                    ExprKind::Path(path) => Some(path.clone()),
+                    ExprKind::Member { obj, name } => {
+                        let mut path = path(obj)?;
+                        path.push(name.clone());
+                        Some(path)
+                    }
+                    _ => None,
+                }
+            }
+            Some(TypeRef::Named { path: path(expr)?, generics: Vec::new(), span: expr.span })
+        }
+
+        let request = if let Some(receiver) = member(expr, "name") {
+            self.pack_position(receiver).map(|pos| (pos, PackMetadata::Name))
+        } else if let Some((key_expr, attrs)) = expr.membership_operands() {
+            member(attrs, "attrs").and_then(|receiver| {
+                Some((self.pack_position(receiver)?, PackMetadata::Attribute(key(key_expr)?, Access::Presence)))
+            })
+        } else {
+            match &expr.kind {
+                ExprKind::Index { obj, index } => {
+                    let (attrs, access) = match member(obj, "required") {
+                        Some(attrs) => (attrs, Access::Required),
+                        None => (obj.as_ref(), Access::Optional),
+                    };
+                    member(attrs, "attrs").and_then(|receiver| {
+                        Some((self.pack_position(receiver)?, PackMetadata::Attribute(key(index)?, access)))
+                    })
+                }
+                ExprKind::Call { func, args, trailing: None } if args.is_empty() => {
+                    match &func.kind {
+                        ExprKind::TurboFish { base, type_args } if type_args.len() == 1 => {
+                            member(base, "all").and_then(|attrs| member(attrs, "attrs")).and_then(|receiver| {
+                                Some((self.pack_position(receiver)?,
+                                    PackMetadata::Attribute(type_args[0].clone(), Access::All)))
+                            })
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        };
+        let Some((position, mut request)) = request else { return false };
+        if let PackMetadata::Attribute(ty, _) = &mut request {
+            self.pack_substitute(Some(ty));
+        }
+        let pack = self.pack.as_mut().unwrap();
+        match (pack.metadata)(&pack.positions[position], request, expr.span) {
+            Ok(value) => *expr = value,
+            Err(error) => {
+                pack.errors.push(error);
+                expr.kind = ExprKind::UnitLit;
+            }
+        }
+        true
+    }
+
     fn lower_pack_iteration(&mut self, expr: &mut Expr) -> bool {
         let ExprKind::For { pattern, iter, body, elem_type, invariants, decreases, iter_consume } = &expr.kind
         else { return false };
@@ -672,13 +762,21 @@ impl<'t> Renamer<'t> {
             }
             prefix.push(pack_binding(element.clone(), elem_type.clone(),
                 Expr::new(ExprKind::Ident(name), element.span())));
+            self.pack.as_mut().unwrap().bindings.extend(bindings);
+            self.push_scope();
+            for statement in &mut prefix {
+                self.stmt(statement);
+            }
+            if let Pattern::Ident { name, is_mut: false, is_consume: false, .. } = element {
+                let bound = self.resolve(name).unwrap();
+                self.scopes.last_mut().unwrap().pack_element = Some((name.clone(), bound, i));
+            }
+            self.block_in_current_scope(&mut case);
+            self.pop_scope();
+            self.pack.as_mut().unwrap().bindings = shared.clone();
+
             prefix.append(&mut case.stmts);
             case.stmts = prefix;
-
-            let pack = self.pack.as_mut().unwrap();
-            pack.bindings.extend(bindings);
-            self.block(&mut case);
-            self.pack.as_mut().unwrap().bindings = shared.clone();
 
             if let Some(trailing) = case.trailing.take() {
                 case.stmts.push(Stmt::Expr(*trailing));
@@ -722,7 +820,7 @@ impl<'t> Renamer<'t> {
     fn expr(&mut self, e: &mut Expr) {
         if self.pack.is_some() {
             e.id = ExprId::UNSET;
-            if self.lower_pack_iteration(e) {
+            if self.lower_pack_iteration(e) || self.lower_pack_metadata(e) {
                 return;
             }
             if self.reads_pack(e) {
