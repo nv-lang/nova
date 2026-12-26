@@ -43268,7 +43268,7 @@ fn cap_call_arity_matches(fd: &FnDecl, args: &[CallArg]) -> bool {
     let mut required = 0usize;
     let mut variadic = false;
     for p in &fd.params {
-        if p.is_variadic {
+        if p.is_variadic || p.is_static_pack {
             variadic = true;
         } else if p.default.is_none() {
             required += 1;
@@ -44536,12 +44536,15 @@ impl<'a> CapabilityCtx<'a> {
                         // (`E -> ()`) is not an obligation of this caller —
                         // it is judged instantiated, below.
                         let has_row_var = callee.generics.iter().any(|g| g.effects_bound || !g.forbid.is_empty());
-                        if has_row_var {
+                        let has_pack = callee.params.iter().any(|param| param.is_static_pack);
+                        if has_row_var || has_pack {
                             let declared: Vec<TypeRef> = callee
                                 .effects
                                 .iter()
                                 .filter(|e| {
-                                    !effect_name(e).is_some_and(|n| {
+                                    !callee.params.iter().any(|param| {
+                                        param.is_static_pack && is_pack_effect_projection(e, &param.name)
+                                    }) && !effect_name(e).is_some_and(|n| {
                                         callee.generics.iter().any(|g| {
                                             g.name == n && (g.effects_bound || !g.forbid.is_empty())
                                         })
@@ -44643,9 +44646,6 @@ impl<'a> CapabilityCtx<'a> {
         span: Span,
         errors: &mut Vec<Diagnostic>,
     ) {
-        if !callee.generics.iter().any(is_row_var) {
-            return;
-        }
         let explicit: Option<&[TypeRef]> = match &func.kind {
             ExprKind::TurboFish { type_args, .. } if type_args.len() == callee.generics.len() => {
                 Some(type_args.as_slice())
@@ -44653,6 +44653,7 @@ impl<'a> CapabilityCtx<'a> {
             _ => None,
         };
         let Ok(bindings) = crate::argbind::bind_call_args(&callee.params, args) else { return };
+        let has_pack = callee.params.iter().any(|param| param.is_static_pack);
         // Declared order, one entry per row variable: `None` = not instantiated.
         let mut rows: Vec<Option<(Vec<TypeRef>, Span)>> = callee.generics.iter().map(|_| None).collect();
         // The rows of the values themselves, by variable name.
@@ -44669,57 +44670,88 @@ impl<'a> CapabilityCtx<'a> {
             let protocol_slot =
                 if fn_row.is_some() { None } else { self.param_protocol_slot(&param.ty, callee) };
             if fn_row.is_none() && protocol_slot.is_none() { continue; }
-            let arg_index = match binding {
+            let indices = match binding {
                 crate::argbind::ArgBinding::Positional(i) | crate::argbind::ArgBinding::Named(i) => {
-                    Some(*i)
+                    std::slice::from_ref(i)
                 }
-                _ => None,
+                crate::argbind::ArgBinding::StaticPack(indices) => indices,
+                _ => continue,
             };
-            let Some(arg) = args.get(arg_index.unwrap_or(usize::MAX)) else { continue };
-            for (gi, g) in callee.generics.iter().enumerate() {
-                if !is_row_var(g) {
-                    continue;
-                }
-                let actual = match (&fn_row, &protocol_slot) {
-                    (Some(effects), _)
-                        if effects.iter().any(|e| effect_named(e, &g.name)) =>
-                    {
-                        self.arg_fn_row(arg.expr(), state)
-                    }
-                    (_, Some((protocol, positions)))
-                        if positions.iter().any(|(var, _)| *var == gi) =>
-                    {
-                        let pos = positions.iter().find(|(var, _)| *var == gi).map(|(_, pos)| *pos);
-                        pos.and_then(|pos| self.arg_protocol_row(arg.expr(), state, protocol, pos))
-                    }
-                    _ => continue,
-                };
-                let row: Vec<TypeRef> = match explicit.and_then(|tas| tas.get(gi)) {
-                    // `call_via[Net Time](f)`: the written row may be a tuple of names.
-                    Some(TypeRef::Tuple(members, _)) => members.clone(),
-                    Some(written) => vec![written.clone()],
-                    None => match &actual {
-                        Some(found) => found.clone(),
-                        None => continue,
-                    },
-                };
-                if let Some(found) = actual {
-                    let entry = rows_actual.entry(g.name.clone()).or_default();
-                    for e in found {
-                        if !entry.iter().any(|x| effect_name(x) == effect_name(&e)) {
-                            entry.push(e);
-                        }
+            let pack_rows = param.is_static_pack.then(|| {
+                indices.iter().filter_map(|&index| {
+                    let arg = args.get(index)?;
+                    Some((arg, self.value_fn_row(arg.expr(), state)))
+                }).collect::<Vec<_>>()
+            });
+            if let Some(pack_rows) = &pack_rows {
+                if callee.effects.iter().any(|effect| is_pack_effect_projection(effect, &param.name)) {
+                    // A callable slot must have a known static row at this
+                    // stage. Unknown rows cannot contribute a pure result.
+                    if let Some(row) = pack_effect_union(pack_rows.iter().map(|(_, row)| row.as_deref())) {
+                        self.check_callee_effect_rows(callee_label, &row, &row, state, span, errors);
                     }
                 }
-                let entry = rows[gi].get_or_insert_with(|| (Vec::new(), arg.expr().span));
-                for e in row {
-                    if !entry.0.iter().any(|x| {
-                        match effect_name(&e) {
-                            Some(n) => effect_named(x, &n),
-                            None => false,
+            }
+            for (position, &index) in indices.iter().enumerate() {
+                let Some(arg) = args.get(index) else { continue };
+                for (gi, g) in callee.generics.iter().enumerate() {
+                    if !is_row_var(g) {
+                        continue;
+                    }
+                    let actual = match (&fn_row, &protocol_slot) {
+                        (Some(effects), _)
+                            if effects.iter().any(|e| effect_named(e, &g.name)) =>
+                        {
+                            if let Some(rows) = &pack_rows {
+                                rows.get(position).and_then(|(_, row)| row.clone())
+                            } else {
+                                self.arg_fn_row(arg.expr(), state)
+                            }
                         }
-                    }) {
-                        entry.0.push(e);
+                        (_, Some((protocol, positions)))
+                            if positions.iter().any(|(var, _)| *var == gi) =>
+                        {
+                            let pos = positions.iter().find(|(var, _)| *var == gi).map(|(_, pos)| *pos);
+                            pos.and_then(|pos| self.arg_protocol_row(arg.expr(), state, protocol, pos))
+                        }
+                        _ => continue,
+                    };
+                    let row: Vec<TypeRef> = match explicit.and_then(|tas| tas.get(gi)) {
+                        // `call_via[Net Time](f)`: the written row may be a tuple of names.
+                        Some(TypeRef::Tuple(members, _)) => members.clone(),
+                        Some(written) => vec![written.clone()],
+                        None => match &actual {
+                            Some(found) if param.is_static_pack => {
+                                let fixed = fn_row.as_deref().unwrap_or_default();
+                                found.iter().filter(|effect| {
+                                    !effect_name(effect).is_some_and(|name| fixed.iter().any(|excluded| {
+                                        effect_named(excluded, &name)
+                                            && !callee.generics.iter().any(|formal| formal.name == name && is_row_var(formal))
+                                    }))
+                                }).cloned().collect()
+                            }
+                            Some(found) => found.clone(),
+                            None => continue,
+                        },
+                    };
+                    if let Some(found) = actual {
+                        let entry = rows_actual.entry(g.name.clone()).or_default();
+                        for e in found {
+                            if !entry.iter().any(|x| effect_name(x) == effect_name(&e)) {
+                                entry.push(e);
+                            }
+                        }
+                    }
+                    let entry = rows[gi].get_or_insert_with(|| (Vec::new(), arg.expr().span));
+                    for e in row {
+                        if !entry.0.iter().any(|x| {
+                            match effect_name(&e) {
+                                Some(n) => effect_named(x, &n),
+                                None => false,
+                            }
+                        }) {
+                            entry.0.push(e);
+                        }
                     }
                 }
             }
@@ -44743,6 +44775,9 @@ impl<'a> CapabilityCtx<'a> {
                         *arg_span,
                     ));
                 }
+            }
+            if has_pack && !callee.effects.iter().any(|effect| effect_named(effect, &g.name)) {
+                continue;
             }
             // D493 §4: `[E forbid X]` forbids the conditional inheritance
             // of the marker X — a callee whose row variable forbids it
@@ -48756,6 +48791,50 @@ fn row_of_type_arg(a: &TypeRef) -> Option<Vec<TypeRef>> {
         TypeRef::Named { .. } => Some(vec![a.clone()]),
         TypeRef::Tuple(members, _) => Some(members.clone()),
         _ => None,
+    }
+}
+
+fn is_pack_effect_projection(ty: &TypeRef, pack_name: &str) -> bool {
+    matches!(ty, TypeRef::Named { path, generics, .. }
+        if path.as_slice() == [pack_name, "effects"] && generics.is_empty())
+}
+
+fn pack_effect_union<'a>(positions: impl IntoIterator<Item = Option<&'a [TypeRef]>>) -> Option<Vec<TypeRef>> {
+    positions.into_iter().try_fold(Vec::new(), |row, position| {
+        Some(union_rows(row, position?.to_vec()))
+    })
+}
+
+#[cfg(test)]
+mod static_pack_row_tests {
+    use super::*;
+
+    fn effect(name: &str) -> TypeRef {
+        TypeRef::Named { path: vec![name.into()], generics: vec![], span: Span::dummy() }
+    }
+
+    #[test]
+    fn d530_pack_effect_union_is_independent_of_position_order() {
+        let rows = [vec![], vec![effect("Db")], vec![effect("Db"), effect("Time")]];
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let union = pack_effect_union(order.map(|i| Some(rows[i].as_slice()))).unwrap();
+            let names: Vec<_> = union.iter().filter_map(effect_name).collect();
+            assert_eq!(names, ["Db", "Time"]);
+        }
+        assert!(pack_effect_union([]).unwrap().is_empty());
+        assert!(pack_effect_union([None]).is_none());
+    }
+
+    #[test]
+    fn d530_projection_requires_pack_binding_and_exact_member() {
+        let projection = |path: &[&str]| TypeRef::Named {
+            path: path.iter().map(|name| (*name).into()).collect(),
+            generics: vec![],
+            span: Span::dummy(),
+        };
+        assert!(is_pack_effect_projection(&projection(&["funcs", "effects"]), "funcs"));
+        assert!(!is_pack_effect_projection(&projection(&["funcs", "effects"]), "other"));
+        assert!(!is_pack_effect_projection(&projection(&["funcs", "attrs"]), "funcs"));
     }
 }
 
