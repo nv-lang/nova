@@ -92,6 +92,69 @@ pub fn alpha_rename(module: &mut Module) -> RebindTables {
     tables
 }
 
+/// Prepare a concrete D529 body using the same lexical traversal as ordinary
+/// rebinding. A cloned iteration must not retain the template's expression IDs.
+pub(crate) fn specialize_pack_body(
+    template: &FnDecl,
+    signature: &mut crate::types::StaticPackSignature,
+    positions: &[crate::types::StaticPackPosition],
+) -> Result<FnBody, Vec<crate::diag::Diagnostic>> {
+    let (pack, fixed) = template.params.split_last().expect("static pack parameter");
+    let mut body = template.body.clone();
+    let mut reserved = template.params.iter().map(|p| p.name.clone()).collect();
+    match &body {
+        FnBody::Expr(e) => collect_names_expr(e, &mut reserved),
+        FnBody::Block(b) => collect_names_block(b, &mut reserved),
+        FnBody::External => return Ok(body),
+    }
+    let mut tables = RebindTables::default();
+    let mut renamer = Renamer::new(&mut tables, reserved);
+    renamer.push_scope();
+    for p in &template.params {
+        renamer.declare_raw(&p.name);
+    }
+    let names = signature.params[fixed.len()..].iter_mut().map(|param| {
+        param.name = renamer.fresh(&param.name);
+        param.name.clone()
+    }).collect();
+    renamer.pack = Some(PackBody {
+        name: pack.name.clone(),
+        names,
+        bindings: signature.bindings.clone(),
+        positions,
+        loop_jumps: 0,
+        errors: Vec::new(),
+    });
+    match &mut body {
+        FnBody::Expr(e) => renamer.expr(e),
+        FnBody::Block(b) => renamer.block_in_current_scope(b),
+        FnBody::External => unreachable!(),
+    }
+    let errors = renamer.pack.take().unwrap().errors;
+    if errors.is_empty() { Ok(body) } else { Err(errors) }
+}
+
+struct PackBody<'a> {
+    name: String,
+    names: Vec<String>,
+    bindings: HashMap<String, TypeRef>,
+    positions: &'a [crate::types::StaticPackPosition],
+    loop_jumps: usize,
+    errors: Vec<crate::diag::Diagnostic>,
+}
+
+fn pack_block(stmts: Vec<Stmt>, span: Span) -> Block {
+    Block { placement: None, stmts, trailing: None, span, is_unsafe: false }
+}
+
+fn pack_binding(pattern: Pattern, ty: Option<TypeRef>, value: Expr) -> Stmt {
+    let span = pattern.span();
+    Stmt::Let(LetDecl {
+        thread_storage: None, mutable: false, pattern, ty, value, span,
+        is_ghost: false, consume: false,
+    })
+}
+
 fn rename_item(item: &mut Item, tables: &mut RebindTables) {
     match item {
         Item::Fn(f) => {
@@ -212,6 +275,7 @@ struct Renamer<'t> {
     /// unique name by [`Renamer::declare`] — see there.
     nested_self_read: bool,
     tables: &'t mut RebindTables,
+    pack: Option<PackBody<'t>>,
 }
 
 impl<'t> Renamer<'t> {
@@ -222,6 +286,7 @@ impl<'t> Renamer<'t> {
             reserved,
             nested_self_read: false,
             tables,
+            pack: None,
         }
     }
 
@@ -374,10 +439,16 @@ impl<'t> Renamer<'t> {
     }
 
     fn stmt(&mut self, s: &mut Stmt) {
+        if let Some(pack) = &mut self.pack {
+            if matches!(s, Stmt::Break { .. } | Stmt::Continue(_)) {
+                pack.loop_jumps += 1;
+            }
+        }
         match s {
             Stmt::Let(d) => {
                 // R3: the RHS sees the PREVIOUS binding — rename it first.
                 self.expr(&mut d.value);
+                self.pack_substitute(d.ty.as_mut());
                 // [M-consume-rebind-nested-block-shadow]: a `consume x = expr`
                 // simple-ident rebind gets the enclosing-scope-aware path
                 // (see `declare_consume`); every other pattern shape keeps the
@@ -404,6 +475,7 @@ impl<'t> Renamer<'t> {
             }
             Stmt::Const(d) => {
                 self.expr(&mut d.value);
+                self.pack_substitute(d.ty.as_mut());
                 self.declare_raw(&d.name.clone());
             }
             Stmt::Expr(e) => self.expr(e),
@@ -525,7 +597,147 @@ impl<'t> Renamer<'t> {
 
     // ── expressions ───────────────────────────────────────────────────────
 
+    fn pack_substitute(&self, ty: Option<&mut TypeRef>) {
+        if let (Some(pack), Some(ty)) = (&self.pack, ty) {
+            *ty = crate::types::subst_typeref(ty, &pack.bindings);
+        }
+    }
+
+    fn reads_pack(&self, expr: &Expr) -> bool {
+        let (Some(pack), ExprKind::Ident(name)) = (&self.pack, &expr.kind) else {
+            return false;
+        };
+        name == &pack.name
+            && self.scopes.iter().enumerate().rev().find_map(|(depth, scope)| {
+                scope.map.get(name).map(|bound| depth == 0 && bound == name)
+            }) == Some(true)
+    }
+
+    fn pack_error(&mut self, message: &str, span: Span) {
+        self.pack.as_mut().unwrap().errors.push(crate::diag::Diagnostic::new(message, span));
+    }
+
+    fn lower_pack_iteration(&mut self, expr: &mut Expr) -> bool {
+        let ExprKind::For { pattern, iter, body, elem_type, invariants, decreases, iter_consume } = &expr.kind
+        else { return false };
+        if !self.reads_pack(iter) {
+            return false;
+        }
+        let (index, element) = match pattern {
+            Pattern::Tuple(parts, _) if parts.len() == 2 => (Some(&parts[0]), &parts[1]),
+            Pattern::Ident { .. } | Pattern::Wildcard(_) => (None, pattern),
+            _ => {
+                self.pack_error("a static pack loop expects an element or an index and element (D529)", pattern.span());
+                return true;
+            }
+        };
+        if !invariants.is_empty() || decreases.is_some() || *iter_consume {
+            self.pack_error("contracts and consume iteration on static packs are not implemented (D529)", expr.span);
+            return true;
+        }
+
+        let span = expr.span;
+        let pack = self.pack.as_ref().unwrap();
+        let size = pack.names.len();
+        let jumps_before = pack.loop_jumps;
+        let position_bindings = pack.positions.iter().map(|pos| pos.bindings.clone()).collect::<Vec<_>>();
+        let names = pack.names.clone();
+        let shared = pack.bindings.clone();
+        if size == 0 {
+            expr.kind = ExprKind::Block(pack_block(Vec::new(), span));
+            return true;
+        }
+
+        // Every position has a separate checked scope and a literal index.
+        let mut cases = Vec::with_capacity(size);
+        for (i, (name, bindings)) in names.into_iter().zip(position_bindings).enumerate() {
+            let mut case = body.clone();
+            let mut prefix = Vec::new();
+            if let Some(index) = index {
+                let value = Expr::new(ExprKind::IntLit(i as i64), index.span());
+                match index {
+                    Pattern::Ident { name, is_mut: false, is_consume: false, span } => {
+                        prefix.push(Stmt::Const(ConstDecl {
+                            doc: None, doc_attrs: Vec::new(), is_export: false,
+                            name: name.clone(), ty: None, value, span: *span,
+                            file_private: false, is_lazy_ro: false,
+                        }));
+                    }
+                    Pattern::Wildcard(_) => {}
+                    _ => {
+                        self.pack_error("the static pack index is an immutable binding (D529)", index.span());
+                        return true;
+                    }
+                }
+            }
+            prefix.push(pack_binding(element.clone(), elem_type.clone(),
+                Expr::new(ExprKind::Ident(name), element.span())));
+            prefix.append(&mut case.stmts);
+            case.stmts = prefix;
+
+            let pack = self.pack.as_mut().unwrap();
+            pack.bindings.extend(bindings);
+            self.block(&mut case);
+            self.pack.as_mut().unwrap().bindings = shared.clone();
+
+            if let Some(trailing) = case.trailing.take() {
+                case.stmts.push(Stmt::Expr(*trailing));
+            }
+            cases.push(case);
+        }
+
+        if self.pack.as_ref().unwrap().loop_jumps == jumps_before {
+            let stmts = cases.into_iter().map(|case| {
+                Stmt::Expr(Expr::new(ExprKind::Block(case), span))
+            }).collect();
+            expr.kind = ExprKind::Block(pack_block(stmts, span));
+            return true;
+        }
+
+        // If a body can jump, keep the original loop target around the
+        // expanded scopes. The control value is just the ordinal.
+        let ordinal = self.fresh("__pack_ordinal");
+        let cases = cases.into_iter().enumerate().map(|(i, case)| {
+            let cond = Expr::new(ExprKind::Binary {
+                op: BinOp::Eq,
+                left: Box::new(Expr::new(ExprKind::Ident(ordinal.clone()), span)),
+                right: Box::new(Expr::new(ExprKind::IntLit(i as i64), span)),
+            }, span);
+            Stmt::Expr(Expr::new(ExprKind::If {
+                cond: Box::new(cond), then: case, else_: None,
+            }, span))
+        }).collect();
+        let int = |i| Box::new(Expr::new(ExprKind::IntLit(i), span));
+        expr.kind = ExprKind::For {
+            pattern: Pattern::Ident { name: ordinal, span, is_mut: false, is_consume: false },
+            iter: Box::new(Expr::new(ExprKind::Range {
+                start: Some(int(0)), end: Some(int(size as i64)), inclusive: false,
+            }, span)),
+            body: pack_block(cases, span),
+            elem_type: None, invariants: Vec::new(), decreases: None, iter_consume: false,
+        };
+        true
+    }
+
     fn expr(&mut self, e: &mut Expr) {
+        if self.pack.is_some() {
+            e.id = ExprId::UNSET;
+            if self.lower_pack_iteration(e) {
+                return;
+            }
+            if self.reads_pack(e) {
+                self.pack_error("a static pack can only be iterated, measured or forwarded (D529)", e.span);
+                return;
+            }
+            if let ExprKind::Call { func, args, trailing: None } = &e.kind {
+                if let ExprKind::Member { obj, name } = &func.kind {
+                    if name == "len" && args.is_empty() && self.reads_pack(obj) {
+                        e.kind = ExprKind::IntLit(self.pack.as_ref().unwrap().names.len() as i64);
+                        return;
+                    }
+                }
+            }
+        }
         match &mut e.kind {
             ExprKind::Ident(name) => {
                 if let Some(u) = self.resolve(name) {
@@ -594,7 +806,12 @@ impl<'t> Renamer<'t> {
                 self.expr(obj);
                 self.expr(index);
             }
-            ExprKind::TurboFish { base, .. } => self.expr(base),
+            ExprKind::TurboFish { base, type_args } => {
+                self.expr(base);
+                for ty in type_args {
+                    self.pack_substitute(Some(ty));
+                }
+            }
             ExprKind::Call { func, args, trailing } => {
                 self.expr(func);
                 for a in args {
@@ -612,7 +829,10 @@ impl<'t> Renamer<'t> {
                 self.expr(a);
                 self.expr(b);
             }
-            ExprKind::As(x, _) | ExprKind::Is(x, _) => self.expr(x),
+            ExprKind::As(x, ty) | ExprKind::Is(x, ty) => {
+                self.expr(x);
+                self.pack_substitute(Some(ty));
+            }
             ExprKind::Binary { left, right, .. } => {
                 self.expr(left);
                 self.expr(right);

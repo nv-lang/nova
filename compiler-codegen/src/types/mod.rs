@@ -1153,6 +1153,7 @@ pub struct StaticPackCall {
     /// Expanded parameters with the ordinary type bindings known at the call
     /// and the D530 projections derived from the pack.
     pub signature: Option<StaticPackSignature>,
+    pub body: Option<FnBody>,
 }
 
 #[derive(Debug, Clone)]
@@ -23958,9 +23959,18 @@ impl<'a> TypeCheckCtx<'a> {
                         });
                     }
                     if call_id.is_set() {
-                        let signature = StaticPackSignature::build(callee, &positions, Some(&shared_subst));
+                        let mut signature = StaticPackSignature::build(callee, &positions, Some(&shared_subst));
+                        let body = signature.as_mut().and_then(|signature| {
+                            match crate::alpha_rename::specialize_pack_body(callee, signature, &positions) {
+                                Ok(body) => Some(body),
+                                Err(diagnostics) => {
+                                    errors.extend(diagnostics);
+                                    None
+                                }
+                            }
+                        });
                         self.static_pack_calls.borrow_mut().insert(call_id, StaticPackCall {
-                            callee: callee.span, positions, signature,
+                            callee: callee.span, positions, signature, body,
                         });
                     }
                     continue;
@@ -49441,6 +49451,84 @@ fn probe() -> int => 0
             assert_eq!(actual, expected);
             let shared = signature.bindings.get("E").map(render_type_ref);
             assert_eq!(shared.as_deref(), (callee == "shared").then_some("(Time)"));
+        }
+    }
+
+    #[test]
+    fn d529_expands_bodies_and_checks_each_position_in_its_own_scope() {
+        for (supplied, size, jump) in [
+            ("1, \"hello\", true", 2, "if i == 0 { continue }"),
+            ("1, \"hello\", true", 2, ""),
+            ("1", 0, "if i == 0 { continue }"),
+        ] {
+            let source = format!(r#"module pack_test
+fn example(first int, rest ...U) -> int {{
+    mut count = first
+    for (i, element) in rest {{
+        ro checked U = element
+        {jump}
+        count += i
+    }}
+    if count > 0 {{
+        ro rest = [1, 2, 3]
+        count += rest.len()
+    }}
+    count + rest.len()
+}}
+fn trial() -> int => example({supplied})
+"#);
+            let mut module = crate::parser::parse(&source).unwrap();
+            let pack = {
+                let sig = crate::sig_registry::SigRegistry::build_base(&module);
+                let arena = FnDeclArena::new();
+                let ctx = TypeCheckCtx::build(&module, &arena, &sig);
+                let Item::Fn(trial) = &module.items[1] else { panic!("expected caller") };
+                let FnBody::Expr(call) = &trial.body else { panic!("expected expression body") };
+                let ExprKind::Call { func, args, .. } = &call.kind else { panic!("expected call") };
+                let id = ExprId(1);
+                let mut errors = Vec::new();
+                ctx.f1_check_call(func, args, None, &GenericScope::new(), &HashMap::new(),
+                                  &mut errors, id, None);
+                assert!(errors.is_empty(), "{errors:?}");
+                let pack = ctx.static_pack_calls.borrow().get(&id).cloned().unwrap();
+                pack
+            };
+            let signature = pack.signature.unwrap();
+            let body = pack.body.unwrap();
+            let FnBody::Block(block) = &body else { panic!("expected lowered block") };
+            let Stmt::Expr(loop_expr) = &block.stmts[1] else { panic!("expected lowered loop") };
+            if size != 0 {
+                let scopes = match &loop_expr.kind {
+                    ExprKind::Block(body) if jump.is_empty() => body,
+                    ExprKind::For { body, .. } if !jump.is_empty() => body,
+                    _ => panic!("expected lowered iteration"),
+                };
+                for (i, expected) in [(0, "str"), (1, "bool")] {
+                    let Stmt::Expr(case) = &scopes.stmts[i] else { panic!("expected iteration case") };
+                    let then = match &case.kind {
+                        ExprKind::Block(body) | ExprKind::If { then: body, .. } => body,
+                        _ => panic!("expected iteration scope"),
+                    };
+                    let Stmt::Const(index) = &then.stmts[0] else { panic!("expected literal index") };
+                    assert!(matches!(index.value.kind, ExprKind::IntLit(n) if n == i as i64));
+                    let Stmt::Let(typed) = &then.stmts[2] else { panic!("expected specialized declaration") };
+                    assert_eq!(render_type_ref(typed.ty.as_ref().unwrap()), expected);
+                }
+            } else {
+                assert!(matches!(&loop_expr.kind, ExprKind::Block(body) if body.stmts.is_empty()));
+            }
+            let Some(ExprKind::Binary { right, .. }) = block.trailing.as_ref().map(|e| &e.kind)
+            else { panic!("expected specialized length expression") };
+            assert!(matches!(right.kind, ExprKind::IntLit(n) if n == size));
+
+            let Item::Fn(example) = &mut module.items[0] else { panic!("expected template") };
+            example.body = body;
+            example.params = signature.params;
+            example.generics.clear();
+            crate::number_exprs::number_exprs(&mut module);
+            if let Err(errors) = check_module(&module) {
+                panic!("specialized body must pass ordinary checking: {errors:?}");
+            }
         }
     }
 
