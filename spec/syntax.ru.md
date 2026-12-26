@@ -1945,6 +1945,36 @@ fn main() Io -> () {
 title nextLabel
 ```
 
+### Обход полей в теле функции
+
+[D531](decisions/02-types.md#current-d531) — проект нормы. Для обхода метаданных достаточно `for f in Task.fields`. Если task имеет тип Task, `for f in task.type.fields` перечисляет те же доступные поля в порядке объявления. Перед `.type` допустимо имя переменной или параметра. Вызов сначала связывают отдельно, например `ro task = load()`. Он выполняется один раз даже при пустом обходе.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d531_syntax_example.nv -->
+
+```nova
+module standalone.d531_syntax_example
+
+type Controls { title str, status str }
+
+fn AutoField(text str) Io -> () { println(text) }
+
+fn main() Io -> () {
+    ro controls = Controls { title: "Title", status: "Status" }
+    for f in controls.type.fields {
+        AutoField(controls[f])
+    }
+}
+```
+
+Ожидаемый вывод после реализации.
+
+```text
+Title
+Status
+```
+
+Дескриптор относится к конкретному типу. Один f применим к `before[f]` и `after[f]` у двух экземпляров этого типа. Чужой владелец отклоняется при проверке. Видимость определяется в модуле объявления функции. Вложенные дескрипторы независимы. Чтение сохраняет точный тип поля, запись через дескриптор запрещена. Обычная индексация и форма `for f in T` в объявлении записи не меняются.
+
 ## Видимость и объявления модуля
 
 Другой модуль может вызвать `answer`. Вспомогательная функция `twice` доступна только в этом модуле.

@@ -1902,6 +1902,36 @@ Expected output.
 title nextLabel
 ```
 
+### Traversing fields in a function body
+
+[D531](decisions/02-types.md#current-d531) is a draft. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d531_syntax_example.nv -->
+
+```nova
+module standalone.d531_syntax_example
+
+type Controls { title str, status str }
+
+fn AutoField(text str) Io -> () { println(text) }
+
+fn main() Io -> () {
+    ro controls = Controls { title: "Title", status: "Status" }
+    for f in controls.type.fields {
+        AutoField(controls[f])
+    }
+}
+```
+
+Expected output after implementation.
+
+```text
+Title
+Status
+```
+
+A descriptor belongs to a concrete type. The same f can read `before[f]` and `after[f]` on two instances of that type. A different owner is rejected during checking. The declaring module of the function determines visibility. Nested descriptors are independent. Reads preserve the exact field type. Writes through descriptors are forbidden. Ordinary indexing and `for f in T` in record declarations are unchanged.
+
 ## Visibility and module declarations
 
 Another module can call `answer`. Its helper `twice` stays inside this module.
