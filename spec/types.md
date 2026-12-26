@@ -559,7 +559,7 @@ title nextLabel
 
 ### Traversing fields in a function body
 
-[D531](decisions/02-types.md#current-d531) is a draft. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
+[D531](decisions/02-types.md#current-d531) was accepted for implementation on 2026-12-26. Inclusion in release 0.1.20 is pending. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/d531_types_example.nv -->
 
