@@ -15,16 +15,19 @@
 
 module novac.check
 
+import ../names.{DeclId, NameTable, NamespaceId, raw_decl}
+
 import ../builtins.{BLOCKING_ATTR, caller_loc_name}
 import ../tree.{Node, NodeKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
 import ../resolve.{mode_word}
 import ../builtins.{is_derived_proto}
-import ../builtins.{TypeKind}
+import ../builtins.{TypeKind, SLICE_HEAD, UNIT_TYPE_NAME}
+import ../sem.{synthesis_gate}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
-import ../sem.{FnRow, no_row, raw_row, leaf_kind, FnDef}
-import ../sem.{ProtoSig, ParamMode, attr_arg_names, ty_source_name}
+import ../sem.{FnRow, no_row, raw_row, leaf_kind, FnDef, type_path_end, qualified_type_decl, RelativeModule}
+import ../sem.{ProtoSig, ProtoDef, ParamMode, attr_arg_names, ty_source_name, impl_type_args, decl_index_of_ty}
 import ../types.{TyId, is_ty, no_ty}
 import ../lex.{TokenKind}
 
@@ -104,6 +107,7 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
         // form does not exist, as opposed to "not read yet".
         @reject_first_leaf_of(children, IMPL_NO_PROTOCOLS_MSG)
     } else if attr_kids_name(children, IMPL_ATTR)
+              && !impl_has_type_args(children)
               && attr_args_among(children, []str.of(DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO)) {
         // `#impl(P)` (D186) -- the author's opt-in, READ ONLY FOR
         // THE PROTOCOLS THE SUBSET HONOURS: `Display` (wave B1b),
@@ -207,17 +211,32 @@ fn Checker mut @judge_impl_on_type(attr Node, decl Node) -> bool {
     ro tname = leaf_text(nk[1])
     ro t = if Some(x) = @ctx.ty_of_name(tname) { x } else { return false }
     if !is_ty(t) || (nk.len() > 2 && nk[2].kind_of() == NodeKind.Generics) { return false }
+    if impl_has_type_args(kids) { return false }
     ro names = attr_arg_names(kids)
     if names.len() == 0 { return false }
     for p in names {
-        if !impl_synthesized(p) && @ctx.protos.def_of(p).is_none() { return false }
+        if Some(pd) = @type_impl_protocol(kids[3], p) {
+            if pd.arity != 0 { return false }
+        } else if !impl_synthesized(p) { return false } else if @bound_non_protocol(kids[3], p) {
+            @reject_first_leaf_of(kids, "E_IMPL_UNKNOWN_PROTOCOL: `#impl(${p})` requires a known protocol")
+            return true
+        }
     }
+    ro site = kids[3]
     for p in names {
-        ro pd = if Some(x) = @ctx.protos.def_of(p) { x } else { continue }
+        ro pd = if Some(x) = @type_impl_protocol(kids[3], p) { x } else { continue }
+        ro imported = pd.home != @selected_types.home &&
+            (@impl_absolute_selection(site, p) >= 0 || @impl_relative_selection(site, p) >= 0)
+        ro synthesized = if Some(local) = @ctx.protos.def_of(p, None, own_only: true) {
+            impl_synthesized(p) && synthesis_gate(@ctx, @ctx.module_path, p, Some(local)) == p
+        } else {
+            ro handed Option[ProtoDef] = if imported { None } else { Some(pd) }
+            impl_synthesized(pd.name) && synthesis_gate(@ctx, pd.home, pd.name, handed) == pd.name
+        }
         for si in pd.sig_off..pd.sig_off + pd.sig_cnt {
             ro sig = @ctx.protos.sigs[si]
             if sig.name == "" { return false }
-            if Some(why) = @impl_signature_gap(p, tname, t, sig) {
+            if Some(why) = @impl_signature_gap(p, tname, t, pd, sig, synthesized) {
                 if why == "" { return false }
                 @reject_first_leaf_of(kids, why)
                 return true
@@ -247,13 +266,15 @@ fn impl_recv_code(have ParamMode, want ParamMode) -> str {
 /// contract `proto`: None when it does. An EMPTY text is "not judged" (see
 /// `@judge_impl_on_type`). One diagnostic per gap: a missing method, a wrong
 /// receiver mode, a wrong signature.
-fn Checker mut @impl_signature_gap(proto str, tname str, t TyId, sig ProtoSig) -> Option[str] {
+fn Checker mut @impl_signature_gap(proto str, tname str, t TyId, pd ProtoDef, sig ProtoSig,
+                                   synthesized bool) -> Option[str] {
     ro mark = if sig.is_static { "." } else { "@" }
     ro params = @contract_param_types(sig, t)
     ro required_sig = @sig_spelling(sig.is_static, sig.mode, params, @contract_ret(sig, t), sig.name)
     mut why_first = ""
     mut r = @first_impl_method(sig.name)
     while r >= 0 {
+        ro candidate = r
         ro fd = @ctx.fns.rows[r]
         r = @ctx.fns.own_next[r]
         if fd.target_state(@ctx.target_os) != 1 { continue }
@@ -267,16 +288,20 @@ fn Checker mut @impl_signature_gap(proto str, tname str, t TyId, sig ProtoSig) -
                 continue
             }
         }
-        if Some(gap) = @sig_gap(fd, sig, t) {
+        if Some(gap) = @sig_gap(fd, sig, t, []TyId.new()) {
             if gap == "" { return Some("") }
             if why_first != "" { continue }
             why_first = "`#impl(${proto})` on `${tname}`: `${@method_spelling(fd, t)}` provides `${sig.name}` but ${gap} -- the signature must match the contract's `${required_sig}` exactly (E_IMPL_WRONG_SIGNATURE, D186)"
         } else {
-            return None
+            ro decl = if Some(d) = @impl_method_decl(candidate) { d } else { continue }
+            ro gap = @impl_effect_gap(pd, sig, decl, []Node.new(), proto)
+            if gap == "" { return None }
+            if why_first != "" { continue }
+            why_first = gap
         }
     }
     if why_first == "" {
-        if impl_synthesized(proto) { return None }
+        if synthesized { return None }
         return Some("`#impl(${proto})` on `${tname}`: the protocol requires `${required_sig}` and this file declares no such method on `${tname}` -- novac synthesizes none of `${proto}` (E_IMPL_MISSING_METHODS, D186): write it yourself, `fn ${tname} ${mark}${sig.name}(..)`")
     }
     Some(why_first)
@@ -297,31 +322,28 @@ fn Checker mut @impl_on_fn(attr Node, decl Node) -> bool {
 /// arm keeps silent -- every contract the annotation names was verified here
 /// or refused here. False, and `@judge_attr` says what it said before.
 ///
-/// ONE POLICY for the whole list, so no name is ever dropped in silence: the
-/// annotation is this door's only when EVERY name it lists is a contract the
-/// registry holds. A derived protocol (`Display`, `Hash`, ...) -- alone or
-/// beside a contract, `#impl(P + Hash)` -- an unknown name, an empty list:
-/// the list is not judged, and the refusal stays the one `@judge_attr` gave
-/// before. A MIXED list is thus never accepted here.
-///
-/// A LANGUAGE error and not subset debt: the oracle refuses the same forms at
-/// the same place (the table of D268), so the door is `@reject_*`. Every name
-/// is looked up before any is refused.
+/// Keep the subset refusal for derived contracts and unsupported local
+/// declarations. The application path diagnoses an unresolved contract by name.
 fn Checker mut @judge_impl_on_method(attr Node, decl Node) -> bool {
     ro kids = branch_children(attr)
     ro row = if Some(r) = decl_fn_row(decl, @ctx) { r } else { return false }
     ro fd = @ctx.fns.rows[raw_row(row)]
+    ro sites = impl_contract_sites(kids)
+    if @repeat_contract(kids, sites) { return true }
+    if impl_has_type_args(kids) { return @judge_impl_application(kids, fd, sites, decl) }
     mut judged = []str.new()
+    mut contracts = []ProtoDef.new()
+    mut needs_args = false
     for p in attr_arg_names(kids) {
-        if is_derived_proto(p) {
-            return false
-        } else if @ctx.protos.def_of(p).is_some() {
-            judged.push(p)
-        } else {
-            return false
-        }
+        if is_derived_proto(p) { return false }
+        ro pd = if Some(d) = @explicit_protocol(kids[0], p) { d } else { return false }
+        if pd.arity < 0 { return false }
+        needs_args = needs_args || pd.arity > 0
+        contracts.push(pd)
+        judged.push(p)
     }
     if judged.len() == 0 { return false }
+    if needs_args { return @judge_impl_application(kids, fd, sites, decl) }
     // A free function has no type to bind. Read off the ROW and not the tree:
     // the first child of a `FnDecl` is `fn` or a modifier, never the receiver.
     if !fd.has_recv && !is_ty(fd.owner) {
@@ -332,16 +354,23 @@ fn Checker mut @judge_impl_on_method(attr Node, decl Node) -> bool {
     ro t = @bound_owner(fd)
     if !is_ty(t) { return false }
     // The name: every contract is asked before any signature is.
-    for p in judged {
-        if @required_sig_of(p, fd.name).is_none() {
+    for i in 0..judged.len() {
+        ro p = judged[i]
+        if @required_sig_in(contracts[i], fd.name).is_none() {
             @reject_first_leaf_of(kids, impl_not_method_msg(p, fd.name))
             return true
         }
     }
-    for p in judged {
+    for i in 0..judged.len() {
+        ro p = judged[i]
         // Resolved by the loop above; the placeholder is gone.
-        ro sig = if Some(s) = @required_sig_of(p, fd.name) { s } else { return false }
-        if Some(why) = @sig_gap(fd, sig, t) {
+        ro sig = if Some(s) = @required_sig_in(contracts[i], fd.name) { s } else { return false }
+        ro effect_gap = @impl_effect_gap(contracts[i], sig, decl, []Node.new(), p)
+        if effect_gap != "" {
+            @reject_first_leaf_of(kids, effect_gap)
+            return true
+        }
+        if Some(why) = @sig_gap(fd, sig, t, []TyId.new()) {
             if why == "" { return false }
             @reject_first_leaf_of(kids, impl_sig_mismatch_msg(p, @method_spelling(fd, t),
                 @sig_spelling(!fd.has_recv, @recv_mode_of(fd), @param_types_of(fd), fd.ret_id, fd.name),
@@ -351,6 +380,161 @@ fn Checker mut @judge_impl_on_method(attr Node, decl Node) -> bool {
         }
     }
     true
+}
+
+/// Test membership in this attribute without allocating a diagnostic.
+#realtime nogc
+fn contract_seen(seen NameTable, name str) -> bool => seen.find(name) >= 0
+
+/// Find the protocol names without interpreting identifiers inside arguments.
+fn impl_contract_sites(kids []Node) -> []int {
+    mut sites = []int.new()
+    mut depth = 0
+    mut expect = true
+    for i in 3..kids.len() {
+        ro k = leaf_kind(kids[i])
+        if k == TokenKind.LBracket {
+            depth += 1
+        } else if k == TokenKind.RBracket {
+            depth -= 1
+        } else if depth == 0 && expect {
+            if kids[i].ident_str().is_none() { return sites }
+            sites.push(i)
+            expect = false
+        } else {
+            expect = depth == 0 && k == TokenKind.Plus
+        }
+    }
+    sites
+}
+
+/// Plan 164 compares protocol names independently of their type arguments.
+fn Checker mut @repeat_contract(kids []Node, sites []int) -> bool {
+    mut seen = NameTable.new(NamespaceId.NsDefs)
+    for i in sites {
+        ro name = leaf_text(kids[i])
+        if contract_seen(seen, name) {
+            @reject_first_leaf_of(kids, "duplicate protocol `${name}` in #impl list")
+            return true
+        }
+        seen.put(name, 0)
+    }
+    false
+}
+
+/// Keep applications out of the name-only D186 derive reader.
+fn impl_has_type_args(kids []Node) -> bool {
+    for k in kids {
+        if leaf_kind(k) == TokenKind.LBracket || leaf_kind(k) == TokenKind.EmptyBrackets { return true }
+    }
+    false
+}
+
+/// D268/Plan 164: each list member binds its own contract arguments.
+fn Checker mut @judge_impl_application(kids []Node, fd FnDef, sites []int, decl Node) -> bool {
+    if kids.len() < 5 || leaf_kind(kids[2]) != TokenKind.LParen { return false }
+    // Keep the subset refusal for the whole list before diagnosing any member.
+    mut contracts = []ProtoDef.new()
+    mut missing = ""
+    for i in sites {
+        ro token = kids[i]
+        ro p = leaf_text(token)
+        if is_derived_proto(p) { return false }
+        ro contract = @explicit_protocol(token, p)
+        if Some(pd) = contract {
+            if pd.arity < 0 { return false }
+            contracts.push(pd)
+        } else if missing == "" {
+            missing = p
+        } else {
+            // Preserve the first unresolved name.
+        }
+    }
+    if missing != "" {
+        @reject_first_leaf_of(kids, "E_IMPL_UNKNOWN_PROTOCOL: `#impl(${missing})` requires a known protocol")
+        return true
+    }
+    if !fd.has_recv && !is_ty(fd.owner) {
+        @reject_first_leaf_of(kids, impl_on_free_fn_msg(leaf_text(kids[3]), fd.name))
+        return true
+    }
+    ro t = @bound_owner(fd)
+    if !is_ty(t) { return false }
+    mut names = []str.new()
+    for i in 0..fd.tparam_cnt {
+        names.push(@ctx.fns.tparams[fd.tparam_off + i])
+    }
+    ro bindings = @impl_argument_defs(kids)
+    ro homes = @impl_argument_homes(kids[3])
+    mut at = 3
+    for i in 0..sites.len() {
+        if at != sites[i] { return false }
+        ro p = leaf_text(kids[at])
+        ro pd = contracts[i]
+        ro arity = pd.arity
+        at += 1
+        mut args = []TyId.new()
+        if at < kids.len() && leaf_kind(kids[at]) == TokenKind.LBracket {
+            ro (end_at, parsed) = impl_type_args(kids, at, t, names, @ctx.types, @ctx.defs, bindings, homes, @ctx.tys)
+            if end_at < 0 {
+                @reject_first_leaf_of(kids, "E_IMPL_SIGNATURE_MISMATCH: malformed type argument in `#impl(${p})`")
+                return true
+            }
+            if Some(issue) = @invalid_impl_argument_effect(kids[at + 1..end_at - 1], t, names) {
+                @reject_first_leaf_of(kids, "E_IMPL_SIGNATURE_MISMATCH: ${issue} in type argument of `#impl(${p})`")
+                return true
+            }
+            at = end_at
+            args = parsed
+        }
+        if args.len() != arity {
+            @reject_first_leaf_of(kids, "E_IMPL_SIGNATURE_MISMATCH: `#impl(${p})` requires ${arity} protocol type argument(s), got ${args.len()}")
+            return true
+        }
+        for arg in args {
+            if !is_ty(arg) {
+                @reject_first_leaf_of(kids, "E_IMPL_SIGNATURE_MISMATCH: unresolved type argument in `#impl(${p})`")
+                return true
+            }
+        }
+        if at >= kids.len() { return false }
+        ro end = leaf_kind(kids[at]) == TokenKind.RParen && at == kids.len() - 1
+        if !end && leaf_kind(kids[at]) != TokenKind.Plus { return false }
+        ro sig = if Some(s) = @required_sig_in(pd, fd.name) { s } else {
+            @reject_first_leaf_of(kids, impl_not_method_msg(p, fd.name))
+            return true
+        }
+        args.push(t)
+        if Some(why) = @sig_gap(fd, sig, t, args) {
+            if why == "" { return false }
+            mut params = []TyId.new()
+            for i in 0..sig.param_cnt {
+                params.push(@applied_contract_term(sig.param_off + i, args))
+            }
+            @reject_first_leaf_of(kids, impl_sig_mismatch_msg(p, @method_spelling(fd, t),
+                @sig_spelling(!fd.has_recv, @recv_mode_of(fd), @param_types_of(fd), fd.ret_id, fd.name),
+                @sig_spelling(sig.is_static, sig.mode, params,
+                    @applied_contract_term(sig.param_off - 1, args), sig.name), why))
+            return true
+        }
+        ro arg_open = sites[i] + 1
+        ro parts = if at > arg_open { kids[arg_open + 1..at - 1] } else { kids[at..at] }
+        ro effect_gap = @impl_effect_gap(pd, sig, decl, parts, p)
+        if effect_gap != "" {
+            @reject_first_leaf_of(kids, effect_gap)
+            return true
+        }
+        if end { return true }
+        at += 1
+    }
+    false
+}
+
+/// Instantiate a marked signature term with protocol arguments and Self.
+fn Checker mut @applied_contract_term(at int, args []TyId) -> TyId {
+    ro marked = @ctx.protos.marked_params[at]
+    if !is_ty(marked) { return no_ty() }
+    @ctx.tys.subst(marked, args)
 }
 
 /// The type the method binds: the receiver's for `fn T @m`, the named owner
@@ -368,7 +552,7 @@ fn Checker @bound_owner(fd FnDef) -> TyId {
         if !fd.has_recv || fd.tparam_cnt != 1 || @ctx.tys.param_slot_of(t) != 0 { return no_ty() }
         ro bound = @ctx.fns.tbounds[fd.tparam_off]
         if @ctx.fns.tlinear[fd.tparam_off] || bound == "" { return no_ty() }
-        if !is_derived_proto(bound) && !@ctx.protos.def_of(bound).is_some() { return no_ty() }
+        if !is_derived_proto(bound) && !@ctx.protos.def_of(bound, None).is_some() { return no_ty() }
         return t
     }
     if fd.tparam_cnt == 0 { return if @ctx.tys.is_concrete(t) { t } else { no_ty() } }
@@ -396,7 +580,7 @@ fn Checker @recv_mode_of(fd FnDef) -> ParamMode =>
 /// Compared per D268: the FORM (static against instance), the receiver's mode
 /// (D209), the parameter count, every parameter type and the return type.
 /// `Self` in a CONCRETE signature is `t` (check/impl_self.nv).
-fn Checker mut @sig_gap(fd FnDef, sig ProtoSig, t TyId) -> Option[str] {
+fn Checker mut @sig_gap(fd FnDef, sig ProtoSig, t TyId, args []TyId) -> Option[str] {
     ro first = if fd.has_recv { 1 } else { 0 }
     if sig.is_static != (!fd.has_recv) {
         return Some(if sig.is_static {
@@ -419,16 +603,24 @@ fn Checker mut @sig_gap(fd FnDef, sig ProtoSig, t TyId) -> Option[str] {
     }
     for i in 0..sig.param_cnt {
         ro at = sig.param_off + i
-        ro want = @contract_term(@ctx.protos.sig_params[at], @ctx.protos.marked_params[at], t)
-        ro have = @ctx.fns.params[fd.param_off + first + i].type_id
-        if !@term_known(want, t) || !@term_known(have, t) { return Some("") }
+        ro want = if args.len() > 0 { @applied_contract_term(at, args) } else {
+            @contract_term(@ctx.protos.sig_params[at], @ctx.protos.marked_params[at], t)
+        }
+        ro have_param = @ctx.fns.params[fd.param_off + first + i]
+        ro have = have_param.type_id
+        if !is_ty(want) || !is_ty(have) { return Some("") }
+        if args.len() == 0 && (!@term_known(want, t) || !@term_known(have, t)) { return Some("") }
+        if have_param.mode != @ctx.protos.param_modes[at] {
+            return Some("parameter ${i + 1} has mode `${mode_word(have_param.mode)}` where the contract requires `${mode_word(@ctx.protos.param_modes[at])}`")
+        }
         if have != want {
             return Some("parameter ${i + 1} is `${ty_source_name(@ctx, have)}` where the contract requires `${ty_source_name(@ctx, want)}`")
         }
     }
     // The contract's return with `Self` as `t`; an EMPTY text when it stays unread.
-    ro ret = @contract_ret(sig, t)
-    if !@term_known(ret, t) || !@term_known(fd.ret_id, t) { return Some("") }
+    ro ret = if args.len() > 0 { @applied_contract_term(sig.param_off - 1, args) } else { @contract_ret(sig, t) }
+    if !is_ty(ret) || !is_ty(fd.ret_id) { return Some("") }
+    if args.len() == 0 && (!@term_known(ret, t) || !@term_known(fd.ret_id, t)) { return Some("") }
     if fd.ret_id != ret {
         return Some("the return type is `${ty_source_name(@ctx, fd.ret_id)}` where the contract requires `${ty_source_name(@ctx, ret)}`")
     }
@@ -602,8 +794,7 @@ fn stable_doc_attr(kids []Node) -> bool {
 
 /// Resolve a name once, then restrict its chain to this contract's rows.
 #realtime nogc
-fn Checker @required_sig_of(proto str, name str) -> Option[ProtoSig] {
-    ro pd = if Some(p) = @ctx.protos.def_of(proto) { p } else { return None }
+fn Checker @required_sig_in(pd ProtoDef, name str) -> Option[ProtoSig] {
     mut i = @ctx.protos.sig_names.find(name)
     while i >= pd.sig_off {
         ro sig = @ctx.protos.sigs[i]
@@ -611,4 +802,199 @@ fn Checker @required_sig_of(proto str, name str) -> Option[ProtoSig] {
         i = sig.previous
     }
     None
+}
+
+
+/// Select an exported declaration, never the first unrelated name in the pool.
+fn Checker @protocol_in(home str, name str) -> Option[ProtoDef] {
+    mut link = @contract_head(name)
+    while link >= 0 {
+        ro pd = @ctx.protos.rows[link]
+        link = pd.previous
+        if pd.home == home && pd.public { return Some(pd) }
+    }
+    None
+}
+
+/// Resolve an explicit contract in the attribute's declaring file.
+fn Checker @explicit_protocol(site Node, name str, allow_prelude bool = true) -> Option[ProtoDef] {
+    if @ctx.defs.declared_by_file(name) { return None }
+    if Some(pd) = @ctx.protos.def_of(name, Some(@selected_types.home)) { return Some(pd) }
+    mut link = @contract_head(name)
+    mut fallback Option[ProtoDef] = None
+    while link >= 0 {
+        ro pd = @ctx.protos.rows[link]
+        link = pd.previous
+        if allow_prelude && (pd.home == "" ||
+            (pd.public && (pd.home == "prelude" || pd.home.starts_with("prelude.")))) {
+            fallback = Some(pd)
+            continue
+        }
+    }
+    ro imp = @impl_absolute_selection(site, name)
+    if imp >= 0 {
+        ro item = @selected_types.protocols[imp]
+        if Some(pd) = @protocol_in(item.home, item.original) { return Some(pd) }
+        ro owner = item.home
+        if owner.starts_with("std.") && owner.byte_len() > 4 {
+            return @protocol_in(owner[4..], item.original)
+        }
+        return None
+    }
+    ro sel = @impl_relative_selection(site, name)
+    if sel >= 0 {
+        ro item = @ctx.fns.relative[sel]
+        return @protocol_in(item.home, item.original)
+    }
+    fallback
+}
+
+/// Bind bare names once for the flat attribute tokens. The type reader uses
+/// the same bindings at every depth, including generic heads and tuple members.
+fn Checker @impl_argument_defs(kids []Node) -> NameTable {
+    mut bindings = NameTable.new(NamespaceId.NsDefs)
+    for token in kids {
+        if leaf_kind(token) != TokenKind.Ident { continue }
+        ro name = leaf_text(token)
+        if Some(d) = @impl_argument_type(token, name) {
+            bindings.put(name, raw_decl(d))
+            continue
+        }
+    }
+    // Sugar has an implicit head or result that need not occur in the tokens.
+    for name in []str.of(SLICE_HEAD, UNIT_TYPE_NAME) {
+        if Some(d) = @impl_argument_type(kids[0], name) {
+            bindings.put(name, raw_decl(d))
+            continue
+        }
+    }
+    bindings
+}
+
+/// Collect module qualifiers from imports in the attribute's file.
+fn Checker @impl_argument_homes(site Node) -> []RelativeModule {
+    mut homes = []RelativeModule.new()
+    homes.push(RelativeModule { qualifier: "", site_id: -1, home: @selected_types.home, original: "" })
+    for item in @selected_types.module_imports {
+        if !@alias_in_file(site, item.token) { continue }
+        homes.push(RelativeModule { qualifier: item.token, site_id: -1, home: item.home, original: "" })
+    }
+    for item in @selected_types.protocols {
+        if !@alias_in_file(site, item.spelling) { continue }
+        homes.push(RelativeModule { qualifier: item.spelling, site_id: -1, home: item.home, original: item.original })
+    }
+    for item in @ctx.fns.relative {
+        if !@alias_in_file(site, item.qualifier) { continue }
+        homes.push(item)
+    }
+    homes
+}
+
+/// Resolve a bare type in the file that contains the attribute.
+fn Checker @impl_argument_type(site Node, name str) -> Option[DeclId] {
+    if @ctx.defs.declared_by_file(name) { return @ctx.defs.type_decl(name) }
+    ro imp = @impl_absolute_selection(site, name)
+    if imp >= 0 {
+        ro item = @selected_types.protocols[imp]
+        if Some(d) = @ctx.defs.exported_type(item.home, item.original) { return Some(d) }
+        if item.home.starts_with("std.") && item.home.byte_len() > 4 {
+            ro origin = item.home
+            return @ctx.defs.exported_type(origin[4..], item.original)
+        }
+        return None
+    }
+    mut link = @selection_head(name)
+    while link >= 0 {
+        ro item = @ctx.fns.relative[link]
+        link = @ctx.fns.selection_prev[link]
+        if !@alias_in_file(site, item.qualifier) { continue }
+        if Some(d) = @ctx.defs.exported_type(item.home, item.original) { return Some(d) }
+    }
+    @implicit_file_type(name, @selected_types.home)
+}
+
+/// Resolve a module declaration or an implicit prelude type for an attribute.
+fn Checker @implicit_file_type(name str, home str) -> Option[DeclId] {
+    mut link = @ctx.defs.first_def(name)
+    mut fallback Option[DeclId] = None
+    while link >= 0 {
+        ro row = link
+        link = @ctx.defs.prev_def(row)
+        if DefType(d) = @ctx.defs.def_at(row).target {
+            ro origin = @ctx.defs.home_at(row)
+            if @ctx.defs.is_own(row) || origin == home { return Some(d) }
+            if fallback.is_none() && !@ctx.defs.is_private(row) &&
+                (origin == "" || origin == "prelude" || origin.starts_with("prelude.")) {
+                fallback = Some(d)
+                continue
+            }
+        }
+    }
+    fallback
+}
+
+/// Every result and parameter must be available to the explicit contract checker.
+fn Checker @published_contract_ready(site Node, name str) -> bool {
+    ro pd = if Some(p) = @ctx.protos.def_of(name, None) { p } else { return false }
+    if pd.arity <= 0 || pd.sig_cnt == 0 { return false }
+    for i in 0..pd.sig_cnt {
+        ro sig = @ctx.protos.sigs[pd.sig_off + i]
+        for j in 0..(sig.param_cnt + 1) {
+            if !@contract_term_visible(site, @ctx.protos.marked_params[sig.param_off - 1 + j]) { return false }
+        }
+    }
+    true
+}
+
+/// Collected types belong to the unit. Imports belong to the signature's file.
+fn Checker @contract_term_visible(site Node, term TyId) -> bool {
+    if !is_ty(term) { return false }
+    ro index = decl_index_of_ty(@ctx, term)
+    if index >= 0 && !@contract_decl_visible(site, DeclId(index)) { return false }
+    for i in 0..@ctx.tys.arg_count(term) {
+        if !@contract_term_visible(site, @ctx.tys.arg(term, i)) { return false }
+    }
+    true
+}
+
+/// Compare declaration identities so aliases cannot lend visibility to a namesake.
+fn Checker @contract_decl_visible(site Node, id DeclId) -> bool {
+    ro name = @ctx.types[raw_decl(id)].name
+    if Some(d) = @impl_argument_type(site, name) {
+        if d == id { return true }
+    } else {
+        // The source may have imported the declaration under an alias.
+    }
+    for item in @selected_types.items {
+        if item.decl == id && @alias_in_file(site, item.spelling) { return true }
+    }
+    for item in @ctx.fns.relative {
+        if item.original == "" || !@alias_in_file(site, item.qualifier) { continue }
+        if Some(d) = @ctx.defs.exported_type(item.home, item.original) {
+            if d == id { return true }
+            continue
+        }
+    }
+    @contract_path_used(site, id, @impl_argument_homes(site))
+}
+
+/// Resolve qualified spellings using the imports of the declaring file.
+fn Checker @contract_path_used(site Node, id DeclId, homes []RelativeModule) -> bool {
+    ro parts = branch_children(site)
+    for i in 0..parts.len() {
+        if parts[i].kind_of() != NodeKind.LeafNode {
+            if @contract_path_used(parts[i], id, homes) { return true }
+            continue
+        }
+        if !parts[i].is_ident() { continue }
+        if i > 0 && parts[i - 1].kind_of() == NodeKind.LeafNode &&
+            leaf_kind(parts[i - 1]) == TokenKind.Dot { continue }
+        ro last = type_path_end(parts, i)
+        if last == i { continue }
+        if Some(d) = qualified_type_decl(parts, i, last, @ctx.types, @ctx.defs, homes) {
+            if d == id { return true }
+            continue
+        }
+    }
+    false
 }

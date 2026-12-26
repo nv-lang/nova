@@ -15,7 +15,7 @@ module novac.pipeline
 import ../diag.{Diagnostic, ice}
 import ../tree.{Node, NodeKind}
 import ../parse.{parse}
-import ../sem.{Ctx, FnRow, InteropTable, c_callable, decl_fn_row, file_decls, raw_row}
+import ../sem.{Ctx, FnRow, InteropTable, EmbedTable, c_callable, decl_fn_row, file_decls, raw_row}
 import ../types.{TyId}
 
 /// The row the compiled file declares under `want` (static_args_test.nv has
@@ -276,6 +276,90 @@ test "#impl(P) on a method binds it to the contract: met, or refused by D268's c
     assert(de6.len() == 2, messages(de6))
     assert(messages(de6).contains("generic parameters are not compiled"), messages(de6))
     assert(messages(de6).contains("derived only"), messages(de6))
+}
+
+test "D268 checks explicit protocol applications on exported methods" {
+    mut std = std_decls()
+    std.push("export type Option[T] enum Some(T) | None\n")
+    std.push("export type Next[T] protocol { mut @next() -> Option[T] }")
+    ro decls = "type Event { id int }\ntype Connection { id int }\n"
+    ro good = "export fn Connection mut @next() Net -> Option[Event] => None"
+    ro (ok, c) = compile_to_c(impl_prog("${decls}#impl(Next[Event])\n${good}"), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (ret, _) = compile_to_c(impl_prog("${decls}#impl(Next[int])\n${good}"), std)
+    assert(messages(ret).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(ret))
+    assert(messages(ret).contains("where the contract requires `Option[int]`"), messages(ret))
+    for arg in []str.of("Event, int", "Missing", "Event int") {
+        ro (bad, _) = compile_to_c(impl_prog("${decls}#impl(Next[${arg}])\n${good}"), std)
+        assert(messages(bad).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(bad))
+    }
+    ro (derive, _) = compile_to_c(impl_prog("${decls}#impl(Equal[Equal])\n${good}"), std)
+    assert(messages(derive).contains("derived only"), messages(derive))
+}
+
+test "D268 accepts unit in direct and nested protocol arguments" {
+    mut std = std_decls()
+    std.push("export type Option[T] enum Some(T) | None\n")
+    std.push("export type Factory[T] protocol { @make() -> T }")
+    for arg in []str.of("()", "Option[()]") {
+        ro body = if arg == "()" { "()" } else { "None" }
+        ro decls = "type Box { n int }\n#impl(Factory[${arg}])\nfn Box @make() -> ${arg} => ${body}"
+        ro (ok, c) = compile_to_c(impl_prog(decls), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+    }
+}
+test "D268 treats an omitted contract result as unit in a mixed list" {
+    mut std = std_decls()
+    std.push("export type Plain protocol { @run() }")
+    std.push("export type Other[T] protocol { @run() -> T }")
+    for contract in []str.of("Plain + Other[()]", "Other[()] + Plain") {
+        ro decls = "type Box { n int }\n#impl(${contract})\nfn Box @run() -> () => ()"
+        ro (ok, c) = compile_to_c(impl_prog(decls), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+    }
+}
+
+test "D268 reports protocol arity for bare and applied list members" {
+    mut std = std_decls()
+    std.push("export type Next[T] protocol { @next() -> T }")
+    std.push("export type Other[T] protocol { @next() -> T }")
+    std.push("export type Plain protocol { @next() -> int }")
+    for spec in []str.of("Next", "Next + Other[int]", "Other[int] + Next", "Next + Plain") {
+        ro decls = "type Box { n int }\n#impl(${spec})\nfn Box @next() -> int => 1"
+        ro (bad, _) = compile_to_c(impl_prog(decls), std)
+        assert(messages(bad).contains("E_IMPL_SIGNATURE_MISMATCH: `#impl(Next)` requires 1 protocol type argument(s), got 0"), messages(bad))
+    }
+    ro decls = "type Box { n int }\n#impl(Plain[int])\nfn Box @next() -> int => 1"
+    ro (extra, _) = compile_to_c(impl_prog(decls), std)
+    assert(messages(extra).contains("E_IMPL_SIGNATURE_MISMATCH: `#impl(Plain)` requires 0 protocol type argument(s), got 1"), messages(extra))
+}
+
+test "D268 substitutes nested protocol arguments and Self and checks parameter modes" {
+    mut std = std_decls()
+    std.push("export type Option[T] enum Some(T) | None\n")
+    std.push("export type Exchange[T, U] protocol { @exchange(mut v T, peer Self) -> U }")
+    ro decls = "type Box { n int }\n#impl(Exchange[Option[int], int])\n"
+    ro (ok, c) = compile_to_c(impl_prog("${decls}fn Box @exchange(mut v Option[int], peer Box) -> int => peer.n"), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (bad, _) = compile_to_c(impl_prog("${decls}fn Box @exchange(v Option[int], peer Box) -> int => peer.n"), std)
+    assert(messages(bad).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(bad))
+    assert(messages(bad).contains("parameter 1 has mode `ro`"), messages(bad))
+}
+
+test "D268 checks ordinary parameter modes in both bare and mixed contracts" {
+    mut std = std_decls()
+    std.push("export type Plain protocol { @exchange(mut v int) -> int }")
+    std.push("export type Other[T] protocol { @exchange(v T) -> int }")
+    ro decls = "type Box { n int }\n"
+    ro method = "fn Box @exchange(v int) -> int => v"
+    for contract in []str.of("Plain", "Plain + Other[int]", "Other[int] + Plain") {
+        ro (bad, c) = compile_to_c(impl_prog("${decls}#impl(${contract})\n${method}"), std)
+        assert(bad.len() == 1 && c == "", messages(bad))
+        assert(messages(bad).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(bad))
+        assert(messages(bad).contains("parameter 1 has mode `ro` where the contract requires `mut`"), messages(bad))
+    }
+    ro (ok, c) = compile_to_c(impl_prog("${decls}#impl(Other[int])\n${method}"), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
 }
 
 /// The minimal std plus two CONTRACTS in the registry: `Hash` as std declares
@@ -664,4 +748,244 @@ test "a function-typed field keeps its result behind a parameterized effect row"
     ro bad = "type Bad {\n ro f fn(int) Fail[E -> str\n}\n"
     ro (errors, output) = compile_to_c("${bad}fn main() { println(1) }", std)
     assert(errors.len() > 0 && output == "", "malformed effect row must not emit C")
+}
+
+test "D268 rejects repeated protocol names regardless of their arguments" {
+    mut std = std_decls()
+    std.push("export type Plain protocol { @next() -> int }")
+    std.push("export type Next[T] protocol { @next() -> T }")
+    for spec in []str.of("Missing + Missing", "Plain + Plain", "Next[int] + Next[int]",
+                         "Next[int] + Next[str]", "Next[str] + Next[int]",
+                         "Next + Next[int]", "Next[MissingType] + Next[int]",
+                         "Next[[]Option[int]] + Next[int]") {
+        ro decls = "type Box { n int }\n#impl(${spec})\nfn Box @next() -> int => 1"
+        ro (bad, c) = compile_to_c(impl_prog(decls), std)
+        assert(bad.len() == 1 && c == "", messages(bad))
+        assert(messages(bad).contains("duplicate protocol"), messages(bad))
+    }
+}
+
+test "D268 diagnoses unknown applied protocols before comparing signatures" {
+    ro src = "type Box { n int }\n#impl(Missing[int])\nfn Box @next() -> int => 1"
+    ro (bad, c) = compile_to_c(impl_prog(src), std_decls())
+    assert(bad.len() == 1 && c == "", messages(bad))
+    assert(messages(bad).contains("E_IMPL_UNKNOWN_PROTOCOL"), messages(bad))
+}
+
+test "D268 keeps the subset refusal for mixed lists in either order" {
+    mut std = std_decls()
+    std.push("export type Next[T] protocol { @next() -> T }")
+    ro decls = "type Local[T] protocol { @next() -> T }\ntype Box { n int }\n"
+    for other in []str.of("Missing[int]", "Next[int, int]", "Next[str]") {
+        for spec in []str.of("${other} + Local[int]", "Local[int] + ${other}") {
+            ro src = "${decls}#impl(${spec})\nfn Box @next() -> int => 1"
+            ro (bad, c) = compile_to_c(impl_prog(src), std)
+            assert(bad.len() == 2 && c == "", messages(bad))
+            assert(messages(bad).contains("generic parameters are not compiled"), messages(bad))
+            assert(messages(bad).contains("derived only"), messages(bad))
+        }
+    }
+}
+
+test "D268 selects the exported contract from the imported module" {
+    ro first = "module std.first\nexport type Pick[T, U] protocol { @pick(value T) -> U }\n"
+    ro second = "module std.second\nexport type Pick[T] protocol { @pick(value T) -> T }\n"
+    ro hidden = "module std.hidden\ntype Pick[T] protocol { @pick(value T) -> T }\n"
+    ro method = "type Box { n int }\n#impl(Pick[int])\nfn Box @pick(value int) -> int => value"
+    for reversed in []bool.of(false, true) {
+        mut std = std_decls()
+        std.append(if reversed { []str.of(hidden, second, first) } else { []str.of(first, second, hidden) })
+        ro (ok, c) = compile_to_c(impl_prog("import std.second.{Pick}\n${method}"), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+        ro (wrong, _) = compile_to_c(impl_prog("import std.first.{Pick}\n${method}"), std)
+        assert(messages(wrong).contains("requires 2 protocol type argument(s), got 1"), messages(wrong))
+        ro (missing, _) = compile_to_c(impl_prog(method), std)
+        assert(messages(missing).contains("E_IMPL_UNKNOWN_PROTOCOL"), messages(missing))
+        ro (private, _) = compile_to_c(impl_prog("import std.hidden.{Pick}\n${method}"), std)
+        assert(messages(private).contains("E_IMPL_UNKNOWN_PROTOCOL"), messages(private))
+    }
+}
+
+test "D268 a local record shadows a prelude contract" {
+    mut std = std_decls()
+    std.push("module prelude.p\nexport type Pick[T] protocol { @pick() -> T }")
+    ro method = "type Box { n int }\n#impl(Pick[int])\nfn Box @pick() -> int => 1"
+    ro (ok, c) = compile_to_c(impl_prog(method), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (bad, out) = compile_to_c(impl_prog("type Pick { n int }\n${method}"), std)
+    assert(out == "" && messages(bad).contains("E_IMPL_UNKNOWN_PROTOCOL"), messages(bad))
+}
+
+test "D268 absolute protocol selections belong to the importing peer" {
+    mut std = std_decls()
+    std.push("module std.first\nexport type Pick[T, U] protocol { @pick(value T) -> U }\n")
+    std.push("module std.second\nexport type Pick[T] protocol { @pick(value T) -> T }\n")
+    ro decls = parse_decls(std)
+    ro paths = []str.of("p/main.nv", "p/peer.nv")
+    ro first = "module app\nimport std.first.{Pick}\ntype Left { n int }\n#impl(Pick[int, int])\nfn Left @pick(value int) -> int => value\nfn main() {}\n"
+    ro peer = "type Right { n int }\n#impl(Pick[int])\nfn Right @pick(value int) -> int => value\n"
+    ro good = unit_of(paths, []str.of(first, "module app\nimport std.second.{Pick}\n${peer}"))
+    ro bad = unit_of(paths, []str.of(first, "module app\n${peer}"))
+    ro (ok, c) = compile_program_to_c([]Unit.of(good), 0, decls, InteropTable.new(), EmbedTable.new())
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (missing, out) = compile_program_to_c([]Unit.of(bad), 0, decls, InteropTable.new(), EmbedTable.new())
+    assert(missing.len() == 1 && out == "", messages(missing))
+    assert(missing[0].file == paths[1] && messages(missing).contains("E_IMPL_UNKNOWN_PROTOCOL"), messages(missing))
+}
+
+test "D268 type arguments use the imports of the method's peer only" {
+    mut std = std_decls()
+    std.push("module std.factory\nexport type Factory[T] protocol { @make() -> int }\n")
+    std.push("module std.marker\nexport type Marker value { n int }\nexport type Other value { n int }\n")
+    std.push("module marker\nexport type Foreign value { n int }\n")
+    ro decls = parse_decls(std)
+    ro paths = []str.of("p/main.nv", "p/peer.nv")
+    ro main = "fn main() {}\n"
+    ro head = "module app\nimport std.factory.{Factory}\n"
+    for marker in []str.of("import std.marker.{Marker}\n", "import std.marker\n") {
+        for arg in []str.of("Marker", "(int, Marker)", "std.marker.Marker", "(int, std.marker.Marker)") {
+            if marker == "import std.marker\n" && !arg.contains("std.marker.") { continue }
+            ro method = "type Box { n int }\n#impl(Factory[${arg}])\nfn Box @make() -> int => 1\n"
+            ro good = unit_of(paths, []str.of("module app\n${main}", "${head}${marker}${method}"))
+            ro bad = unit_of(paths, []str.of("module app\n${marker}${main}", "${head}${method}"))
+            ro (ok, c) = compile_program_to_c([]Unit.of(good), 0, decls, InteropTable.new(), EmbedTable.new())
+            assert(ok.len() == 0 && c != "", messages(ok))
+            ro (missing, out) = compile_program_to_c([]Unit.of(bad), 0, decls, InteropTable.new(), EmbedTable.new())
+            assert(missing.len() == 1 && out == "", messages(missing))
+            assert(missing[0].file == paths[1], messages(missing))
+            assert(messages(missing).contains("E_IMPL_SIGNATURE_MISMATCH: unresolved type argument in `#impl(Factory)`"), messages(missing))
+        }
+    }
+    ro short = "type Box { n int }\n#impl(Factory[marker.Marker])\nfn Box @make() -> int => 1\n"
+    ro local = unit_of(paths, []str.of("module app\n${main}", "${head}import std.marker\n${short}"))
+    ro (sd, sc) = compile_program_to_c([]Unit.of(local), 0, decls, InteropTable.new(), EmbedTable.new())
+    assert(sd.len() == 0 && sc != "", messages(sd))
+    ro foreign = "type Box { n int }\n#impl(Factory[marker.Foreign])\nfn Box @make() -> int => 1\n"
+    ro unrelated = unit_of(paths, []str.of("module app\n${main}", "${head}import std.marker\n${foreign}"))
+    ro (fd, fc) = compile_program_to_c([]Unit.of(unrelated), 0, decls, InteropTable.new(), EmbedTable.new())
+    assert(fc == "" && messages(fd).contains("unresolved type argument"), messages(fd))
+    ro other = "type Box { n int }\n#impl(Factory[(int, std.marker.Other)])\nfn Box @make() -> int => 1\n"
+    ro selective = unit_of(paths, []str.of("module app\n${main}", "${head}import std.marker.{Marker}\n${other}"))
+    ro whole = unit_of(paths, []str.of("module app\n${main}", "${head}import std.marker\n${other}"))
+    ro (blocked, blocked_c) = compile_program_to_c([]Unit.of(selective), 0, decls, InteropTable.new(), EmbedTable.new())
+    assert(blocked.len() == 1 && blocked_c == "", messages(blocked))
+    assert(blocked[0].file == paths[1], messages(blocked))
+    assert(messages(blocked).contains("E_IMPL_SIGNATURE_MISMATCH: unresolved type argument in `#impl(Factory)`"), messages(blocked))
+    ro (allowed, allowed_c) = compile_program_to_c([]Unit.of(whole), 0, decls, InteropTable.new(), EmbedTable.new())
+    assert(allowed.len() == 0 && allowed_c != "", messages(allowed))
+}
+
+test "D268 resolves direct relative protocol selections" {
+    ro paths = []str.of("p/src/main.nv", "p/src/contracts.nv")
+    ro entry = "module main\nimport ./contracts.{Pick}\ntype Box { n int }\n#impl(Pick[int])\nfn Box @pick() -> int => 1\nfn main() {}\n"
+    ro owner = "module contracts\nexport type Pick[T] protocol { @pick() -> T }\n"
+    ro (d, c) = compile_test_program(paths, []str.of(entry, owner))
+    assert(d.len() == 0 && c != "", messages(d))
+}
+
+test "D268 reads relative type selections in the protocol file" {
+    ro paths = []str.of("p/src/main.nv", "p/src/contracts.nv", "p/src/marker.nv")
+    ro entry = "module main\nimport ./contracts.{Pick}\nimport ./marker.{Marker}\ntype Box { n int }\n#impl(Pick[int])\nfn Box @pick(value Marker) -> int => 1\nfn main() {}\n"
+    ro marker = "module marker\nexport type Marker value { n int }\n"
+    for selection in []str.of("Marker", "Marker as ContractMarker") {
+        ro param = if selection == "Marker" { "Marker" } else { "ContractMarker" }
+        ro owner = "module contracts\nimport ./marker.{${selection}}\nexport type Pick[T] protocol { @pick(value ${param}) -> T }\n"
+        ro (d, c) = compile_test_program(paths, []str.of(entry, owner, marker))
+        assert(d.len() == 0 && c != "", messages(d))
+    }
+}
+
+test "D268 distinguishes a contract alias from the caller's type imports" {
+    ro paths = []str.of("p/src/main.nv", "p/src/contracts.nv", "p/src/marker.nv")
+    ro entry = "module main\nimport ./contracts.{Pick as Chosen}\nimport ./marker.{Marker}\ntype Box { n int }\n#impl(Chosen[int])\nfn Box @pick(value Marker) -> int => 1\nfn main() {}\n"
+    ro marker = "module marker\nexport type Marker value { n int }\n"
+    ro contract = "export type Pick[T] protocol { @pick(value Marker) -> T }\n"
+    ro full = "module contracts\nimport ./marker\nexport type Pick[T] protocol { @pick(value marker.Marker) -> T }\n"
+    ro (wd, wc) = compile_test_program(paths, []str.of(entry, full, marker))
+    assert(wd.len() == 0 && wc != "", messages(wd))
+    ro (ok, c) = compile_test_program(paths,
+                                     []str.of(entry, "module contracts\nimport ./marker.{Marker}\n${contract}", marker))
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (bad, out) = compile_test_program(paths, []str.of(entry, "module contracts\n${contract}", marker))
+    assert(bad.len() > 0 && out == "", messages(bad))
+}
+
+test "D268 the declaring peer needs its own signature imports" {
+    mut std = std_decls()
+    std.push("module std.marker\nexport type Marker value { n int }\n")
+    ro decls = parse_decls(std)
+    ro paths = []str.of("p/main.nv", "p/peer.nv")
+    ro selection = "import std.marker.{Marker}\n"
+    ro contract = "export type Pick[T] protocol { @pick(value Marker) -> T }\nfn main() {}\n"
+    ro method = "type Box { n int }\n#impl(Pick[int])\nfn Box @pick(value Marker) -> int => 1\n"
+    ro peer = "module app\n${selection}${method}"
+    ro good = unit_of(paths, []str.of("module app\n${selection}${contract}", peer))
+    for spelling in []str.of("std.marker.Marker", "marker.Marker") {
+        ro qualified = "export type Pick[T] protocol { @pick(value ${spelling}) -> T }\nfn main() {}\n"
+        ro whole = unit_of(paths, []str.of("module app\nimport std.marker\n${qualified}", peer))
+        ro (wd, wc) = compile_program_to_c([]Unit.of(whole), 0, decls, InteropTable.new(), EmbedTable.new())
+        assert(wd.len() == 0 && wc != "", messages(wd))
+        ro borrowed = unit_of(paths, []str.of(
+            "module app\n${qualified}", "module app\nimport std.marker\n${selection}${method}"))
+        ro (bd, bc) = compile_program_to_c([]Unit.of(borrowed), 0, decls, InteropTable.new(), EmbedTable.new())
+        assert(bd.len() > 0 && bc == "" && bd[0].file == paths[0], messages(bd))
+    }
+    ro bad = unit_of(paths, []str.of("module app\n${contract}", peer))
+    ro (ok, c) = compile_program_to_c([]Unit.of(good), 0, decls, InteropTable.new(), EmbedTable.new())
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (missing, out) = compile_program_to_c([]Unit.of(bad), 0, decls, InteropTable.new(), EmbedTable.new())
+    assert(missing.len() > 0 && out == "" && missing[0].file == paths[0], messages(missing))
+}
+
+test "D268 a qualified signature uses imports of the declaring module" {
+    ro marker = "module std.marker\nexport type Marker value { n int }\nexport type Other value { n int }\n"
+    ro head = "module std.factory\n"
+    ro imp = "import std.marker.{Marker}\n"
+    ro decl = "export type Factory[T] protocol { @make(value std.marker.Marker) -> T }\n"
+    ro method = "type Box { n int }\n#impl(Factory[int])\nfn Box @make(value Marker) -> int => 1"
+    ro src = impl_prog("${imp}import std.factory.{Factory}\n${method}")
+    mut std = std_decls()
+    std.push(marker)
+    std.push("${head}${imp}${decl}")
+    ro (ok, c) = compile_to_c(src, std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    std[std.len() - 1] = "${head}import std.marker\n${decl}"
+    ro (whole, whole_c) = compile_to_c(src, std)
+    assert(whole.len() == 0 && whole_c != "", messages(whole))
+    std[std.len() - 1] = "${head}${decl}"
+    ro (bad, out) = compile_to_c(src, std)
+    assert(bad.len() > 0 && out == "", messages(bad))
+    ro other = "export type Factory[T] protocol { @make(value std.marker.Other) -> T }\n"
+    ro other_src = impl_prog("import std.marker.{Other}\nimport std.factory.{Factory}\ntype Box { n int }\n#impl(Factory[int])\nfn Box @make(value Other) -> int => 1")
+    std[std.len() - 1] = "${head}${imp}${other}"
+    ro (blocked, blocked_c) = compile_to_c(other_src, std)
+    assert(blocked.len() > 0 && blocked_c == "", messages(blocked))
+    std[std.len() - 1] = "${head}import std.marker\n${other}"
+    ro (allowed, allowed_c) = compile_to_c(other_src, std)
+    assert(allowed.len() == 0 && allowed_c != "", messages(allowed))
+}
+
+test "D268 substitutes a qualified argument from a whole-module import" {
+    mut std = std_decls()
+    std.push("module std.marker\nexport type Marker value { n int }\n")
+    std.push("module std.factory\nexport type Factory[T] protocol { @make() -> T }\n")
+    ro src = impl_prog("import std.marker\nimport std.factory.{Factory}\ntype Box { n int }\n#impl(Factory[std.marker.Marker])\nfn Box @make() -> std.marker.Marker => { n: 1 }")
+    ro (ok, c) = compile_to_c(src, std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+}
+
+test "D268 a handed contract shares its module's record identity with the implementation" {
+    ro app = "module app\nimport ../_deps/lib.{Box}\nfn main() {}\n"
+    ro paths = []str.of("p/src/main.nv", "p/_deps/lib/send.nv")
+    ro types = "module lib\nexport type Payload value { n int }\nexport type Box value { n int }\n"
+    ro head = "export type Send protocol { @send(p Payload) -> int }\n#impl(Send)\n"
+    for arg in []str.of("Payload", "Box") {
+        ro lib = "${types}${head}export fn Box @send(p ${arg}) -> int => 1\n"
+        ro (ds, out) = compile_test_program(paths, []str.of(app, lib))
+        if arg == "Payload" {
+            assert(ds.len() == 0 && out != "", messages(ds))
+        } else {
+            assert(out == "" && messages(ds).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(ds))
+        }
+    }
 }

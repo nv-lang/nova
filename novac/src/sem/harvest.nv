@@ -837,22 +837,9 @@ fn exported_ids(d Node) -> []NodeId {
     exported
 }
 
-/// THE CONSTANTS OF HANDED FILES (registry 1518, 2026-10-01): a module-level
-/// `const` another module declares -- ALL of them since #1521, each under its
-/// module (`DefTable` row home): a private one is its module's bodies' to read
-/// (`hp.geo`'s `SCALE` in its own `Vec[T] @scaled`), and who sees which is the
-/// asking body's question (`Checker @const_seen`, D281 + D29), not a filter
-/// here. Until #1518 none was registered, and
-/// every imported constant was "unknown name" -- eight times over novac's own
-/// source (`EFFECT_MARKER`, `ENTRY_FN`, `TYPE_KIND_COUNT`, ...).
-///
-/// Resolve integer dependencies in the declaring module before substitution.
-/// Rebuild the resulting literal WITHOUT AN IDENTITY
-/// (`handed_literal`) -- its leaves carry no node id, so nothing of the
-/// compiled file's channel can be confused with it. A branch from another
-/// tree carries ids of THAT tree's space, which the file's channel would read
-/// as its own; such a constant stays unregistered and its read is refused by
-/// name, until a handed initializer is typed in a channel of its own.
+/// Collect handed constants under their defining module (D281, #1521).
+/// Fold in the declaring module and rebuild literals without foreign node IDs.
+/// Keep private associated names for diagnostics even when folding fails.
 fn harvest_consts(decls []Node, mut defs DefTable, mut consts ConstTable) -> () {
     mut fold = const_fold(decls)
     for t in 0..decls.len() {
@@ -869,8 +856,9 @@ fn harvest_consts(decls []Node, mut defs DefTable, mut consts ConstTable) -> () 
             ro init_at = const_init_at(kids)
             if init_at < 0 { continue }
             ro lit = fold.handed_constant(kids, init_at, home)
-            if !lit.is_some() { continue }
             if Some(cname) = const_full_name(kids) {
+                note_private_assoc_decl(kids, home, cname, hidden, defs)
+                if !lit.is_some() { continue }
                 ro init = []Node.of(lit ?? kids[init_at])
                 defs.add(cname, DefTarget.DefConst(consts.add(cname, no_ty(), init, false, kids)),
                          home: home, private: hidden)
@@ -894,11 +882,20 @@ fn harvest_module_value(c Node, home str, mut defs DefTable, mut consts ConstTab
     ro kids = branch_children(lk ?? c)
     if const_type_at(kids) < 0 || const_init_at(kids) < 0 { return }
     if Some(cname) = const_full_name(kids) {
+        note_private_assoc_decl(kids, home, cname, hidden, defs)
         ro row = consts.add(cname, no_ty(), []Node.new(), true, kids, origin: t, home: home)
         defs.add(cname, DefTarget.DefConst(row), home: home, private: hidden)
     } else {
         // No name: a parse-error shape, refused in its own file.
     }
+}
+
+/// An unqualified declaration has the same spelling as its base.
+fn note_private_assoc_decl(kids []Node, home str, name str, hidden bool, mut defs DefTable) -> () {
+    if !hidden { return }
+    ro base = leaf_text(kids[const_name_at(kids)])
+    if name == base { return }
+    defs.note_private_assoc(home, name, base)
 }
 
 /// A handed constant's initializer when it is a LITERAL -- a number (negated

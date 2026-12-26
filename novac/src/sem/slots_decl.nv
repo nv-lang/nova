@@ -47,7 +47,7 @@ import ../names.{DeclId, no_decl, is_decl}
 /// One record and not two answers, because the two travel together: a caller
 /// that got the id without the alias bit would have to ask a second door to
 /// know what to do with it.
-export type ReprSpec value {
+type ReprSpec value {
     under_decl DeclId /// the representation's DECLARATION -- this door has no type table, and a name resolves to a declaration first (wave B8)
     is_alias bool /// `type Row alias int` -- the same type under a second name
     is_ptr bool /// Pointer representation without a named declaration.

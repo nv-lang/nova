@@ -356,6 +356,7 @@ export type Ctx {
     variant_names NameTable /// THE str -> id door for variants (NsVariants): bare name -> head of its same-name chain in `variant_rows`. Filled by collect (`register_sum_variants`), read by `variant_in_sum` / `variants_named` (274.7 B6, #964).
     payload_types []TyId /// Variant payload rows: type ids, grouped via VariantDef.
     payload_names []str /// Variant payload rows' FIELD NAMES, one per `payload_types` row: the name a record-form variant (`| Branch { id NodeId }`) declares, `""` for a positional payload. Asked only by the record-form construction and pattern doors.
+    local_decls []Node /// Declarations in the same node space as fn_decl_rows, with export wrappers unwrapped.
     fn_decl_rows []FnRow /// NodeId of a FnDecl -> the row it owns in `fns`; `no_row()` = none. See below.
     fns FnTable /// THE callable registry: file functions and read method signatures, one row shape (plan 273).
     protos ProtoTable /// THE protocol registry: contracts and the signatures they require (E2-b3 wave 3b)
@@ -556,18 +557,18 @@ fn ty_of_row(types []TypeDef, d DeclId) -> TyId
 /// because the paragraph had been orphaned from its function by an insertion --
 /// noticed while cutting `harvest.nv` out on 2026-08-21.
 export fn collect(file Node, decls []Node, interop InteropTable, target_os str = "") -> Ctx =>
-    collect_imports(file, decls, interop, []RelativeModule.new(), target_os)
+    collect_imports(file, decls, interop, []RelativeModule.new(), target_os, []RelativeModule.new())
 
 /// Resolve D29 names before reading fields and signatures.
 export fn collect_imports(file Node, decls []Node, interop InteropTable, imports []RelativeModule,
-    target_os str) -> Ctx {
+    target_os str, scoped []RelativeModule) -> Ctx {
     // THE HANDED-OVER TYPES GO IN FIRST, inside the collector, and the order is
     // the measurement rather than a preference: the file's own signatures are
     // read by that same collector, and a signature naming `CharsIter` resolves
     // the name THEN -- so registering foreign types afterwards left every such
     // parameter typed `no_ty()` and the refusal said "novac does not know this
     // type yet" about a type it had just been handed (measured 2026-08-23).
-    mut ctx = collect_selected(file, decls, imports, target_os)
+    mut ctx = collect_selected(file, decls, imports, target_os, scoped)
     ctx.target_os = target_os
     // Methods after types, for the neighbouring reason: `harvest_methods` drops a
     // signature whose parameter or return type the registry does not know.

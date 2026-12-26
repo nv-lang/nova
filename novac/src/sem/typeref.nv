@@ -26,7 +26,7 @@ import ../builtins.{UNINIT_WORD}
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../builtins.{SLICE_HEAD, SELF_TYPE, UNIT_TYPE_NAME, EFFECTS_WORD, FORBID, HANDLER_CTOR}
-import ../names.{DeclId, raw_decl}
+import ../names.{DeclId, raw_decl, NameTable}
 import ../types.{TyId, no_ty, is_ty, Interner}
 
 /// The type ARGUMENTS of a flat `[ a, b ]` run starting at `open` (the `[`): each
@@ -177,14 +177,8 @@ export fn ty_of_type_ref(pk []Node, at int, recv_t TyId, tps []str, param_rows [
         // The result: behind `->`, or unit by omission -- Nova writes unit
         // by writing nothing, and the parser's own note says so.
         // The D493 row constrains the value, not its calling convention.
-        mut arrow = close + 1
-        while arrow < pk.len() && pk[arrow].is_ident() {
-            ro next = arrow + 1
-            if next < pk.len() && is_leaf_kind(pk[next], TokenKind.LBracket) {
-                arrow = after_effect_args(pk, next)
-                if arrow < 0 { return no_ty() }
-            } else { arrow = next }
-        }
+        ro arrow = after_fn_effects(pk, close + 1)
+        if arrow < 0 { return no_ty() }
         ro res = if arrow < pk.len() && is_leaf_kind(pk[arrow], TokenKind.Arrow) {
             ty_of_type_ref(pk, arrow + 1, recv_t, tps, param_rows, types, defs, tys)
         } else {
@@ -277,7 +271,7 @@ export fn ty_of_type_ref(pk []Node, at int, recv_t TyId, tps []str, param_rows [
     if leaf_kind(head) != TokenKind.Ident && leaf_kind(head) != TokenKind.At { return no_ty() }
     ro last = type_path_end(pk, at)
     if last > at {
-        ro found = qualified_type_decl(pk, at, last, types, defs)
+        ro found = qualified_type_decl(pk, at, last, types, defs, []RelativeModule.new(), inherit: true)
         if Some(d) = found {
             ro flat = last + 1 < pk.len() && is_leaf_kind(pk[last + 1], TokenKind.LBracket)
             ro grouped = last + 1 < pk.len() && pk[last + 1].kind_of() == NodeKind.Generics
@@ -396,7 +390,8 @@ export fn type_path_end(pk []Node, at int) -> int {
 
 /// D29: a qualified spelling identifies the original exported declaration,
 /// never a same-named local type, private row or file-local alias.
-export fn qualified_type_decl(pk []Node, at int, last int, types []TypeDef, defs DefTable) -> Option[DeclId] {
+export fn qualified_type_decl(pk []Node, at int, last int, types []TypeDef, defs DefTable,
+                              imports []RelativeModule, inherit bool = false) -> Option[DeclId] {
     ro name = leaf_text(pk[last])
     consume path = StringBuilder.new(cap: 32)
     path.append(leaf_text(pk[at]))
@@ -406,7 +401,13 @@ export fn qualified_type_decl(pk []Node, at int, last int, types []TypeDef, defs
         path.append(leaf_text(pk[part]))
         part += 2
     }
-    ro home = path.into_str()
+    mut home = path.into_str()
+    ro visibility = if inherit { defs.file_type_homes } else { Some(type_visibility(imports)) }
+    if Some(visible) = visibility {
+        if Some(origin) = imported_type_home(visible, home, name) { home = origin } else { return None }
+    } else {
+        // Other type readers supply their own module scope.
+    }
     ro head = defs.first_def(name)
     mut i = head
     while i >= 0 {
@@ -888,6 +889,36 @@ fn after_effect_args(pk []Node, open int) -> int {
     -1
 }
 
+/// Read an absolute import's module and the position of its selection list.
+fn type_import_path(parts []Node) -> (str, int) {
+    // The path: identifier leaves joined by dots, up to the brace list.
+    mut owner = ""
+    mut opened = -1
+    for j in 1..parts.len() {
+        ro part = parts[j]
+        if part.kind_of() != NodeKind.LeafNode { break }
+        if leaf_text(part) == "{" { opened = j; break }
+        // A dot separates; a slash or `..` is relative, a non-identifier ends the path.
+        if leaf_kind(part) == TokenKind.Dot { continue }
+        if !part.is_ident() { break }
+        ro segment = leaf_text(part)
+        owner = if owner == "" { segment } else { "${owner}.${segment}" }
+    }
+    (owner, opened)
+}
+
+/// Add whole-module imports, which contribute no unqualified type bindings.
+fn add_type_import_homes(file Node, mut homes []RelativeModule) -> () {
+    for imp in file_decls(file) {
+        if imp.kind_of() != NodeKind.ImportDecl { continue }
+        ro (owner, opened) = type_import_path(branch_children(imp))
+        if owner == "" || opened >= 0 { continue }
+        ro parts = branch_children(imp)
+        ro token = leaf_text(parts[parts.len() - 1])
+        homes.push(RelativeModule { qualifier: token, original: "", site_id: -1, home: owner })
+    }
+}
+
 /// D29: the SELECTIVE type imports of a handed file, in writing order -- the
 /// bindings its signatures are read through (`DefTable @read_as_bound`). The
 /// path is the module as written (`std.io.{ErrorKind, IoError}`: home
@@ -902,19 +933,7 @@ fn type_imports_of(file Node) -> []RelativeModule {
     for imp in file_decls(file) {
         if imp.kind_of() != NodeKind.ImportDecl { continue }
         ro parts = branch_children(imp)
-        // The path: identifier leaves joined by dots, up to the brace list.
-        mut owner = ""
-        mut opened = -1
-        for j in 1..parts.len() {
-            ro part = parts[j]
-            if part.kind_of() != NodeKind.LeafNode { break }
-            if leaf_text(part) == "{" { opened = j; break }
-            // A dot separates; a slash or `..` is relative, a non-identifier ends the path.
-            if leaf_kind(part) == TokenKind.Dot { continue }
-            if !part.is_ident() { break }
-            ro segment = leaf_text(part)
-            owner = if owner == "" { segment } else { "${owner}.${segment}" }
-        }
+        ro (owner, opened) = type_import_path(parts)
         if opened < 0 || owner == "" { continue }
         mut i = opened + 1
         while i < parts.len() {
@@ -936,4 +955,18 @@ fn type_imports_of(file Node) -> []RelativeModule {
         }
     }
     out
+}
+
+
+/// Find the result arrow or the first token following an omitted result.
+fn after_fn_effects(pk []Node, start int) -> int {
+    mut arrow = start
+    while arrow < pk.len() && pk[arrow].is_ident() {
+        ro next = arrow + 1
+        if next < pk.len() && is_leaf_kind(pk[next], TokenKind.LBracket) {
+            arrow = after_effect_args(pk, next)
+            if arrow < 0 { return -1 }
+        } else { arrow = next }
+    }
+    arrow
 }

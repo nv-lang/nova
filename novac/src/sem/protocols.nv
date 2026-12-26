@@ -23,10 +23,53 @@
 
 module novac.sem
 import ../types.{TyId, no_ty, is_ty, Interner}
-import ../names.{NameTable, NamespaceId}
+import ../names.{NameTable, NamespaceId, raw_decl}
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
 import ../diag.{ice}
+import ../builtins.{EQUAL_METHOD, TypeKind}
+import ../builtins.{SLICE_HEAD, UNIT_TYPE_NAME, UNINIT_WORD, SERIALIZE_PROTO, EQUAL_PROTO, DISPLAY_PROTO}
+
+/// Preserve ordinary protocol names but reserve compiler gates for their defining modules.
+export fn synthesis_gate(ctx Ctx, home str, name str, handed Option[ProtoDef]) -> str {
+    if name == EQUAL_PROTO {
+        ro selected = if Some(pd) = handed {
+            // Own rows have no home in the registry. Use the source module.
+            ro own = pd.home == "" && ctx.protos.def_of(name, None, own_only: true).is_some()
+            if own && !synthesis_contract(home, name) { return "" }
+            pd
+        } else {
+            if !synthesis_contract(home, name) { return "" }
+            if Some(row) = ctx.protos.def_of(name, Some(home)) { row } else { return "" }
+        }
+        return if equality_contract(ctx, selected) { name } else { "" }
+    }
+    if name != SERIALIZE_PROTO && name != EQUAL_PROTO && name != DISPLAY_PROTO { return name }
+    if synthesis_contract(home, name) { return name }
+    return ""
+}
+
+/// A handed equality declaration must match the generated pure read-only method.
+fn equality_contract(ctx Ctx, pd ProtoDef) -> bool {
+    if pd.arity != 0 || pd.sig_cnt != 1 { return false }
+    ro sig = ctx.protos.sigs[pd.sig_off]
+    if sig.is_static || sig.mode != ParamMode.ModeRo || sig.name != EQUAL_METHOD || sig.param_cnt != 1 { return false }
+    if sig.ret_id != ctx.prims.bool_id || ctx.protos.param_modes[sig.param_off] != ParamMode.ModeRo { return false }
+    ro method = ctx.protos.methods[pd.sig_off]
+    for part in branch_children(method) {
+        if part.kind_of() == NodeKind.EffectItem { return false }
+    }
+    ro term = ctx.protos.marked_params[sig.param_off]
+    is_ty(term) && ctx.tys.kind_of(term) == TypeKind.TkParam && ctx.tys.param_slot_of(term) == 0
+}
+
+/// The defining module and name of a contract with compiler synthesis.
+#realtime nogc
+fn synthesis_contract(home str, name str) -> bool {
+    if name == SERIALIZE_PROTO { return home == "encoding.serde" || home == "std.encoding.serde" }
+    (name == EQUAL_PROTO || name == DISPLAY_PROTO) &&
+        (home == "prelude.protocols" || home == "std.prelude.protocols")
+}
 
 /// ONE required signature of a protocol: `@size() -> int`.
 ///
@@ -47,6 +90,12 @@ export type ProtoSig value {
 
 /// One protocol declaration: a NAME and the range of signatures it requires.
 export type ProtoDef value {
+    home str /// Origin module for file-scoped contract lookup.
+    public bool /// Whether another module can select this declaration.
+    previous int /// Prior protocol of the same spelling, or -1.
+    type_params []str /// Declared protocol slots in source order.
+    imports []RelativeModule /// Imported type paths at the protocol declaration.
+    arity int /// Type parameter count, or -1 for an unsupported local declaration.
     name str /// the protocol's spelling as declared
     sig_off int /// first signature in ProtoTable.sigs
     sig_cnt int /// how many signatures the contract requires
@@ -62,26 +111,147 @@ export type ProtoDef value {
 /// protocol there would mean answering them with a lie or an ice, and the first
 /// caller to ask would decide which.
 export type ProtoTable {
-    names NameTable /// protocol name -> row index (NsProtocols)
+    names NameTable /// First declaration for structural consumers.
+    scoped NameTable /// Most recent declaration by spelling for explicit contracts.
+    own_cnt int /// Prefix of contracts declared in the current unit.
     rows []ProtoDef /// one row per declared protocol
     sigs []ProtoSig /// signatures of every protocol, grouped by ProtoDef.sig_off/cnt
+    effect_types []NameTable /// Declaring scope type identities by signature index.
+    methods []Node /// Method declarations at the same indices as sigs.
     sig_params []TyId /// parameter types of every signature, grouped by ProtoSig.param_off/cnt
     sig_names NameTable /// method name -> newest signature position (NsProtocols)
-    marked_params []TyId /// the positions of `sig_params`, each read WITH `Self` as slot zero, plus one reserved slot per signature right BEFORE its parameters: the marked RETURN, at `param_off - 1` (the same slot of `sig_params` holds `no_ty()` and is read by nobody). Only concrete signatures receive a marker. Read only by the D268 binding of an explicit method (check/decl_forms.nv); the bound readers see `sig_params`
+    marked_params []TyId /// signature terms for explicit impls, with protocol slots followed by Self
+    param_modes []ParamMode /// aligned with sig_params, including the reserved return slot
 }
 
 /// Empty protocol registry with its own namespace.
 fn ProtoTable.new() -> ProtoTable =>
-    { names: NameTable.new(NamespaceId.NsProtocols), rows: []ProtoDef.new(),
-      sigs: []ProtoSig.new(), sig_params: []TyId.new(), sig_names: NameTable.new(NamespaceId.NsProtocols),
-      marked_params: []TyId.new() }
+    { scoped: NameTable.new(NamespaceId.NsProtocols),
+      names: NameTable.new(NamespaceId.NsProtocols), own_cnt: 0, rows: []ProtoDef.new(),
+      effect_types: []NameTable.new(),
+      methods: []Node.new(), sigs: []ProtoSig.new(), sig_params: []TyId.new(),
+      sig_names: NameTable.new(NamespaceId.NsProtocols),
+      marked_params: []TyId.new(), param_modes: []ParamMode.new() }
 
 /// Register one protocol and return its row index.
-export fn ProtoTable mut @add(name str, sig_off int, sig_cnt int) -> int {
+export fn ProtoTable mut @add(name str, sig_off int, sig_cnt int) -> int =>
+    @add_contract(name, sig_off, sig_cnt, 0, "", true, []str.new(), []RelativeModule.new())
+
+/// Store the origin alongside the signature range for explicit implementations.
+fn ProtoTable mut @add_contract(name str, sig_off int, sig_cnt int, arity int, home str, public bool,
+                               type_params []str, imports []RelativeModule) -> int {
     ro row = @rows.len()
     @names.put(name, row)
-    @rows.push(ProtoDef { name, sig_off, sig_cnt })
+    ro previous = @scoped_head(name)
+    @scoped.put(name, row)
+    @rows.push(ProtoDef { name, sig_off, sig_cnt, arity, previous, home, public, type_params, imports })
     row
+}
+
+/// Last declaration registered for an explicit protocol name.
+#realtime nogc
+fn ProtoTable @scoped_head(name str) -> int => @scoped.find(name)
+
+/// Resolve a protocol declared in the current module, including a handed peer.
+#realtime nogc
+fn ProtoTable @module_contract(home str, name str) -> Option[ProtoDef] {
+    if home == "" { return None }
+    mut link = @scoped_head(name)
+    while link >= 0 {
+        ro pd = @rows[link]
+        if pd.home == home { return Some(pd) }
+        link = pd.previous
+    }
+    None
+}
+
+/// D186 fallback for a unique public non-generic handed contract.
+#realtime nogc
+fn ProtoTable @implicit_contract(name str) -> Option[ProtoDef] {
+    ro head = @scoped_head(name)
+    if head < @own_cnt { return None }
+    ro pd = @rows[head]
+    mut link = head
+    while link >= @own_cnt {
+        ro row = @rows[link]
+        if row.public && row.arity == 0 && synthesis_contract(row.home, name) { return Some(row) }
+        link = row.previous
+    }
+    if pd.previous >= 0 || !pd.public || pd.arity != 0 { return None }
+    Some(pd)
+}
+
+/// Resolve an attribute's flat argument run only after consuming each type
+/// in full. The signature reader itself accepts a type at the front of a run.
+export fn impl_type_args(kids []Node, open int, owner TyId, names []str,
+                         types []TypeDef, defs DefTable, bindings NameTable, homes []RelativeModule,
+                         mut tys Interner) -> (int, []TyId) {
+    ro end = impl_type_list_end(kids, open, TokenKind.RBracket)
+    if end < 0 {
+        ro empty = []TyId.new()
+        return (-1, empty)
+    }
+    ro view = file_type_view(defs, bindings, type_visibility(homes))
+    (end, flat_type_args(kids[..end], open, owner, names, sig_param_rows(names, tys), types, view, tys))
+}
+
+/// Consume comma-separated types up to the matching delimiter.
+fn impl_type_list_end(kids []Node, open int, close TokenKind) -> int {
+    mut at = open + 1
+    while at < kids.len() {
+        at = impl_type_end(kids, at)
+        if at < 0 || at >= kids.len() { return -1 }
+        ro k = leaf_kind(kids[at])
+        if k == close { return at + 1 }
+        if k != TokenKind.Comma { return -1 }
+        at = at + 1
+    }
+    -1
+}
+
+/// Return the exclusive end of one complete contract argument.
+fn impl_type_end(kids []Node, at int) -> int {
+    if at >= kids.len() { return -1 }
+    ro k = leaf_kind(kids[at])
+    if k == TokenKind.EmptyBrackets || k == TokenKind.KwRo {
+        return impl_type_end(kids, at + 1)
+    }
+    if k == TokenKind.Star {
+        ro next = at + 1
+        if next < kids.len() && (leaf_kind(kids[next]) == TokenKind.KwMut || leaf_text(kids[next]) == UNINIT_WORD) {
+            return impl_type_end(kids, next + 1)
+        }
+        return impl_type_end(kids, next)
+    }
+    if k == TokenKind.LBracket && fixed_len_at(kids, at).is_some() {
+        return impl_type_end(kids, at + 3)
+    }
+    if k == TokenKind.KwFn {
+        if at + 2 >= kids.len() || leaf_kind(kids[at + 1]) != TokenKind.LParen { return -1 }
+        ro end = if leaf_kind(kids[at + 2]) == TokenKind.RParen {
+            at + 3
+        } else { impl_type_list_end(kids, at + 1, TokenKind.RParen) }
+        if end < 0 { return -1 }
+        // A function type can carry an effect row before its result arrow.
+        ro arrow = after_fn_effects(kids, end)
+        if arrow < 0 { return -1 }
+        if arrow < kids.len() && leaf_kind(kids[arrow]) == TokenKind.Arrow {
+            return impl_type_end(kids, arrow + 1)
+        }
+        // An omitted result is valid only when there is no effect row.
+        return if arrow == end { end } else { -1 }
+    }
+    if k == TokenKind.LParen {
+        if at + 1 < kids.len() && leaf_kind(kids[at + 1]) == TokenKind.RParen { return at + 2 }
+        return impl_type_list_end(kids, at, TokenKind.RParen)
+    }
+    ro part = kids[at]
+    if !part.is_ident() && k != TokenKind.At { return -1 }
+    ro next = type_path_end(kids, at) + 1
+    if next < kids.len() && leaf_kind(kids[next]) == TokenKind.LBracket {
+        return impl_type_list_end(kids, next, TokenKind.RBracket)
+    }
+    next
 }
 
 /// The protocol this name owns, or None when the registry knows no such
@@ -99,9 +269,12 @@ export fn ProtoTable mut @add(name str, sig_off int, sig_cnt int) -> int {
 /// (`check-novac-wrapper-is-stored`, section 9.1g.1). So the index is DELETED
 /// rather than named: the door answers with the row, and the `-1` goes with it.
 #realtime nogc
-export fn ProtoTable @def_of(name str) -> Option[ProtoDef] {
+export fn ProtoTable @def_of(name str, home Option[str], own_only bool = false,
+                             implicit bool = false) -> Option[ProtoDef] {
+    if Some(owner) = home { return @module_contract(owner, name) }
+    if implicit { return @implicit_contract(name) }
     ro r = @names.find(name)
-    if r < 0 { return None }
+    if r < 0 || (own_only && r >= @own_cnt) { return None }
     Some(@rows[r])
 }
 
@@ -138,18 +311,27 @@ fn ProtoTable @signature_head(name str) -> int => @sig_names.find(name)
 /// typed in pass 2 by `fill_proto_sigs`), and each required method name. The
 /// ONE filler of the registry (274.5 3-pred62): the file's own protocols (the
 /// collector's pass 1) and the handed ones (`harvest_protocols`) both come here.
-fn register_proto(mut protos ProtoTable, decl Node, tname str) -> () {
+fn register_proto(mut protos ProtoTable, decl Node, tname str, published bool,
+                  home str, public bool, imports []RelativeModule) -> () {
     mut cnt = 0
     for m in branch_children(decl) {
         cnt += if m.kind_of() == NodeKind.ProtoMethod { 1 } else { 0 }
     }
-    protos.add(tname, protos.sigs.len(), cnt)
+    // Unpublished local generic protocols still receive the declaration-level subset refusal.
+    ro kids = branch_children(decl)
+    ro type_params = generic_names(kids)
+    ro arity = type_params.len()
+    ro unsupported = !published || generics_have_consume(kids) || generics_have_protocol_bound(kids)
+    ro available = if unsupported && arity > 0 { 0 - 1 } else { arity }
+    protos.add_contract(tname, protos.sigs.len(), cnt, available, home, public, type_params, imports)
     for m in branch_children(decl) {
         if m.kind_of() != NodeKind.ProtoMethod { continue }
         // A nameless signature keeps its ROW (the counts must stay aligned)
         // and an empty name, which no candidate can ever match -- and `check`
         // refuses the declaration by name, so the empty row is never read.
         ro nm = proto_method_name(m) ?? ""
+        protos.methods.push(m)
+        protos.effect_types.push(NameTable.new(NamespaceId.NsDefs))
         protos.sigs.push(ProtoSig { name: nm, output_id: no_ty(), ret_id: no_ty(), param_off: 0, param_cnt: 0,
                                     mode: ParamMode.ModeRo, is_static: false, previous: protos.signature_head(nm) })
         if nm != "" {
@@ -160,25 +342,47 @@ fn register_proto(mut protos ProtoTable, decl Node, tname str) -> () {
     }
 }
 
-/// Register the protocols the HANDED declarations declare (std's `Serializer`,
-/// `Serialize`), each with its signatures resolved at once: every type of the
-/// unit is registered by the time this runs. A name the registry already holds
-/// -- the file's own protocol, or an earlier tree's -- is not registered twice:
-/// the file's declaration shadows the handed one (D125), and the first handed
-/// one is the one the type table kept too (`harvest_types_pass`).
-fn harvest_protocols(mut protos ProtoTable, decls []Node, types []TypeDef, defs DefTable, mut tys Interner) -> () {
-    for d in decls {
+/// Original structural binding before temporarily selecting a signature pool.
+#realtime nogc
+fn ProtoTable @first_protocol(name str) -> int => @names.find(name)
+
+/// Register handed signatures in their declaring scope. Keep the legacy bare
+/// index for structural consumers, and the scoped index for explicit impls.
+fn harvest_protocols(mut protos ProtoTable, decls []Node, types []TypeDef, mut defs DefTable,
+                     mut tys Interner, scoped []RelativeModule, own_module str) -> () {
+    mut offset = 0
+    for index in 0..decls.len() {
+        ro d = decls[index]
+        ro home = module_dotted(d)
+        ro exports = exported_ids(d)
+        mut scope = type_imports_of(d)
+        while offset < scoped.len() && scoped[offset].site_id == index {
+            scope.push(scoped[offset])
+            offset += 1
+        }
+        defs.read_as_bound(if home == own_module { "" } else { home }, scope)
+        defs.contract_scope = true
+        scope.push(RelativeModule { qualifier: "", original: "", site_id: -1, home })
+        add_type_import_homes(d, scope)
+        defs.file_type_homes = Some(type_visibility(scope))
         for c in file_decls(d) {
             if c.kind_of() != NodeKind.TypeDecl { continue }
             if shape_of_decl(c) != DeclShape.ShapeProtocol { continue }
             ro nk = branch_children(c)
             if nk.len() < 2 || nk[1].kind_of() != NodeKind.LeafNode { continue }
-            ro tname = leaf_text(nk[1])
-            if protos.def_of(tname).is_some() { continue }
-            register_proto(protos, c, tname)
-            fill_proto_sigs(protos, c, tname, types, defs, tys)
+            ro name = leaf_text(nk[1])
+            ro public = home == "" || is_among(exports, c.id_of())
+            ro prior = protos.first_protocol(name)
+            register_proto(protos, c, name, true, home, public, scope)
+            fill_proto_sigs(protos, c, name, types, defs, tys)
+            if prior >= 0 {
+                protos.names.put(name, prior)
+            } else {
+                // The first declaration remains the structural default.
+            }
         }
     }
+    defs.read_as("")
 }
 
 /// Fill the signatures of ONE protocol declaration: pass 2 of the collector.
@@ -193,34 +397,34 @@ fn harvest_protocols(mut protos ProtoTable, decls []Node, types []TypeDef, defs 
 fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
                           types []TypeDef, defs DefTable, mut tys Interner) -> () {
     mut si = 0
-    if Some(pd) = protos.def_of(tname) {
+    if Some(pd) = protos.def_of(tname, None) {
         si = pd.sig_off
     } else {
         ice("sem: pass 2 sees a protocol pass 1 did not register")
     }
-    for m in branch_children(decl) {
+    ro dk = branch_children(decl)
+    ro owner = generic_names(dk)
+    ro complete = dk.len() > 0 && is_leaf_kind(dk[dk.len() - 1], TokenKind.RBrace)
+    for m in dk {
         if m.kind_of() != NodeKind.ProtoMethod { continue }
         ro mk = branch_children(m)
         // The signature's OWN type parameters (`@serialize[S Serializer]`).
         ro tps = generic_names(mk)
         // Keep the contract's dependent return separate from the ordinary
         // signature: method parameters and protocol parameters have distinct scopes.
-        ro owner = generic_names(branch_children(decl))
         ro output = if owner.len() == 1 && tps.len() == 0 {
             ty_of_ret_node(mk, owner, no_ty(), types, defs, tys)
         } else { no_ty() }
-        // `Self` is substituted (D268) in a CONCRETE signature only: one that
-        // declares no type parameters of its own and belongs to no protocol
-        // parameter, so slot zero -- the placeholder's -- is free.
-        ro concrete = tps.len() == 0 && owner.len() == 0
-        // The two pools grow in LOCKSTEP, one reserved slot per signature
-        // first (the return), then one per parameter: `param_off - 1` and
-        // `param_off + i` address the same position in both, in this
-        // signature and in every later one, the handed protocols' included.
+        // Method-local generics need a separate comparison of generic schemes.
+        ro markable = tps.len() == 0 && (owner.len() == 0 || complete)
         ro poff = protos.sig_params.len() + 1
         protos.sig_params.push(no_ty())
-        ro mark = if concrete { tys.param(0) } else { no_ty() }
-        ro marked_ret = ty_of_ret_node(mk, tps, mark, types, defs, tys)
+        protos.param_modes.push(ParamMode.ModeRo)
+        ro mark = if markable { tys.param(owner.len()) } else { no_ty() }
+        ro term = if markable { ty_of_ret_node(mk, owner, mark, types, defs, tys) } else { no_ty() }
+        ro marked_ret = if markable && !is_ty(term) && !written_return(mk) {
+            ty_or_none(types, defs, UNIT_TYPE_NAME)
+        } else { term }
         protos.marked_params.push(marked_ret)
         mut pcnt = 0
         for pm in mk {
@@ -229,12 +433,16 @@ fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
             // registry's, and the placeholder in the marked one. They are the
             // same term wherever no `Self` stands.
             protos.sig_params.push(ty_of_param_node(pm, tps, no_ty(), types, defs, tys))
-            if concrete {
-                protos.marked_params.push(ty_of_param_node(pm, tps, mark, types, defs, tys))
+            protos.param_modes.push(param_mode_at(branch_children(pm)))
+            if markable {
+                protos.marked_params.push(ty_of_param_node(pm, owner, mark, types, defs, tys))
             } else { protos.marked_params.push(no_ty()) }
             pcnt += 1
         }
         ro ret = ty_of_ret_node(mk, tps, no_ty(), types, defs, tys)
+        mut bindings = NameTable.new(NamespaceId.NsDefs)
+        capture_signature_types(m, defs, bindings)
+        protos.effect_types[si] = bindings
         protos.sigs[si] = ProtoSig { name: proto_method_name(m) ?? "",
                                      output_id: output,
                                      ret_id: ret,
@@ -242,5 +450,42 @@ fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
                                      mode: proto_recv_mode(mk),
                                      is_static: proto_sig_is_static(m), previous: protos.sigs[si].previous }
         si += 1
+    }
+}
+
+/// An absent result means unit. An unresolved annotation must stay unresolved.
+fn written_return(kids []Node) -> bool {
+    for k in kids {
+        if k.kind_of() == NodeKind.RetType { return true }
+    }
+    false
+}
+
+/// Resolve short module paths during collection. The checker verifies each
+/// qualified declaration again with only the imports of its source file.
+fn local_proto_visibility(file Node, imports []RelativeModule) -> Option[TypeVisibility] {
+    mut rows = type_imports_of(file)
+    ro before = rows.len()
+    add_type_import_homes(file, rows)
+    if rows.len() == before { return None }
+    rows.append(imports)
+    rows.push(RelativeModule { qualifier: "", site_id: -1, home: module_dotted(file), original: "" })
+    Some(type_visibility(rows))
+}
+
+/// Resolve names while the declaring file's imports are installed.
+fn capture_signature_types(node Node, defs DefTable, mut bindings NameTable) -> () {
+    if node.kind_of() == NodeKind.LeafNode {
+        ro slice = leaf_kind(node) == TokenKind.EmptyBrackets
+        if !slice && !node.is_ident() { return }
+        ro spelling = if slice { SLICE_HEAD } else { leaf_text(node) }
+        if Some(id) = defs.type_decl(spelling) {
+            bindings.put(spelling, raw_decl(id))
+            return
+        }
+        return
+    }
+    for child in branch_children(node) {
+        capture_signature_types(child, defs, bindings)
     }
 }

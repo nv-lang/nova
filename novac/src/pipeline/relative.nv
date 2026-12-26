@@ -143,9 +143,11 @@ fn link_relative(tree Node, decls []Node, mut ctx Ctx, mut stack []int) -> () {
                 break
             }
         }
-        if selective && !facade && !has_selection_alias(parts) {
+        if selective && !has_selection_alias(parts) {
             link_plain_types(parts, home, site, ctx)
-            continue
+            if !facade { continue }
+        } else {
+            // Mixed lists bind aliases and direct protocols together below.
         }
         for t in owners {
             if library {
@@ -231,7 +233,8 @@ fn link_selection(parts []Node, site int, owner str, decls []Node, mut ctx Ctx, 
             // The public spelling is unchanged.
         }
         ro (home, original) = selected_export(owner, remote, decls, ctx.interop, 0)
-        if renamed || (home != "" && home != owner) {
+        ro direct_contract = home == owner && home != "" && ctx.protos.def_of(original, Some(home)).is_some()
+        if renamed || (direct_contract && has_selection_alias(parts)) || (home != "" && home != owner) {
             if home != "" && home != owner {
                 for t in 0..decls.len() {
                     if module_dotted(decls[t]) != home { continue }
@@ -250,7 +253,9 @@ fn link_selection(parts []Node, site int, owner str, decls []Node, mut ctx Ctx, 
             } else {
                 // link_relative in this file already visited direct owners.
             }
-            mut found = ctx.defs.exported_type(home, original).is_some() || ctx.defs.const_in(home, original).is_some()
+            mut found = ctx.defs.exported_type(home, original).is_some() ||
+                ctx.defs.const_in(home, original).is_some() ||
+                (ctx.interop.has_public(home, original) && ctx.protos.def_of(original, None).is_some())
             for r in ctx.fns.own_cnt..ctx.fns.rows.len() {
                 ro fd = ctx.fns.rows[r]
                 if fd.handed_from != home || fd.name != original { continue }
@@ -293,7 +298,7 @@ fn link_plain_types(parts []Node, home str, site int, mut ctx Ctx) -> () {
             continue
         }
         if !opened || !part.is_ident() { continue }
-        if !is_program_type(ctx, spelling) { continue }
+        if !is_program_type(ctx, spelling) && ctx.protos.def_of(spelling, None).is_none() { continue }
         if !ctx.interop.has_public(home, spelling) { continue }
         ctx.fns.plain_types.push(RelativeModule { qualifier: spelling, home, original: spelling, site_id: site })
     }
@@ -327,7 +332,8 @@ fn check_owner(t int, decls []Node, mut ctx Ctx, mut stack []int) -> () {
     mut embeds = EmbedTable.new()
     embeds.home = embed_dir_of(ctx.interop.decl_name(t))
     ro bindings = selections(tree, embeds.home, decls, ctx.interop)
-    mut owner = collect_imports(tree, decls, ctx.interop, bindings, ctx.target_os)
+    mut owner = collect_imports(tree, decls, ctx.interop, bindings, ctx.target_os,
+                                signature_imports(decls, ctx.interop))
     owner.embeds = embeds
     link_relative(tree, decls, owner, stack)
     ro text = ctx.interop.decl_text(t) ?? ""

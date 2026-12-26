@@ -42,7 +42,7 @@ import ../builtins.{HANDLER_CTOR, FORBID, is_safety_effect}
 import ../sem.{FnRow, raw_row}
 import ../sem.{branch_children, leaf_kind, leaf_text, generic_names, tparam_slot, param_type_at, field_type_at}
 import ../sem.{param_name_at, names_of_generics}
-import ../sem.{expr_leaf_name, type_path_end, qualified_type_decl}
+import ../sem.{expr_leaf_name, type_path_end, qualified_type_decl, RelativeModule}
 import ../sem.{repr_is_one_name, structural_repr_tail}
 import ../types.{is_ty}
 
@@ -82,7 +82,7 @@ fn Checker @type_name_is_declared(name str, tps []str) -> bool {
     if name == SELF_TYPE { return true }
     if tparam_slot(name, tps).is_some() { return true }
     if @type_seen(name) { return true }
-    if @ctx.protos.def_of(name).is_some() { return true }
+    if @ctx.protos.def_of(name, None).is_some() { return true }
     is_language_type_word(name)
 }
 
@@ -143,7 +143,9 @@ fn Checker @undeclared_in_type_ref(kids []Node, at int, tps []str) -> Option[Nod
                     if @hidden_type_spelling(c) { return Some(c) }
                     ro last = type_path_end(kids, i)
                     if last > i {
-                        if qualified_type_decl(kids, i, last, @ctx.types, @ctx.defs).is_none() { return Some(c) }
+                        ro empty = []RelativeModule.new()
+                        ro id = qualified_type_decl(kids, i, last, @ctx.types, @ctx.defs, empty, inherit: true)
+                        if id.is_none() { return Some(c) }
                         row_end = last + 1
                         continue
                     }

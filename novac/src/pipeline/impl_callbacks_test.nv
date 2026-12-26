@@ -1,0 +1,684 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D268 protocol applications and D448 effect inclusion.
+// Role: test nested callback and method effect requirements.
+// Used by: the pipeline test suite.
+// Guarded by: acceptance tests for explicit implementations.
+module novac.pipeline
+
+import ../sem.{InteropTable, EmbedTable}
+
+
+test "D268 accepts function types with effect rows in protocol arguments" {
+    mut std = std_decls()
+    std.push("export type Io effect { fn print(s str) }\nexport type Fail[E] effect { fn fail(e E) -> never }\n")
+    std.push("export type Option[T] enum Some(T) | None")
+    std.push("export type Factory[T] protocol { @make() -> Option[T] }")
+    for arg in []str.of("fn() Io -> int", "fn() Io Fail[Option[int]] -> int") {
+        ro decls = "type Box { n int }\n#impl(Factory[${arg}])\nfn Box @make() -> Option[${arg}] => None"
+        ro (ok, c) = compile_to_c(impl_prog(decls), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+    }
+}
+
+test "D268 requires a result arrow after a callback effect row in an impl argument" {
+    mut std = std_decls()
+    std.push("export type Net effect { fn send(n int) }")
+    std.push("export type Option[T] enum Some(T) | None")
+    std.push("export type Factory[T] protocol { @make() -> Option[T] }")
+    for nested in []bool.of(false, true) {
+        ro good = if nested { "Option[fn() Net -> ()]" } else { "fn() Net -> ()" }
+        ro bad = if nested { "Option[fn() Net]" } else { "fn() Net" }
+        ro head = "type Box { n int }\n"
+        ro method = "\nfn Box @make() -> Option[${good}] => None"
+        ro (ok, c) = compile_to_c(impl_prog("${head}#impl(Factory[${good}])${method}"), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+        ro (errors, out) = compile_to_c(impl_prog("${head}#impl(Factory[${bad}])${method}"), std)
+        assert(out == "" && messages(errors).contains("malformed type argument in `#impl(Factory)`"), messages(errors))
+    }
+}
+
+test "D268 rejects incompatible effects in a substituted return type" {
+    mut std = std_decls()
+    std.push("export type Io effect { fn print(s str) }\nexport type Fail[E] effect { fn fail(e E) -> never }\n")
+    std.push("export type Option[T] enum Some(T) | None")
+    std.push("export type Factory[T] protocol { @make() -> Option[T] }")
+    ro decls = "type Box { n int }\n#impl(Factory[fn() Fail[int] -> int])\nfn Box @make() -> Option[fn() Io -> int] => None"
+    ro (bad, _) = compile_to_c(impl_prog(decls), std)
+    assert(messages(bad).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(bad))
+}
+
+test "D268 requires method effects and accepts additional effects" {
+    mut std = std_decls()
+    std.push("export type Io effect { fn print(s str) }\nexport type Net effect { fn send(n int) }")
+    std.push("export type Factory[T] protocol { @make() Net -> T }")
+    ro head = "type Box { n int }\n#impl(Factory[int])\nfn Box @make() "
+    for row in []str.of("Net", "Net Io") {
+        ro (ok, c) = compile_to_c(impl_prog("${head}${row} -> int => 1"), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+    }
+    ro (bad, out) = compile_to_c(impl_prog("${head}Io -> int => 1"), std)
+    assert(out == "" && messages(bad).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(bad))
+}
+
+test "D268 a bounded contract cannot pass without evidence" {
+    mut std = std_decls()
+    std.push("export type Marker protocol { @mark() -> int }")
+    std.push("export type Factory[T Marker] protocol { @make() -> T }")
+    ro src = "type Box { n int }\n#impl(Factory[int])\nfn Box @make() -> int => 1"
+    ro (bad, out) = compile_to_c(impl_prog(src), std)
+    assert(out == "" && bad.len() > 0)
+}
+
+test "D448 preserves a written callback row through protocol substitution" {
+    mut std = std_decls()
+    std.push("export type Io effect { fn print(s str) }\nexport type Net effect { fn send(n int) }")
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }")
+    std.push("export type Option[T] enum Some(T) | None")
+    std.push("export type Factory[T] protocol { @make() -> Option[fn() Net Fail[T] -> T] }")
+    ro head = "type Box { n int }\n#impl(Factory[int])\nfn Box @make() -> Option[fn()"
+    for row in []str.of(" Net Fail[int]", " Net Io Fail[int]") {
+        ro (ok, c) = compile_to_c(impl_prog("${head}${row} -> int] => None"), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+    }
+    for row in []str.of("", " Fail[int]", " Net", " Net Fail[str]") {
+        ro (bad, out) = compile_to_c(impl_prog("${head}${row} -> int] => None"), std)
+        assert(out == "" && messages(bad).contains("incompatible callback effects"), messages(bad))
+    }
+}
+
+test "D448 substitutes protocol slots in explicit method effects" {
+    mut std = std_decls()
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }")
+    std.push("export type Factory[T] protocol { @make() Fail[T] -> T }")
+    ro head = "type Box { n int }\n#impl(Factory[int])\nfn Box @make()"
+    ro (ok, c) = compile_to_c(impl_prog("${head} Fail[int] -> int => 1"), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (bad, out) = compile_to_c(impl_prog("${head} Fail[str] -> int => 1"), std)
+    assert(out == "" && messages(bad).contains("missing required method effect"), messages(bad))
+}
+
+test "D268 binds Self in method and nested callback effect arguments" {
+    mut std = std_decls()
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }")
+    std.push("export type Option[T] enum Some(T) | None")
+    std.push("export type Factory[T] protocol { @make() Fail[Self] -> Option[fn() Fail[Self] -> T] }")
+    std.push("export type Plain protocol { @make() Fail[Self] -> Option[fn() Fail[Self] -> int] }")
+    for contract in []str.of("Factory[int]", "Plain", "Factory[int] + Plain") {
+        ro head = "type Box { n int }\n#impl(${contract})\nfn Box @make()"
+        for owner in []str.of("Box", "Self") {
+            ro src = "${head} Fail[${owner}] -> Option[fn() Fail[${owner}] -> int] => None"
+            ro (ok, c) = compile_to_c(impl_prog(src), std)
+            assert(ok.len() == 0 && c != "", messages(ok))
+        }
+        ro wrong_method = "${head} Fail[str] -> Option[fn() Fail[Box] -> int] => None"
+        ro (bad_method, method_out) = compile_to_c(impl_prog(wrong_method), std)
+        assert(method_out == "" && messages(bad_method).contains("missing required method effect"),
+               messages(bad_method))
+        ro wrong_callback = "${head} Fail[Box] -> Option[fn() Fail[str] -> int] => None"
+        ro (bad_callback, callback_out) = compile_to_c(impl_prog(wrong_callback), std)
+        assert(callback_out == "" && messages(bad_callback).contains("incompatible callback effects"),
+               messages(bad_callback))
+    }
+}
+
+test "D268 effect arguments retain the identity of imported types" {
+    mut std = std_decls()
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }\nexport type Option[T] enum Some(T) | None")
+    for owner in []str.of("first", "second") {
+        std.push("module std.${owner}\nexport type Marker value { n int }\n")
+    }
+    ro contract = "export type Factory[T] protocol { @make() -> Option[fn() Fail[Other] -> T] }"
+    std.push("module std.factory\nimport std.first.{Marker as Other}\n${contract}")
+    ro head = "import std.factory.{Factory}\ntype Box { n int }\n#impl(Factory[int])\nfn Box @make() -> "
+    ro good = "import std.first.{Marker}\n${head}Option[fn() Fail[Marker] -> int] => None"
+    ro bad = "import std.second.{Marker}\n${head}Option[fn() Fail[Marker] -> int] => None"
+    ro (ok, c) = compile_to_c(impl_prog(good), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro original = contract.replace("Other", "Marker")
+    std[std.len() - 1] = "module std.factory\nimport std.first.{Marker}\n${original}"
+    ro shadow = good.replace("Box { n int }", "Box[Marker] { n Marker }").replace("Box @make", "Box[Marker] @make")
+    ro (ds, src) = compile_to_c(impl_prog(shadow), std)
+    assert(src == "" && messages(ds).contains("incompatible callback effects"), messages(ds))
+    ro (d, out) = compile_to_c(impl_prog(bad), std)
+    assert(out == "" && messages(d).contains("incompatible callback effects"), messages(d))
+}
+
+test "D268 matches qualified protocol arguments to selected effect types" {
+    mut std = std_decls()
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }\nexport type Option[T] enum Some(T) | None")
+    for owner in []str.of("first", "second") {
+        std.push("module std.${owner}\nexport type Marker value { n int }\n")
+    }
+    std.push("module std.factory\nexport type Factory[T] protocol { @make() Fail[T] -> Option[fn() Fail[T] -> int] }")
+    ro head = "import std.factory.{Factory}\nimport std.first\nimport std.OWNER.{Marker}\ntype Box { n int }\n#impl(Factory[std.first.Marker])\nfn Box @make()"
+    ro good = head.replace("OWNER", "first")
+    ro bad = head.replace("OWNER", "second")
+    ro result = " -> Option[fn() Fail[Marker] -> int] => None"
+    ro (ok, c) = compile_to_c(impl_prog("${good} Fail[Marker]${result}"), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (method_ds, method_c) = compile_to_c(impl_prog("${bad} Fail[Marker]${result}"), std)
+    assert(method_c == "" && messages(method_ds).contains("missing required method effect"), messages(method_ds))
+    ro (callback_ds, callback_c) = compile_to_c(impl_prog("${bad} Fail[std.first.Marker]${result}"), std)
+    assert(callback_c == "" && messages(callback_ds).contains("incompatible callback effects"), messages(callback_ds))
+}
+
+test "D268 keeps receiver type arguments in Self effect substitutions" {
+    mut std = std_decls()
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }")
+    std.push("export type Option[T] enum Some(T) | None")
+    std.push("export type Factory[T] protocol { @make() Fail[Self] -> Option[fn() Fail[Self] -> T] }")
+    ro head = "type Box[T] { v T }\n#impl(Factory[int])\nfn Box[T] @make()"
+    ro result = "Option[fn() Fail[Box[T]] -> int]"
+    ro (ok, c) = compile_to_c(impl_prog("${head} Fail[Box[T]] -> ${result} => None"), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (bad_method, method_out) = compile_to_c(impl_prog("${head} Fail[str] -> ${result} => None"), std)
+    assert(method_out == "" && messages(bad_method).contains("missing required method effect"),
+           messages(bad_method))
+    ro wrong_callback = "${head} Fail[Box[T]] -> Option[fn() Fail[Box[int]] -> int] => None"
+    ro (bad_callback, callback_out) = compile_to_c(impl_prog(wrong_callback), std)
+    assert(callback_out == "" && messages(bad_callback).contains("incompatible callback effects"),
+           messages(bad_callback))
+}
+
+test "D268 local effect contracts keep concrete types under receiver shadowing" {
+    mut std = std_decls()
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }\nexport type Option[T] enum Some(T) | None")
+    for slot in []str.of("method", "callback") {
+        ro method = if slot == "method" { " Fail[Marker]" } else { "" }
+        ro callback = if slot == "callback" { " Fail[Marker]" } else { "" }
+        ro sig = "${method} -> Option[fn()${callback} -> int]"
+        ro contract = "type Marker value { n int }\ntype Plain protocol { @make()${sig} }"
+        ro head = "${contract}\ntype Box[U] { v U }\n#impl(Plain)\nfn Box[U] @make()"
+        ro (ok, c) = compile_to_c(impl_prog("${head}${sig} => None"), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+
+        ro mismatch = if slot == "method" { "missing required method effect" }
+                       else { "incompatible callback effects" }
+        ro renamed = head.replace("Box[U] { v U }", "Box[Marker] { v Marker }")
+        ro shadow = renamed.replace("Box[U] @make", "Box[Marker] @make")
+        ro (bad, out) = compile_to_c(impl_prog("${shadow}${sig} => None"), std)
+        assert(out == "" && messages(bad).contains(mismatch), messages(bad))
+
+        ro changed = sig.replace("Fail[Marker]", "Fail[U]")
+        ro (mutated, result) = compile_to_c(impl_prog("${head}${changed} => None"), std)
+        assert(result == "" && messages(mutated).contains(mismatch), messages(mutated))
+    }
+}
+
+test "D448 reverses effect inclusion at each callback parameter" {
+    mut std = std_decls()
+    std.push("export type Net effect { fn send(n int) }")
+    for nested in []bool.of(false, true) {
+        ro prefix = if nested { "fn(fn()" } else { "fn()" }
+        ro suffix = if nested { " -> int) -> int" } else { "" }
+        for required in []str.of("", " Net") {
+            mut supplied = []str.new()
+            supplied.append(std)
+            supplied.push("export type Runner[T] protocol { @run(cb ${prefix}${required} -> T${suffix}) -> T }")
+            for actual in []str.of("", " Net") {
+                ro src = "type Box { n int }\n#impl(Runner[int])\nfn Box @run(cb ${prefix}${actual} -> int${suffix}) -> int => 1"
+                ro (ds, c) = compile_to_c(impl_prog(src), supplied)
+                ro compatible = required == actual || (if nested { required == "" } else { actual == "" })
+                if compatible {
+                    assert(ds.len() == 0 && c != "", messages(ds))
+                } else {
+                    assert(c == "" && messages(ds).contains("incompatible callback effects"), messages(ds))
+                }
+            }
+        }
+    }
+}
+
+test "D448 receiver type parameters cannot shadow effect heads" {
+    mut std = std_decls()
+    std.push("export type Net effect { fn send(n int) }")
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }")
+    for row in []str.of("Net", "Fail[fn() Net -> int]") {
+        ro contract = "type Plain protocol { @make() ${row} -> int }"
+        ro head = "${contract}\ntype Box[Net] { v Net }\n#impl(Plain)\nfn Box[Net] @make()"
+        ro (ok, c) = compile_to_c(impl_prog("${head} ${row} -> int => 1"), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+        ro (bad, out) = compile_to_c(impl_prog("${head} -> int => 1"), std)
+        assert(out == "" && messages(bad).contains("missing required method effect"), messages(bad))
+    }
+}
+
+test "D448 nested effect rows compare as sets inside invariant arguments" {
+    mut std = std_decls()
+    std.push("export type Net effect { fn send(n int) }\nexport type Io effect { fn print(s str) }")
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }")
+    ro contract = "type Plain protocol { @make() Fail[fn() Net Io -> int] -> int }"
+    ro head = "${contract}\ntype Box { n int }\n#impl(Plain)\nfn Box @make()"
+    ro (ok, c) = compile_to_c(impl_prog("${head} Fail[fn() Io Net -> int] -> int => 1"), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (bad, out) = compile_to_c(impl_prog("${head} Fail[fn() Net -> int] -> int => 1"), std)
+    assert(out == "" && messages(bad).contains("missing required method effect"), messages(bad))
+}
+
+test "D268 D448 callback effect arguments accept implicit and explicit unit results" {
+    mut std = std_decls()
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }\nexport type Option[T] enum Some(T) | None")
+    for make_sig in []str.of(" Fail[ARG] -> int", " -> Option[fn() Fail[ARG] -> int]") {
+        for required in []str.of("fn()", "fn() -> ()", "fn(fn()) -> ()") {
+            ro sig = make_sig.replace("ARG", required)
+            ro contract = "type Plain protocol { @make()${sig} }"
+            ro head = "${contract}\ntype Box { n int }\n#impl(Plain)\nfn Box @make()"
+            ro equivalent = if required == "fn()" { "fn() -> ()" }
+                            else if required == "fn() -> ()" { "fn()" }
+                            else { "fn(fn() -> ())" }
+            ro different = if required == "fn(fn()) -> ()" { "fn(fn() -> int)" } else { "fn() -> int" }
+            ro body = if make_sig.starts_with(" Fail") { "1" } else { "None" }
+            ro good = make_sig.replace("ARG", equivalent)
+            ro (ok, c) = compile_to_c(impl_prog("${head}${good} => ${body}"), std)
+            assert(ok.len() == 0 && c != "", messages(ok))
+            ro bad_sig = make_sig.replace("ARG", different)
+            ro (bad, out) = compile_to_c(impl_prog("${head}${bad_sig} => ${body}"), std)
+            ro gap = if make_sig.starts_with(" Fail") { "missing required method effect" }
+                       else { "incompatible callback effects" }
+            assert(out == "" && messages(bad).contains(gap), messages(bad))
+        }
+    }
+}
+
+test "D268 resolves effect heads even when inclusion or substitution skips them" {
+    mut std = std_decls()
+    std.push("export type Net effect { fn send(n int) }")
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }")
+    std.push("export type Runner[T] protocol { @run(cb T) -> int }")
+    std.push("export type Unused[T] protocol { @run(cb fn() -> int) -> int }")
+    for contract in []str.of("Runner[fn() EFFECT -> int]", "Unused[fn() Fail[fn() EFFECT -> int] -> int]") {
+        ro src = "type Box { n int }\n#impl(${contract})\nfn Box @run(cb fn() -> int) -> int => 1"
+        ro (ok, c) = compile_to_c(impl_prog(src.replace("EFFECT", "Net")), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+        for name in []str.of("MissingEffect", "Box") {
+            ro (bad, out) = compile_to_c(impl_prog(src.replace("EFFECT", name)), std)
+            assert(out == "" && messages(bad).contains("unknown effect `${name}`"), messages(bad))
+        }
+    }
+}
+
+test "D268 validates unused effect arguments and their arity" {
+    mut std = std_decls()
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }")
+    std.push("export type Unused[T] protocol { @run() -> int }")
+    ro head = "type Box { n int }\n#impl(Unused[fn() EFFECT -> int])\nfn Box @run() -> int => 1"
+    ro (ok, c) = compile_to_c(impl_prog(head.replace("EFFECT", "Fail[int]")), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    for row in []str.of("Fail[MissingType]", "Fail", "Fail[int, int]") {
+        ro (bad, out) = compile_to_c(impl_prog(head.replace("EFFECT", row)), std)
+        assert(out == "" && messages(bad).contains("invalid type argument for effect"), messages(bad))
+    }
+}
+
+test "D268 D448 substitute slice elements in method and callback effects" {
+    mut std = std_decls()
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }\nexport type Vec[T] { n int }\nexport type Option[T] enum Some(T) | None")
+    for slot in []str.of(" Fail[ARG] -> int", " -> Option[fn() Fail[ARG] -> int]") {
+        ro method = slot.starts_with(" Fail")
+        ro body = if method { "1" } else { "None" }
+        ro gap = if method { "missing required method effect" } else { "incompatible callback effects" }
+        for required in []str.of("[]T", "Vec[T]", "[][]T", "[2]T") {
+            ro array_case = required == "[2]T"
+            ro contract = slot.replace("ARG", required)
+            mut supplied = []str.new()
+            supplied.append(std)
+            supplied.push("export type Factory[T] protocol { @make()${contract} }")
+            ro head = "type Box { n int }\n#impl(Factory[int])\nfn Box @make()"
+            ro explicit = if array_case { "[0x2]int" }
+                           else if required == "[][]T" { "Vec[Vec[int]]" } else { "Vec[int]" }
+            ro sugar = if array_case { "[2]int" } else if required == "[][]T" { "[][]int" } else { "[]int" }
+            for arg in []str.of(explicit, sugar) {
+                ro sig = slot.replace("ARG", arg)
+                ro (ok, c) = compile_to_c(impl_prog("${head}${sig} => ${body}"), supplied)
+                assert(ok.len() == 0 && c != "", messages(ok))
+            }
+            ro wrong = if array_case { "[3]int" } else { explicit.replace("int", "str") }
+            ro bad_sig = slot.replace("ARG", wrong)
+            ro (bad, out) = compile_to_c(impl_prog("${head}${bad_sig} => ${body}"), supplied)
+            assert(out == "" && messages(bad).contains(gap), messages(bad))
+        }
+    }
+}
+
+test "D268 D448 resolve a slice constructor imported as an alias by the contract" {
+    mut std = std_decls()
+    std.push("export type Fail[E] effect { fn fail(e E) -> never }\nexport type Option[T] enum Some(T) | None")
+    std.push("module std.slices\nexport type Vec[T] { n int }")
+    for slot in []str.of(" Fail[ARG] -> int", " -> Option[fn() Fail[ARG] -> int]") {
+        ro method = slot.starts_with(" Fail")
+        ro body = if method { "1" } else { "None" }
+        ro gap = if method { "missing required method effect" } else { "incompatible callback effects" }
+        ro contract = slot.replace("ARG", "Vector[T]")
+        mut supplied = []str.new()
+        supplied.append(std)
+        supplied.push("module std.factory\nimport std.slices.{Vec as Vector}\nexport type Factory[T] protocol { @make()${contract} }")
+        ro imports = "import std.factory.{Factory}\nimport std.slices.{Vec}\n"
+        ro owner = "type Box { n int }\n#impl(Factory[int])"
+        ro before = "#impl(Factory[int])\ntype Box { n int }\nfn Box @make()"
+        ro unsupported = slot.replace("ARG", "[]int")
+        ro (ds, text) = compile_to_c(impl_prog("${imports}${before}${unsupported} => ${body}"), supplied)
+        assert(text == "" && messages(ds).contains("outside the subset"), messages(ds))
+        ro head = "${imports}${owner}\nfn Box @make()"
+        for arg in []str.of("[]int", "Vec[int]") {
+            ro sig = slot.replace("ARG", arg)
+            ro (ok, c) = compile_to_c(impl_prog("${head}${sig} => ${body}"), supplied)
+            assert(ok.len() == 0 && c != "", messages(ok))
+        }
+        ro bad_sig = slot.replace("ARG", "[]str")
+        ro (bad, out) = compile_to_c(impl_prog("${head}${bad_sig} => ${body}"), supplied)
+        assert(out == "" && messages(bad).contains(gap), messages(bad))
+    }
+}
+
+test "D268 refuses a handed protocol with a consume bound" {
+    mut std = std_decls()
+    std.push("export type Factory[T consume] protocol { @make() -> T }")
+    ro src = "type Box { n int }\n#impl(Factory[int])\nfn Box @make() -> int => 1"
+    ro (bad, out) = compile_to_c(impl_prog(src), std)
+    assert(out == "" && messages(bad).contains("outside the subset: `#impl`"), messages(bad))
+}
+
+test "D268 refuses a handed protocol with a consume bound on a type impl" {
+    mut std = std_decls()
+    std.push("export type Factory[T consume] protocol { @make() }")
+    ro src = "#impl(Factory)\ntype Box { n int }\nfn Box @make() {}"
+    ro (bad, out) = compile_to_c(impl_prog(src), std)
+    assert(out == "" && messages(bad).contains("outside the subset: `#impl`"), messages(bad))
+}
+
+test "D448 checks written effects at both impl attribute placements" {
+    mut std = std_decls()
+    std.push("export type Net effect { fn send(n int) }")
+    for head in []str.of("#impl(Plain)\ntype Box { n int }", "type Box { n int }\n#impl(Plain)") {
+        ro prefix = "type Plain protocol { @make() Net -> int }\n${head}\nfn Box @make()"
+        ro (ok, c) = compile_to_c(impl_prog("${prefix} Net -> int => 1"), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+        ro (bad, out) = compile_to_c(impl_prog("${prefix} -> int => 1"), std)
+        assert(out == "" && messages(bad).contains("missing required method effect"), messages(bad))
+    }
+}
+
+test "D448 checks nested callback effects for a type-level impl" {
+    mut std = std_decls()
+    std.push("export type Net effect { fn send(n int) }")
+    std.push("export type Option[T] enum Some(T) | None")
+    ro head = "type Plain protocol { @make() -> Option[fn() Net -> int] }\n#impl(Plain)\ntype Box { n int }\n"
+    ro (ok, c) = compile_to_c(impl_prog("${head}export fn Box @make() -> Option[fn() Net -> int] => None"), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (bad, out) = compile_to_c(impl_prog("${head}export fn Box @make() -> Option[fn() -> int] => None"), std)
+    assert(out == "" && messages(bad).contains("incompatible callback effects"), messages(bad))
+}
+
+test "D268 type impl uses the selected protocol effect row in both orders" {
+    ro pure = "module std.first\nexport type Plain protocol { @make() -> int }"
+    ro net = "module std.second\nexport type Plain protocol { @make() Net -> int }"
+    ro src = "#impl(Plain)\ntype Box { n int }\nfn Box @make() -> int => 1"
+    for reverse in []bool.of(false, true) {
+        mut std = std_decls()
+        std.push("export type Net effect { fn send(n int) }")
+        std.push(if reverse { net } else { pure })
+        std.push(if reverse { pure } else { net })
+        ro (ok, c) = compile_to_c(impl_prog("import std.first.{Plain}\n${src}"), std)
+        assert(ok.len() == 0 && c != "", messages(ok))
+        ro (bad, out) = compile_to_c(impl_prog("import std.second.{Plain}\n${src}"), std)
+        assert(out == "" && messages(bad).contains("missing required method effect"), messages(bad))
+    }
+}
+
+test "D186 relative type alias shadows a unique handed protocol" {
+    ro paths = []str.of("p/src/main.nv", "p/src/a.nv")
+    ro owner = "module a\nexport type Other value { n int }\nexport type Plain protocol { @make() -> int }\n"
+    ro body = "#impl(Plain)\ntype Box { n int }\nfn Box @make() -> int => 1\nfn main() {}\n"
+    for selected in []str.of("Plain", "Other") {
+        ro good = "module main\nimport ./a.{${selected}}\n${body}"
+        ro (ok, c) = compile_test_program(paths, []str.of(good, owner))
+        assert(ok.len() == 0 && c != "", messages(ok))
+    }
+    ro bad = "module main\nimport ./a.{Other as Plain}\n${body}"
+    ro (ds, out) = compile_test_program(paths, []str.of(bad, owner))
+    assert(out == "" && messages(ds).contains("outside the subset"), messages(ds))
+}
+
+test "D186 aliases cannot borrow synthesis from a built-in protocol name" {
+    ro paths = []str.of("p/src/main.nv", "p/src/a.nv")
+    ro owner = "module a\nexport type Plain protocol { @make() -> int }\n"
+    for selected in []str.of("Equal", "Display", "Serialize") {
+        ro head = "module main\nimport ./a.{Plain as ${selected}}\n#impl(${selected})\ntype Box { n int }\nfn main() {}\n"
+        ro plain = "module a\nexport type Plain value { n int }\n"
+        ro (err, output) = compile_test_program(paths, []str.of(head, plain))
+        assert(output == "" && messages(err).contains("E_IMPL_UNKNOWN_PROTOCOL"), messages(err))
+        ro (ds, out) = compile_test_program(paths, []str.of(head, owner))
+        assert(out == "" && messages(ds).contains("E_IMPL_MISSING_METHODS"), messages(ds))
+        assert(messages(ds).contains("@make() -> int"), messages(ds))
+        ro (ok, c) = compile_test_program(paths, []str.of("${head}fn Box @make() -> int => 1\n", owner))
+        assert(ok.len() == 0 && c != "", messages(ok))
+    }
+}
+
+test "D186 user Serialize imported under an alias requires only its own method" {
+    ro paths = []str.of("p/src/main.nv", "p/src/a.nv")
+    ro owner = "module a\nexport type Serialize protocol { @make() -> int }\n"
+    for selected in []str.of("Serialize as Contract", "Serialize") {
+        ro name = if selected == "Serialize" { "Serialize" } else { "Contract" }
+        ro head = "module main\nimport ./a.{${selected}}\n#impl(${name})\ntype Box u64\nfn main() {}\n"
+        ro (bad, out) = compile_test_program(paths, []str.of(head, owner))
+        assert(out == "" && messages(bad).contains("E_IMPL_MISSING_METHODS"), messages(bad))
+        assert(!messages(bad).contains("E_AUTO_DERIVE_UNSUPPORTED_KIND"), messages(bad))
+        ro (ok, c) = compile_test_program(paths, []str.of("${head}fn Box @make() -> int => 1\n", owner))
+        assert(ok.len() == 0 && c != "", messages(ok))
+    }
+}
+
+test "D186 local contracts named like built-ins require their own methods" {
+    for name in []str.of("Equal", "Display", "Serialize") {
+        ro head = "module main\ntype ${name} protocol { @make() -> int }\n#impl(${name})\ntype Box u64\nfn main() {}\n"
+        ro (bad, out) = compile_to_c(head, std_decls())
+        assert(out == "" && messages(bad).contains("E_IMPL_MISSING_METHODS"), messages(bad))
+        assert(!messages(bad).contains("E_AUTO_DERIVE_UNSUPPORTED_KIND"), messages(bad))
+        ro (ok, c) = compile_to_c("${head}fn Box @make() -> int => 1\n", std_decls())
+        assert(ok.len() == 0 && c != "", messages(ok))
+    }
+}
+
+test "D341 normalizes only the Serialize gate in the importing peer" {
+    mut std = std_decls()
+    std.push("module std.custom\nexport type Plain protocol { @make() -> int }\n")
+    ro paths = []str.of("p/main.nv", "p/peer.nv")
+    ro first = "module app\nimport std.custom.{Plain as Serialize}\n#impl(Serialize)\ntype Box u64\nfn Box @make() -> int => 1\nfn main() {}\n"
+    ro peer = "module app\n#impl(Serialize)\ntype Peer u64\n"
+    ro unit = unit_of(paths, []str.of(first, peer))
+    ro decls = parse_decls(std)
+    mut link = InteropTable.new()
+    mark_standard(link, decls)
+    mut names = []str.new()
+    for i in 0..std.len() { names.push("std/src/custom/part${i}.nv") }
+    link.describe_decls(names, std)
+    ro (bad, out) = compile_program_to_c([]Unit.of(unit), 0, decls, link, EmbedTable.new())
+    assert(out == "" && bad.len() == 1, messages(bad))
+    assert(bad[0].file == paths[1] && messages(bad).contains("E_AUTO_DERIVE_UNSUPPORTED_KIND"), messages(bad))
+}
+
+test "D186 handed Serialize cannot request compiler derivation by spelling" {
+    mut std = std_decls()
+    std.push("module std.custom\nexport type Serialize protocol { @make() -> int }")
+    ro head = "#impl(Serialize)\ntype Box u64\nfn main() {}\n"
+    ro (bad, out) = compile_to_c(head, std)
+    assert(out == "" && messages(bad).contains("E_IMPL_MISSING_METHODS"), messages(bad))
+    ro (ok, c) = compile_to_c("${head}fn Box @make() -> int => 1", std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+}
+
+test "D186 handed Display does not enable interpolation synthesis" {
+    mut std = std_decls()
+    std.push("module std.custom\nexport type Display protocol { @make() -> int }")
+    ro head = "#impl(Display)\ntype Box { n int }\n"
+    ro method = "fn Box @make() -> int => 1\n"
+    ro (ok, c) = compile_to_c(impl_prog("${head}${method}"), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (missing, missing_c) = compile_to_c(impl_prog(head), std)
+    assert(missing_c == "" && messages(missing).contains("E_IMPL_MISSING_METHODS"), messages(missing))
+    ro interp = "fn main() {\n    ro box = Box { n: 1 }\n    println(\"box \${box}\")\n}"
+    ro (bad, out) = compile_to_c("${head}${method}${interp}", std)
+    assert(out == "" && messages(bad).contains("an interpolation slot of a non-primitive type"), messages(bad))
+}
+
+test "D341 keeps the implicit Serialize gate with ambiguous handed contracts" {
+    ro standard = "module std.encoding.serde\nexport type Serialize protocol { @serialize() -> int }\n"
+    ro head = "#impl(Serialize)\ntype Box u64\nfn main() {}\n"
+    for home in []str.of("std.custom", "prelude.custom") {
+        ro custom = "module ${home}\nexport type Serialize protocol { @make() -> int }\n"
+        for standard_first in []bool.of(true, false) {
+            mut decls = std_decls()
+            decls.push(if standard_first { standard } else { custom })
+            decls.push(if standard_first { custom } else { standard })
+            ro (bad, out) = compile_to_c(head, decls)
+            assert(out == "" && messages(bad).contains("E_AUTO_DERIVE_UNSUPPORTED_KIND"), messages(bad))
+            assert(!messages(bad).contains("E_IMPL_MISSING_METHODS"), messages(bad))
+        }
+    }
+}
+
+test "D186 handed Equal requires a method for non-read-only receivers" {
+    ro head = "#impl(Equal)\ntype Box { n int }\n"
+    for mode in []str.of("mut", "consume") {
+        mut decls = std_decls()
+        decls.push("module std.p\nexport type Equal protocol { ${mode} @equal(other Self) -> bool }")
+        ro (bad, out) = compile_to_c(impl_prog(head), decls)
+        assert_type_impl(bad, "E_IMPL_MISSING_METHODS", "${mode} @equal")
+        assert(out == "", messages(bad))
+    }
+}
+
+test "D341 local ordinary type shadows the implicit Serialize gate" {
+    ro src = "module main\ntype Serialize { n int }\n#impl(Serialize)\ntype Box u64\nfn main() {}\n"
+    ro (bad, out) = compile_to_c(src, std_decls())
+    assert_type_impl(bad, "E_IMPL_UNKNOWN_PROTOCOL", "requires a known protocol")
+    assert(out == "", messages(bad))
+}
+
+test "D186 ambiguous user contracts cannot enable compiler synthesis" {
+    mut std = std_decls()
+    for home in []str.of("first", "second") {
+        std.push("module std.${home}\nexport type Serialize protocol { @make() -> int }")
+    }
+    ro (bad, out) = compile_to_c(impl_prog("#impl(Serialize)\ntype Box u64"), std)
+    assert_type_impl(bad, "E_IMPL_UNKNOWN_PROTOCOL", "requires a known protocol")
+    assert(out == "", messages(bad))
+}
+
+test "D186 handed Equal with another method cannot enable tag comparison" {
+    mut std = std_decls()
+    std.push("module std.custom\nexport type Equal protocol { @make() -> int }")
+    ro head = "#impl(Equal)\ntype Kt enum\n    | A\n    | B\nfn Kt @make() -> int => 1\n"
+    ro (ok, c) = compile_to_c(impl_prog(head), std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (bad, out) = compile_to_c(impl_prog("${head}fn f(k Kt) -> bool => k == Kt.A"), std)
+    assert(out == "" && messages(bad).contains("D363"), messages(bad))
+}
+
+test "D186 handed Equal with a required effect cannot synthesize equality" {
+    ro head = "#impl(Equal)\ntype Kt enum\n    | A\n    | B\n"
+    ro compare = "fn f(k Kt) -> bool => k == Kt.A\n"
+    mut decls = std_decls()
+    decls.push("module std.custom\nexport type Io effect { fn print(s str) }\nexport type Equal protocol { @equal(other Self) Io -> bool }\n")
+    ro (bad, out) = compile_to_c(impl_prog(head), decls)
+    assert_type_impl(bad, "E_IMPL_MISSING_METHODS", "@equal")
+    assert(out == "", messages(bad))
+    ro explicit = "fn Kt @equal(other Kt) Io -> bool => true\n"
+    ro fr = front(impl_prog(head), parse_decls(decls), described_surface(decls), EmbedTable.new())
+    assert(fr.ctx.gates.len() == 1 && fr.ctx.gates[0] != "Equal")
+    ro (cmp_bad, cmp_out) = compile_to_c(impl_prog("import std.custom.{Io}\n${head}${explicit}${compare}"), decls)
+    assert(cmp_out == "" && messages(cmp_bad).contains("on a sum needs the type to implement"), messages(cmp_bad))
+
+    mut pure = std_decls()
+    pure.push("module std.custom\nexport type Io effect { fn print(s str) }\nexport type Equal protocol { @equal(other Self) -> bool }\n")
+    ro (ok, c) = compile_to_c(impl_prog("${head}${compare}"), pure)
+    assert(ok.len() == 0 && c != "", messages(ok))
+}
+
+test "D186 handed Equal from the current module shadows prelude equality" {
+    ro head = "module app\n#impl(Equal)\ntype Kt enum\n    | A\n    | B\n"
+    ro compare = "fn f(k Kt) -> bool => k == Kt.A\n"
+    mut decls = std_decls()
+    decls.push("module app\nexport type Equal protocol { @make() -> int }")
+    decls.push("module std.prelude.protocols\nexport type Equal protocol { @equal(other Self) -> bool }")
+
+    ro (bad, out) = compile_to_c("${head}${compare}fn main() {}\n", decls)
+    assert_type_impl(bad, "E_IMPL_MISSING_METHODS", "@make")
+    assert(out == "", messages(bad))
+
+    ro implemented = "${head}fn Kt @make() -> int => 1\n"
+    ro (ok, c) = compile_to_c("${implemented}fn main() {}\n", decls)
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (cmp_bad, cmp_out) = compile_to_c("${implemented}${compare}fn main() {}\n", decls)
+    assert(cmp_out == "" && messages(cmp_bad).contains("on a sum needs the type to implement"), messages(cmp_bad))
+}
+
+test "D186 explicit prelude equality must have a pure signature" {
+    mut decls = std_decls()
+    decls.push("module std.prelude.protocols\nexport type Equal protocol { @equal(other Self) Io -> bool }")
+    ro head = "import std.prelude.protocols.{Equal}\n#impl(Equal)\ntype Kt enum | A | B\n"
+    ro fr = front(impl_prog(head), parse_decls(decls), described_surface(decls), EmbedTable.new())
+    assert(fr.ctx.gates.len() == 1 && fr.ctx.gates[0] != "Equal")
+    ro (bad, out) = compile_to_c(impl_prog(head), decls)
+    assert_type_impl(bad, "E_IMPL_MISSING_METHODS", "@equal")
+    assert(out == "", messages(bad))
+
+    mut pure = std_decls()
+    pure.push("module std.prelude.protocols\nexport type Equal protocol { @equal(other Self) -> bool }")
+    ro src = impl_prog("${head}fn f(k Kt) -> bool => k == Kt.A\n")
+    ro pure_fr = front(src, parse_decls(pure), described_surface(pure), EmbedTable.new())
+    assert(pure_fr.ctx.gates.len() == 1 && pure_fr.ctx.gates[0] == "Equal")
+    ro (ok, c) = compile_to_c(src, pure)
+    assert(ok.len() == 0 && c != "", messages(ok))
+}
+
+test "D186 local prelude equality uses its own contract" {
+    ro head = "module prelude.protocols\n"
+    ro sum = "#impl(Equal)\ntype Kt enum | A | B\n"
+    ro pure = "export type Equal protocol { @equal(other Self) -> bool }\n"
+    ro src = impl_prog("${head}${pure}${sum}fn f(k Kt) -> bool => k == Kt.A\n")
+    ro decls = std_decls()
+    ro fr = front(src, parse_decls(decls), described_surface(decls), EmbedTable.new())
+    assert(fr.ctx.gates.len() == 1 && fr.ctx.gates[0] == "Equal")
+    ro (ok, c) = compile_to_c(src, decls)
+    assert(ok.len() == 0 && c != "", messages(ok))
+
+    mut with_copy = std_decls()
+    with_copy.push("${head}${pure}")
+    with_copy.push("export type Io effect { fn print(s str) }")
+    ro effectful = "export type Equal protocol { @equal(other Self) Io -> bool }\n"
+    ro bad_src = impl_prog("${head}${effectful}${sum}")
+    ro bad_fr = front(bad_src, parse_decls(with_copy), described_surface(with_copy), EmbedTable.new())
+    assert(bad_fr.ctx.gates.len() == 1 && bad_fr.ctx.gates[0] != "Equal")
+    ro (bad, out) = compile_to_c(bad_src, with_copy)
+    assert_type_impl(bad, "E_IMPL_MISSING_METHODS", "@equal")
+    assert(out == "", messages(bad))
+}
+
+test "D186 generic prelude equality cannot substitute its first parameter for Self" {
+    mut decls = std_decls()
+    decls.push("module std.prelude.protocols\nexport type Equal[T] protocol { @equal(other T) -> bool }")
+    ro head = "import std.prelude.protocols.{Equal}\n#impl(Equal)\ntype Kt enum | A | B\n"
+    ro src = impl_prog("${head}fn f(k Kt) -> bool => k == Kt.A\n")
+    ro fr = front(src, parse_decls(decls), described_surface(decls), EmbedTable.new())
+    assert(fr.ctx.gates.len() == 1 && fr.ctx.gates[0] != "Equal")
+    ro (bad, out) = compile_to_c(src, decls)
+    assert(out == "" && messages(bad).contains("D363"), messages(bad))
+}
+
+test "D268 direct protocols stay visible next to forwarded names" {
+    ro paths = []str.of("p/src/main.nv", "p/_deps/lib/send.nv", "p/_deps/other/types.nv")
+    ro lib = "module lib\nexport import ../other.{Item}\nexport type Send protocol { .send(p int) -> int }\n"
+    ro other = "module other\nexport type Item value { n int }\n"
+    ro head = "module app\nimport ../_deps/lib.{Send, Item}\ntype Box value { n int }\n#impl(Send)\n"
+    for arg in []str.of("int", "str") {
+        ro app = "${head}fn Box.send(p ${arg}) -> int => 1\nfn main() {}\n"
+        ro (ds, out) = compile_test_program(paths, []str.of(app, lib, other))
+        if arg == "int" {
+            assert(ds.len() == 0 && out != "", messages(ds))
+        } else {
+            assert(out == "" && messages(ds).contains("E_IMPL_SIGNATURE_MISMATCH"), messages(ds))
+        }
+    }
+}

@@ -812,7 +812,7 @@ export fn FnIndex @lookup_in(fns FnTable, tys Interner, name str, args []ArgSpec
 /// compared on that position: refusing there would blame the candidate for the
 /// protocol's own unreadable declaration.
 export fn missing_sig_of(ctx Ctx, index FnIndex, t TyId, proto str) -> Option[str] {
-    ro pd = ctx.protos.def_of(proto)?
+    ro pd = ctx.protos.def_of(proto, None)?
     if is_derived_proto(proto, auto_hash: true) &&
             (is_scalar_prim(ctx.tys, t) || t == ctx.prims.never_id) { return None }
     // D341 "Bound satisfaction": the author's `#impl(P)` of a BUILT-IN derivable

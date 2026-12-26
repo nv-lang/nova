@@ -274,9 +274,10 @@ fn register_sum_variants(c Node, home str, mut types []TypeDef, mut defs DefTabl
 /// between foreign and own rows is fixed INSIDE this function -- between the
 /// handed-over types and the file's own passes -- and a caller cannot place it.
 export fn collect_types_with(file Node, decls []Node, target_os str = "") -> Ctx =>
-    collect_selected(file, decls, []RelativeModule.new(), target_os)
+    collect_selected(file, decls, []RelativeModule.new(), target_os, []RelativeModule.new())
 /// Install type bindings before any field or signature reads them.
-fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os str) -> Ctx {
+fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os str,
+                    scoped []RelativeModule) -> Ctx {
     mut types = []TypeDef.new()
     mut consts = ConstTable.new()
     mut defs = DefTable.new()
@@ -510,7 +511,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
             // types are resolved in pass 2, for the same reason fields are: a
             // signature may name a type declared further down the file.
             ShapeProtocol => {
-                register_proto(protos, c, tname)
+                register_proto(protos, c, tname, exported_member(file, c), "", true, []RelativeModule.new())
             }
             ShapeRecord => {
                 ro d = DeclId(types.len())
@@ -585,7 +586,9 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
             // instead of "missing size() -> int". The FILLING itself lives with
             // the registry it fills (`protocols.nv`), not here.
             if shape_of_decl(c) == DeclShape.ShapeProtocol {
+                defs.file_type_homes = local_proto_visibility(file, imports)
                 fill_proto_sigs(protos, c, tname, types, defs, tys)
+                defs.file_type_homes = no_type_visibility()
                 continue
             } else {
                 // Not a protocol: the ordinary owner lookup below applies.
@@ -780,7 +783,8 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
     // signature may name any declaration (`Result[(), SerError]`). Until task
     // #14 a protocol of std was a fieldless RECORD and nothing else, so a bound
     // on it (`[S Serializer]`) was refused as unknown (D122).
-    harvest_protocols(protos, decls, types, defs, tys)
+    protos.own_cnt = protos.rows.len()
+    harvest_protocols(protos, decls, types, defs, tys, scoped, module_dotted(file))
     // THE E2-b1 INVARIANT LIVED HERE AND IS GONE BY DESIGN, not by neglect.
     // It asserted `types[i].ty_id == i` -- that the interner hands out ids in
     // exactly the order declaration rows are pushed -- and its own comment said
@@ -813,7 +817,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
     }
     Ctx { target_os, types, foreign_types_cnt, tys, prims, defs, fields, variant_rows, variant_names, payload_types,
           payload_names, gates,
-          fn_decl_rows, fns: own,
+          fn_decl_rows, local_decls: decls_of_file, fns: own,
           module_path: module_dotted(file), shared_types: CNames.new(),
           module_c: module_path_c(file), builtin_names, coerces, protos, effects: fx, consts,
           interop: InteropTable.new(), handed: HandedBodies.new(), embeds: EmbedTable.new(), fences: CNames.new() }

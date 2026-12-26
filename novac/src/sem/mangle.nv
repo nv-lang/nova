@@ -513,7 +513,7 @@ export fn c_instance_ctor(ctx Ctx, t TyId) -> str => c_instance_static(ctx, t, E
 /// A STATIC method of an instance as the shell emits it: `Nova_<body>_static_<name>`
 /// -- the constructor's spelling, for any static name (274.11 E.10 step 4c-2:
 /// `Ctx @instantiates` asks it of `Vec[T].new`). Interop, same end condition.
-export fn c_instance_static(ctx Ctx, t TyId, name str) -> str => "Nova_${instance_body(ctx, t)}_static_${name}"
+fn c_instance_static(ctx Ctx, t TyId, name str) -> str => "Nova_${instance_body(ctx, t)}_static_${name}"
 
 /// THE C NAME of a vector operation the language calls IMPLICITLY over `vec_t`
 /// -- the literal's constructor and push, `xs[i]`, a `for`'s len and index
@@ -658,7 +658,7 @@ const DOT_BYTE u8 = 0x2E // .
 /// point of the prefix (Itanium/Rust-v0 analog, the oracle's shell spells
 /// pairs exactly so). INTEROP, not imitation: one C name for one type on both
 /// sides of the link, and it goes the day novac emits the whole prelude.
-export fn mono_tuple_name(ctx Ctx, t TyId) -> str {
+fn mono_tuple_name(ctx Ctx, t TyId) -> str {
     consume s = StringBuilder.new(cap: 48)
     s.append("_NovaTuple_")
     s.append("${ctx.tys.arg_count(t)}")

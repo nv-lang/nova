@@ -106,6 +106,13 @@ export type Def value {
     target DefTarget /// What this name IS, carrying the row of its own space: a type id, a variant row (`Ctx.variant_rows`) or a callable row (`Ctx.fns`)
 }
 
+/// A private associated declaration retained for visibility diagnostics.
+type PrivateAssoc value {
+    owner DeclId /// Nominal type that owns the declaration.
+    home str /// Module allowed to name the declaration.
+    prev int /// Previous private declaration of the same qualified spelling.
+}
+
 /// THE unified name registry: the O(1) name door and the row it answers
 /// with — one record, because they only ever travel together (owner
 /// 2026-08-15: a pair that always walks in pairs belongs in one record).
@@ -120,15 +127,52 @@ export type DefTable {
     owner_bounds []str /// Generic bounds of type declarations, in parameter order (D72).
     asker str /// the module (dotted) whose HANDED declaration is being read, "" for the compiled file's view: `@type_decl` then answers what the name means in THAT module (registry #1764, wave 274.5 pre68); set only by `@read_as`
     asker_index NameTable /// Local import spelling to binding index.
+    private_assoc_names NameTable /// Qualified spelling to private declaration chain.
+    private_assocs []PrivateAssoc /// Visibility facts, with no initializer or value row.
     asker_binds []DeclId /// Public selections resolved before reading signatures.
+    contract_scope bool /// A protocol signature only sees its own imports and the prelude.
+    file_type_homes Option[TypeVisibility] /// Module qualifiers visible at one attribute site.
+    file_types Option[NameTable] /// Bare type names bound at one attribute site.
 }
 
 /// Empty registry with the NsDefs namespace.
 fn DefTable.new() -> DefTable =>
     { names: NameTable.new(NamespaceId.NsDefs), rows: []Def.new(), prev: []int.new(), homes: []str.new(),
       privs: []bool.new(), foreign_cnt: 0, asker: "", asker_index: NameTable.new(NamespaceId.NsDefs),
-      asker_binds: []DeclId.new(),
-      bound_offsets: []int.new(), owner_bounds: []str.new() }
+      asker_binds: []DeclId.new(), private_assoc_names: NameTable.new(NamespaceId.NsDefs),
+      private_assocs: []PrivateAssoc.new(),
+      bound_offsets: []int.new(), owner_bounds: []str.new(), contract_scope: false, file_types: None,
+      file_type_homes: None }
+
+/// Share declaration rows while restricting names and qualifiers to the use site.
+fn file_type_view(src DefTable, bindings NameTable, homes TypeVisibility) -> DefTable {
+    ro view = DefTable { names: src.names, rows: src.rows, prev: src.prev, homes: src.homes, privs: src.privs,
+      foreign_cnt: src.foreign_cnt, bound_offsets: src.bound_offsets, owner_bounds: src.owner_bounds,
+      asker: "", asker_index: src.asker_index, asker_binds: src.asker_binds,
+      private_assoc_names: src.private_assoc_names, private_assocs: src.private_assocs,
+      contract_scope: false, file_types: Some(bindings), file_type_homes: Some(homes) }
+    view
+}
+
+/// Keep the declaration even if its initializer cannot cross file boundaries.
+fn DefTable mut @note_private_assoc(home str, name str, base str) -> () {
+    ro owner = if Some(d) = @declared_type(home, base, true) { d } else { return }
+    ro prev = @private_assoc_names.find(name)
+    @private_assoc_names.put(name, @private_assocs.len())
+    @private_assocs.push(PrivateAssoc { owner, home, prev })
+}
+
+/// The module of a private associated declaration on this exact type.
+#realtime nogc
+export fn DefTable @private_assoc_home(owner DeclId, name str) -> Option[str] {
+    mut i = @private_assoc_names.find(name)
+    while i >= 0 {
+        ro entry = @private_assocs[i]
+        if entry.owner == owner { return Some(entry.home) }
+        i = entry.prev
+    }
+    None
+}
 
 /// Register one name. LAST PUT WINS, and that is the rule rather than a
 /// shortcut: `collect_types` gives the id to the FIRST declaration that owns
@@ -305,7 +349,12 @@ export fn DefTable @const_in(home str, name str) -> Option[ConstRow] {
 /// O-3 class, inside a signature the program never wrote.
 #realtime nogc
 export fn DefTable @type_decl(name str) -> Option[DeclId] {
-    if @asker != "" { return @type_decl_seen_by(name, @asker) }
+    if Some(bindings) = @file_types {
+        ro id = bindings.find(name)
+        if id < 0 { return None }
+        return Some(DeclId(id))
+    }
+    if @asker != "" || @contract_scope { return @type_decl_seen_by(name, @asker) }
     // `?` for the unknown name (this door returns an Option), then the kind.
     ro def = @def_of(name)?
     match def.target {
@@ -339,7 +388,8 @@ fn DefTable @type_decl_seen_by(name str, home str) -> Option[DeclId] {
             DefFn(_) | DefConst(_) => None
         }
         if Some(d) = decl {
-            if !@is_own(i) && @homes[i] == home { return Some(d) }
+            if home == "" && @is_own(i) { return Some(d) }
+            if home != "" && !@is_own(i) && @homes[i] == home { return Some(d) }
         } else {
             // Not a type row: the name's other owners do not answer here.
         }
@@ -352,6 +402,18 @@ fn DefTable @type_decl_seen_by(name str, home str) -> Option[DeclId] {
         return Some(selected)
     } else {
         // No explicit import. Look for an unqualified declaration.
+    }
+    if @contract_scope {
+        mut link = @names.find(name)
+        while link >= 0 {
+            ro row = link
+            link = @prev[row]
+            if @is_own(row) || @privs[row] { continue }
+            ro origin = @homes[row]
+            if origin != "" && origin != "prelude" && !origin.starts_with("prelude.") { continue }
+            if DefType(d) = @rows[row].target { return Some(d) }
+        }
+        return None
     }
     mut seen = -1
     i = @names.find(name)
@@ -389,6 +451,8 @@ fn DefTable @type_decl_seen_by(name str, home str) -> Option[DeclId] {
 /// record fields or positional constructor parameters. An empty module
 /// returns to the compiled file's view.
 fn DefTable mut @read_as(home str) -> () {
+    @contract_scope = false
+    @file_type_homes = no_type_visibility()
     @asker = home
     @asker_binds.clear()
     @asker_index.clear()
@@ -402,6 +466,7 @@ fn DefTable mut @read_as_bound(home str, binds []RelativeModule) -> () {
     @read_as(home)
     for i in 0..binds.len() {
         ro b = binds[i]
+        if b.original == "" { continue }
         ro owner = @selection_owner(b)
         if owner == "" { continue }
         // Imports of functions and constants do not occupy a type slot.
@@ -466,3 +531,59 @@ fn DefTable mut @bind_plain_types(binds []RelativeModule) -> () {
         }
     }
 }
+
+/// Whole modules and name-indexed selective imports at one signature site.
+type TypeVisibility {
+    modules NameTable /// Qualifiers granting access to all exported names.
+    names NameTable /// Last selective import by original name.
+    items []RelativeModule /// Imported names and their declaring modules.
+    previous []int /// Earlier import of the same original name, or -1.
+}
+
+/// D289 binds the last segment to the imported module, never to a namesake.
+fn add_whole_home(mut modules NameTable, item RelativeModule, index int) -> () {
+    modules.put(item.home, index)
+    if item.qualifier != "" {
+        modules.put(item.qualifier, index)
+        return
+    }
+}
+
+/// Keep distinct modules when they export the same name.
+fn type_visibility(items []RelativeModule) -> TypeVisibility {
+    mut modules = NameTable.new(NamespaceId.NsDefs)
+    mut names = NameTable.new(NamespaceId.NsDefs)
+    mut previous = []int.new()
+    for i in 0..items.len() {
+        ro item = items[i]
+        if item.original == "" {
+            previous.push(-1)
+            add_whole_home(modules, item, i)
+            continue
+        }
+        previous.push(prior_selection(names, item.original))
+        names.put(item.original, i)
+    }
+    TypeVisibility { modules, names, items, previous }
+}
+
+/// A selection grants qualified access only to the same original name.
+#realtime nogc
+fn imported_type_home(visible TypeVisibility, home str, name str) -> Option[str] {
+    ro whole = visible.modules.find(home)
+    if whole >= 0 { return Some(visible.items[whole].home) }
+    mut i = visible.names.find(name)
+    while i >= 0 {
+        ro owner = visible.items[i].home
+        if owner == home { return Some(owner) }
+        i = visible.previous[i]
+    }
+    None
+}
+
+/// Find the chain head before indexing a new selection.
+#realtime nogc
+fn prior_selection(names NameTable, spelling str) -> int => names.find(spelling)
+
+/// Clear the file-specific view after reading a protocol signature.
+fn no_type_visibility() -> Option[TypeVisibility] => None

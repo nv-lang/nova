@@ -49,7 +49,7 @@ import ../diag.{Diagnostic, ice}
 import ../emit_c.{emit, Instantiation, shell_surface}
 import ../mono.{Reach, reachable}
 import ../sem.{Ctx, collect, collect_imports, decl_fn_row, file_decls, InteropTable, module_dotted, raw_row}
-import ../sem.{CheckOut, EmbedTable, branch_children, leaf_text}
+import ../sem.{CheckOut, EmbedTable, branch_children, leaf_text, synthesis_gate}
 import ../types.{TyId}
 
 /// A file's semantic context: the file's types + method signatures, READ
@@ -59,14 +59,58 @@ import ../types.{TyId}
 /// interface.
 fn context(tree Node, decls []Node, interop InteropTable) -> Ctx => collect(tree, decls, interop)
 
+/// Identify the original file of an import or gate in a merged unit.
+fn gate_file(embeds EmbedTable, pos int) -> str {
+    if embeds.file_starts.len() <= 1 { return "" }
+    mut run = 0
+    for i in 0..embeds.file_starts.len() {
+        if embeds.file_starts[i] > pos { break }
+        run = i
+    }
+    embeds.file_paths[run]
+}
+
 /// The same, with what the door read for the text's `embed` calls (D412).
-fn context_with_embeds(tree Node, decls []Node, interop InteropTable, embeds EmbedTable,
+fn context_with_embeds(text str, tree Node, decls []Node, interop InteropTable, embeds EmbedTable,
                        target_os str = "") -> Ctx {
     ro bindings = selections(tree, embeds.home, decls, interop)
-    mut ctx = collect_imports(tree, decls, interop, bindings, target_os)
+    mut ctx = collect_imports(tree, decls, interop, bindings, target_os, signature_imports(decls, interop))
     // The door's `embed` findings (D412) are HANDED, like the interop surface:
     // the collector reads no file (sem/embeds.nv).
     ctx.embeds = embeds
+    // The gate table drives synthesis. Project a selection onto a built-in
+    // gate only when its exporting module owns that built-in contract.
+    ro src = SourceText { text }
+    for i in 0..ctx.gates.len() {
+        ro gate = ctx.gates[i]
+        if !src.holds(gate) { continue }
+        if Some(local) = ctx.protos.def_of(gate, None, own_only: true) {
+            ctx.gates[i] = synthesis_gate(ctx, ctx.module_path, gate, Some(local))
+            continue
+        }
+        if ctx.defs.declared_by_file(gate) {
+            ctx.gates[i] = ""
+        } else if Some(pd) = ctx.protos.def_of(gate, Some(ctx.module_path)) {
+            ctx.gates[i] = synthesis_gate(ctx, pd.home, gate, Some(pd))
+            continue
+        } else if Some(pd) = ctx.protos.def_of(gate, None, implicit: true) {
+            ctx.gates[i] = synthesis_gate(ctx, pd.home, gate, Some(pd))
+        } else if ctx.protos.def_of(gate, None).is_some() {
+            ctx.gates[i] = ""
+        } else {
+            // An unbound name retains its implicit gate until imports are resolved.
+        }
+        mut j = bindings.len()
+        while j > 0 {
+            j -= 1
+            ro item = bindings[j]
+            if item.site_id < 0 || item.original == "" || item.qualifier != gate { continue }
+            if !src.holds(item.qualifier) { continue }
+            if gate_file(embeds, src.offset_of(item.qualifier)) != gate_file(embeds, src.offset_of(gate)) { continue }
+            ctx.gates[i] = synthesis_gate(ctx, item.home, item.original, None)
+            break
+        }
+    }
     link_relative(tree, decls, ctx, []int.new())
     ctx
 }
@@ -630,7 +674,7 @@ type Front {
 fn front(text str, decls []Node, interop InteropTable, embeds EmbedTable, target_os str = "") -> Front {
     ro parsed = parse(tokens_of(text))
     ro tree = if target_os == "" { parsed } else { filter_cfg(parsed, target_os) }
-    ro ctx = context_with_embeds(tree, decls, interop, embeds, target_os: target_os)
+    ro ctx = context_with_embeds(text, tree, decls, interop, embeds, target_os: target_os)
     ro derived = derive_serialize_text(ctx)
     if derived.text == "" {
         return Front { src: SourceText { text }, tree, ctx, at: text.byte_len(), derived }
@@ -640,7 +684,7 @@ fn front(text str, decls []Node, interop InteropTable, embeds EmbedTable, target
     ro full = "${text}${derived.text}"
     ro parsed2 = parse(tokens_of(full))
     ro tree2 = if target_os == "" { parsed2 } else { filter_cfg(parsed2, target_os) }
-    Front { src: SourceText { text: full }, tree: tree2, ctx: context_with_embeds(tree2, decls, interop, embeds,
+    Front { src: SourceText { text: full }, tree: tree2, ctx: context_with_embeds(full, tree2, decls, interop, embeds,
                                                                                   target_os: target_os),
             at: text.byte_len(), derived }
 }

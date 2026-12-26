@@ -682,6 +682,13 @@ fn Checker mut @report_if_generic_form(n Node, kids []Node) -> () {
         !decl_marked_consume(n) && !generics_have_consume(kids) && !generics_have_protocol_bound(kids) {
         return
     }
+    // A published protocol has no layout. Its clients use the collected
+    // signature terms, including the protocol slots and Self.
+    if n.kind_of() == NodeKind.TypeDecl && shape_of_decl(n) == DeclShape.ShapeProtocol &&
+        !generics_have_consume(kids) && !generics_have_protocol_bound(kids) &&
+        @published_contract_ready(n, leaf_text(kids[1])) {
+        return
+    }
     @report_first_leaf_of([]Node.of(kids[2]), GENERIC_MSG)
 }
 
@@ -734,7 +741,7 @@ fn Checker mut @report_if_generic_decl(kids []Node) -> () {
 fn Checker @bounds_are_known(kids []Node) -> bool {
     for b in generic_bounds(kids) {
         if b == "" { continue }
-        if !@ctx.protos.def_of(b).is_some() { return false }
+        if !@ctx.protos.def_of(b, None).is_some() { return false }
     }
     true
 }

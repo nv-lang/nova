@@ -80,7 +80,7 @@ fn Checker mut @method_ids(row FnRow, key []ArgSpec, kids []Node) -> Option[[]Ty
 /// A unary contract with one nullary operation determines its output
 /// uniquely when the whole substituted return type agrees (D355 section 4).
 fn Checker mut @protocol_output(recv TyId, bound str) -> TyId {
-    ro pd = match @ctx.protos.def_of(bound) {
+    ro pd = match @ctx.protos.def_of(bound, None) {
         Some(p) => p
         None => return no_ty()
     }

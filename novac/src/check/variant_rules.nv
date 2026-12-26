@@ -24,7 +24,7 @@ module novac.check
 // only list that cannot be stale.
 import ../lex.{Token, TokenKind}
 import ../tree.{Node, NodeKind}
-import ../sem.{branch_children, leaf_text, leaf_kind, expr_leaf_name, file_decls}
+import ../sem.{branch_children, leaf_text, leaf_kind, expr_leaf_name, file_decls, module_dotted}
 import ../sem.{VariantRow, variants_named, variant_named_in, variant_range_of}
 import ../sem.{raw_vrow, no_vrow, is_vrow, raw_row}
 import ../diag.{ice}
@@ -32,10 +32,10 @@ import ../sem.{CalleeTarget}
 import ../sem.{identity_slots}
 import ../sem.{ty_of_decl}
 import ../sem.{prim_row_of}
-import ../sem.{decl_of_ty}
+import ../sem.{decl_of_ty, decl_index_of_ty}
 import ../sem.{ty_source_name, c_name_of_program_type}
 import ../names.{raw_decl, DeclId, NameTable, NamespaceId}
-import ../sem.{Ctx}
+import ../sem.{Ctx, ConstRow}
 import ../types.{TyId, no_ty, is_ty}
 /// A VARIANT WITH A PAYLOAD NOVAC COULD NOT TYPE (registry 1512): collection
 /// keeps the position, so every door counts the declaration's arity, and names
@@ -108,27 +108,41 @@ fn Checker @is_known_variant(name str) -> bool => @variants_named_here(name).1 >
 type SelectedType {
     spelling str /// Local spelling at the import site.
     decl DeclId /// Public type selected by that import.
+    home str /// Module that declares the selected type.
     previous int /// Prior selection of this spelling, or -1.
+    linked bool /// The selection belongs to the linked unit, not a handed tree.
 }
 
 /// Resolve a selection at the use site without scanning unrelated names.
-fn Checker @head_type_as_imported(head Node) -> TyId {
+fn Checker @head_type_as_imported(head Node) -> (TyId, str) {
     mut link = @selected_types.first(expr_leaf_name(head))
     mut found = no_ty()
+    mut home = ""
     while link >= 0 {
         ro item = @selected_types.items[link]
         link = item.previous
-        if !@in_handed_body() && !@alias_in_file(head, item.spelling) { continue }
+        if (item.linked || !@in_handed_body()) && !@alias_in_file(head, item.spelling) { continue }
         ro ty = ty_of_decl(@ctx, item.decl)
-        if is_ty(found) && found != ty { return no_ty() }
+        if is_ty(found) && found != ty { return (no_ty(), "") }
         found = ty
+        home = item.home
     }
-    found
+    (found, home)
 }
 
-/// Bind absolute type selections once. Own declarations shadow imports.
+/// Index linked plain selections and absolute imports. Own declarations shadow imports.
 fn selected_types_in(file Node, ctx Ctx) -> TypeSelections {
-    mut table = TypeSelections { names: NameTable.new(NamespaceId.NsDefs), items: []SelectedType.new() }
+    mut table = TypeSelections { names: NameTable.new(NamespaceId.NsDefs), items: []SelectedType.new(),
+        contract_names: NameTable.new(NamespaceId.NsProtocols),
+        protocols: []SelectedProtocol.new(), module_imports: []TypeModuleImport.new(),
+        home: module_dotted(file) }
+    for item in ctx.fns.plain_types {
+        index_public_type(ctx, table, item.qualifier, item.home, item.original, true)
+        ro previous = table.first_contract(item.qualifier)
+        table.contract_names.put(item.qualifier, table.protocols.len())
+        table.protocols.push(SelectedProtocol { spelling: item.qualifier, original: item.original,
+                                                home: item.home, previous })
+    }
     for d in file_decls(file) {
         if d.kind_of() == NodeKind.ImportDecl {
             index_type_selection(d, ctx, table)
@@ -146,13 +160,35 @@ fn selected_types_in(file Node, ctx Ctx) -> TypeSelections {
 type TypeSelections {
     names NameTable /// Last selection by local name.
     items []SelectedType /// Selection chains in source order.
+    contract_names NameTable /// Head of each chain of absolute selections.
+    protocols []SelectedProtocol /// Absolute selections in source order.
+    module_imports []TypeModuleImport /// Whole-module imports with source positions.
+    home str /// Module of the declaring file.
+}
+
+/// A whole-module import retains its token for file-local lookup.
+type TypeModuleImport {
+    token str /// Source token used to identify the importing file.
+    home str /// Full imported module path.
+}
+
+/// A protocol selection retains the source token of its local spelling.
+type SelectedProtocol {
+    spelling str /// Local token including source position.
+    original str /// Name before aliasing.
+    home str /// Declaring module.
+    previous int /// Earlier selection under this spelling or -1.
 }
 
 /// Return the index of the last selection or -1.
 #realtime nogc
 fn TypeSelections @first(name str) -> int => @names.find(name)
 
-/// Register only public types selected by an absolute brace import.
+/// Return the head of the file-specific protocol selections.
+#realtime nogc
+fn TypeSelections @first_contract(name str) -> int => @contract_names.find(name)
+
+/// Index absolute module qualifiers and public type selections.
 fn index_type_selection(imp Node, ctx Ctx, mut table TypeSelections) -> () {
     ro parts = branch_children(imp)
     mut i = 0
@@ -169,7 +205,13 @@ fn index_type_selection(imp Node, ctx Ctx, mut table TypeSelections) -> () {
         ro segment = leaf_text(part)
         owner = if owner == "" { segment } else { "${owner}.${segment}" }
     }
-    if i == 0 { return }
+    if i == 0 {
+        if owner != "" {
+            table.module_imports.push(TypeModuleImport { token: leaf_text(parts[parts.len() - 1]), home: owner })
+            return
+        }
+        return
+    }
     i += 1
     while i < parts.len() {
         ro p = parts[i]
@@ -183,20 +225,121 @@ fn index_type_selection(imp Node, ctx Ctx, mut table TypeSelections) -> () {
         } else {
             // The public spelling is unchanged.
         }
-        match ctx.defs.exported_type(owner, original) {
-            Some(decl) => {
-                ro previous = table.first(local)
-                table.names.put(local, table.items.len())
-                table.items.push(SelectedType { spelling: local, decl, previous })
-            }
-            None => {}
-        }
+        ro previous_protocol = table.first_contract(local)
+        table.contract_names.put(local, table.protocols.len())
+        table.protocols.push(SelectedProtocol { spelling: local, original, home: owner, previous: previous_protocol })
+        index_public_type(ctx, table, local, owner, original, false)
         if i >= parts.len() { return }
         ro sep = leaf_text(parts[i])
         if sep == "}" { return }
         if sep != "," { return }
         i += 1
     }
+}
+
+/// Keep the spelling's token slice so the checker can recover its file.
+fn index_public_type(ctx Ctx, mut table TypeSelections, local str, home str, original str, linked bool) -> () {
+    if Some(decl) = ctx.defs.exported_type(home, original) {
+        ro previous = table.first(local)
+        table.names.put(local, table.items.len())
+        table.items.push(SelectedType { spelling: local, decl, home, previous, linked })
+        return
+    }
+}
+
+/// A real variant keeps its own namespace meaning even if a private
+/// associated declaration has the same spelling.
+fn Checker mut @reject_private_assoc(head TyId, member Node) -> bool {
+    ro owner = decl_index_of_ty(@ctx, head)
+    if owner < 0 { return false }
+    match member {
+        Leaf(t) => {
+            ro name = "${ty_source_name(@ctx, head)}.${t.text}"
+            if Some(home) = @ctx.defs.private_assoc_home(DeclId(owner), name) {
+                if !@res.decl_is_home(false, home) && !is_vrow(variant_named_in(@ctx, t.text, head)) {
+                    @reject(t, "associated value `${name}` is private to module `${home}` (D200)")
+                    return true
+                }
+            }
+        }
+        Branch { .. } => {}
+    }
+    false
+}
+
+/// Compare the selected type and constant by declaration, including peer files.
+fn Checker @assoc_const_belongs(head TyId, name str, row ConstRow) -> bool {
+    ro owner = decl_index_of_ty(@ctx, head)
+    mut t = @ctx.defs.first_def(ty_source_name(@ctx, head))
+    while t >= 0 {
+        ro ti = t
+        t = @ctx.defs.prev_def(t)
+        if DefType(id) = @ctx.defs.def_at(ti).target {
+            if raw_decl(id) != owner { continue }
+            mut c = @ctx.defs.first_def(name)
+            while c >= 0 {
+                ro ci = c
+                c = @ctx.defs.prev_def(c)
+                if DefConst(r) = @ctx.defs.def_at(ci).target {
+                    if r != row { continue }
+                    ro th = @ctx.defs.home_at(ti)
+                    ro ch = @ctx.defs.home_at(ci)
+                    ro own_t = @ctx.defs.is_own(ti)
+                    ro own_c = @ctx.defs.is_own(ci)
+                    if @res.decl_is_home(own_t, th) { return @res.decl_is_home(own_c, ch) }
+                    return !own_t && !own_c && th == ch
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Read a D200 value in the selected type namespace, after variant lookup for sums.
+fn Checker mut @read_type_assoc(e Node, head Node, head_t TyId, member str, imported_home str) -> bool {
+    ro qname = "${ty_source_name(@ctx, head_t)}.${member}"
+    // D288: a selected facade type carries its original module.
+    mut home = imported_home
+    mut link = @selection_head(expr_leaf_name(head))
+    while home == "" && link >= 0 {
+        ro m = @ctx.fns.relative[link]
+        link = @ctx.fns.selection_prev[link]
+        if !@alias_in_file(head, m.qualifier) { continue }
+        if Some(id) = @ctx.defs.exported_type(m.home, m.original) {
+            if raw_decl(id) == decl_index_of_ty(@ctx, head_t) {
+                home = m.home
+                break
+            }
+        }
+    }
+    if home != "" && !@res.decl_is_home(false, home) {
+        if Some(row) = @ctx.defs.const_in(home, qname) {
+            if is_ty(@const_type_of(row)) {
+                @read_const(e, row)
+                return true
+            }
+        }
+    } else if Some(row) = @const_seen(qname) {
+        if !@assoc_const_belongs(head_t, qname, row) { return false }
+        // The bare name's three questions, in its order
+        // (exprs.nv): a cycle of module values, a value
+        // whose initializer was refused, then the type AND
+        // which constant it is -- without the second record
+        // the emitter printed this as a field access.
+        if @settle_module_value(qname) {
+            @report_module_cycle(qname)
+            return true
+        } else {
+            // No cycle; a value not typed yet is typed now.
+        }
+        // SILENT-OK: its initializer's refusal is the one cause.
+        if @is_poisoned_module_value(qname) { return true }
+        if is_ty(@const_type_of(row)) {
+            @read_const(e, row)
+            return true
+        }
+    }
+    false
 }
 
 /// `Sum.Variant` as a VALUE: a head that names a TYPE followed by the dot and
@@ -223,7 +366,8 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
     }
     // A HANDED body reads the head as its own FILE does -- through the import
     // it wrote (D29) -- before the unit's last-put row answers (`@head_type_as_imported`).
-    mut head_t = @head_type_as_imported(kids[0])
+    ro (imported_t, imported_home) = @head_type_as_imported(kids[0])
+    mut head_t = imported_t
     if !is_ty(head_t) {
         match @ctx.defs.def_of(expr_leaf_name(kids[0])) {
             None => {}
@@ -239,6 +383,7 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
         // The head is no type name: the operand walk owns the access.
         return false
     }
+    if arg_from < 0 && @reject_private_assoc(head_t, kids[2]) { return true }
     // A TYPE THAT IS NO SUM HAS NO VARIANTS TO OFFER, and saying "not one of
     // its variants" about `StringBuilder.new(cap: 32)` named the wrong cause
     // (the K4 hunt's sixth carrier, 2026-09-04; the family of #922). A
@@ -246,69 +391,7 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
     if prim_row_of(@ctx.tys, head_t).is_some() || decl_of_ty(@ctx, head_t).kind != TypeKind.TkSum {
         match kids[2] {
             Leaf(vt) => {
-                // A QUALIFIED MODULE CONSTANT (D200 amend #66) is written the
-                // SAME shape as a bare-variant read (`Type.NAME`, no call
-                // parens -- `arg_from < 0`), and it names a TYPE too, so it
-                // reaches this exact door before the "not a sum" refusal
-                // below would otherwise claim it. The registry keys the
-                // constant by the two leaves joined ("BigInt.ZERO"), the
-                // same string `const_full_name` built at collection.
-                //
-                // `vt.text` DIRECTLY, NOT `leaf_text(vt)` (registry #TBD,
-                // filed 2026-09-21): `vt` here is already a `Token` (bound
-                // by matching `kids[2]` against `Node.Leaf(Token)`), and
-                // `leaf_text` takes a `Node`. The call compiles: `Node` has
-                // exactly one unary variant (`Leaf(Token)`), so D200's
-                // sum-coercion auto-wraps `vt` into `Node.Leaf(vt)` per spec
-                // (`spec/decisions/02-types.md` "sum-coercion", ~line 1600).
-                // The RULE is legitimate; ITS MATERIALIZATION is not, for a
-                // value that itself came out of a `match` on the SAME sum a
-                // moment earlier -- proven with a minimal oracle-only repro
-                // (`docs/plans/repro/TBD-sumwrap-roundtrip-empties.nv.txt`):
-                // a freshly-built payload round-trips correctly, but one
-                // pulled out of `Leaf(t) => ...` and handed to a `Node`-typed
-                // parameter comes back an EMPTY string with no diagnostic --
-                // in novac's own self-check the same shape (a 3-field
-                // `Token`, not this repro's 1-field `Tok`) explodes into
-                // `nova: out of memory` instead. `vt.text` sidesteps the
-                // whole coercion path: no call, no wrap, no bug surface.
-                if arg_from < 0 {
-                    ro qname = "${ty_source_name(@ctx, head_t)}.${vt.text}"
-                    if @const_seen(qname).is_some() {
-                        // The bare name's three questions, in its order
-                        // (exprs.nv): a cycle of module values, a value
-                        // whose initializer was refused, then the type AND
-                        // which constant it is -- without the second record
-                        // the emitter printed this as a field access.
-                        if @settle_module_value(qname) {
-                            @report_module_cycle(qname)
-                            return true
-                        } else {
-                            // No cycle; a value not typed yet is typed now.
-                        }
-                        // SILENT-OK: its initializer's refusal is the one cause.
-                        if @is_poisoned_module_value(qname) { return true }
-                        ro ct = @named_const_type(qname)
-                        if is_ty(ct) {
-                            // The lattice answered a type; the read door
-                            // records it, judges a fixed array and says WHICH
-                            // constant this is (`@read_const`, const_types.nv).
-                            ro crow = @const_seen(qname) ?? ice("check: a qualified constant lost its row")
-                            @read_const(e, crow)
-                            return true
-                        } else {
-                            // Registered but untypeable (a refused
-                            // initializer): the lattice must not be asked,
-                            // by the same #902 rule every other reader of
-                            // this channel follows.
-                        }
-                    } else {
-                        // No constant of this qualified name: the refusal
-                        // below still applies.
-                    }
-                } else {
-                    // A call: never a constant read, judged below as before.
-                }
+                if arg_from < 0 && @read_type_assoc(e, kids[0], head_t, vt.text, imported_home) { return true }
                 if arg_from < 0 {
                     @refuse(vt, "a type name takes a variant after the dot, and this type is not a sum -- it declares no variants")
                 } else {
@@ -383,6 +466,7 @@ fn Checker mut @judge_type_head_variant(e Node, kids []Node, arg_from int) -> bo
                 }
                 return true
             }
+            if arg_from < 0 && @read_type_assoc(e, kids[0], head_t, vt.text, imported_home) { return true }
             // NOT `outside the subset:`, and the prefix was the whole
             // defect: it promises a later wave that compiles this, and
             // no wave ever will. The head IS a sum by the test above, so

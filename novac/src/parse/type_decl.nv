@@ -446,6 +446,9 @@ fn Cursor mut @proto_method() -> Node {
         // No parameter list: broken input. The RParen is absent rather than
         // invented, and `check` sees the absence.
     }
+    while @peek() == TokenKind.Ident {
+        kids.push(@node(NodeKind.EffectItem, @type_ref()))
+    }
     if @peek() == TokenKind.Arrow {
         mut rt = []Node.of(@take())
         rt.append(@type_ref(qualified: true))

@@ -1,0 +1,543 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D448 effect-row inclusion and the D268 protocol signature reader.
+// Role: check D448 effect requirements after D268 protocol substitution.
+// Used by: decl_forms.nv, once the structural signature matches.
+// Guarded by: acceptance tests in pipeline/impl_callbacks_test.nv.
+module novac.check
+
+import ../builtins.{SELF_TYPE, EXCLUSIVE_EFFECT, SAME_THREAD_EFFECT, SLICE_HEAD, TypeKind}
+import ../names.{NameTable, raw_decl}
+import ../types.{TyId, is_ty}
+import ../sem.{impl_type_args, fixed_len_at}
+import ../lex.{TokenKind}
+import ../tree.{Node, NodeKind}
+import ../source.{Span}
+import ../sem.{type_path_end, qualified_type_decl, RelativeModule}
+import ../sem.{decl_fn_row, raw_row, ProtoSig, ProtoDef, branch_children, leaf_kind, leaf_text, param_type_at}
+
+/// A complete effect application in a callback.
+type CallbackEffect {
+    parts []Node /// Tokens from the effect name through its arguments.
+}
+
+/// Written tokens of a signature type or protocol argument.
+type CallbackType {
+    parts []Node /// Type tokens in source order.
+}
+
+/// The interner keeps the ABI of a function. Preserve its written effect
+/// applications separately, including the brackets of generic effects.
+type CallbackRow {
+    contravariant bool /// Each enclosing function parameter reverses inclusion.
+    terms []CallbackEffect /// Each item spans one effect name and its type arguments.
+}
+
+/// Return the position after a balanced group in the flat type grammar.
+fn callback_close(parts []Node, start int, left TokenKind, right TokenKind) -> int {
+    mut depth = 0
+    for i in start..parts.len() {
+        ro k = leaf_kind(parts[i])
+        if k == left { depth += 1; continue }
+        if k != right { continue }
+        depth -= 1
+        if depth == 0 { return i + 1 }
+    }
+    parts.len()
+}
+
+/// Return the position after a bare or parameterized effect.
+fn callback_effect_end(parts []Node, start int) -> int {
+    ro next = start + 1
+    if next < parts.len() && leaf_kind(parts[next]) == TokenKind.LBracket {
+        return callback_close(parts, next, TokenKind.LBracket, TokenKind.RBracket)
+    }
+    next
+}
+
+/// Collect one contiguous effect row, preserving each complete argument list.
+fn callback_effect_row(parts []Node, start int, reversed bool) -> (CallbackRow, int) {
+    mut pos = start
+    mut terms = []CallbackEffect.new()
+    while pos < parts.len() {
+        ro head = parts[pos]
+        if !head.is_ident() { break }
+        ro first = pos
+        pos = callback_effect_end(parts, first)
+        terms.push(CallbackEffect { parts: parts[first..pos] })
+    }
+    ro row = CallbackRow { terms, contravariant: reversed }
+    (row, pos)
+}
+
+/// Walk in source order, including callbacks nested in another function.
+fn callback_rows(parts []Node, contravariant bool) -> []CallbackRow {
+    mut rows = []CallbackRow.new()
+    mut effect_tokens = []bool.new()
+    mut parameter_ends = []bool.new()
+    for _ in parts {
+        effect_tokens.push(false)
+        parameter_ends.push(false)
+    }
+    parameter_ends.push(false)
+    mut reversed = contravariant
+    for i in 0..parts.len() {
+        reversed = reversed != parameter_ends[i]
+        ro part = parts[i]
+        if effect_tokens[i] || part.kind_of() != NodeKind.LeafNode || leaf_kind(part) != TokenKind.KwFn { continue }
+        mut pos = callback_close(parts, i + 1, TokenKind.LParen, TokenKind.RParen)
+        ro param_end = pos
+        ro (row, next) = callback_effect_row(parts, pos, reversed)
+        for j in pos..next { effect_tokens[j] = true }
+        rows.push(row)
+        // The next tokens are parameters. Restore direction after their closing parenthesis.
+        reversed = !reversed
+        parameter_ends[param_end] = !parameter_ends[param_end]
+    }
+    rows
+}
+
+/// Split only at the outer argument separator.
+fn callback_arguments(parts []Node) -> []CallbackType {
+    mut out = []CallbackType.new()
+    if parts.len() == 0 { return out }
+    mut start = 0
+    mut depth = 0
+    for i in 0..parts.len() {
+        ro k = leaf_kind(parts[i])
+        if k == TokenKind.LParen || k == TokenKind.LBracket { depth += 1; continue }
+        if k == TokenKind.RParen || k == TokenKind.RBracket { depth -= 1; continue }
+        if k != TokenKind.Comma || depth != 0 { continue }
+        out.push(CallbackType { parts: parts[start..i] })
+        start = i + 1
+    }
+    out.push(CallbackType { parts: parts[start..parts.len()] })
+    out
+}
+
+/// Mark effect names in a flat type or effect application, at any nesting depth.
+fn callback_effect_heads(parts []Node, effect_item bool) -> []bool {
+    mut heads = []bool.new()
+    for i in 0..parts.len() { heads.push(effect_item && i == 0) }
+    for i in 0..parts.len() {
+        if leaf_kind(parts[i]) != TokenKind.KwFn { continue }
+        mut pos = callback_close(parts, i + 1, TokenKind.LParen, TokenKind.RParen)
+        while pos < parts.len() {
+            ro head = parts[pos]
+            if !head.is_ident() { break }
+            heads[pos] = true
+            pos = callback_effect_end(parts, pos)
+        }
+    }
+    heads
+}
+
+/// Expand only unqualified type slots. Effect heads belong to the effect
+/// namespace, and inserted arguments already belong to the implementation.
+fn instantiate_tokens(parts []Node, names []str, args []CallbackType, effect_item bool = false) -> []Node {
+    ro heads = callback_effect_heads(parts, effect_item)
+    mut out = []Node.new()
+    for i in 0..parts.len() {
+        ro part = parts[i]
+        ro after_dot = i > 0 && leaf_kind(parts[i - 1]) == TokenKind.Dot
+        ro qualified = i + 1 < parts.len() && leaf_kind(parts[i + 1]) == TokenKind.Dot
+        mut slot = -1
+        if (part.is_ident() || leaf_kind(part) == TokenKind.At) && !heads[i] && !after_dot && !qualified {
+            ro name = if leaf_kind(part) == TokenKind.At { SELF_TYPE } else { leaf_text(part) }
+            for j in 0..names.len() {
+                if name == names[j] { slot = j; break }
+            }
+        } else {
+            // Qualified names and effect constructors are not protocol slots.
+        }
+        if slot >= 0 && slot < args.len() {
+            out.append(args[slot].parts)
+        } else {
+            out.push(part)
+        }
+    }
+    out
+}
+
+/// Canonicalize explicit unit results to the implicit result of a function type.
+fn callback_unit_results(parts []Node) -> []Node {
+    mut omit = []bool.new()
+    for _ in parts { omit.push(false) }
+    for i in 0..parts.len() {
+        if leaf_kind(parts[i]) != TokenKind.KwFn { continue }
+        mut pos = callback_close(parts, i + 1, TokenKind.LParen, TokenKind.RParen)
+        while pos < parts.len() {
+            ro item = parts[pos]
+            if !item.is_ident() { break }
+            pos = callback_effect_end(parts, pos)
+        }
+        if pos + 2 >= parts.len() || leaf_kind(parts[pos]) != TokenKind.Arrow ||
+            leaf_kind(parts[pos + 1]) != TokenKind.LParen || leaf_kind(parts[pos + 2]) != TokenKind.RParen { continue }
+        for j in pos..pos + 3 { omit[j] = true }
+    }
+    mut out = []Node.new()
+    for i in 0..parts.len() {
+        if omit[i] { continue }
+        out.push(parts[i])
+    }
+    out
+}
+
+/// Compare the unary Vec constructor in prefix form, keeping its declaration token.
+fn Checker @callback_slice_apps(parts []Node, scope CallbackScope) -> []Node {
+    ro heads = callback_effect_heads(parts, true)
+    mut omit = []bool.new()
+    for _ in parts { omit.push(false) }
+    for first in 1..parts.len() {
+        ro token = parts[first]
+        if heads[first] || !token.is_ident() || leaf_kind(parts[first - 1]) == TokenKind.Dot { continue }
+        ro last = type_path_end(parts, first)
+        ro i = last + 1
+        if i >= parts.len() || leaf_kind(parts[i]) != TokenKind.LBracket { continue }
+        ro decl = @callback_decl(parts, first, last, scope, true)
+        if decl < 0 || decl >= @ctx.types.len() || @ctx.types[decl].name != SLICE_HEAD ||
+            @ctx.types[decl].tparam_cnt != 1 { continue }
+        ro end = callback_close(parts, i, TokenKind.LBracket, TokenKind.RBracket)
+        if end <= i + 2 || leaf_kind(parts[end - 1]) != TokenKind.RBracket { continue }
+        omit[i] = true
+        omit[end - 1] = true
+    }
+    mut out = []Node.new()
+    for i in 0..parts.len() {
+        if omit[i] { continue }
+        out.push(parts[i])
+    }
+    out
+}
+
+/// Compare names as declaration identities and preserve the surrounding type syntax.
+fn Checker @same_callback_effect(actual []Node, required []Node, scope CallbackScope) -> bool {
+    ro a = @callback_slice_apps(callback_unit_results(actual), scope)
+    ro b = @callback_slice_apps(callback_unit_results(required), scope)
+    ro a_heads = callback_effect_heads(a, true)
+    ro b_heads = callback_effect_heads(b, true)
+    mut i = 0
+    mut j = 0
+    while i < a.len() && j < b.len() {
+        // A function inside a type argument has an unordered, invariant row.
+        if i > 0 && j > 0 && (a_heads[i] || b_heads[j]) {
+            if !a_heads[i] || !b_heads[j] { return false }
+            ro (ar, an) = callback_effect_row(a, i, false)
+            ro (br, bn) = callback_effect_row(b, j, false)
+            if !@callback_includes(ar, br, scope) || !@callback_includes(br, ar, scope) { return false }
+            i = an
+            j = bn
+            continue
+        }
+        if Some(length) = fixed_len_at(a, i) {
+            if Some(other) = fixed_len_at(b, j) {
+                if length != other { return false }
+                i += 3
+                j += 3
+                continue
+            }
+            return false
+        }
+        ro x = a[i]
+        ro ai = if x.is_ident() { type_path_end(a, i) } else { i }
+        ro y = b[j]
+        ro bj = if y.is_ident() { type_path_end(b, j) } else { j }
+        ro left = @callback_decl(a, i, ai, scope, i > 0)
+        ro right = @callback_decl(b, j, bj, scope, j > 0)
+        if left != right { return false }
+        if left < 0 {
+            if ai - i != bj - j { return false }
+            for k in 0..ai - i + 1 {
+                if leaf_text(a[i + k]) != leaf_text(b[j + k]) { return false }
+            }
+        } else {
+            // Matching declaration IDs are sufficient.
+        }
+        i = ai + 1
+        j = bj + 1
+    }
+    i == a.len() && j == b.len()
+}
+
+/// D448 permits effects beyond the minimum.
+fn Checker @callback_includes(have CallbackRow, want CallbackRow, scope CallbackScope) -> bool {
+    for required in want.terms {
+        mut found = false
+        for candidate in have.terms {
+            if @same_callback_effect(candidate.parts, required.parts, scope) { found = true; break }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+/// A written method parameter or result type.
+type SignatureType {
+    parts []Node /// Tokens of the declared type.
+    is_parameter bool /// Parameters reverse the direction of effect inclusion.
+}
+
+/// Read just the signature types, ending each parameter before its default.
+fn signature_types(decl Node) -> []SignatureType {
+    mut positions = []SignatureType.new()
+    for node in branch_children(decl) {
+        ro kind = node.kind_of()
+        if kind != NodeKind.Param && kind != NodeKind.RetType { continue }
+        ro kids = branch_children(node)
+        ro start = if kind == NodeKind.RetType { 1 } else { param_type_at(kids) ?? kids.len() }
+        mut tokens = []Node.new()
+        for i in start..kids.len() {
+            ro child = kids[i]
+            if child.kind_of() == NodeKind.LeafNode && leaf_kind(child) == TokenKind.Assign { break }
+            collect_callback_tokens(child, tokens)
+        }
+        positions.push(SignatureType { parts: tokens, is_parameter: kind == NodeKind.Param })
+    }
+    positions
+}
+
+/// Check each substituted callback in parameter and result order.
+fn Checker @callback_rows_match(contract Node, decl Node, names []str, args []CallbackType,
+                       self_names []str, self_args []CallbackType, scope CallbackScope) -> bool {
+    ro required = signature_types(contract)
+    ro actual = signature_types(decl)
+    for i in 0..required.len() {
+        ro slot = required[i]
+        ro want = callback_rows(instantiate_tokens(slot.parts, names, args), slot.is_parameter)
+        if i >= actual.len() {
+            if want.len() > 0 { return false }
+            continue
+        }
+        ro have = callback_rows(instantiate_tokens(actual[i].parts, self_names, self_args), slot.is_parameter)
+        if have.len() != want.len() { return false }
+        for j in 0..want.len() {
+            if have[j].contravariant != want[j].contravariant { return false }
+            ro matches = if want[j].contravariant {
+                @callback_includes(want[j], have[j], scope)
+            } else {
+                @callback_includes(have[j], want[j], scope)
+            }
+            if !matches { return false }
+        }
+    }
+    true
+}
+
+/// Generic applications in a method declaration are nested syntax nodes.
+fn collect_callback_tokens(node Node, mut tokens []Node) -> () {
+    if node.kind_of() == NodeKind.LeafNode {
+        tokens.push(node)
+        return
+    }
+    for child in branch_children(node) {
+        collect_callback_tokens(child, tokens)
+    }
+}
+
+/// Only effects directly attached to the declaration belong to its own row.
+fn method_effects(decl Node, names []str, args []CallbackType) -> CallbackRow {
+    mut terms = []CallbackEffect.new()
+    for part in branch_children(decl) {
+        if part.kind_of() != NodeKind.EffectItem { continue }
+        mut tokens = []Node.new()
+        collect_callback_tokens(part, tokens)
+        terms.push(CallbackEffect { parts: instantiate_tokens(tokens, names, args, effect_item: true) })
+    }
+    CallbackRow { terms, contravariant: false }
+}
+
+/// Recover the written receiver type from the method header for Self.
+fn callback_receiver(decl Node) -> CallbackType {
+    mut tokens = []Node.new()
+    for part in branch_children(decl) {
+        if part.kind_of() != NodeKind.Recv { continue }
+        ro kids = branch_children(part)
+        // The last child is the method separator. A receiver mode may precede it.
+        mut end = kids.len() - 1
+        if end <= 0 { break }
+        ro final_part = kids[end - 1]
+        ro kind = if final_part.kind_of() == NodeKind.LeafNode { leaf_kind(final_part) } else { TokenKind.RBracket }
+        ro mode = kind == TokenKind.KwRo || kind == TokenKind.KwMut || kind == TokenKind.KwConsume
+        end -= if mode { 1 } else { 0 }
+        ro first = kids[0]
+        ro start = if first.kind_of() == NodeKind.Generics { 1 } else { 0 }
+        for i in start..end { collect_callback_tokens(kids[i], tokens) }
+        break
+    }
+    CallbackType { parts: tokens }
+}
+
+/// Recover the exact declaration of an overload selected by the type-level impl.
+fn Checker @impl_method_decl(candidate int) -> Option[Node] {
+    for decl in @ctx.local_decls {
+        if decl.kind_of() != NodeKind.FnDecl { continue }
+        ro row = if Some(r) = decl_fn_row(decl, @ctx) { r } else { continue }
+        if raw_row(row) == candidate { return Some(decl) }
+    }
+    None
+}
+
+/// Check the written method and callback rows under the same Self binding.
+fn Checker @impl_effect_gap(pd ProtoDef, sig ProtoSig, decl Node, parts []Node, p str) -> str {
+    ro gap = ""
+    ro receiver = callback_receiver(decl)
+    ro self_names = []str.of(SELF_TYPE)
+    ro self_args = []CallbackType.of(receiver)
+    mut names = []str.new()
+    names.append(pd.type_params)
+    names.push(SELF_TYPE)
+    mut args = []CallbackType.new()
+    for arg in callback_arguments(parts) {
+        args.push(CallbackType { parts: instantiate_tokens(arg.parts, self_names, self_args) })
+    }
+    args.push(receiver)
+    for i in pd.sig_off..pd.sig_off + pd.sig_cnt {
+        if @ctx.protos.sigs[i].param_off != sig.param_off { continue }
+        if i >= @ctx.protos.methods.len() { break }
+        ro contract = @ctx.protos.methods[i]
+        ro required = method_effects(contract, names, args)
+        ro scope = CallbackScope { types: @ctx.protos.effect_types[i], imports: pd.imports,
+                                   bound: decl_type_params(branch_children(decl)),
+                                   contract: @callback_contract_span(contract) }
+        if !@callback_includes(method_effects(decl, self_names, self_args), required, scope) {
+            return "E_IMPL_SIGNATURE_MISMATCH: missing required method effect"
+        }
+        if !@callback_rows_match(contract, decl, names, args, self_names, self_args, scope) {
+            return "E_IMPL_SIGNATURE_MISMATCH: incompatible callback effects in `#impl(${p})`"
+        }
+        return gap
+    }
+    "E_IMPL_SIGNATURE_MISMATCH: missing required method effect"
+}
+
+/// Validate the written rows even when substitution or inclusion does not use them.
+fn Checker mut @invalid_impl_argument_effect(parts []Node, owner TyId, names []str) -> Option[str] {
+    ro heads = callback_effect_heads(parts, false)
+    for i in 0..parts.len() {
+        if !heads[i] { continue }
+        ro token = parts[i]
+        ro name = leaf_text(token)
+        mut arity = -1
+        if Some(id) = @impl_argument_type(token, name) {
+            ro def = @ctx.types[raw_decl(id)]
+            if def.kind != TypeKind.TkEffect { return Some("unknown effect `${name}`") }
+            arity = def.tparam_cnt
+        } else if name == EXCLUSIVE_EFFECT || name == SAME_THREAD_EFFECT { arity = 0 }
+        if arity < 0 { return Some("unknown effect `${name}`") }
+        ro applied = i + 1 < parts.len() && leaf_kind(parts[i + 1]) == TokenKind.LBracket
+        if !applied && arity == 0 { continue }
+        ro problem = "invalid type argument for effect `${name}`"
+        if !applied { return Some(problem) }
+        ro bindings = @impl_argument_defs(parts)
+        ro homes = @impl_argument_homes(token)
+        ro (end, args) = impl_type_args(parts, i + 1, owner, names, @ctx.types, @ctx.defs, bindings, homes, @ctx.tys)
+        if end < 0 || args.len() != arity { return Some(problem) }
+        for arg in args {
+            if !is_ty(arg) { return Some(problem) }
+        }
+    }
+    None
+}
+
+/// Locate the original method tokens in this source, if the contract is local.
+fn Checker @callback_contract_span(contract Node) -> Span {
+    mut tokens = []Node.new()
+    collect_callback_tokens(contract, tokens)
+    if tokens.len() > 0 {
+        ro first = leaf_text(tokens[0])
+        ro last = leaf_text(tokens[tokens.len() - 1])
+        if @src.holds(first) && @src.holds(last) {
+            return Span { lo: @src.offset_of(first), hi: @src.offset_of(last) + last.byte_len() }
+        }
+    }
+    Span { lo: 0, hi: 0 }
+}
+
+/// Original tokens keep their declaration scope. Substitution copies the
+/// caller's tokens, whose positions lie outside the original contract.
+fn Checker @callback_decl(parts []Node, first int, last int, scope CallbackScope, type_slot bool) -> int {
+    ro token = parts[first]
+    if type_slot && leaf_kind(token) == TokenKind.EmptyBrackets {
+        if !@src.holds(leaf_text(token)) { return callback_type_index(scope.types, SLICE_HEAD) }
+        if Some(id) = @impl_argument_type(token, SLICE_HEAD) { return raw_decl(id) }
+        return -1
+    }
+    if !token.is_ident() { return -1 }
+    ro spelling = leaf_text(token)
+    if !@src.holds(spelling) {
+        if first == last { return callback_type_index(scope.types, spelling) }
+        if Some(id) = qualified_type_decl(parts, first, last, @ctx.types, @ctx.defs, scope.imports) {
+            return raw_decl(id)
+        }
+        return -1
+    }
+    if first != last {
+        ro homes = @impl_argument_homes(token)
+        if Some(id) = qualified_type_decl(parts, first, last, @ctx.types, @ctx.defs, homes) {
+            return raw_decl(id)
+        }
+        return -1
+    }
+    ro at = @src.offset_of(spelling)
+    if type_slot && (at < scope.contract.lo || at >= scope.contract.hi) {
+        for name in scope.bound {
+            if name == spelling { return -2 }
+        }
+    } else {
+        // Receiver parameters bind neither effect heads nor original contract tokens.
+    }
+    if Some(id) = @impl_argument_type(token, spelling) { return raw_decl(id) }
+    -1
+}
+
+/// Read one captured type binding.
+#realtime nogc
+fn callback_type_index(scope NameTable, spelling str) -> int => scope.find(spelling)
+
+/// Resolve contract tokens before comparing them to implementation tokens.
+type CallbackScope {
+    contract Span /// Original contract tokens in the current source, if local.
+    types NameTable /// Type declarations by unqualified name.
+    bound []str /// Type parameters shadow visible declarations in the implementation.
+    imports []RelativeModule /// Qualified imports from the declaration.
+}
+
+/// D186 also takes a unique public non-generic contract handed to the type checker.
+/// Never override a local declaration, an explicit import or an ambiguous name.
+fn Checker @type_impl_protocol(site Node, name str) -> Option[ProtoDef] {
+    if Some(pd) = @ctx.protos.def_of(name, None, own_only: true) { return Some(pd) }
+    if Some(pd) = @explicit_protocol(site, name, allow_prelude: false) { return Some(pd) }
+    if @ctx.defs.declared_by_file(name) || @impl_absolute_selection(site, name) >= 0 { return None }
+    if @impl_relative_selection(site, name) >= 0 { return None }
+    @ctx.protos.def_of(name, None, implicit: true)
+}
+
+/// Find the relative selection visible in the attribute's declaring file.
+fn Checker @impl_relative_selection(site Node, name str) -> int {
+    mut link = @selection_head(name)
+    while link >= 0 {
+        ro item = @ctx.fns.relative[link]
+        if @alias_in_file(site, item.qualifier) { return link }
+        link = @ctx.fns.selection_prev[link]
+    }
+    -1
+}
+
+/// Synthesis is not a fallback for a name bound to a non-protocol.
+fn Checker @bound_non_protocol(site Node, name str) -> bool =>
+    @ctx.defs.declared_by_file(name) || @impl_absolute_selection(site, name) >= 0 ||
+    @impl_relative_selection(site, name) >= 0 || @contract_head(name) >= 0
+
+/// Find the latest absolute selection whose token belongs to the attribute's file.
+fn Checker @impl_absolute_selection(site Node, name str) -> int {
+    mut link = @selected_types.first_contract(name)
+    while link >= 0 {
+        ro item = @selected_types.protocols[link]
+        if @alias_in_file(site, item.spelling) { return link }
+        link = item.previous
+    }
+    -1
+}
+
+/// Find the newest member of a protocol spelling chain.
+#realtime nogc
+fn Checker @contract_head(name str) -> int => @ctx.protos.scoped.find(name)

@@ -209,11 +209,12 @@ fn selections(tree Node, base str, decls []Node, link InteropTable) -> []Relativ
             rows.push(RelativeModule { qualifier: m.qualifier, original: m.original, home: m.home, site_id: 0 - t - 1 })
         }
     }
-    rows.append(local_selections(tree, base, decls, link, facades.len() > 0))
+    rows.append(local_selections(tree, base, decls, link, true, include_plain: true))
     rows
 }
 /// Link each imported spelling to the public declaration that introduced it.
-fn local_selections(tree Node, base str, decls []Node, link InteropTable, forwarding bool) -> []RelativeModule {
+fn local_selections(tree Node, base str, decls []Node, link InteropTable, forwarding bool,
+                    include_plain bool = false) -> []RelativeModule {
     mut rows = []RelativeModule.new()
     for imp in file_decls(tree) {
         if imp.kind_of() != NodeKind.ImportDecl || !import_path_text(imp).ends_with(".") { continue }
@@ -236,7 +237,7 @@ fn local_selections(tree Node, base str, decls []Node, link InteropTable, forwar
                 break
             }
         }
-        if !facade && !has_selection_alias(parts) { continue }
+        if !include_plain && !facade && !has_selection_alias(parts) { continue }
         mut i = 0
         while i < parts.len() && leaf_text(parts[i]) != "{" { i += 1 }
         i += 1
@@ -252,10 +253,37 @@ fn local_selections(tree Node, base str, decls []Node, link InteropTable, forwar
                 // An unchanged name may still have been forwarded.
             }
             i += 1
-            if !renamed && !facade { continue }
+            if !include_plain && !renamed && !facade { continue }
             ro (home, original) = selected_export(owner, remote, decls, link, 0)
-            if home == "" || (!renamed && home == owner) { continue }
+            if home == "" || (!include_plain && !renamed && home == owner) { continue }
             rows.push(RelativeModule { qualifier, home, original, site_id: raw_node(imp.id_of()) })
+        }
+    }
+    rows
+}
+
+/// Relative type bindings for handed signatures. Here site_id indexes the
+/// declaring tree, so bindings never leak from the caller into a contract.
+fn signature_imports(decls []Node, link InteropTable) -> []RelativeModule {
+    mut rows = []RelativeModule.new()
+    for t in link.std_cnt..decls.len() {
+        ro path = link.decl_name(t)
+        if path == "" { continue }
+        for imp in file_decls(decls[t]) {
+            if imp.kind_of() != NodeKind.ImportDecl || import_path_text(imp).ends_with(".") { continue }
+            ro target = module_path_of(imp)
+            if !target.starts_with("./") && !target.starts_with("../") { continue }
+            ro owner = selection_owner(imp, embed_dir_of(path), decls, link)
+            if owner == "" { continue }
+            ro parts = branch_children(imp)
+            if parts.len() < 2 { continue }
+            rows.push(RelativeModule { qualifier: leaf_text(parts[parts.len() - 1]), original: "",
+                                       home: owner, site_id: t })
+        }
+        ro imports = local_selections(decls[t], embed_dir_of(path), decls, link, true, include_plain: true)
+        for item in imports {
+            rows.push(RelativeModule { qualifier: item.qualifier, original: item.original,
+                                       home: item.home, site_id: t })
         }
     }
     rows

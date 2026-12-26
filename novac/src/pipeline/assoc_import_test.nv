@@ -12,6 +12,9 @@
 
 module novac.pipeline
 
+import ../sem.{InteropTable, EmbedTable}
+import ../diag.{Diagnostic}
+
 test "an associated value is imported with its type (D200)" {
     mut std = std_decls()
     std.push("module std.k\nexport type Lim { n int }\nexport const Lim.MAX = 3\n")
@@ -40,8 +43,121 @@ test "D200 and D184: build a record constant at each read in its declaring unit"
 }
 
 test "D200: importing an exported type does not publish its private constant" {
+    ro head = "export type Lim value { n int }\n"
+    ro src = "import std.k.{Lim}\nfn main() {\n ro x = Lim.MAX\n println(1)\n}"
+    for decl in []str.of("const Lim.MAX = 3", "const Lim.MAX Lim = { n: 3 }") {
+        mut std = std_decls()
+        std.push("module std.k\n${head}${decl}\n")
+        ro (d, c) = compile_to_c(src, std)
+        assert(d.len() == 1 && c == "", messages(d))
+        assert(d[0].code == "E_NOVAC_LANG", messages(d))
+        assert(d[0].message.contains("associated value `Lim.MAX` is private to module `std.k`"), messages(d))
+        assert(src[d[0].lo..d[0].hi] == "MAX", messages(d))
+    }
+    // CONTROL: a missing declaration still takes the ordinary dotted-name diagnostic.
     mut std = std_decls()
-    std.push("module std.k\nexport type Lim { n int }\nconst Lim.MAX = 3\n")
-    ro (d, c) = compile_to_c("import std.k.{Lim}\nfn main() {\n println(Lim.MAX + 1)\n}", std)
-    assert(messages(d).contains("this type is not a sum") && c == "", messages(d))
+    std.push("module std.k\n${head}")
+    ro (r, out) = compile_to_c(src, std)
+    assert(r.len() == 1 && out == "", messages(r))
+    assert(r[0].message.contains("this type is not a sum"), messages(r))
+}
+
+test "D200: a sum keeps its variants and diagnoses its private associated names" {
+    mut std = std_decls()
+    std.push("module std.k\nexport type Color enum Red | Green\nconst Color.Red = 2\nconst Color.TAG = 3\n")
+    ro head = "import std.k.{Color}\nfn main() {\n"
+    ro (d, c) = compile_to_c("${head} ro x Color = Color.Red\n println(1)\n}", std)
+    assert(d.len() == 0 && c != "", messages(d))
+    ro (r, out) = compile_to_c("${head} ro x = Color.TAG\n println(1)\n}", std)
+    assert(r.len() == 1 && out == "", messages(r))
+    assert(r[0].code == "E_NOVAC_LANG" && r[0].message.contains("associated value `Color.TAG` is private"), messages(r))
+}
+
+test "D200: an imported sum exposes its exported associated constant" {
+    mut std = std_decls()
+    std.push("module std.k\nexport type Color enum Red | Green\nexport const Color.TAG = 3\n")
+    ro (d, c) = compile_to_c("import std.k.{Color}\nfn main() {\n println(Color.TAG + 1)\n}", std)
+    assert(d.len() == 0 && c != "", messages(d))
+}
+
+test "D200 and D288: a facade preserves the declaring module of a private associated constant" {
+    ro paths = []str.of("p/src/main.nv", "p/_deps/polaris/reexport.nv", "p/_deps/http/status.nv")
+    ro entry = "module main\nimport ../_deps/polaris.{StatusCode}\n"
+    ro facade = "module polaris\nexport import ../http.{StatusCode}\n"
+    ro owner = "module http\nexport type StatusCode value { priv code int }\n"
+    ro hidden = "const StatusCode.OK StatusCode = { code: 200 }\n"
+    ro body = "fn read() -> StatusCode => StatusCode.OK\nfn main() {}\n"
+    ro src = "${entry}${body}"
+    ro (d, c) = compile_test_program(paths, []str.of(src, facade, "${owner}${hidden}"))
+    assert(d.len() == 1 && c == "", messages(d))
+    assert(d[0].code == "E_NOVAC_LANG" && d[0].file == paths[0], messages(d))
+    assert(d[0].message.contains("associated value `StatusCode.OK` is private to module `http`"), messages(d))
+    assert(src[d[0].lo..d[0].hi] == "OK", messages(d))
+
+    ro published = "export const StatusCode.OK = 200\n"
+    ro rival = "module rival\nexport type StatusCode value { priv code int }\nexport const StatusCode.OK = 418\n"
+    ro good = "${entry}import ./rival.{StatusCode as RivalStatusCode}\nfn main() {\n println(StatusCode.OK)\n println(RivalStatusCode.OK)\n}\n"
+    ro good_paths = []str.of(paths[0], "p/src/rival.nv", paths[1], paths[2])
+    ro (r, out) = compile_test_program(good_paths, []str.of(good, rival, facade, "${owner}${published}"))
+    assert(r.len() == 0 && out != "", messages(r))
+    ro prints = "nova_print_int(((nova_int)200LL));\n    nova_print_newline();\n    nova_print_end();\n    nova_print_int(((nova_int)418LL));"
+    assert(out.contains(prints), out)
+}
+
+test "D200: a peer may read a private constant in the same module" {
+    mut peers = std_decls()
+    peers.push("module app\nexport type Lim value { n int }\nconst Lim.MAX = 3\n")
+    ro (d, c) = compile_to_c("module app\nfn main() Io {\n println(Lim.MAX + 1)\n}", peers)
+    assert(d.len() == 0 && c != "", messages(d))
+}
+
+test "D200: an imported type alias cannot read a local namesake's constant" {
+    ro paths = []str.of("p/src/main.nv", "p/src/a.nv")
+    ro entry = "module main\nimport ./a.{Lim as ALim}\ntype Lim value { n int }\nconst Lim.MAX = 3\n"
+    ro owner = "module a\nexport type Lim value { n int }\n"
+    ro local = "${entry}fn main() { println(Lim.MAX + 1) }\n"
+    ro (ok, c) = compile_test_program(paths, []str.of(local, owner))
+    assert(ok.len() == 0 && c != "", messages(ok))
+
+    ro src = "${entry}fn main() { println(ALim.MAX + 1) }\n"
+    ro (bad, out) = compile_test_program(paths, []str.of(src, owner))
+    assert(bad.len() == 1 && out == "", messages(bad))
+    assert(bad[0].message.contains("this type is not a sum"), messages(bad))
+    assert(src[bad[0].lo..bad[0].hi] == "MAX", messages(bad))
+}
+
+test "D200: a local type cannot read a prelude namesake's constant" {
+    mut std = std_decls()
+    std.push("module prelude.limits\nexport type Lim value { n int }\nexport const Lim.MAX = 3\n")
+    ro head = "type Lim value { n int }\n"
+    ro body = "fn main() { println(Lim.MAX + 1) }\n"
+    ro src = "${head}${body}"
+    ro (bad, out) = compile_to_c(src, std)
+    assert(bad.len() == 1 && out == "", messages(bad))
+    assert(bad[0].message.contains("this type is not a sum"), messages(bad))
+    assert(src[bad[0].lo..bad[0].hi] == "MAX", messages(bad))
+    ro (ok, c) = compile_to_c("${head}const Lim.MAX = 7\n${body}", std)
+    assert(ok.len() == 0 && c != "", messages(ok))
+}
+
+test "D200: peers read associated constants through their own plain relative imports" {
+    ro paths = []str.of("p/src/app/main.nv", "p/src/app/peer.nv", "p/src/app/a.nv", "p/src/app/b.nv")
+    ro first = "module app\nimport ./a.{Lim}\nfn left() { println(11)\n println(Lim.MAX) }\nfn main() { left()\n right() }\n"
+    ro peer = "module app\nimport ./b.{Lim}\nfn right() { println(22)\n println(Lim.MAX) }\n"
+    ro a = "module a\nexport type Lim value { n int }\nexport const Lim.MAX = 3\n"
+    ro b = "module b\nexport type Lim value { n int }\nexport const Lim.MAX = 7\n"
+    ro texts = []str.of(first, peer, a, b)
+    ro trees = parse_decls(texts)
+    mut link = InteropTable.new()
+    mut graph_diags = []Diagnostic.new()
+    ro live = select_program(link, trees, paths, texts, 0, graph_diags)
+    assert(graph_diags.len() == 0 && live[0] && live[1] && live[2] && live[3], messages(graph_diags))
+    link.describe_decls(paths, texts)
+    ro app = unit_of(paths[0..2], texts[0..2])
+    ro units = []Unit.of(app, unit_of(paths[2..3], texts[2..3]), unit_of(paths[3..4], texts[3..4]))
+    ro (d, c) = compile_program_to_c(units, 0, trees, link, EmbedTable.new())
+    assert(d.len() == 0 && c != "", messages(d))
+    ro next_print = "\n    nova_print_newline();\n    nova_print_end();\n    nova_print_int"
+    assert(c.contains("nova_print_int(((nova_int)11LL));${next_print}(((nova_int)3LL));"), c)
+    assert(c.contains("nova_print_int(((nova_int)22LL));${next_print}(((nova_int)7LL));"), c)
 }
