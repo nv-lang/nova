@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CODE_LITERAL_CAST
+module neg.d526_code_cast_neg
+
+type Script alias JsCode
+type Style alias CssCode
+type Page alias HtmlCode
+fn main() -> () {
+    // nova:expect E_CODE_LITERAL_CAST -- A string cast cannot construct a code literal
+    ro code = "dynamic" as JsCode
+    // nova:expect E_CODE_LITERAL_CAST -- Aliasing Script does not grant literal construction.
+    ro local_script = "dynamic" as Script
+    // nova:expect E_CODE_LITERAL_CAST -- Aliasing Style does not grant literal construction.
+    ro local_style = "dynamic" as Style
+    // nova:expect E_CODE_LITERAL_CAST -- Aliasing Page does not grant literal construction.
+    ro local_page = "dynamic" as Page
+}

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D526: a local type named like a code type is another type. The literal
+// builds the declaration of the prelude; the message names that one,
+// qualified.
+module neg.d526_shadow_neg
+
+type JsCode value { text str }
+
+fn get() -> JsCode =>
+    // nova:expect E7301 -- D526: the literal is std.prelude.core.JsCode, not the local JsCode
+    js! {
+        run()
+    }
+
+fn main() -> () {}

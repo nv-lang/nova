@@ -5515,6 +5515,7 @@ impl Parser {
         let ExprKind::RecordLit { type_name: Some(lit_path), .. } = &e.kind else {
             return Ok(());
         };
+        if e.is_code_literal() { return Ok(()); }
         let resolve = |p: &Vec<String>| -> Vec<String> {
             if p.len() == 1 && p[0] == "Self" {
                 if let Some(r) = receiver {
@@ -7741,7 +7742,7 @@ impl Parser {
         // формы — `let x T = { ... }` либо `let x = T { ... }`.
         if let Some(TypeRef::Named { path: ann_path, .. }) = &ty {
             if let ExprKind::RecordLit { type_name: Some(lit_path), .. } = &value.kind {
-                if ann_path == lit_path {
+                if ann_path == lit_path && !value.is_code_literal() {
                     return Err(Diagnostic::new(
                         format!(
                             "redundant type prefix on record literal — the `let` \
@@ -8217,7 +8218,7 @@ impl Parser {
         // Plan 51 Ф.2: redundant `T = T { … }` (carry-over check).
         if let Some(TypeRef::Named { path: ann_path, .. }) = &ty {
             if let ExprKind::RecordLit { type_name: Some(lit_path), .. } = &value.kind {
-                if ann_path == lit_path {
+                if ann_path == lit_path && !value.is_code_literal() {
                     let kw = if is_mut { "mut" } else { "ro" };
                     return Err(Diagnostic::new(
                         format!(
@@ -11549,11 +11550,24 @@ impl Parser {
                 self.bump();
                 self.desugar_string_interpolation(s, start)
             }
-            // D513: `js! { … }` — a `str` literal; the lexer already holds
-            // the value (text as written, `\r\n` normalized).
-            TokenKind::JsBlock(s) => {
+            // D513: one token supplies both the private field and its value.
+            kind @ (TokenKind::JsBlock(_) | TokenKind::CssBlock(_) | TokenKind::HtmlBlock(_)) => {
                 self.bump();
-                Ok(Expr::new(ExprKind::StrLit(s), start))
+                let (ty, text) = match kind {
+                    TokenKind::JsBlock(s) => ("JsCode", s),
+                    TokenKind::CssBlock(s) => ("CssCode", s),
+                    TokenKind::HtmlBlock(s) => ("HtmlCode", s),
+                    _ => unreachable!(),
+                };
+                Ok(Expr::new(ExprKind::RecordLit {
+                    type_name: Some(vec![ty.to_owned()]),
+                    fields: vec![RecordLitField {
+                        name: "text".into(),
+                        value: Some(Expr::new(ExprKind::StrLit(text), start)),
+                        is_spread: false, at_shorthand: false, span: start,
+                    }],
+                    inferred_map_v: None, inferred_target_type: None,
+                }, start))
             }
             // D412 (Plan 186): hex-blob literal `x"48 69"` → compile-time
             // `[]u8`. Bytes already decoded by the lexer.

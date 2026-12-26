@@ -16,8 +16,8 @@ fn main() Io -> () {
         b()
       }
     }
-    println(script.byte_len())
+    println(script.source().byte_len())
     println(wrap(js! {
       return n
-    }, 2))
+    }.source(), 2))
 }

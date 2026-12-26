@@ -528,7 +528,20 @@ impl<'a> TypeCheckCtx<'a> {
         if let Some(added) = &added {
             all.extend(added.iter().cloned());
         }
-        let faults = self.record_lit_faults(&all, &schema, expr.span, true, expr_gs, exp_gs, scope);
+        let mut faults = self.record_lit_faults(&all, &schema, expr.span, true, expr_gs, exp_gs, scope);
+        // Anonymous literals have no type path during the earlier privacy walk.
+        // Resolve the owner from the expected type, including aliases.
+        for field in fields {
+            let Some(decl) = schema.fields.iter().find(|d|
+                d.priv_module_field && (field.is_spread || field.name == d.name)) else { continue };
+            if !self.priv_field_access_allowed(&schema.display, &decl.visible_to)
+                && !self.module_priv_access_allowed(&schema.display, field.span)
+            {
+                faults.push((format!(
+                    "[E_FIELD_MODULE_PRIVATE] cannot initialize module-private field `{}.{}` from outside its module",
+                    schema.display, decl.name), field.span));
+            }
+        }
         Some(if faults.is_empty() { Compat::Ok } else { Compat::RecordLit { faults } })
     }
 }

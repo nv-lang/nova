@@ -15,15 +15,15 @@ fn main() Io -> () {
     ro parts = [
       js! {
         return 1
-      },
+      }.source(),
       "plain",
     ]
     println("elem=${parts[0].byte_len()}")
     println(wrap(js! {
       ${n}
-    }, 2))
+    }.source(), 2))
     ro chained = js! {
-    }.byte_len()
+    }.source().byte_len()
     println("chained=${chained}")
     println(js`the name js is free`)
 }

@@ -46,6 +46,70 @@ pub fn rewrite_type_aliases(module: &mut Module) {
             }
         }
     }
+    // D526: the literal token denotes the prelude declaration even when
+    // a local declaration shadows its public spelling. Keep the two
+    // nominal identities distinct in the flat, merged type table.
+    let mut literals = HashMap::new();
+    let mut shadows = HashMap::new();
+    let mut core = HashSet::new();
+    let mut declared = Vec::new();
+    let mut declared_by_core = Vec::new();
+    // The module's own declarations too: a local `JsCode` is what a literal
+    // must not resolve to.
+    for item in &module.items {
+        if let Item::Type(t) = item {
+            if matches!(t.name.as_str(), "JsCode" | "CssCode" | "HtmlCode") && !declared.contains(&t.name) {
+                declared.push(t.name.clone());
+            }
+        }
+    }
+    for peer in &module.peer_files {
+        let builtin = peer.module_name.iter().map(String::as_str).eq(["prelude", "core"]);
+        if builtin { core.insert(peer.file_id); }
+        for item in &peer.items_here {
+            let Item::Type(t) = item else { continue };
+            if !matches!(t.name.as_str(), "JsCode" | "CssCode" | "HtmlCode") { continue; }
+            if !declared.contains(&t.name) { declared.push(t.name.clone()); }
+            if builtin {
+                declared_by_core.push(t.name.clone());
+            }
+            if builtin && duplicates.contains(&t.name) {
+                let mut fresh = format!("{}__literal", t.name);
+                while !seen.insert(fresh.clone()) { fresh.push('_'); }
+                literals.insert(t.name.clone(), fresh);
+            } else if !builtin {
+                shadows.entry(peer.module_name.clone()).or_insert_with(HashSet::new).insert(t.name.clone());
+            }
+        }
+    }
+    // A literal denotes the declaration of the prelude, whatever is in view.
+    // With the prelude left out (`#no_prelude`) that declaration is absent,
+    // and a type of the same name declared here never stands in for it: the
+    // literal names the absent one and is refused as an unknown type.
+    let declared_by_prelude = literals.clone();
+    for name in &declared {
+        if !declared_by_core.contains(name) {
+            literals.entry(name.clone()).or_insert_with(|| format!("{name}__literal"));
+        }
+    }
+    if !declared_by_prelude.is_empty() {
+        for peer in &module.peer_files {
+            let names = per_file.entry(peer.file_id).or_default();
+            for (name, fresh) in &declared_by_prelude {
+                if shadows.get(&peer.module_name).is_some_and(|local| local.contains(name)) { continue; }
+                names.entry(name.clone()).or_insert_with(|| ImportAliasRef {
+                    alias: name.clone(), name: fresh.clone(), path: vec!["prelude".into(), "core".into()],
+                });
+            }
+        }
+        for item in module.items.iter_mut().chain(module.peer_files.iter_mut().flat_map(|p| p.items_here.iter_mut())) {
+            if core.contains(&super::item_file(item)) {
+                if let Item::Type(t) = item {
+                    if let Some(fresh) = declared_by_prelude.get(&t.name) { t.name = fresh.clone(); }
+                }
+            }
+        }
+    }
     duplicates.retain(|name| aliases.contains(name));
     let mut qualifiers = HashMap::new();
     if !duplicates.is_empty() {
@@ -59,6 +123,13 @@ pub fn rewrite_type_aliases(module: &mut Module) {
             }
         }
     }
+    // A code literal is rewritten in every file, with or without an alias to
+    // carry: the walk must reach it.
+    if !literals.is_empty() {
+        for fid in module.items.iter().map(super::item_file).chain(module.peer_files.iter().map(|p| p.file_id)) {
+            per_file.entry(fid).or_default();
+        }
+    }
     if per_file.is_empty() {
         return;
     }
@@ -66,14 +137,14 @@ pub fn rewrite_type_aliases(module: &mut Module) {
     for item in &mut module.items {
         if let Some(a) = per_file.get(&super::item_file(item)) {
             let modules = qualifiers.get(&super::item_file(item));
-            Rw { aliases: a, refs: &mut refs, modules, duplicates: &duplicates }.item(item);
+            Rw { literals: &literals, aliases: a, refs: &mut refs, modules, duplicates: &duplicates }.item(item);
         }
     }
     for pf in &mut module.peer_files {
         for item in &mut pf.items_here {
             if let Some(a) = per_file.get(&super::item_file(item)) {
                 let modules = qualifiers.get(&pf.file_id);
-                Rw { aliases: a, refs: &mut refs, modules, duplicates: &duplicates }.item(item);
+                Rw { literals: &literals, aliases: a, refs: &mut refs, modules, duplicates: &duplicates }.item(item);
             }
         }
     }
@@ -93,6 +164,7 @@ pub(crate) fn type_names(module: &Module) -> HashSet<&str> {
 }
 
 struct Rw<'a> {
+    literals: &'a HashMap<String, String>,
     modules: Option<&'a HashMap<String, Vec<String>>>,
     duplicates: &'a HashSet<String>,
     aliases: &'a Aliases,
@@ -485,6 +557,14 @@ impl<'a> Rw<'a> {
     }
 
     fn expr(&mut self, e: &mut Expr) {
+        if e.is_code_literal() {
+            if let ExprKind::RecordLit { type_name: Some(path), .. } = &mut e.kind {
+                if let Some(name) = path.last_mut() {
+                    if let Some(fresh) = self.literals.get(name) { *name = fresh.clone(); }
+                }
+            }
+            return;
+        }
         let at = e.span;
         match &mut e.kind {
             ExprKind::IntLit(_)

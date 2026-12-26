@@ -12,8 +12,8 @@
 //   * `}` глубже отступа открывающей строки — текст, пустая строка — текст.
 module standalone.d513_js_block_value
 
-fn dump(name str, s str) -> () {
-    ro b = s.bytes()
+fn dump(name str, s JsCode) -> () {
+    ro b = s.source().bytes()
     print("${name}=${b.len()}:")
     for x in b { print(" ${x}") }
     println("")
@@ -36,7 +36,7 @@ fn main() Io -> () {
         b()
       }
     }
-    println("same=${tpl == again}")
+    println("same=${tpl.source() == again.source()}")
     ro empty = js! {
     }
     dump("empty", empty)

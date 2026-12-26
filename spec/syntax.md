@@ -623,12 +623,11 @@ The program prints one line.
 alice: 42
 ```
 
-## JavaScript text — `js! { … }`
+## Typed source blocks
 
-Under [D513](decisions/03-syntax.md#current-d513), `js! {` opens a multi-line
-string literal of type `str`. The value is JavaScript text as written.
-Oracle and Carina support the literal in the development branch. The target release is provisional.
-The development branch also tests a literal nested in a Nova string interpolation.
+[D526](decisions/03-syntax.md#current-d526) preserves the literal text of [D513](decisions/03-syntax.md#current-d513). The forms `js!`, `css!` and `html!` produce `JsCode`, `CssCode` and `HtmlCode` respectively. Use `.source()` to obtain a string. Casting a string to a code type with `as` reports `E_CODE_LITERAL_CAST`. Version 0.1.19 has only the JavaScript block returning `str`.
+
+In 0.1.19 `js!` returns `str`. Under D526 use `ro code = js! { run() }` and pass `code.source()` where a string is required. `JsCode`, `CssCode` and `HtmlCode` are declared in `std.prelude.core` and exported by `std.prelude` (D26, D366, D371). From 0.1.20 the three literals return these types; there is no transition period and no separate release for compatibility (the owner's decision of 2026-12-25). Without the prelude (`#no_prelude`) the three types are not declared: a code literal is refused with `E_UNKNOWN_TYPE` and never resolves to a local type of the same name.
 
 Write `js! {` with no space before `!`. After `{`, put only spaces up to the
 end of the line. Start the body on the next line. The compiler does not parse
@@ -658,10 +657,10 @@ fn main() Io -> () {
         b()
       }
     }
-    println(script.byte_len())
+    println(script.source().byte_len())
     println(wrap(js! {
       return n
-    }, 2))
+    }.source(), 2))
 }
 ```
 

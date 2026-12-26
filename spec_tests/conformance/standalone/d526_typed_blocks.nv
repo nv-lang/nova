@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT typed ok
+module standalone.d526_typed_blocks
+
+fn main() Io -> () {
+    ro script JsCode = js! {
+        alert(1)
+    }
+    ro style CssCode = css! {
+        a { color: red }
+    }
+    ro markup HtmlCode = html! {
+        <b>Hello</b>
+    }
+    assert(script.source() == "        alert(1)\n")
+    assert(style.source() == "        a { color: red }\n")
+    assert(markup.source() == "        <b>Hello</b>\n")
+    println("typed ok")
+}

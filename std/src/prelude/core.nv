@@ -18,6 +18,15 @@
 
 module prelude.core
 
+/// D513 source literals. A value contains the original string descriptor.
+export type JsCode value priv { text str }
+export type CssCode value priv { text str }
+export type HtmlCode value priv { text str }
+
+export fn JsCode @source() -> str => @text
+export fn CssCode @source() -> str => @text
+export fn HtmlCode @source() -> str => @text
+
 // `core` is unicode-free. Unicode methods moved to `std/unicode/category.nv`,
 // re-exported through `std/prelude.nv` (not through core).
 // [M-169.2.1-core-unicode-decouple]

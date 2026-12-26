@@ -41,6 +41,8 @@ pub enum TokenKind {
     /// body as written (no dedent, no interpolation, no escapes; `\r\n` is
     /// normalized to `\n`). Type `str`.
     JsBlock(String),
+    CssBlock(String),
+    HtmlBlock(String),
     /// D412: hex-blob literal `x"48 69"` — compile-time byte sequence.
     /// Separators (`_`, space, newline) already stripped, hex digit-pairs
     /// already decoded into raw bytes by the lexer. Type `[]u8` (NOT a
@@ -286,6 +288,8 @@ impl TokenKind {
             TokenKind::Str(_) => "string literal",
             TokenKind::Backtick(_) => "backtick string",
             TokenKind::JsBlock(_) => "js! block",
+            TokenKind::CssBlock(_) => "css! block",
+            TokenKind::HtmlBlock(_) => "html! block",
             TokenKind::HexBlob(_) => "hex-blob literal",
             TokenKind::Ident(_) => "identifier",
             TokenKind::DocComment { kind: DocCommentKind::Outer, .. } => "outer doc-comment `///`",

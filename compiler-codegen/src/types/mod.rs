@@ -9673,6 +9673,13 @@ impl<'a> TypeCheckCtx<'a> {
     /// the common shapes; falls back to the leading segment name.
     fn typeref_display(t: &TypeRef) -> String {
         match t {
+            TypeRef::Named { path, generics, .. } if path.last().is_some_and(|n| n.ends_with("__literal")) => {
+                Self::typeref_display(&TypeRef::Named {
+                    path: vec![type_name_for_reader(path.last().unwrap())],
+                    generics: generics.clone(),
+                    span: Default::default(),
+                })
+            }
             TypeRef::Named { path, generics, .. } => {
                 let base = path.join(".");
                 if generics.is_empty() {
@@ -10301,6 +10308,15 @@ impl<'a> TypeCheckCtx<'a> {
                 self.walk_expr(base, gs, errors);
             }
             ExprKind::As(inner, ty) | ExprKind::Is(inner, ty) => {
+                if matches!(e.kind, ExprKind::As(..)) {
+                    if matches!(self.spell_through_aliases(ty), TypeRef::Named { path, .. }
+                        if path.last().is_some_and(|name| matches!(name.as_str(), "JsCode" | "CssCode" | "HtmlCode")
+                            && self.type_defining_modules.get(name).is_some_and(|owner|
+                                owner.iter().map(String::as_str).eq(["prelude", "core"])))) {
+                        errors.push(Diagnostic::new(
+                            "[E_CODE_LITERAL_CAST] use a code literal instead of casting to a code type", e.span));
+                    }
+                }
                 self.walk_expr(inner, gs, errors);
                 self.walk_typeref(ty, gs, errors);
             }
@@ -10411,10 +10427,12 @@ impl<'a> TypeCheckCtx<'a> {
                         {
                             errors.push(Diagnostic::new(
                                 format!(
-                                    "[E_UNKNOWN_TYPE] unknown type `{last}` in record \
-                                     literal `{last} {{ … }}` — тип не объявлен и не \
+                                    "[E_UNKNOWN_TYPE] unknown type `{}` in record \
+                                     literal `{} {{ … }}` — тип не объявлен и не \
                                      импортирован (или удалён: см. D192-ретракт для \
                                      `CleanupTimeoutError`).",
+                                    type_name_for_reader(last),
+                                    type_name_for_reader(last),
                                 ),
                                 e.span,
                             ));
@@ -10548,7 +10566,7 @@ impl<'a> TypeCheckCtx<'a> {
                                             continue;
                                         }
                                         if let Some(fdecl) = rec_fields.iter().find(|fd| fd.name == f.name) {
-                                            if fdecl.priv_field
+                                            if fdecl.priv_field && !e.is_code_literal()
                                                 && !self.priv_field_access_allowed(last.as_str(), &fdecl.visible_to)
                                             {
                                                 // Plan 160 (D281) Ф.2: module-private init.
@@ -37718,8 +37736,25 @@ fn typeref_is_u8(ty: &TypeRef) -> bool {
 }
 
 /// Ф.1: человекочитаемое отображение TypeRef для диагностик.
+/// D526: the declaration of the prelude that a code literal denotes is told
+/// apart from a same-named local type by a suffix in the type table. A reader
+/// is shown its real, qualified name.
+pub(crate) fn type_name_for_reader(name: &str) -> String {
+    match name.strip_suffix("__literal") {
+        Some(base @ ("JsCode" | "CssCode" | "HtmlCode")) => format!("std.prelude.core.{base}"),
+        _ => name.to_string(),
+    }
+}
+
 pub(crate) fn typeref_display(tr: &TypeRef) -> String {
     match tr {
+        TypeRef::Named { path, generics, .. } if path.last().is_some_and(|n| n.ends_with("__literal")) => {
+            typeref_display(&TypeRef::Named {
+                path: vec![type_name_for_reader(path.last().unwrap())],
+                generics: generics.clone(),
+                span: Default::default(),
+            })
+        }
         TypeRef::Named { path, generics, .. } => {
             let base = path.join(".");
             if generics.is_empty() {
