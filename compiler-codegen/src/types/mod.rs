@@ -45033,7 +45033,7 @@ impl<'a> CapabilityCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let explicit: Option<&[TypeRef]> = match &func.kind {
-            ExprKind::TurboFish { type_args, .. } if type_args.len() == callee.generics.len() => {
+            ExprKind::TurboFish { type_args, .. } if type_args.len() == callee.explicit_generics().len() => {
                 Some(type_args.as_slice())
             }
             _ => None,
