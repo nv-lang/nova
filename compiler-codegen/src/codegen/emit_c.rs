@@ -49194,6 +49194,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     &mut self.current_type_subst,
                                     full_seeded,
                                 );
+                                let wrapped_args = fn_decl.receiver.as_ref().and_then(|receiver| {
+                                    self.synthesize_method_byref_args(&receiver.type_name, &fn_decl.name, args)
+                                });
+                                let args = wrapped_args.as_deref().unwrap_or(args);
                                 let mut arg_strs = Vec::new();
                                 for (param_decl, a) in fn_decl.params.iter().zip(args.iter()) {
                                     if let crate::ast::TypeRef::Func { params: fp, return_type, .. } = &param_decl.ty {
