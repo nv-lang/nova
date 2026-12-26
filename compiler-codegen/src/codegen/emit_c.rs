@@ -28419,7 +28419,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             crate::ast::TypeRef::Named { path, generics, .. }
                 if path.last().map(|s| s.as_str()) == Some("Option") && generics.len() == 1 =>
             {
-                let inner_c = self.apply_type_subst_to_ref(&generics[0], subst)?;
+                let payload = &generics[0];
+                // Effect arguments do not specialize the closure's storage.
+                // Keep the result inferred at the call site in the same Option
+                // carrier as the method declaration.
+                if let crate::ast::TypeRef::Named { path, .. } = payload {
+                    if path.last().is_some_and(|name| self.is_row_only_fn_type(name)) {
+                        let rt = crate::types::ResolvedType::from_type_ref(payload);
+                        return self.resolved_type_clos_ptr_c(&rt)
+                            .map(|inner| self.opt_repr_c_type(&inner));
+                    }
+                }
+                let inner_c = self.apply_type_subst_to_ref(payload, subst)?;
                 let sanitized = Self::sanitize_for_novaopt(&inner_c);
                 Some(format!("NovaOpt_{}", sanitized))
             }

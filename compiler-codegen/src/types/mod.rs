@@ -16269,6 +16269,16 @@ impl<'a> TypeCheckCtx<'a> {
                 self.f1_expr(scrutinee, gs, scope, errors);
                 // Plan 124.2 (D221): each arm's pattern checked vs scrutinee type.
                 let scrut_ty = self.infer_expr_type(scrutinee, scope)
+                    .or_else(|| {
+                        // A checked generic call can return a carrier such as
+                        // Option[Match[E]]. Keep the residual E in the arm's
+                        // binding types when ordinary inference cannot convert it.
+                        let types = self.resolved_types_buf.borrow();
+                        let resolved = types.get(&scrutinee.id)?;
+                        let span = self.call_return_decl_span.borrow()
+                            .get(&scrutinee.id).copied().unwrap_or(scrutinee.span);
+                        Self::resolved_to_typeref_tp(resolved, span)
+                    })
                     // №2483: вариант прямо в scrutinee (`match Color.Blue {…}`) —
                     // синтаксического типа у `Path` нет.
                     .or_else(|| self.qualified_unit_variant_typeref(scrutinee, scope));
