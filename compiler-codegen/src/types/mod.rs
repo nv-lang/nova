@@ -44021,7 +44021,14 @@ impl<'a> CapabilityCtx<'a> {
                     }
                     _ => None,
                 };
+                let init_ty = match &d.pattern {
+                    Pattern::Ident { .. } => self.static_value_type(&d.value, state),
+                    _ => None,
+                };
                 let ty = d.ty.clone().or_else(|| {
+                    if matches!(d.value.kind, ExprKind::ArrayLit(_)) && init_ty.is_some() {
+                        return init_ty.clone();
+                    }
                     capture_syntactic_init_type(&d.value, &self.type_decls)
                 });
                 let names = pattern_capture_names(&d.pattern);
@@ -44063,10 +44070,6 @@ impl<'a> CapabilityCtx<'a> {
                 // a destructure never yields a fn value here).
                 let fn_value_effects: Option<Vec<TypeRef>> = match &d.pattern {
                     Pattern::Ident { .. } => self.fn_value_init_effects(&d.value, state),
-                    _ => None,
-                };
-                let init_ty: Option<TypeRef> = match &d.pattern {
-                    Pattern::Ident { .. } => self.static_value_type(&d.value, state),
                     _ => None,
                 };
                 let init_field_rows: Option<HashMap<String, Vec<TypeRef>>> = match &d.pattern {
@@ -44611,9 +44614,14 @@ impl<'a> CapabilityCtx<'a> {
             }
             ExprKind::For { iter, body, pattern, elem_type, .. } => {
                 self.walk_expr(iter, state, errors);
+                let inferred_elem = if elem_type.is_none() && matches!(pattern, Pattern::Ident { .. }) {
+                    self.vector_loop_element(iter, state)
+                } else {
+                    None
+                };
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for (name, is_mut, is_consume) in pattern_capture_names(pattern) {
-                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: elem_type.clone(), linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: elem_type.clone().or_else(|| inferred_elem.clone()), linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
                 }
                 state.scopes.push(frame);
                 for s in &body.stmts { self.walk_stmt(s, state, errors); }
@@ -45228,8 +45236,8 @@ impl<'a> CapabilityCtx<'a> {
 
     /// D530: the static type of a value expression, read off the syntax and
     /// never inferred — the declared result of a call with a single static
-    /// callee, the record of a literal with a type name. `None` keeps every
-    /// reader silent.
+    /// callee, the record of a literal with a type name, or a vector whose
+    /// elements have the same statically known type.
     fn static_value_type(&self, expr: &Expr, state: &CapState) -> Option<TypeRef> {
         match &expr.kind {
             ExprKind::Call { .. } => self.static_call_result_decl(expr, state),
@@ -45243,6 +45251,20 @@ impl<'a> CapabilityCtx<'a> {
                 span: expr.span,
             }),
             ExprKind::Member { obj, name } => self.field_decl_type(obj, name, state),
+            ExprKind::ArrayLit(items) => {
+                let mut elements = items.iter().map(|item| match item {
+                    ArrayElem::Item(value) => self.vector_source_type(value, state),
+                    ArrayElem::Spread(values) => self.vector_loop_element(values, state),
+                });
+                let first = self.expand_row_carrier_alias(&elements.next()??);
+                if elements.all(|ty| ty.is_some_and(|ty| {
+                    typeref_equal(&first, &self.expand_row_carrier_alias(&ty))
+                })) {
+                    Some(TypeRef::Array(Box::new(first), expr.span))
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
@@ -45396,6 +45418,29 @@ impl<'a> CapabilityCtx<'a> {
                 (path.last()? == protocol).then_some(())?;
                 generics.get(pos).and_then(row_of_type_arg)
             })
+    }
+
+    fn vector_source_type(&self, expr: &Expr, state: &CapState) -> Option<TypeRef> {
+        if let ExprKind::Ident(name) = &expr.kind {
+            let binding = self.lookup_binding(name, state)?;
+            binding.ty.clone().or_else(|| binding.init_ty.clone())
+        } else {
+            self.static_value_type(expr, state)
+        }
+    }
+
+    fn vector_loop_element(&self, iter: &Expr, state: &CapState) -> Option<TypeRef> {
+        let collection = self.vector_source_type(iter, state)?;
+        let expanded = self.expand_row_carrier_alias(&collection);
+        match peel_fn_wrappers(&expanded) {
+            TypeRef::Array(element, _) => Some(element.as_ref().clone()),
+            TypeRef::Named { path, generics, .. }
+                if path.last().is_some_and(|name| name == "Vec") && generics.len() == 1 =>
+            {
+                generics.first().cloned()
+            }
+            _ => None,
+        }
     }
 
     fn expand_row_carrier_alias(&self, ty: &TypeRef) -> TypeRef {

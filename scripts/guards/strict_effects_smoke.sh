@@ -136,6 +136,10 @@ check_pass "$FIXTURES_DIR/alias_carrier_2692/positive/control.nv" "alias carrier
 check_fail_with_code "$FIXTURES_DIR/alias_carrier_2692/negative/strict.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
 check_fail_with_code "$FIXTURES_DIR/alias_carrier_2692/nominal/nominal.nv" "E7301"
 
+# No. 2693: the loop binding has the vector element's instantiated row.
+check_pass "$FIXTURES_DIR/neg_2693_vector_loop_row.nv" "vector loop row in warning mode"
+check_fail_with_code "$FIXTURES_DIR/neg_2693_vector_loop_row.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+
 # Registry 221.1 №2654, D530 step A: a row variable of the callee is the
 # caller's obligation once the argument or the receiver instantiates it.
 # The same block, D530: the row a function value is known to have — through
