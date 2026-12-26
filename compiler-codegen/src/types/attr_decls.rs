@@ -515,6 +515,17 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 Some(v) => v,
             };
+            if let Some(actual) = self.attribute_unit_variant(value, &scope) {
+                if let Some(expected) = self.attribute_enum_type(&field.ty) {
+                    if actual.span != expected.span {
+                        errors.push(Diagnostic::new(format!(
+                            "[E_ATTR_ARGUMENT_TYPE] the parameter `{arg_name}` of `#{name}` is `{}`, and the variant belongs to `{}` (D520).",
+                            expected.name, actual.name,
+                        ), value.span).with_note_at("the variant's type is declared here", actual.span));
+                        continue;
+                    }
+                }
+            }
             if let Some(found) = self.infer_expr_type(value, &scope) {
                 match self.assignable(value, &field.ty, &gs, &gs, &scope) {
                     Compat::Ok | Compat::Unknown => {}
@@ -595,6 +606,77 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    fn attribute_type_at(&self, name: &str, at: Span) -> Option<&'a TypeDecl> {
+        // Attribute arguments preserve the written expression. Unlike a
+        // normal type position, its qualifier may still be a selective alias.
+        let alias = self.attr_type_aliases.get(&at.file_id).and_then(|names| names.get(name))
+            .or_else(|| self.import_alias_refs.get(&at).filter(|r| r.name == name));
+        let Some(alias) = alias else { return self.type_decl_at_ref(name, at) };
+        let modules = self.file_modules.borrow();
+        let candidates = self.file_local_types.iter().filter_map(|(file, types)| {
+            Some((file, *types.get(&alias.name)?))
+        });
+        let mut physical = candidates.clone().filter(|(file, _)| {
+            self.file_paths.get(file).is_some_and(|path| Self::path_matches_import(path, &alias.path))
+        });
+        if let Some((_, decl)) = physical.next() {
+            return physical.next().is_none().then_some(decl);
+        }
+        let mut logical = candidates.filter(|(file, _)| modules.get(file) == Some(&alias.path));
+        let (_, decl) = logical.next()?;
+        logical.next().is_none().then_some(decl)
+    }
+
+    fn attribute_enum_type(&self, ty: &TypeRef) -> Option<&'a TypeDecl> {
+        let mut ty = ty;
+        let mut seen = HashSet::new();
+        loop {
+            let TypeRef::Named { path, generics, span } = ty.strip_modifiers() else { return None };
+            if !generics.is_empty() {
+                return None;
+            }
+            let decl = self.attribute_type_at(path.last()?, *span)?;
+            if !seen.insert(decl.span) {
+                return None;
+            }
+            match &decl.kind {
+                TypeDeclKind::Sum(_) => return Some(decl),
+                TypeDeclKind::Alias(inner) => ty = inner,
+                _ => return None,
+            }
+        }
+    }
+
+    fn attribute_unit_variant(
+        &self,
+        value: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<&'a TypeDecl> {
+        let (owner, variant, at) = match &value.kind {
+            ExprKind::Path(parts) => {
+                let [owner, variant] = parts.as_slice() else { return None };
+                (owner, variant, value.span)
+            }
+            ExprKind::Member { obj, name } => {
+                let ExprKind::Ident(owner) = &obj.kind else { return None };
+                (owner, name, obj.span)
+            }
+            _ => return None,
+        };
+        if scope.contains_key(owner) || scope.contains_key(&local_shadow_key(owner))
+            || self.has_visible_module_value(owner, at)
+        {
+            return None;
+        }
+        let decl = self.attribute_type_at(owner, at)?;
+        if !decl.generics.is_empty() || decl.assoc_consts.iter().any(|c| c.name == *variant) {
+            return None;
+        }
+        let TypeDeclKind::Sum(variants) = &decl.kind else { return None };
+        variants.iter().any(|v| v.name == *variant && matches!(v.kind, SumVariantKind::Unit))
+            .then_some(decl)
+    }
+
     /// D520 §2 item 5 and §3 item 5: why `value`, of the type `declared`,
     /// has no static value, and where. A record literal is its fields, each
     /// judged as a value of its own field; the defaults it omits are judged
@@ -610,6 +692,12 @@ impl<'a> TypeCheckCtx<'a> {
         walk: &mut DefaultWalk,
     ) -> Option<(String, Span)> {
         let _file = self.enter_file(value.span.file_id);
+        // A qualified unit variant is already a static value. Use the same
+        // declaration lookup as expression typing so a field or method
+        // reached through a runtime receiver cannot enter this branch.
+        if self.attribute_unit_variant(value, scope).is_some() {
+            return None;
+        }
         let lit = self.empty_brace_record_view(value).unwrap_or_else(|| value.clone());
         let ExprKind::RecordLit { type_name, fields, .. } = &lit.kind else {
             let mut evaluator = self.static_evaluator(module);

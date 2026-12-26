@@ -4727,6 +4727,7 @@ struct TypeCheckCtx<'a> {
     /// W6 (№705): импорты КАЖДОГО файла — пути `import a.b.c` как сегменты.
     /// Нужны, когда одноимённый тип объявлен в нескольких файлах и различить
     /// их может только то, что импортировал использующий файл.
+    attr_type_aliases: crate::import_alias::FileAliases,
     file_pack_namespaces: HashMap<crate::diag::FileId, HashMap<String, Vec<Vec<String>>>>,
     file_imports: HashMap<crate::diag::FileId, Vec<Vec<String>>>,
     /// #1097: (import path, item name) of every unaliased selective import item, per file.
@@ -6208,7 +6209,8 @@ impl<'a> TypeCheckCtx<'a> {
         let has_gen_requirements = module.items.iter().any(|item| matches!(item,
             Item::Type(TypeDecl { kind: TypeDeclKind::Protocol { methods, .. }, .. })
                 if methods.iter().any(|m| m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_some())));
-        TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_pack_namespaces, file_fn_imports, channel_name_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
+        TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_pack_namespaces, file_fn_imports, channel_name_imports,
+            attr_type_aliases: crate::import_alias::aliases_of_kind(module, crate::import_alias::AliasKind::Type), import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, file_method_table, methods_by_decl,
             current_recv_decl: std::cell::Cell::new(None), imported_modules,
             current_file: std::cell::Cell::new(None),
