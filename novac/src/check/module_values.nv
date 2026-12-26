@@ -54,6 +54,7 @@ fn Checker @const_seen(name str) -> Option[ConstRow] {
         ro own = @ctx.defs.is_own(i)
         ro home = @ctx.defs.home_at(i)
         if @res.decl_is_home(own, home) { return Some(row) }
+        if home != "" && @ctx.defs.is_private(i) { continue }
         if seen < 0 && @res.sees_decl(own, home, seen_by_name(name)) {
             seen = i
         } else {

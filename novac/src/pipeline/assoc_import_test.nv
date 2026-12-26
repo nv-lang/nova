@@ -38,3 +38,10 @@ test "D200 and D184: build a record constant at each read in its declaring unit"
     assert(n.len() == 1 && out == "", messages(n))
     assert(n[0].message.contains("E_CONST_NOT_CONSTEXPR"), messages(n))
 }
+
+test "D200: importing an exported type does not publish its private constant" {
+    mut std = std_decls()
+    std.push("module std.k\nexport type Lim { n int }\nconst Lim.MAX = 3\n")
+    ro (d, c) = compile_to_c("import std.k.{Lim}\nfn main() {\n println(Lim.MAX + 1)\n}", std)
+    assert(messages(d).contains("this type is not a sum") && c == "", messages(d))
+}
