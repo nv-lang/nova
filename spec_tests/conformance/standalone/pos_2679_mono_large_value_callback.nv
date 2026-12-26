@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 42
+module standalone.pos_2679_mono_large_value_callback
+
+type Big value {
+    ro a int
+    ro b int
+    ro c int
+    ro d int
+    ro e int
+    ro f int
+}
+
+type Small value { ro a int }
+
+fn read_big(value Big) -> int => value.a
+fn read_small(value Small) -> int => value.a
+
+fn apply[T](cb fn(Big) -> int, value Big, tag T) -> int => cb(value)
+fn apply_small[T](cb fn(Small) -> int, value Small, tag T) -> int => cb(value)
+fn apply_plain(cb fn(Big) -> int, value Big) -> int => cb(value)
+
+fn main() Io -> () {
+    ro big = Big { a: 42, b: 0, c: 0, d: 0, e: 0, f: 0 }
+    ro small = Small { a: 7 }
+    println("${apply(read_big, big, 0)}")
+    println("${apply_small(read_small, small, 0)}")
+    println("${apply_plain(read_big, big)}")
+}

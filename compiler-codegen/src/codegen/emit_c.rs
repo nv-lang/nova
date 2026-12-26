@@ -30363,7 +30363,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     ) -> Result<(), String> {
         // [race-198 class-closure]: см. override_maps_scope_enter doc.
         let ovr_saved = self.override_maps_scope_enter();
+        let saved_ref_params = std::mem::take(&mut self.ref_params);
+        for (index, param) in fn_decl.params.iter().enumerate() {
+            if self.free_fn_byref_flag(fn_decl, index) {
+                self.ref_params.insert(param.name.clone(), ());
+            }
+        }
         let r = self.emit_monomorphized_fn_scoped_inner(fn_decl, type_subst, mono_name);
+        self.ref_params = saved_ref_params;
         self.override_maps_scope_exit(ovr_saved, r.is_ok());
         r
     }
