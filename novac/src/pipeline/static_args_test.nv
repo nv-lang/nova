@@ -379,3 +379,27 @@ test "D102: an unrelated generic sum with a nullary None is outside Option defau
     assert(bad.len() == 1 && c == "", messages(bad))
     assert(messages(bad).contains("a default of `None` needs a parameter of type `Option[T]`"), messages(bad))
 }
+
+test "static type arguments keep vector elements in mixed and nested positions" {
+    mut std = std_decls()
+    std.push("module std.v\nexport type Vec[T] { n int }\n")
+    ro decls = "type Duo[A, B] { n int }\nfn Duo[A, B].make(n int) -> Duo[A, B] => { n }\n"
+    for args in []str.of("int, []str", "[]str, int", "[]int, []str", "int, []Duo[str, int]") {
+        ro src = "${decls}fn main() {\n ro d = Duo[${args}].make(7)\n println(d.n)\n}"
+        ro (ds, c) = compile_to_c(src, std)
+        assert(ds.len() == 0 && c != "", messages(ds))
+    }
+    for args in []str.of("int, []Unknown", "[]int", "int, []str, int") {
+        ro src = "${decls}fn main() {\n ro d = Duo[${args}].make(7)\n println(d.n)\n}"
+        ro (errors, out) = compile_to_c(src, std)
+        assert(errors.len() > 0 && out == "", args)
+    }
+}
+
+test "static type arguments stop at the line boundary after a cast" {
+    mut std = []str.new()
+    std.push("module std.v\nexport type Vec[T] { data *mut T, n int }\n")
+    ro src = "fn pick(ok bool) -> []int {\n if ok {\n ro n = 7 as int\n [n]\n } else {\n [8 as int]\n }\n}\nfn main() { ro xs = pick(true) }"
+    ro (ds, c) = compile_to_c(src, std)
+    assert(ds.len() == 0 && c != "", messages(ds))
+}

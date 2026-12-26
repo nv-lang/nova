@@ -42,7 +42,7 @@ fn Cursor mut @cast_operand() -> Node {
         }
         // Every other right side -- of `as`, and of `is` when no qualified
         // variant stands there -- is a type, read by the type door.
-        ck.append(@type_ref())
+        ck.append(@type_ref(cast_target: true))
         left = @node(kind, ck)
     }
     left

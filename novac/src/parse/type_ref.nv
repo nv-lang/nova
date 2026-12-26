@@ -33,7 +33,7 @@ import ../tree.{Node, NodeKind, BinOp, branch, leaf, is_binop, bin_op_of, is_uno
 /// signatures fell into the junk bucket and harvest never saw it -- the
 /// method table was missing them and calls got "no such method", which is a
 /// refusal that names the wrong cause.
-fn Cursor mut @type_ref(qualified bool = false) -> []Node {
+fn Cursor mut @type_ref(qualified bool = false, cast_target bool = false) -> []Node {
     mut out = []Node.new()
     // EVERY qualifier is read HERE, in every position, and WHICH of them is
     // legal WHERE is the checker's judgement (owner 2026-08-17; it is plan 9.4
@@ -91,7 +91,7 @@ fn Cursor mut @type_ref(qualified bool = false) -> []Node {
                 // Read the next prefix or the element.
             }
         } else if @peek() == TokenKind.Star {
-            @push_pointee(out, qualified)
+            @push_pointee(out, qualified, cast_target)
             return out
         } else {
             // The run is over: what stands here is the element type.
@@ -134,7 +134,7 @@ fn Cursor mut @type_ref(qualified bool = false) -> []Node {
         if @peek(skip: ahead) == TokenKind.Arrow {
             for _ in 0..ahead { out.push(@take()) }
             out.push(@take())
-            out.append(@type_ref(qualified: qualified))
+            out.append(@type_ref(qualified: qualified, cast_target: cast_target))
         } else {
             // No arrow: the function type yields unit, and unit is written by
             // omission in Nova -- there is no result part to read.
@@ -162,7 +162,8 @@ fn Cursor mut @type_ref(qualified bool = false) -> []Node {
             out.push(@take())
             out.push(@take())
         }
-        if @peek() == TokenKind.LBracket {
+        // D49: a bracket on the next line starts a new expression after a cast.
+        if @peek() == TokenKind.LBracket && (!cast_target || @peek_same_line()) {
             out.push(@generics())
         } else {
             // A plain named type (`int`, `Token`): no argument list was
@@ -201,7 +202,7 @@ fn Cursor @fn_effect_row_end() -> int {
 /// optional pointee word and the pointee through this same door, so
 /// `*mut [4]u8` and `[4]*[]u8` need no rule of their own. A star with no
 /// pointee (`[4]*,`) leaves an Err node, not a type of one star.
-fn Cursor mut @push_pointee(mut out []Node, qualified bool) -> () {
+fn Cursor mut @push_pointee(mut out []Node, qualified bool, cast_target bool) -> () {
     out.push(@take())
     if @peek_ident(UNINIT_WORD) {
         out.push(@take())
@@ -209,7 +210,7 @@ fn Cursor mut @push_pointee(mut out []Node, qualified bool) -> () {
         // The pointee may carry the ordinary mutability qualifier.
     }
     ro mark = out.len()
-    out.append(@type_ref(qualified: qualified))
+    out.append(@type_ref(qualified: qualified, cast_target: cast_target))
     if out.len() == mark {
         out.push(@error_node(TokenKind.Ident))
     } else {

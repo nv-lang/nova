@@ -19,6 +19,8 @@
 module novac.check
 
 import ../tree.{Node, NodeKind}
+import ../lex.{TokenKind}
+import ../sem.{leaf_kind, ty_of_type_ref}
 import ../sem.{is_arg_node, arg_expr_of, tparam_slot}
 import ../sem.{branch_children, leaf_text, expr_leaf_name, ty_of_decl, raw_row, no_row, FnRow}
 import ../sem.{CalleeTarget, bind_slots, is_arg_value_kind, c_static_symbol}
@@ -331,7 +333,19 @@ const APPLIED_TYPE_MSG = "outside the subset: a type applied to arguments is rea
 /// known: a half-read head leaves no term behind.
 fn Checker mut @applied_head(ix Node) -> Option[(Node, []TyId)] {
     if !@applied_shape_ok(ix) { return None }
-    Some((branch_children(ix)[0], @applied_args_of(ix)))
+    ro args = @applied_args_of(ix)
+    for a in args {
+        if !is_ty(a) { return None }
+    }
+    Some((branch_children(ix)[0], args))
+}
+
+/// index_item stores [] and the element name as leaves followed by
+/// one optional Generics node containing all nested commas.
+fn slice_arg_end(kids []Node, start int) -> int {
+    ro after_name = start + 2
+    if after_name < kids.len() && kids[start + 2].kind_of() == NodeKind.Generics { return after_name + 1 }
+    after_name
 }
 
 /// Is `ix` a type applied to arguments at every level: a type's name, then
@@ -356,8 +370,15 @@ fn Checker @applied_shape_ok(ix Node) -> bool {
     }
     if tparams < 1 { return false }
     mut cnt = 0
+    mut next_arg = 2
     for i in 2..ik.len() {
+        if i < next_arg { continue }
         ro c = ik[i]
+        if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.EmptyBrackets {
+            next_arg = slice_arg_end(ik, i)
+            cnt += 1
+            continue
+        }
         if c.kind_of() == NodeKind.LeafNode { continue }
         // An argument is a type's name or another such run: nothing else.
         if c.kind_of() != NodeKind.Name && c.kind_of() != NodeKind.Index { return false }
@@ -374,8 +395,16 @@ fn Checker @applied_shape_ok(ix Node) -> bool {
 fn Checker mut @applied_args_of(ix Node) -> []TyId {
     ro ik = branch_children(ix)
     mut args = []TyId.new()
+    mut next_arg = 2
     for i in 2..ik.len() {
+        if i < next_arg { continue }
         ro c = ik[i]
+        if c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.EmptyBrackets {
+            next_arg = slice_arg_end(ik, i)
+            ro tps = if raw_row(@inst_row) >= 0 { @row_type_params(@inst_row) } else { []str.new() }
+            args.push(ty_of_type_ref(ik, i, no_ty(), tps, @substs, @ctx.types, @ctx.defs, @ctx.tys))
+            continue
+        }
         if c.kind_of() == NodeKind.Name {
             args.push(@applied_arg_type(expr_leaf_name(c)))
             continue
@@ -400,6 +429,9 @@ fn Checker mut @applied_term(ix Node) -> TyId {
         Some(hd) => match hd.target {
             DefType(decl) => {
                 ro args = @applied_args_of(ix)
+                for a in args {
+                    if !is_ty(a) { return no_ty() }
+                }
                 t = @ctx.tys.app(decl, args)
             }
             DefFn(_) | DefConst(_) => { t = no_ty() }
