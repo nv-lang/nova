@@ -182,11 +182,17 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ## [0.1.17] - 2026-12-15
 
-### Added
+### Changed
 
-- Integer values now support `checked_to_unix_millis()`. It returns
-  `Some(Timestamp)` for Unix milliseconds from −9,223,372,036,854 through
-  9,223,372,036,854 inclusive and `None` outside that range.
+- **Breaking:** When scope cancellation interrupts an unmasked wait, both
+  owners and children skip the following statements, even inside helpers.
+  Register cleanup before waiting.
+- **Breaking:** Under `--strict-effects`, typed closures must declare or
+  handle their own transitive effects, even with an empty or omitted row.
+- **Breaking:** Inline `Fail` handlers must interrupt or diverge on every path.
+  A normal return now produces `E_FAIL_HANDLER_RETURN`.
+- **Breaking:** The owner handles an escalated child failure once, after
+  join and cleanup. See [Upgrading](docs/dev/oracle-release-notes-v0.1.17.md#upgrading).
 
 ### Fixed
 
@@ -200,13 +206,30 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 - String literals containing internal C section markers keep their original bytes.
 - Multi-file C builds now recognize preprocessor directives after comments,
   including in programs using `#no_prelude`.
-- Strict effect checking now checks typed closures against their own effect
-  row, including when the row is empty or omitted.
 - Record updates can spread the result of a function call. The call runs once.
 - Changing field-cache settings now invalidates cached build results.
 - Moving a resource to a new `consume` binding now transfers the cleanup
   obligation on the path that takes ownership. The original binding no
   longer releases the resource a second time.
+- A local `on_timeout` takes precedence over an outer `Fail` handler.
+  Cancelling a nested scope wakes its sleeping owner and restores the
+  enclosing handlers before cleanup.
+- A supervisor callback failure no longer interrupts the join before
+  the scope selects the primary failure.
+- TCP writes after a peer disconnect on Windows no longer retry indefinitely.
+  Cancelled file opens release discarded descriptors, and directory scans
+  release their handles once at end of input or explicit close.
+- Borrowing a resource in an effect call keeps cleanup armed.
+- Records and sum variants can hold channel endpoints without conflicting
+  C declarations. Vector fields retain forward-declared record element types.
+- A guarded `Vec[str].contains` can return a Boolean without a false
+  `E_LOCK_VIEW_ESCAPE` diagnostic.
+
+### Added
+
+- Integer values now support `checked_to_unix_millis()`. It returns
+  `Some(Timestamp)` for Unix milliseconds from −9,223,372,036,854 through
+  9,223,372,036,854 inclusive and `None` outside that range.
 
 ## [0.1.16] - 2026-12-15
 
