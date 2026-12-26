@@ -1211,10 +1211,14 @@ impl StaticPackSignature {
 
         let needs_projection = callee.effects.iter().any(|ty| mentions_pack_projection(ty, &pack.name))
             || callee.return_type.as_ref().is_some_and(|ty| mentions_pack_projection(ty, &pack.name));
-        if needs_projection {
-            let rows = positions.iter().map(|pos| pos.effects.as_deref()).collect::<Option<Vec<_>>>()?;
-            let row = known_pack_effects(rows);
-            projections.insert(format!("{}.effects", pack.name), TypeRef::Tuple(row, pack.span));
+        let rows = positions.iter().map(|pos| pos.effects.as_deref()).collect::<Option<Vec<_>>>();
+        match rows {
+            Some(rows) => {
+                let row = known_pack_effects(rows);
+                projections.insert(format!("{}.effects", pack.name), TypeRef::Tuple(row, pack.span));
+            }
+            None if needs_projection => return None,
+            None => {}
         }
         Some(Self {
             params,
@@ -50913,7 +50917,7 @@ pub(crate) fn subst_typeref(t: &TypeRef, subst: &HashMap<String, TypeRef>) -> Ty
 
 /// Plan 279, wave 3: substitute a row's entries; an entry instantiated by a
 /// tuple of effect names (`E = (Net, Time)`) becomes those names.
-fn splice_row(effects: &[TypeRef], subst: &HashMap<String, TypeRef>) -> Vec<TypeRef> {
+pub(crate) fn splice_row(effects: &[TypeRef], subst: &HashMap<String, TypeRef>) -> Vec<TypeRef> {
     let mut out = Vec::with_capacity(effects.len());
     for e in effects {
         match subst_typeref(e, subst) {
@@ -70314,6 +70318,7 @@ mod named_tuple_ctor_infer_tests {
             runtime_sync_file: None,
             stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
+            static_pack_params: Default::default(),
         }
     }
 
@@ -70603,6 +70608,7 @@ mod named_tuple_ctor_infer_tests {
             runtime_sync_file: None,
             stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
+            static_pack_params: Default::default(),
         };
         let arena = FnDeclArena::new();
         let sig = crate::sig_registry::SigRegistry::build_base(&m);

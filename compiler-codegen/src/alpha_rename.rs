@@ -618,6 +618,23 @@ impl<'t> Renamer<'t> {
         }
     }
 
+    fn pack_substitute_row(&self, row: &mut Vec<TypeRef>) {
+        if let Some(pack) = &self.pack {
+            *row = crate::types::splice_row(row, &pack.bindings);
+        }
+    }
+
+    fn pack_substitute_fn_sig(&self, sig: &mut FnSigBody) {
+        if self.pack.is_none() {
+            return;
+        }
+        for param in &mut sig.params {
+            self.pack_substitute(Some(&mut param.ty));
+        }
+        self.pack_substitute(sig.return_type.as_mut());
+        self.pack_substitute_row(&mut sig.effects);
+    }
+
     fn reads_pack(&self, expr: &Expr) -> bool {
         let (Some(pack), ExprKind::Ident(name)) = (&self.pack, &expr.kind) else {
             return false;
@@ -1075,9 +1092,12 @@ impl<'t> Renamer<'t> {
             }
 
             // ── closures / anonymous functions: fresh param scope ──────────
-            ExprKind::Lambda { params, body, .. } => {
+            ExprKind::Lambda { params, body, effects, return_type } => {
+                self.pack_substitute_row(effects);
+                self.pack_substitute(return_type.as_mut());
                 self.push_scope();
-                for p in params.iter() {
+                for p in params {
+                    self.pack_substitute(p.ty.as_mut());
                     self.declare_raw(&p.name);
                 }
                 self.expr(body);
@@ -1095,6 +1115,7 @@ impl<'t> Renamer<'t> {
                 self.pop_scope();
             }
             ExprKind::ClosureFull(sb) => {
+                self.pack_substitute_fn_sig(sb);
                 self.push_scope();
                 for p in sb.params.iter() {
                     self.declare_raw(&p.name);
@@ -1176,6 +1197,7 @@ impl<'t> Renamer<'t> {
                 self.pop_scope();
             }
             Trailing::Fn(sb) => {
+                self.pack_substitute_fn_sig(sb);
                 self.push_scope();
                 for p in sb.params.iter() {
                     self.declare_raw(&p.name);

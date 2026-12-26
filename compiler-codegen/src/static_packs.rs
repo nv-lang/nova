@@ -81,6 +81,14 @@ pub(crate) fn lower_module(
                     decl.span = Span::with_file(template.span.start, next_origin, template.span.file_id);
                     decl.name = name.clone();
                     decl.params = signature.params;
+                    let fixed = decl.params.len() - call.positions.len();
+                    let origins: HashMap<_, _> = decl.params[fixed..].iter().zip(&call.positions)
+                        .filter_map(|(param, pos)| {
+                            Some((param.name.clone(), pos.declaration.as_ref()?.span))
+                        }).collect();
+                    if !origins.is_empty() {
+                        module.static_pack_params.insert(decl.span, origins);
+                    }
                     decl.effects = signature.effects;
                     decl.return_type = signature.return_type;
                     decl.generics.clear();

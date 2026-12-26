@@ -113,6 +113,9 @@ pub struct Module {
     /// even where the file's own module declares an `f` too. Tail field, as
     /// `prelude_missing` above explains.
     pub import_alias_refs: std::collections::HashMap<Span, ImportAliasRef>,
+    /// D529: original named callable for each proven static parameter of a
+    /// compiler-generated function. D493 reads the declaration's proof.
+    pub static_pack_params: HashMap<Span, HashMap<String, Span>>,
 }
 
 /// A module's ordered items and the lazily built first-declaration index.
