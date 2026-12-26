@@ -1148,12 +1148,16 @@ pub struct ModuleEnv {
 pub struct StaticPackCall {
     pub callee: Span,
     pub positions: Vec<StaticPackPosition>,
+    /// Expanded parameters with the ordinary type bindings known at the call
+    /// and the D530 projections derived from the pack.
+    pub signature: Option<StaticPackSignature>,
 }
 
 #[derive(Debug, Clone)]
 pub struct StaticPackPosition {
     pub argument: usize,
     pub ty: Option<TypeRef>,
+    pub effects: Option<Vec<TypeRef>>,
     /// D528: only a uniquely resolved named declaration carries attributes.
     pub declaration: Option<StaticPackDeclaration>,
 }
@@ -1162,6 +1166,52 @@ pub struct StaticPackPosition {
 pub struct StaticPackDeclaration {
     pub span: Span,
     pub type_args: Vec<TypeRef>,
+}
+
+/// Signature input for D529 body specialization.
+#[derive(Debug, Clone)]
+pub struct StaticPackSignature {
+    pub params: Vec<Param>,
+    pub effects: Vec<TypeRef>,
+    pub return_type: Option<TypeRef>,
+}
+
+impl StaticPackSignature {
+    fn build(
+        callee: &FnDecl,
+        positions: &[StaticPackPosition],
+        ordinary: Option<&HashMap<String, TypeRef>>,
+    ) -> Option<Self> {
+        let (pack, fixed) = callee.params.split_last()?;
+        if !pack.is_static_pack {
+            return None;
+        }
+        let mut projections = ordinary.cloned().unwrap_or_default();
+        let mut params = fixed.iter().cloned().map(|mut param| {
+            param.ty = subst_typeref(&param.ty, &projections);
+            param
+        }).collect::<Vec<_>>();
+        for (index, position) in positions.iter().enumerate() {
+            let mut element = pack.clone();
+            element.name = format!("__pack_arg_{index}");
+            element.ty = position.ty.clone()?;
+            element.is_static_pack = false;
+            params.push(element);
+        }
+
+        let needs_projection = callee.effects.iter().any(|ty| mentions_pack_projection(ty, &pack.name))
+            || callee.return_type.as_ref().is_some_and(|ty| mentions_pack_projection(ty, &pack.name));
+        if needs_projection {
+            let rows = positions.iter().map(|pos| pos.effects.as_deref()).collect::<Option<Vec<_>>>()?;
+            let row = known_pack_effects(rows);
+            projections.insert(format!("{}.effects", pack.name), TypeRef::Tuple(row, pack.span));
+        }
+        Some(Self {
+            params,
+            effects: splice_row(&callee.effects, &projections),
+            return_type: callee.return_type.as_ref().map(|ty| subst_typeref(ty, &projections)),
+        })
+    }
 }
 
 /// Минимальная проверка модуля. Регистрирует имена и базовую структуру —
@@ -23457,17 +23507,19 @@ impl<'a> TypeCheckCtx<'a> {
             if let Some(crate::argbind::ArgBinding::StaticPack(indices)) =
                 mapping.as_ref().ok().and_then(|bound| bound.last())
             {
-                let positions = indices.iter().map(|&argument| {
+                let positions: Vec<_> = indices.iter().map(|&argument| {
                     let expr = args[argument].expr();
                     let (ty, declaration) = match self.static_pack_named_value(expr, scope) {
                         Some((ty, declaration)) => (Some(ty), Some(declaration)),
                         None => (self.fn_slot_value_type(expr, scope), None),
                     };
-                    StaticPackPosition { argument, ty, declaration }
+                    let effects = ty.as_ref().and_then(|ty| self.static_pack_function_row(ty));
+                    StaticPackPosition { argument, ty, declaration, effects }
                 }).collect();
                 self.static_pack_calls.borrow_mut().insert(call_id, StaticPackCall {
                     callee: callee.span,
                     positions,
+                    signature: None,
                 });
             }
         }
@@ -23812,6 +23864,9 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
+        }
+        if let Some(pack) = self.static_pack_calls.borrow_mut().get_mut(&call_id) {
+            pack.signature = StaticPackSignature::build(callee, &pack.positions, arg_subst.as_ref());
         }
         let Ok(bindings) = mapping else {
             // BindError уже репортит BoundCtx::check_call_argbind.
@@ -28708,6 +28763,13 @@ impl<'a> TypeCheckCtx<'a> {
         ))
     }
 
+    fn static_pack_function_row(&self, ty: &TypeRef) -> Option<Vec<TypeRef>> {
+        let expanded = self.fn_alias_expand(ty, 0);
+        let TypeRef::Func { effects, .. } = peel_fn_wrappers(expanded.as_ref().unwrap_or(ty))
+        else { return None };
+        Some(effects.clone())
+    }
+
     /// Materialize a result projection only when every position has a
     /// resolved function type. An unknown position must not become an
     /// empty effect argument in the result.
@@ -28722,10 +28784,7 @@ impl<'a> TypeCheckCtx<'a> {
         substitute_pack_projections(result, &callee.params, args, bindings, |arg| {
             let actual = self.static_pack_named_value(arg.expr(), scope).map(|(ty, _)| ty)
                 .or_else(|| self.fn_slot_value_type(arg.expr(), scope))?;
-            let expanded = self.fn_alias_expand(&actual, 0);
-            let TypeRef::Func { effects, .. } = peel_fn_wrappers(expanded.as_ref().unwrap_or(&actual))
-            else { return None };
-            Some(effects.clone())
+            self.static_pack_function_row(&actual)
         })
     }
 
@@ -49133,6 +49192,11 @@ fn routes(funcs ...fn() E -> int) -> RouteTable[funcs.effects] => 0
         let scope = HashMap::new();
         ctx.f1_check_call(&func, &args, None, &GenericScope::new(), &scope,
                           &mut Vec::new(), id, None);
+        let expanded_return = ctx.static_pack_calls.borrow().get(&id)
+            .and_then(|call| call.signature.as_ref())
+            .and_then(|signature| signature.return_type.clone())
+            .expect("projected result in specialization signature");
+        assert_eq!(render_type_ref(&expanded_return), "RouteTable[(Db, Time)]");
         let result = ctx.resolved_types_buf.borrow().get(&id).cloned().expect("published pack result");
         let result = TypeCheckCtx::resolved_to_typeref(&result, span).expect("round-trip call result");
         let TypeRef::Named { path, generics, .. } = result else { panic!("expected RouteTable result") };
@@ -49263,6 +49327,35 @@ export fn handler(x int) -> int => x
             decl.span.file_id
         }).collect();
         assert_eq!(found, [2, 2, 3]);
+    }
+
+    #[test]
+    fn d529_specialized_signature_keeps_fixed_and_heterogeneous_positions() {
+        let module = crate::parser::parse(r#"module pack_test
+fn example(first T, rest ...U) -> int => 0
+fn call() -> int => example(42, "hello", true)
+"#).unwrap();
+        let sig = crate::sig_registry::SigRegistry::build_base(&module);
+        let arena = FnDeclArena::new();
+        let ctx = TypeCheckCtx::build(&module, &arena, &sig);
+        let [Item::Fn(example), Item::Fn(call)] = module.items.as_slice() else {
+            panic!("expected template and call");
+        };
+        let FnBody::Expr(call) = &call.body else { panic!("expected expression body") };
+        let ExprKind::Call { func, args, .. } = &call.kind else { panic!("expected call") };
+        for (i, args, expected) in [(1, args.as_slice(), vec!["int", "str", "bool"]), (2, &args[..1], vec!["int"])] {
+            let id = ExprId(i);
+            ctx.f1_check_call(func, args, None, &GenericScope::new(), &HashMap::new(),
+                              &mut Vec::new(), id, None);
+            let calls = ctx.static_pack_calls.borrow();
+            let pack = calls.get(&id).expect("resolved pack positions");
+            assert_eq!(pack.callee, example.span);
+            let signature = pack.signature.as_ref().expect("expanded pack signature");
+            assert_eq!(signature.params[0].name, "first");
+            assert!(signature.params.iter().all(|param| !param.is_variadic && !param.is_static_pack));
+            let actual: Vec<_> = signature.params.iter().map(|param| render_type_ref(&param.ty)).collect();
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]
