@@ -49533,6 +49533,130 @@ fn trial() -> int => example({supplied})
     }
 
     #[test]
+    #[ignore = "requires a native C toolchain and Nova runtime"]
+    fn d529_native_iteration_jumps_preserve_handler_calls() {
+        use crate::test_runner::{self, BuildOpts, GcKind, Mode, ToolchainOpts, ToolchainPref};
+        use std::{fs, path::PathBuf, process::Command, time::Duration};
+
+        let mut module = crate::parser::parse(r#"module pack_jumps
+extern "C" fn putchar(ch i32) Io -> i32
+
+fn a() Io -> () { putchar(65) }
+fn b() Io -> () { putchar(66) }
+fn c() Io -> () { putchar(67) }
+
+fn outer_break(funcs ...fn() Io -> ()) Io {
+    for (i, f) in funcs {
+        if i == 1 { break }
+        f()
+    }
+}
+
+fn outer_continue(funcs ...fn() Io -> ()) Io {
+    for (i, f) in funcs {
+        if i == 1 { continue }
+        f()
+    }
+}
+
+fn inner_break(funcs ...fn() Io -> ()) Io {
+    for f in funcs {
+        for j in 0..3 {
+            if j == 1 { break }
+            f()
+        }
+        f()
+    }
+}
+
+fn inner_continue(funcs ...fn() Io -> ()) Io {
+    for f in funcs {
+        for j in 0..3 {
+            if j == 1 { continue }
+            f()
+        }
+        f()
+    }
+}
+
+fn main() Io -> () {
+    outer_break(a, b, c)
+    putchar(10)
+    outer_continue(a, b, c)
+    putchar(10)
+    inner_break(a, b, c)
+    putchar(10)
+    inner_continue(a, b, c)
+    putchar(10)
+}
+"#).unwrap();
+        crate::number_exprs::number_exprs(&mut module);
+        let mut calls = check_module_with_expr_types_ide(&module).static_pack_calls;
+        assert_eq!(calls.len(), 4);
+        for item in &mut module.items {
+            let Item::Fn(template) = item else { continue };
+            if !template.params.iter().any(|param| param.is_static_pack) {
+                continue;
+            }
+            // One call per template in this probe. Exercise the checker's
+            // actual specialized AST while the CLI still rejects templates.
+            let id = *calls.iter().find(|(_, call)| call.callee == template.span).unwrap().0;
+            let call = calls.remove(&id).unwrap();
+            let signature = call.signature.unwrap();
+            template.params = signature.params;
+            template.effects = signature.effects;
+            template.return_type = signature.return_type;
+            template.body = call.body.unwrap();
+            template.generics.clear();
+        }
+        assert!(calls.is_empty());
+        crate::number_exprs::number_exprs(&mut module);
+        let env = check_module(&module).expect("expanded program type checks");
+        annotate_map_literals(&mut module, &env);
+        crate::desugar::desugar_module(&mut module);
+        infer_effects(&mut module);
+        crate::callnorm::normalize_module(&mut module, &env.resolved_callees);
+        crate::number_exprs::number_unset_exprs(&mut module);
+        let mut emitter = crate::codegen::CEmitter::new();
+        emitter.set_resolved_callees(&env.resolved_callees);
+        emitter.set_resolved_types(&env.resolved_types);
+        let (c, _) = emitter.emit_module(&module).expect("generate native C");
+
+        let cg_include = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let rt_dir = std::env::var_os("NOVA_RT_DIR").map(PathBuf::from)
+            .unwrap_or_else(|| cg_include.join("nova_rt"));
+        let artifacts = std::env::temp_dir().join(format!("nova-d529-jumps-{}", std::process::id()));
+        fs::create_dir_all(&artifacts).unwrap();
+        let c_file = artifacts.join("pack_jumps.c");
+        let exe_file = artifacts.join(format!("pack_jumps{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&c_file, c).unwrap();
+        let toolchain = test_runner::detect_toolchain(&ToolchainOpts {
+            pref: ToolchainPref::Auto, explicit_clang: None, explicit_vcvars: None,
+        }).unwrap();
+        let libuv = test_runner::detect_or_build_libuv(
+            &rt_dir, cg_include.parent().unwrap(), toolchain.vcvars_path(),
+        ).unwrap();
+        let timeout = Duration::from_secs(30);
+        let opts = BuildOpts {
+            c_file: &c_file, exe_file: &exe_file, obj_dir: &artifacts,
+            cg_include: &cg_include, rt_dir: &rt_dir, mode: Mode::Dev,
+            libuv: Some(&libuv), gc_kind: GcKind::Malloc, ffi: None, runtime: None,
+        };
+        test_runner::compile_c_to_exe(&toolchain, &opts, timeout).unwrap();
+        let output = test_runner::run_with_timeout(Command::new(exe_file), timeout).unwrap();
+        assert!(output.status.is_some_and(|status| status.success()),
+            "native status {:?}: {}", output.status, String::from_utf8_lossy(&output.stderr));
+        let stdout = std::str::from_utf8(&output.stdout).unwrap().replace("\r\n", "\n");
+        println!("{stdout}");
+        let mut lines = stdout.lines();
+        assert_eq!(lines.next(), Some("A"), "outer break");
+        assert_eq!(lines.next(), Some("AC"), "outer continue");
+        assert_eq!(lines.next(), Some("AABBCC"), "inner break");
+        assert_eq!(lines.next(), Some("AAABBBCCC"), "inner continue");
+        assert_eq!(lines.next(), None, "unexpected calls");
+    }
+
+    #[test]
     fn d530_projection_requires_pack_binding_and_exact_member() {
         let projection = |path: &[&str]| TypeRef::Named {
             path: path.iter().map(|name| (*name).into()).collect(),
