@@ -124,6 +124,7 @@ pub struct Parser {
     /// чтобы `match foo() { Some(i) => ... }` не рассматривался как
     /// `foo()` с trailing-block'ом.
     no_trailing_block: bool,
+    static_pack_name: Option<String>,
     method_edits: Option<Vec<(usize, usize, &'static str)>>,
     /// Оригинальный текст для обратной выборки (используется в
     /// `.n.m`-positional-tuple-access, где Float-токен нужно
@@ -446,6 +447,7 @@ impl Parser {
             no_struct_lit: false,
             no_struct_lit_since: 0,
             no_trailing_block: false,
+            static_pack_name: None,
             attr_uses: Vec::new(),
             attr_equals: Vec::new(),
             attr_decl: None,
@@ -4784,7 +4786,11 @@ impl Parser {
             let last_span = self.tokens[self.pos.saturating_sub(1)].span;
             (FnBody::External, last_span)
         } else {
-            let b = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_fn_body)?;
+            let pack = params.last().filter(|p| p.is_static_pack).map(|p| p.name.clone());
+            let saved = std::mem::replace(&mut self.static_pack_name, pack);
+            let body = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_fn_body);
+            self.static_pack_name = saved;
+            let b = body?;
             let s = match &b {
                 FnBody::Expr(e) => e.span,
                 FnBody::Block(bk) => bk.span,
@@ -10992,7 +10998,14 @@ impl Parser {
                             let value = self.parse_call_arg_value()?;
                             args.push(CallArg::Named { name: arg_name, value });
                         } else {
-                            args.push(CallArg::Item(self.parse_call_arg_value()?));
+                            let value = self.parse_call_arg_value()?;
+                            if matches!(&value.kind, ExprKind::Ident(name) if Some(name) == self.static_pack_name.as_ref())
+                                && self.eat(&TokenKind::DotDotDot).is_some()
+                            {
+                                args.push(CallArg::Spread(value));
+                            } else {
+                                args.push(CallArg::Item(value));
+                            }
                         }
                         if self.eat(&TokenKind::Comma).is_some() {
                             self.skip_newlines();
@@ -11821,7 +11834,10 @@ impl Parser {
         use crate::ast::ClosureBody;
         let start = self.expect(&TokenKind::LBrace)?.span;
         self.skip_newlines();
-        let params = self.parse_closure_light_params()?;
+        let mut params = self.parse_closure_light_params()?;
+        for param in &mut params {
+            param.method_block = true;
+        }
         if params.is_empty() {
             return Err(Diagnostic::new("expected a method closure parameter", start));
         }
@@ -11921,7 +11937,7 @@ impl Parser {
                 self.peek().span,
             ));
         }
-        Ok(crate::ast::ClosureLightParam { name, span })
+        Ok(crate::ast::ClosureLightParam { name, span, method_block: false })
     }
 
     /// Эвристика «после имени параметра идёт тип»: первый токен,

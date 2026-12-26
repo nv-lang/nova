@@ -1596,7 +1596,7 @@ mod tests {
                 pattern: Pattern::Ident { name: "f".to_string(), span: sp(), is_mut: false, is_consume: false },
                 ty: None,
                 value: e(ExprKind::ClosureLight {
-                    params: vec![ClosureLightParam { name: "x".to_string(), span: sp() }],
+                    params: vec![ClosureLightParam { name: "x".to_string(), span: sp(), method_block: false }],
                     body: ClosureBody::Expr(Box::new(ident("x"))),
                 }),
                 span: sp(),

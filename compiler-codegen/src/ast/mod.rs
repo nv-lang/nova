@@ -3518,6 +3518,7 @@ pub struct LambdaParam {
 /// требуется по арности, но не используется в теле».
 #[derive(Debug, Clone)]
 pub struct ClosureLightParam {
+    pub method_block: bool,
     /// Имя параметра. `"_"` — wildcard.
     pub name: String,
     pub span: Span,

@@ -730,7 +730,7 @@ impl<'a> TypeCheckCtx<'a> {
         Some(StaticAttributeValue { fields })
     }
 
-    fn attribute_type_at(&self, name: &str, at: Span) -> Option<&'a TypeDecl> {
+    pub(super) fn attribute_type_at(&self, name: &str, at: Span) -> Option<&'a TypeDecl> {
         // Attribute arguments preserve the written expression. Unlike a
         // normal type position, its qualifier may still be a selective alias.
         let alias = self.attr_type_aliases.get(&at.file_id).and_then(|names| names.get(name))
@@ -907,7 +907,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// applications of this module: its fully-const functions — from every
     /// module in view, a default resolves in the one that declared it — and
     /// its module-level constants, each computed from the ones before it.
-    fn static_evaluator(&self, module: &Module) -> crate::const_fn_eval::StaticEvaluator {
+    pub(super) fn static_evaluator(&self, module: &Module) -> crate::const_fn_eval::StaticEvaluator {
         let mut fns: Vec<crate::ast::FnDecl> = Vec::new();
         for decls in self.sig.fn_decls.values() {
             for f in decls {

@@ -40,10 +40,11 @@ pub(crate) fn lower_module(
 
     let file_modules: HashMap<_, _> = module.peer_files.iter()
         .map(|peer| (peer.file_id, peer.module_name.clone())).collect();
+    let mut parameter_origins = HashMap::new();
     let mut instances = HashMap::<String, String>::new();
     let mut next_origin = templates.values().map(|decl| decl.span.end).max().unwrap_or_default();
     for _ in 0..128 {
-        let calls = crate::types::resolve_static_pack_calls(module)?;
+        let calls = crate::types::resolve_static_pack_calls(module, &parameter_origins)?;
         if calls.is_empty() {
             module.items.retain(|item| template(item).is_none());
             for peer in &mut module.peer_files {
@@ -89,6 +90,9 @@ pub(crate) fn lower_module(
                     if !origins.is_empty() {
                         module.static_pack_params.insert(decl.span, origins);
                     }
+                    parameter_origins.insert(decl.span, decl.params[fixed..].iter().zip(&call.positions)
+                        .filter_map(|(param, pos)| Some((param.name.clone(), pos.declaration.clone()?)))
+                        .collect());
                     decl.effects = signature.effects;
                     decl.return_type = signature.return_type;
                     decl.generics.clear();

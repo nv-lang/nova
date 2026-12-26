@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PACK_KEY_NOT_STATIC
+module neg.neg_d529_unique_nonstatic
+
+fn handler() -> int => 1
+
+fn inspect(funcs ...fn() -> int) {
+    funcs.require_unique { |f| f() }
+}
+
+fn main() {
+    inspect(handler) // nova:expect E_PACK_KEY_NOT_STATIC -- executing a handler cannot compute its key
+}

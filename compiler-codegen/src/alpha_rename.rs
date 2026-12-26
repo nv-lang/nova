@@ -103,6 +103,9 @@ pub(crate) type PackMetadataResolver<'a> = dyn Fn(
     Span,
 ) -> Result<Expr, crate::diag::Diagnostic> + 'a;
 
+type PackKeyEvaluator<'a> = dyn Fn(&Expr, &[String])
+    -> Result<crate::const_fn_eval::ConstValue, crate::diag::Diagnostic> + 'a;
+
 /// Prepare a concrete D529 body using the same lexical traversal as ordinary
 /// rebinding. A cloned iteration must not retain the template's expression IDs.
 pub(crate) fn specialize_pack_body(
@@ -110,6 +113,7 @@ pub(crate) fn specialize_pack_body(
     signature: &mut crate::types::StaticPackSignature,
     positions: &[crate::types::StaticPackPosition],
     metadata: &PackMetadataResolver<'_>,
+    key: &PackKeyEvaluator<'_>,
 ) -> Result<FnBody, Vec<crate::diag::Diagnostic>> {
     let (pack, fixed) = template.params.split_last().expect("static pack parameter");
     let mut body = template.body.clone();
@@ -132,6 +136,7 @@ pub(crate) fn specialize_pack_body(
     renamer.pack = Some(PackBody {
         name: pack.name.clone(),
         names,
+        runtime_params: fixed.iter().map(|param| param.name.clone()).collect(),
         bindings: signature.bindings.clone(),
         positions,
         metadata,
@@ -140,7 +145,25 @@ pub(crate) fn specialize_pack_body(
     });
     match &mut body {
         FnBody::Expr(e) => renamer.expr(e),
-        FnBody::Block(b) => renamer.block_in_current_scope(b),
+        FnBody::Block(b) => {
+            b.stmts.retain_mut(|stmt| {
+                if let Stmt::Expr(expr) = stmt {
+                    if renamer.check_pack_unique(expr, key) {
+                        return false;
+                    }
+                }
+                renamer.stmt(stmt);
+                true
+            });
+            if let Some(tail) = &mut b.trailing {
+                if renamer.check_pack_unique(tail, key) {
+                    tail.kind = ExprKind::UnitLit;
+                } else {
+                    renamer.expr(tail);
+                }
+            }
+        }
+
         FnBody::External => unreachable!(),
     }
     let errors = renamer.pack.take().unwrap().errors;
@@ -150,6 +173,7 @@ pub(crate) fn specialize_pack_body(
 struct PackBody<'a> {
     name: String,
     names: Vec<String>,
+    runtime_params: Vec<String>,
     bindings: HashMap<String, TypeRef>,
     positions: &'a [crate::types::StaticPackPosition],
     metadata: &'a PackMetadataResolver<'a>,
@@ -724,6 +748,113 @@ impl<'t> Renamer<'t> {
         true
     }
 
+    fn check_pack_unique(&mut self, expr: &Expr, eval: &PackKeyEvaluator<'_>) -> bool {
+        use crate::const_fn_eval::ConstValue;
+        use crate::diag::Diagnostic;
+
+        fn key_type(value: &ConstValue) -> Option<String> {
+            match value {
+                ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Char(_) | ConstValue::Str(_) => {
+                    Some(value.type_name().into())
+                }
+                ConstValue::Variant(name, args) if args.is_empty() && name.starts_with('@') => {
+                    Some(name.rsplit_once(':')?.0.to_owned())
+                }
+                ConstValue::Tuple(values) => Some(format!(
+                    "({})", values.iter().map(key_type).collect::<Option<Vec<_>>>()?.join(","),
+                )),
+                _ => None,
+            }
+        }
+
+        let ExprKind::Call { func, args, trailing } = &expr.kind else { return false };
+        let ExprKind::Member { obj, name } = &func.kind else { return false };
+        if name != "require_unique" || !self.reads_pack(obj) {
+            return false;
+        }
+        let [CallArg::Item(closure)] = args.as_slice() else {
+            self.pack_error("require_unique requires a single parameterized block without call parentheses (D529)", expr.span);
+            return true;
+        };
+        let ExprKind::ClosureLight { params, body } = &closure.kind else {
+            self.pack_error("require_unique requires a parameterized block (D529)", closure.span);
+            return true;
+        };
+        let [param] = params.as_slice() else {
+            self.pack_error("require_unique requires exactly one position binding (D529)", closure.span);
+            return true;
+        };
+        if !param.method_block || param.name == "_" || trailing.is_some() {
+            self.pack_error("require_unique requires a named position in a block without call parentheses (D529)", closure.span);
+            return true;
+        }
+        let projection = match body {
+            ClosureBody::Expr(value) => value.as_ref().clone(),
+            ClosureBody::Block(block) => {
+                if block.is_unsafe || block.placement.is_some() || !block.stmts.iter().all(crate::const_fn_eval::pack_key_local) {
+                    self.pack_error("require_unique permits only immutable local key bindings (D529)", block.span);
+                    return true;
+                }
+                Expr::new(ExprKind::Block(block.clone()), block.span)
+            }
+        };
+        let pack = self.pack.as_ref().unwrap();
+        let positions = pack.positions;
+        let names = pack.names.clone();
+        let shared = pack.bindings.clone();
+        let mut seen = std::collections::HashMap::new();
+        let mut expected = None;
+        for (i, (name, pos)) in names.into_iter().zip(positions).enumerate() {
+            self.pack.as_mut().unwrap().bindings.extend(pos.bindings.clone());
+            self.push_scope();
+            self.scopes.last_mut().unwrap().map.insert(param.name.clone(), name.clone());
+            self.scopes.last_mut().unwrap().pack_element = Some((param.name.clone(), name, i));
+            let mut projected = projection.clone();
+            let before = self.pack.as_ref().unwrap().errors.len();
+            self.expr(&mut projected);
+            self.pop_scope();
+            let pack = self.pack.as_mut().unwrap();
+            pack.bindings = shared.clone();
+            if before != pack.errors.len() {
+                continue;
+            }
+
+            let value = match eval(&projected, &pack.runtime_params) {
+                Ok(value) => value,
+                Err(error) => {
+                    pack.errors.push(Diagnostic::new("[E_PACK_KEY_NOT_STATIC] cannot compute static pack key (D529)", pos.argument_span)
+                        .with_note_at(error.message, error.span));
+                    continue;
+                }
+            };
+            let Some(ty) = key_type(&value) else {
+                pack.errors.push(Diagnostic::new("[E_PACK_KEY_NOT_STATIC] unsupported static pack key type (D529)", pos.argument_span)
+                    .with_note_at("key computed here", projection.span));
+                continue;
+            };
+            if expected.get_or_insert_with(|| ty.clone()) != &ty {
+                pack.errors.push(Diagnostic::new("[E_PACK_KEY_TYPE] static pack keys must have one type (D529)", pos.argument_span)
+                    .with_note_at("key computed here", projection.span));
+                continue;
+            }
+            if let Some(&first) = seen.get(&value) {
+                let first_pos: &crate::types::StaticPackPosition = &positions[first];
+                let mut diag = Diagnostic::new(format!(
+                    "[E_PACK_KEY_DUPLICATE] duplicate static pack key at positions {} and {} (D529)", first + 1, i + 1,
+                ), pos.argument_span).with_note_at("first position supplied here", first_pos.argument_span);
+                for position in [first_pos, pos] {
+                    if let Some(decl) = &position.declaration {
+                        diag = diag.with_note_at("static element declared here", decl.span);
+                    }
+                }
+                pack.errors.push(diag);
+            } else {
+                seen.insert(value, i);
+            }
+        }
+        true
+    }
+
     fn lower_pack_iteration(&mut self, expr: &mut Expr) -> bool {
         let ExprKind::For { pattern, iter, body, elem_type, invariants, decreases, iter_consume } = &expr.kind
         else { return false };
@@ -839,6 +970,20 @@ impl<'t> Renamer<'t> {
             e.id = ExprId::UNSET;
             if self.lower_pack_iteration(e) || self.lower_pack_metadata(e) {
                 return;
+            }
+            if let ExprKind::Call { args, .. } = &mut e.kind {
+                if args.iter().any(|arg| matches!(arg, CallArg::Spread(value) if self.reads_pack(value))) {
+                    let pack = self.pack.as_ref().unwrap();
+                    *args = std::mem::take(args).into_iter().flat_map(|arg| {
+                        if matches!(&arg, CallArg::Spread(value) if self.reads_pack(value)) {
+                            pack.names.iter().zip(pack.positions).map(|(name, position)| {
+                                CallArg::Item(Expr::new(ExprKind::Ident(name.clone()), position.argument_span))
+                            }).collect::<Vec<_>>()
+                        } else {
+                            vec![arg]
+                        }
+                    }).collect();
+                }
             }
             if self.reads_pack(e) {
                 self.pack_error("a static pack can only be iterated, measured or forwarded (D529)", e.span);

@@ -1285,6 +1285,7 @@ pub(crate) fn resolve_items_callees(module: &Module) -> HashMap<ExprId, Span> {
 /// module check once the lowering pass installs them.
 pub(crate) fn resolve_static_pack_calls(
     module: &Module,
+    parameter_origins: &HashMap<Span, HashMap<String, StaticPackDeclaration>>,
 ) -> Result<HashMap<ExprId, StaticPackCall>, Vec<Diagnostic>> {
     let mut sig = crate::sig_registry::SigRegistry::build_base(module);
     for builtin in crate::codegen::external_registry::builtin_sig_modules() {
@@ -1293,10 +1294,11 @@ pub(crate) fn resolve_static_pack_calls(
     let arena = FnDeclArena::new();
     let mut ctx = TypeCheckCtx::build(module, &arena, &sig);
     ctx.discover_static_packs = true;
+    ctx.pack_parameter_origins = Some(parameter_origins);
     let mut errors = Vec::new();
     ctx.check_module(module, &mut errors);
     let attrs = ctx.check_declared_attributes(module, &mut errors);
-    ctx.specialize_static_pack_bodies(&attrs, &mut errors);
+    ctx.specialize_static_pack_bodies(module, &attrs, &mut errors);
     if errors.is_empty() { Ok(ctx.static_pack_calls.take()) } else { Err(errors) }
 }
 
@@ -2170,7 +2172,7 @@ fn check_module_impl(
     type_check_ctx.check_declared_record_defaults(module, &mut errors);
     // D520: the declarations of attributes and every application of them.
     env.static_function_attributes = type_check_ctx.check_declared_attributes(module, &mut errors);
-    type_check_ctx.specialize_static_pack_bodies(&env.static_function_attributes, &mut errors);
+    type_check_ctx.specialize_static_pack_bodies(module, &env.static_function_attributes, &mut errors);
     // Dependent operands and structural overloads need the full call type.
     pending_bounds.extend(type_check_ctx.tuple_bounds.take());
     if !pending_bounds.is_empty() || !peer_bounds.is_empty() {
@@ -4616,6 +4618,8 @@ struct UnitBlockReturns {
 }
 
 struct TypeCheckCtx<'a> {
+    pack_parameter_origins: Option<&'a HashMap<Span, HashMap<String, StaticPackDeclaration>>>,
+    pack_caller: std::cell::Cell<Option<Span>>,
     /// Active only while inferring the implementation of a D515 declaration.
     gen_exits: std::cell::RefCell<Option<gen_result::Exits>>,
     gen_method_results: HashMap<ExprId, ResolvedType>,
@@ -6244,7 +6248,7 @@ impl<'a> TypeCheckCtx<'a> {
         let has_gen_requirements = module.items.iter().any(|item| matches!(item,
             Item::Type(TypeDecl { kind: TypeDeclKind::Protocol { methods, .. }, .. })
                 if methods.iter().any(|m| m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_some())));
-        TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_pack_namespaces, file_fn_imports, channel_name_imports,
+        TypeCheckCtx { pack_parameter_origins: None, pack_caller: std::cell::Cell::new(None), arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_pack_namespaces, file_fn_imports, channel_name_imports,
             attr_type_aliases: crate::import_alias::aliases_of_kind(module, crate::import_alias::AliasKind::Type), import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, file_method_table, methods_by_decl,
             current_recv_decl: std::cell::Cell::new(None), imported_modules,
@@ -10920,7 +10924,9 @@ impl<'a> TypeCheckCtx<'a> {
         // ЛЮБОМ выходе — протухший файл был бы тем же дефектом.
         let _file_scope = self.enter_file(fd.span.file_id);
         let saved = self.derived_serde_protocol.replace(Self::derived_serde_protocol(fd));
+        let caller = self.pack_caller.replace(Some(fd.span));
         self.f1_check_fn_body(fd, errors);
+        self.pack_caller.set(caller);
         self.derived_serde_protocol.set(saved);
     }
 
@@ -28767,6 +28773,7 @@ impl<'a> TypeCheckCtx<'a> {
 
     fn specialize_static_pack_bodies(
         &self,
+        module: &Module,
         attributes: &StaticFunctionAttributes,
         errors: &mut Vec<Diagnostic>,
     ) {
@@ -28780,13 +28787,51 @@ impl<'a> TypeCheckCtx<'a> {
         let metadata = |position: &StaticPackPosition, query, span| {
             self.materialize_pack_metadata(attributes, position, query, span)
         };
+        let evaluator = std::cell::RefCell::new(None::<crate::const_fn_eval::StaticEvaluator>);
+        let key_files = std::cell::RefCell::new(HashSet::new());
+        let key = |expr: &Expr, runtime_params: &[String]| {
+            let mut slot = evaluator.borrow_mut();
+            let ev = slot.get_or_insert_with(|| {
+                let mut ev = self.static_evaluator(module);
+                for decl in self.file_local_types.values().flat_map(|types| types.values()) {
+                    if let TypeDeclKind::Sum(variants) = &decl.kind {
+                        for variant in variants {
+                            if decl.generics.is_empty() && matches!(variant.kind, SumVariantKind::Unit) {
+                                ev.add_pack_variant(decl.span, vec![decl.name.clone(), variant.name.clone()], decl.span);
+                            }
+                        }
+                    }
+                }
+                ev
+            });
+            if key_files.borrow_mut().insert(expr.span.file_id) {
+                let at = Span::with_file(0, 0, expr.span.file_id);
+                let _file = self.enter_file(at.file_id);
+                let local_names = self.file_local_types.values().flat_map(|types| types.keys())
+                    .chain(self.attr_type_aliases.get(&at.file_id).into_iter().flat_map(|aliases| aliases.keys()))
+                    .collect::<HashSet<_>>();
+                for name in local_names {
+                    if self.has_visible_module_value(name, at) { continue; }
+                    if let Some(decl) = self.attribute_type_at(name, at) {
+                        if let TypeDeclKind::Sum(variants) = &decl.kind {
+                            for variant in variants {
+                                if decl.generics.is_empty() && matches!(variant.kind, SumVariantKind::Unit) {
+                                    ev.add_pack_variant(at, vec![name.clone(), variant.name.clone()], decl.span);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ev.eval_pack_key(expr, runtime_params)
+        };
         let mut ids: Vec<_> = calls.keys().copied().collect();
         ids.sort_unstable_by_key(|id| id.0);
         for id in ids {
             let call = calls.get_mut(&id).unwrap();
             let (Some(template), Some(signature)) = (templates.get(&call.callee), &mut call.signature)
             else { continue };
-            match crate::alpha_rename::specialize_pack_body(template, signature, &call.positions, &metadata) {
+            match crate::alpha_rename::specialize_pack_body(template, signature, &call.positions, &metadata, &key) {
                 Ok(body) => call.body = Some(body),
                 Err(diagnostics) => errors.extend(diagnostics),
             }
@@ -28803,6 +28848,12 @@ impl<'a> TypeCheckCtx<'a> {
             _ => (expr, &[][..]),
         };
         let candidates = if let ExprKind::Ident(name) = &reference.kind {
+            if let Some(decl) = self.pack_caller.get()
+                .and_then(|caller| self.pack_parameter_origins?.get(&caller))
+                .and_then(|params| params.get(name))
+            {
+                return Some((scope.get(name)?.clone(), decl.clone()));
+            }
             if scope.contains_key(name) || scope.contains_key(&local_shadow_key(name))
                 || self.has_visible_module_value(name, reference.span)
             {
@@ -49625,7 +49676,7 @@ fn trial() -> int => example({supplied})
                 ctx.f1_check_call(func, args, None, &GenericScope::new(), &HashMap::new(),
                                   &mut errors, id, None);
                 let attributes = ctx.check_declared_attributes(&module, &mut errors);
-                ctx.specialize_static_pack_bodies(&attributes, &mut errors);
+                ctx.specialize_static_pack_bodies(&module, &attributes, &mut errors);
                 assert!(errors.is_empty(), "{errors:?}");
                 let pack = ctx.static_pack_calls.borrow().get(&id).cloned().unwrap();
                 pack
