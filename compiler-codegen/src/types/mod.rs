@@ -23424,6 +23424,16 @@ impl<'a> TypeCheckCtx<'a> {
                 inferred = self.expression_body_result(callee, None);
                 inferred.as_ref()
             };
+            let projected_result;
+            let result = if callee.params.iter().any(|param| param.is_static_pack) {
+                projected_result = result.and_then(|ret| {
+                    let bindings = mapping.as_ref().ok()?;
+                    self.instantiate_pack_result(ret, callee, args, bindings, scope)
+                });
+                projected_result.as_ref()
+            } else {
+                result
+            };
             // Inference comes first (#2614). D514 still ties repeated
             // input types when the unit result is implicit.
             let unit = TypeRef::Unit(callee.span);
@@ -28567,6 +28577,26 @@ impl<'a> TypeCheckCtx<'a> {
             _ => false,
         };
         certain.then(|| typeref_display(found))
+    }
+
+    /// Materialize a result projection only when every position has a
+    /// resolved function type. An unknown position must not become an
+    /// empty effect argument in the result.
+    fn instantiate_pack_result(
+        &self,
+        result: &TypeRef,
+        callee: &FnDecl,
+        args: &[CallArg],
+        bindings: &[crate::argbind::ArgBinding],
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<TypeRef> {
+        substitute_pack_projections(result, &callee.params, args, bindings, |arg| {
+            let actual = self.fn_slot_value_type(arg.expr(), scope)?;
+            let expanded = self.fn_alias_expand(&actual, 0);
+            let TypeRef::Func { effects, .. } = peel_fn_wrappers(expanded.as_ref().unwrap_or(&actual))
+            else { return None };
+            Some(effects.clone())
+        })
     }
 
     /// #2604: retain a factory's resolved signature at function-typed
@@ -44680,13 +44710,7 @@ impl<'a> CapabilityCtx<'a> {
             let pack_rows = param.is_static_pack.then(|| {
                 indices.iter().filter_map(|&index| {
                     let arg = args.get(index)?;
-                    let own = self.value_fn_row(arg.expr(), state);
-                    let declared = self.arg_fn_row(arg.expr(), state);
-                    let row = match (declared, own) {
-                        (Some(declared), Some(own)) => Some(union_rows(declared, own)),
-                        (one, other) => one.or(other),
-                    };
-                    Some((arg, row))
+                    Some((arg, self.pack_argument_effect_row(arg, state)))
                 }).collect::<Vec<_>>()
             });
             if let Some(pack_rows) = &pack_rows {
@@ -44882,7 +44906,7 @@ impl<'a> CapabilityCtx<'a> {
     /// result the declaration is read: the registry carries the concrete type
     /// the implementation chose, the declared constraint names the row.
     fn static_call_result_decl(&self, call: &Expr, state: &CapState) -> Option<TypeRef> {
-        let ExprKind::Call { func, .. } = &call.kind else { return None };
+        let ExprKind::Call { func, args, .. } = &call.kind else { return None };
         let ExprKind::Ident(n) = &func.kind else { return None };
         if self.lookup_binding(n, state).is_some() {
             return None;
@@ -44892,11 +44916,27 @@ impl<'a> CapabilityCtx<'a> {
         if fd.receiver.is_some() || !fd.generics.is_empty() {
             return None;
         }
-        self.sig
+        let result = self.sig
             .gen_declarations
             .get(&fd.span)
             .and_then(|d| d.return_type.clone())
-            .or_else(|| fd.return_type.clone())
+            .or_else(|| fd.return_type.clone())?;
+        if !fd.params.iter().any(|param| param.is_static_pack) {
+            return Some(result);
+        }
+        let bindings = crate::argbind::bind_call_args(&fd.params, args).ok()?;
+        substitute_pack_projections(&result, &fd.params, args, &bindings, |arg| {
+            self.pack_argument_effect_row(arg, state)
+        })
+    }
+
+    fn pack_argument_effect_row(&self, arg: &CallArg, state: &CapState) -> Option<Vec<TypeRef>> {
+        let own = self.value_fn_row(arg.expr(), state);
+        let declared = self.arg_fn_row(arg.expr(), state);
+        match (declared, own) {
+            (Some(declared), Some(own)) => Some(union_rows(declared, own)),
+            (one, other) => one.or(other),
+        }
     }
 
     /// D530: the static type of a value expression, read off the syntax and
@@ -45748,7 +45788,13 @@ impl<'a> CapabilityCtx<'a> {
                 .static_callee_decls(func, args, state)
                 .unwrap_or_default()
                 .iter()
-                .filter_map(|fd| fd.return_type.clone())
+                .filter_map(|fd| {
+                    if fd.params.iter().any(|param| param.is_static_pack) {
+                        self.static_call_result_decl(obj, state)
+                    } else {
+                        fd.return_type.clone()
+                    }
+                })
                 .collect(),
             // A field's own type is read whole, arguments included. The
             // owner may be known through a generic bound — hence the names
@@ -48813,6 +48859,44 @@ fn is_pack_effect_projection(ty: &TypeRef, pack_name: &str) -> bool {
         if path.as_slice() == [pack_name, "effects"] && generics.is_empty())
 }
 
+fn mentions_pack_projection(ty: &TypeRef, pack_name: &str) -> bool {
+    if is_pack_effect_projection(ty, pack_name) {
+        return true;
+    }
+    let mentions = |inner: &TypeRef| mentions_pack_projection(inner, pack_name);
+    match ty {
+        TypeRef::Named { generics, .. } | TypeRef::Tuple(generics, _) => generics.iter().any(mentions),
+        TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _)
+        | TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _)
+        | TypeRef::Ref(inner, _) | TypeRef::Pointer(inner, _) | TypeRef::Uninit(inner, _) => mentions(inner),
+        TypeRef::Func { params, return_type, effects, forbid, .. } => {
+            params.iter().chain(effects).chain(forbid).any(mentions)
+                || return_type.as_deref().is_some_and(mentions)
+        }
+        _ => false,
+    }
+}
+
+fn substitute_pack_projections(
+    result: &TypeRef,
+    params: &[Param],
+    args: &[CallArg],
+    bindings: &[crate::argbind::ArgBinding],
+    mut row_of: impl FnMut(&CallArg) -> Option<Vec<TypeRef>>,
+) -> Option<TypeRef> {
+    let mut projections = HashMap::new();
+    for (param, binding) in params.iter().zip(bindings) {
+        let crate::argbind::ArgBinding::StaticPack(indices) = binding else { continue };
+        if !mentions_pack_projection(result, &param.name) {
+            continue;
+        }
+        let rows: Vec<_> = indices.iter().map(|&index| row_of(args.get(index)?)).collect::<Option<_>>()?;
+        let row = known_pack_effects(rows.iter().map(Vec::as_slice));
+        projections.insert(format!("{}.effects", param.name), TypeRef::Tuple(row, result.span()));
+    }
+    Some(subst_typeref(result, &projections))
+}
+
 fn known_pack_effects<'a>(positions: impl IntoIterator<Item = &'a [TypeRef]>) -> Vec<TypeRef> {
     positions.into_iter().fold(Vec::new(), |row, position| union_rows(row, position.to_vec()))
 }
@@ -48873,6 +48957,92 @@ test "pack effects" {
             diag.message.contains("cannot determine the effect row")
         }).map(|diag| &source[diag.span.start..diag.span.end]).collect();
         assert_eq!(unknown_args, ["opaque", "opaque"]);
+    }
+
+    #[test]
+    fn d530_result_projection_preserves_rows_in_the_returned_type() {
+        let module = crate::parser::parse(r#"module pack_test
+type Db effect { fn load() -> int }
+type Time effect { fn now() -> int }
+fn health() -> int => 0
+fn users() Db -> int => Db.load()
+fn report() Db Time -> int => Db.load() + Time.now()
+fn routes(funcs ...fn() E -> int) -> RouteTable[funcs.effects] => 0
+"#).expect("pack signatures parse");
+        let sig = crate::sig_registry::SigRegistry::build_base(&module);
+        let arena = FnDeclArena::new();
+        let ctx = TypeCheckCtx::build(&module, &arena, &sig);
+        let Item::Fn(routes) = module.items.last().unwrap() else { panic!("expected routes") };
+        let row_names = |names: &[&str]| {
+            let args: Vec<_> = names.iter().map(|name| {
+                CallArg::Item(Expr::new(ExprKind::Ident((*name).into()), Span::dummy()))
+            }).collect();
+            let bindings = crate::argbind::bind_call_args(&routes.params, &args).unwrap();
+            let mut scope = HashMap::new();
+            scope.insert("opaque".into(), prim_ref("any", Span::dummy()));
+            let ret = ctx.instantiate_pack_result(routes.return_type.as_ref().unwrap(),
+                                                  routes, &args, &bindings, &scope)?;
+            let TypeRef::Named { path, generics, .. } = ret else { panic!("expected RouteTable") };
+            assert_eq!(path, ["RouteTable"]);
+            let [TypeRef::Tuple(row, _)] = generics.as_slice() else { panic!("expected row argument") };
+            Some(row.iter().filter_map(effect_name).collect::<Vec<_>>())
+        };
+        assert_eq!(row_names(&["health", "users", "report"]), Some(vec!["Db".into(), "Time".into()]));
+        assert_eq!(row_names(&[]), Some(vec![]));
+        assert_eq!(row_names(&["users", "opaque"]), None);
+
+        // Drive the normal call-return channel, then read the result in
+        // exactly the form a local binding receives from infer_expr_type.
+        let span = routes.span;
+        let names = ["health", "users", "report"];
+        let args: Vec<_> = names.into_iter().map(|name| {
+            CallArg::Item(Expr::new(ExprKind::Ident(name.into()), span))
+        }).collect();
+        let func = Expr::new(ExprKind::Ident("routes".into()), span);
+        let id = crate::ast::ExprId(1);
+        let scope = HashMap::new();
+        ctx.f1_check_call(&func, &args, None, &GenericScope::new(), &scope,
+                          &mut Vec::new(), id, None);
+        let result = ctx.resolved_types_buf.borrow().get(&id).cloned().expect("published pack result");
+        let result = TypeCheckCtx::resolved_to_typeref(&result, span).expect("round-trip call result");
+        let TypeRef::Named { path, generics, .. } = result else { panic!("expected RouteTable result") };
+        assert_eq!(path, ["RouteTable"]);
+        let [TypeRef::Tuple(row, _)] = generics.as_slice() else { panic!("expected effect argument") };
+        assert_eq!(row.iter().filter_map(effect_name).collect::<Vec<_>>(), ["Db", "Time"]);
+    }
+
+    #[test]
+    fn d530_projected_result_carries_db_to_inline_and_local_dispatches() {
+        let source = r#"module pack_test
+type Db effect { fn load() -> int }
+type RouteTable[E effects] value { ro dispatch fn() E -> int }
+fn health() -> int => 0
+fn users() Db -> int => Db.load()
+fn routes(funcs ...fn() E -> int) -> RouteTable[funcs.effects] => 0
+fn serve[E effects](table RouteTable[E]) E -> int => table.dispatch()
+test "dispatch effects" {
+    routes(health, users).dispatch()
+    ro table = routes(health, users)
+    table.dispatch()
+    serve(routes(health, users))
+    serve(table)
+    routes().dispatch()
+    serve(routes())
+}
+"#;
+        let module = crate::parser::parse(source).expect("pack signatures parse");
+        let sig = crate::sig_registry::SigRegistry::build_base(&module);
+        let mut errors = Vec::new();
+        crate::strict_effects::begin_test_root_warnings(&module.name);
+        CapabilityCtx::build(&module, &sig).check_module(&module, &mut errors);
+        let warnings = crate::strict_effects::take_test_root_warnings(&module.name);
+        let calls: Vec<_> = errors.iter().chain(&warnings).filter(|diag| {
+            diag.message.contains("requires effect `Db`")
+        }).map(|diag| &source[diag.span.start..diag.span.end]).collect();
+        assert_eq!(calls, [
+            "routes(health, users).dispatch()", "table.dispatch()",
+            "serve(routes(health, users))", "serve(table)",
+        ]);
     }
 
     #[test]
@@ -49951,6 +50121,13 @@ pub(crate) fn subst_typeref(t: &TypeRef, subst: &HashMap<String, TypeRef>) -> Ty
             if path.len() == 1 && generics.is_empty() {
                 if let Some(rep) = subst.get(&path[0]) {
                     return rep.clone();
+                }
+            }
+            if let [pack, member] = path.as_slice() {
+                if member == "effects" && generics.is_empty() {
+                    if let Some(row) = subst.get(&format!("{pack}.effects")) {
+                        return row.clone();
+                    }
                 }
             }
             TypeRef::Named {
