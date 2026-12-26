@@ -30,9 +30,26 @@ struct FunctionAttributes {
 
 #[derive(Debug)]
 pub struct StaticAttributeValue {
-    /// Source expressions retain the spans of their explicit arguments or
-    /// declared defaults, including the module in which each name resolves.
-    pub fields: Vec<(String, Expr)>,
+    pub fields: Vec<(String, std::sync::Arc<StaticAttributeConstant>)>,
+}
+
+/// D528: the evaluated shape, with the original type at each position.
+/// Shared defaults form a graph so a diamond is computed only once.
+#[derive(Debug)]
+pub struct StaticAttributeConstant {
+    pub ty: TypeRef,
+    pub span: Span,
+    pub kind: StaticAttributeConstantKind,
+}
+
+#[derive(Debug)]
+pub enum StaticAttributeConstantKind {
+    Value(crate::const_fn_eval::ConstValue),
+    UnitVariant { declaration: Span, original: Expr },
+    Record {
+        constructor: Option<Vec<String>>,
+        fields: Vec<(String, std::sync::Arc<StaticAttributeConstant>)>,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -137,19 +154,19 @@ pub(super) fn attr_name_of(type_name: &str) -> String {
     out
 }
 
-/// The declared attribute nearest to an unknown name, for the hint.
 /// D520 §3 item 5. The defaults met along the chains of one judgement.
 /// `active` are being expanded: one met twice makes a cycle. `clean` are
 /// expanded to a static value, which holds on every path: a default met
 /// again is not walked twice, so a chain of diamonds costs the chain and
 /// not two to the depth. No depth limit: a cycle is the only way a chain
-/// does not end, and it is caught by name, not by counting.
+/// does not end, and it is caught by field declaration.
 #[derive(Default)]
 struct DefaultWalk {
-    active: Vec<(String, String)>,
-    clean: Vec<(String, String)>,
+    active: HashSet<Span>,
+    clean: HashMap<(Span, String), std::sync::Arc<StaticAttributeConstant>>,
 }
 
+/// The declared attribute nearest to an unknown name, for the hint.
 fn nearest<'i>(name: &str, known: impl Iterator<Item = &'i String>) -> Option<String> {
     fn distance(a: &str, b: &str) -> usize {
         let a: Vec<char> = a.chars().collect();
@@ -431,11 +448,10 @@ impl<'a> TypeCheckCtx<'a> {
             // Repetition, then arguments.
             if attr.repeatable {
                 for u in &group {
-                    let before = errors.len();
                     let application = std::slice::from_ref(u);
-                    self.judge_one_application(attr, module, application, on, errors);
-                    if target == Target::Fn && errors.len() == before {
-                        values.entry(attr.declaration).or_default().push(Self::attribute_value(attr, application));
+                    let value = self.judge_one_application(attr, module, application, on, errors);
+                    if target == Target::Fn {
+                        values.entry(attr.declaration).or_default().extend(value);
                     }
                 }
             } else {
@@ -448,26 +464,13 @@ impl<'a> TypeCheckCtx<'a> {
                     errors.push(Diagnostic::new(text.clone(), first.span));
                     errors.push(Diagnostic::new(text, second.span));
                 }
-                self.judge_one_application(attr, module, &group, on, errors);
+                let value = self.judge_one_application(attr, module, &group, on, errors);
                 if target == Target::Fn && errors.len() == before {
-                    values.entry(attr.declaration).or_default().push(Self::attribute_value(attr, &group));
+                    values.entry(attr.declaration).or_default().extend(value);
                 }
             }
         }
         values
-    }
-
-    /// Reuse the argument/default choices just accepted by the D520 judge.
-    fn attribute_value(attr: &DeclaredAttr<'a>, uses: &[&crate::ast::AttrUse]) -> StaticAttributeValue {
-        let fields = attr.fields.iter().filter_map(|field| {
-            let explicit = uses.iter().flat_map(|u| &u.args).find(|arg| arg.name == field.name);
-            let expression = match explicit {
-                Some(arg) => arg.value.clone().unwrap_or_else(|| Expr::new(ExprKind::BoolLit(true), arg.span)),
-                None => *field.default.clone()?,
-            };
-            Some((field.name.clone(), expression))
-        }).collect();
-        StaticAttributeValue { fields }
     }
 
     /// §3: one value — a single application, or all applications of a single
@@ -479,7 +482,9 @@ impl<'a> TypeCheckCtx<'a> {
         uses: &[&crate::ast::AttrUse],
         on: &str,
         errors: &mut Vec<Diagnostic>,
-    ) {
+    ) -> Option<StaticAttributeValue> {
+        let before_application = errors.len();
+        let mut constants = HashMap::new();
         let name = attr_name_of(&attr.type_name);
         let at = uses[0].span;
         // §3 item 1: every argument of every application, as written.
@@ -510,6 +515,11 @@ impl<'a> TypeCheckCtx<'a> {
                             "[E_ATTR_ARGUMENT_TYPE] the flag `{arg_name}` of `#{name}` needs the parameter to be `bool`, and it is `{}` (D520).",
                             typeref_display(&field.ty)
                         ), *span));
+                    } else {
+                        constants.insert((*arg_name).clone(), std::sync::Arc::new(StaticAttributeConstant {
+                            ty: field.ty.clone(), span: *span,
+                            kind: StaticAttributeConstantKind::Value(crate::const_fn_eval::ConstValue::Bool(true)),
+                        }));
                     }
                     continue;
                 }
@@ -544,16 +554,17 @@ impl<'a> TypeCheckCtx<'a> {
             let before = errors.len();
             self.check_default_value(value, &field.ty, &gs, &scope, errors);
             // A value that failed a check has none to compute.
-            let fault = (errors.len() == before)
-                .then(|| self.static_fault(value, &field.ty, &gs, &scope, module, &mut DefaultWalk::default()))
-                .flatten();
-            if let Some((why, at)) = fault {
-                errors.push(Diagnostic::new(format!(
-                    "[E_ATTR_ARGUMENT_NOT_STATIC] the value of `{arg_name}` in `#{name}` {why}: an argument of an attribute is a constant expression without effects (D520)."
-                ), at));
+            if errors.len() == before {
+                match self.static_value(value, &field.ty, &scope, module, &mut DefaultWalk::default()) {
+                    Ok(value) => { constants.insert((*arg_name).clone(), value); }
+                    Err((why, at)) => errors.push(Diagnostic::new(format!(
+                        "[E_ATTR_ARGUMENT_NOT_STATIC] the value of `{arg_name}` in `#{name}` {why}: an argument of an attribute is a constant expression without effects (D520)."
+                    ), at)),
+                }
             }
         }
         // §3 item 4: the defaults after the merge, and the required ones last.
+        let mut default_walk = DefaultWalk::default();
         for field in attr.fields {
             if given.iter().any(|(n, _, _)| *n == &field.name) {
                 continue;
@@ -566,27 +577,15 @@ impl<'a> TypeCheckCtx<'a> {
                 // §3 item 5: the default an application really takes is judged here.
                 Some(value) => {
                     let scope = HashMap::new();
-                    let gs = GenericScope::default();
-                    // Its checks as a value ran where it was declared (D521).
-                    if let Some((why, where_)) = self.static_fault(
-                        value,
-                        &field.ty,
-                        &gs,
-                        &scope,
-                        module,
-                        &mut DefaultWalk::default(),
-                    ) {
-                        // §3 item 5: the default is judged where it is
-                        // applied, so the error stands on the application; the
-                        // same default may be static for one application and
-                        // not for another.
-                        errors.push(
+                    match self.static_value(value, &field.ty, &scope, module, &mut default_walk) {
+                        Ok(value) => { constants.insert(field.name.clone(), value); }
+                        Err((why, where_)) => errors.push(
                             Diagnostic::new(format!(
                                 "[E_ATTR_ARGUMENT_NOT_STATIC] the default that `#{name}` on {on} takes for `{}` {why}: a default taken by an attribute is a constant expression without effects (D520).",
                                 field.name
                             ), at)
                             .with_note_at("this application takes the default, which is declared here", where_),
-                        );
+                        ),
                     }
                 }
             }
@@ -604,6 +603,13 @@ impl<'a> TypeCheckCtx<'a> {
                 errors.push(Diagnostic::new(text, *span));
             }
         }
+        if errors.len() != before_application {
+            return None;
+        }
+        let fields = attr.fields.iter().map(|field| {
+            Some((field.name.clone(), constants.remove(&field.name)?))
+        }).collect::<Option<_>>()?;
+        Some(StaticAttributeValue { fields })
     }
 
     fn attribute_type_at(&self, name: &str, at: Span) -> Option<&'a TypeDecl> {
@@ -677,34 +683,31 @@ impl<'a> TypeCheckCtx<'a> {
             .then_some(decl)
     }
 
-    /// D520 §2 item 5 and §3 item 5: why `value`, of the type `declared`,
-    /// has no static value, and where. A record literal is its fields, each
-    /// judged as a value of its own field; the defaults it omits are judged
-    /// the same way, and one met twice along the chain has no value. Every
-    /// other expression is computed by the evaluator of `const fn` (D199).
-    fn static_fault(
+    /// Compute the D520 value once, preserving nominal variant identity and
+    /// sharing the recursively filled defaults of record literals.
+    fn static_value(
         &self,
         value: &Expr,
         declared: &TypeRef,
-        gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         module: &Module,
         walk: &mut DefaultWalk,
-    ) -> Option<(String, Span)> {
+    ) -> Result<std::sync::Arc<StaticAttributeConstant>, (String, Span)> {
         let _file = self.enter_file(value.span.file_id);
-        // A qualified unit variant is already a static value. Use the same
-        // declaration lookup as expression typing so a field or method
-        // reached through a runtime receiver cannot enter this branch.
-        if self.attribute_unit_variant(value, scope).is_some() {
-            return None;
+        let wrap = |kind| std::sync::Arc::new(StaticAttributeConstant {
+            ty: declared.clone(), span: value.span, kind,
+        });
+        if let Some(declaration) = self.attribute_unit_variant(value, scope) {
+            return Ok(wrap(StaticAttributeConstantKind::UnitVariant {
+                declaration: declaration.span, original: value.clone(),
+            }));
         }
         let lit = self.empty_brace_record_view(value).unwrap_or_else(|| value.clone());
         let ExprKind::RecordLit { type_name, fields, .. } = &lit.kind else {
             let mut evaluator = self.static_evaluator(module);
-            return match evaluator.eval(value) {
-                Ok(_) => None,
-                Err(d) => Some((format!("is not a constant expression: {}", self.plain_reason(&d)), d.span)),
-            };
+            return evaluator.eval(value)
+                .map(|value| wrap(StaticAttributeConstantKind::Value(value)))
+                .map_err(|d| (format!("is not a constant expression: {}", self.plain_reason(&d)), d.span));
         };
         let schema = match type_name {
             Some(path) => self.named_lit_schema(path, lit.span).map(|(s, _)| s),
@@ -716,52 +719,51 @@ impl<'a> TypeCheckCtx<'a> {
             },
         };
         let Some(schema) = schema else {
-            return Some(("is not a constant expression".to_string(), lit.span));
+            return Err(("is not a constant expression".to_string(), lit.span));
         };
         if fields.iter().any(|f| f.is_spread) {
-            return Some(("spreads a value, which is not a constant expression".to_string(), lit.span));
+            return Err(("spreads a value, which is not a constant expression".to_string(), lit.span));
         }
+        let mut evaluated = Vec::new();
         for field in fields {
-            // №2656: a field the record does not have, and a field written
-            // short, are not skipped as if they had a static value.
             let Some(decl) = schema.fields.iter().find(|d| d.name == field.name) else {
-                return Some((
+                return Err((
                     format!("has the field `{}`, which `{}` does not have", field.name, schema.display),
                     field.span,
                 ));
             };
             let inner_declared = subst_typeref(&decl.ty, &schema.subst);
-            let Some(inner) = field.value.as_ref() else {
-                // The short form `{ name }` stands for `name: name`: its value
-                // is the name, judged as any other expression of the field.
-                let name = crate::ast::Expr::new(crate::ast::ExprKind::Ident(field.name.clone()), field.span);
-                if let Some(fault) = self.static_fault(&name, &inner_declared, gs, scope, module, walk) {
-                    return Some(fault);
+            let name;
+            let inner = match &field.value {
+                Some(inner) => inner,
+                None => {
+                    name = Expr::new(ExprKind::Ident(field.name.clone()), field.span);
+                    &name
                 }
-                continue;
             };
-            if let Some(fault) = self.static_fault(inner, &inner_declared, gs, scope, module, walk) {
-                return Some(fault);
-            }
+            evaluated.push((field.name.clone(), self.static_value(inner, &inner_declared, scope, module, walk)?));
         }
         for decl in super::record_lit_schema::omitted_defaults(schema.fields, fields).into_iter().flatten() {
-            let key = (schema.display.clone(), decl.name.clone());
             let Some(inner) = &decl.default else { continue };
-            if walk.active.contains(&key) {
-                return Some(("expands the defaults it takes in a cycle".to_string(), inner.span));
-            }
-            if walk.clean.contains(&key) {
+            let ty = subst_typeref(&decl.ty, &schema.subst);
+            let key = (decl.span, format!("{ty:?}"));
+            if let Some(previous) = walk.clean.get(&key) {
+                evaluated.push((decl.name.clone(), previous.clone()));
                 continue;
             }
-            walk.active.push(key.clone());
-            let fault = self.static_fault(inner, &decl.ty, gs, scope, module, walk);
-            walk.active.pop();
-            if fault.is_some() {
-                return fault;
+            if !walk.active.insert(decl.span) {
+                return Err(("expands the defaults it takes in a cycle".to_string(), inner.span));
             }
-            walk.clean.push(key);
+            let computed = self.static_value(inner, &ty, scope, module, walk);
+            walk.active.remove(&decl.span);
+            let computed = computed?;
+            walk.clean.insert(key, computed.clone());
+            evaluated.push((decl.name.clone(), computed));
         }
-        None
+        Ok(wrap(StaticAttributeConstantKind::Record {
+            constructor: type_name.clone(),
+            fields: evaluated,
+        }))
     }
 
     /// The evaluator's reason without its code, in the words of D520: a
@@ -863,9 +865,9 @@ fn health(req int) -> int => req
                 index.read(function, http, StaticAttributeAccess::Required, at).unwrap()
             else { panic!("missing HTTP attribute") };
             let field = |name| &value.fields.iter().find(|(key, _)| key == name).unwrap().1.kind;
-            assert!(matches!(field("path"), ExprKind::StrLit(actual) if actual == path));
-            assert!(matches!(field("method"), ExprKind::StrLit(actual) if actual == "GET"));
-            assert!(matches!(field("cache"), ExprKind::BoolLit(actual) if *actual == cache));
+            assert!(matches!(field("path"), StaticAttributeConstantKind::Value(crate::const_fn_eval::ConstValue::Str(actual)) if actual == path));
+            assert!(matches!(field("method"), StaticAttributeConstantKind::Value(crate::const_fn_eval::ConstValue::Str(actual)) if actual == "GET"));
+            assert!(matches!(field("cache"), StaticAttributeConstantKind::Value(crate::const_fn_eval::ConstValue::Bool(actual)) if *actual == cache));
         }
 
         let error = index.read(health, http, StaticAttributeAccess::Required, at).unwrap_err();
@@ -878,7 +880,7 @@ fn health(req int) -> int => req
         else { panic!("expected repeatable values") };
         assert_eq!(tags.len(), 2);
         for (value, expected) in tags.iter().zip(["first", "second"]) {
-            assert!(matches!(&value.fields[0].1.kind, ExprKind::StrLit(actual) if actual == expected));
+            assert!(matches!(&value.fields[0].1.kind, StaticAttributeConstantKind::Value(crate::const_fn_eval::ConstValue::Str(actual)) if actual == expected));
         }
         assert!(matches!(index.read(health, tag, StaticAttributeAccess::All, at).unwrap(),
                          StaticAttributeRead::All([])));
@@ -886,6 +888,57 @@ fn health(req int) -> int => req
                      .message.contains("E_ATTR_REQUIRES_ALL"));
         assert!(index.read(users, ty("FieldOnly"), StaticAttributeAccess::Presence, at).unwrap_err()
                      .message.contains("E_ATTR_TARGET_MISMATCH"));
+    }
+
+    #[test]
+    fn d528_materializes_nested_and_computed_attribute_values() {
+        let mut module = crate::parser::parse(r#"module descriptors
+type Choice enum First | Second
+
+type Limits {
+    ro count int = 20 + 22
+}
+
+#attr(fn)
+type Config {
+    ro choice Choice = Choice.Second
+    ro left Limits = Limits {}
+    ro right Limits = Limits {}
+}
+
+#config
+fn run() {}
+"#).expect("attribute declarations parse");
+        crate::number_exprs::number_exprs(&mut module);
+        let sig = crate::sig_registry::SigRegistry::build_base(&module);
+        let arena = FnDeclArena::new();
+        let ctx = TypeCheckCtx::build(&module, &arena, &sig);
+        let mut errors = Vec::new();
+        let index = ctx.check_declared_attributes(&module, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        let attr = module.items.iter().find_map(|item| match item {
+            Item::Type(t) if t.name == "Config" => Some(t.span),
+            _ => None,
+        }).unwrap();
+        let run = sig.fn_decls["run"][0].span;
+        let StaticAttributeRead::One(Some(value)) =
+            index.read(run, attr, StaticAttributeAccess::Required, run).unwrap()
+        else {
+            panic!("expected materialized Config attribute");
+        };
+        let field = |name| &value.fields.iter().find(|(key, _)| key == name).unwrap().1.kind;
+        assert!(matches!(field("choice"), StaticAttributeConstantKind::UnitVariant { .. }));
+        let record_count = |name| {
+            let StaticAttributeConstantKind::Record { constructor, fields } = field(name) else {
+                panic!("expected materialized Limits record");
+            };
+            assert_eq!(constructor.as_deref().unwrap(), ["Limits"]);
+            &fields[0].1
+        };
+        let left_count = record_count("left");
+        let right_count = record_count("right");
+        assert!(std::sync::Arc::ptr_eq(left_count, right_count));
+        assert!(matches!(left_count.kind, StaticAttributeConstantKind::Value(crate::const_fn_eval::ConstValue::Int(42))));
     }
 
     #[test]
@@ -924,12 +977,12 @@ export type Http {
         else { panic!("expected repeatable values") };
         assert_eq!(tags.len(), 3);
         for (value, expected) in tags.iter().zip(["first", "second", "third"]) {
-            assert!(matches!(&value.fields[0].1.kind, ExprKind::StrLit(actual) if actual == expected));
+            assert!(matches!(&value.fields[0].1.kind, StaticAttributeConstantKind::Value(crate::const_fn_eval::ConstValue::Str(actual)) if actual == expected));
         }
         let StaticAttributeRead::One(Some(http)) = index.read(function, ty("Http"), StaticAttributeAccess::Required, Span::dummy()).unwrap()
         else { panic!("expected merged attribute") };
-        assert!(matches!(&http.fields[0].1.kind, ExprKind::StrLit(path) if path == "/users"));
-        assert!(matches!(&http.fields[1].1.kind, ExprKind::StrLit(method) if method == "POST"));
+        assert!(matches!(&http.fields[0].1.kind, StaticAttributeConstantKind::Value(crate::const_fn_eval::ConstValue::Str(path)) if path == "/users"));
+        assert!(matches!(&http.fields[1].1.kind, StaticAttributeConstantKind::Value(crate::const_fn_eval::ConstValue::Str(method)) if method == "POST"));
     }
 
 }

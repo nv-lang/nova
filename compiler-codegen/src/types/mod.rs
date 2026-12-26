@@ -38,7 +38,7 @@ pub(crate) use unknown_type_name::PRIMITIVE_TYPE_NAMES;
 use unknown_type_name::STDLIB_PROTOCOL_ALIASES;
 mod record_lit_schema; // #1448/#1096: a record literal against its record's fields
 mod attr_decls; // D520: attributes a library declares, `#attr` and their applications
-pub use attr_decls::{StaticAttributeAccess, StaticAttributeRead, StaticAttributeValue, StaticFunctionAttributes};
+pub use attr_decls::{StaticAttributeAccess, StaticAttributeRead, StaticAttributeValue, StaticAttributeConstant, StaticAttributeConstantKind, StaticFunctionAttributes};
 mod generic_sum; // #1337/#1338: a user generic sum's ctor, payload and expected type
 pub(crate) mod gen_result;
 mod raw_ptr_ops; // #1473: raw-pointer address arithmetic outside unsafe (D216 part 1)
