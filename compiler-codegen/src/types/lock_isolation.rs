@@ -189,7 +189,7 @@ impl SlotContract {
             if matches!(mode, ParamIsolation::Transfer | ParamIsolation::Consume) {
                 match binding {
                     ArgBinding::Positional(i) | ArgBinding::Named(i) => positions.push(i),
-                    ArgBinding::Default | ArgBinding::Variadic(_) => return None,
+                    ArgBinding::Default | ArgBinding::Variadic(_) | ArgBinding::StaticPack(_) => return None,
                 }
             }
         }

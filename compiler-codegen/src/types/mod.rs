@@ -22035,7 +22035,7 @@ impl<'a> TypeCheckCtx<'a> {
             let declared: Vec<usize> = overloads.iter().map(|f| f.params.len()).collect();
             let any_variadic = overloads
                 .iter()
-                .any(|f| f.params.iter().any(|p| p.is_variadic));
+                .any(|f| f.params.iter().any(|p| p.is_variadic || p.is_static_pack));
             let diagnostic = Diagnostic::new(
                 format!(
                     "[E_NO_MATCHING_OVERLOAD] no overload of method `{}` on type `{}` \
@@ -22624,7 +22624,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             _ => return None,
         };
-        if last.is_variadic {
+        if last.is_variadic || last.is_static_pack {
             return None;
         }
         let mut normalized = args.to_vec();
@@ -22796,7 +22796,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 multi.iter().map(|f| f.params.len()).collect();
                             let any_variadic = multi
                                 .iter()
-                                .any(|f| f.params.iter().any(|p| p.is_variadic));
+                                .any(|f| f.params.iter().any(|p| p.is_variadic || p.is_static_pack));
                             errors.push(Diagnostic::new(
                                 format!(
                                     "[E_NO_MATCHING_OVERLOAD] no overload of `{}` {}",
@@ -23131,7 +23131,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 multi.iter().map(|f| f.params.len()).collect();
                             let any_variadic = multi
                                 .iter()
-                                .any(|f| f.params.iter().any(|p| p.is_variadic));
+                                .any(|f| f.params.iter().any(|p| p.is_variadic || p.is_static_pack));
                             errors.push(Diagnostic::new(
                                 format!(
                                     "[E_NO_MATCHING_OVERLOAD] no overload of `{}.{}` {}",
@@ -23772,6 +23772,54 @@ impl<'a> TypeCheckCtx<'a> {
                 // HERE — judge each packed element against the ELEMENT type of
                 // the declared `[]T`, by the same door every other argument
                 // takes.
+                crate::argbind::ArgBinding::StaticPack(indices) => {
+                    let Some(param) = callee.params.get(pi) else { continue };
+                    let template = arg_subst.as_ref().map(|subst| subst_typeref(&param.ty, subst));
+                    let template = template.as_ref().unwrap_or(&param.ty);
+                    let expanded = self.fn_alias_expand(template, 0);
+                    let template = expanded.as_ref().unwrap_or(template);
+                    let mut position_scope = callee_gs.clone();
+                    collect_pack_template_parameters(template, false, &mut position_scope);
+                    let mut shared_subst = arg_subst.clone().unwrap_or_default();
+                    for &index in indices {
+                        let Some(arg) = args.get(index) else { continue };
+                        let expr = arg.expr();
+                        let actual = self.fn_slot_value_type(expr, scope)
+                            .or_else(|| self.infer_expr_type(expr, scope));
+                        let mut subst = shared_subst.clone();
+                        if let Some(actual) = &actual {
+                            if crate::const_fn_trampoline::unify_type(
+                                template, actual, &position_scope, &mut subst,
+                            ).is_ok() {
+                                for (name, value) in &subst {
+                                    if callee_gs.get(name).is_some_and(|param| !is_row_var(param)) {
+                                        shared_subst.insert(name.clone(), value.clone());
+                                    }
+                                }
+                            }
+                        }
+                        let expected = subst_typeref(template, &subst);
+                        match self.assignable(expr, &expected, gs, &position_scope, scope) {
+                            Compat::Bad { found } => errors.push(Diagnostic::new(
+                                format!("[E7301] cannot pass `{found}` as a static pack element of `{}` of type `{}`",
+                                        param.name, typeref_display(&expected)),
+                                expr.span,
+                            ).with_note_at(format!("pack `{}` declared here", param.name), param.span)),
+                            Compat::FnDoor { msg } | Compat::CoerceConflict { msg }
+                            | Compat::OutOfRange { msg } => errors.push(Diagnostic::new(msg, expr.span)
+                                .with_note_at(format!("pack `{}` declared here", param.name), param.span)),
+                            Compat::Narrowing { from, to } => errors.push(Diagnostic::new(
+                                format!("[E_IMPLICIT_NARROWING] static pack element has type `{from}`, expected `{to}`"),
+                                expr.span,
+                            )),
+                            Compat::RecordLit { faults } => errors.extend(
+                                faults.into_iter().map(|(message, span)| Diagnostic::new(message, span)),
+                            ),
+                            Compat::Ok | Compat::Unknown => {}
+                        }
+                    }
+                    continue;
+                }
                 crate::argbind::ArgBinding::Variadic(indices) => {
                     let Some(param) = callee.params.get(pi) else { continue };
                     let packed = arg_subst.as_ref().map(|m| subst_typeref(&param.ty, m));
@@ -48619,6 +48667,51 @@ fn expand_fn_alias<'a>(
     expand_fn_alias(&applied, depth + 1, lookup)
 }
 
+fn collect_pack_template_parameters(
+    ty: &TypeRef,
+    effect_position: bool,
+    scope: &mut GenericScope,
+) {
+    match ty {
+        TypeRef::Named { path, generics, span } => {
+            if let [name] = path.as_slice() {
+                if generics.is_empty() && name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase() {
+                    scope.entry(name.clone()).or_insert_with(|| {
+                        let mut param = GenericParam::unbounded(name.clone(), *span);
+                        param.effects_bound = effect_position;
+                        param
+                    });
+                }
+            }
+            for arg in generics {
+                collect_pack_template_parameters(arg, effect_position, scope);
+            }
+        }
+        TypeRef::Func { params, effects, return_type, .. } => {
+            for param in params {
+                collect_pack_template_parameters(param, false, scope);
+            }
+            for effect in effects {
+                collect_pack_template_parameters(effect, true, scope);
+            }
+            if let Some(result) = return_type {
+                collect_pack_template_parameters(result, false, scope);
+            }
+        }
+        TypeRef::Tuple(items, _) => {
+            for item in items {
+                collect_pack_template_parameters(item, effect_position, scope);
+            }
+        }
+        TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _)
+        | TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _)
+        | TypeRef::Ref(inner, _) | TypeRef::Pointer(inner, _) | TypeRef::Uninit(inner, _) => {
+            collect_pack_template_parameters(inner, effect_position, scope);
+        }
+        _ => {}
+    }
+}
+
 /// Plan 279: the last path segment of an effect entry (`None` for a
 /// non-named entry).
 fn effect_name(e: &TypeRef) -> Option<String> {
@@ -52103,8 +52196,8 @@ fn unwrap_result_err_tuple_names(rt: &TypeRef, self_ty: &str) -> Option<Vec<Opti
 }
 
 fn receiver_arities(params: &[Param]) -> std::ops::RangeInclusive<usize> {
-    let required = params.iter().filter(|p| p.default.is_none() && !p.is_variadic).count();
-    let max = if params.iter().any(|p| p.is_variadic) { usize::MAX } else { params.len() };
+    let required = params.iter().filter(|p| p.default.is_none() && !p.is_variadic && !p.is_static_pack).count();
+    let max = if params.iter().any(|p| p.is_variadic || p.is_static_pack) { usize::MAX } else { params.len() };
     required..=max
 }
 
@@ -67353,9 +67446,9 @@ fn generic_static_receiver(func: &Expr) -> Option<(String, String)> {
 /// strictly trail required params, so a `take_while` from the front is exact).
 fn static_overload_arity_range(fd: &FnDecl) -> (usize, Option<usize>) {
     let required = fd.params.iter()
-        .take_while(|p| p.default.is_none() && !p.is_variadic)
+        .take_while(|p| p.default.is_none() && !p.is_variadic && !p.is_static_pack)
         .count();
-    let max = if fd.params.last().map_or(false, |p| p.is_variadic) {
+    let max = if fd.params.last().is_some_and(|p| p.is_variadic || p.is_static_pack) {
         None
     } else {
         Some(fd.params.len())

@@ -1308,7 +1308,7 @@ impl Body<'_, '_, '_> {
         };
         let unverified_default = slot.named_params.is_some() && slot.method.is_none() && slot.has_isolation();
         if unverified_default || ordered.iter().any(|binding| {
-            matches!(binding, ArgBinding::Default | ArgBinding::Variadic(_))
+            matches!(binding, ArgBinding::Default | ArgBinding::Variadic(_) | ArgBinding::StaticPack(_))
         }) {
             self.forget_unverified_guards(receiver_place, args, locals);
             for (index, binding) in ordered.iter().enumerate() {
@@ -1351,7 +1351,7 @@ impl Body<'_, '_, '_> {
                     }
                     ParamIsolation::Unspecified => retained.extend(&values[*i]),
                 },
-                ArgBinding::Default | ArgBinding::Variadic(_) => return None,
+                ArgBinding::Default | ArgBinding::Variadic(_) | ArgBinding::StaticPack(_) => return None,
             }
         }
         let mut result = retained.clone();
@@ -1518,7 +1518,7 @@ impl Body<'_, '_, '_> {
                         ArgBinding::Positional(i) | ArgBinding::Named(i) => {
                             self.check_transfer(*i, args, &values, locals);
                         }
-                        ArgBinding::Default | ArgBinding::Variadic(_) => {
+                        ArgBinding::Default | ArgBinding::Variadic(_) | ArgBinding::StaticPack(_) => {
                             self.transfer_errors.push(site.span);
                         }
                     }

@@ -25,6 +25,8 @@ pub enum ArgBinding {
     /// Variadic-параметр: собирает `args[indices]` (позиционные/spread,
     /// оставшиеся после regular-параметров). Пустой Vec = пустой пакет.
     Variadic(Vec<usize>),
+    /// D529: preserve every trailing operand as a separate position.
+    StaticPack(Vec<usize>),
 }
 
 impl ArgBinding {
@@ -32,7 +34,7 @@ impl ArgBinding {
     pub(crate) fn supplied<'a>(&self, args: &'a [CallArg]) -> Option<&'a CallArg> {
         match self {
             Self::Positional(i) | Self::Named(i) => args.get(*i),
-            Self::Default | Self::Variadic(_) => None,
+            Self::Default | Self::Variadic(_) | Self::StaticPack(_) => None,
         }
     }
 }
@@ -57,6 +59,7 @@ pub enum BindError {
     TooManyPositional { expected: usize, got: usize, span: Span },
     /// `...spread` в не-variadic позиции.
     SpreadInNonVariadic { span: Span },
+    RuntimeSpreadInStaticPack { span: Span },
 }
 
 impl BindError {
@@ -81,6 +84,8 @@ impl BindError {
                 format!("именованный аргумент `{}` недопустим для variadic-параметра (D102)", name),
             BindError::TooManyPositional { expected, got, .. } =>
                 format!("слишком много позиционных аргументов: ожидалось {}, передано {}", expected, got),
+            BindError::RuntimeSpreadInStaticPack { .. } =>
+                "a runtime vector spread cannot supply a static pack (D529)".to_string(),
             BindError::SpreadInNonVariadic { .. } =>
                 "`...spread` допустим только для variadic-параметра".to_string(),
         }
@@ -94,7 +99,8 @@ impl BindError {
             | BindError::DuplicateParam { span, .. }
             | BindError::NamedForVariadic { span, .. }
             | BindError::TooManyPositional { span, .. }
-            | BindError::SpreadInNonVariadic { span } => *span,
+            | BindError::SpreadInNonVariadic { span }
+            | BindError::RuntimeSpreadInStaticPack { span } => *span,
             BindError::MissingRequired { .. } => Span::dummy(),
         }
     }
@@ -142,7 +148,9 @@ pub fn bind_call_args(
 
     // --- variadic detection: только последний параметр может быть. ---
     let has_variadic = params.last().map_or(false, |p| p.is_variadic);
-    let regular_count = if has_variadic { params.len() - 1 } else { params.len() };
+    let has_static_pack = params.last().is_some_and(|p| p.is_static_pack);
+    let has_tail = has_variadic || has_static_pack;
+    let regular_count = if has_tail { params.len() - 1 } else { params.len() };
 
     // --- Early unknown-named check: каждый именованный аргумент обязан
     // соответствовать имени какого-то параметра. Проверяем ДО missing-
@@ -203,7 +211,7 @@ pub fn bind_call_args(
     }
 
     // --- Шаг 3: variadic-параметр собирает оставшиеся позиционные. ---
-    if has_variadic {
+    if has_tail {
         let variadic_param = &params[params.len() - 1];
         // Named для variadic — запрещено (D102).
         if let Some(ni_pos) = named.iter().position(|&ni| {
@@ -220,7 +228,14 @@ pub fn bind_call_args(
         } else {
             Vec::new()
         };
-        bindings.push(ArgBinding::Variadic(var_indices));
+        if has_static_pack {
+            if let Some(spread) = positional.iter().map(|&i| &args[i]).find(|arg| arg.is_spread()) {
+                return Err(BindError::RuntimeSpreadInStaticPack { span: spread.expr().span });
+            }
+            bindings.push(ArgBinding::StaticPack(var_indices));
+        } else {
+            bindings.push(ArgBinding::Variadic(var_indices));
+        }
     } else {
         // Не variadic: лишние позиционные — ошибка.
         if positional.len() > regular_count {
@@ -297,4 +312,47 @@ fn levenshtein(a: &str, b: &str) -> usize {
         std::mem::swap(&mut prev, &mut curr);
     }
     prev[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ast::{Expr, ExprKind, Item}, parser};
+
+    fn params(src: &str) -> Vec<Param> {
+        let module = parser::parse(src).expect("function declaration");
+        let Item::Fn(fun) = &module.items[0] else { panic!("expected function") };
+        fun.params.clone()
+    }
+
+    fn operand(name: &str) -> Expr {
+        Expr::new(ExprKind::Ident(name.to_string()), Span::dummy())
+    }
+
+    #[test]
+    fn d529_static_pack_keeps_source_positions() {
+        let params = params("fn example(first T, rest ...U) -> int => 0\n");
+        let args = ["head", "str_arg", "bool_arg"].map(|name| CallArg::Item(operand(name)));
+        assert_eq!(
+            bind_call_args(&params, &args).unwrap(),
+            [ArgBinding::Positional(0), ArgBinding::StaticPack(vec![1, 2])]
+        );
+        assert_eq!(
+            bind_call_args(&params, &args[..1]).unwrap(),
+            [ArgBinding::Positional(0), ArgBinding::StaticPack(vec![])]
+        );
+    }
+
+    #[test]
+    fn d529_runtime_spread_keeps_its_d69_meaning() {
+        let spread = [CallArg::Spread(operand("values"))];
+        assert!(matches!(
+            bind_call_args(&params("fn packs(rest ...U) -> int => 0\n"), &spread),
+            Err(BindError::RuntimeSpreadInStaticPack { .. })
+        ));
+        assert_eq!(
+            bind_call_args(&params("fn vector(...rest []T) -> int => 0\n"), &spread).unwrap(),
+            [ArgBinding::Variadic(vec![0])]
+        );
+    }
 }
