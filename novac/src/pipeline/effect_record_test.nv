@@ -443,3 +443,100 @@ test "a Result error with nested imported variants requires all payload layouts"
     ro (bad, out) = compile_to_c(src, incomplete)
     assert(bad.len() > 0 && out == "" && !messages(bad).contains("internal compiler error"), messages(bad))
 }
+
+/// The handler-factory shape of L099 (`examples/real_world/orm_decorators.nv`,
+/// `fn capturing_handler(mut log []CapturedQuery) -> Effect[Db]`): a handler
+/// that leaves its function, capturing a parameter of that function. The
+/// oracle heap-promotes a `mut` capture there (plan 274.11 E.5); novac has
+/// no box (D61), so it takes Keep the handler inline.
+fn l099_capture_decls() -> str {
+    "type Knob effect { fn adjust(step int) -> int\n fn ask() -> bool }\n\
+ type Row { n int }\n"
+}
+
+test "L099: a returned handler captures a `ro` parameter by copy, never by address" {
+    ro src = "${l099_capture_decls()}fn dial(base int) -> Effect[Knob] => effect Knob {\n\
+ ask() -> bool => base > 0\n\
+}\n\
+fn main() Io -> () {\n\
+ ro h = dial(3)\n\
+ with Knob = h { println(Knob.adjust(4)) }\n\
+}\n"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    // D474 case 3: the context is filled with the formal's VALUE.
+    assert(c.contains("->base = base;"), c)
+    assert(!c.contains("->base = &"), c)
+}
+
+test "L099: a returned handler refuses a `mut` handle parameter in every leaving position" {
+    // A record `mut` parameter is the handle itself: no storage of
+    // its own to address, so the arrow body, the block tail and an explicit
+    // `return` each refuse it, and no C is written.
+    ro bodies = []str.of(
+        "fn capturing(mut row Row) -> Effect[Knob] => effect Knob { ask() -> bool => row.n > 0 }\n",
+        "fn capturing(mut row Row) -> Effect[Knob] {\n effect Knob { ask() -> bool => row.n > 0 }\n}\n",
+        "fn capturing(mut row Row) -> Effect[Knob] {\n return effect Knob { ask() -> bool => row.n > 0 }\n}\n")
+    for body in bodies {
+        ro (ds, c) = compile_to_c("${l099_capture_decls()}${body}fn main() Io -> () {}\n", std_decls())
+        assert(ds.len() == 1, messages(ds))
+        assert(c == "", c)
+        assert(ds[0].message.contains("captures the `mut` parameter `row` by address"), ds[0].message)
+        assert(ds[0].message.contains("Keep the handler inline"), ds[0].message)
+    }
+}
+
+test "L099: a handler leaving its function refuses a `mut` value parameter, held or returned" {
+    // `mut n int` is the caller's storage: sound while the handler stays in
+    // the frame, and not a life a handler VALUE carries. The last body is
+    // the held one (`ro h = effect ...`, binds.nv): the same door, so the
+    // text names the value, not the `return`.
+    ro bodies = []str.of(
+        "fn make(mut n int) -> Effect[Knob] => effect Knob { ask() -> bool => n > 0 }\n",
+        "fn make(mut n int) -> Effect[Knob] {\n effect Knob { ask() -> bool => n > 0 }\n}\n",
+        "fn make(mut n int) -> Effect[Knob] {\n return effect Knob { ask() -> bool => n > 0 }\n}\n",
+        "fn make(mut n int) -> () {\n ro h = effect Knob { ask() -> bool => n > 0 }\n}\n")
+    for body in bodies {
+        ro (ds, c) = compile_to_c("${l099_capture_decls()}${body}fn main() Io -> () {}\n", std_decls())
+        assert(ds.len() == 1, messages(ds))
+        assert(c == "", c)
+        assert(ds[0].message.contains("handler value captures the `mut` parameter `n`"), ds[0].message)
+        assert(ds[0].message.contains("Keep the handler inline"), ds[0].message)
+    }
+}
+
+test "L099: a slice parameter cannot escape through a handler result" {
+    mut shell = std_decls()
+    shell.push("module std.v\nexport type Vec[T] { data *mut T, n int }\n")
+    ro body = "fn probe(l []int) -> bool => true\nfn capturing(mut log []int) -> Effect[Knob] => effect Knob { ask() -> bool => probe(log) }\n"
+    ro (ds, c) = compile_to_c("${l099_capture_decls()}${body}fn main() Io -> () {}\n", shell)
+    assert(ds.len() == 1 && c == "", messages(ds))
+    assert(ds[0].message.contains("captures the `mut` parameter `log` by address"), ds[0].message)
+}
+
+test "L099: inline handlers can borrow the parameter slot for the dynamic extent of with" {
+    ro decls = "type Dial effect { fn ask(x int) -> bool }\n type Row { n int }\n"
+    for handler in []str.of("|x| { row.n > x }", "effect Dial { ask(x) -> bool => row.n > x }") {
+        ro handle = "fn local(mut row Row) Io {\n with Dial = ${handler} { println(Dial.ask(1)) }\n}\n"
+        ro (ds, c) = compile_to_c("${decls}${handle}fn main() Io {\n mut row Row = { n: 5 }\n local(row)\n}", std_decls())
+        assert(ds.len() == 0, messages(ds))
+        assert(c.contains("->row = &row;"), c)
+        assert(c.contains("** row;"), c)
+    }
+}
+
+test "L099: a local shadowing the parameter is the old boundary, not the parameter's" {
+    // `@is_param_capture` reads the row, not the name: the capture binds the
+    // LOCAL above the seal, so the pre-existing text answers -- an address
+    // into this frame -- and neither parameter text does.
+    ro bodies = []str.of(
+        "fn capturing(mut row Row) -> Effect[Knob] {\n mut row Row = { n: 1 }\n effect Knob { ask() -> bool => row.n > 0 }\n}\n",
+        "fn capturing(mut n int) -> Effect[Knob] {\n mut n = 1\n return effect Knob { ask() -> bool => n > 0 }\n}\n")
+    for body in bodies {
+        ro (ds, c) = compile_to_c("${l099_capture_decls()}${body}fn main() Io -> () {}\n", std_decls())
+        assert(ds.len() == 1, messages(ds))
+        assert(c == "", c)
+        assert(ds[0].message.contains("captures no `mut` binding"), ds[0].message)
+        assert(!ds[0].message.contains("`mut` parameter"), ds[0].message)
+    }
+}

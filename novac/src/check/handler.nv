@@ -662,7 +662,13 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
 fn Checker mut @handler_can_escape(lit Node) -> bool {
     for c in @chan.captures_of(lit.id_of()) {
         if c.by_ref {
-            @report_first_leaf_of([]Node.of(lit), HANDLER_LIT_POSITION_MSG)
+            mut reason = HANDLER_LIT_POSITION_MSG
+            if c.bind_row >= 0 && c.bind_row < @scope.params_end {
+                reason = "${HANDLER_LIT_POSITION_MSG}. This handler value captures the `mut` parameter `${c.name}` by address. Keep the handler inline with `with` until shared capture storage is supported."
+            } else {
+                // A local capture has the lifetime described by the general refusal.
+            }
+            @report_first_leaf_of([]Node.of(lit), reason)
             return false
         }
     }
