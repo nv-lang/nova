@@ -13,7 +13,7 @@
 // novac/src/pipeline/derive_serde_test.nv -- the derived `@serialize` text.
 
 module novac.pipeline
-import ../sem.{InteropTable}
+import ../sem.{InteropTable, EmbedTable}
 import ../check.{derive_serialize_text}
 import ../parse.{parse}
 
@@ -83,4 +83,509 @@ test "nothing is derived without the gate, for the author's own method (D77), or
     assert(derived_of(prog_of(own)) == "", "D77: the author's method wins")
     assert(derived_of(prog_of("#impl(Serialize)\ntype Bx[T] {\n    v T\n}")) == "", "generic")
     assert(derived_of(prog_of("#impl(Serialize)\ntype Row int")) == "", "newtype")
+}
+
+fn deserialized_of(decl str) -> str {
+    ro src = prog_of("import std.encoding.serde.{Deserialize}\n${decl}")
+    front(src, parse_decls(deserialize_decls()), InteropTable.new(), EmbedTable.new()).derived.text
+}
+
+test "Deserialize emits a static record constructor with keyed reads and unknown-field rejection" {
+    ro got = deserialized_of("#impl(Deserialize)\ntype Todo value { ro id int, ro title str, ro done bool }")
+    assert(got.contains("fn Todo.deserialize[D Deserializer](mut d D) -> Result[Todo, DeError]"))
+    assert(got.contains("d.map_keys()?"))
+    assert(got.contains("UnknownField(wire_key)"))
+    assert(got.contains("mut cursor_0 = d.enter_field(\"id\")?\n    ro field_0 = cursor_0.deser_int()?"))
+    assert(got.contains("ro field_1 = cursor_1.deser_str()?"))
+    assert(got.contains("ro field_2 = cursor_2.deser_bool()?"))
+    assert(got.contains("Ok(Todo { id: field_0, title: field_1, done: field_2 })"))
+    assert(deserialized_of("#impl(Deserialize)\ntype Todo value { ro id char }") == "")
+}
+
+test "D341 emits Serialize and Deserialize together for a value record" {
+    ro got = deserialized_of("#impl(Serialize + Deserialize)\ntype Input value { ro n int }")
+    assert(got.contains("fn Input @serialize["))
+    assert(got.contains("fn Input.deserialize["))
+}
+
+test "Deserialize checks both signed bounds before narrowing and reads full-width signed values directly" {
+    ro got = deserialized_of("#impl(Deserialize)\ntype Signed { a i8, b i16, c i32, d i64, e int }")
+    assert(got.contains("field_0_raw < -128 || field_0_raw > 127"))
+    assert(got.contains("field_1_raw < -32768 || field_1_raw > 32767"))
+    assert(got.contains("field_2_raw < -2147483648 || field_2_raw > 2147483647"))
+    assert(got.contains("OutOfRange(field_2_raw.to_str()))) }\n    ro field_2 = field_2_raw as i32"))
+    assert(got.contains("ro field_3_raw = cursor_3.deser_int()?\n    ro field_3 = field_3_raw as i64"))
+    assert(got.contains("ro field_4 = cursor_4.deser_int()?"))
+}
+
+test "Deserialize reads absent or null Option and refuses non-string map keys" {
+    ro got = deserialized_of("#impl(Deserialize)\ntype Input { value Option[int], bytes []u8 }")
+    assert(got.contains("d.enter_field_or_null(\"value\")?"))
+    assert(got.contains("match cursor_0.is_null()?"))
+    assert(got.contains("true => None"))
+    assert(got.contains("Some(field_0_inner)"))
+    assert(got.contains("cursor_1.deser_bytes()?"))
+    assert(deserialized_of("#impl(Deserialize)\ntype Input { value HashMap[int, str] }") == "")
+}
+
+test "Deserialize respects a static author method, but an instance method does not replace it" {
+    ro decl = "#impl(Deserialize)\ntype Input { n int }\n"
+    assert(deserialized_of("${decl}fn Input.deserialize(n int) -> Input => Input { n }") == "")
+    assert(deserialized_of("${decl}fn Input @deserialize() -> int => @n").contains("fn Input.deserialize["))
+    assert(deserialized_of("type Input { n int }") == "")
+    assert(deserialized_of("#impl(Deserialize)\ntype Input(int)") == "")
+}
+
+test "D341 rejects a Deserialize attribute when no method is emitted for a protocol" {
+    for shape in []str.of("protocol { @read() -> int }", "(int)") {
+        ro decl = "#impl(Deserialize)\ntype Input ${shape}"
+        ro src = prog_of("import std.encoding.serde.{Deserialize}\n${decl}")
+        ro decls = deserialize_decls()
+        assert(front(src, parse_decls(decls), InteropTable.new(), EmbedTable.new()).derived.text == "")
+        ro ds = compile(src, decls)
+        assert(messages(ds).contains("#impl"), messages(ds))
+    }
+}
+
+test "D342 reads optional bytes inline" {
+    ro got = deserialized_of("#impl(Deserialize)\ntype Input { bytes Option[[]u8] }")
+    assert(got.contains("match cursor_0.is_null()?"))
+    assert(got.contains("cursor_0.deser_bytes()?"))
+}
+
+test "Deserialize diagnoses an unsupported field at its declaration" {
+    ro key = "str"
+    for field_type in []str.of("char", "[]char", "HashMap[int, str]", "[][]u8", "HashMap[${key}, []u8]") {
+        ro decl = "#impl(Deserialize)\ntype Input {\n    bad ${field_type}\n}"
+        ro src = prog_of("import std.encoding.serde.{Deserialize}\n${decl}")
+        ro ds = compile(src, deserialize_decls())
+        assert(messages(ds).contains("field `bad`"))
+        assert(messages(ds).contains("does not implement `Deserialize`"))
+    }
+}
+
+fn foreign_result_decl() -> str =>
+    "module other\nexport type Result[T, E] enum OtherOk(T) | OtherErr(E)\n"
+
+fn deserialize_decls_with(contract str, int_result str = "int",
+                          cursor_result str = "Result", foreign_result bool = false,
+                          cursor_export str = "export ", serde_home str = "std.encoding.serde",
+                          vec_home str = "") -> []str {
+    mut decls = std_decls()
+    decls.push("${vec_home}export type Vec[T] { n int }\nfn str @equal(other str) -> bool => true\n")
+    decls.push("module prelude.core\nexport type Result[T, E] enum Ok(T) | Err(E)\n")
+    if foreign_result { decls.push(foreign_result_decl()) }
+    decls.push(lines([]str.of(
+        "module ${serde_home}\n",
+        if foreign_result { "import other\n" } else { "" },
+        "export type Option[T] enum Some(T) | None\n",
+        "export type HashMap[K, V] { key K, value V }\n",
+        "export type DeErrorKind enum | UnknownField(str) | OutOfRange(str)\n",
+        "export type DeError value { kind DeErrorKind }\n",
+        "export fn int @to_str() -> str => \"\"\n",
+        "export fn DeError.new(kind DeErrorKind) -> DeError => DeError { kind }\n",
+        "${cursor_export}type Deserializer protocol {\n",
+        "    mut @deser_bool() -> Result[bool, DeError]\n",
+        "    mut @deser_int() -> ${cursor_result}[${int_result}, DeError]\n",
+        "    mut @deser_uint() -> Result[u64, DeError]\n",
+        "    mut @deser_float() -> Result[f64, DeError]\n",
+        "    mut @deser_str() -> Result[str, DeError]\n",
+        "    mut @deser_bytes() -> Result[[]u8, DeError]\n",
+        "    mut @is_null() -> Result[bool, DeError]\n",
+        "    mut @is_str() -> Result[bool, DeError]\n",
+        "    mut @enter_field(key str) -> Result[Self, DeError]\n",
+        "    mut @enter_field_or_null(key str) -> Result[Self, DeError]\n",
+        "    mut @has_field (key str) -> Result[bool, DeError]\n",
+        "    mut @seq_len() -> Result[int, DeError]\n",
+        "    mut @enter_index(i int) -> Result[Self, DeError]\n",
+        "    mut @map_keys() -> Result[[]str, DeError]\n",
+        "    mut @enter_key(key str) -> Result[Self, DeError]\n",
+        "}\n",
+        "export type Deserialize protocol { ${contract} }\n")))
+    decls
+}
+
+fn deserialize_decls(vec_decoder bool = true, map_decoder bool = true, option_decoder bool = false) -> []str {
+    ro key = "str"
+    mut decls = deserialize_decls_with(".deserialize[D Deserializer](mut d D) -> Result[Self, DeError]")
+    ro fail = "Err(DeError.new(UnknownField(\"fixture\")))"
+    mut serde = lines([]str.of(decls[decls.len() - 1],
+        "\nfn int.deserialize[D Deserializer](mut d D) -> Result[int, DeError] => d.deser_int()\n",
+        "fn i8.deserialize[D Deserializer](mut d D) -> Result[i8, DeError] => ${fail}\n",
+        "fn u8.deserialize[D Deserializer](mut d D) -> Result[u8, DeError] => ${fail}\n"))
+    if vec_decoder {
+        serde = "${serde}\nfn[T Deserialize] []T.deserialize[D Deserializer](mut d D) -> Result[[]T, DeError] => ${fail}\n"
+    }
+    if map_decoder {
+        serde = lines([]str.of(serde, "\nfn HashMap[${key}, V Deserialize].deserialize[D Deserializer](mut d D)",
+            " -> Result[HashMap[${key}, V], DeError] => ${fail}\n"))
+    }
+    if option_decoder {
+        serde = lines([]str.of(serde, "\nfn Option[T Deserialize].deserialize[D Deserializer](mut d D)",
+            " -> Result[Option[T], DeError] => ${fail}\n"))
+    }
+    decls[decls.len() - 1] = serde
+    decls
+}
+
+fn deserialize_cursor_source() -> str {
+    lines([]str.of(
+        "import std.encoding.serde.{Deserialize, DeError}\n",
+        "type Cursor value { n int }\n",
+        "fn Cursor mut @deser_int() -> Result[int, DeError] => Ok(@n)\n",
+        "fn Cursor mut @enter_field(key str) -> Result[Cursor, DeError] => Ok(Cursor { n: @n })\n",
+        "fn Cursor mut @map_keys() -> Result[[]str, DeError] => Ok([]str.of(\"a\", \"b\", \"c\", \"d\"))\n",
+        "fn Cursor mut @deser_bool() -> Result[bool, DeError] => Ok(false)\n",
+        "fn Cursor mut @deser_uint() -> Result[u64, DeError] => Ok(0 as u64)\n",
+        "fn Cursor mut @deser_float() -> Result[f64, DeError] => Ok(0.0)\n",
+        "fn Cursor mut @deser_str() -> Result[str, DeError] => Ok(\"\")\n",
+        "fn Cursor mut @deser_bytes() -> Result[[]u8, DeError] => Ok([]u8.new())\n",
+        "fn Cursor mut @is_null() -> Result[bool, DeError] => Ok(false)\n",
+        "fn Cursor mut @is_str() -> Result[bool, DeError] => Ok(false)\n",
+        "fn Cursor mut @enter_field_or_null(key str) -> Result[Cursor, DeError] => Ok(Cursor { n: @n })\n",
+        "fn Cursor mut @has_field (key str) -> Result[bool, DeError] => Ok(true)\n",
+        "fn Cursor mut @seq_len() -> Result[int, DeError] => Ok(0)\n",
+        "fn Cursor mut @enter_index(i int) -> Result[Cursor, DeError] => Ok(Cursor { n: @n })\n",
+        "fn Cursor mut @enter_key(key str) -> Result[Cursor, DeError] => Ok(Cursor { n: @n })\n"))
+}
+
+fn deserialize_cursor_program(fields str) -> str {
+    lines([]str.of(
+        deserialize_cursor_source(),
+        "#impl(Deserialize)\ntype Input value { ${fields} }\n",
+        "fn main() {\n",
+        "    mut cur = Cursor { n: 1 }\n",
+        "    ro decoded = Input.deserialize(cur)\n",
+        "    match decoded { Ok(v) => println(v.d), Err(_) => println(0) }\n",
+        "}\n"))
+}
+
+test "D341 type-checks an instantiated derived constructor including signed reads" {
+    ro src = deserialize_cursor_program("ro a i8, ro b i16, ro c i32, ro d int")
+    ro ds = compile(src, deserialize_decls())
+    assert(ds.len() == 0, messages(ds))
+}
+
+test "D341 type-checks an instantiated derived constructor with both containers" {
+    ro key = "str"
+    ro src = deserialize_cursor_program("ro d int, ro xs []int, ro map HashMap[${key}, int]")
+    ro decls = deserialize_decls()
+    ro missing = compile(src, decls)
+    assert(missing.len() == 1 && messages(missing).contains("no `Result` instance"), messages(missing))
+    mut shell = described_surface(decls)
+    shell.add_body("NovaRes_Nova_HashMap____nova_str__nova_int_p_NovaValue_DeError")
+    ro ds = compile_with(src, parse_decls(decls), shell)
+    assert(ds.len() == 0, messages(ds))
+}
+
+test "D341 type-checks containers of narrow signed elements" {
+    ro key = "str"
+    ro src = deserialize_cursor_program("ro d int, ro xs []i8, ro map HashMap[${key}, i8]")
+    ro decls = deserialize_decls()
+    ro parsed = parse_decls(decls)
+    ro derived = front(src, parsed, InteropTable.new(), EmbedTable.new()).derived.text
+    assert(derived.contains("Vec[i8].deserialize(cursor_1)?"), derived)
+    assert(derived.contains("HashMap[${key}, i8].deserialize(cursor_2)?"), derived)
+    mut shell = described_surface(decls)
+    shell.add_body("NovaRes_Nova_Vec____int8_t_p_NovaValue_DeError")
+    shell.add_body("NovaRes_Nova_HashMap____nova_str__int8_t_p_NovaValue_DeError")
+    ro ds = compile_with(src, parsed, shell)
+    assert(ds.len() == 0, messages(ds))
+}
+
+test "D341 refuses substituted contracts even under the canonical module name" {
+    ro decl = "#impl(Deserialize)\ntype Input value { ro n int }"
+    ro src = prog_of("import std.encoding.serde.{Deserialize}\n${decl}")
+    for contract in []str.of(".deserialize(mut d int) -> int",
+        ".deserialize[D Deserializer](mut d D) -> Result[int, DeError]",
+        ".deserialize[D Deserializer](mut d int) -> Result[Self, DeError]",
+        ".deserialize[D Deserializer + Display](mut d D) -> Result[Self, DeError]") {
+        ro fake = deserialize_decls_with(contract)
+        assert(front(src, parse_decls(fake), InteropTable.new(), EmbedTable.new()).derived.text == "")
+        assert(compile(src, fake).len() > 0)
+    }
+    ro wrong_cursor = deserialize_decls_with(
+        ".deserialize[D Deserializer](mut d D) -> Result[Self, DeError]", int_result: "str")
+    assert(front(src, parse_decls(wrong_cursor), InteropTable.new(), EmbedTable.new()).derived.text == "")
+    assert(messages(compile(src, wrong_cursor)).contains("E_IMPL_MISSING_METHODS"))
+    ro real = front(src, parse_decls(deserialize_decls()), InteropTable.new(), EmbedTable.new())
+    assert(real.derived.text.contains("fn Input.deserialize["))
+    ro local = "type Deserialize protocol { .deserialize() -> int }\n"
+    ro parsed = parse_decls(deserialize_decls())
+    assert(front(prog_of("${local}${decl}"), parsed, InteropTable.new(), EmbedTable.new()).derived.text == "")
+    assert(front(prog_of(decl), parse_decls(std_decls()), InteropTable.new(), EmbedTable.new()).derived.text == "")
+}
+
+test "D341 derives through a valid nested record and rejects an invalid or mismatched nested method" {
+    ro outer = "#impl(Deserialize)\ntype Outer { child Inner }"
+    ro valid = "#impl(Deserialize)\ntype Inner { n int }"
+    assert(deserialized_of("${valid}\n${outer}").contains("Inner.deserialize(cursor_0)?"))
+    ro invalid = "#impl(Deserialize)\ntype Inner { n char }"
+    ro wrong = "type Inner { n int }\nfn Inner.deserialize(n int) -> Inner => Inner { n }"
+    for inner in []str.of(invalid, wrong) {
+        assert(deserialized_of("${inner}\n${outer}") == "")
+        ro src = prog_of("import std.encoding.serde.{Deserialize}\n${inner}\n${outer}")
+        assert(messages(compile(src, deserialize_decls())).contains("field `child` (type `Inner`)"))
+    }
+}
+
+test "D341 requires a decoder for a container even when its element is supported" {
+    ro key = "str"
+    ro src = prog_of("import std.encoding.serde.{Deserialize}\n#impl(Deserialize)\ntype Input { xs []int, map HashMap[${key}, int] }")
+    for field in []str.of("xs", "map") {
+        ro decls = deserialize_decls(vec_decoder: field != "xs", map_decoder: field != "map")
+        assert(front(src, parse_decls(decls), InteropTable.new(), EmbedTable.new()).derived.text == "")
+        assert(messages(compile(src, decls)).contains("field `${field}`"))
+    }
+    assert(deserialized_of("#impl(Deserialize)\ntype Input { xs []char }") == "")
+    assert(deserialized_of("#impl(Deserialize)\ntype Input { map HashMap[${key}, char] }") == "")
+}
+
+test "D341 resolves an imported cursor bound in the nested decoder's file" {
+    ro src = prog_of(lines([]str.of(
+        "import std.encoding.serde.{Deserialize}\nimport records.{Inner}\n",
+        "#impl(Deserialize)\ntype Outer { child Inner }")))
+    for home in []str.of("std.encoding.serde", "other") {
+        mut decls = deserialize_decls()
+        decls.push("module other\nexport type Deserializer protocol { @read() -> int }\n")
+        decls.push(lines([]str.of(
+            "module records\nimport std.encoding.serde.{DeError}\nimport ${home}.{Deserializer}\n",
+            "export type Inner { n int }\n",
+            "export fn Inner.deserialize[D Deserializer](mut d D) -> Result[Inner, DeError]",
+            " => Ok(Inner { n: 1 })\n")))
+        ro derived = front(src, parse_decls(decls), InteropTable.new(), EmbedTable.new()).derived.text
+        if home == "other" {
+            assert(derived == "")
+            assert(messages(compile(src, decls)).contains("field `child`"))
+        } else {
+            assert(derived.contains("Inner.deserialize(cursor_0)?"), derived)
+        }
+    }
+}
+
+test "D341 requires the canonical cursor contract to be exported" {
+    ro src = prog_of("import std.encoding.serde.{Deserialize}\n#impl(Deserialize)\ntype Input { n int }")
+    ro contract = ".deserialize[D Deserializer](mut d D) -> Result[Self, DeError]"
+    for visibility in []str.of("export ", "") {
+        ro decls = deserialize_decls_with(contract, cursor_export: visibility)
+        ro derived = front(src, parse_decls(decls), InteropTable.new(), EmbedTable.new()).derived.text
+        if visibility == "" {
+            assert(derived == "", derived)
+            assert(messages(compile(src, decls)).contains("E_IMPL_MISSING_METHODS"))
+        } else {
+            assert(derived.contains("fn Input.deserialize["), derived)
+        }
+    }
+}
+
+test "D341 rejects additional effects on an explicit record decoder" {
+    ro src = prog_of(lines([]str.of(
+        "import std.encoding.serde.{Deserialize, Deserializer, DeError}\n",
+        "#impl(Deserialize)\ntype Input { n int }\n",
+        "fn Input.deserialize[D Deserializer](mut d D) Io -> Result[Input, DeError] => Ok(Input { n: 1 })")))
+    ro ds = compile(src, deserialize_decls())
+    for d in ds {
+        if d.message.contains("E_IMPL_WRONG_SIGNATURE") &&
+            d.message.contains("requires an effect-free decoder") { return }
+    }
+    assert(false, messages(ds))
+}
+
+test "D341 rejects foreign Result in protocol and cursor contracts" {
+    ro src = prog_of("import std.encoding.serde.{Deserialize}\n#impl(Deserialize)\ntype Input { n int }")
+    ro method = ".deserialize[D Deserializer](mut d D) -> "
+    ro canonical = "${method}Result[Self, DeError]"
+    ro wrong_protocol = deserialize_decls_with("${method}other.Result[Self, DeError]", foreign_result: true)
+    ro wrong_cursor = deserialize_decls_with(canonical, cursor_result: "other.Result", foreign_result: true)
+    for i in 0..2 {
+        ro decls = if i == 0 { wrong_protocol } else { wrong_cursor }
+        assert(front(src, parse_decls(decls), InteropTable.new(), EmbedTable.new()).derived.text == "")
+        assert(messages(compile(src, decls)).contains("E_IMPL_MISSING_METHODS"))
+    }
+}
+
+test "D341 rejects foreign Result in explicit and nested decoders" {
+    ro imports = "import std.encoding.serde.{Deserialize, Deserializer, DeError}\n"
+    ro foreign_import = "import other\n"
+    ro opt_in = "#impl(Deserialize)\n"
+    ro shape = "type Inner { n int }\n"
+    ro method = "fn Inner.deserialize[D Deserializer](mut d D) -> "
+    ro owner = "[Inner, DeError]"
+    ro value = "(Inner { n: 1 })\n"
+    ro valid = "${shape}${method}Result${owner} => Ok${value}"
+    ro wrong = "${shape}${method}other.Result${owner} => OtherOk${value}"
+    ro outer = "${opt_in}type Outer { child Inner }"
+    mut decls = deserialize_decls()
+    ro parsed = parse_decls(decls)
+    ro good = front(prog_of("${imports}${valid}${outer}"), parsed, InteropTable.new(), EmbedTable.new())
+    assert(good.derived.text.contains("Inner.deserialize(cursor_0)?"))
+    decls.push(foreign_result_decl())
+    ro bad = prog_of("${imports}${foreign_import}${wrong}${outer}")
+    assert(front(bad, parse_decls(decls), InteropTable.new(), EmbedTable.new()).derived.text == "")
+    assert(messages(compile(bad, decls)).contains("field `child`"))
+    ro explicit = messages(compile(prog_of("${imports}${foreign_import}${opt_in}${wrong}"), decls))
+    assert(explicit.contains("E_IMPL_WRONG_SIGNATURE") && explicit.contains("requires Result[Self, DeError]"), explicit)
+}
+
+test "D341 requires a static Option decoder only for the container element" {
+    ro head = "import std.encoding.serde.{Deserialize}\n#impl(Deserialize)\ntype Input"
+    ro direct = prog_of("${head} { n Option[int] }")
+    ro nested = prog_of("${head} { xs []Option[int] }")
+    ro without = deserialize_decls()
+    ro without_parsed = parse_decls(without)
+    ro inline = front(direct, without_parsed, InteropTable.new(), EmbedTable.new()).derived.text
+    assert(inline.contains("enter_field_or_null"), inline)
+    assert(front(nested, without_parsed, InteropTable.new(), EmbedTable.new()).derived.text == "")
+    assert(messages(compile(nested, without)).contains("field `xs`"))
+    ro with_parsed = parse_decls(deserialize_decls(option_decoder: true))
+    ro derived = front(nested, with_parsed, InteropTable.new(), EmbedTable.new()).derived.text
+    assert(derived.contains("Vec[Option[int]].deserialize(cursor_0)?"), derived)
+    assert(front(direct, with_parsed, InteropTable.new(), EmbedTable.new()).derived.text == inline)
+}
+
+test "D341 ordinary bounds recognize a compatible static record decoder" {
+    for mode in []str.of("mut ", "") {
+        ro src = lines([]str.of(
+            "import std.encoding.serde.{Deserialize, Deserializer, DeError}\n",
+            "type Input value { n int }\n",
+            "fn Input.deserialize[D Deserializer](${mode}d D) -> Result[Input, DeError] => Ok(Input { n: 1 })\n",
+            "fn take[T Deserialize](x T) -> int => 1\n",
+            "fn main() { ro n = take(Input { n: 0 }) }\n"))
+        ro ds = compile(src, deserialize_decls())
+        if mode == "" {
+            assert(messages(ds).contains("E_BOUND_NOT_SATISFIED"), messages(ds))
+        } else {
+            assert(ds.len() == 0, messages(ds))
+        }
+    }
+}
+
+test "D341 same-spelled bounds select the callee's protocol" {
+    mut decls = deserialize_decls()
+    decls.push(lines([]str.of(
+        "module serde_consumer\n",
+        "import std.encoding.serde.{Deserialize}\n",
+        "export fn take_serde[T Deserialize](x T) -> int => 1\n")))
+    decls.push(lines([]str.of(
+        "module size_consumer\n",
+        "type Deserialize protocol { @size() -> int }\n",
+        "export fn take_sized[T Deserialize](x T) -> int => 1\n")))
+    ro src = lines([]str.of(
+        "import std.encoding.serde.{Deserializer, DeError}\n",
+        "import serde_consumer.{take_serde}\n",
+        "import size_consumer.{take_sized}\n",
+        "type Input value { n int }\n",
+        "fn Input.deserialize[D Deserializer](mut d D) -> Result[Input, DeError] => Ok(Input { n: 1 })\n"))
+    ro serde = "ro n = take_serde(Input { n: 0 })"
+    ro sized = "ro m = take_sized(Input { n: 0 })"
+    ro good = messages(compile("${src}fn main() { ${serde} }", decls))
+    assert(good == "", good)
+    ro bad = messages(compile("${src}fn main() { ${sized} }", decls))
+    assert(bad.contains("E_BOUND_NOT_SATISFIED") && bad.contains("take_sized") && bad.contains("size()"), bad)
+    ro size_method = "fn Input @size() -> int => @n\n"
+    ro both = messages(compile("${src}${size_method}fn main() {\n ${serde}\n ${sized}\n }", decls))
+    assert(both == "", both)
+}
+
+test "D341 ordinary bounds recognize a Deserialize import alias" {
+    mut decls = deserialize_decls()
+    decls.push(lines([]str.of(
+        "module alias_consumer\n",
+        "import std.encoding.serde.{Deserialize as Decode}\n",
+        "export fn take[T Decode](x T) -> int => 1\n")))
+    ro src = lines([]str.of(
+        "import std.encoding.serde.{Deserializer, DeError}\n",
+        "import alias_consumer.{take}\n",
+        "type Input value { n int }\n"))
+    ro decoder = "fn Input.deserialize[D Deserializer](mut d D) -> Result[Input, DeError] => Ok(Input { n: 1 })\n"
+    ro main = "fn main() { ro n = take(Input { n: 0 }) }"
+    ro good = messages(compile("${src}${decoder}${main}", decls))
+    assert(good == "", good)
+    ro bad = messages(compile("${src}${main}", decls))
+    assert(bad.contains("E_BOUND_NOT_SATISFIED") && bad.contains("Decode") && bad.contains("deserialize"), bad)
+}
+
+test "D341 avoids capturing a local Deserializer protocol" {
+    ro src = prog_of(lines([]str.of(
+        "import std.encoding.serde.{Deserialize}\n",
+        "type Deserializer protocol { @size() -> int }\n",
+        "type NovaSerdeCursor protocol { @count() -> int }\n",
+        "type NovaSerdeCursor1 protocol { @length() -> int }\n",
+        "#impl(Deserialize)\ntype Input { n int }")))
+    ro contract = ".deserialize[D Deserializer](mut d D) -> Result[Self, DeError]"
+    ro bare = compile(src, deserialize_decls_with(contract, serde_home: "encoding.serde"))
+    assert(bare.len() == 0, messages(bare))
+    ro ds = compile(src, deserialize_decls())
+    assert(ds.len() == 0, messages(ds))
+}
+
+test "D341 avoids capturing selectively imported cursor names" {
+    ro src = prog_of(lines([]str.of(
+        "import std.encoding.serde.{Deserialize}\n",
+        "import other.{Deserializer, OtherCursor as NovaSerdeCursor}\n",
+        "#impl(Deserialize)\ntype Input { n int }")))
+    ro other = lines([]str.of(
+        "module other\n",
+        "export type Deserializer protocol { @size() -> int }\n",
+        "export type OtherCursor protocol { @count() -> int }\n"))
+    ro contract = ".deserialize[D Deserializer](mut d D) -> Result[Self, DeError]"
+    mut bare = deserialize_decls_with(contract, serde_home: "encoding.serde")
+    bare.push(other)
+    ro bare_ds = compile(src, bare)
+    assert(bare_ds.len() == 0, messages(bare_ds))
+    mut decls = deserialize_decls()
+    decls.push(other)
+    ro ds = compile(src, decls)
+    assert(ds.len() == 0, messages(ds))
+}
+
+test "D341 instantiates a nested decoder with its selectively imported cursor contract" {
+    mut decls = deserialize_decls()
+    decls.push(lines([]str.of(
+        "module records\nimport std.encoding.serde.{Deserializer, DeError}\n",
+        "export type Inner value { n int }\n",
+        "export fn Inner.deserialize[D Deserializer](mut d D) -> Result[Inner, DeError] {\n",
+        "    ro n = d.deser_int()?\n",
+        "    Ok(Inner { n })\n",
+        "}\n")))
+    ro src = lines([]str.of(
+        "import records.{Inner}\n",
+        deserialize_cursor_source(),
+        "type Deserializer protocol { @size() -> int }\n",
+        "#impl(Deserialize)\ntype Outer value { child Inner }\n",
+        "fn main() {\n",
+        "    mut cur = Cursor { n: 1 }\n",
+        "    ro decoded = Outer.deserialize(cur)\n",
+        "    match decoded { Ok(_) => println(1), Err(_) => println(0) }\n",
+        "}\n"))
+    ro ds = compile(src, decls)
+    assert(ds.len() == 0, messages(ds))
+}
+
+test "D341 avoids capturing a selectively imported Result" {
+    mut decls = deserialize_decls()
+    decls.push(foreign_result_decl())
+    ro src = prog_of("import std.encoding.serde.{Deserialize}\nimport other.{Result}\n#impl(Deserialize)\ntype Input { n int }")
+    ro ds = compile(src, decls)
+    assert(ds.len() == 0, messages(ds))
+}
+
+test "D341 keeps the concrete owner distinct from the generated cursor parameter" {
+    ro decl = "type D1 { n int }\n#impl(Deserialize)\ntype D { n int }"
+    ro got = deserialized_of(decl)
+    assert(got.contains("fn D.deserialize[D2 Deserializer](mut d D2) -> Result[D, DeError]"))
+    ro src = prog_of("import std.encoding.serde.{Deserialize}\n${decl}")
+    ro ds = compile(src, deserialize_decls())
+    assert(ds.len() == 1 && messages(ds).contains("E_TYPE_NAME_TOO_SHORT"), messages(ds))
+    ro valid = prog_of("import std.encoding.serde.{Deserialize}\n#impl(Deserialize)\ntype D1 { n int }")
+    ro accepted = compile(valid, deserialize_decls())
+    assert(accepted.len() == 0, messages(accepted))
+}
+
+test "D341 slice syntax in cursor signatures resolves the standard vector without an import" {
+    ro src = prog_of("import std.encoding.serde.{Deserialize}\n#impl(Deserialize)\ntype Input { n int }")
+    ro contract = ".deserialize[D Deserializer](mut d D) -> Result[Self, DeError]"
+    ro decls = deserialize_decls_with(contract, serde_home: "encoding.serde", vec_home: "module collections.vec\n")
+    ro ds = compile(src, decls)
+    assert(ds.len() == 0, messages(ds))
 }

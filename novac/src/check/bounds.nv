@@ -13,11 +13,14 @@
 
 module novac.check
 
-import ../tree.{Node}
+import ../tree.{Node, NodeKind}
+import ../sem.{leaf_text, leaf_kind}
+import ../lex.{TokenKind}
 import ../sem.{FnRow, raw_row, ty_source_name}
 import ../types.{TyId, is_ty, no_ty}
 import ../sem.{ArgSpec, slot_binding_in}
-import ../builtins.{TypeKind}
+import ../builtins.{TypeKind, DESERIALIZE_PROTO}
+import ../sem.{module_dotted, synthesis_gate}
 import ../resolve.{missing_sig_of}
 
 /// Does every bound of `row`'s type parameters hold for the substitution
@@ -35,7 +38,8 @@ fn Checker mut @bounds_hold(kids []Node, row FnRow, ids []TyId) -> bool {
         if slot >= ids.len() { break }
         ro bound = @ctx.fns.tbounds[fd.tparam_off + slot]
         if bound == "" { continue }
-        if Some(missing) = missing_sig_of(@ctx, @res, ids[slot], bound) {
+        ro missing = @bound_gap(row, ids[slot], bound)
+        if Some(missing) = missing {
             ro tp = @ctx.fns.tparams[fd.tparam_off + slot]
             @reject_first_leaf_of(kids, unmet_bound_msg(ty_source_name(@ctx, ids[slot]), bound, fd.name, tp, missing))
             return false
@@ -44,6 +48,30 @@ fn Checker mut @bounds_hold(kids []Node, row FnRow, ids []TyId) -> bool {
         }
     }
     true
+}
+
+/// Resolve the callee's bound before selecting the Deserialize check.
+fn Checker mut @bound_gap(row FnRow, t TyId, bound str) -> Option[str] {
+    ro tree = @ctx.handed.tree_of(row)
+    ro home = if tree < 0 { @ctx.module_path } else { module_dotted(@ctx.handed.files[tree]) }
+    ro local = if tree < 0 { @ctx.protos.def_of(bound, None, own_only: true) } else { None }
+    ro own = if local.is_some() { local } else { @ctx.protos.def_of(bound, Some(home)) }
+    ro selected = if own.is_some() { own } else { @ctx.protos.def_of(bound, None, site: tree + 1) }
+    ro resolved = if selected.is_some() { selected } else { @ctx.protos.def_of(bound, None, implicit: true) }
+    if Some(pd) = resolved {
+        if pd.name == "Deserializer" || (pd.name != bound && pd.name != DESERIALIZE_PROTO) {
+            return missing_sig_of(@ctx, @res, t, pd.name, contract_home: pd.home, local: pd.home == "")
+        }
+        if pd.name == DESERIALIZE_PROTO || bound == DESERIALIZE_PROTO {
+            ro source = if pd.home == "" { @ctx.module_path } else { pd.home }
+            if synthesis_gate(@ctx, source, pd.name, Some(pd)) == DESERIALIZE_PROTO {
+                return if deserialize_container_element_ok(@ctx, @res, t, []) { None }
+                       else { Some(DESERIALIZE_METHOD) }
+            }
+            return missing_sig_of(@ctx, @res, t, pd.name, contract_home: pd.home, local: pd.home == "")
+        }
+    } else if bound == DESERIALIZE_PROTO { return Some(bound) }
+    missing_sig_of(@ctx, @res, t, bound)
 }
 
 /// The text of an unmet bound, built outside the door that judges it (the
@@ -113,4 +141,29 @@ fn Checker mut @protocol_output(recv TyId, bound str) -> TyId {
         answer = item
     }
     answer
+}
+
+/// Only selected aliases with a resolved public protocol have a bound path here.
+fn Checker @protocol_aliases(parts []Node) -> bool {
+    mut selected = false
+    for i in 0..parts.len() {
+        ro token = parts[i]
+        if token.kind_of() != NodeKind.LeafNode || leaf_kind(token) != TokenKind.KwAs { continue }
+        if i == 0 || i + 1 >= parts.len() { return false }
+        ro before = parts[i - 1]
+        ro after = parts[i + 1]
+        if !before.is_ident() || !after.is_ident() { return false }
+        ro spelling = leaf_text(parts[i + 1])
+        if !@protocol_alias(spelling) { return false }
+        ro pd = if Some(p) = @ctx.protos.def_of(spelling, None, site: 0) { p } else { return false }
+        if pd.name != leaf_text(parts[i - 1]) { return false }
+        selected = true
+    }
+    selected
+}
+
+/// Check which public contract the local spelling selects.
+fn Checker @protocol_alias(spelling str) -> bool {
+    ro pd = if Some(p) = @ctx.protos.def_of(spelling, None, site: 0) { p } else { return false }
+    pd.public && pd.arity == 0
 }

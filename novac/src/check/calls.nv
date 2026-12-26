@@ -395,6 +395,11 @@ fn Checker mut @resolve_generic_or_refuse(e Node, kids []Node, cname str, key []
 /// pass, or a slot mentioned only in the return type), and two arguments
 /// demanding different types for one slot.
 fn Checker mut @deduce_from_args(row FnRow, key []ArgSpec, kids []Node) -> Option[[]TyId] {
+    @deduce_with_owner(row, key, kids, no_ty())
+}
+
+/// A written static owner fixes only the slots its pattern mentions.
+fn Checker mut @deduce_with_owner(row FnRow, key []ArgSpec, kids []Node, owner TyId) -> Option[[]TyId] {
     ro fd = @ctx.fns.rows[raw_row(row)]
     // THE CALL'S POSITION (part 7 of p274-carina-k1, D489): the expectation the
     // caller restored around this call -- a declared return, an outer argument's
@@ -405,6 +410,11 @@ fn Checker mut @deduce_from_args(row FnRow, key []ArgSpec, kids []Node) -> Optio
     ro pre = @expected_ids(row, @value_expect)
     mut ids = []TyId.new()
     for slot in 0..fd.tparam_cnt {
+        ro fixed = slot_binding_in(@ctx.tys, fd.owner, owner, slot)
+        if is_ty(fixed) {
+            ids.push(fixed)
+            continue
+        }
         mut found = no_ty()
         mut first_at = 0      // WHICH argument fixed the slot: named in the refusal
         mut clash_at = -1     // WHICH argument disagreed; -1 = none did

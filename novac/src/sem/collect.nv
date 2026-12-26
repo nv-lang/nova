@@ -783,6 +783,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
     // signature may name any declaration (`Result[(), SerError]`). Until task
     // #14 a protocol of std was a fieldless RECORD and nothing else, so a bound
     // on it (`[S Serializer]`) was refused as unknown (D122).
+    protos.note_local_bounds(file, imports)
     protos.own_cnt = protos.rows.len()
     harvest_protocols(protos, decls, types, defs, tys, scoped, module_dotted(file))
     // THE E2-b1 INVARIANT LIVED HERE AND IS GONE BY DESIGN, not by neglect.

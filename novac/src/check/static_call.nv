@@ -25,7 +25,7 @@ import ../sem.{is_arg_node, arg_expr_of, tparam_slot}
 import ../sem.{branch_children, leaf_text, expr_leaf_name, ty_of_decl, raw_row, no_row, FnRow}
 import ../sem.{CalleeTarget, bind_slots, is_arg_value_kind, c_static_symbol}
 import ../sem.{ArgSpec, ty_source_name, mode_admits, CallForm}
-import ../sem.{SlotBind, type_admits, lit_admits}
+import ../sem.{slot_binding_in, SlotBind, type_admits, lit_admits}
 import ../resolve.{args_misfit, ARGS_FIT, ARGS_UNBOUND, FnLookup}
 import ../diag.{ice}
 import ../sem.{decl_of_ty, field_range_of, raw_frow, no_frow, for_head_elem}
@@ -158,7 +158,16 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     // argument meets its parameter's type as its expectation (part 7,
     // arg_expect.nv); several rows give none.
     ro arg_row = if cnt == 1 && @binding_refusal(row, shape).is_none() { row } else { no_row() }
-    ro pre = @expected_ids(arg_row, saved_expect)
+    mut pre = @expected_ids(arg_row, saved_expect)
+    if applied.len() > 0 && raw_row(arg_row) >= 0 {
+        ro owner = @ctx.fns.rows[raw_row(arg_row)].owner
+        for slot in 0..pre.len() {
+            ro fixed = slot_binding_in(@ctx.tys, owner, head_t, slot)
+            pre[slot] = if is_ty(fixed) { fixed } else { pre[slot] }
+        }
+    } else {
+        // Without an applied owner and a unique row, keep the existing expectations.
+    }
     mut argi = 0
     mut at = 0
     for c in kids {
@@ -209,17 +218,14 @@ fn Checker mut @type_static_call(e Node, kids []Node) -> bool {
     if !@static_args_fit(kids, row, key) { return true }
     mut ids = []TyId.new()
     if fd.tparam_cnt > 0 && applied.len() > 0 {
-        // The instance is WRITTEN: `HashMap[str, int].new()` names its
-        // arguments, and a constructor without parameters of that type has
-        // nothing to deduce them from. A static method with type parameters
-        // of its own beyond the type's is not compiled on this spelling yet.
-        if fd.tparam_cnt != applied.len() {
-            // A static method with type parameters of its OWN beyond the
-            // type's: the rest of the form this wave does not compile yet.
+        ids = match @deduce_with_owner(row, key, kids, head_t) {
+            // SILENT-OK: the deduction door diagnosed the missing method argument.
+            None => return true
+            Some(v) => v
+        }
+        if @ctx.tys.subst(fd.owner, ids) != head_t {
             @report_first_leaf_of(kids, APPLIED_TYPE_MSG)
             return true
-        } else {
-            ids = applied
         }
     } else if fd.tparam_cnt > 0 {
         ids = match @deduce_from_args(row, key, kids) {
@@ -535,11 +541,14 @@ fn Checker mut @static_args_fit(kids []Node, row FnRow, key []ArgSpec) -> bool {
 fn Checker mut @static_arg_want(row FnRow, at int, pre []TyId, applied []TyId) -> TyId {
     if at < 0 || raw_row(row) < 0 { return no_ty() }
     ro fd = @ctx.fns.rows[raw_row(row)]
-    if applied.len() == 0 || applied.len() != fd.tparam_cnt { return @param_expect(row, at, pre) }
+    if applied.len() == 0 || pre.len() != fd.tparam_cnt { return @param_expect(row, at, pre) }
+    for id in pre {
+        if !is_ty(id) { return @param_expect(row, at, pre) }
+    }
     if at >= fd.param_cnt { return no_ty() }
     ro t = @ctx.fns.params[fd.param_off + at].type_id
     if !is_ty(t) { return no_ty() }
-    @ctx.tys.subst(t, applied)
+    @ctx.tys.subst(t, pre)
 }
 
 /// During lookup a free parameter admits any candidate type. Once a row

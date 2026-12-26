@@ -652,7 +652,7 @@ export fn compile_with_embeds(text str, decls []Node, interop InteropTable, embe
 }
 
 /// The unit as the checker sees it: its text, tree and context -- with the
-/// methods `#impl(Serialize)` derives (D341) already IN the text.
+/// methods `#impl(Serialize + Deserialize)` derives (D341) already in the text.
 ///
 /// D341 "Injection ordering": the synthesis is injected BEFORE type-check, so
 /// the derived method is typed, instantiated and emitted like one its author
@@ -660,7 +660,7 @@ export fn compile_with_embeds(text str, decls []Node, interop InteropTable, embe
 /// their fields are and whether each serializes), so the unit is collected,
 /// the methods are spelled, and a unit that gained any is parsed and collected
 /// again -- appended at the END, every offset of the author's text stays what
-/// it was. A unit with no `#impl(Serialize)` pays nothing but the question.
+/// it was. A unit with no serde derivation is collected only once.
 type Front {
     src SourceText /// the text the phases read: the unit's, plus the derived methods
     tree Node /// its tree
@@ -710,9 +710,11 @@ fn derived_named(diags []Diagnostic, fr Front) -> []Diagnostic {
         }
         ro base = fr.at + fr.derived.starts[k]
         ro owner = fr.derived.owners[k]
+        ro proto = fr.derived.protocols[k]
+        ro method = fr.derived.methods[k]
         out.push(Diagnostic { code: d.code, severity: d.severity, lo: d.lo - base, hi: d.hi - base,
-                              file: "<#impl(Serialize) of ${owner}>",
-                              message: "in the `@serialize` D341 derives for `${owner}`: ${d.message}" })
+                              file: "<#impl(${proto}) of ${owner}>",
+                              message: "in the `${method}` D341 derives for `${owner}`: ${d.message}" })
     }
     out
 }

@@ -22,7 +22,7 @@ import ../tree.{Node, NodeKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
 import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
 import ../resolve.{mode_word}
-import ../builtins.{is_derived_proto}
+import ../builtins.{is_derived_proto, DESERIALIZE_PROTO}
 import ../builtins.{TypeKind, SLICE_HEAD, UNIT_TYPE_NAME}
 import ../sem.{synthesis_gate}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
@@ -45,7 +45,7 @@ fn Checker mut @walk_import(imp Node, children []Node) -> () {
         return
     }
     // Accept a module alias only after linking it to its defining tree.
-    if !@known_module_alias(imp) && import_renames(children) {
+    if !@known_module_alias(imp) && import_renames(children) && !@protocol_aliases(children) {
         @report_first_leaf_of(children, IMPORT_ALIAS_MSG)
     } else {
         // A plain import: nothing here to judge.
@@ -117,13 +117,6 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
         // other keeps refusing, or the subset would claim to honour an
         // opt-in it does nothing about.
         //
-        // ONE CONDITION AND NOT A NESTED REFUSAL, and the reason is
-        // a measurement: the nested form spelled `ATTR_MSG` a SECOND
-        // time, and `check-novac-subset-debt-dated` counts refusal
-        // DOORS -- it went 84 -> 85 while the debt itself went DOWN
-        // (one form more is accepted). A guard that counts doors is
-        // right to complain about a second door for one refusal.
-        //
         // Reading it is INERT so far, deliberately: the synthesis of
         // a memberwise `@display` is the next step, and until it
         // lands the interpolation slot still refuses through its own
@@ -140,9 +133,8 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
         // function applicability is retained on FnDef (D495).
     } else {
         // ONE DOOR, two texts: `#impl(P)` of a protocol the subset does not
-        // derive yet -- `#impl(Deserialize)` first of all -- is named by its
-        // cause and its stage (the integrator's choice (c), sweep 10); any
-        // other attribute keeps the generic text.
+        // derive yet is named by its cause and stage. Other attributes
+        // keep the generic text.
         @report_first_leaf_of(children, if attr_kids_name(children, IMPL_ATTR) { IMPL_DEFERRED_MSG } else { ATTR_MSG })
     }
 }
@@ -175,7 +167,8 @@ fn Checker mut @impl_attr_judged(attr Node, next Node) -> bool {
 /// Is `proto` one whose methods novac SYNTHESIZES for an opted-in type, so a
 /// method the author did not write is not missing: the three `@judge_attr`
 /// reads (`Display`, `Equal`, `Serialize`). Every other contract is satisfied
-/// by EXPLICIT methods alone.
+/// by methods present in the unit. Deserialize is injected before checking
+/// and must provide the method here even when its contract permits synthesis.
 fn impl_synthesized(proto str) -> bool =>
     proto == DISPLAY_PROTO || proto == EQUAL_PROTO || proto == SERIALIZE_PROTO
 
@@ -217,7 +210,9 @@ fn Checker mut @judge_impl_on_type(attr Node, decl Node) -> bool {
     for p in names {
         if Some(pd) = @type_impl_protocol(kids[3], p) {
             if pd.arity != 0 { return false }
-        } else if !impl_synthesized(p) { return false } else if @bound_non_protocol(kids[3], p) {
+        } else if !impl_synthesized(p) {
+            return false
+        } else if @bound_non_protocol(kids[3], p) {
             @reject_first_leaf_of(kids, "E_IMPL_UNKNOWN_PROTOCOL: `#impl(${p})` requires a known protocol")
             return true
         }
@@ -288,7 +283,11 @@ fn Checker mut @impl_signature_gap(proto str, tname str, t TyId, pd ProtoDef, si
                 continue
             }
         }
-        if Some(gap) = @sig_gap(fd, sig, t, []TyId.new()) {
+        ro home = if pd.home == "" { @ctx.module_path } else { pd.home }
+        ro decode = pd.name == DESERIALIZE_PROTO && synthesis_gate(@ctx, home, pd.name, Some(pd)) == pd.name
+        ro gap = if decode { deserialize_signature_gap(@ctx, FnRow(candidate), 0) }
+                 else { @sig_gap(fd, sig, t, []TyId.new()) }
+        if Some(gap) = gap {
             if gap == "" { return Some("") }
             if why_first != "" { continue }
             why_first = "`#impl(${proto})` on `${tname}`: `${@method_spelling(fd, t)}` provides `${sig.name}` but ${gap} -- the signature must match the contract's `${required_sig}` exactly (E_IMPL_WRONG_SIGNATURE, D186)"

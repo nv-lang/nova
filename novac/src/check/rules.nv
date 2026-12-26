@@ -741,7 +741,7 @@ fn Checker mut @report_if_generic_decl(kids []Node) -> () {
 fn Checker @bounds_are_known(kids []Node) -> bool {
     for b in generic_bounds(kids) {
         if b == "" { continue }
-        if !@ctx.protos.def_of(b, None).is_some() { return false }
+        if @ctx.protos.def_of(b, None).is_none() && !@protocol_alias(b) { return false }
     }
     true
 }

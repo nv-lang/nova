@@ -24,14 +24,22 @@
 module novac.sem
 import ../types.{TyId, no_ty, is_ty, Interner}
 import ../names.{NameTable, NamespaceId, raw_decl}
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, branch, no_node, raw_node}
 import ../lex.{TokenKind}
 import ../diag.{ice}
-import ../builtins.{EQUAL_METHOD, TypeKind}
-import ../builtins.{SLICE_HEAD, UNIT_TYPE_NAME, UNINIT_WORD, SERIALIZE_PROTO, EQUAL_PROTO, DISPLAY_PROTO}
+import ../builtins.{EQUAL_METHOD, TypeKind, SELF_TYPE, BYTE_TYPE, serde_cursor_ops}
+import ../builtins.{SLICE_HEAD, UNIT_TYPE_NAME, UNINIT_WORD, EQUAL_PROTO, DISPLAY_PROTO}
+import ../builtins.{SERIALIZE_PROTO, DESERIALIZE_PROTO, RESULT_SUM}
 
 /// Preserve ordinary protocol names but reserve compiler gates for their defining modules.
-export fn synthesis_gate(ctx Ctx, home str, name str, handed Option[ProtoDef]) -> str {
+export fn synthesis_gate(ctx Ctx, home str, name str, handed Option[ProtoDef],
+                         decoder_row int = -1) -> str {
+    if decoder_row >= 0 {
+        if name != DESERIALIZE_PROTO { return "" }
+        ro ret = ctx.fns.rows[decoder_row].ret_id
+        if !is_serde_result(ctx, ret) { return "" }
+        return if serde_cursor_bound(ctx, FnRow(decoder_row), ctx.tys.arg(ret, 1)) { name } else { "" }
+    }
     if name == EQUAL_PROTO {
         ro selected = if Some(pd) = handed {
             // Own rows have no home in the registry. Use the source module.
@@ -44,9 +52,222 @@ export fn synthesis_gate(ctx Ctx, home str, name str, handed Option[ProtoDef]) -
         }
         return if equality_contract(ctx, selected) { name } else { "" }
     }
-    if name != SERIALIZE_PROTO && name != EQUAL_PROTO && name != DISPLAY_PROTO { return name }
+    if name == DESERIALIZE_PROTO {
+        if !synthesis_contract(home, name) { return "" }
+        ro decoder = if Some(row) = handed { row } else {
+            if Some(row) = ctx.protos.def_of(name, Some(home)) { row } else { return "" }
+        }
+        return if deserialize_contract(ctx, decoder, home) { name } else { "" }
+    }
+    if name != SERIALIZE_PROTO && name != DISPLAY_PROTO { return name }
     if synthesis_contract(home, name) { return name }
     return ""
+}
+
+/// Recognize the applied Result from the core prelude by declaration identity.
+fn is_serde_result(ctx Ctx, t TyId) -> bool {
+    if !is_ty(t) || ctx.tys.kind_of(t) != TypeKind.TkApp || ctx.tys.arg_count(t) != 2 { return false }
+    ro actual = ctx.tys.decl_head_of(t)
+    for home in []str.of("prelude.core", "std.prelude.core") {
+        ro expected = if ctx.module_path == home { ctx.defs.type_decl(RESULT_SUM) }
+                      else { ctx.defs.exported_type(home, RESULT_SUM) }
+        ro d = if Some(id) = expected { id } else { continue }
+        if actual == d { return true }
+    }
+    false
+}
+
+/// Check the method-local scheme before treating a selected name as a synthesis gate.
+fn deserialize_contract(ctx Ctx, pd ProtoDef, home str) -> bool {
+    if pd.arity != 0 || pd.sig_cnt != 1 { return false }
+    ro sig = ctx.protos.sigs[pd.sig_off]
+    if !sig.is_static || sig.name != "deserialize" || sig.param_cnt != 1 ||
+        ctx.protos.param_modes[sig.param_off] != ParamMode.ModeMut { return false }
+    ro mk = branch_children(ctx.protos.methods[pd.sig_off])
+    if !deserialize_generics(mk) { return false }
+    for binding in pd.imports {
+        if binding.qualifier == "Deserializer" && (binding.home != home || binding.original != "Deserializer") {
+            return false
+        }
+    }
+    for part in mk {
+        if part.kind_of() == NodeKind.EffectItem { return false }
+        if part.kind_of() != NodeKind.RetType { continue }
+        ro result = branch_children(part)
+        if result.len() > 1 && is_leaf_kind(result[1], TokenKind.KwRo) { return false }
+    }
+    ro cursor = ctx.protos.sig_params[sig.param_off]
+    if !is_ty(cursor) || ctx.tys.kind_of(cursor) != TypeKind.TkParam ||
+        ctx.tys.param_slot_of(cursor) != 0 { return false }
+    ro ret = ctx.protos.generic_returns[pd.sig_off]
+    if !is_serde_result(ctx, ret) { return false }
+    ro result = ctx.tys.arg(ret, 0)
+    ro err = ctx.tys.arg(ret, 1)
+    if !is_ty(result) || ctx.tys.kind_of(result) != TypeKind.TkParam || ctx.tys.param_slot_of(result) != 1 ||
+        !is_ty(err) || !ctx.tys.names_a_decl(err) { return false }
+    ro expected = if home == ctx.module_path && pd.home == "" {
+        ctx.defs.type_decl("DeError")
+    } else { ctx.defs.exported_type(home, "DeError") }
+    if Some(d) = expected {
+        return ctx.tys.decl_head_of(err) == d && deserialize_cursor_contract(ctx, home, err)
+    }
+    false
+}
+
+/// Resolve the bound in the contract's defining module and verify its cursor scheme.
+fn deserialize_cursor_contract(ctx Ctx, home str, err TyId) -> bool {
+    ro cursor = if home == ctx.module_path {
+        if Some(own) = ctx.protos.def_of("Deserializer", None, own_only: true) {
+            Some(own)
+        } else { ctx.protos.def_of("Deserializer", Some(home)) }
+    } else { ctx.protos.def_of("Deserializer", Some(home)) }
+    if Some(row) = cursor { return deserialize_cursor_rows(ctx, row, err) }
+    false
+}
+
+/// Resolve a decoder's cursor bound in its declaration file.
+fn serde_cursor_bound(ctx Ctx, row FnRow, err TyId) -> bool {
+    ro fd = ctx.fns.rows[raw_row(row)]
+    ro name = ctx.fns.tbounds[fd.tparam_off + fd.tparam_cnt - 1]
+    ro tree = ctx.handed.tree_of(row)
+    if name != "Deserializer" {
+        if ctx.protos.def_of(name, None, own_only: true).is_some() && tree < 0 { return false }
+        ro selected = if Some(p) = ctx.protos.def_of(name, None, site: tree + 1) { p } else { return false }
+        return selected.name == "Deserializer" && synthesis_contract(selected.home, DESERIALIZE_PROTO) &&
+            deserialize_cursor_rows(ctx, selected, err)
+    }
+    ro file = if tree >= 0 { ctx.handed.files[tree] }
+              else { branch(no_node(), NodeKind.File, ctx.local_decls) }
+    ro home = if tree >= 0 { module_dotted(file) } else { ctx.module_path }
+    ro local = if tree < 0 { ctx.protos.def_of(name, None, own_only: true) } else { None }
+    ro own = if local.is_some() { local } else { ctx.protos.def_of(name, Some(home)) }
+    if Some(pd) = own {
+        return synthesis_contract(home, DESERIALIZE_PROTO) && deserialize_cursor_rows(ctx, pd, err)
+    }
+    mut imports = type_imports_of(file)
+    if tree < 0 {
+        for binding in ctx.fns.relative {
+            if binding.qualifier != "Deserializer" || binding.original == "" { continue }
+            for decl in ctx.local_decls {
+                if decl.kind_of() != NodeKind.ImportDecl || raw_node(decl.id_of()) != binding.site_id { continue }
+                imports.push(binding)
+                break
+            }
+        }
+    } else {
+        for binding in ctx.protos.handed_imports {
+            if binding.site_id != tree || binding.qualifier != "Deserializer" || binding.original == "" { continue }
+            imports.push(binding)
+        }
+    }
+    mut imported = false
+    for binding in imports {
+        if binding.qualifier != "Deserializer" { continue }
+        if binding.original != "Deserializer" || !synthesis_contract(binding.home, DESERIALIZE_PROTO) { return false }
+        ro selected = ctx.protos.def_of(name, Some(binding.home))
+        ro pd = if Some(exact) = selected { exact } else {
+            if Some(bare) = ctx.protos.def_of(name, Some("encoding.serde")) { bare } else { return false }
+        }
+        if !pd.public || !deserialize_cursor_rows(ctx, pd, err) { return false }
+        imported = true
+    }
+    if imported { return true }
+    if Some(pd) = ctx.protos.def_of(name, None, implicit: true) {
+        return synthesis_contract(pd.home, DESERIALIZE_PROTO) && deserialize_cursor_rows(ctx, pd, err)
+    }
+    false
+}
+
+/// Collect local aliases before the handed declarations.
+fn ProtoTable mut @note_local_bounds(file Node, imports []RelativeModule) -> () {
+    mut scope = type_imports_of(file)
+    scope.append(imports)
+    @note_bound_scope(scope)
+}
+
+/// Index selective imports once per declaration file for bound lookup.
+fn ProtoTable mut @note_bound_scope(imports []RelativeModule) -> () {
+    mut names = NameTable.new(NamespaceId.NsProtocols)
+    for binding in imports {
+        if binding.original == "" { continue }
+        ro home = if binding.home == "std.encoding.serde" { "encoding.serde" } else { binding.home }
+        ro prior = names.find(binding.qualifier)
+        if prior >= 0 {
+            ro old = @bound_items[prior]
+            if old.home == home && old.original == binding.original { continue }
+            @bound_items[prior] = RelativeModule { qualifier: binding.qualifier, original: "", home: "", site_id: -1 }
+            continue
+        }
+        names.put(binding.qualifier, @bound_items.len())
+        @bound_items.push(RelativeModule { qualifier: binding.qualifier, original: binding.original,
+            home, site_id: -1 })
+    }
+    @bound_scopes.push(names)
+}
+
+/// Check each operation once in the selected cursor contract.
+fn deserialize_cursor_rows(ctx Ctx, cursor_def ProtoDef, err TyId) -> bool {
+    ro (names, inputs, outputs) = serde_cursor_ops()
+    if !cursor_def.public || cursor_def.arity != 0 || cursor_def.sig_cnt != names.len() { return false }
+    for i in 0..names.len() {
+        mut found = false
+        for si in cursor_def.sig_off..cursor_def.sig_off + cursor_def.sig_cnt {
+            ro sig = ctx.protos.sigs[si]
+            if sig.name != names[i] { continue }
+            if found || !deserialize_cursor_signature(ctx, si, inputs[i], outputs[i], err) { return false }
+            found = true
+        }
+        if !found { return false }
+    }
+    true
+}
+
+/// Verify receiver mode, argument and result for a cursor operation.
+fn deserialize_cursor_signature(ctx Ctx, si int, input str, output str, err TyId) -> bool {
+    ro sig = ctx.protos.sigs[si]
+    if sig.is_static || sig.mode != ParamMode.ModeMut { return false }
+    if input == "" {
+        if sig.param_cnt != 0 { return false }
+    } else if sig.param_cnt != 1 || ctx.protos.param_modes[sig.param_off] != ParamMode.ModeRo ||
+        !deserialize_cursor_type(ctx, ctx.protos.marked_params[sig.param_off], input) { return false }
+    for part in branch_children(ctx.protos.methods[si]) {
+        if part.kind_of() == NodeKind.EffectItem { return false }
+        if part.kind_of() != NodeKind.RetType { continue }
+        ro result = branch_children(part)
+        if result.len() > 1 && is_leaf_kind(result[1], TokenKind.KwRo) { return false }
+    }
+    ro ret = ctx.protos.marked_params[sig.param_off - 1]
+    is_serde_result(ctx, ret) && ctx.tys.arg(ret, 1) == err &&
+        deserialize_cursor_type(ctx, ctx.tys.arg(ret, 0), output)
+}
+
+/// Compare a cursor term with its required primitive, slice or Self.
+fn deserialize_cursor_type(ctx Ctx, t TyId, spelling str) -> bool {
+    if !is_ty(t) { return false }
+    if spelling == SELF_TYPE {
+        return ctx.tys.kind_of(t) == TypeKind.TkParam && ctx.tys.param_slot_of(t) == 0
+    }
+    if spelling == "[]u8" || spelling == "[]str" {
+        if !ctx.tys.names_a_decl(t) { return false }
+        if decl_of_ty(ctx, t).name != SLICE_HEAD || ctx.tys.arg_count(t) != 1 { return false }
+        ro elem = ctx.tys.arg(t, 0)
+        if spelling == "[]str" { return elem == ctx.prims.str_id }
+        if Some(prim) = prim_row_of(ctx.tys, elem) { return prim.name == BYTE_TYPE }
+        return false
+    }
+    if Some(prim) = prim_row_of(ctx.tys, t) { return prim.name == spelling }
+    false
+}
+
+/// Require exactly one type parameter bounded by Deserializer.
+fn deserialize_generics(mk []Node) -> bool {
+    for part in mk {
+        if part.kind_of() != NodeKind.Generics { continue }
+        ro g = branch_children(part)
+        return g.len() == 4 && is_leaf_kind(g[0], TokenKind.LBracket) && g[1].is_ident() &&
+            g[2].is_ident() && leaf_text(g[2]) == "Deserializer" && is_leaf_kind(g[3], TokenKind.RBracket)
+    }
+    false
 }
 
 /// A handed equality declaration must match the generated pure read-only method.
@@ -66,7 +287,9 @@ fn equality_contract(ctx Ctx, pd ProtoDef) -> bool {
 /// The defining module and name of a contract with compiler synthesis.
 #realtime nogc
 fn synthesis_contract(home str, name str) -> bool {
-    if name == SERIALIZE_PROTO { return home == "encoding.serde" || home == "std.encoding.serde" }
+    if name == SERIALIZE_PROTO || name == DESERIALIZE_PROTO {
+        return home == "encoding.serde" || home == "std.encoding.serde"
+    }
     (name == EQUAL_PROTO || name == DISPLAY_PROTO) &&
         (home == "prelude.protocols" || home == "std.prelude.protocols")
 }
@@ -116,6 +339,10 @@ export type ProtoTable {
     own_cnt int /// Prefix of contracts declared in the current unit.
     rows []ProtoDef /// one row per declared protocol
     sigs []ProtoSig /// signatures of every protocol, grouped by ProtoDef.sig_off/cnt
+    bound_scopes []NameTable /// Local file first, then handed files in tree order.
+    bound_items []RelativeModule /// Imported contracts indexed by the spelling in their file.
+    handed_imports []RelativeModule /// Resolved imports indexed by declaring tree for bound lookup.
+    generic_returns []TyId /// Method-generic results with Self after the method parameters, by signature.
     effect_types []NameTable /// Declaring scope type identities by signature index.
     methods []Node /// Method declarations at the same indices as sigs.
     sig_params []TyId /// parameter types of every signature, grouped by ProtoSig.param_off/cnt
@@ -128,6 +355,8 @@ export type ProtoTable {
 fn ProtoTable.new() -> ProtoTable =>
     { scoped: NameTable.new(NamespaceId.NsProtocols),
       names: NameTable.new(NamespaceId.NsProtocols), own_cnt: 0, rows: []ProtoDef.new(),
+      bound_scopes: []NameTable.new(), bound_items: []RelativeModule.new(),
+      generic_returns: []TyId.new(), handed_imports: []RelativeModule.new(),
       effect_types: []NameTable.new(),
       methods: []Node.new(), sigs: []ProtoSig.new(), sig_params: []TyId.new(),
       sig_names: NameTable.new(NamespaceId.NsProtocols),
@@ -270,7 +499,19 @@ fn impl_type_end(kids []Node, at int) -> int {
 /// rather than named: the door answers with the row, and the `-1` goes with it.
 #realtime nogc
 export fn ProtoTable @def_of(name str, home Option[str], own_only bool = false,
-                             implicit bool = false) -> Option[ProtoDef] {
+                             implicit bool = false, site int = -1) -> Option[ProtoDef] {
+    if site >= 0 && site < @bound_scopes.len() {
+        ro idx = @bound_scopes[site].find(name)
+        if idx < 0 { return None }
+        ro item = @bound_items[idx]
+        ro selected = @module_contract(item.home, item.original)
+        ro pd = if Some(p) = selected { p } else {
+            if item.home != "encoding.serde" { return None }
+            @module_contract("std.encoding.serde", item.original)?
+        }
+        if !pd.public { return None }
+        return Some(pd)
+    }
     if Some(owner) = home { return @module_contract(owner, name) }
     if implicit { return @implicit_contract(name) }
     ro r = @names.find(name)
@@ -331,6 +572,7 @@ fn register_proto(mut protos ProtoTable, decl Node, tname str, published bool,
         // refuses the declaration by name, so the empty row is never read.
         ro nm = proto_method_name(m) ?? ""
         protos.methods.push(m)
+        protos.generic_returns.push(no_ty())
         protos.effect_types.push(NameTable.new(NamespaceId.NsDefs))
         protos.sigs.push(ProtoSig { name: nm, output_id: no_ty(), ret_id: no_ty(), param_off: 0, param_cnt: 0,
                                     mode: ParamMode.ModeRo, is_static: false, previous: protos.signature_head(nm) })
@@ -350,6 +592,7 @@ fn ProtoTable @first_protocol(name str) -> int => @names.find(name)
 /// index for structural consumers, and the scoped index for explicit impls.
 fn harvest_protocols(mut protos ProtoTable, decls []Node, types []TypeDef, mut defs DefTable,
                      mut tys Interner, scoped []RelativeModule, own_module str) -> () {
+    protos.handed_imports = scoped
     mut offset = 0
     for index in 0..decls.len() {
         ro d = decls[index]
@@ -360,6 +603,7 @@ fn harvest_protocols(mut protos ProtoTable, decls []Node, types []TypeDef, mut d
             scope.push(scoped[offset])
             offset += 1
         }
+        protos.note_bound_scope(scope)
         defs.read_as_bound(if home == own_module { "" } else { home }, scope)
         defs.contract_scope = true
         scope.push(RelativeModule { qualifier: "", original: "", site_id: -1, home })
@@ -425,7 +669,11 @@ fn fill_proto_sigs(mut protos ProtoTable, decl Node, tname str,
         ro marked_ret = if markable && !is_ty(term) && !written_return(mk) {
             ty_or_none(types, defs, UNIT_TYPE_NAME)
         } else { term }
+        ro retained_ret = if tname == DESERIALIZE_PROTO && owner.len() == 0 && tps.len() == 1 {
+            ty_of_ret_node(mk, tps, tys.param(1), types, defs, tys)
+        } else { marked_ret }
         protos.marked_params.push(marked_ret)
+        protos.generic_returns[si] = retained_ret
         mut pcnt = 0
         for pm in mk {
             if pm.kind_of() != NodeKind.Param { continue }

@@ -533,6 +533,9 @@ export const SERIALIZE_PROTO = "Serialize"
 /// The method `Serialize` requires and the synthesis writes (D341).
 export const SERIALIZE_METHOD = "serialize"
 
+/// The D341 static protocol used by record synthesis.
+export const DESERIALIZE_PROTO = "Deserialize"
+
 /// A container std's serde takes apart element by element (D342: `Option` an
 /// option, `Vec`/`Set` a sequence): a field of it is eligible when its
 /// elements are.
@@ -547,7 +550,7 @@ export const MAP_HEAD = "HashMap"
 /// receiver dispatches no `@serialize`, so the synthesis writes the wire call
 /// itself), `""` for a primitive serde does not carry (`char`, `i128`).
 #realtime nogc
-export fn serde_scalar_wire(prim str) -> str {
+fn serde_scalar_wire(prim str) -> str {
     if prim == "int" || prim == "i8" || prim == "i16" || prim == "i32" || prim == "i64" { return "serialize_int" }
     if prim == "u64" || prim == "uint" || prim == "u8" || prim == "u16" || prim == "u32" { return "serialize_uint" }
     if prim == "f64" || prim == "f32" { return "serialize_float" }
@@ -559,7 +562,7 @@ export fn serde_scalar_wire(prim str) -> str {
 /// The type a NARROW scalar is widened to before its wire call (`i32` ->
 /// `int`, `u8` -> `u64`, `f32` -> `f64`), `""` when it is taken as it is.
 #realtime nogc
-export fn serde_scalar_widen(prim str) -> str {
+fn serde_scalar_widen(prim str) -> str {
     if prim == "i8" || prim == "i16" || prim == "i32" || prim == "i64" { return "int" }
     if prim == "uint" || prim == "u8" || prim == "u16" || prim == "u32" { return "u64" }
     if prim == "f32" { return "f64" }
@@ -570,7 +573,7 @@ export fn serde_scalar_widen(prim str) -> str {
 /// (`Option[int]`, `[]str`): a narrow one has no such method, so nested it is
 /// not eligible (the oracle's own line, `serde_container_scalar`).
 #realtime nogc
-export fn is_serde_nested_scalar(prim str) -> bool =>
+fn is_serde_nested_scalar(prim str) -> bool =>
     prim == "int" || prim == "u64" || prim == "f64" || prim == "bool" || prim == "str"
 
 /// Scalar primitives meet this protocol without an explicit method.
@@ -584,7 +587,7 @@ const HASH_PROTO = "Hash"
 #realtime nogc
 export fn is_derived_proto(proto str, auto_hash bool = false) -> bool =>
     proto == HASH_PROTO || (!auto_hash && (proto == EQUAL_PROTO || proto == "Clone" || proto == "Compare" ||
-    proto == DISPLAY_PROTO || proto == "Debug" || proto == SERIALIZE_PROTO || proto == "Deserialize"))
+    proto == DISPLAY_PROTO || proto == "Debug" || proto == SERIALIZE_PROTO || proto == DESERIALIZE_PROTO))
 
 /// The `#impl(P1 + P2 + ...)` attribute (D186): the type author's explicit
 /// opt-in that the type implements those protocols. Structural conformance is
@@ -927,4 +930,51 @@ export fn primitive_method(name str) -> PrimitiveMethod {
     if name == "overflowing_mul" { return OverflowMul }
     if name == "try_as" { return AnyDowncast }
     OrdinaryMethod
+}
+
+/// Direct wire reader for a scalar field (D341/D342).
+#realtime nogc
+fn serde_scalar_reader(prim str) -> str {
+    match serde_scalar_wire(prim) {
+        "serialize_int" => "deser_int"
+        "serialize_uint" => "deser_uint"
+        "serialize_float" => "deser_float"
+        "serialize_bool" => "deser_bool"
+        "serialize_str" => "deser_str"
+        _ => ""
+    }
+}
+
+/// Literal bounds for narrowed integer reads. Full-width reads are checked
+/// by the backend, including the lower bound of unsigned input.
+#realtime nogc
+fn serde_narrow_bounds(prim str) -> (str, str) {
+    match prim {
+        "i8" => ("-128", "127")
+        "i16" => ("-32768", "32767")
+        "i32" => ("-2147483648", "2147483647")
+        "u8" => ("", "255")
+        "u16" => ("", "65535")
+        "u32" => ("", "4294967295")
+        _ => ("", "")
+    }
+}
+
+/// Wire methods, widening, bounds and availability in generic encoding.
+#realtime nogc
+export fn serde_scalar(prim str) -> (str, str, str, str, str, bool) {
+    ro (lo, hi) = serde_narrow_bounds(prim)
+    return (serde_scalar_wire(prim), serde_scalar_widen(prim), serde_scalar_reader(prim),
+            lo, hi, is_serde_nested_scalar(prim))
+}
+
+/// Cursor operation names, argument types and results in matching order.
+export fn serde_cursor_ops() -> ([]str, []str, []str) {
+    ro names = []str.of("deser_bool", "deser_int", "deser_uint", "deser_float", "deser_str", "deser_bytes",
+        "is_null", "is_str", "enter_field", "enter_field_or_null", "has_field", "seq_len",
+        "enter_index", "map_keys", "enter_key")
+    ro inputs = []str.of("", "", "", "", "", "", "", "", "str", "str", "str", "", "int", "", "str")
+    ro outputs = []str.of("bool", "int", "u64", "f64", "str", "[]u8", "bool", "bool",
+        "Self", "Self", "bool", "int", "Self", "[]str", "Self")
+    (names, inputs, outputs)
 }

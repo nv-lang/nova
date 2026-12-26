@@ -811,8 +811,10 @@ export fn FnIndex @lookup_in(fns FnTable, tys Interner, name str, args []ArgSpec
 /// matches. A signature whose types novac could not resolve (`no_ty()`) is NOT
 /// compared on that position: refusing there would blame the candidate for the
 /// protocol's own unreadable declaration.
-export fn missing_sig_of(ctx Ctx, index FnIndex, t TyId, proto str) -> Option[str] {
-    ro pd = ctx.protos.def_of(proto, None)?
+export fn missing_sig_of(ctx Ctx, index FnIndex, t TyId, proto str,
+                         contract_home str = "", local bool = false) -> Option[str] {
+    ro home = if contract_home == "" { None } else { Some(contract_home) }
+    ro pd = ctx.protos.def_of(proto, home, own_only: local)?
     if is_derived_proto(proto, auto_hash: true) &&
             (is_scalar_prim(ctx.tys, t) || t == ctx.prims.never_id) { return None }
     // D341 "Bound satisfaction": the author's `#impl(P)` of a BUILT-IN derivable
