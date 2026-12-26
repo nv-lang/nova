@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT JIdleJReadyresultid
+module standalone.d532_nested
+
+type Job { id str }
+type Reply532[T] enum Idle | Ready { result T }
+type Event alias Reply532[int]
+
+fn main() Io -> () {
+    ro job = Job { id: "J" }
+    mut out = ""
+    for f in job.type.fields {
+        for v in Event.variants {
+            out += job[f]
+            out += v.name
+            for inner in v.fields { out += inner.name }
+        }
+        out += f.name
+    }
+    println(out)
+}

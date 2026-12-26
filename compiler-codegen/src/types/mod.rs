@@ -68125,6 +68125,7 @@ mod named_tuple_ctor_infer_tests {
             span: dummy_span(),
         };
         let variant = SumVariant {
+            attr_uses: Vec::new(),
             indirect: false,
             name: variant_name.to_string(),
             kind: SumVariantKind::Tuple(vec![payload]),

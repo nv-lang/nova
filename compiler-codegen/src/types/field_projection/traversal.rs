@@ -1,4 +1,4 @@
-//! D531. Resolve field descriptors after D511, before the ordinary expression
+//! D531 and D532. Resolve field and variant descriptors after D511, before the ordinary expression
 //! pass. Every generated read is an ordinary member on its original receiver.
 use super::*;
 use crate::ast::*;
@@ -43,7 +43,7 @@ fn written_type(e: &Expr) -> Option<TypeRef> {
 fn source(e: &Expr) -> Option<(Cow<'_, Expr>, bool)> {
     // The parser represents Type.member as a path, unlike obj.member.
     if let ExprKind::Path(parts) = &e.kind {
-        if parts.len() > 1 && parts.last()?.as_str() == "fields" {
+        if parts.len() > 1 && matches!(parts.last()?.as_str(), "fields" | "variants") {
             return Some((
                 Cow::Owned(Expr::new(
                     ExprKind::Path(parts[..parts.len() - 1].to_vec()),
@@ -53,13 +53,35 @@ fn source(e: &Expr) -> Option<(Cow<'_, Expr>, bool)> {
             ));
         }
     }
-    let (base, "fields") = member_of(e)? else {
+    let (base, "fields" | "variants") = member_of(e)? else {
         return None;
     };
     if let Some((id, "type")) = member_of(base) {
         Some((Cow::Borrowed(id), true))
     } else {
         Some((Cow::Borrowed(base), false))
+    }
+}
+
+// Only type paths can denote the metadata source. A field on a value
+// (including a method with this spelling) keeps its ordinary meaning.
+fn variant_base(expr: &Expr) -> Option<TypeRef> {
+    let candidate = match &expr.kind {
+        ExprKind::Member { name, .. } => name == "variants",
+        ExprKind::Path(parts) => parts.last().is_some_and(|p| p == "variants"),
+        _ => false,
+    };
+    if !candidate {
+        return None;
+    }
+    let (base, false) = source(expr)? else {
+        return None;
+    };
+    let ty = written_type(&base)?;
+    if matches!(&ty, TypeRef::Named{path,..} if path.last()?.starts_with(char::is_uppercase)) {
+        Some(ty)
+    } else {
+        None
     }
 }
 
@@ -81,6 +103,8 @@ impl Visit for Scan {
     fn expr(&mut self, e: &mut Expr) -> bool {
         if let ExprKind::For { iter, .. } = &e.kind {
             self.0 |= source(iter).is_some();
+        } else {
+            self.0 |= variant_base(e).is_some();
         }
         self.0
     }
@@ -130,6 +154,7 @@ pub(crate) fn lower(module: &mut Module) -> Result<bool, Vec<Diagnostic>> {
         ctx: &ctx,
         vars: HashMap::new(),
         bindings: vec![],
+        shadowed: vec![],
         errors: vec![],
         uses: Vec::new(),
         closure_depth: 0,
@@ -162,7 +187,19 @@ pub(crate) fn lower(module: &mut Module) -> Result<bool, Vec<Diagnostic>> {
     }
 }
 
+enum Step {
+    Record,
+    Variant {
+        owner: String,
+        payload: SumVariantKind,
+    },
+    Payload {
+        positional: bool,
+    },
+}
+
 struct Binding {
+    step: Step,
     depth: usize,
     owner: Span,
     key: String,
@@ -173,6 +210,7 @@ struct Traversal<'c, 'm> {
     ctx: &'c TypeCheckCtx<'m>,
     vars: HashMap<String, TypeRef>,
     bindings: Vec<Binding>,
+    shadowed: Vec<Vec<(usize, String)>>,
     errors: Vec<Diagnostic>,
     uses: Vec<(crate::diag::FileId, String)>,
     closure_depth: usize,
@@ -362,72 +400,221 @@ impl<'c, 'm> Traversal<'c, 'm> {
             ));
             return true;
         };
-        let ty = if instance {
-            if !matches!(base.kind, ExprKind::Ident(_)) {
-                self.errors.push(Diagnostic::new("expected a variable or parameter before .type; bind the call first: ro task = load(), then use task.type.fields",base.span));
+        let variants = matches!(member_of(iter), Some((_, "variants")))
+            || matches!(&iter.kind, ExprKind::Path(parts) if parts.last().is_some_and(|s| s=="variants"));
+        let payload = if !variants && !instance {
+            self.binding(&base)
+        } else {
+            None
+        };
+        let mut entries = Vec::new();
+        let (owner, key) = if let Some(b) = payload {
+            let Step::Variant { payload, .. } = &b.step else {
+                self.errors.push(Diagnostic::new(
+                    "[E_FIELD_DESCRIPTOR_SCOPE] only a variant has payload fields",
+                    span,
+                ));
+                return true;
+            };
+            if b.depth != self.closure_depth {
+                self.errors.push(Diagnostic::new(
+                    "[E_VARIANT_DESCRIPTOR_SCOPE] cannot capture a variant",
+                    span,
+                ));
                 return true;
             }
-            self.inferred(&base)
-        } else {
-            let Some(t @ TypeRef::Named { .. }) = written_type(&base) else {
-                return false;
-            };
-            if let TypeRef::Named { path, .. } = &t {
-                if path.first().is_some_and(|n| self.vars.contains_key(n))
-                    || !path
-                        .last()
-                        .is_some_and(|n| n.starts_with(char::is_uppercase))
-                {
-                    return false;
+            match payload {
+                SumVariantKind::Unit => {}
+                SumVariantKind::Tuple(types) => {
+                    for ty in types {
+                        entries.push((
+                            RecordField {
+                                ty: ty.clone(),
+                                span,
+                                ..Default::default()
+                            },
+                            None,
+                            Step::Payload { positional: true },
+                        ));
+                    }
+                }
+                SumVariantKind::Record(fields) => {
+                    for field in fields {
+                        entries.push((field.clone(), None, Step::Payload { positional: false }));
+                    }
                 }
             }
-            Some(t)
+            (b.owner, b.key.clone())
+        } else {
+            let ty = if instance {
+                if !matches!(base.kind, ExprKind::Ident(_)) {
+                    self.errors.push(Diagnostic::new("expected a variable or parameter before .type; bind the call first: ro task = load(), then use task.type.fields",base.span));
+                    return true;
+                }
+                self.inferred(&base)
+            } else {
+                let Some(t @ TypeRef::Named { .. }) = written_type(&base) else {
+                    return false;
+                };
+                if let TypeRef::Named { path, .. } = &t {
+                    if path.first().is_some_and(|n| self.vars.contains_key(n))
+                        || !path
+                            .last()
+                            .is_some_and(|n| n.starts_with(char::is_uppercase))
+                    {
+                        return false;
+                    }
+                }
+                Some(t)
+            };
+            let ty = ty.map(|t| subst_typeref(&t, &self.subst));
+            let invalid = if variants {
+                "[E_VARIANT_ITERATION_SOURCE] expected a concrete sum before .variants"
+            } else {
+                "[E_FIELD_ITERATION_SOURCE] expected a concrete named record before .fields"
+            };
+            let message = if variants {
+                format!(
+                    "{invalid}, found {}",
+                    ty.as_ref()
+                        .map(|t| match t {
+                            TypeRef::Named { path, .. } => path.join("."),
+                            _ => "?".into(),
+                        })
+                        .unwrap_or_default()
+                )
+            } else {
+                invalid.to_owned()
+            };
+            let invalid = message.as_str();
+            let mut resolved = ty;
+            let mut seen = std::collections::HashSet::new();
+            let (td, args, subst) = loop {
+                let Some((td, args)) = resolved.as_ref().and_then(|t| self.decl(t)) else {
+                    self.errors.push(Diagnostic::new(invalid, span));
+                    return true;
+                };
+                if variants && td.span.file_id != span.file_id && td.file_private {
+                    self.errors.push(Diagnostic::new(
+                        "[E_FILE_PRIV_LEAK] cannot traverse a file-private type declared elsewhere",
+                        span,
+                    ));
+                    return true;
+                }
+                if variants
+                    && !td.is_export
+                    && td.span.file_id != span.file_id
+                    && !self.ctx.module_priv_access_allowed(&td.name, span)
+                {
+                    self.errors.push(Diagnostic::new(
+                        "[E_VARIANT_ITERATION_SOURCE] sum is not visible from this module",
+                        span,
+                    ));
+                    return true;
+                }
+                if args.len() != td.generics.len() || !seen.insert(td.span) {
+                    self.errors.push(Diagnostic::new(invalid, span));
+                    return true;
+                }
+                let subst: HashMap<_, _> = td
+                    .generics
+                    .iter()
+                    .map(|g| g.name.clone())
+                    .zip(args.iter().cloned())
+                    .collect();
+                if let TypeDeclKind::Alias(t) = &td.kind {
+                    resolved = Some(subst_typeref(t, &subst));
+                } else {
+                    break (td, args, subst);
+                }
+            };
+            match (&td.kind, variants) {
+                (TypeDeclKind::Sum(items), true) => {
+                    for item in items {
+                        let mut payload = item.kind.clone();
+                        match &mut payload {
+                            SumVariantKind::Unit => {}
+                            SumVariantKind::Tuple(types) => {
+                                for t in types {
+                                    *t = subst_typeref(t, &subst);
+                                }
+                            }
+                            SumVariantKind::Record(fields) => {
+                                fields.retain(|f| self.ctx.family_reads(f, td, span));
+                                for f in fields {
+                                    f.ty = subst_typeref(&f.ty, &subst);
+                                }
+                            }
+                        }
+                        let field = RecordField {
+                            name: item.name.clone(),
+                            span: item.span,
+                            attr_uses: item.attr_uses.clone(),
+                            ty: resolved.clone().unwrap(),
+                            ..Default::default()
+                        };
+                        entries.push((
+                            field,
+                            None,
+                            Step::Variant {
+                                owner: td.name.clone(),
+                                payload,
+                            },
+                        ));
+                    }
+                }
+                (TypeDeclKind::Record(_), false) => {
+                    let fields = self.ctx.family_source_fields(
+                        td,
+                        &args,
+                        resolved.as_ref().unwrap(),
+                        span,
+                        &mut self.errors,
+                    );
+                    let mut composed = td.clone();
+                    composed.kind = TypeDeclKind::Record(fields.clone());
+                    let wires = crate::protocols::auto_derive::field_wire_view(&composed)
+                        .unwrap_or_default();
+                    for field in fields {
+                        if self.ctx.family_reads(&field, td, span) {
+                            let wire = wires
+                                .iter()
+                                .find(|(n, _, _)| *n == field.name)
+                                .map(|(_, _, w)| w.clone());
+                            entries.push((field, wire, Step::Record));
+                        }
+                    }
+                }
+                _ => {
+                    self.errors.push(Diagnostic::new(invalid, span));
+                    return true;
+                }
+            }
+            (td.span, self.ctx.instance_key(&td.name, &args))
         };
-        let ty = ty.map(|t| subst_typeref(&t, &self.subst));
-        let Some((td, args)) = ty.as_ref().and_then(|t| self.decl(t)) else {
-            self.errors.push(Diagnostic::new(
-                "[E_FIELD_ITERATION_SOURCE] expected a concrete named record before .fields",
-                span,
-            ));
-            return true;
-        };
-        if !matches!(td.kind, TypeDeclKind::Record(_)) || args.len() != td.generics.len() {
-            self.errors.push(Diagnostic::new(
-                "[E_FIELD_ITERATION_SOURCE] expected a concrete named record before .fields",
-                span,
-            ));
-            return true;
-        }
-        let fields =
-            self.ctx
-                .family_source_fields(td, &args, ty.as_ref().unwrap(), span, &mut self.errors);
-        let mut composed = td.clone();
-        composed.kind = TypeDeclKind::Record(fields.clone());
-        let wires = crate::protocols::auto_derive::field_wire_view(&composed).unwrap_or_default();
-        let key = self.ctx.instance_key(&td.name, &args);
         let mut steps = Vec::new();
         self.serial += 1;
         let cursor = format!("__nova_field_step_{}", self.serial);
-        for field in fields {
-            if !self.ctx.family_reads(&field, td, span) {
-                continue;
-            }
-            let wire = wires
-                .iter()
-                .find(|(n, _, _)| *n == field.name)
-                .map(|(_, _, wire)| wire.clone());
+        for (field, wire, kind) in entries {
             let mut step = body.clone();
             self.bindings.push(Binding {
                 depth: self.closure_depth,
-                owner: td.span,
+                owner,
+
                 key: key.clone(),
                 descriptor: Described {
+                    target: if matches!(kind, Step::Variant { .. }) {
+                        "variant"
+                    } else {
+                        "field"
+                    },
                     var: name.clone(),
                     var_span: *var_span,
                     field,
                     wire,
                     subst: HashMap::new(),
                 },
+                step: kind,
             });
             self.block(&mut step);
             self.bindings.pop();
@@ -479,6 +666,14 @@ impl Visit for Traversal<'_, '_> {
     fn sig(&mut self, _: &mut FnSigBody) -> bool {
         false
     }
+    fn pre_block(&mut self) {
+        self.shadowed.push(Vec::new());
+    }
+    fn post_block(&mut self, _: &mut Block, _: Ctx) {
+        for (i, name) in self.shadowed.pop().unwrap_or_default() {
+            self.bindings[i].descriptor.var = name;
+        }
+    }
     fn let_decl(&mut self, d: &mut LetDecl) -> bool {
         if let Some(t) = &mut d.ty {
             for b in self.bindings.iter().rev() {
@@ -486,6 +681,22 @@ impl Visit for Traversal<'_, '_> {
             }
         }
         if let Pattern::Ident { name, .. } = &d.pattern {
+            if self.bindings.iter().any(|b| b.descriptor.var == *name) {
+                // Initializer still sees the outer binding.
+                w_expr(self, &mut d.value, Ctx::plain());
+                for (i, b) in self.bindings.iter_mut().enumerate() {
+                    if b.descriptor.var == *name {
+                        self.shadowed
+                            .last_mut()
+                            .expect("binding in a block")
+                            .push((i, std::mem::take(&mut b.descriptor.var)));
+                    }
+                }
+                if let Some(t) = d.ty.clone().or_else(|| self.inferred(&d.value)) {
+                    self.vars.insert(name.clone(), t);
+                }
+                return true;
+            }
             if let Some(t) = d.ty.clone().or_else(|| self.inferred(&d.value)) {
                 self.vars.insert(name.clone(), t);
             }
@@ -525,6 +736,35 @@ impl Visit for Traversal<'_, '_> {
         if self.expand(e) {
             return true;
         }
+        if let ExprKind::Call {
+            func,
+            args,
+            trailing: None,
+        } = &mut e.kind
+        {
+            if variant_base(func).is_some() {
+                for a in args {
+                    let (CallArg::Item(x) | CallArg::Named { value: x, .. } | CallArg::Spread(x)) =
+                        a;
+                    w_expr(self, x, Ctx::plain());
+                }
+                return true;
+            }
+        }
+        if variant_base(e).is_some_and(|t| {
+            self.decl(&t).is_some_and(|(td, _)| {
+                matches!(td.kind, TypeDeclKind::Sum(_) | TypeDeclKind::Alias(_))
+            })
+        }) {
+            self.ctx.family_push(
+                Diagnostic::new(
+                    "[E_VARIANT_DESCRIPTOR_SCOPE] use .variants only as the source of a for loop",
+                    e.span,
+                ),
+                &mut self.errors,
+            );
+            return true;
+        }
         if self.bindings.is_empty() {
             return false;
         }
@@ -537,6 +777,16 @@ impl Visit for Traversal<'_, '_> {
         }
         if let ExprKind::Index { obj, index } = &mut e.kind {
             if let Some(b) = self.binding(index) {
+                if !matches!(b.step, Step::Record) {
+                    self.ctx.family_push(
+                        Diagnostic::new(
+                            "[E_VARIANT_DESCRIPTOR_SCOPE] this descriptor cannot index a record",
+                            index.span,
+                        ),
+                        &mut self.errors,
+                    );
+                    return true;
+                }
                 if b.depth != self.closure_depth {
                     self.errors.push(Diagnostic::new(
                         "[E_FIELD_DESCRIPTOR_SCOPE] cannot capture a field descriptor",
@@ -571,6 +821,39 @@ impl Visit for Traversal<'_, '_> {
             }
         }
         for b in self.bindings.iter_mut().rev() {
+            let var = &b.descriptor.var;
+            let is_var = |expr: &Expr| matches!(&expr.kind,ExprKind::Ident(n) if n==var);
+            if !matches!(b.step, Step::Record) {
+                let prop = member_of(e).filter(|(obj, _)| is_var(obj)).map(|(_, p)| p);
+                if is_var(e)
+                    || (prop.is_some()
+                        && (b.depth != self.closure_depth
+                            || matches!(b.step, Step::Payload { positional: true })
+                            || matches!(prop, Some("fields" | "type" | "serde"))))
+                {
+                    let message = if matches!(b.step, Step::Variant { .. }) {
+                        "[E_VARIANT_DESCRIPTOR_SCOPE] invalid use of a variant descriptor"
+                    } else {
+                        "[E_FIELD_DESCRIPTOR_SCOPE] invalid use of a payload field descriptor"
+                    };
+                    self.ctx
+                        .family_push(Diagnostic::new(message, e.span), &mut self.errors);
+                    return true;
+                }
+                if let (Step::Variant { owner, payload }, Some("value")) = (&b.step, prop) {
+                    if matches!(payload, SumVariantKind::Unit) {
+                        e.kind =
+                            ExprKind::Path(vec![owner.clone(), b.descriptor.field.name.clone()]);
+                    } else {
+                        if !self.errors.iter().any(|d| d.span == e.span) {
+                            self.errors.push(Diagnostic::new(format!("[E_VARIANT_VALUE_PAYLOAD] {owner}.{} requires data. Iterate over its fields or match an instance",b.descriptor.field.name),e.span)
+                                .with_note_at("variant traversal starts here",b.descriptor.var_span)
+                                .with_note_at("variant declared here",b.descriptor.field.span));
+                        }
+                    }
+                    return true;
+                }
+            }
             if matches!(&e.kind,ExprKind::Ident(n) if *n==b.descriptor.var) {
                 self.errors.push(Diagnostic::new(
                     "[E_FIELD_DESCRIPTOR_SCOPE] descriptor cannot escape the field traversal",
@@ -578,6 +861,8 @@ impl Visit for Traversal<'_, '_> {
                 ));
                 return true;
             }
+            let direct = member_of(e).is_some_and(|(o, _)| is_var(o));
+            let previous_errors = self.errors.len();
             match self
                 .ctx
                 .family_descriptor(e, &mut b.descriptor, true, &mut self.errors)
@@ -593,7 +878,20 @@ impl Visit for Traversal<'_, '_> {
                     *e = v;
                     return true;
                 }
-                Found::Fault => return true,
+                Found::Fault => {
+                    if matches!(b.step, Step::Variant { .. }) && self.errors.len() > previous_errors
+                    {
+                        let err = &mut self.errors[previous_errors];
+                        if err.message.starts_with("[E_ATTR_UNKNOWN]") && direct {
+                            err.message = err.message.replacen(
+                                "E_ATTR_UNKNOWN",
+                                "E_VARIANT_DESCRIPTOR_SCOPE",
+                                1,
+                            );
+                        }
+                    }
+                    return true;
+                }
                 Found::Other => {}
             }
         }

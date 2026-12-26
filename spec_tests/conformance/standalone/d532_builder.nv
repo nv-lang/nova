@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 1312
+module standalone.d532_builder
+
+#attr(variant)
+type Digit { n int }
+type Status enum
+    | #digit(n: 3) Third = 30
+    | #digit(n: 1) First = -1
+    | #digit(n: 2) Second = 4
+
+#from_items
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits => { n: cap }
+fn Digits mut @push(x int) -> () { @n = @n * 10 + x }
+fn digits() -> Digits {
+    for v in Status.variants { v.digit.n }
+}
+fn main() Io -> () { println(digits().n) }

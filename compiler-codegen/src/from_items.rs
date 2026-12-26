@@ -402,6 +402,8 @@ pub(crate) trait Visit {
     fn protocol_block(&mut self, _proto: &str, _name: &str, _arity: usize, _block: &mut Block) -> bool { false }
     /// A binding declaration (an item or a statement). `true`: fully handled.
     fn let_decl(&mut self, d: &mut LetDecl) -> bool;
+    /// D532: lexical scope for local bindings that shadow descriptors.
+    fn pre_block(&mut self) {}
     /// Called after the statements and the result of a block were walked.
     fn post_block(&mut self, _b: &mut Block, _ctx: Ctx) {}
     /// `true`: the statement is fully handled.
@@ -956,6 +958,7 @@ fn w_stmt(v: &mut impl Visit, s: &mut Stmt, ctx: Ctx) {
 }
 
 pub(crate) fn w_block(v: &mut impl Visit, b: &mut Block, ctx: Ctx) {
+    v.pre_block();
     let ctx = if b.is_unsafe { ctx.ordinary() } else { ctx };
     for s in b.stmts.iter_mut() { w_stmt(v, s, ctx) }
     if let Some(t) = b.trailing.as_mut() { w_expr(v, t, ctx) }

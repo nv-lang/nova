@@ -68,9 +68,10 @@ fn main() Io -> () {
 }
 """
 DOMAIN = """module domain
+priv(file) type PrivateState enum PrivateMarker
 export type State[T] enum
     | Idle
-    | Ready { result T }
+    | Ready { priv secret T, result T }
 """
 CONTROLS = """module probe
 type Entry { variants []str }
@@ -117,7 +118,20 @@ fn main() Io -> () {
 }
 """
 
+PRIVATE = """module probe
+import domain.{PrivateState}
+fn main() Io -> () {
+    for v in PrivateState.variants { println(v.name) }
+}
+"""
+OUTSIDE = ENUM + """fn main() -> () {
+    ro invalid = Status.variants
+}
+"""
+
 CASES = [
+    ("private", PRIVATE, ("E_FILE_PRIV_LEAK", "PrivateState.variants")),
+    ("outside", OUTSIDE, ("E_VARIANT_DESCRIPTOR_SCOPE", "Status.variants")),
     ("ordinary", CONTROLS, ["field", "method", "variants"]),
     ("specializations", GENERICS, ["int", "str"]),
     ("nested", CROSS, ["work", "Idle", "work", "Ready", "result", "title"]),

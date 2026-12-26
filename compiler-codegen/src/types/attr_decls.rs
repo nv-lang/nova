@@ -19,6 +19,7 @@ struct DeclaredAttr<'a> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Target {
     Field,
+    Variant,
     Fn,
     /// A type declaration: no target of this wave.
     Type,
@@ -28,6 +29,7 @@ impl Target {
     fn word(self) -> &'static str {
         match self {
             Target::Field => "field",
+            Target::Variant => "variant",
             Target::Fn => "fn",
             Target::Type => "type",
         }
@@ -172,6 +174,18 @@ impl<'a> TypeCheckCtx<'a> {
                     let on = format!("the type declaration `{}`", td.name);
                     let uses: Vec<&crate::ast::AttrUse> = td.attr_uses.iter().collect();
                     judge(&uses, Target::Type, &on, errors);
+                    if let TypeDeclKind::Sum(variants) = &td.kind {
+                        for v in variants {
+                            let uses: Vec<_> = v.attr_uses.iter().collect();
+                            judge(&uses, Target::Variant, &format!("variant `{}`", v.name), errors);
+                            if let crate::ast::SumVariantKind::Record(fields) = &v.kind {
+                                for f in fields {
+                                    let uses: Vec<_> = f.attr_uses.iter().collect();
+                                    judge(&uses, Target::Field, &format!("field `{}`", f.name), errors);
+                                }
+                            }
+                        }
+                    }
                     if let TypeDeclKind::Record(fields) = &td.kind {
                         for field in fields {
                             let on = format!("field `{}`", field.name);
@@ -210,14 +224,14 @@ impl<'a> TypeCheckCtx<'a> {
             well = false;
             if own {
                 errors.push(Diagnostic::new(
-                    "[E_ATTR_DECLARATION_SYNTAX] `#attr` names no target: `field` or `fn` is required (D520).",
+                    "[E_ATTR_DECLARATION_SYNTAX] `#attr` names no target: `field`, `variant` or `fn` is required (D520).",
                     decl.span,
                 ));
             }
         }
         for (word, span) in &decl.words {
             match word.as_str() {
-                "field" | "fn" => {
+                "field" | "fn" | "variant" => {
                     if targets.contains(&word.as_str()) {
                         well = false;
                         if own {
@@ -226,7 +240,7 @@ impl<'a> TypeCheckCtx<'a> {
                             ), *span));
                         }
                     } else {
-                        targets.push(if word == "field" { "field" } else { "fn" });
+                        targets.push(if word == "field" { "field" } else if word == "variant" { "variant" } else { "fn" });
                     }
                 }
                 "repeatable" => {
@@ -253,7 +267,7 @@ impl<'a> TypeCheckCtx<'a> {
                     well = false;
                     if own {
                         errors.push(Diagnostic::new(format!(
-                            "[E_ATTR_DECLARATION_SYNTAX] `{other}` is not a target of an attribute: `field`, `fn` or `repeatable` (D520)."
+                            "[E_ATTR_DECLARATION_SYNTAX] `{other}` is not a target of an attribute: `field`, `variant`, `fn` or `repeatable` (D520)."
                         ), *span));
                     }
                 }
@@ -262,7 +276,7 @@ impl<'a> TypeCheckCtx<'a> {
         if targets.is_empty() {
             if well && own {
                 errors.push(Diagnostic::new(
-                    "[E_ATTR_DECLARATION_SYNTAX] `#attr` names no target: `field` or `fn` is required (D520).",
+                    "[E_ATTR_DECLARATION_SYNTAX] `#attr` names no target: `field`, `variant` or `fn` is required (D520).",
                     decl.span,
                 ));
             }

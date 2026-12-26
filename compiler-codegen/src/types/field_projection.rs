@@ -61,6 +61,7 @@ pub(super) fn instance_display(base: &str, args: &[TypeRef]) -> String {
 
 /// The field a descriptor stands for, with the arguments of its owner in place.
 struct Described {
+    target: &'static str,
     var: String,
     var_span: Span,
     field: RecordField,
@@ -164,6 +165,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 rows.into_iter().find(|(name, _, _)| *name == field.name).map(|(_, _, wire)| wire)
                             });
                             let mut described = Described {
+                                target: "field",
                                 var: it.var.clone(),
                                 var_span: it.var_span,
                                 field,
@@ -976,7 +978,7 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// The attribute a name reaches from the module of the family. `None`
     /// when no attribute is declared under it; whether it may be read from
-    /// a field is judged by the reader (`family_attr_for_field`).
+    /// a field is judged by the reader (`family_attr_for_target`).
     fn family_attr_named(&self, snake: &str, here: crate::diag::FileId, at: Span, errors: &mut Vec<Diagnostic>) -> Option<SeenAttr<'a>> {
         let all = self.family_attrs(here);
         let found: Vec<&SeenAttr> = all.iter().filter(|a| attr_name_of(&a.visible) == snake).collect();
@@ -998,20 +1000,21 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// D520 §4 "Диагностики чтения": the target of the read is one the
     /// attribute is declared for.
-    fn family_attr_for_field(
+    fn family_attr_for_target(
         &self,
+        target: &str,
         snake: &str,
         here: crate::diag::FileId,
         at: Span,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<SeenAttr<'a>> {
         let one = self.family_attr_named(snake, here, at, errors)?;
-        if !one.targets.contains(&"field") {
+        if !one.targets.contains(&target) {
             self.family_push(
                 Diagnostic::new(
                     format!(
-                        "[E_ATTR_TARGET_MISMATCH] `#{snake}` is declared for {} and is read from a field (D520 §4).",
-                        one.targets.iter().filter(|t| **t != "field").map(|t| if *t == "fn" { "functions" } else { *t }).collect::<Vec<_>>().join(" and ")
+                        "[E_ATTR_TARGET_MISMATCH] `#{snake}` is declared for {} and is read from a {target} (D520 §4).",
+                        one.targets.iter().filter(|t| **t != target).map(|t| if *t == "fn" { "functions" } else { *t }).collect::<Vec<_>>().join(" and ")
                     ),
                     at,
                 ),
@@ -1073,7 +1076,7 @@ impl<'a> TypeCheckCtx<'a> {
             None => name,
         };
         let snake = attr_name_of(&name);
-        let attr = self.family_attr_for_field(&snake, here, at, errors)?;
+        let attr = self.family_attr_for_target(d.target, &snake, here, at, errors)?;
         // The type the name reaches is the attribute, whatever it is called.
         if !self.types_get_for_file(&name, here).is_some_and(|t| t.span == attr.decl.span) {
             self.family_push(
@@ -1352,7 +1355,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // §4: the short form of a single attribute, by the name
                     // the type is reached under.
                     short => {
-                        let Some(attr) = self.family_attr_for_field(short, here, at, errors) else { return Found::Fault };
+                        let Some(attr) = self.family_attr_for_target(d.target, short, here, at, errors) else { return Found::Fault };
                         if attr.repeatable {
                             return self.family_requires_all(d, &attr, at, errors);
                         }
@@ -1407,7 +1410,7 @@ impl<'a> TypeCheckCtx<'a> {
             // `v.<attr>.<field>`: a field of the value of the short form.
             if let Some((inner, short)) = member(obj) {
                 if is_var(inner) {
-                    let Some(attr) = self.family_attr_for_field(short, here, at, errors) else { return Found::Fault };
+                    let Some(attr) = self.family_attr_for_target(d.target, short, here, at, errors) else { return Found::Fault };
                     if attr.repeatable {
                         return self.family_requires_all(d, &attr, at, errors);
                     }

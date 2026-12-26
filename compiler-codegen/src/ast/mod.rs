@@ -1918,6 +1918,7 @@ pub struct RecordField {
 
 #[derive(Debug, Clone)]
 pub struct SumVariant {
+    pub attr_uses: Vec<AttrUse>,
     pub name: String,
     pub indirect: bool,
     pub kind: SumVariantKind,

@@ -7137,6 +7137,7 @@ impl Parser {
     /// Парсит один вариант sum-type: `Name` / `Name(T)` / `Name { fields }` / `Name = N`.
     fn parse_one_sum_variant(&mut self) -> Result<SumVariant, Diagnostic> {
         // Plan 180 Ф.6 (D382): leading `#serde(...)` variant-level attributes.
+        let mut attr_uses = Vec::new();
         let mut variant_serde_attrs: Vec<crate::ast::SerdeArg> = Vec::new();
         while matches!(self.peek().kind, TokenKind::Hash) {
             if matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if n == "serde") {
@@ -7148,6 +7149,9 @@ impl Parser {
                         attr_span,
                     ));
                 }
+                self.skip_newlines();
+            } else if matches!(&self.peek_at(1).kind, TokenKind::Ident(n) if !crate::ast::DIRECTIVE_NAMES.contains(&n.as_str())) {
+                attr_uses.push(self.parse_attr_use()?);
                 self.skip_newlines();
             } else {
                 break;
@@ -7204,6 +7208,7 @@ impl Parser {
         };
         let end = self.tokens[self.pos.saturating_sub(1)].span;
         Ok(SumVariant {
+            attr_uses,
             name,
             indirect,
             kind,
@@ -8836,6 +8841,15 @@ impl Parser {
     // ─── types ───────────────────────────────────────────────────────────
 
     fn parse_type(&mut self) -> Result<TypeRef, Diagnostic> {
+        if let TokenKind::Ident(id) = self.peek().kind.clone() {
+            if self.iteration_vars.contains(&id) && matches!(self.peek_at(1).kind,TokenKind::Dot)
+                && matches!(self.peek_at(2).kind,TokenKind::KwType) {
+                let start = self.bump().span;
+                self.bump();
+                let end = self.bump().span;
+                return Ok(TypeRef::Named { path: vec![id, "type".into()], generics: vec![], span: start.merge(end) });
+            }
+        }
         self.parse_receiver_element(None)
     }
 
@@ -13283,7 +13297,13 @@ impl Parser {
         let iter = self.with_no_struct_or_trailing(|p| p.parse_expr())?;
         // Plan 33.2 Ф.6 + 33.3 Ф.9.3/9.5/9.8: loop invariants/decreases.
         let (invs, decr) = self.parse_loop_clauses()?;
-        let mut body = self.parse_block()?;
+        let mark = self.iteration_vars.len();
+        if matches!(&iter.kind, ExprKind::Member { name, .. } if name == "fields") {
+            if let Pattern::Ident { name, .. } = &pattern { self.iteration_vars.push(name.clone()); }
+        }
+        let body = self.parse_block();
+        self.iteration_vars.truncate(mark);
+        let mut body = body?;
         Self::inject_loop_invariants(invs.clone(), &mut body);
         Self::inject_loop_decreases(decr.clone(), &mut body);
         let end = body.span;

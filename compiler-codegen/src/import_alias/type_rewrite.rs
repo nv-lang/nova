@@ -629,6 +629,21 @@ impl<'a> Rw<'a> {
             }
             ExprKind::For { pattern, iter, body, elem_type, invariants, decreases, .. } => {
                 self.pattern(pattern);
+                // D532: a single generic argument is parsed as an Index.
+                // Its base is a type in this source position (unlike a[i]).
+                if let ExprKind::Member {obj, name} = &mut iter.kind {
+                    if name == "variants" {
+                        let at=obj.span;
+                        let base=match &mut obj.kind {
+                            ExprKind::Index{obj,..} => obj.as_mut(),
+                            ExprKind::TurboFish{base,..} => base.as_mut(),
+                            _ => obj.as_mut(),
+                        };
+                        if let ExprKind::Ident(id)=&mut base.kind {
+                            if id.starts_with(char::is_uppercase) { self.name(id,at); }
+                        }
+                    }
+                }
                 self.expr(iter);
                 self.block(body);
                 if let Some(t) = elem_type {
