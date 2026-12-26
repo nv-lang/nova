@@ -1158,6 +1158,9 @@ pub struct StaticPackCall {
 #[derive(Debug, Clone)]
 pub struct StaticPackPosition {
     pub argument: usize,
+    pub argument_span: Span,
+    /// Type and row parameters introduced by the element template, resolved for this position.
+    pub bindings: HashMap<String, TypeRef>,
     pub ty: Option<TypeRef>,
     pub effects: Option<Vec<TypeRef>>,
     /// D528: only a uniquely resolved named declaration carries attributes.
@@ -1173,6 +1176,8 @@ pub struct StaticPackDeclaration {
 /// Signature input for D529 body specialization.
 #[derive(Debug, Clone)]
 pub struct StaticPackSignature {
+    /// Function-wide substitutions and D530 projections, in scope outside iteration.
+    pub bindings: HashMap<String, TypeRef>,
     pub params: Vec<Param>,
     pub effects: Vec<TypeRef>,
     pub return_type: Option<TypeRef>,
@@ -1212,6 +1217,7 @@ impl StaticPackSignature {
             params,
             effects: splice_row(&callee.effects, &projections),
             return_type: callee.return_type.as_ref().map(|ty| subst_typeref(ty, &projections)),
+            bindings: projections,
         })
     }
 }
@@ -23507,26 +23513,6 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         let mapping = crate::argbind::bind_call_args(&callee.params, args);
-        if call_id.is_set() {
-            if let Some(crate::argbind::ArgBinding::StaticPack(indices)) =
-                mapping.as_ref().ok().and_then(|bound| bound.last())
-            {
-                let positions: Vec<_> = indices.iter().map(|&argument| {
-                    let expr = args[argument].expr();
-                    let (ty, declaration) = match self.static_pack_named_value(expr, scope) {
-                        Some((ty, declaration)) => (Some(ty), Some(declaration)),
-                        None => (self.fn_slot_value_type(expr, scope), None),
-                    };
-                    let effects = ty.as_ref().and_then(|ty| self.static_pack_function_row(ty));
-                    StaticPackPosition { argument, ty, declaration, effects }
-                }).collect();
-                self.static_pack_calls.borrow_mut().insert(call_id, StaticPackCall {
-                    callee: callee.span,
-                    positions,
-                    signature: None,
-                });
-            }
-        }
         let mut arg_subst: Option<HashMap<String, TypeRef>> = None;
         // Plan 172.1 §0 (call-return type channel): annotate the CALL expr's type from
         // the callee's declared return type — mirrors the check_instance_overload channel
@@ -23869,9 +23855,6 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
-        if let Some(pack) = self.static_pack_calls.borrow_mut().get_mut(&call_id) {
-            pack.signature = StaticPackSignature::build(callee, &pack.positions, arg_subst.as_ref());
-        }
         let Ok(bindings) = mapping else {
             // BindError уже репортит BoundCtx::check_call_argbind.
             return;
@@ -23903,23 +23886,31 @@ impl<'a> TypeCheckCtx<'a> {
                 // takes.
                 crate::argbind::ArgBinding::StaticPack(indices) => {
                     let Some(param) = callee.params.get(pi) else { continue };
-                    let template = arg_subst.as_ref().map(|subst| subst_typeref(&param.ty, subst));
-                    let template = template.as_ref().unwrap_or(&param.ty);
-                    let expanded = self.fn_alias_expand(template, 0);
-                    let template = expanded.as_ref().unwrap_or(template);
+                    let mut shared_subst = arg_subst.clone().unwrap_or_default();
+                    if let Some(rows) = &row_subst {
+                        shared_subst.extend(rows.clone());
+                    }
+                    let template = subst_typeref(&param.ty, &shared_subst);
+                    let expanded = self.fn_alias_expand(&template, 0);
+                    let template = expanded.as_ref().unwrap_or(&template);
                     let mut position_scope = callee_gs.clone();
                     collect_pack_template_parameters(template, false, &mut position_scope);
-                    let mut shared_subst = arg_subst.clone().unwrap_or_default();
-                    for &index in indices {
-                        let Some(arg) = args.get(index) else { continue };
-                        let expr = arg.expr();
-                        let actual = self.fn_slot_value_type(expr, scope)
-                            .or_else(|| self.infer_expr_type(expr, scope));
+                    let slot_row = self.static_pack_function_row(template);
+                    let mut positions = Vec::with_capacity(indices.len());
+                    for &argument in indices {
+                        let expr = args[argument].expr();
+                        let (actual, declaration) = match self.static_pack_named_value(expr, scope) {
+                            Some((ty, decl)) => (Some(ty), Some(decl)),
+                            None => (self.fn_slot_value_type(expr, scope), None),
+                        };
+                        let effects = actual.as_ref().and_then(|ty| self.static_pack_function_row(ty));
                         let mut subst = shared_subst.clone();
                         if let Some(actual) = &actual {
+                            let mut candidate = subst.clone();
                             if crate::const_fn_trampoline::unify_type(
-                                template, actual, &position_scope, &mut subst,
+                                template, actual, &position_scope, &mut candidate,
                             ).is_ok() {
+                                subst = candidate;
                                 for (name, value) in &subst {
                                     if callee_gs.get(name).is_some_and(|param| !is_row_var(param)) {
                                         shared_subst.insert(name.clone(), value.clone());
@@ -23928,6 +23919,20 @@ impl<'a> TypeCheckCtx<'a> {
                             }
                         }
                         let expected = subst_typeref(template, &subst);
+                        if let Some(slot_row) = &slot_row {
+                            if let Some(row) = &effects {
+                                let residual = pack_row_residual(row, slot_row, |name| {
+                                    position_scope.get(name).is_some_and(is_row_var)
+                                });
+                                for name in slot_row.iter().filter_map(effect_name) {
+                                    if position_scope.get(&name).is_some_and(is_row_var)
+                                        && !callee_gs.contains_key(&name)
+                                    {
+                                        subst.insert(name, TypeRef::Tuple(residual.clone(), expr.span));
+                                    }
+                                }
+                            }
+                        }
                         match self.assignable(expr, &expected, gs, &position_scope, scope) {
                             Compat::Bad { found } => errors.push(Diagnostic::new(
                                 format!("[E7301] cannot pass `{found}` as a static pack element of `{}` of type `{}`",
@@ -23946,6 +23951,17 @@ impl<'a> TypeCheckCtx<'a> {
                             ),
                             Compat::Ok | Compat::Unknown => {}
                         }
+                        subst.retain(|name, _| !callee_gs.contains_key(name));
+                        positions.push(StaticPackPosition {
+                            argument, argument_span: expr.span, bindings: subst,
+                            ty: actual, effects, declaration,
+                        });
+                    }
+                    if call_id.is_set() {
+                        let signature = StaticPackSignature::build(callee, &positions, Some(&shared_subst));
+                        self.static_pack_calls.borrow_mut().insert(call_id, StaticPackCall {
+                            callee: callee.span, positions, signature,
+                        });
                     }
                     continue;
                 }
@@ -44954,12 +44970,9 @@ impl<'a> CapabilityCtx<'a> {
                         None => match &actual {
                             Some(found) if param.is_static_pack => {
                                 let fixed = fn_row.as_deref().unwrap_or_default();
-                                found.iter().filter(|effect| {
-                                    !effect_name(effect).is_some_and(|name| fixed.iter().any(|excluded| {
-                                        effect_named(excluded, &name)
-                                            && !callee.generics.iter().any(|formal| formal.name == name && is_row_var(formal))
-                                    }))
-                                }).cloned().collect()
+                                pack_row_residual(found, fixed, |name| {
+                                    callee.generics.iter().any(|formal| formal.name == name && is_row_var(formal))
+                                })
                             }
                             Some(found) => found.clone(),
                             None => continue,
@@ -49047,6 +49060,19 @@ fn row_of_type_arg(a: &TypeRef) -> Option<Vec<TypeRef>> {
     }
 }
 
+/// D529: the row required in addition to the slot's fixed allowances.
+fn pack_row_residual(
+    actual: &[TypeRef],
+    slot: &[TypeRef],
+    is_variable: impl Fn(&str) -> bool,
+) -> Vec<TypeRef> {
+    actual.iter().filter(|effect| {
+        !effect_name(effect).is_some_and(|name| {
+            !is_variable(&name) && slot.iter().any(|allowed| effect_named(allowed, &name))
+        })
+    }).cloned().collect()
+}
+
 fn is_pack_effect_projection(ty: &TypeRef, pack_name: &str) -> bool {
     matches!(ty, TypeRef::Named { path, generics, .. }
         if path.as_slice() == [pack_name, "effects"] && generics.is_empty())
@@ -49359,6 +49385,62 @@ fn call() -> int => example(42, "hello", true)
             assert!(signature.params.iter().all(|param| !param.is_variadic && !param.is_static_pack));
             let actual: Vec<_> = signature.params.iter().map(|param| render_type_ref(&param.ty)).collect();
             assert_eq!(actual, expected);
+            assert_eq!(render_type_ref(&signature.bindings["T"]), "int");
+            assert!(!signature.bindings.contains_key("U"));
+            for (position, expected) in pack.positions.iter().zip(&expected[1..]) {
+                assert_eq!(render_type_ref(&position.bindings["U"]), *expected);
+                assert_eq!(position.argument_span, args[position.argument].expr().span);
+            }
+        }
+    }
+
+    #[test]
+    fn d529_specialization_separates_local_and_function_wide_rows() {
+        let module = crate::parser::parse(r#"module pack_test
+type Db effect { fn load() -> int }
+type Time effect { fn now() -> int }
+type Handler alias fn() Db E -> int
+fn health() -> int => 0
+fn users() Db -> int => 1
+fn report() Db Time -> int => 2
+fn local(funcs ...Handler[E]) -> int => 0
+fn shared[E effects](funcs ...Handler[E]) -> int => 0
+fn probe() -> int => 0
+"#).unwrap();
+        let sig = crate::sig_registry::SigRegistry::build_base(&module);
+        let arena = FnDeclArena::new();
+        let ctx = TypeCheckCtx::build(&module, &arena, &sig);
+        let span = sig.fn_decls["probe"][0].span;
+        let scope = HashMap::new();
+        for (number, callee, names, expected) in [
+            (1, "local", ["health", "users", "report"], ["()", "()", "(Time)"]),
+            (2, "local", ["report", "health", "users"], ["(Time)", "()", "()"]),
+            (3, "shared", ["health", "users", "report"], ["", "", ""]),
+        ] {
+            let args = names.map(|name| CallArg::Item(Expr::new(ExprKind::Ident(name.into()), span)));
+            let id = ExprId(number);
+            let caller = Expr::new(ExprKind::Ident(callee.into()), span);
+            let caller = if callee == "shared" {
+                Expr::new(ExprKind::TurboFish {
+                    base: Box::new(caller),
+                    type_args: vec![TypeRef::Tuple(vec![effect("Time")], span)],
+                }, span)
+            } else {
+                caller
+            };
+            let mut errors = Vec::new();
+            ctx.f1_check_call(&caller, &args, None, &GenericScope::new(), &scope,
+                              &mut errors, id, None);
+            assert!(errors.is_empty(), "{errors:?}");
+            let calls = ctx.static_pack_calls.borrow();
+            let call = &calls[&id];
+            let signature = call.signature.as_ref().unwrap();
+            let actual: Vec<_> = call.positions.iter().map(|pos| {
+                pos.bindings.get("E").map(render_type_ref).unwrap_or_default()
+            }).collect();
+            assert_eq!(actual, expected);
+            let shared = signature.bindings.get("E").map(render_type_ref);
+            assert_eq!(shared.as_deref(), (callee == "shared").then_some("(Time)"));
         }
     }
 
