@@ -97,11 +97,31 @@ pub(crate) enum PackMetadata {
     Attribute(TypeRef, crate::types::StaticAttributeAccess),
 }
 
+pub(crate) enum PackMetadataError {
+    MissingDeclaration(crate::diag::Diagnostic),
+    MissingAttribute(Span, crate::diag::Diagnostic),
+    Other(crate::diag::Diagnostic),
+}
+
+impl PackMetadataError {
+    pub(crate) fn into_diagnostic(self) -> crate::diag::Diagnostic {
+        match self {
+            Self::MissingDeclaration(diag) | Self::MissingAttribute(_, diag) | Self::Other(diag) => diag,
+        }
+    }
+}
+
+impl From<crate::diag::Diagnostic> for PackMetadataError {
+    fn from(diag: crate::diag::Diagnostic) -> Self {
+        Self::Other(diag)
+    }
+}
+
 pub(crate) type PackMetadataResolver<'a> = dyn Fn(
     &crate::types::StaticPackPosition,
     PackMetadata,
     Span,
-) -> Result<Expr, crate::diag::Diagnostic> + 'a;
+) -> Result<Expr, PackMetadataError> + 'a;
 
 type PackKeyEvaluator<'a> = dyn Fn(&Expr, &[String])
     -> Result<crate::const_fn_eval::ConstValue, crate::diag::Diagnostic> + 'a;
@@ -141,6 +161,8 @@ pub(crate) fn specialize_pack_body(
         positions,
         metadata,
         loop_jumps: 0,
+        metadata_error_indices: HashMap::new(),
+        metadata_failures: 0,
         errors: Vec::new(),
     });
     match &mut body {
@@ -178,6 +200,8 @@ struct PackBody<'a> {
     positions: &'a [crate::types::StaticPackPosition],
     metadata: &'a PackMetadataResolver<'a>,
     loop_jumps: usize,
+    metadata_error_indices: HashMap<(usize, Option<Span>), usize>,
+    metadata_failures: usize,
     errors: Vec<crate::diag::Diagnostic>,
 }
 
@@ -741,7 +765,27 @@ impl<'t> Renamer<'t> {
         match (pack.metadata)(&pack.positions[position], request, expr.span) {
             Ok(value) => *expr = value,
             Err(error) => {
-                pack.errors.push(error);
+                pack.metadata_failures += 1;
+                let (attribute, diagnostic) = match error {
+                    PackMetadataError::MissingDeclaration(diag) => (None, diag),
+                    PackMetadataError::MissingAttribute(decl, diag) => (Some(decl), diag),
+                    PackMetadataError::Other(diag) => {
+                        pack.errors.push(diag);
+                        expr.kind = ExprKind::UnitLit;
+                        return true;
+                    }
+                };
+                let index = pack.metadata_error_indices.entry((position, attribute)).or_insert_with(|| {
+                    let index = pack.errors.len();
+                    pack.errors.push(diagnostic);
+                    index
+                });
+                let diag = &mut pack.errors[*index];
+                if !diag.notes.iter().any(|note| note.span == Some(expr.span)) {
+                    diag.notes.push(crate::diag::Note {
+                        message: "metadata read here".into(), span: Some(expr.span),
+                    });
+                }
                 expr.kind = ExprKind::UnitLit;
             }
         }
@@ -810,12 +854,13 @@ impl<'t> Renamer<'t> {
             self.scopes.last_mut().unwrap().map.insert(param.name.clone(), name.clone());
             self.scopes.last_mut().unwrap().pack_element = Some((param.name.clone(), name, i));
             let mut projected = projection.clone();
-            let before = self.pack.as_ref().unwrap().errors.len();
+            let pack = self.pack.as_ref().unwrap();
+            let before = (pack.errors.len(), pack.metadata_failures);
             self.expr(&mut projected);
             self.pop_scope();
             let pack = self.pack.as_mut().unwrap();
             pack.bindings = shared.clone();
-            if before != pack.errors.len() {
+            if before != (pack.errors.len(), pack.metadata_failures) {
                 continue;
             }
 

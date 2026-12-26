@@ -5,6 +5,7 @@
 //! name, target, repetition, arguments, required parameters. Reading (§4 of
 //! the decision) waits for the field descriptors of task NovaUI 004.
 use super::*;
+use crate::alpha_rename::PackMetadataError;
 
 
 /// D528: validated inputs to compile-time attribute evaluation, keyed by
@@ -79,14 +80,26 @@ impl StaticFunctionAttributes {
         mode: StaticAttributeAccess,
         at: Span,
     ) -> Result<StaticAttributeRead<'_>, Diagnostic> {
+        self.read_metadata(function, attribute, mode, at).map_err(PackMetadataError::into_diagnostic)
+    }
+
+    fn read_metadata(
+        &self,
+        function: Span,
+        attribute: Span,
+        mode: StaticAttributeAccess,
+        at: Span,
+    ) -> Result<StaticAttributeRead<'_>, PackMetadataError> {
         let fun = self.functions.get(&function)
-            .ok_or_else(|| Diagnostic::new("function attribute access requires a visible named declaration (D528)", at))?;
+            .ok_or_else(|| PackMetadataError::MissingDeclaration(
+                Diagnostic::new("function attribute access requires a visible named declaration (D528)", at),
+            ))?;
         let attr = self.types.get(&attribute)
             .ok_or_else(|| Diagnostic::new("attribute access requires a declared attribute type (D520)", at))?;
         if !attr.on_function {
             return Err(Diagnostic::new(format!(
                 "[E_ATTR_TARGET_MISMATCH] attribute `{}` does not apply to functions (D520).", attr.name,
-            ), at));
+            ), at).into());
         }
         let values = fun.read_values.get(&attribute).map(Vec::as_slice).unwrap_or_default();
         match mode {
@@ -94,15 +107,15 @@ impl StaticFunctionAttributes {
             StaticAttributeAccess::All if attr.repeatable => Ok(StaticAttributeRead::All(values)),
             StaticAttributeAccess::All => Err(Diagnostic::new(format!(
                 "`attrs.all` requires a repeatable attribute. Read `{}` as a single value (D520).", attr.name,
-            ), at)),
+            ), at).into()),
             StaticAttributeAccess::Optional | StaticAttributeAccess::Required if attr.repeatable =>
                 Err(Diagnostic::new(format!(
                     "[E_ATTR_REQUIRES_ALL] attribute `{}` is repeatable. Read it with `attrs.all[{}]()` (D520).",
                     attr.name, attr.name,
-                ), at)),
-            StaticAttributeAccess::Required if values.is_empty() => Err(Diagnostic::new(format!(
+                ), at).into()),
+            StaticAttributeAccess::Required if values.is_empty() => Err(PackMetadataError::MissingAttribute(attribute, Diagnostic::new(format!(
                 "function `{}` is missing required attribute `{}` (D528).", fun.name, attr.name,
-            ), at).with_note_at("function declared here", function)),
+            ), at).with_note_at("function declared here", function))),
             StaticAttributeAccess::Optional | StaticAttributeAccess::Required =>
                 Ok(StaticAttributeRead::One(values.first())),
         }
@@ -198,12 +211,12 @@ impl<'a> TypeCheckCtx<'a> {
         position: &super::StaticPackPosition,
         query: crate::alpha_rename::PackMetadata,
         at: Span,
-    ) -> Result<Expr, Diagnostic> {
+    ) -> Result<Expr, PackMetadataError> {
         use crate::alpha_rename::PackMetadata;
-        let unavailable = || Diagnostic::new(
+        let unavailable = || PackMetadataError::MissingDeclaration(Diagnostic::new(
             "function metadata requires a visible named declaration for this static pack argument (D528)",
             position.argument_span,
-        ).with_note_at("metadata read here", at);
+        ));
         let declaration = position.declaration.as_ref().map(|decl| decl.span)
             .ok_or_else(unavailable)?;
         let PackMetadata::Attribute(key, access) = query else {
@@ -211,7 +224,7 @@ impl<'a> TypeCheckCtx<'a> {
             return Ok(Expr::new(ExprKind::StrLit(name.to_owned()), at));
         };
         let TypeRef::Named { path, generics, span } = key.strip_modifiers() else {
-            return Err(Diagnostic::new("an attribute key must be a declared attribute type (D520)", key.span()));
+            return Err(Diagnostic::new("an attribute key must be a declared attribute type (D520)", key.span()).into());
         };
         let attribute = if let [name] = path.as_slice() {
             self.attribute_type_at(name, *span)
@@ -226,8 +239,17 @@ impl<'a> TypeCheckCtx<'a> {
         let record = |value: &StaticAttributeValue| {
             self.materialize_attribute_record(Some(vec![attribute.name.clone()]), &value.fields, attribute.span)
         };
-        let read = attributes.read(declaration, attribute.span, access, at)
-            .map_err(|error| error.with_note_at("static pack argument supplied here", position.argument_span))?;
+        let read = attributes.read_metadata(declaration, attribute.span, access, at).map_err(|error| {
+            match error {
+                PackMetadataError::MissingDeclaration(_) => unavailable(),
+                PackMetadataError::MissingAttribute(attribute, mut diag) => {
+                    diag.span = position.argument_span;
+                    PackMetadataError::MissingAttribute(attribute, diag)
+                }
+                PackMetadataError::Other(diag) =>
+                    PackMetadataError::Other(diag.with_note_at("static pack argument supplied here", position.argument_span)),
+            }
+        })?;
         let value = match read {
             StaticAttributeRead::Presence(value) => Expr::new(ExprKind::BoolLit(value), at),
             StaticAttributeRead::One(Some(value)) if matches!(access, StaticAttributeAccess::Required) => record(value),

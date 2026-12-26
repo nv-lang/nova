@@ -49925,29 +49925,44 @@ fn probe() { inspect(users, admins) }
     }
 
     #[test]
-    fn d528_distinguishes_unavailable_declaration_from_missing_attribute() {
+    fn d528_groups_metadata_reads_by_argument_and_attribute() {
         let source = r#"module descriptors
 #attr(fn)
 type Tag { ro text str }
+#attr(fn)
+type Other { ro text str }
 fn untagged() -> int => 0
 fn inspect(funcs ...fn() -> int) {
+    funcs.require_unique { |f| f.attrs.required[Tag].text }
     for f in funcs {
         ro tag = f.attrs.required[Tag]
+        ro other = f.attrs.required[Other]
+        ro name = f.name
     }
 }
 fn probe() {
     ro opaque fn() -> int = untagged
-    inspect(untagged)
-    inspect(opaque)
+    inspect(untagged, opaque)
 }
 "#;
         let mut module = crate::parser::parse(source).unwrap();
         crate::number_exprs::number_exprs(&mut module);
-        let Err(errors) = check_module(&module) else { panic!("both invalid reads must be refused") };
-        let missing = errors.iter().find(|e| e.message.contains("untagged` is missing required attribute `Tag")).unwrap();
-        assert_eq!(&source[missing.span.start..missing.span.end], "f.attrs.required[Tag]");
-        let no_declaration = errors.iter().find(|e| e.message.contains("requires a visible named declaration for this static pack argument")).unwrap();
-        assert_eq!(&source[no_declaration.span.start..no_declaration.span.end], "opaque");
+        let Err(errors) = crate::static_packs::lower_module(&mut module) else {
+            panic!("invalid reads must be refused");
+        };
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        for (message, argument, sites) in [
+            ("untagged` is missing required attribute `Tag", "untagged", 2),
+            ("untagged` is missing required attribute `Other", "untagged", 1),
+            ("requires a visible named declaration for this static pack argument", "opaque", 4),
+        ] {
+            let diagnostic = errors.iter().find(|e| e.message.contains(message)).unwrap();
+            assert_eq!(&source[diagnostic.span.start..diagnostic.span.end], argument);
+            let reads: HashSet<_> = diagnostic.notes.iter()
+                .filter(|note| note.message == "metadata read here")
+                .map(|note| note.span.unwrap()).collect();
+            assert_eq!(reads.len(), sites, "{diagnostic:?}");
+        }
     }
 
     #[test]
