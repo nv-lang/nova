@@ -384,3 +384,77 @@ test "function fields keep parameterized effects only before their result arrow"
     ro bad = parse(lex(broken))
     assert(count_err(bad) > 0 && tree_reserialize(bad) == broken)
 }
+
+test "receiver: `@(next)` is a CALL of the receiver value, `@apply(next)` a METHOD call (D52 piece 3, P04 middleware.nv:162)" {
+    // polaris/middleware.nv:162 -- `export fn Middleware @apply(next Handler) -> Handler => @(next)`:
+    // the receiver is a bare newtype over a fn type, and the form calls its VALUE. The atom reader
+    // returned the bare `@` and the `(` after it led nowhere: the parser's unnamed fallback.
+    // The shape is the grouped call's, `(f)(x)`: Call(SelfExpr, '(', arg, ')') -- not a MethodCall.
+    ro src = "fn M @apply(next H) -> H => @(next)\n"
+    ro f = parse(lex(src))
+    assert(tree_reserialize(f) == src, "the tree lost bytes")
+    assert(count_err(f) == 0, "errs ${count_err(f)}")
+    assert(count_of_kind(f, NodeKind.Call) == 1 && count_of_kind(f, NodeKind.MethodCall) == 0 &&
+           count_of_kind(f, NodeKind.SelfField) == 0, "one call of the receiver value")
+    ro ck = branch_children_of(first_of_kind(f, NodeKind.Call))
+    assert(ck.len() == 4 && ck[0].kind_of() == NodeKind.SelfExpr && leaf_kind_of(ck[1]) == TokenKind.LParen &&
+           leaf_kind_of(ck[3]) == TokenKind.RParen && tree_reserialize(ck[2]) == "next", "the `(f)(x)` shape")
+    // No argument, two arguments, and a chain off the result.
+    for one in []str.of("@()", "@(a, b)", "g(@(a))", "[@(a)][0]") {
+        ro s = "fn f(a int) -> int {\n    ro v = ${one}\n    v\n}\n"
+        ro t = parse(lex(s))
+        assert(tree_reserialize(t) == s && count_err(t) == 0, "${one}: errs ${count_err(t)}")
+        assert(count_of_kind(t, NodeKind.Call) >= 1 && count_of_kind(t, NodeKind.MethodCall) == 0, one)
+    }
+    // The chain continues off the call's result, as off any atom's.
+    ro ch = "fn f(a int) -> int {\n    ro v = @(a).len()\n    v\n}\n"
+    ro cf = parse(lex(ch))
+    assert(tree_reserialize(cf) == ch && count_err(cf) == 0 && count_of_kind(cf, NodeKind.Call) == 1 &&
+           count_of_kind(cf, NodeKind.MethodCall) == 1, "the chain off the receiver call")
+    // THE PAIR: a NAME after the `@` is the receiver's METHOD -- the old node, unchanged.
+    ro m = "fn M @apply(next H) -> H => @apply(next)\n"
+    ro mf = parse(lex(m))
+    assert(tree_reserialize(mf) == m && count_err(mf) == 0, "errs ${count_err(mf)}")
+    assert(count_of_kind(mf, NodeKind.MethodCall) == 1 && count_of_kind(mf, NodeKind.Call) == 0,
+           "a method call, not a call of the receiver")
+    // THE NEGATIVE: nothing is glued across a line break (D49) -- `@` ends its line and the
+    // parenthesis opens the next one, exactly as for a named call.
+    ro n = "fn f() -> int {\n    ro v = @\n    (a)\n    v\n}\n"
+    ro nf = parse(lex(n))
+    assert(tree_reserialize(nf) == n && count_of_kind(nf, NodeKind.Call) == 0, "no call was glued")
+}
+
+test "receiver: a method named `use` is a declaration and a call (D443, P04 middleware.nv:256)" {
+    // polaris/middleware.nv:256 -- `export fn Router mut @use(mw Middleware) -> @ { ... }`.
+    // D443 made `use` contextual: the oracle's lexer emits `Ident("use")`; novac's lexer still kinds
+    // it `KwUse`, so the name door after `@` met a non-identifier and the form fell to recovery.
+    for src in []str.of("fn Router mut @use(mw M) -> @ {\n    @layers.push(mw)\n}\n",
+                        "fn Router @use(mw M) -> () {}\n",
+                        "fn Router .use(mw M) -> () {}\n",
+                        "fn f(mut r Router) -> () {\n    @use(r)\n}\n",
+                        "fn f(mut r Router) -> () {\n    r.use(r)\n}\n",
+                        "fn f(r Router) -> int {\n    ro v = r.use\n    v\n}\n") {
+        ro f = parse(lex(src))
+        assert(tree_reserialize(f) == src && count_err(f) == 0, "${src}: errs ${count_err(f)}")
+    }
+    // The NAME reaches the tree as an identifier -- the kind harvest reads.
+    ro d = parse(lex("fn Router mut @use(mw M) -> @ {\n    @layers.push(mw)\n}\n"))
+    ro recv = branch_children_of(first_of_kind(d, NodeKind.Recv))
+    ro dk = branch_children_of(first_of_kind(d, NodeKind.FnDecl))
+    assert(dk[2].kind_of() == NodeKind.LeafNode && leaf_kind_of(dk[2]) == TokenKind.Ident &&
+           leaf_text_of(dk[2]) == "use" && recv.len() == 3, "the method's name is `use`")
+    assert(count_of_kind(d, NodeKind.MethodCall) == 1 && count_of_kind(d, NodeKind.RetType) == 1,
+           "the body and the `-> @` return are read")
+    assert(count_of_kind(parse(lex("fn f(mut r Router) -> () {\n    @use(r)\n}\n")), NodeKind.MethodCall) == 1)
+    // THE NEGATIVE: `use` keeps its three item roles (D443) -- the import synonym is an item.
+    ro imp = "use a.b\nfn f() {}\n"
+    ro it = parse(lex(imp))
+    ro reference = parse(lex("import a.b\nfn f() {}\n"))
+    assert(tree_reserialize(it) == imp && count_err(it) == 0 && count_of_kind(it, NodeKind.FnDecl) == 1,
+           "the import synonym still parses")
+    assert(branch_children_of(it)[0].kind_of() == branch_children_of(reference)[0].kind_of(), "as `import` does")
+    // A RESERVED word stays refused by name: only `use` was retracted (D443), `with` was not.
+    ro bad = "fn Router mut @with(mw M) -> () {}\n"
+    ro bt = parse(lex(bad))
+    assert(tree_reserialize(bt) == bad && count_err(bt) > 0, "the reserved word is still refused")
+}

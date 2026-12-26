@@ -162,6 +162,29 @@ fn Cursor mut @take() -> Node {
     n
 }
 
+/// A MEMBER'S NAME at the cursor: an identifier, or the contextual word `use` (D443) read as the
+/// identifier the oracle's lexer makes of it outside its three item positions. Any other token is the
+/// ordinary gap of `@push_expected`.
+fn Cursor mut @push_member_name(mut kids []Node) -> () {
+    if @peek() == TokenKind.KwUse {
+        kids.push(@take_ident_word())
+    } else {
+        @push_expected(kids, TokenKind.Ident)
+    }
+}
+
+/// D443: `use` is a CONTEXTUAL keyword -- the oracle's lexer emits `Ident("use")` always and the
+/// word is a keyword only in three item positions (import synonym, record embed, protocol embed).
+/// novac's lexer still kinds it `KwUse` (lex.nv), so a method named `use` (`fn Router mut
+/// @use(mw Middleware)`, polaris/middleware.nv:256) met the name doors as a non-identifier and
+/// fell to recovery. Outside those three positions this door hands the token back as the
+/// identifier the norm says it is: the same text and leading, the kind `Ident`.
+fn Cursor mut @take_ident_word() -> Node {
+    ro tok = @toks[@i]
+    @i += 1
+    leaf(Token { kind: TokenKind.Ident, leading: tok.leading, text: tok.text })
+}
+
 /// A missing token: a ZERO-WIDTH leaf at the position of the current
 /// token (the Roslyn MissingToken model). The cursor does not move,
 /// reserialization does not change (empty text adds nothing), but the
@@ -445,7 +468,7 @@ fn Cursor mut @fn_decl(lead []Node) -> Node {
     if is_recv_mark {
         head.push(@take()) // '@' or '.'
         kids.push(@node(NodeKind.Recv, head))
-        @push_name(kids)
+        if @peek() == TokenKind.KwUse { kids.push(@take_ident_word()) } else { @push_name(kids) }
         if @peek() == TokenKind.LBracket {
             kids.push(@generics())
         } else {

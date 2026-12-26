@@ -111,7 +111,7 @@ fn Cursor mut @expr_bp(min_bp int) -> Node {
             // node lossless and gives the refusal a position.
             ek.push(@missing_of(TokenKind.ErrorTok))
         } else {
-            // Tokens were taken; the node carries them.
+            // The drained tokens already have a source position.
         }
         @depth -= 1
         // A node kind of its own, so the refusal can NAME the cause: a generic
@@ -284,12 +284,12 @@ fn Cursor mut @primary() -> Node {
         return @node(NodeKind.Unary, kids)
     }
     mut e = @atom()
-    if e.kind_of() == NodeKind.Paren && @peek() == TokenKind.LParen && @peek_same_line() {
+    // D52 also permits calling the receiver value directly with `@(next)`.
+    if (e.kind_of() == NodeKind.Paren || e.kind_of() == NodeKind.SelfExpr) && @peek() == TokenKind.LParen &&
+        @peek_same_line() {
         mut call = []Node.of(e, @take())
         @call_args(call)
         e = @node(NodeKind.Call, call)
-    } else {
-        // A grouped value without a call suffix.
     }
     // Postfix loop: `.name(args)` chains left-to-right — `s.trim().len()`
     // nests MethodCall inside MethodCall; a dot WITHOUT a call is field
@@ -345,7 +345,7 @@ fn Cursor mut @primary() -> Node {
             e = @node(NodeKind.FieldAccess, kids)
             continue
         }
-        @push_expected(kids, TokenKind.Ident)
+        @push_member_name(kids)
         if @peek() == TokenKind.LBracket && @peek_same_line() && @after_bracket_run() == TokenKind.LParen {
             // A METHOD CALL WITH TYPE ARGUMENTS, `err.try_as[str]()` (D38): the callee is the `.name`
             // member the brackets qualify, then the Generics node -- the `Call(callee, Generics, '(',
@@ -789,10 +789,10 @@ fn Cursor mut @atom() -> Node {
         @call_args(ck)
         return @node(NodeKind.Call, ck)
     }
-    if @peek() == TokenKind.At && @peek(skip: 1) == TokenKind.Ident &&
+    if @peek() == TokenKind.At && (@peek(skip: 1) == TokenKind.Ident || @peek(skip: 1) == TokenKind.KwUse) &&
        @peek(skip: 2) == TokenKind.LParen {
         ro self_leaf = @missing_of(TokenKind.At)
-        mut kids = []Node.of(@node(NodeKind.SelfExpr, []Node.of(self_leaf)), @take())
+        mut kids = []Node.of(@node(NodeKind.SelfExpr, []Node.of(self_leaf)), @take_ident_word())
         kids.push(@take())
         kids.push(@take())
         @call_args(kids)

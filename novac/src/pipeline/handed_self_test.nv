@@ -65,3 +65,35 @@ test "a handed method with NO `->` returns the unit and keeps its row (part 5 of
     ro d2 = compile_with(src2, parse_decls(std), interop_surface())
     assert(messages(d2).contains("no such method"), messages(d2))
 }
+
+test "a method named `use` is declared, harvested and called (D443, P04 middleware.nv:256)" {
+    // polaris/middleware.nv:256: `fn Router mut @use(mw Middleware) -> @ { ... }`. The lexer kinds
+    // `use` a keyword; the parser's name door after `@` fell to recovery ("novac did not parse this").
+    ro src = "module u\ntype Box { v int }\nfn Box mut @use(n int) -> () {\n    @v = n\n}\nfn apply(mut b Box) -> () {\n    b.use(3)\n}\nfn main() {\n println(1)\n}"
+    ro ds = compile_with(src, parse_decls(self_decls(src)), interop_surface())
+    assert(!messages(ds).contains("did not parse this"), messages(ds))
+    assert(!messages(ds).contains("no such method"), messages(ds))
+    // The call spelled on the receiver, `@use(n)`, inside the method's own type.
+    ro in_src = "module u\ntype Box { v int }\nfn Box @bump(n int) -> () {\n    @use(n)\n}\nfn Box mut @use(n int) -> () {\n    @v = n\n}\nfn main() {\n println(1)\n}"
+    ro ins = compile_with(in_src, parse_decls(self_decls(in_src)), interop_surface())
+    assert(!messages(ins).contains("did not parse this") && !messages(ins).contains("no such method"), messages(ins))
+    // THE NEGATIVE: a name the declaration does not carry is refused as before.
+    ro neg = "module u\ntype Box { v int }\nfn Box mut @use(n int) -> () {\n    @v = n\n}\nfn apply(mut b Box) -> () {\n    b.use3(3)\n}\nfn main() {\n println(1)\n}"
+    ro ns = compile_with(neg, parse_decls(self_decls(neg)), interop_surface())
+    assert(messages(ns).contains("no such method"), messages(ns))
+}
+
+test "`@(next)`, a call of the receiver value, is not the parser's fallback (D52 piece 3, P04 middleware.nv:162)" {
+    // polaris/middleware.nv:162: `fn Middleware @apply(next Handler) -> Handler => @(next)`. The pair
+    // at the parser is in parse/tail_lambda_test.nv; here the whole pipeline: the form is READ, and
+    // whatever check says about a receiver called as a function, it is not "novac did not parse this".
+    ro src = "module u\ntype F fn(int) -> int\nfn F @apply(n int) -> int => @(n)\nfn main() {\n println(1)\n}"
+    ro ds = compile_with(src, parse_decls(self_decls(src)), interop_surface())
+    assert(!messages(ds).contains("did not parse this"), messages(ds))
+    assert(!messages(ds).contains("no such method"), messages(ds))
+    // THE NEGATIVE, the pair: a METHOD call on the receiver is unaffected, and a method that is
+    // not declared is still refused by name.
+    ro neg = "module u\ntype F fn(int) -> int\nfn F @apply(n int) -> int => @apply2(n)\nfn main() {\n println(1)\n}"
+    ro ns = compile_with(neg, parse_decls(self_decls(neg)), interop_surface())
+    assert(!messages(ns).contains("did not parse this") && messages(ns).contains("no such method"), messages(ns))
+}
