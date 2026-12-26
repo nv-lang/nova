@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_LITERAL_DUPLICATE
+module neg.r2678_nested
+
+type Pair { x int }
+type Outer { x Pair }
+fn main() {
+    ro p = Outer { x: { x: 1,
+        // nova:expect E_RECORD_LITERAL_DUPLICATE -- Only the inner x repeats.
+        x: 2 } }
+}

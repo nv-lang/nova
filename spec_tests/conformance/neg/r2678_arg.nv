@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_LITERAL_DUPLICATE
+module neg.r2678_arg
+
+type Pair { x int }
+fn read(p Pair) -> int => p.x
+fn main() {
+    ro n = read({ x: 1,
+        // nova:expect E_RECORD_LITERAL_DUPLICATE -- One initializer per field of a contextual argument.
+        x: 2 })
+}

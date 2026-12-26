@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_LITERAL_DUPLICATE
+module neg.r2678_named
+
+type Pair { x int }
+fn main() {
+    ro p = Pair { x: 1,
+        // nova:expect E_RECORD_LITERAL_DUPLICATE -- Second explicit assignment to x.
+        x: 2,
+        // nova:expect E_RECORD_LITERAL_DUPLICATE -- Third assignment still refers to the first.
+        x: 3 }
+}

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_LITERAL_DUPLICATE
+module neg.r2678_spread
+
+type Pair { x int }
+fn main() {
+    ro p = Pair { x: 1 }
+    ro q Pair = { ...p, x: 2,
+        // nova:expect E_RECORD_LITERAL_DUPLICATE -- A copied field may be overridden explicitly only once.
+        x: 3 }
+}

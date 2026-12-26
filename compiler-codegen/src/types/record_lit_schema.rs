@@ -173,14 +173,14 @@ impl<'a> TypeCheckCtx<'a> {
         expr_gs: &GenericScope,
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
-    ) -> Vec<(String, Span)> {
+    ) -> Vec<Diagnostic> {
         let mut faults = Vec::new();
         let ty = &schema.display;
         // D60: the donor of `...src` is of the literal's own type.
         if let Some(target) = &schema.spread_target {
             for src in fields.iter().filter(|f| f.is_spread).filter_map(|f| f.value.as_ref()) {
                 if let Compat::Bad { found } = self.assignable(src, target, expr_gs, exp_gs, scope) {
-                    faults.push((
+                    faults.push(Diagnostic::new(
                         format!(
                             "[E7301] cannot spread a value of type `{found}` into a `{ty}` \
                              literal -- the source of `...` is of the literal's own type (D60)"
@@ -190,10 +190,20 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
+        // D60: a spread supplies defaults, not explicit field names. Check
+        // each literal independently, after D55 has excluded map coercions.
+        let mut initializers = HashMap::new();
         for f in fields.iter().filter(|f| !f.is_spread) {
+            let first = *initializers.entry(f.name.as_str()).or_insert(f.span);
+            if first != f.span {
+                faults.push(Diagnostic::new(
+                    format!("[E_RECORD_LITERAL_DUPLICATE] field `{}` is initialized more than once in `{ty}`", f.name),
+                    f.span,
+                ).with_note_at("first initializer of this field", first));
+            }
             let Some(decl) = schema.fields.iter().find(|d| d.name == f.name) else {
                 if !schema.assoc_consts.iter().any(|c| c == &f.name) {
-                    faults.push((
+                    faults.push(Diagnostic::new(
                         format!("[E_RECORD_UNKNOWN_FIELD] record `{ty}` has no field `{}`", f.name),
                         f.span,
                     ));
@@ -217,7 +227,7 @@ impl<'a> TypeCheckCtx<'a> {
             let shown = typeref_display(&declared);
             match self.assignable(value, &declared, expr_gs, exp_gs, scope) {
                 Compat::Ok | Compat::Unknown => {}
-                Compat::Bad { found } => faults.push((
+                Compat::Bad { found } => faults.push(Diagnostic::new(
                     format!(
                         "[E7301] cannot initialise field `{field}` of `{ty}` declared as \
                          `{shown}` with a value of type `{found}`"
@@ -225,9 +235,9 @@ impl<'a> TypeCheckCtx<'a> {
                     value.span,
                 )),
                 Compat::OutOfRange { msg } => {
-                    faults.push((super::literal_exact::literal_diag(&msg), value.span))
+                    faults.push(Diagnostic::new(super::literal_exact::literal_diag(&msg), value.span))
                 }
-                Compat::Narrowing { from, to } => faults.push((
+                Compat::Narrowing { from, to } => faults.push(Diagnostic::new(
                     format!(
                         "[E_IMPLICIT_NARROWING] cannot initialise field `{field}` of `{ty}` \
                          with a value of type `{from}` -- the field is `{to}`; {why}; use an \
@@ -236,15 +246,15 @@ impl<'a> TypeCheckCtx<'a> {
                     ),
                     value.span,
                 )),
-                Compat::CoerceConflict { msg } => faults.push((msg, value.span)),
-                Compat::FnDoor { msg } => faults.push((msg, value.span)),
+                Compat::CoerceConflict { msg } => faults.push(Diagnostic::new(msg, value.span)),
+                Compat::FnDoor { msg } => faults.push(Diagnostic::new(msg, value.span)),
                 Compat::RecordLit { faults: inner } => faults.extend(inner),
             }
         }
         if check_missing && !fields.iter().any(|f| f.is_spread) {
             let missing = missing_fields(schema.fields, fields);
             if !missing.is_empty() {
-                faults.push((missing_field_message(ty, &missing), lit_span));
+                faults.push(Diagnostic::new(missing_field_message(ty, &missing), lit_span));
             }
         }
         faults
@@ -298,9 +308,7 @@ impl<'a> TypeCheckCtx<'a> {
             self.record_lit_omitted_defaults(e, &schema, fields, gs, scope, errors);
         }
         self.note_lock_initializers(e.id, fields, &schema);
-        for (msg, span) in self.record_lit_faults(fields, &schema, e.span, owns_missing, gs, gs, scope) {
-            errors.push(Diagnostic::new(msg, span));
-        }
+        errors.extend(self.record_lit_faults(fields, &schema, e.span, owns_missing, gs, gs, scope));
     }
 
     pub(super) fn record_lit_omitted_defaults(
@@ -385,7 +393,7 @@ impl<'a> TypeCheckCtx<'a> {
                 Compat::CoerceConflict { msg } => errors.push(Diagnostic::new(msg, value.span)),
                 Compat::FnDoor { msg } => errors.push(Diagnostic::new(msg, value.span)),
                 Compat::RecordLit { faults } => {
-                    errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s)))
+                    errors.extend(faults)
                 }
             }
         }
@@ -707,8 +715,6 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        for (msg, span) in self.record_lit_faults(added, schema, lit_span, false, gs, gs, scope) {
-            errors.push(Diagnostic::new(msg, span));
-        }
+        errors.extend(self.record_lit_faults(added, schema, lit_span, false, gs, gs, scope));
     }
 }

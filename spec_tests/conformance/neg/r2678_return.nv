@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_LITERAL_DUPLICATE
+module neg.r2678_return
+
+type Pair { x int }
+fn make() -> Pair => { x: 1,
+    // nova:expect E_RECORD_LITERAL_DUPLICATE -- Return context supplies the record type.
+    x: 2 }
+fn main() { ro p = make() }

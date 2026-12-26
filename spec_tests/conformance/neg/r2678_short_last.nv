@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_LITERAL_DUPLICATE
+module neg.r2678_short_last
+
+type Pair { x int }
+fn main() {
+    ro x = 1
+    ro p = Pair { x: 2,
+        // nova:expect E_RECORD_LITERAL_DUPLICATE -- Shorthand is also explicit.
+        x }
+}

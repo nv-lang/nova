@@ -6519,7 +6519,7 @@ impl<'a> TypeCheckCtx<'a> {
                 Compat::OutOfRange { msg } | Compat::CoerceConflict { msg } =>
                     errors.push(Diagnostic::new(msg, value.span)),
                 Compat::RecordLit { faults } =>
-                    errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s))),
+                    errors.extend(faults),
                 _ => {}
             }
             return;
@@ -13948,7 +13948,7 @@ impl<'a> TypeCheckCtx<'a> {
                                         errors.push(Diagnostic::new(msg, arg.expr().span));
                                     }
                                     Compat::RecordLit { faults } => {
-                                        errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s)));
+                                        errors.extend(faults);
                                     }
                                     Compat::Ok | Compat::Unknown => {}
                                 }
@@ -17533,7 +17533,7 @@ impl<'a> TypeCheckCtx<'a> {
                 errors.push(Diagnostic::new(msg, value.span));
             }
             Compat::RecordLit { faults } => {
-                errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s)));
+                errors.extend(faults);
             }
             Compat::Ok | Compat::Unknown => {}
         }
@@ -22247,7 +22247,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 }
                             }
                             Compat::RecordLit { faults } if generic_param => {
-                                errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s)));
+                                errors.extend(faults);
                             }
                             Compat::CoerceConflict { msg } if generic_param => {
                                 errors.push(
@@ -22404,7 +22404,7 @@ impl<'a> TypeCheckCtx<'a> {
                     errors.push(Diagnostic::new(msg, arg_expr.span));
                 }
                 Compat::RecordLit { faults } => {
-                    errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s)));
+                    errors.extend(faults);
                 }
                 Compat::Ok | Compat::Unknown => {}
             }
@@ -24072,7 +24072,7 @@ impl<'a> TypeCheckCtx<'a> {
                     );
                 }
                 Compat::RecordLit { faults } => {
-                    errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s)));
+                    errors.extend(faults);
                 }
                 Compat::Ok | Compat::Unknown => {
                     // [M-generic-arg-type-mismatch-silent] The Ty/TyCat lowering
@@ -26998,7 +26998,7 @@ impl<'a> TypeCheckCtx<'a> {
                 errors.push(Diagnostic::new(msg, value.span));
             }
             Compat::RecordLit { faults } => {
-                errors.extend(faults.into_iter().map(|(m, s)| Diagnostic::new(m, s)));
+                errors.extend(faults);
             }
             Compat::Ok | Compat::Unknown => {}
         }
@@ -35997,7 +35997,7 @@ enum Compat {
     /// record type, with the faults of its fields (wrong type, missing,
     /// undeclared) as ready diagnostics, each at its own span
     /// (`record_lit_schema.rs`).
-    RecordLit { faults: Vec<(String, Span)> },
+    RecordLit { faults: Vec<Diagnostic> },
 }
 
 /// Plan 142 (D227 Rule 3/6): диапазон `[min, max]` для sized-int типа.
