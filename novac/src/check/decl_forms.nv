@@ -147,8 +147,9 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
 /// declaration, and was it judged there (D268)? The walk's generic loop asks
 /// it of two NEIGHBOURS, which a single node cannot see. False for any other
 /// attribute, any other neighbour, an inactive function (D495 skips its
-/// semantic judgments). The type-level `#impl` (D186) is NOT this door's: it
-/// stays with `@judge_attr` as before.
+/// semantic judgments). Before a TYPE declaration the same annotation is
+/// D186's and is judged by `@judge_impl_on_type`; any other neighbour is left
+/// to `@judge_attr`.
 fn Checker mut @impl_attr_judged(attr Node, next Node) -> bool {
     if attr.kind_of() != NodeKind.AttrDecl { return false }
     if !attr_kids_name(branch_children(attr), IMPL_ATTR) { return false }
@@ -160,8 +161,125 @@ fn Checker mut @impl_attr_judged(attr Node, next Node) -> bool {
         }
         return false
     }
-    if next.kind_of() != NodeKind.FnDecl { return false }
-    @impl_on_fn(attr, next)
+    if next.kind_of() == NodeKind.FnDecl { return @impl_on_fn(attr, next) }
+    if next.kind_of() == NodeKind.TypeDecl || next.kind_of() == NodeKind.SumDecl {
+        return @judge_impl_on_type(attr, next)
+    }
+    false
+}
+
+/// Is `proto` one whose methods novac SYNTHESIZES for an opted-in type, so a
+/// method the author did not write is not missing: the three `@judge_attr`
+/// reads (`Display`, `Equal`, `Serialize`). Every other contract is satisfied
+/// by EXPLICIT methods alone.
+fn impl_synthesized(proto str) -> bool =>
+    proto == DISPLAY_PROTO || proto == EQUAL_PROTO || proto == SERIALIZE_PROTO
+
+/// D186: `#impl(P1 + ...)` before a TYPE declaration of this file -- the
+/// author's opt-in, verified where the type stands.
+///
+/// Answers whether the attribute is JUDGED: true, and the walk's own attribute
+/// arm keeps silent -- every contract the annotation names was met, refused
+/// here, or is left to its own judge. False, and `@judge_attr` says what it
+/// said before.
+///
+/// EXPLICIT AGAINST SYNTHESIZED (D186 "Verification", step 3): a contract novac
+/// synthesizes (`impl_synthesized`) is met without a method of its own; every
+/// other contract the registry holds is met only when this file declares, on
+/// THIS type, a method of each required name with the required signature. A
+/// method the author wrote for a synthesized contract is still verified when
+/// the registry holds that contract -- the oracle compares an explicit method
+/// of a derivable protocol too (`verify_impl_protocols`).
+///
+/// The OWNER is the type the annotation stands on; VISIBILITY is this file's
+/// own rows (`own_methods`), active on the target -- a method of another type,
+/// a handed signature without a body, is not the type's. A method of another
+/// type is named as missing.
+///
+/// NOT JUDGED, the refusal stays `@judge_attr`'s: a list with an empty name or
+/// a contract that is neither synthesized nor in the registry; a generic type
+/// (`ty_of_name` names no member of a family); a contract signature the
+/// registry did not resolve for this type (an EMPTY reason).
+fn Checker mut @judge_impl_on_type(attr Node, decl Node) -> bool {
+    ro kids = branch_children(attr)
+    ro nk = branch_children(decl)
+    if nk.len() < 2 || nk[1].kind_of() != NodeKind.LeafNode { return false }
+    ro tname = leaf_text(nk[1])
+    ro t = if Some(x) = @ctx.ty_of_name(tname) { x } else { return false }
+    if !is_ty(t) || (nk.len() > 2 && nk[2].kind_of() == NodeKind.Generics) { return false }
+    ro names = attr_arg_names(kids)
+    if names.len() == 0 { return false }
+    for p in names {
+        if !impl_synthesized(p) && @ctx.protos.def_of(p).is_none() { return false }
+    }
+    for p in names {
+        ro pd = if Some(x) = @ctx.protos.def_of(p) { x } else { continue }
+        for si in pd.sig_off..pd.sig_off + pd.sig_cnt {
+            ro sig = @ctx.protos.sigs[si]
+            if sig.name == "" { return false }
+            if Some(why) = @impl_signature_gap(p, tname, t, sig) {
+                if why == "" { return false }
+                @reject_first_leaf_of(kids, why)
+                return true
+            } else {
+                // Met, explicitly or by synthesis.
+            }
+        }
+    }
+    true
+}
+
+/// First local overload in the method table, before checking receiver identity.
+#realtime nogc
+fn Checker @first_impl_method(name str) -> int => @ctx.fns.own_methods.find(name)
+
+/// The oracle's code for a receiver mode the contract refuses (D186 amended by
+/// Plan 108.4): the contract's requirement first, the method's mode second.
+fn impl_recv_code(have ParamMode, want ParamMode) -> str {
+    if want == ParamMode.ModeConsume { return "E_PROTO_IMPL_MUT_FOR_CONSUME" }
+    if want == ParamMode.ModeMut {
+        return if have == ParamMode.ModeRo { "E_PROTO_IMPL_RO_FOR_MUT" } else { "E_PROTO_IMPL_CONSUME_FOR_MUT" }
+    }
+    "E_PROTO_IMPL_MUT_FOR_RO"
+}
+
+/// Why the type `t`, named `tname`, does not meet the required `sig` of the
+/// contract `proto`: None when it does. An EMPTY text is "not judged" (see
+/// `@judge_impl_on_type`). One diagnostic per gap: a missing method, a wrong
+/// receiver mode, a wrong signature.
+fn Checker mut @impl_signature_gap(proto str, tname str, t TyId, sig ProtoSig) -> Option[str] {
+    ro mark = if sig.is_static { "." } else { "@" }
+    ro params = @contract_param_types(sig, t)
+    ro required_sig = @sig_spelling(sig.is_static, sig.mode, params, @contract_ret(sig, t), sig.name)
+    mut why_first = ""
+    mut r = @first_impl_method(sig.name)
+    while r >= 0 {
+        ro fd = @ctx.fns.rows[r]
+        r = @ctx.fns.own_next[r]
+        if fd.target_state(@ctx.target_os) != 1 { continue }
+        ro here = if fd.has_recv { @ctx.fns.params[fd.param_off].type_id == t } else { fd.owner == t }
+        if !here { continue }
+        if !sig.is_static && fd.has_recv {
+            ro have = @recv_mode_of(fd)
+            if have != sig.mode {
+                if why_first != "" { continue }
+                why_first = "`#impl(${proto})` on `${tname}`: `${@method_spelling(fd, t)}` provides `${sig.name}` but the receiver is `${mode_word(have)}` where the contract requires `${mode_word(sig.mode)}` (${impl_recv_code(have, sig.mode)}, D186)"
+                continue
+            }
+        }
+        if Some(gap) = @sig_gap(fd, sig, t) {
+            if gap == "" { return Some("") }
+            if why_first != "" { continue }
+            why_first = "`#impl(${proto})` on `${tname}`: `${@method_spelling(fd, t)}` provides `${sig.name}` but ${gap} -- the signature must match the contract's `${required_sig}` exactly (E_IMPL_WRONG_SIGNATURE, D186)"
+        } else {
+            return None
+        }
+    }
+    if why_first == "" {
+        if impl_synthesized(proto) { return None }
+        return Some("`#impl(${proto})` on `${tname}`: the protocol requires `${required_sig}` and this file declares no such method on `${tname}` -- novac synthesizes none of `${proto}` (E_IMPL_MISSING_METHODS, D186): write it yourself, `fn ${tname} ${mark}${sig.name}(..)`")
+    }
+    Some(why_first)
 }
 
 /// The judgment of one method declaration; false for any other node and for

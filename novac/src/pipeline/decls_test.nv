@@ -278,6 +278,102 @@ test "#impl(P) on a method binds it to the contract: met, or refused by D268's c
     assert(messages(de6).contains("derived only"), messages(de6))
 }
 
+/// The minimal std plus two CONTRACTS in the registry: `Hash` as std declares
+/// it (`@hash()`, the return narrowed to `int` for these bodies) and `Equal`
+/// with its `Self` parameter. `extra` stands beside them.
+fn impl_std(extra str) -> []str {
+    mut std = std_decls()
+    std.push("module std.p\nexport type Hash protocol {\n    @hash() -> int\n}\nexport type Equal protocol {\n    @equal(other Self) -> bool\n}\n${extra}")
+    std
+}
+
+/// D186 before a TYPE: a contract novac synthesizes (`Equal`) is met on its
+/// own; any other is met by the type's EXPLICIT methods and by nothing else.
+fn assert_type_impl(d []Diagnostic, code str, why str) {
+    assert(d.len() == 1, messages(d))
+    assert(d[0].message.contains(code), messages(d))
+    assert(d[0].message.contains(why), messages(d))
+    assert(d[0].message.contains("`#impl("), messages(d))
+}
+
+test "#impl(P) before a type: an explicit method meets a contract novac does not synthesize; missing and wrong ones are refused (D186)" {
+    ro std = impl_std("")
+    ro key = "type Key { value int }\n"
+    ro hash = "fn Key @hash() -> int => @value\n"
+    ro equal = "fn Key @equal(other Key) -> bool => other.value == @value\n"
+    // THE CARRIER, L100 orm_demo lines 51-56: `#impl(Equal + Hash)` on a
+    // newtype with both methods written out. Both explicit, both exact.
+    ro (u, _) = compile_to_c(impl_prog("#impl(Equal + Hash)\ntype UserId u64\nfn UserId @equal(other UserId) -> bool => true\nfn UserId @hash() -> int => 1"), std)
+    assert(!messages(u).contains("E_IMPL"), messages(u))
+    assert(!messages(u).contains("derived only"), messages(u))
+    assert(!messages(u).contains("outside the subset"), messages(u))
+    // A record, the same two: met, a clean unit.
+    ro (k, _) = compile_to_c(impl_prog("#impl(Equal + Hash)\n${key}${hash}${equal}"), std)
+    assert(k.len() == 0, messages(k))
+    // Either alone, in either order.
+    ro (h1, _) = compile_to_c(impl_prog("#impl(Hash)\n${key}${hash}"), std)
+    assert(h1.len() == 0, messages(h1))
+    ro (e1, _) = compile_to_c(impl_prog("${key}#impl(Equal)\n${equal}"), std)
+    assert(e1.len() == 0, messages(e1))
+    ro (o1, _) = compile_to_c(impl_prog("#impl(Hash + Equal)\n${key}${hash}${equal}"), std)
+    assert(o1.len() == 0, messages(o1))
+    // An overload beside the matching row: met by the one that matches.
+    ro (v1, _) = compile_to_c(impl_prog("#impl(Hash)\n${key}${hash}fn Key @hash(n int) -> int => n"), std)
+    assert(v1.len() == 0, messages(v1))
+    // SYNTHESIS: `Equal` with no method of its own is not missing.
+    ro (s1, _) = compile_to_c(impl_prog("#impl(Equal)\n${key}"), std)
+    assert(s1.len() == 0, messages(s1))
+    // `Hash` is not synthesized: the method is missing, whichever else stands.
+    ro (m1, _) = compile_to_c(impl_prog("#impl(Equal + Hash)\n${key}${equal}"), std)
+    assert_type_impl(m1, "E_IMPL_MISSING_METHODS", "`#impl(Hash)` on `Key`: the protocol requires `@hash() -> int`")
+    // THE OWNER: a method of ANOTHER type is not Key's.
+    ro (m2, _) = compile_to_c(impl_prog("#impl(Hash)\n${key}type Other { value int }\nfn Other @hash() -> int => @value"), std)
+    assert_type_impl(m2, "E_IMPL_MISSING_METHODS", "declares no such method on `Key`")
+    // THE SIGNATURE: the return, a parameter, the count -- and the contract's
+    // own signature spelled with the type in place of `Self`.
+    ro (w1, _) = compile_to_c(impl_prog("#impl(Hash)\n${key}fn Key @hash() -> str => \"a\""), std)
+    assert_type_impl(w1, "E_IMPL_WRONG_SIGNATURE", "`#impl(Hash)` on `Key`: `fn Key @hash` provides `hash` but the return type is `str` where the contract requires `int`")
+    ro (w2, _) = compile_to_c(impl_prog("#impl(Equal)\n${key}fn Key @equal(other str) -> bool => true"), std)
+    assert_type_impl(w2, "E_IMPL_WRONG_SIGNATURE", "parameter 1 is `str` where the contract requires `Key`")
+    assert(w2[0].message.contains("the contract's `@equal(Key) -> bool` exactly"), messages(w2))
+    ro (w3, _) = compile_to_c(impl_prog("#impl(Hash)\n${key}fn Key @hash(n int) -> int => n"), std)
+    assert_type_impl(w3, "E_IMPL_WRONG_SIGNATURE", "the contract takes 0 parameter(s) and the method 1")
+    // An explicit method of a SYNTHESIZED contract is verified too.
+    ro (w4, _) = compile_to_c(impl_prog("#impl(Equal)\n${key}fn Key @equal(other Key) -> int => 1"), std)
+    assert_type_impl(w4, "E_IMPL_WRONG_SIGNATURE", "the return type is `int` where the contract requires `bool`")
+    // THE FORM: a static contract against a method with a receiver, and met
+    // by the static one.
+    ro mstd = impl_std("export type Mk protocol {\n    .base(n int) -> int\n}\n")
+    ro (f1, _) = compile_to_c(impl_prog("#impl(Mk)\n${key}fn Key @base(n int) -> int => n"), mstd)
+    assert_type_impl(f1, "E_IMPL_WRONG_SIGNATURE", "requires the static `.base` and this method takes a receiver")
+    ro (f2, _) = compile_to_c(impl_prog("#impl(Mk)\n${key}fn Key.base(n int) -> int => n"), mstd)
+    assert(f2.len() == 0, messages(f2))
+    // THE RECEIVER (Plan 108.4): each code by the contract's requirement.
+    ro mustd = impl_std("export type Locked protocol {\n    mut @lock() -> int\n}\nexport type Taken protocol {\n    consume @take() -> int\n}\n")
+    ro (r1, _) = compile_to_c(impl_prog("#impl(Locked)\n${key}fn Key @lock() -> int => @value"), mustd)
+    assert_type_impl(r1, "E_PROTO_IMPL_RO_FOR_MUT", "the receiver is `ro` where the contract requires `mut`")
+    ro (r2, _) = compile_to_c(impl_prog("#impl(Locked)\n${key}fn Key consume @lock() -> int => 1"), mustd)
+    assert_type_impl(r2, "E_PROTO_IMPL_CONSUME_FOR_MUT", "the receiver is `consume` where the contract requires `mut`")
+    ro (r3, _) = compile_to_c(impl_prog("#impl(Taken)\n${key}fn Key mut @take() -> int => @value"), mustd)
+    assert_type_impl(r3, "E_PROTO_IMPL_MUT_FOR_CONSUME", "the receiver is `mut` where the contract requires `consume`")
+    ro (r4, _) = compile_to_c(impl_prog("#impl(Hash)\n${key}fn Key mut @hash() -> int => @value"), std)
+    assert_type_impl(r4, "E_PROTO_IMPL_MUT_FOR_RO", "the receiver is `mut` where the contract requires `ro`")
+    // NOT THIS DOOR'S, the refusal unchanged: a contract the registry does not
+    // hold, beside a held one or alone; an empty list; a generic type.
+    ro (n1, _) = compile_to_c(impl_prog("#impl(Hash + Clone)\n${key}${hash}"), std)
+    assert_not_judged(n1)
+    ro (n2, _) = compile_to_c(impl_prog("#impl(Clone)\n${key}"), std)
+    assert_not_judged(n2)
+    ro (n3, _) = compile_to_c(impl_prog("#impl(Nope)\n${key}"), std)
+    assert_not_judged(n3)
+    ro (n4, _) = compile_to_c(impl_prog("#impl()\n${key}${hash}"), std)
+    assert(n4.len() == 1, messages(n4))
+    assert(messages(n4).contains("at least one protocol"), messages(n4))
+    ro (n5, _) = compile_to_c(impl_prog("#impl(Hash)\ntype Box[T] { v T }\nfn Box[T] @hash() -> int => 1"), std)
+    assert(messages(n5).contains("outside the subset"), messages(n5))
+    assert(!messages(n5).contains("E_IMPL"), messages(n5))
+}
+
 // D268 on a GENERIC owner's explicit method: `fn Json[T].from_request(req
 // ServerRequest) -> Result[Json[T], HttpError]` against `.from_request(req
 // ServerRequest) -> Result[Self, HttpError]`. The owner's parameters are
