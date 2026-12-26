@@ -28363,7 +28363,25 @@ impl<'a> TypeCheckCtx<'a> {
         if base_p != base_a || args_p.len() != args_a.len() {
             return None;
         }
-        for (pa, aa) in args_p.iter().zip(args_a.iter()) {
+        let carrier_generics = match expected_spelled.strip_modifiers() {
+            TypeRef::Named { path, span, .. } => self.select_type_decl_at(path, *span)
+                .map(|decl| decl.generics.as_slice()).unwrap_or_default(),
+            _ => &[],
+        };
+        for (index, (pa, aa)) in args_p.iter().zip(args_a.iter()).enumerate() {
+            // An empty row cannot carry a known effect through a value's
+            // generic argument. The ordinary shape comparison does not
+            // distinguish a unit type from a tuple of effects.
+            if carrier_generics.get(index).is_some_and(is_row_var)
+                && row_of_type_arg(pa).is_some_and(|row| row.is_empty())
+                && row_of_type_arg(aa).is_some_and(|row| row.iter().any(|effect| {
+                    let TypeRef::Named { path, span, .. } = effect else { return false };
+                    self.select_type_decl_at(path, *span)
+                        .is_some_and(|decl| matches!(decl.kind, TypeDeclKind::Effect(_)))
+                }))
+            {
+                return Some(typeref_display(&found_tr));
+            }
             if distinct_mono(
                 &self.resolved_cat_of(pa, exp_gs),
                 &self.resolved_cat_of(aa, expr_gs),
