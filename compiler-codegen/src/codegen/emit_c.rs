@@ -13453,7 +13453,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .current_ref_module
             .replace(self.type_ref_span_modules.get(&ty.span()).cloned());
         let saved_ref_file = self.current_ref_file.replace(Some(ty.span().file_id));
-        let lowered = self.resolved_type_to_c(&crate::types::ResolvedType::from_type_ref(ty));
+        // D381 (#2671): Boxed[Left] and Boxed[Right] have the same outer
+        // span owner. Resolve each nested alias at its own written site,
+        // before conversion to ResolvedType erases reference spans.
+        let resolved = crate::types::ResolvedType::from_type_ref_with(ty, &|child, name| {
+            if std::ptr::eq(child, ty) || !self.colliding_type_names.contains(name) {
+                return None;
+            }
+            self.type_ref_span_modules.get(&child.span()).map(|m| Self::lp_type_base(m, name))
+        });
+        let lowered = self.resolved_type_to_c(&resolved);
         self.current_ref_file.set(saved_ref_file);
         *self.current_ref_module.borrow_mut() = saved_ref_module;
         lowered

@@ -1,0 +1,4 @@
+// #2671 imported by both orders.
+module r2671.left_side
+
+export type Point { x str }
