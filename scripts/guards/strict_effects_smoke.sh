@@ -127,6 +127,10 @@ for f in "$FIXTURES_DIR"/neg_2670_*.nv; do
 done
 check_warn_with_code "$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
 
+# No. 2689: dispatch through an optional handler preserves its effect row.
+check_pass "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "neg_2689_option_effect_handler.nv (no flag)"
+check_fail_with_code "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+
 # Registry 221.1 №2654, D530 step A: a row variable of the callee is the
 # caller's obligation once the argument or the receiver instantiates it.
 # The same block, D530: the row a function value is known to have — through

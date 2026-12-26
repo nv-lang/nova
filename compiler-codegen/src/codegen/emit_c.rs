@@ -54455,51 +54455,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // `nova_fn_h2` call, undefined-symbol at link time"). Fix: read the
         // SCRUTINEE's checker-resolved type (`resolved_types`, §0/196
         // channel — the SAME authoritative source the Plan-228 HOF-binding
-        // registration above already trusts for `let`), peel ONE single-arg
-        // generic wrapper layer (`Option[T]` and kin) to find a `Func`, and
-        // register `fn_param_sigs` for every direct single-payload `Ident`
-        // binding across the arms — covers `Some(hook)` generically (any
-        // single-arg tuple-variant, not hardcoded to `Some`). A channel miss
-        // (non-Func scrutinee, the overwhelming common case) is a silent
-        // no-op — byte-identical for every match that isn't this shape.
-        // NOTE: uses `resolved_type_to_c` (direct ResolvedType→C, handles
-        // Scalar/Float/Bool/Str/... primitives) rather than
-        // `resolved_type_to_typeref_named` (a narrower Named/Func/Unit/
-        // Readonly-only round-trip built for the Plan-228 HOF-binding case,
-        // which has no arm for a primitive-typed Func PARAM — e.g.
-        // `fn(int) -> int`'s `int` param — and would silently `?`-bail the
-        // whole conversion for exactly the common case, found via
-        // `NOVA_DEBUG_107` tracing against this fix's own standalone
-        // fixture: `resolved_types` DID carry
-        // `Named{"Option",[Func{params:[Scalar{64,...}],ret:Scalar{64,...}}]}`
-        // correctly, but the round-trip through `resolved_type_to_typeref_named`
-        // still produced `None` on the `Scalar` param).
-        let scrutinee_wrapped_fn_sig: Option<(Vec<String>, String)> =
-            if scrutinee.id.is_set() {
-                self.resolved_types.get(&scrutinee.id).cloned().and_then(|rt| {
-                    use crate::types::ResolvedType as R;
-                    let func_rt = match &rt {
-                        R::Func { .. } => Some(rt.clone()),
-                        R::Named { args, .. } if args.len() == 1 => {
-                            match &args[0] {
-                                f @ R::Func { .. } => Some(f.clone()),
-                                _ => None,
-                            }
-                        }
-                        _ => None,
-                    }?;
-                    let R::Func { params, ret, .. } = &func_rt else { return None; };
-                    let ptys: Result<Vec<String>, String> =
-                        params.iter().map(|p| self.resolved_type_to_c(p)).collect();
-                    let rty = self.resolved_type_to_c(ret);
-                    match (ptys, rty) {
-                        (Ok(p), Ok(r)) => Some((p, r)),
-                        _ => None,
-                    }
-                })
-            } else {
-                None
-            };
+        // registration above already trusts for `let`), peel a single wrapper
+        // and use the same callable signature as an ordinary value call.
+        let scrutinee_wrapped_fn_sig = self.resolved_types.get(&scrutinee.id)
+            .and_then(|rt| match rt {
+                crate::types::ResolvedType::Named { args, .. } if args.len() == 1 => {
+                    self.fn_value_sig_from_rt(&args[0])
+                }
+                _ => self.fn_value_sig_from_rt(rt),
+            });
 
         for arm in arms {
             // Each arm: if (!matched && pattern_cond) { bind; if(guard) { body; matched=1; } }
@@ -54512,11 +54476,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
             // Emit pattern bindings
             self.pattern_bind_typed(&arm.pattern, &scr_tmp, None)?;
-            if let Some(sig) = &scrutinee_wrapped_fn_sig {
-                if let Pattern::Variant { kind: VariantPatternKind::Tuple { patterns, .. }, .. } = &arm.pattern {
-                    if let [Pattern::Ident { name, .. }] = patterns.as_slice() {
-                        self.fn_param_sigs.insert(name.clone(), sig.clone());
-                    }
+            let mut saved_fn_sigs = Vec::new();
+            if let (Some(sig), Pattern::Variant { kind: VariantPatternKind::Tuple { patterns, .. }, .. }) =
+                (&scrutinee_wrapped_fn_sig, &arm.pattern)
+            {
+                if let [Pattern::Ident { name, .. }] = patterns.as_slice() {
+                    saved_fn_sigs.push((name.clone(), self.fn_param_sigs.insert(name.clone(), sig.clone())));
                 }
             }
 
@@ -54533,6 +54498,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.line(&format!("{} = 1;", matched_tmp));
             }
 
+            self.restore_fn_param_sigs(saved_fn_sigs);
             let _ = has_guard;
             self.indent -= 1;
             self.line("}");
@@ -60004,7 +59970,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     .unwrap_or_else(|_| "nova_int".to_string());
                 return Some(format!("{}*", Self::clos_struct_name(&param_cs, &ret_c)));
             }
-            R::Named { name, args, .. } if args.is_empty() => {
+            R::Named { name, args, .. } if args.is_empty() || self.is_row_only_fn_type(name) => {
                 let tr = self.fn_newtype_sig(name)?;
                 let crate::ast::TypeRef::Func { params, return_type, .. } = tr else { return None };
                 (
