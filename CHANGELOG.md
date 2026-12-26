@@ -13,13 +13,36 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ## [Unreleased]
 
+## [0.1.19] - 2026-12-24
+
+### Removed
+
+- **Breaking:** Replace `nova test --include-slow` with `nova test --slow`.
+  For the former `--slow-only` mode, pass only the intended slow files to
+  `nova test --full`.
+- **Breaking:** Replace `AsSlice[T]` with `Contiguous[T]` and `@as_ptr()`
+  with `@ptr()`. Keep `@len()` on custom buffers.
+
 ### Changed
 
+- **Breaking:** A `with` block rejects saved functions as handlers. Use an
+  inline lambda, a handler literal or an effect value. Keep `interrupt`
+  inside the handler operation. Oracle checks mutable captures when a
+  function installs an effect parameter across a fiber boundary.
+- **Breaking:** Replace `#thread_affine` with `SameThread` in effect rows.
+  Use `#thread` for placement, native ownership and module storage.
+  Unannotated tasks can migrate between threads.
+- **Breaking:** Synchronization attempts return optional guards or permits.
+  Release the acquired value. Replace `Once.run()` with `call_once(body)`
+  or use `start()` and commit or abort the guard.
+- **Breaking:** Oracle checks protocol method signatures, receiver
+  mutability and effect rows when converting function values.
 - **Breaking:** SIGINT no longer cancels main automatically. Linux applications can opt into managed shutdown. Custom file and process handlers need the additional operations in [Upgrading](docs/dev/oracle-release-notes-v0.1.19.md#upgrading).
 - **Breaking:** Consuming methods must discharge receiver ownership. Transfer owned fields before ending ownership explicitly with `consume @`.
 - **Breaking:** Concurrent access through wrappers of the same exclusive resource requires proof of isolation or a join. Independent connections can still run in parallel.
 - **Breaking:** Import synchronization types explicitly and migrate conditional compilation attributes to dotted predicates.
-
+- `MultiError.fmt_chain()` includes suppressed messages after the primary
+  error. Text and JSON reports preserve the order in which handlers failed.
 - Oracle evaluates compile-time calls during checking and specializes
   functions that combine constant and runtime parameters.
 - Documentation diagnostics flag misplaced and redundant comments.
@@ -29,32 +52,36 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ### Fixed
 
+- Installing a saved function as a handler could corrupt memory. Oracle
+  rejects that form before code generation. Two fibers can now install the
+  same `Effect[Fail]` value without overwriting each other's handler.
+- Replacing the compiler with a different binary of the same size and
+  modification time no longer reuses stale generated C.
+- `nova test` runs test blocks even when the module also defines `main`.
+  A successful program exit no longer hides failed assertions.
+- Panic messages retain the forbidden effect's name after unwinding.
+- POSIX fiber stacks remain mapped while detached tasks still use them.
+- Addresses of escaping local values stay valid after the binding ends.
 - A child that sleeps inside a parallel loop launched by a detached task wakes on its worker even when only one worker is available.
 - A selectively imported function keeps its identity when a local type has the same original name.
-
 - If the runtime cannot queue an asynchronous file close, it closes the
   descriptor synchronously. This also covers file input handed to a child
   process. A close already accepted by the queue is never retried.
-
 - Types with the same name in different modules can declare the same instance
   method. Calls use the receiver's declaration, including calls directly on
   a variant of a type imported under an alias.
-
 - Calling `contains` directly on an array literal now selects the correct
   method for value records, including records with custom equality.
   Eligible constant literals use static data. Mixed literals evaluate
   each element once from left to right. The compiler uses a stack buffer
   when the representation is supported and the function's 1 KiB budget
   allows it. Other cases keep the usual `Vec` allocation.
-
 - A cancellation requested before `supervised(cancel: token)` skips the
   entire body, including synchronous effects and child launches. Rebinding
   the same cancelled token after the scope exits also skips the body.
-
 - Native builds retain implicit `exit_timeout_ms()` calls and their callees.
 - An unimported record type no longer hides a visible nullary variant.
 - Ownership checking follows resource results extracted from temporaries.
-
 - A `match` or `if let` with one diverging branch infers the resource type
   from the branch that returns a value. The owner still needs `consume`.
 - Callbacks preserve the target protocol's method order when forwarding
@@ -62,7 +89,6 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 - Derived serialization handles nested vectors such as `[][]str`.
 - With `CallerLoc`, long `requires` and `assert` messages keep the caller
   and the check location. Truncation respects UTF-8 character boundaries.
-
 - Fixed array repetition, spread checks and generic variadic calls now
   preserve element types. A vector annotation can supply the element type
   for `Vec.new()`.
@@ -73,10 +99,14 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ### Added
 
+- Oracle packages are available for Apple Silicon and Intel Macs.
+- `CancelToken.wait()` waits for a cancellation request without binding a
+  scope. Join tasks separately to wait for cleanup.
+- Fixed arrays can supply slices to verified non-escaping readers.
+  A read-only view borrows the array. A mutable slice binding copies it.
 - Select conditional compilation features with `nova check --features tls src/main.nv`.
   The command-line list replaces `NOVA_FEATURES` for this invocation.
   Pass `--features=` to disable inherited features.
-
 - On Linux use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)`
   for child input. Trust parent directories. Without either flag the previous
   open behavior is unchanged. Regular alone follows final links. No-follow
@@ -89,7 +119,6 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
   to `Command.start_with` and open a fresh file for another launch.
   Leave the command's stdin mode at its default. The provider borrows
   the ports only for the synchronous launch.
-
 - A `loop` can produce a value, for example
   `ro answer = loop { break 6 * 7 }`. Keep the operand on the same line as
   `break`. Exits from the same loop must agree on a result type. A bare
@@ -1223,7 +1252,8 @@ tracks it.
   a timer was not measured, and the timer fix above does not close the item
   (row 2026).
 
-[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.18...HEAD
+[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.19...HEAD
+[0.1.19]: https://github.com/nv-lang/nova/compare/oracle-v0.1.18...oracle-v0.1.19
 [0.1.18]: https://github.com/nv-lang/nova/compare/oracle-v0.1.17...oracle-v0.1.18
 [0.1.17]: https://github.com/nv-lang/nova/compare/oracle-v0.1.16...oracle-v0.1.17
 [0.1.16]: https://github.com/nv-lang/nova/compare/oracle-v0.1.15...oracle-v0.1.16
