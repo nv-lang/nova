@@ -1977,16 +1977,7 @@ fn check_module_impl(
     let mut method_witnesses = bound_ctx.method_witnesses.into_inner();
     let mut pending_bounds = bound_ctx.pending_bounds.into_inner();
 
-    // Plan 16 (D63 forbid + D64 realtime): capability enforcement.
-    //
-    // Walk fn bodies + tests, отслеживая forbidden-effects стек +
-    // realtime-флаг. На каждом Call-сайте — проверка intersect'а
-    // callee.effects с forbidden-set; в realtime — Net/Fs/Db/Time
-    // suspend-effects запрещены; в `realtime nogc` — alloc-fn'ы
-    // запрещены. Установка handler'а для forbidden-эффекта внутри
-    // forbid-блока — error.
-    let cap_ctx = CapabilityCtx::build(module, &sig);
-    cap_ctx.check_module(module, &mut errors);
+    let mut bound_effect_rows = bound_ctx.bound_effect_rows.into_inner();
 
     // D90 Plan 20 Ф.3: defer/errdefer body constraints.
     //
@@ -2183,8 +2174,15 @@ fn check_module_impl(
         // report each source obligation from module.items only (172.1, P67).
         bound_ctx.finish_pending(peer_bounds, &types, &mut Vec::new());
         type_check_ctx.gen_method_results.extend(bound_ctx.gen_method_results.into_inner());
+        bound_effect_rows.extend(bound_ctx.bound_effect_rows.into_inner());
         method_witnesses.extend(bound_ctx.method_witnesses.into_inner());
     }
+    // Capability checks consume the rows of the successful bound witnesses
+    // alongside the rows directly declared at the call site.
+    let mut cap_ctx = CapabilityCtx::build(module, &sig);
+    cap_ctx.bound_effect_rows = bound_effect_rows;
+    cap_ctx.check_module(module, &mut errors);
+
     check_consume(
         module,
         &type_check_ctx,
@@ -23969,7 +23967,7 @@ impl<'a> TypeCheckCtx<'a> {
                         let expected = subst_typeref(template, &subst);
                         if let Some(slot_row) = &slot_row {
                             if let Some(row) = &effects {
-                                let residual = pack_row_residual(row, slot_row, |name| {
+                                let residual = effect_row_residual(row, slot_row, |name| {
                                     position_scope.get(name).is_some_and(is_row_var)
                                 });
                                 for name in slot_row.iter().filter_map(effect_name) {
@@ -39124,8 +39122,11 @@ fn missing_fn_result(body: &FnBody, unit_ok: bool) -> Option<Span> {
 ///
 /// `method_table`: для каждого concrete-типа — методы (по имени), для
 /// проверки "type T satisfies protocol P".
+type BoundEffectRows = HashMap<(ExprId, Span, String), Vec<TypeRef>>;
+
 struct BoundCtx<'a, 'sig> {
     module: &'a Module,
+    bound_effect_rows: std::cell::RefCell<BoundEffectRows>,
     gen_method_results: std::cell::RefCell<HashMap<ExprId, ResolvedType>>,
     gen_blankets: HashMap<String, Vec<&'a FnDecl>>,
     pending_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
@@ -39538,7 +39539,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 }
             }
         }
-        BoundCtx { module, gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), method_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), method_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -40923,7 +40924,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         missing: &[String],
     ) {
         let mut unknown: HashSet<_> = missing.iter().cloned().collect();
+        let row_vars: HashSet<_> = callee.generics.iter()
+            .filter(|g| is_row_var(g)).map(|g| g.name.clone()).collect();
         while !unknown.is_empty() {
+            let mut rows = HashMap::<String, Vec<TypeRef>>::new();
+            let mut unresolved_rows = HashSet::new();
             let before = unknown.len();
             for gp in &callee.generics {
                 let Some(concrete) = bindings.get(&gp.name).cloned() else { continue };
@@ -40937,8 +40942,14 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     if !typeref_mentions_any(bound, &unknown) { continue; }
                     let Some((td, required)) = self.protocol_specs.get(bound) else { continue };
                     for req in required {
-                        let Some(overloads) = methods.get(&req.name) else { continue };
                         let args = protocol_arguments(td, &subst_typeref(bound, bindings));
+                        let expected = splice_row(&req.effects, &args);
+                        let variable_names: HashSet<_> = expected.iter().filter_map(effect_name)
+                            .filter(|name| row_vars.contains(name) && unknown.contains(name)).collect();
+                        let Some(overloads) = methods.get(&req.name) else {
+                            unresolved_rows.extend(variable_names);
+                            continue;
+                        };
                         let mut candidates = overloads.iter().filter_map(|f| {
                             let f = self.sig.declared_method(f);
                             let recv = f.receiver.as_ref()?;
@@ -40955,17 +40966,33 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                                     ).ok()?;
                                 }
                             }
-                            if inferred.is_empty() { return None; }
+                            if inferred.is_empty() && variable_names.is_empty() { return None; }
                             let resolved = args.iter().map(|(n, t)| (n.clone(), subst_typeref(t, &inferred))).collect();
-                            structural_method_matches(f, req, &concrete, &resolved).then_some(inferred)
+                            structural_method_matches(f, req, &concrete, &resolved)
+                                .then(|| (inferred, splice_row(&f.effects, &carrier_args)))
                         });
                         // Never select an overload by declaration order.
-                        if let (Some(inferred), None) = (candidates.next(), candidates.next()) {
+                        if let (Some((inferred, actual)), None) = (candidates.next(), candidates.next()) {
+                            if variable_names.len() == 1 {
+                                let name = variable_names.into_iter().next().unwrap();
+                                let residual = effect_row_residual(&actual, &expected, |effect| effect == name);
+                                let row = rows.entry(name).or_default();
+                                *row = union_rows(std::mem::take(row), residual);
+                            } else {
+                                unresolved_rows.extend(variable_names);
+                            }
                             for (key, ty) in inferred {
                                 if unknown.remove(&key) { bindings.insert(key, ty); }
                             }
+                        } else {
+                            unresolved_rows.extend(variable_names);
                         }
                     }
+                }
+            }
+            for (name, row) in rows {
+                if !unresolved_rows.contains(&name) && unknown.remove(&name) {
+                    bindings.insert(name, TypeRef::Tuple(row, callee.span));
                 }
             }
             if unknown.len() == before { break; }
@@ -41101,6 +41128,14 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         self.check_gen_specialization(callee, &bindings, id, span, errors);
         for gp in &callee.generics {
             self.check_parameter_bounds(gp, &bindings, callee_name, span, errors);
+        }
+        if errors.len() == before && id.is_set() {
+            let mut witnesses = self.bound_effect_rows.borrow_mut();
+            for generic in callee.generics.iter().filter(|g| is_row_var(g) && missing.contains(&g.name)) {
+                if let Some(row) = bindings.get(&generic.name).and_then(row_of_type_arg) {
+                    witnesses.insert((id, callee.span, generic.name.clone()), row);
+                }
+            }
         }
         // Only previously unbound parameters can have been solved by a
         // witness. Keep the actual type (e.g. VecIter[int]), including
@@ -43539,6 +43574,7 @@ fn nogc_blacklisted_call(callee_path: &[String]) -> bool {
 
 /// Plan 16: registry для capability enforcement.
 struct CapabilityCtx<'a> {
+    bound_effect_rows: BoundEffectRows,
     /// Plan 172.1 U.2.3.2: shared base signature registry — replaces the local
     /// `fn_decls`/`method_table` build (§0 single source). Read via
     /// `self.sig.fn_decls` / `self.sig.method_table` (base only). D84 overload
@@ -43859,6 +43895,7 @@ impl<'a> CapabilityCtx<'a> {
             sig, effect_decls, type_decls,
             default_active: std::cell::RefCell::new(HashSet::new()),
             record_defaults: None,
+            bound_effect_rows: Default::default(),
             defaults_only: std::cell::Cell::new(false),
             default_errors: std::cell::RefCell::new(Vec::new()),
         }
@@ -44939,7 +44976,7 @@ impl<'a> CapabilityCtx<'a> {
                                 .cloned()
                                 .collect();
                             self.check_callee_effect_rows(&path[0], &declared, &declared, state, e.span, errors);
-                            self.check_row_instantiation(callee, &path[0], func, args, state, e.span, errors);
+                            self.check_row_instantiation(callee, &path[0], func, args, state, e, errors);
                         } else {
                             self.check_callee_effects(callee, &path[0], state, e.span, errors);
                         }
@@ -45029,9 +45066,10 @@ impl<'a> CapabilityCtx<'a> {
         func: &Expr,
         args: &[CallArg],
         state: &CapState,
-        span: Span,
+        call: &Expr,
         errors: &mut Vec<Diagnostic>,
     ) {
+        let span = call.span;
         let explicit: Option<&[TypeRef]> = match &func.kind {
             ExprKind::TurboFish { type_args, .. } if type_args.len() == callee.explicit_generics().len() => {
                 Some(type_args.as_slice())
@@ -45105,7 +45143,8 @@ impl<'a> CapabilityCtx<'a> {
                             if positions.iter().any(|(var, _)| *var == gi) =>
                         {
                             let pos = positions.iter().find(|(var, _)| *var == gi).map(|(_, pos)| *pos);
-                            pos.and_then(|pos| self.arg_protocol_row(arg.expr(), state, protocol, pos))
+                            self.bound_effect_rows.get(&(call.id, callee.span, g.name.clone())).cloned()
+                                .or_else(|| pos.and_then(|pos| self.arg_protocol_row(arg.expr(), state, protocol, pos)))
                         }
                         _ => continue,
                     };
@@ -45116,7 +45155,7 @@ impl<'a> CapabilityCtx<'a> {
                         None => match &actual {
                             Some(found) if param.is_static_pack => {
                                 let fixed = fn_row.as_deref().unwrap_or_default();
-                                pack_row_residual(found, fixed, |name| {
+                                effect_row_residual(found, fixed, |name| {
                                     callee.generics.iter().any(|formal| formal.name == name && is_row_var(formal))
                                 })
                             }
@@ -45148,7 +45187,9 @@ impl<'a> CapabilityCtx<'a> {
         }
         for (g, row) in callee.generics.iter().zip(rows.iter()) {
             let Some((row, arg_span)) = row else { continue };
-            if explicit.is_some() && !g.forbid.is_empty() {
+            let inferred_from_bound = !g.forbid.is_empty()
+                && self.bound_effect_rows.contains_key(&(call.id, callee.span, g.name.clone()));
+            if !g.forbid.is_empty() && (explicit.is_some() || inferred_from_bound) {
                 // The contract is on the VALUE's row (D493 §4), not on the
                 // row the caller wrote.
                 let actual = rows_actual.get(&g.name).cloned().unwrap_or_default();
@@ -49250,8 +49291,8 @@ fn row_of_type_arg(a: &TypeRef) -> Option<Vec<TypeRef>> {
     }
 }
 
-/// D529: the row required in addition to the slot's fixed allowances.
-fn pack_row_residual(
+/// Effects required beyond the fixed allowances of a function or protocol slot.
+fn effect_row_residual(
     actual: &[TypeRef],
     slot: &[TypeRef],
     is_variable: impl Fn(&str) -> bool,
