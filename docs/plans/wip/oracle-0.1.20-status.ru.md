@@ -92,6 +92,7 @@
 - [x] Владелец согласовал D532 — статический обход for v in Status.variants. Доступны v.name и v.attrs, для вариантов без данных — v.value, для вариантов с данными — v.fields.
 - [x] Норма D532 с поправками D52 и D520 принята для реализации — 2a00dce1e. Исследования — 31f6edc8e.
 - [x] D532 — 3a2478a28 dev, Windows 103/103 по latest532.log. В прототипе Chromium до исправления Option подтверждено добавление Archived без изменения формы.
+- [x] Сверены журналы NovaUI на Windows, 3a2478a28 против 1f8a78722. Node 889/889. Полный Nova 3664 PASS, 12 FAIL, 361 SKIP. Повтор 12 случаев на обеих сборках 4 PASS, 8 FAIL. Пять strict_effects отдельно 5/5 на каждой. Остаются общие p2548_handler_choice, p2548_independent и process_spawn_fail_handle_leaves_loop. Сводный прогон открыт.
 - [ ] Повторить release и Chromium на итоговой линии после исправления Option. Пробное слияние с 7aac0d9f7 добавляет к шести конфликтам D531 две главы spec/types.md и spec/types.ru.md. Проверить порядок, видимость и диагностику обращения к v.value для варианта с данными.
 
 Приёмку D525 блокируют две находки NovaUI на e06f2b19d. Номера зарезервированы для двух строк №TBD в 9dc7aaa81. Повторить все четыре случая nova-ui ccbcffc, tests/check_projected_serde.py, на Windows и Linux.
