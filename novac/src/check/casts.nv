@@ -23,7 +23,7 @@ module novac.check
 import ../tree.{Node}
 import ../builtins.{TypeKind, fixed_address_integer}
 import ../sem.{Ctx, carrier_of, decl_of_ty, representation_of, branch_children, ty_of_type_ref, raw_row}
-import ../sem.{leaf_kind, prim_row_of, option_payload}
+import ../sem.{leaf_kind, prim_row_of, option_payload, ty_source_name}
 import ../lex.{TokenKind}
 import ../types.{TyId, no_ty, is_ty}
 
@@ -37,9 +37,10 @@ import ../types.{TyId, no_ty, is_ty}
 /// sideways, and the constructor is `Row(7)`.
 ///
 /// A cast between two PRIMITIVES is D54's table and lives in cast_pairs.nv
-/// (the numeric family, the char pairs, the forbidden pairs). Everything else
-/// keeps the named refusal: a cast between unrelated types is a hole the
-/// language does not have.
+/// (the numeric family, the char pairs, the forbidden pairs). A newtype into a
+/// primitive that is not its representation is a language error naming the two
+/// casts to write instead (`newtype_cast_msg`). Everything else keeps the named
+/// refusal: a cast between unrelated types is a hole the language does not have.
 fn Checker mut @type_cast(e Node) -> () {
     ro kids = branch_children(e)
     if kids.len() < 3 {
@@ -133,8 +134,19 @@ fn Checker mut @type_cast(e Node) -> () {
     // The ONE legal pair: a newtype unwrapped into what it is laid out as. The
     // carrier door answers transitively, so `type A B` over `type B int` may be
     // cast to `int` as well as to `B`.
-    ro legal = from != target && (target == carrier_of(@ctx, from) ||
+    ro carrier = carrier_of(@ctx, from)
+    ro legal = from != target && (target == carrier ||
         target == @representation_of_or_self(from))
+    // D52 extracts the representation. A further D54 numeric conversion
+    // needs a separate cast. Only suggest that pair for two numbers.
+    if @ctx.tys.kind_of(from) == TypeKind.TkNewtype && !legal &&
+        @numeric_cast_member(carrier) && @numeric_cast_member(target) {
+        @reject_first_leaf_of(kids,
+            newtype_cast_msg(ty_source_name(@ctx, from), ty_source_name(@ctx, carrier), ty_source_name(@ctx, target)))
+        return
+    } else {
+        // Not a two-step numeric conversion: the unwrap rule decides.
+    }
     if !legal {
         @report_first_leaf_of(kids, CAST_MSG)
         return
@@ -213,4 +225,12 @@ fn Checker @address_integer(t TyId) -> bool {
     } else {
         return false
     }
+}
+
+
+/// D54 numeric pairs always admit the second step after unwrapping.
+fn Checker @numeric_cast_member(t TyId) -> bool {
+    if !is_ty(t) { return false }
+    if Some(row) = prim_row_of(@ctx.tys, t) { return is_numeric_family(row.family) }
+    false
 }

@@ -148,6 +148,14 @@ fn char_lit_unfit_msg(cp int, tr BuiltinType) -> str {
 fn cast_pair_msg(from str, to str, why str) -> str =>
     "${CAST_PAIR_HEAD} `${from} as ${to}` -- ${why} (D54)"
 
+/// A NEWTYPE cast into a primitive that is not its representation (D52, D54):
+/// a language error, the pair named, with the two casts that are the legal
+/// spelling. A newtype has exactly one `as` rule -- to what it is laid out as,
+/// an identity -- and a cast without a rule is an error; the representation is
+/// named so the reader sees the first of the two steps.
+fn newtype_cast_msg(from str, carrier str, to str) -> str =>
+    "${CAST_PAIR_HEAD} `${from} as ${to}` -- a newtype converts by `as` only to its own representation (`${from} as ${carrier}`, an identity, D52); to reach `${to}` cast twice: `expr as ${carrier}` first, then its result `as ${to}` (D54)"
+
 /// The token kind of a LITERAL operand, or `ErrorTok` when the operand is no
 /// literal. A negative literal (`-1`) is a literal too: its kind is the
 /// number's, and its value is judged by `int_lit_value`.

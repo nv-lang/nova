@@ -12,6 +12,9 @@
 // six tests redden (the width, the spellings, the forbidden pairs -- whose
 // `66 as u8` is numeric -- and `int as uint`); restored, all pass.
 // Run 2026-10-01 before this file was committed, on one tree.
+// The newtype test of 2026-12-26 (wave 1 task 3) was NOT run by its author --
+// the task allowed static checks only -- and carries its own controls: the
+// error, the one-step unwrap, the two casts the message names.
 
 module novac.pipeline
 
@@ -150,6 +153,39 @@ test "an index of another type than `int` and a newtype re-wrapped are LANGUAGE 
     // CONTROL: the constructor from the representation.
     ro (ok, _) = compile_to_c("type Row int\nfn main() {\n println(Row(7) as int)\n}", std)
     assert(ok.len() == 0, messages(ok))
+}
+
+test "a newtype casts by `as` only to its representation: `user_id as i64` over `type UserId u64` is a language error naming the two casts (D52, D54)" {
+    ro std = std_decls()
+    // examples/real_world/orm_demo.nv:405,418,431 -- `I64(user_id as i64)`.
+    // D54 names one rule for a newtype, to what it is laid out as (identity);
+    // a cast without a rule is a compile error, under the language's code and
+    // not the subset's.
+    ro (d, c) = compile_to_c("type UserId u64\nfn main() {\n ro user_id = UserId(7 as u64)\n println(user_id as i64)\n}", std)
+    assert(d.len() == 1, messages(d))
+    assert(c == "", c)
+    assert(messages(d).contains("`UserId as i64`"), messages(d))
+    assert(messages(d).contains("`UserId as u64`") && messages(d).contains("`expr as u64`") &&
+           messages(d).contains("`as i64`"), messages(d))
+    assert(codes(d).contains("E_NOVAC_LANG"), codes(d))
+    assert(!codes(d).contains("E_NOVAC_SUBSET"), codes(d))
+    // CONTROL: the one-step unwrap is legal (an identity: the emitter writes
+    // the operand).
+    ro (u, _) = compile_to_c("type UserId u64\nfn main() {\n ro user_id = UserId(7 as u64)\n println(user_id as u64)\n}", std)
+    assert(u.len() == 0, messages(u))
+    // CONTROL: the two casts the message names compile, and the second is the
+    // C cast of the integer pair.
+    ro (ok, oc) = compile_to_c("type UserId u64\nfn main() {\n ro user_id = UserId(7 as u64)\n println((user_id as u64) as i64)\n}", std)
+    assert(ok.len() == 0, messages(ok))
+    assert(oc.contains("((int64_t)(") && oc.contains("user_id"), oc)
+    // The same pair through a chain of wrappers: the representation is
+    // reachable (`a as u64`, `a as Inner`), another number is not.
+    ro (ch, _) = compile_to_c("type Outer Inner\ntype Inner u64\nfn main() Io {\n ro a = Outer(Inner(7 as u64))\n println(a as u64)\n println(a as Inner as u64)\n}", std)
+    assert(ch.len() == 0, messages(ch))
+    ro (cb, _) = compile_to_c("type Outer Inner\ntype Inner u64\nfn main() Io {\n ro a = Outer(Inner(7 as u64))\n println(a as i64)\n}", std)
+    assert(cb.len() == 1 && messages(cb).contains("`Outer as i64`") &&
+           messages(cb).contains("`Outer as u64`"), messages(cb))
+    assert(codes(cb).contains("E_NOVAC_LANG"), codes(cb))
 }
 
 test "D423: overflowing integer methods return the same width and a flag" {
