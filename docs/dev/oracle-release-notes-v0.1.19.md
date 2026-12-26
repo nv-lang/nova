@@ -555,6 +555,50 @@ failure was reproduced as an event ordering pattern in which no lost
 wakeup was proven. The cause of the original failures is not established,
 and an intentional wakeup loss still fails the test.
 
+### A function passes where a value is expected (2659)
+
+Under `--strict-effects`, a function value is accepted as an argument of a
+non-function parameter. In
+
+```nova
+fn meta() -> int => 73
+fn take(x int) -> int => x
+fn caller() -> int => take(meta)
+```
+
+the checker passes `meta` where `take` expects an `int`: no implicit call is
+made, the build succeeds, and the program prints a numeric form of the
+closure's address instead of a result. The same holds for a function literal,
+for a named argument, for a bound call and for a call with an explicit type
+argument. The positional, named, bound and generic paths are affected; the
+trailing form is refused. Write `take(meta())` to pass the result, or declare
+the parameter as a function type. A local with an explicit annotation, as in
+`ro y int = meta;`, is refused as it should be. Whether the wrong value can
+corrupt memory was not investigated. The registry row 2659 was filed after
+this tag, so it is not in the tagged registry; the fix is scheduled for
+0.1.20.
+
+### A closure after positional arguments is accepted without a signature check (2665)
+
+In
+
+```nova
+fn make(seed int, body fn() -> fn(int) -> int) -> int => body()(seed)
+fn main() -> () {
+    assert(make(2) { |x| x + 1 } == 3)
+}
+```
+
+`nova check` on this tag accepts this call: the braced closure is passed as
+the last positional argument, and its signature is never compared with the
+slot, which expects a function that returns a function. The control is the
+other way round: with a slot that expects the closure itself
+(`body fn(int) -> int`) the same call is refused, with
+`E_TRAILING_BLOCK_ARITY`. Whether the built program fails at run time on
+this tag was not established. The registry row 2665 was filed after this
+tag, so it is not in the tagged registry; the rule and the diagnostic
+`E_TRAILING_CLOSURE_SIGNATURE` are scheduled for 0.1.20.
+
 ### Checking and diagnostics
 
 - `nova test` can pass a strict-effects fixture that fails under
