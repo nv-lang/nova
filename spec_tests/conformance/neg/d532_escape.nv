@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_VARIANT_DESCRIPTOR_SCOPE
+module neg.d532_escape
+
+type Event enum Empty | Message(str)
+type Task { title str }
+
+fn main() Io -> () {
+    // nova:expect E_VARIANT_DESCRIPTOR_SCOPE -- A descriptor is not a runtime value.
+    for v in Event.variants { println(v) }
+}

@@ -591,3 +591,36 @@ and passing follow D488.
 [D507](decisions/02-types.md#current-d507)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
+
+### Static variant traversal
+
+[D532](decisions/02-types.md#current-d532) extends D52 and D520. The draft is under review and required for 0.1.20 by plan 424cd6c52. Traverse visible declarations in source order regardless of numeric tags. Imports and specializations preserve ownership and access. The descriptor v is scoped to the loop body. Read its name via `v.name`, attributes via `v.attrs`, and nested payload fields via `v.fields`. Only a unit variant supplies `v.value` of the enclosing sum type. Payload traversal describes the schema without constructing an instance. D531 record traversal is unchanged.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d532_conversions_example.nv -->
+
+```nova
+module standalone.d532_conversions_example
+
+type Event enum
+    | Empty
+    | Message(str)
+    | Point { left int, right int }
+
+fn main() Io -> () {
+    for v in Event.variants {
+        println(v.name)
+        for f in v.fields { println("field") }
+    }
+}
+```
+
+Expected output after implementation.
+
+```text
+Empty
+Message
+field
+Point
+field
+field
+```

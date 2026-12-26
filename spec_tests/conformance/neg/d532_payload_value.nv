@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_VARIANT_VALUE_PAYLOAD
+module neg.d532_payload_value
+
+type Event enum Empty | Message(str)
+type Task { title str }
+
+fn main() Io -> () {
+    // nova:expect E_VARIANT_VALUE_PAYLOAD -- Message requires data even when Empty comes first.
+    for v in Event.variants { ro item = v.value }
+}

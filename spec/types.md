@@ -559,7 +559,7 @@ title nextLabel
 
 ### Traversing fields in a function body
 
-[D531](decisions/02-types.md#current-d531) was accepted for implementation on 2026-12-26. Inclusion in release 0.1.20 is pending. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
+[D531](decisions/02-types.md#current-d531) was accepted for implementation on 2026-12-26. The owner requires it for 0.1.20 (plan 424cd6c52). Release is pending. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/d531_types_example.nv -->
 
@@ -823,3 +823,33 @@ when any contiguous storage will do.
 > local variable, a field or a function result with `E7301`.
 
 [Conversion rules and executable examples](conversions.md).
+
+### Static variant traversal
+
+[D532](decisions/02-types.md#current-d532) extends D52 and D520. The draft is under review and required for 0.1.20 by plan 424cd6c52. Traverse visible declarations in source order regardless of numeric tags. Imports and specializations preserve ownership and access. The descriptor v is scoped to the loop body. Read its name via `v.name`, attributes via `v.attrs`, and nested payload fields via `v.fields`. Only a unit variant supplies `v.value` of the enclosing sum type. Payload traversal describes the schema without constructing an instance. D531 record traversal is unchanged.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d532_types_example.nv -->
+
+```nova
+module standalone.d532_types_example
+
+type Status enum Planned = 30 | Active = -1 | Done = 4
+
+fn describe(s Status) -> str => match s {
+    Planned => "planned"
+    Active => "active"
+    Done => "done"
+}
+
+fn main() Io -> () {
+    for v in Status.variants { println(describe(v.value)) }
+}
+```
+
+Expected output after implementation.
+
+```text
+planned
+active
+done
+```

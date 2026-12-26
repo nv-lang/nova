@@ -1594,7 +1594,7 @@ as D524 writes them.
 
 [D520](decisions/03-syntax.md#current-d520) lets a library declare an
 attribute. An attribute is an ordinary record marked with `#attr` and its
-targets, `field` or `fn`:
+targets, `field`, `fn` or `variant` (D532):
 
 <!-- nova-example: ../spec_tests/conformance/d520_support/ui.nv -->
 
@@ -1904,7 +1904,7 @@ title nextLabel
 
 ### Traversing fields in a function body
 
-[D531](decisions/02-types.md#current-d531) was accepted for implementation on 2026-12-26. Inclusion in release 0.1.20 is pending. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
+[D531](decisions/02-types.md#current-d531) was accepted for implementation on 2026-12-26. The owner requires it for 0.1.20 (plan 424cd6c52). Release is pending. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/d531_syntax_example.nv -->
 
@@ -2438,3 +2438,31 @@ specified separately. [Report fields and programmatic access](effects.md#failure
   - <a id="type-sets"></a>[Type sets](protocols.md#type-sets)
 - <a id="contracts"></a>[Contracts](contracts.md#preconditions-and-postconditions)
   - <a id="verification"></a>[Verification](contracts.md#verification)
+
+### Static variant traversal
+
+[D532](decisions/02-types.md#current-d532) extends D52 and D520. The draft is under review and required for 0.1.20 by plan 424cd6c52. Traverse visible declarations in source order regardless of numeric tags. Imports and specializations preserve ownership and access. The descriptor v is scoped to the loop body. Read its name via `v.name`, attributes via `v.attrs`, and nested payload fields via `v.fields`. Only a unit variant supplies `v.value` of the enclosing sum type. Payload traversal describes the schema without constructing an instance. D531 record traversal is unchanged.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d532_syntax_example.nv -->
+
+```nova
+module standalone.d532_syntax_example
+
+#attr(variant)
+type Caption { label str }
+
+type Status enum
+    | #caption(label: "Waiting") Planned
+    | #caption(label: "Working") Active
+
+fn main() Io -> () {
+    for v in Status.variants { println(v.caption.label) }
+}
+```
+
+Expected output after implementation.
+
+```text
+Waiting
+Working
+```
