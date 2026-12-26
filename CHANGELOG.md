@@ -301,9 +301,10 @@ before updating from 0.1.15.
   pool while a program is running. It reports that the call has no effect;
   the pool stops when `main` exits. Remove calls that rely on a mid-program
   shutdown/reinitialization cycle.
-- **Breaking for direct users of the select support API:**
+- **Breaking:** For direct users of the select support API,
   `std.concurrency.nvchan` now uses `SelectArms` registration and typed
-  `ChanRx`/`ChanTx` `fire`, `probe` and `leave_select` methods. The old
+  `ChanRx`/`ChanTx` methods such as `fire_value`, `probe_send` and
+  `leave_select`. `SelectArms.recycle()` now returns `()`. The old
   `SelectRecv`/`SelectSend` probe and leave methods and `select_value`,
   `select_closed`, `select_any` and `select_send` entry points are gone.
   Ordinary `select` expressions keep their source form.
@@ -325,8 +326,22 @@ before updating from 0.1.15.
   fn payload_copy(s str) -> []u8 => s.bytes().clone()
   ```
 
+- When `main` exits, detached tasks have one second by default to finish
+  before cancellation. Set `NOVA_EXIT_GRACE_MS` to change this interval.
+- Linux disables incremental garbage collection by default.
+
 ### Fixed
 
+- A false guard on a single `select` arm no longer consumes or sends a value.
+- Mutex handoff prevents two waiters from taking ownership at once.
+  `Semaphore.try_acquire()` rechecks a permit count that changed during
+  acquisition. A condition variable wait completes after reacquiring the mutex.
+- A cancelled barrier action propagates cancellation instead of an unhandled
+  `Fail`. Cancelled `OnceCell` and `Lazy` initializers poison the cell.
+- Detached bodies evaluate their final expression and share captured mutable
+  locals with the parent even inside nested scopes.
+- Consumer test runs exclude imported standard library tests. Production
+  builds omit test-only helpers.
 - Windows compiler launches preserve Unicode toolchain environment paths,
   including temporary directories, when the caller has no console.
 - Value-sum `==` and `!=` now use a resolved user `@equal` or `@compare`
@@ -370,6 +385,9 @@ before updating from 0.1.15.
 
 ### Added
 
+- `std.runtime.fmt_buf.f64_shortest_decimal` returns the sign, significand
+  and decimal exponent of the shortest round-trip representation. It
+  preserves negative zero and returns `None` for NaN and infinities.
 - `nova bench run --maxprocs N` sets `NOVA_MAXPROCS` for the measured process.
   The default remains one worker; pass a larger number to measure contention.
 
