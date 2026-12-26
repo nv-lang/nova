@@ -330,6 +330,7 @@ fn collect_selected(file Node, decls []Node, imports []RelativeModule, target_os
     // file's own constant of the same name is registered after it, and the
     // last put wins -- the file shadows what it was handed.
     harvest_consts(decls, defs, consts)
+    defs.bind_plain_types(type_imports_of(file))
     for m in imports {
         if Some(id) = defs.exported_type(m.home, m.original) {
             ro forwarded = m.site_id < 0

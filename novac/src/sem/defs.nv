@@ -402,16 +402,8 @@ fn DefTable mut @read_as_bound(home str, binds []RelativeModule) -> () {
     @read_as(home)
     for i in 0..binds.len() {
         ro b = binds[i]
-        mut owner = b.home
-        if @declared_type(owner, b.original, true).is_none() {
-            // standard_owner accepts std.x and the bare module line x.
-            if !owner.starts_with("std.") || owner.byte_len() <= 4 { continue }
-            ro full_home = b.home
-            owner = full_home[4..]
-            if @declared_type(owner, b.original, true).is_none() { continue }
-        } else {
-            // An exact declaration, even private, takes precedence.
-        }
+        ro owner = @selection_owner(b)
+        if owner == "" { continue }
         // Imports of functions and constants do not occupy a type slot.
         ro decl = @declared_type(owner, b.original, false)
         @asker_index.put(b.qualifier, @asker_binds.len())
@@ -442,4 +434,35 @@ fn DefTable @declared_type(home str, name str, include_private bool) -> Option[D
         i = @prev_def(i)
     }
     None
+}
+
+/// Resolve the same module spelling for handed and compiled signatures.
+#realtime nogc
+fn DefTable @selection_owner(b RelativeModule) -> str {
+    mut owner = b.home
+    if @declared_type(owner, b.original, true).is_none() {
+        // standard_owner accepts std.x and the bare module line x.
+        if !owner.starts_with("std.") || owner.byte_len() <= 4 { return "" }
+        ro full_home = b.home
+        owner = full_home[4..]
+        if @declared_type(owner, b.original, true).is_none() { return "" }
+    } else {
+        // An exact declaration, even private, takes precedence.
+    }
+    owner
+}
+
+/// A plain D29 selection must also bind signatures of the compiled file.
+/// Explicit aliases, forwarded imports and the file's own rows follow.
+fn DefTable mut @bind_plain_types(binds []RelativeModule) -> () {
+    for b in binds {
+        if b.original != b.qualifier { continue }
+        ro owner = @selection_owner(b)
+        if owner == "" { continue }
+        if Some(id) = @exported_type(owner, b.original) {
+            bind_import_type(@, b.original, id, owner, false)
+        } else {
+            // Private declarations are not exported.
+        }
+    }
 }

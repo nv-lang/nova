@@ -154,3 +154,24 @@ test "D29: a handed constructor parameter uses the defining file's selective imp
     ro (ds, c) = compile_to_c(src, std)
     assert(ds.len() == 0 && c != "", messages(ds))
 }
+
+test "D29: a compiled file selects its signature type despite a later namesake" {
+    ro kinds = "module std.kinds\nexport type Kind enum\n    | Good\n    | Bad(str)\nexport fn accept(k Kind) -> int => 1\n"
+    ro other = "module std.other\nexport type Kind enum\n    | Good\n    | Bad(str)\n"
+    ro body = "fn read(k Kind) -> int => accept(k)\nfn main() { println(1) }\n"
+    for first in []bool.of(true, false) {
+        mut std = std_decls()
+        std.push(if first { kinds } else { other })
+        std.push(if first { other } else { kinds })
+        ro (d, c) = compile_to_c("import std.kinds.{Kind, accept}\n${body}", std)
+        assert(d.len() == 0 && c != "", messages(d))
+        ro (bad, out) = compile_to_c("import std.other.{Kind}\nimport std.kinds.{accept}\n${body}", std)
+        assert(messages(bad).contains("this argument's type is not the one this function declares here") && out == "", messages(bad))
+    }
+    // The file's own declaration of the selected name wins over the import
+    // bound for its signatures: `accept` still declares the imported sum.
+    mut std = std_decls()
+    std.push(kinds)
+    ro (own, out) = compile_to_c("import std.kinds.{Kind, accept}\ntype Kind enum\n    | Own\n${body}", std)
+    assert(messages(own).contains("this argument's type is not the one this function declares here") && out == "", messages(own))
+}
