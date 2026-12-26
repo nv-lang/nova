@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT original=1 override=2 nested=3 map=4 pairs=5
+module standalone.r2678_controls
+
+import std.collections.hash_map.{HashMap}
+
+type Pair { x int }
+type Outer { x Pair }
+
+fn main() Io {
+    ro p = Pair { x: 1 }
+    ro q Pair = { ...p, x: 2 }
+    ro x = 3
+    ro nested = Outer { x: { x } }
+    ro m HashMap[str, int] = { x: 1, x: 4 }
+    ro pairs HashMap[str, int] = ["x": 1, "x": 5]
+    ro a = m.get("x") ?? 0
+    ro b = pairs.get("x") ?? 0
+    println("original=${p.x} override=${q.x} nested=${nested.x.x} map=${a} pairs=${b}")
+}

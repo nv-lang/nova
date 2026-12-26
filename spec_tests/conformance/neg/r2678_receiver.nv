@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_LITERAL_DUPLICATE
+module neg.r2678_receiver
+
+type Pair { x int }
+fn Pair @copy() -> Pair => { x: 1,
+    // nova:expect E_RECORD_LITERAL_DUPLICATE -- Receiver shorthand also supplies x.
+    @x }
+fn main() { ro p = Pair { x: 1 } }
