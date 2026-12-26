@@ -13,8 +13,8 @@ import ../types.{TyId, no_ty, is_ty}
 import ../sem.{CallForm, ctor_field_name, FnRow, no_row, ArgSpec}
 import ../resolve.{FnLookup}
 import ../lex.{TokenKind}
-import ../sem.{leaf_kind, arg_expr_of}
-import ../builtins.{IO_EFFECT, FAIL_EFFECT}
+import ../sem.{leaf_kind, arg_expr_of, interp_slices}
+import ../builtins.{IO_EFFECT, FAIL_EFFECT, BLOCKING_ATTR}
 import ../sem.{is_int_prim, ParamMode}
 import ../sem.{attr_arg_names, attr_kids_name, branch_children, decl_fn_row, raw_row}
 import ../sem.{leaf_text, expr_leaf_name, call_callee_text, is_arg_node, param_name_at}
@@ -187,12 +187,16 @@ fn Checker @scalar_entries() -> bool {
 // A leading sequence of closed, infallible cleanups can be armed before
 // entering the body. Neither local storage nor a dynamic activation bit is
 // needed. Refuse later, conditional, capturing or fallible cleanup sites.
+/// A string token can contain executable interpolation.
+fn closed_string(n Node) -> bool =>
+    leaf_kind(n) == TokenKind.StrLit && interp_slices(leaf_text(n)).len() == 1
+
 /// Accept only a builtin printer with one string literal.
 fn cleanup_output_call(a []Node) -> bool {
     if a.len() != 4 || a[0].kind_of() != NodeKind.LeafNode || a[2].kind_of() != NodeKind.Lit { return false }
     if !is_print_fn(leaf_text(a[0])) { return false }
     ro lit = branch_children(a[2])
-    return lit.len() == 1 && leaf_kind(lit[0]) == TokenKind.StrLit
+    return lit.len() == 1 && closed_string(lit[0])
 }
 
 // Resolve only a unique local helper, including forward declarations.
@@ -247,35 +251,22 @@ fn Checker @closed_output(n Node, fl OwnerFlow) -> bool {
     true
 }
 
-/// A literal return or throw ends a straight-line block. Literal output
-/// may precede or separate registrations because it cannot branch away.
-fn direct_output_exit(body Node) -> bool {
-    ro b = branch_children(body)
-    if b.len() < 4 { return false }
-    ro last = b.len() - 2
-    ro raises = b[last].kind_of() == NodeKind.ThrowStmt
-    if !raises && b[last].kind_of() != NodeKind.RetStmt { return false }
-    ro r = branch_children(b[last])
-    if r.len() != 2 || r[1].kind_of() != NodeKind.Lit { return false }
-    ro t = branch_children(r[1])
-    if t.len() != 1 || t[0].kind_of() != NodeKind.LeafNode { return false }
-    if leaf_kind(t[0]) != TokenKind.IntLit && !(raises && leaf_kind(t[0]) == TokenKind.StrLit) { return false }
-    mut registered = false
-    for i in 1..last {
-        if b[i].kind_of() != NodeKind.DeferStmt {
-            if b[i].kind_of() != NodeKind.Call || !cleanup_output_call(branch_children(b[i])) { return false }
-            continue
+/// A terminal expression whose evaluation cannot bypass inline cleanup.
+fn direct_output_exit(st Node) -> bool {
+    ro k = st.kind_of()
+    if k != NodeKind.Call && k != NodeKind.RetStmt && k != NodeKind.ThrowStmt { return false }
+    ro args = branch_children(st)
+    if k == NodeKind.Call {
+        if args.len() != 4 || call_callee_text(args) != PANIC_FN || args[2].kind_of() != NodeKind.Lit {
+            return false
         }
-        registered = true
-        ro d = branch_children(b[i])
-        if d.len() != 2 || d[1].kind_of() != NodeKind.Block { return false }
-        ro body = branch_children(d[1])
-        if body.len() < 3 { return false }
-        for j in 1..body.len() - 1 {
-            if body[j].kind_of() != NodeKind.Call || !cleanup_output_call(branch_children(body[j])) { return false }
-        }
+        ro lit = branch_children(args[2])
+        return lit.len() == 1 && closed_string(lit[0])
     }
-    registered
+    if args.len() != 2 || args[1].kind_of() != NodeKind.Lit { return false }
+    ro lit = branch_children(args[1])
+    lit.len() == 1 && (leaf_kind(lit[0]) == TokenKind.IntLit ||
+        (k == NodeKind.ThrowStmt && closed_string(lit[0])))
 }
 
 /// Register only after checking both the exits and the binding of each printer.
@@ -283,24 +274,34 @@ fn Checker mut @note_direct_defers(d Node, decls []Node) -> () {
     for c in branch_children(d) {
         if c.kind_of() != NodeKind.Block { continue }
         mut scopes = []Node.new()
-        if direct_output_exit(c) {
-            scopes.push(c)
-        } else if !closed_output_scopes(c, scopes) || scopes.len() == 0 {
-            continue
-        } else {
-            // Every registered deferred block has a single fallthrough exit.
+        mut panics = []Node.new()
+        if !closed_output_scopes(c, scopes, panics, function_body: true) || scopes.len() == 0 { continue }
+        // Variant constructors and file-local imports precede the panic intrinsic.
+        if panics.len() > 0 && @is_known_variant(PANIC_FN) { return }
+        for call in panics {
+            mut link = @selection_head(PANIC_FN)
+            while link >= 0 {
+                if @alias_in_file(call, @ctx.fns.relative[link].qualifier) { return }
+                link = @ctx.fns.selection_prev[link]
+            }
         }
-        // No local bindings, receivers, parameter shadowing or program replacements.
         if Some(row) = decl_fn_row(d, @ctx) {
             ro fd = @ctx.fns.rows[raw_row(row)]
             if fd.param_cnt != 0 || fd.has_recv || fd.tparam_cnt != 0 { return }
         } else { return }
+        mut on_pool = false
         for item in decls {
+            if item.kind_of() == NodeKind.AttrDecl {
+                on_pool = on_pool || attr_kids_name(branch_children(item), BLOCKING_ATTR)
+                continue
+            }
+            if panics.len() > 0 && on_pool && item.id_of() == d.id_of() { return }
+            on_pool = false
             if item.kind_of() == NodeKind.LetDecl || item.kind_of() == NodeKind.ConstDecl { return }
             if item.kind_of() != NodeKind.FnDecl { continue }
             if Some(other) = decl_fn_row(item, @ctx) {
                 ro name = @ctx.fns.rows[raw_row(other)].name
-                if is_print_fn(name) { return }
+                if is_print_fn(name) || (panics.len() > 0 && name == PANIC_FN) { return }
             } else {
                 // No callable row for this declaration.
             }
@@ -315,16 +316,21 @@ fn Checker mut @note_direct_defers(d Node, decls []Node) -> () {
     }
 }
 
-/// Prove D90 fallthrough for nested lexical scopes. Every action must be a
-/// literal print or a block of the same kind. A failing proof discards the
-/// whole list before the checker can accept even the first registration.
-fn closed_output_scopes(block Node, mut scopes []Node) -> bool {
+/// Prove D90 exits for linear scopes, with return and throw only at the function tail.
+fn closed_output_scopes(block Node, mut scopes []Node, mut panics []Node, function_body bool = false) -> bool {
     ro b = branch_children(block)
     mut has_defer = false
     for i in 1..b.len() - 1 {
         ro st = b[i]
+        if direct_output_exit(st) {
+            if st.kind_of() == NodeKind.Call {
+                panics.push(st)
+                continue
+            }
+            if function_body && i == b.len() - 2 { continue }
+        }
         if st.kind_of() == NodeKind.Block {
-            if !closed_output_scopes(st, scopes) { return false }
+            if !closed_output_scopes(st, scopes, panics) { return false }
             continue
         }
         if st.kind_of() == NodeKind.Call && cleanup_output_call(branch_children(st)) { continue }
@@ -340,7 +346,7 @@ fn closed_output_scopes(block Node, mut scopes []Node) -> bool {
         }
         has_defer = true
     }
-    if !has_defer { return true }
+    if !has_defer && !(function_body && scopes.len() > 0) { return true }
     scopes.push(block)
     true
 }

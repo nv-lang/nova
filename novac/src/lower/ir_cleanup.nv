@@ -187,3 +187,17 @@ fn Lowerer mut @lower_cleanups(site NodeId, outcome ExitOutcome) -> () {
         @ir.cleanup_call(CleanupCall { local: @ir.bound_local(r.binder), name: r.name, row: r.row, gone, outcome })
     }
 }
+
+/// A lexical parent of a nested cleanup scope.
+type EnclosingBlock value {
+    block Node  /// Block containing the child.
+    end int  /// Exclusive end of the registered prefix in the child list.
+}
+
+/// Does this block have a proven stack of inline actions?
+fn Lowerer @has_direct_defers(b Node) -> bool {
+    for id in @out.direct_cleanup_blocks {
+        if id == b.id_of() { return true }
+    }
+    false
+}

@@ -13,7 +13,8 @@ import ../tree.{Node, NodeKind, assign_op_of}
 import ../lex.{TokenKind}
 import ../types.{TyId, is_ty}
 import ../diag.{ice}
-import ../sem.{branch_children}
+import ../sem.{branch_children, call_callee_text}
+import ../builtins.{PANIC_FN}
 import ../sem.{is_expr_kind, is_println_call, is_value_tail_kind, leaf_kind, leaf_text}
 import ../sem.{expr_leaf_name}
 import ../sem.{literal_prim_of, print_call_ends_line, contains_call}
@@ -88,8 +89,14 @@ fn Lowerer mut @bind_pair_temp(init Node, pt TyId) -> Local {
 /// tail=true: the LAST expression statement of an int fn body is its return
 /// value (Nova tail-expression semantics; arithmetic.nv relies on it).
 export fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
+    ro _ = @lower_linear_block(b, tail, []EnclosingBlock.new())
+}
+
+/// Carry enclosing cleanup scopes across bare blocks, up to each child's statement index.
+fn Lowerer mut @lower_linear_block(b Node, tail bool, mut enclosing []EnclosingBlock) -> bool {
     ro local_mark = @ir.locals.len()
     ro kids = branch_children(b)
+    ro direct = @has_direct_defers(b)
     mut left = false
     mut cleaned = false
     mut last_branch = -1
@@ -111,6 +118,31 @@ export fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
         match c {
             Leaf(_) => {} // the block's own braces -- trivia carriers, not statements
             Branch { .. } => {
+                if (direct || enclosing.len() > 0) && c.kind_of() == NodeKind.Call &&
+                        @out.contract_of(c.id_of()).is_some() &&
+                        call_callee_text(branch_children(c)) == PANIC_FN {
+                    @lower_direct_defers(b, kids, j)
+                    mut i = enclosing.len()
+                    while i > 0 {
+                        i -= 1
+                        ro parent = enclosing[i]
+                        @lower_direct_defers(parent.block, branch_children(parent.block), parent.end)
+                    }
+                    @lower_stmt(c)
+                    @ir.forget_jump_locals(local_mark)
+                    return true
+                }
+                if (direct || enclosing.len() > 0) && c.kind_of() == NodeKind.Block {
+                    enclosing.push(EnclosingBlock { block: b, end: j })
+                    ro panicked = @lower_linear_block(c, false, enclosing)
+                    ro _ = enclosing.pop()
+                    if panicked {
+                        @ir.forget_jump_locals(local_mark)
+                        return true
+                    }
+                    j += 1
+                    continue
+                }
                 if tail && j == last_branch && c.kind_of() == NodeKind.MatchExpr
                         && !is_ty(@out.type_if_known(c.id_of())) {
                     // A tail match whose arms are BLOCKS yields no value --
@@ -132,7 +164,7 @@ export fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
                         @lower_direct_defers(b, kids, j)
                         left = true
                     } else {
-                        // A normal scope exit runs the same stack after the last statement.
+                        // Fallthrough runs the stack at the end of the block.
                     }
                     @lower_stmt(c)
                 }
@@ -153,20 +185,18 @@ export fn Lowerer mut @lower_block_stmts_fn(b Node, tail bool) -> () {
         // `@lower_exit_value` placed them.
     }
     @ir.forget_jump_locals(local_mark)
+    false
 }
 
 /// A proven direct scope cannot jump out before a registration. Run
 /// complete bodies in reverse registration order, preserving statement order.
 fn Lowerer mut @lower_direct_defers(b Node, kids []Node, end int) -> () {
-    for id in @out.direct_cleanup_blocks {
-        if id != b.id_of() { continue }
-        mut i = end
-        while i > 1 {
-            i -= 1
-            if kids[i].kind_of() != NodeKind.DeferStmt { continue }
-            @lower_block_stmts_fn(branch_children(kids[i])[1], false)
-        }
-        return
+    if !@has_direct_defers(b) { return }
+    mut i = end
+    while i > 1 {
+        i -= 1
+        if kids[i].kind_of() != NodeKind.DeferStmt { continue }
+        @lower_block_stmts_fn(branch_children(kids[i])[1], false)
     }
 }
 

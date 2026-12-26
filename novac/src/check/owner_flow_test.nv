@@ -6,10 +6,11 @@
 module novac.check
 
 import ../source.{SourceText}
-import ../lex.{lex}
+import ../lex.{lex, Token, TokenKind}
 import ../parse.{parse}
 import ../sem.{collect, InteropTable}
-import ../tree.{Node}
+import ../tree.{Node, NodeKind, leaf, branch}
+import ../builtins.{PANIC_FN}
 
 /// Exercise the static proof independently of the scalar entry ABI.
 fn receiver_verdict(method str, body str) -> str {
@@ -75,4 +76,24 @@ test "Result payloads stay local to the selected variant and its arm" {
     assert(result_verdict(good, "${visit}\n    touch(h)", true) == "E_OWNER_PROOF")
     assert(result_verdict("if x { Ok(raw()) } else { Err(make()) }", visit, true) == "E_OWNER_PROOF")
     assert(result_verdict("if x { return Ok(raw()) }\n    Ok(make())", visit, true) == "E_OWNER_PROOF")
+}
+
+test "D90: an interpolated string token is not closed cleanup input" {
+    // The lexer normally splits live slots. An unsplit token still has to
+    // be rejected by the proof when it already has the StrLit shape.
+    ro plain = leaf(Token { kind: TokenKind.StrLit, leading: "", text: "\"stop\"" })
+    ro slot = leaf(Token { kind: TokenKind.StrLit, leading: "", text: "\"stop \${1}\"" })
+    assert(closed_string(plain), "plain string must be closed")
+    assert(!closed_string(slot), "live interpolation must fail the cleanup proof")
+    ro open = leaf(Token { kind: TokenKind.LParen, leading: "", text: "(" })
+    ro close = leaf(Token { kind: TokenKind.RParen, leading: "", text: ")" })
+    ro abort = leaf(Token { kind: TokenKind.Ident, leading: "", text: PANIC_FN })
+    ro output = leaf(Token { kind: TokenKind.Ident, leading: "", text: "println" })
+    for i in 0..2 {
+        ro token = if i == 0 { plain } else { slot }
+        ro arg = branch(1, NodeKind.Lit, []Node.of(token))
+        ro exit = branch(2, NodeKind.Call, []Node.of(abort, open, arg, close))
+        assert(direct_output_exit(exit) == (i == 0))
+        assert(cleanup_output_call([]Node.of(output, open, arg, close)) == (i == 0))
+    }
 }

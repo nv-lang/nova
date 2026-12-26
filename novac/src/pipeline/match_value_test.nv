@@ -10,6 +10,9 @@
 
 module novac.pipeline
 
+import ../sem.{EmbedTable, InteropTable}
+import ../diag.{Diagnostic}
+
 test "a `match` is a value in an argument and on the right of an assignment" {
     ro std = std_decls()
     ro arg = "fn twice(n int) -> int => n * 2\nfn main() {\n ro k = 3\n println(twice(match k {\n  3 => 30\n  _ => 40\n }))\n}"
@@ -73,4 +76,121 @@ test "D61: array values in nested branches at a handler tail" {
     ro nested = "type Pick effect { fn read(n int) -> []int }\nfn main() Io {\n with Pick = effect Pick {\n  read(n int) -> []int {\n   if n < 0 {\n    [0]\n    [1]\n   } else {\n    [n, n]\n   }\n  }\n } { ro x = Pick.read(1) }\n}\n"
     ro (nm, nout) = compile_to_c(nested, shell)
     assert(messages(nm).contains("an array literal is compiled only as") && nout == "", messages(nm))
+}
+
+fn cleanup_call_at(c str, slot int, tag str = "") -> int {
+    ro call = "nova_print_str(_novac_strlit_${tag}${slot});"
+    mut pieces = 0
+    for _ in c.split(call) { pieces += 1 }
+    assert(pieces == 2, c)
+    c.find(call) ?? -1
+}
+
+test "D90: direct cleanup leaves a nested scope before the outer exit" {
+    ro abort = "panic"
+    ro head = "fn main() Io {\n defer { println(\"outer\") }\n {\n"
+    ro middle = " defer { println(\"first\") }\n defer { println(\"second\") }\n }\n println(\"between\")\n"
+    ro (d, c) = compile_to_c("${head}${middle} ${abort}(\"stop\")\n}", std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("_novac_strlit_0_buf[] = \"second\";"), c)
+    assert(c.contains("_novac_strlit_1_buf[] = \"first\";"), c)
+    assert(c.contains("_novac_strlit_2_buf[] = \"between\";"), c)
+    assert(c.contains("_novac_strlit_3_buf[] = \"outer\";"), c)
+    ro second = cleanup_call_at(c, 0)
+    ro first = cleanup_call_at(c, 1)
+    ro between = cleanup_call_at(c, 2)
+    ro outer = cleanup_call_at(c, 3)
+    ro call = "nv_${abort}(_novac_strlit_4)"
+    ro death = c.find(call) ?? -1
+    assert(second >= 0 && second < first && first < between && between < outer && outer < death, c)
+    ro (bad, out) = compile_to_c("${head}${middle} ${abort}(message())\n}\nfn message() -> str => \"stop\"", std_decls())
+    assert(out == "" && messages(bad).contains("`defer` is not compiled yet"), messages(bad))
+}
+
+test "D90: direct panic unwinds enclosing bare blocks once" {
+    ro abort = "panic"
+    ro head = "fn main() Io {\n defer { println(\"outer\") }\n {\n defer { println(\"middle\") }\n {\n"
+    ro inner = " defer { println(\"first\") }\n defer { println(\"second\") }\n"
+    ro tail = "\n defer { println(\"innerlate\") }\n }\n }\n defer { println(\"late\") }\n}"
+    ro (d, c) = compile_to_c("${head}${inner} ${abort}(\"stop\")${tail}", std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("_novac_strlit_0_buf[] = \"second\";"), c)
+    assert(c.contains("_novac_strlit_1_buf[] = \"first\";"), c)
+    assert(c.contains("_novac_strlit_2_buf[] = \"middle\";"), c)
+    assert(c.contains("_novac_strlit_3_buf[] = \"outer\";"), c)
+    assert(!c.contains("_buf[] = \"innerlate\";"), c)
+    assert(!c.contains("_buf[] = \"late\";"), c)
+    ro second = cleanup_call_at(c, 0)
+    ro first = cleanup_call_at(c, 1)
+    ro middle = cleanup_call_at(c, 2)
+    ro outer = cleanup_call_at(c, 3)
+    ro call = "nv_${abort}(_novac_strlit_4)"
+    ro death = c.find(call) ?? -1
+    assert(second >= 0 && second < first && first < middle && middle < outer && outer < death, c)
+}
+
+test "D90: direct panic cuts off code in ancestors without defer" {
+    ro abort = "panic"
+    ro head = "fn main() Io {\n {\n {\n defer { println(\"inner\") }\n ${abort}(\"stop\")\n }\n"
+    ro src = "${head} println(\"middlelate\")\n }\n println(\"outerlate\")\n}"
+    ro (d, c) = compile_to_c(src, std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("_novac_strlit_0_buf[] = \"inner\";"), c)
+    assert(!c.contains("_buf[] = \"middlelate\";"), c)
+    assert(!c.contains("_buf[] = \"outerlate\";"), c)
+    ro cleanup = cleanup_call_at(c, 0)
+    ro call = "nv_${abort}(_novac_strlit_1)"
+    ro death = c.find(call) ?? -1
+    assert(cleanup >= 0 && cleanup < death, c)
+}
+
+test "D90: direct panic cuts off cleanup in a later sibling scope" {
+    ro abort = "panic"
+    ro src = "fn main() Io {\n { ${abort}(\"stop\") }\n { defer { println(\"late\") } }\n}"
+    ro (d, c) = compile_to_c(src, std_decls())
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("nv_${abort}(_novac_strlit_0)"), c)
+    assert(!c.contains("_buf[] = \"late\";"), c)
+}
+
+test "D90: an imported panic alias cannot prove a direct cleanup exit" {
+    ro name = "panic"
+    ro paths = []str.of("p/main.nv", "p/k/item.nv")
+    ro dep = "module app.k\nexport fn abort(msg str) -> () { ${name}(msg) }\n"
+    ro head = "module app\nimport ./k.{abort as ${name}}\nfn main() Io -> () {\n"
+    ro call = " ${name}(\"stop\")\n}"
+    ro (ok, c) = compile_test_program(paths, []str.of("${head}${call}", dep))
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro src = "${head} defer { println(\"cleanup\") }\n${call}"
+    ro (bad, out) = compile_test_program(paths, []str.of(src, dep))
+    assert(out == "" && messages(bad).contains("`defer` is not compiled yet"), messages(bad))
+}
+
+test "D90: a peer file's panic alias does not hide the intrinsic" {
+    ro name = "panic"
+    ro paths = []str.of("p/main.nv", "p/peer.nv", "p/k/item.nv")
+    ro main = "module app\nfn main() Io -> () {\n defer { println(\"cleanup\") }\n ${name}(\"stop\")\n}"
+    ro peer = "module app\nimport ./k.{abort as ${name}}\nfn peer() -> () { ${name}(\"peer\") }\n"
+    ro dep = "module app.k\nexport fn abort(msg str) -> () { ${name}(msg) }\n"
+    ro files = []str.of(main, peer, dep)
+    ro trees = parse_decls(files)
+    mut link = InteropTable.new()
+    mut graph_diags = []Diagnostic.new()
+    ro live = select_program(link, trees, paths, files, 0, graph_diags)
+    assert(graph_diags.len() == 0 && live[1] && live[2], messages(graph_diags))
+    link.describe_decls(paths, files)
+    ro app = unit_of([]str.of(paths[0], paths[1]), []str.of(main, peer))
+    ro library = unit_of([]str.of(paths[2]), []str.of(dep))
+    ro (d, c) = compile_program_to_c([]Unit.of(app, library), 0, trees, link, EmbedTable.new())
+    assert(d.len() == 0, messages(d))
+    ro cleanup = cleanup_call_at(c, 0, tag: "u0_")
+    ro call = "nv_${name}(_novac_strlit_u0_1)"
+    ro death = c.find(call) ?? -1
+    assert(c.contains("_novac_strlit_u0_0_buf[] = \"cleanup\";") && cleanup >= 0 && cleanup < death, c)
+}
+
+test "D90: static checking still admits a blocking literal return" {
+    ro src = "#blocking\nfn work() Io -> int {\n defer { println(\"cleanup\") }\n return 0\n}\nfn main() {}"
+    ro d = compile(src, std_decls())
+    assert(d.len() == 0, messages(d))
 }
