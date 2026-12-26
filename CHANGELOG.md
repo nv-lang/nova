@@ -1163,76 +1163,92 @@ rebuilds stale garbage collector libraries on Windows.
 
 ## [0.1.8] - 2026-11-27
 
-Hotfix release over 0.1.7. It fixes the two regressions of 0.1.7: unbounded
-garbage-collector heap growth on Windows, and a process cleanup that could
-kill the caller's own process group on Linux. Oracle compiles to C and then
-to a native binary; there is no interpreter. This is an early alpha: the
-language surface and APIs may change, and compatibility is not guaranteed.
+Oracle 0.1.8 (alpha) fixes runaway heap growth on Windows and prevents
+a cancelled process launch from terminating the caller's process group
+on Linux. Rebuild applications with the 0.1.8 runtime to pick up both fixes.
 
 ### Fixed
 
-Runtime:
+- On Windows, the collector could retain unreachable objects when a
+  worker switched from its native stack to a fiber stack. This affected
+  both incremental and full collections. In one [0.1.7 incident](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L394),
+  the heap reserved about 93 GB of virtual address space in roughly
+  eight minutes before the program ran out of memory.
+  The runtime now [registers native stacks](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/fiber_arena_win.c#L705-L752)
+  for workers and the event loop thread, including workers that have
+  yet to create their first fiber. It [scans those ranges](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/fiber_arena_win.c#L263-L291)
+  alongside the main stack and fiber arenas. This preserves roots on
+  threads without fibers while avoiding an extra scan by
+  `GC_push_all_stacks`. The Linux collector path is unchanged.
 
-- On Windows, a long-running program could grow its GC heap without bound
-  and die with `nova: out of memory` within minutes while free RAM remained
-  (a hub process reached a 93 GB heap in 8 minutes). The 0.1.7 fix for
-  premature collection had chained `GC_push_all_stacks`; a worker thread
-  whose stack pointer had moved onto a fiber stack made the collector push
-  whole native stacks with stale words, retaining garbage on every mark
-  increment. The runtime now registers native worker stack ranges itself and
-  no longer chains the default stack push. Linux was not affected
-  (row 2036).
-- Cancelling a spawned process could kill the caller's entire process group
-  on Linux: the runtime armed its kill callback before the child existed,
-  and a cancel that landed in that window called `kill(0, SIGKILL)`, which
-  signals the caller's own group and killed the test process or service
-  itself. All kill paths now check the pid, and a cancel that arrives during
-  spawn is applied right after it, so cancellation semantics are unchanged
-  (row 2038).
+  In the [Windows Clang test](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/repro/gc-2036-push-stacks/README.md#L18-L36)
+  with 200 fibers and `NOVA_MAXPROCS=8`, the old incremental collector
+  setup reached 42.8 GB in 80 seconds. With the fix, the heap stayed
+  at about 45 MB over six minutes. A separate [stress test](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/repro/gc-2036-push-stacks/README.md#L37-L50)
+  for premature collection completed all 320 runs with the fix.
+- On Linux, cancellation could arrive during [`Command.run()`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/process.c#L115-L125)
+  before the operating system assigned a child PID. The runtime could
+  then signal the caller's entire process group. It now [defers cancellation](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/process.c#L243-L251)
+  until launch succeeds and the child has a positive PID. A failed
+  launch sends no signal to the caller's group.
+- On POSIX, [process cleanup](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/process.c#L655-L704)
+  skips signals when the child ID is missing or invalid. If the child
+  group has already disappeared, cleanup stops escalating. The
+  [pseudoterminal exit handler](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/process.c#L1651-L1664)
+  also skips `waitpid` until it has a valid PID, so it cannot collect
+  another child's exit status by mistake.
 
 ### Known issues
 
-- Calling a `mut` method on a `ro` parameter compiles but silently does
-  nothing: the mutation is lost without a diagnostic. Declare the parameter
-  `mut` (row 2040).
-- A `parallel for` in the same `supervised` scope as an infinite `spawn`
-  monitor can starve: none of its fibers start. Start the workers with an
-  explicit `spawn` in a loop instead (row 2041).
-- A punned consume field in a record literal (`Sess { g }`) does not move
-  ownership: the local's `@cleanup` still runs at scope exit even though the
-  value is stored in the struct, releasing the resource early. Move the
-  value through a function with a consume parameter instead. Whether the pun
-  should move is an open spec question (row 2039).
-- A fixed array is not accepted where a slice is expected, also when a
-  function returns `[N]T` and the result is passed straight to a `[]T`
-  parameter; the compiler refuses with `E7301`. Copy the elements into a new
-  slice (row 1983, conversion half open).
-- A name re-bound inside a block by an initializer that reads the same name
-  gets a zeroed value instead of the old one: with `ro x = 7` outside,
-  `ro x = x + 1` inside the block gives 1, not 8. Use a new name (row 2018).
-- The `on_child_fail` handler of a supervisor receives an empty failure
-  message when a child fails. Do not read the message there (row 2019).
-- A `libs` array in the `[ffi]` section of `nova.toml` is ignored when it is
-  written on several lines; the build fails with `undefined symbol` without
-  naming the library. Write the array on one line (row 1055).
-- A user type whose name equals an internal type of the standard library
-  (for example `Slot`) breaks the build of the standard library itself, and
-  the errors point into its files. Rename the type (row 1030).
-- `nova test --filter <name>` that selects no test prints `PASS: 0 FAIL: 0`
-  and exits with code 0. Check the count in the summary (row 1040).
-- Function types are still compared permissively in some places (closure
-  literal, `never` tail, generic parameter, erased piece): the build fails
-  later in the generated C (rows 1915-1918).
-- A file operation, a blocking C call, or a direct `extern "C"` call that
-  outlives the time limit of its `supervised` scope cannot be interrupted,
-  and later waits of the same scope are unbounded. Keep such calls shorter
-  than the limit, or run them in their own scope (row 2031).
-- Tests that measure time can fail or time out under machine load; not seen
-  in 300 runs after the 0.1.7 collector fix, early timer wake-up not ruled
-  out (row 2026).
-- Twelve tests of the release source fail on Windows with the Clang
-  toolchain, and `p1418_exit_process_immediate` does not compile with MSVC
-  (`C2099`); observations carried from 0.1.7, not re-measured on 0.1.8.
+- Shutdown can [wait indefinitely](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L404) for a detached fiber blocked
+  inside a nested scope. Stop long-lived tasks before leaving `main`
+  or set an external timeout. [Oracle 0.1.9](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.9)
+  adds a limit for stalled shutdowns.
+- A [blocking C call or file operation](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L389) can outlast a supervised
+  deadline and leave later waits unbounded. A direct `extern "C"` call
+  also occupies its worker. Keep these calls short or isolate them in
+  a separate scope.
+- On Windows, a [local collector build](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L393) can reuse an outdated
+  `gc.lib` after build options change. Use the packaged library through
+  `setup-env.ps1`. Oracle 0.1.9 checks the cached build options.
+- [`detach consume`](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L403) with a mutable loop counter can leave the
+  parent loop running indefinitely. Avoid moving the counter into a
+  detached task. A [value-producing `parallel for`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv)
+  at the end of `supervised` runs after children join. If a child runs
+  forever, the loop never starts. Use a statement loop with explicit
+  `spawn` calls to start the work before the join.
+- A [mutating method](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/neg/r2040_ro_field_mut_method_chain_neg.nv)
+  can bypass a read-only field on a mutable receiver. Use a writable
+  field when mutation is intended. Calling the same method directly on a
+  read-only parameter already produces `E_PARAM_NOT_MUT`.
+- Initializing a [`consume` field](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L399) with shorthand such as
+  `Sess { g }` can leave cleanup active on the local binding and release
+  the resource too early. Transfer it through a consuming parameter.
+- A [fixed array](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2438) passed to a slice parameter can produce `E7301`.
+  Copy the elements into a slice. A [shadowing initializer](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2535) such
+  as `ro x = x + 1` can read zero instead of the outer value. Use a
+  different name.
+- In [`on_child_fail`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2660),
+  reading `err.byte_len()` inside `while err is str` can return zero
+  even when the child supplied a message. Narrow with `if err is str`
+  before reading it.
+- A [multiline array in `[ffi]`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L1437) can be ignored, causing missing
+  symbols at link time. Keep each array on one line. A [type name](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L1412)
+  such as `Slot` can conflict with a private standard library type.
+  Rename the user type.
+- [Callback checks](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2302) can miss incompatible protocol parameters.
+  Use concrete parameter types and match signatures explicitly. [`forbid`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2303) and
+  [`--strict-effects`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2304) can miss effects of indirect calls.
+  This version has no runtime barrier for forbidden effects.
+  Review callback bodies directly. If [`Time.now()`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2305) produces
+  an unknown return type error, import `std.time.duration`.
+- [`nova test --filter`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L1422) can exit successfully with zero tests.
+  Check the summary count. [Timing tests](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L384) can fail under heavy
+  load. Repeat them on an idle host.
+- The [Windows test report](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/CHANGELOG.md#L220-L234) lists twelve
+  Clang failures observed on 0.1.7. They were not remeasured for 0.1.8.
+  MSVC can reject `p1418_exit_process_immediate` with `C2099`. Use Clang
+  for that test.
 
 ## [0.1.7] - 2026-11-26
 
@@ -1430,4 +1446,5 @@ tracks it.
 [0.1.11]: https://github.com/nv-lang/nova/compare/oracle-v0.1.10...oracle-v0.1.11
 [0.1.10]: https://github.com/nv-lang/nova/compare/oracle-v0.1.9...oracle-v0.1.10
 [0.1.9]: https://github.com/nv-lang/nova/compare/oracle-v0.1.8...oracle-v0.1.9
+[0.1.8]: https://github.com/nv-lang/nova/compare/oracle-v0.1.7...oracle-v0.1.8
 [0.1.7]: https://github.com/nv-lang/nova/compare/oracle-v0.1.6...oracle-v0.1.7
