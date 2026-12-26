@@ -204,3 +204,49 @@ pub(super) fn check_duplicate_decls(module: &Module, errors: &mut Vec<Diagnostic
     }
     refused
 }
+
+/// D52 and D215. Diagnose declarations before schema construction loses
+/// the first occurrence. Every variant owns a separate field namespace.
+pub(super) fn check_field_names(module: &Module, errors: &mut Vec<Diagnostic>) {
+    fn check<'a>(fields: impl Iterator<Item = (&'a str, Span)>, errors: &mut Vec<Diagnostic>) {
+        let mut first = HashMap::new();
+        for (name, span) in fields {
+            let original = *first.entry(name).or_insert(span);
+            if original != span {
+                errors.push(
+                    Diagnostic::new(
+                        format!("[E_RECORD_FIELD_DUPLICATE] field `{name}` is declared more than once"),
+                        span,
+                    )
+                    .with_note_at("first declaration of this field".to_string(), original),
+                );
+            }
+        }
+    }
+
+    // Merged items and their peer files can contain the same declaration.
+    let mut seen = HashSet::new();
+    let peers = module.peer_files.iter().flat_map(|p| &p.items_here);
+    for item in module.items.iter().chain(peers) {
+        let Item::Type(td) = item else { continue };
+        if !seen.insert(td.span) {
+            continue;
+        }
+        match &td.kind {
+            TypeDeclKind::Record(fields) => {
+                check(fields.iter().map(|f| (f.name.as_str(), f.span)), errors);
+            }
+            TypeDeclKind::NamedTuple(slots) => {
+                check(slots.iter().map(|f| (f.name.as_str(), f.span)), errors);
+            }
+            TypeDeclKind::Sum(variants) => {
+                for variant in variants {
+                    if let crate::ast::SumVariantKind::Record(fields) = &variant.kind {
+                        check(fields.iter().map(|f| (f.name.as_str(), f.span)), errors);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
