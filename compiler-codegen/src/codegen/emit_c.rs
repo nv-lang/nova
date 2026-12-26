@@ -43653,8 +43653,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.register_novaopt_decl(ty, ty);
                     return Ok(self.option_some_expr(ty, &literal));
                 }
-                let arg_ty = self.infer_expr_c_type(args[0].expr());
-                let arg_v = self.emit_expr(args[0].expr())?;
+                let payload = args[0].expr();
+                let arg_ty = self.fn_typed_var_clos_c_type(payload)
+                    .unwrap_or_else(|| self.infer_expr_c_type(payload));
+                let arg_v = self.emit_expr(payload)?;
                 if !arg_ty.is_empty() && arg_ty != "void*" {
                     let sanitized = Self::sanitize_for_novaopt(&arg_ty);
                     self.register_novaopt_decl(&sanitized, &arg_ty);
@@ -59957,7 +59959,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
         }
-        None
+        self.returned_callback_sig(expr)
+            .map(|(params, ret)| format!("{}*", Self::clos_struct_name(&params, &ret)))
     }
 
     /// [M-option-fn-field-record-literal-elem-type-int] (реестр 221.1 №116):
@@ -67406,7 +67409,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 {
                     if type_name == "Option" || type_name == "NovaOpt_nova_int" {
                         if name == "Some" && !args.is_empty() {
-                            let arg_ty = self.infer_expr_c_type(args[0].expr());
+                            let payload = args[0].expr();
+                            let arg_ty = self.fn_typed_var_clos_c_type(payload)
+                                .unwrap_or_else(|| self.infer_expr_c_type(payload));
                             if !arg_ty.is_empty() && arg_ty != "void*" {
                                 let sanitized = Self::sanitize_for_novaopt(&arg_ty);
                                 return format!("NovaOpt_{}", sanitized);
