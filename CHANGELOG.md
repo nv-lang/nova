@@ -244,10 +244,13 @@ before updating from 0.1.15.
   data, Oracle must prove that the entire mutable graph is isolated.
   The parent loses access through every alias. If a helper's result cannot
   be verified, construct an independent value locally before transferring it.
+  The check includes aliases captured by the child and deferred reads in
+  the parent. Independent values use `=` for a snapshot and move without it.
 - **Breaking:** Ordinary `consume` blocks require an initializer with applicable
   cleanup. Replace a block for plain data with a regular local binding.
 - **Breaking:** To wrap a typed value in an unmarked sum, call the variant
-  constructor explicitly. A sum can opt into implicit conversion with `#coerce`.
+  constructor explicitly. This also applies to `throw`, propagation with
+  `?` and fallbacks with `??`.
 
 ### Fixed
 
@@ -256,17 +259,23 @@ before updating from 0.1.15.
 - Nested JSON objects and arrays retain their structure during serialization.
 - Generic methods, imported aliases and qualified channel types resolve
   against their declaring module even when a local type has the same name.
+  A local `ChanRx` record no longer passes as a standard `select` endpoint.
 - Receivers drain accepted messages before reporting a closed `nvchan` channel.
 - An uncancelled `Duration.sleep()` waits for at least the requested interval.
 - Failed asynchronous TCP connections release their sockets and preserve
   the original error.
 - On Windows, MSVC now checks integer overflow using the result's width and
-  signedness. Valid arithmetic on small integers no longer triggers a panic.
+  signedness. Valid arithmetic during process waits and timeouts no longer
+  triggers a false overflow panic.
 - Large top-level string constants use byte arrays in generated C. This lets
   MSVC compile the standard Unicode tables without error C2026.
 
 ### Added
 
+- Sum declarations now accept `#coerce`. Oracle checks for a unique exact
+  payload match after substituting generic arguments.
+- A known sum target guides inference in nested map and array literals,
+  including empty arrays.
 - `JsonValue` and `SqlValue` accept typed values through `#coerce` when exactly
   one single-argument variant matches the payload type. Update the compiler
   and standard library together.
