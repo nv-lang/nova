@@ -169,15 +169,29 @@ fn Checker mut @type_with_stmt(st Node, handlers_only bool = false) -> () {
         }
         ro hexpr_at = hj + 1
         ro hmark = @out.len()
-        if handlers_only && kids[hexpr_at].kind_of() == NodeKind.HandlerLit {
-            @type_handler_lit(kids[hexpr_at], inline_value: true)
+        mut source = kids[hexpr_at]
+        while source.kind_of() == NodeKind.Paren {
+            source = branch_children(source)[1]
+        }
+        if source.kind_of() == NodeKind.HandlerLit {
+            @type_handler_lit(source, inline_value: handlers_only, installed: true)
+            if @out.len() == hmark {
+                ro app = @tail_type_of(source, TypeRead.Tail)
+                mut group = kids[hexpr_at]
+                while group.kind_of() == NodeKind.Paren {
+                    @record(group, app)
+                    group = branch_children(group)[1]
+                }
+            } else {
+                // A failed literal has no type to propagate through grouping.
+            }
         } else if !@type_contextual_handler(kids[hexpr_at], nk, name, eff_tparams, eff_applied) {
             @type_expr(kids[hexpr_at])
         } else {
             // The contextual door answered; no second typing pass is needed.
         }
         if @out.len() == hmark {
-            if crosses && @reject_handler_capture(kids[hexpr_at]) { return }
+            if crosses && @reject_handler_capture(source) { return }
             ro hty = @tail_type_of(kids[hexpr_at], TypeRead.Tail)
             if is_ty(hty) {
                 ro hk = @ctx.tys.kind_of(hty)

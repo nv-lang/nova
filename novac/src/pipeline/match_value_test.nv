@@ -58,3 +58,19 @@ test "match as the expression body of a typed closure" {
     ro (bad, out) = compile_to_c("${head}\"s\"${end}", std_decls())
     assert(messages(bad).contains("match arms produce different types") && out == "", messages(bad))
 }
+
+test "D61: array values in nested branches at a handler tail" {
+    mut shell = std_decls()
+    shell.push("module std.v\nexport type Vec[T] { data *mut T, n int }\n")
+    ro src = "type Pick effect { fn read(n int) -> []int }\nfn main() Io {\n with Pick = effect Pick {\n  read(n int) -> []int {\n   if n < 0 {\n    [0]\n   } else if n == 0 {\n    [1]\n   } else {\n    [n, n]\n   }\n  }\n } { ro x = Pick.read(1) }\n}\n"
+    ro (d, c) = compile_to_c(src, shell)
+    assert(d.len() == 0 && c != "", messages(d))
+    ro bad = "type Pick effect { fn read(n int) -> []int }\nfn main() Io {\n with Pick = effect Pick {\n  read(n int) -> []int {\n   if n < 0 {\n    [0]\n   } else if n == 0 {\n    [1]\n   } else {\n    [n, n]\n    [n]\n   }\n  }\n } { ro x = Pick.read(1) }\n}\n"
+    ro (m, out) = compile_to_c(bad, shell)
+    assert(messages(m).contains("an array literal is compiled only as") && out == "", messages(m))
+    // Only the tail of a branch carries the position: an array above it is
+    // outside the tail, with no second array at the operation's own tail.
+    ro nested = "type Pick effect { fn read(n int) -> []int }\nfn main() Io {\n with Pick = effect Pick {\n  read(n int) -> []int {\n   if n < 0 {\n    [0]\n    [1]\n   } else {\n    [n, n]\n   }\n  }\n } { ro x = Pick.read(1) }\n}\n"
+    ro (nm, nout) = compile_to_c(nested, shell)
+    assert(messages(nm).contains("an array literal is compiled only as") && nout == "", messages(nm))
+}

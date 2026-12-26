@@ -492,6 +492,7 @@ test "L099: a handler leaving its function refuses a `mut` value parameter, held
     // the held one (`ro h = effect ...`, binds.nv): the same door, so the
     // text names the value, not the `return`.
     ro bodies = []str.of(
+        "fn make(mut n int) -> () {\n ro h = (effect Knob { ask() -> bool => n > 0 })\n}\n",
         "fn make(mut n int) -> Effect[Knob] => effect Knob { ask() -> bool => n > 0 }\n",
         "fn make(mut n int) -> Effect[Knob] {\n effect Knob { ask() -> bool => n > 0 }\n}\n",
         "fn make(mut n int) -> Effect[Knob] {\n return effect Knob { ask() -> bool => n > 0 }\n}\n",
@@ -516,7 +517,8 @@ test "L099: a slice parameter cannot escape through a handler result" {
 
 test "L099: inline handlers can borrow the parameter slot for the dynamic extent of with" {
     ro decls = "type Dial effect { fn ask(x int) -> bool }\n type Row { n int }\n"
-    for handler in []str.of("|x| { row.n > x }", "effect Dial { ask(x) -> bool => row.n > x }") {
+    for handler in []str.of("|x| { row.n > x }", "effect Dial { ask(x) -> bool => row.n > x }",
+                           "((effect Dial { ask(x) -> bool => row.n > x }))") {
         ro handle = "fn local(mut row Row) Io {\n with Dial = ${handler} { println(Dial.ask(1)) }\n}\n"
         ro (ds, c) = compile_to_c("${decls}${handle}fn main() Io {\n mut row Row = { n: 5 }\n local(row)\n}", std_decls())
         assert(ds.len() == 0, messages(ds))
@@ -539,4 +541,34 @@ test "L099: a local shadowing the parameter is the old boundary, not the paramet
         assert(ds[0].message.contains("captures no `mut` binding"), ds[0].message)
         assert(!ds[0].message.contains("`mut` parameter"), ds[0].message)
     }
+}
+
+test "D61: grouping a handler keeps a copyable capture and the handler type" {
+    ro f = "fn make(n int) -> () {\n ro h = (effect Knob { ask() -> bool => n > 0 })\n}\n"
+    ro (d, c) = compile_to_c("${l099_capture_decls()}${f}fn main() Io -> () { make(1) }", std_decls())
+    assert(d.len() == 0 && c != "", messages(d))
+}
+
+test "L099: grouping does not hide an address capture from a leaving position" {
+    // The check reads the literal, not the expression around it: a grouped
+    // literal at the block tail is the same address into the leaving frame.
+    ro body = "fn capturing(mut row Row) -> Effect[Knob] {\n (effect Knob { ask() -> bool => row.n > 0 })\n}\n"
+    ro (ds, c) = compile_to_c("${l099_capture_decls()}${body}fn main() Io -> () {}\n", std_decls())
+    assert(ds.len() == 1, messages(ds))
+    assert(c == "", c)
+    assert(ds[0].message.contains("captures the `mut` parameter `row` by address"), ds[0].message)
+}
+
+test "L099: a grouped handler installed by a value with borrows the parameter slot" {
+    // The value form installs its one handler for the body's extent, so the
+    // capture is sound; the operation check of the literal still answers.
+    ro decls = "type Dial effect { fn ask(x int) -> bool }\n type Row { n int }\n"
+    ro main = "fn main() Io {\n mut row Row = { n: 5 }\n println(local(row))\n}\n"
+    ro handle = "fn local(mut row Row) Io -> bool {\n with Dial = (effect Dial { ask(x) -> bool => row.n > x }) { Dial.ask(1) }\n}\n"
+    ro (ds, c) = compile_to_c("${decls}${handle}${main}", std_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("->row = &row;"), c)
+    ro unknown = "fn local(mut row Row) Io -> bool {\n with Dial = (effect Dial { nope() -> bool => true }) { Dial.ask(1) }\n}\n"
+    ro (bad, out) = compile_to_c("${decls}${unknown}${main}", std_decls())
+    assert(bad.len() > 0 && out == "", messages(bad))
 }

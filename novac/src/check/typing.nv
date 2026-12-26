@@ -966,13 +966,8 @@ fn Checker mut @type_handler_result(e Node) -> () {
     } else {
         // The enclosing unit or the shell supplies the handler layout.
     }
-    ro mark = @out.len()
     ro saved = @value_expect
     @value_expect = @ret_expect
     @type_handler_lit(e)
     @value_expect = saved
-    if @out.len() == mark && !@handler_can_escape(e) {
-        // SILENT-OK: the reference into the returning frame was diagnosed.
-        return
-    }
 }

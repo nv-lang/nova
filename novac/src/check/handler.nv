@@ -61,7 +61,7 @@ const FAIL_RETURN_MSG = "a Fail handler cannot return normally. Use `interrupt` 
 /// literal name right below in this same function -- and the language does
 /// not require them to be the same name this wave (the oracle's acceptance
 /// is the carrier's shape; the question is filed, not guessed).
-fn Checker mut @type_handler_lit(e Node, inline_value bool = false) -> () {
+fn Checker mut @type_handler_lit(e Node, inline_value bool = false, installed bool = false) -> () {
     ro kids = branch_children(e)
     // Geometry from the parser, kept as a contract: `effect`, the name,
     // `{`, the ops, `}`. A shorter shape is the walk's recovery business,
@@ -98,7 +98,7 @@ fn Checker mut @type_handler_lit(e Node, inline_value bool = false) -> () {
                     Branch { .. } => {}
                 }
             } else {
-                @type_handler_resolved(e, kids, name, d, inline_value)
+                @type_handler_resolved(e, kids, name, d, inline_value, installed)
             }
         }
     }
@@ -107,7 +107,8 @@ fn Checker mut @type_handler_lit(e Node, inline_value bool = false) -> () {
 /// THE LITERAL, RESOLVED: the effect declaration is a TkEffect row, so the
 /// schema is asked and every op is judged against it. Split from the
 /// resolving door so that door stays the with-arm's statement-match shape.
-fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclId, inline_value bool) -> () {
+fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclId,
+                                     inline_value bool, installed bool) -> () {
     @request_dispatch(name)
     ro schema = @ctx.effects.def_of(name) ?? ice("check: an effect declaration with no op schema reached the handler-literal typist")
     ro before = @out.len()
@@ -135,6 +136,9 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
     if @out.len() > before { return }
+    // Only the handler installed directly by a with can borrow its frame.
+    // Check here so grouping or another expression cannot bypass the check.
+    if !installed && !@handler_can_escape(e) { return }
     // THE LITERAL'S OWN TYPE is the handler-type application `Effect[Fs]`,
     // interned through the one door (the Effect seed's row, the effect's
     // own head term as the argument) -- the same term a `make() ->
