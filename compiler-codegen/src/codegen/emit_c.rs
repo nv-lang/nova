@@ -46602,8 +46602,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     // inside a literal `fn(..)->T` turbofish spelling that
                                     // would need resolving here) and unconditionally lowers
                                     // to `void*` (~3892) — never an erasure signal.
-                                    if let crate::ast::TypeRef::Named { generics, .. } = tr {
-                                        if generics.is_empty() {
+                                    if let crate::ast::TypeRef::Named { path, generics, .. } = tr {
+                                        // #2688: effect-only arguments do not change callable storage.
+                                        if generics.is_empty() || self.is_row_only_fn_type(&path.join(".")) {
                                             return Some(c);
                                         }
                                     }
