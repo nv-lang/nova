@@ -45332,7 +45332,7 @@ impl<'a> CapabilityCtx<'a> {
     /// D530: the record type of a receiver that has a field `name`, with its
     /// type arguments. The first candidate that is a record with the field.
     fn field_owner_type(&self, obj: &Expr, name: &str, state: &CapState) -> Option<TypeRef> {
-        self.value_receiver_type_refs(obj, state).into_iter().find(|rt| {
+        self.value_receiver_type_refs(obj, state).into_iter().map(|ty| self.expand_row_carrier_alias(&ty)).find(|rt| {
             let TypeRef::Named { path, .. } = rt else { return false };
             path.last()
                 .and_then(|o| self.type_decls.get(o))
@@ -45456,8 +45456,7 @@ impl<'a> CapabilityCtx<'a> {
                 let b = self.lookup_binding(name, state)?;
                 b.ty.clone().or_else(|| b.init_ty.clone())?
             }
-            ExprKind::Call { .. } | ExprKind::TurboFish { .. } => self.static_value_type(arg, state)?,
-            _ => return None,
+            _ => self.static_value_type(arg, state)?,
         };
         let written = ty.gen_result_bound().unwrap_or(&ty);
         let expanded = self.expand_row_carrier_alias(written);
@@ -46207,22 +46206,8 @@ impl<'a> CapabilityCtx<'a> {
                     }
                 })
                 .collect(),
-            // A field's own type is read whole, arguments included. The
-            // owner may be known through a generic bound — hence the names
-            // of `value_receiver_types`, bounds among them.
-            ExprKind::Member { obj: inner, name } => {
-                let mut out = Vec::new();
-                for owner in self.value_receiver_types(inner, state) {
-                    if let Some(TypeDeclKind::Record(fields)) =
-                        self.type_decls.get(&owner).map(|td| &td.kind)
-                    {
-                        if let Some(f) = fields.iter().find(|f| f.name == *name) {
-                            out.push(f.ty.clone());
-                        }
-                    }
-                }
-                out
-            }
+            ExprKind::Member { obj, name } =>
+                self.field_decl_type(obj, name, state).into_iter().collect(),
             _ => Vec::new(),
         }
     }

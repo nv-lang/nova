@@ -8147,58 +8147,6 @@ impl CEmitter {
                             self.type_aliases.insert(
                                 vr_def_base.clone(), format!("NovaValue_{vr_def_base}"));
                             self.value_record_names.insert(t.name.clone());
-                            // Task 144: capture the fields for the finalize-time
-                            // missing-def synthesis (see the field doc). A peer
-                            // whose items DO emit later claims the def first and
-                            // the synthesis stays silent -- byte-identical for
-                            // every CU that already worked.
-                            if let TypeDeclKind::Record(fields) = &t.kind {
-                                if !self.peer_value_record_fields.contains_key(&t.name) {
-                                    let mut fl: Vec<(String, String)> = Vec::new();
-                                    if fields.is_empty() {
-                                        fl.push(("_empty_value_record_marker".into(), "char".into()));
-                                    } else {
-                                        for f in fields {
-                                            if let Ok(fc) = self.type_ref_to_c(&f.ty) {
-                                                fl.push((Self::mangle_field_name(&f.name), fc));
-                                            } else {
-                                                fl.clear();
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    if !fl.is_empty() {
-                                        // Also pre-register the field registries
-                                        // (the same maps emit_value_record_type
-                                        // fills when the declaring module emits):
-                                        // body-emission inference (`@field` on a
-                                        // value-record receiver, the field_cache
-                                        // `ro _at_<F> = @<F>` hoist) reads them,
-                                        // and an empty entry emits a broken
-                                        // declaration (`_at_op = ...` with no
-                                        // type -- plan110's next error after the
-                                        // synthesized def). Identical values when
-                                        // the module DOES emit (overwrite, no-op).
-                                        // NB: NO record_schemas / value_struct_field_tys
-                                        // pre-fill at all: (a) the by-ref classification
-                                        // pre-pass expects value_struct_field_tys filled by
-                                        // the owning pass; (b) the pre-pass resolves complex
-                                        // field types (Option[fn-newtype]) through the
-                                        // err_no_int fallback -> a WRONG early schema entry,
-                                        // and insert-if-absent then BLOCKED the authoritative
-                                        // emit_value_record_type fill -- the aggregator
-                                        // flagship regression (MethodRouter.fallback typed
-                                        // nova_int in its eq fn, correct in later emitters).
-                                        // The [at-let] fallback and the finalize synthesis
-                                        // read peer_value_record_fields directly.
-                                        self.peer_value_record_fields.insert(t.name.clone(), fl);
-                                        // the C base the synthesized def (and every
-                                        // qualified reference) must spell for this peer
-                                        self.peer_value_record_c_base
-                                            .insert(t.name.clone(), vr_def_base);
-                                    }
-                                }
-                            }
                         } else {
                             // [M-sync-crossmodule…] fwd-decl must match the qualified
                             // definition base for a colliding heap record.
@@ -8745,6 +8693,31 @@ impl CEmitter {
         }
 
         self.preregister_type_repr_aliases(module); // #761, see type_repr_early.rs
+
+        // The synthesized peer layout uses the same type lowering as the
+        // owning record. Collect it only after the generic aliases are known.
+        for item in &module.items {
+            let Item::Type(t) = item else { continue };
+            let TypeDeclKind::Record(fields) = &t.kind else { continue };
+            if t.allocation != crate::ast::AllocKind::Value
+                || RUNTIME_DEFINED_TYPES.contains(&t.name.as_str())
+                || self.peer_value_record_fields.contains_key(&t.name)
+            {
+                continue;
+            }
+            let layout = fields.iter().map(|field| {
+                self.type_ref_to_c(&field.ty)
+                    .map(|ty| (Self::mangle_field_name(&field.name), ty))
+            }).collect::<Result<Vec<_>, _>>();
+            if let Ok(mut layout) = layout {
+                if layout.is_empty() {
+                    layout.push(("_empty_value_record_marker".into(), "char".into()));
+                }
+                let base = self.def_type_base(&t.name, t.span.file_id);
+                self.peer_value_record_fields.insert(t.name.clone(), layout);
+                self.peer_value_record_c_base.insert(t.name.clone(), base);
+            }
+        }
         // Plan 138.1 Ф.1 (D239): `[]T` ≡ `Vec[T]`. Record/sum fields and fn
         // signatures that mention `[]T` now resolve (via type_ref_to_c) to
         // `Nova_Vec____<elem_c>*`. Those record struct DEFINITIONS are emitted
