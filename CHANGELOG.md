@@ -143,24 +143,42 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ## [0.1.18] - 2026-12-17
 
-### Added
-
-- Method calls accept trailing closures such as `people.filter{|p| p.active}`.
-- JSON supports decimal string fields and the Nova v1 digest profile.
-
 ### Changed
 
-- **Breaking in this alpha.** JSON writes exact 64-bit integers by default.
-  Use `safe_integers: true` for binary64 readers. Method results preserve
-  read-only types. Cancelled process waits can exit the scope immediately.
-  See [Upgrading](docs/dev/oracle-release-notes-v0.1.18.md#upgrading).
+- **Breaking:** JSON writes exact 64-bit integers by default. Use
+  `safe_integers: true` to reject values outside the binary64 safe range.
+- **Breaking:** Method results retain read-only types. Copy bytes with
+  `text.bytes().clone()` before passing them to a mutable parameter.
+- **Breaking:** Cancelled process and PTY waits can exit the scope immediately.
+  Move essential cleanup into the scope's cleanup path.
+- **Breaking:** Oracle rejects anonymous protocol value parameters, duplicate
+  record spreads and incompatible handler interrupt types.
+- **Breaking:** Oracle validates every OS name in `#cfg` and rejects disabled
+  entry files. See [Upgrading](docs/dev/oracle-release-notes-v0.1.18.md#upgrading).
 
 ### Fixed
 
+- A resource returned through a block stays alive for the caller. Discarding
+  a tuple cleans up its owned elements.
+- Disabled file bodies no longer break imports. Calls used only in pattern
+  guards survive linking, and guard expressions receive escape analysis
+  and cancellation warnings.
 - Fixed mutable pointer inference on read-only arrays, tuple loop shadowing,
   default protocol method selection and selective imports of sum variants.
+- Generic method results preserve the selected sum variant. Inline functions
+  retain their inferred return type after migration.
 - Corrected entry snapshots in postconditions, cross-module timer metrics,
   first-run counts and transitive FFI linking.
+- AArch64 release builds use ARMv8-A. Darwin builds use Apple linker options
+  and public SDK interfaces for runtime waits.
+
+### Added
+
+- Method calls accept trailing closures such as `people.filter{|p| p.active}`.
+  The `migrate_d43` tool previews and applies call syntax changes.
+- Conditional compilation accepts dotted OS and feature predicates.
+- `JsonValue` implements `Serialize` for use inside records and collections.
+  JSON supports decimal string fields and the Nova v1 digest profile.
 
 ## [0.1.17] - 2026-12-15
 
