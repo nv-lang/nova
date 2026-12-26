@@ -865,7 +865,7 @@ impl Visit for Traversal<'_, '_> {
             let previous_errors = self.errors.len();
             match self
                 .ctx
-                .family_descriptor(e, &mut b.descriptor, true, &mut self.errors)
+                .family_descriptor(e, &mut b.descriptor, true, true, &mut self.errors)
             {
                 Found::Value(_) if b.depth != self.closure_depth => {
                     self.errors.push(Diagnostic::new(

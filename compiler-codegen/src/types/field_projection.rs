@@ -1209,7 +1209,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// out -- every read replaced by its value, the arguments of the family in
     /// place of its parameters. `live` false judges the forms only.
     fn family_subst_expr(&self, expr: &Expr, d: &mut Described, live: bool, errors: &mut Vec<Diagnostic>) -> Option<Expr> {
-        match self.family_descriptor(expr, d, live, errors) {
+        match self.family_descriptor(expr, d, live, false, errors) {
             Found::Value(v) => return Some(v),
             Found::Fault => return None,
             Found::Other => {}
@@ -1304,7 +1304,7 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// A read of the descriptor: the whole of `expr` is one form of D520 §4
     /// or of §5 of the decision, and its value is the expression it becomes.
-    fn family_descriptor(&self, expr: &Expr, d: &mut Described, live: bool, errors: &mut Vec<Diagnostic>) -> Found {
+    fn family_descriptor(&self, expr: &Expr, d: &mut Described, live: bool, in_function: bool, errors: &mut Vec<Diagnostic>) -> Found {
         let at = expr.span;
         let here = d.var_span.file_id;
         let is_var = |e: &Expr| matches!(&e.kind, ExprKind::Ident(n) if *n == d.var);
@@ -1484,6 +1484,30 @@ impl<'a> TypeCheckCtx<'a> {
                     // §4: never computes a default; `None` when not applied.
                     let Some(values) = self.family_attr_values(d, &attr, at, errors) else { return Found::Fault };
                     return match values.first() {
+                        // A bare None has no type argument. In a direct match the
+                        // payload arm must still be checked as A, even on a step
+                        // where the attribute is absent. Use the same typed binding
+                        // as handwritten Option[A] code. D525 still needs a literal.
+                        None if in_function => {
+                            let name = "__nova_absent_attribute".to_owned();
+                            let option = TypeRef::Named {
+                                path: vec!["Option".into()],
+                                generics: vec![TypeRef::Named {
+                                    path: vec![attr.visible.clone()], generics: vec![], span: at,
+                                }],
+                                span: at,
+                            };
+                            Found::Value(Expr::new(ExprKind::Block(Block {
+                                placement: None, is_unsafe: false, span: at,
+                                stmts: vec![Stmt::Let(LetDecl {
+                                    thread_storage: None, mutable: false, is_ghost: false, consume: false,
+                                    pattern: Pattern::Ident { name: name.clone(), span: at, is_mut: false, is_consume: false },
+                                    ty: Some(option), span: at,
+                                    value: Expr::new(ExprKind::Ident("None".into()), at),
+                                })],
+                                trailing: Some(Box::new(Expr::new(ExprKind::Ident(name), at))),
+                            }), at))
+                        }
                         None => Found::Value(Expr::new(ExprKind::Ident("None".to_string()), at)),
                         Some(record) => {
                             let inner = self.record_expr(&attr, record, at);
