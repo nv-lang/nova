@@ -71,3 +71,86 @@ test "selective type imports keep the defining sum despite a later namesake" {
     ro (errors, output) = compile_to_c(bad, std)
     assert(messages(errors).contains("not one of its variants") && output == "", messages(errors))
 }
+
+// D29 in a SIGNATURE (P04: `_deps/tls/error.nv` 94-113 beside
+// `std/src/net/error.nv`): both `@to_error_kind()` signatures name the
+// `ErrorKind` their module IMPORTS from `std.io`, while http's and compress's
+// same-named sums stand later in the registry. The handed reader answered the
+// chain's head -- the last sum registered -- so a match's arms and std.io's
+// `IoError.new(kind ErrorKind)` disagreed with the method's own result.
+// `std.kinds` is the declaring module, `std.alt` a module that imports the
+// name and returns it, `std.other` the namesake.
+fn d29_signature_std(namesake_last bool) -> []str {
+    mut std = std_decls()
+    std.push("module std.kinds\nexport type Kind enum\n    | Good\n    | Bad(str)\nexport type Src enum\n    | A\n    | B\nexport fn of(k Kind) -> int => 1\n")
+    ro other = "module std.other\nexport type Kind enum\n    | Other\n    | Missing(str)\n"
+    if !namesake_last { std.push(other) }
+    std.push("module std.alt\nimport std.kinds.{Kind, Src}\nexport fn make() -> Kind => Kind.Good\nexport fn Src @to_kind() -> Kind => Kind.Good\n")
+    if namesake_last { std.push(other) }
+    std
+}
+
+test "a handed signature binds a bare type to its module's import, not the namesake (D29)" {
+    // The namesake registered AFTER the declaring module is the chain's head:
+    // only the import tells the two apart.
+    ro src = "import std.alt.{make}\nimport std.kinds.{of}\nfn main() {\n println(of(make()))\n}"
+    ro (d, c) = compile_to_c(src, d29_signature_std(true))
+    assert(d.len() == 0, messages(d))
+    assert(c.contains("Good"), c)
+}
+
+test "the import binding holds with the namesake registered first (D29)" {
+    ro src = "import std.alt.{make}\nimport std.kinds.{of}\nfn main() {\n println(of(make()))\n}"
+    ro (d, c) = compile_to_c(src, d29_signature_std(false))
+    assert(d.len() == 0 && c != "", messages(d))
+}
+
+// The match of `TlsError @to_error_kind`: a payload bound by the arm and
+// projected by another module's method, against an arm written with the head.
+// The arms, the declared result and the consumer's parameter are one type.
+test "a handed match's arms agree with its declared result through the import (D29)" {
+    mut std = d29_signature_std(true)
+    std.push("module std.probe\nimport std.kinds.{Kind, Src, of}\nexport type Wrap enum\n    | W(Src)\n    | Z\nexport fn Wrap @to_kind() -> Kind {\n    match @ {\n        W(s) => s.to_kind()\n        Z     => Kind.Bad(\"z\")\n    }\n}\nexport fn Wrap @to_io(op str) -> int => of(@to_kind())\nexport fn probe() -> int => Wrap.Z.to_io(\"x\")\n")
+    ro (d, _) = compile_to_c("import std.probe.{probe}\nfn main() {\n println(probe())\n}", std)
+    assert(d.len() == 0, messages(d))
+}
+
+test "a handed signature's import binds to THAT module: another module's variant is refused (D29)" {
+    // CONTROL: `std.probe` imports the OTHER `Kind`, which declares no `Good`.
+    // Registered first, that sum used to be hidden by the chain's head.
+    mut std = std_decls()
+    std.push("module std.other\nexport type Kind enum\n    | Other\n    | Missing(str)\n")
+    std.push("module std.kinds\nexport type Kind enum\n    | Good\n    | Bad(str)\n")
+    std.push("module std.probe\nimport std.other.{Kind}\nexport fn proj() -> Kind => Kind.Good\n")
+    ro (d, c) = compile_to_c("import std.probe.{proj}\nfn main() {\n ro k = proj()\n println(1)\n}", std)
+    assert(d.len() > 0)
+    assert(c == "")
+    assert(messages(d).contains("not one of its variants"), messages(d))
+}
+
+test "a private declaration is no import binding for another module's signature (D29, D281)" {
+    // CONTROL: `Kind` is `std.kinds`'s own; `std.probe` may not import it, so
+    // its `make()` cannot return what `std.kinds`'s `of` accepts.
+    mut std = std_decls()
+    std.push("module std.other\nexport type Kind enum\n    | Other\n    | Missing(str)\n")
+    std.push("module std.kinds\ntype Kind enum\n    | Good\n    | Bad(str)\nexport fn of(k Kind) -> int => 1\n")
+    std.push("module std.probe\nimport std.kinds.{Kind}\nexport fn make() -> Kind => Kind.Good\n")
+    ro d = compile("import std.probe.{make}\nimport std.kinds.{of}\nfn main() {\n println(of(make()))\n}", std)
+    assert(d.len() > 0)
+}
+
+test "D29: an imported sum retains its identity in a handed field" {
+    mut std = d29_signature_std(true)
+    std.push("module std.packet\nimport std.kinds.{Kind}\nexport type Packet { k Kind }\n")
+    ro src = "import std.packet.{Packet}\nimport std.kinds.{Kind, of}\nfn main() {\n ro p Packet = { k: Kind.Good }\n println(of(p.k))\n}"
+    ro (ds, c) = compile_to_c(src, std)
+    assert(ds.len() == 0 && c != "", messages(ds))
+}
+
+test "D29: a handed constructor parameter uses the defining file's selective import" {
+    mut std = d29_signature_std(true)
+    std.push("module std.packet\nimport std.kinds.{Kind}\nexport type Packet(k Kind, n int)\n")
+    ro src = "import std.packet.{Packet}\nimport std.kinds.{Kind}\nfn main() {\n ro p = Packet(Kind.Good, 7)\n println(p.n)\n}"
+    ro (ds, c) = compile_to_c(src, std)
+    assert(ds.len() == 0 && c != "", messages(ds))
+}

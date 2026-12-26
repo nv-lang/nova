@@ -64,7 +64,7 @@ fn fill_handed_fields(file Node, decls []Node, foreign_cnt int, mut types []Type
         // A record of ANOTHER module is found, and its field types read, as
         // that module sees the names (registry #1764): a program type
         // of the same name neither hides the record nor retypes its fields.
-        defs.read_as(if same_module { "" } else { module_dotted(d) })
+        defs.read_as_bound(if same_module { "" } else { module_dotted(d) }, type_imports_of(d))
         // The `file_decls` walk, keeping what it drops: whether the declaration
         // stood inside an `export` wrapper -- the other half of D281's rule.
         for w in branch_children(d) {

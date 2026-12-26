@@ -887,3 +887,53 @@ fn after_effect_args(pk []Node, open int) -> int {
     }
     -1
 }
+
+/// D29: the SELECTIVE type imports of a handed file, in writing order -- the
+/// bindings its signatures are read through (`DefTable @read_as_bound`). The
+/// path is the module as written (`std.io.{ErrorKind, IoError}`: home
+/// `std.io`, name `ErrorKind`); `X as Y` binds the declaration `X`, and the
+/// alias is the handed body's own spelling, read by check's selections.
+/// A RELATIVE path (`../http.{HttpError}`) names a directory, and a module
+/// line carries none: such an import binds nothing here, and the name keeps
+/// the walk's next answer. A whole-module import names no type either: its
+/// members are reached through the qualifier (`qualified_type_decl`).
+fn type_imports_of(file Node) -> []RelativeModule {
+    mut out = []RelativeModule.new()
+    for imp in file_decls(file) {
+        if imp.kind_of() != NodeKind.ImportDecl { continue }
+        ro parts = branch_children(imp)
+        // The path: identifier leaves joined by dots, up to the brace list.
+        mut owner = ""
+        mut opened = -1
+        for j in 1..parts.len() {
+            ro part = parts[j]
+            if part.kind_of() != NodeKind.LeafNode { break }
+            if leaf_text(part) == "{" { opened = j; break }
+            // A dot separates; a slash or `..` is relative, a non-identifier ends the path.
+            if leaf_kind(part) == TokenKind.Dot { continue }
+            if !part.is_ident() { break }
+            ro segment = leaf_text(part)
+            owner = if owner == "" { segment } else { "${owner}.${segment}" }
+        }
+        if opened < 0 || owner == "" { continue }
+        mut i = opened + 1
+        while i < parts.len() {
+            ro p = parts[i]
+            if p.kind_of() != NodeKind.LeafNode || !p.is_ident() { break }
+            mut local = leaf_text(p)
+            i += 1
+            if i + 1 < parts.len() && leaf_text(parts[i]) == "as" {
+                local = leaf_text(parts[i + 1])
+                i += 2
+            } else {
+                // A direct import binds its original name.
+            }
+            out.push(RelativeModule { qualifier: local, original: leaf_text(p), site_id: -1, home: owner })
+            if i >= parts.len() { break }
+            ro sep = leaf_text(parts[i])
+            if sep != "," { break }
+            i += 1
+        }
+    }
+    out
+}

@@ -826,7 +826,7 @@ fn register_handed_paren_ctors(file Node, decls []Node, types []TypeDef, mut def
             if raw_decl(decl) >= types.len() { continue }
             ro td = types[raw_decl(decl)]
             if !is_ty(td.ty_id) { continue }
-            defs.read_as(if same_module { "" } else { home })
+            defs.read_as_bound(if same_module { "" } else { home }, type_imports_of(d))
             ro params = paren_ctor_params(c, types, defs, tys, true)
             defs.read_as("")
             if params.len() == 0 { continue }

@@ -76,8 +76,9 @@ fn harvest_methods(decls []Node, own_module str, types []TypeDef, mut defs DefTa
         ro first = fns.rows.len()
         // A signature of ANOTHER module names its types as that module sees
         // them, not as the compiled file does (registry #1764): the
-        // file's own `ErrorKind` must not become std.io's return type.
-        defs.read_as(if module_dotted(d) == own_module { "" } else { module_dotted(d) })
+        // file's own `ErrorKind` must not become std.io's return type -- and
+        // the name binds to the module's own IMPORT (D29, `type_imports_of`).
+        defs.read_as_bound(if module_dotted(d) == own_module { "" } else { module_dotted(d) }, type_imports_of(d))
         bodies.nova_free.clear()
         note_nova_free(d, bodies.nova_free)
         harvest_in(d, module_dotted(d), own_module, types, defs, tys, fns, coerces, tree, bodies,
