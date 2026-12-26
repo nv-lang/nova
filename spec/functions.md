@@ -874,3 +874,8 @@ fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 ```
 
 [D529](decisions/03-syntax.md#current-d529) · [D530](decisions/04-effects.md#current-d530)
+
+In `fn example(first T, rest ...T)` the implicitly bound single T cannot
+be reused as a pack template variable. Use `...rest []T` for a homogeneous
+tail. An explicitly declared outer `[E effects]` remains shared in
+`funcs ...Handler[E]`.

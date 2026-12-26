@@ -891,3 +891,8 @@ fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 ```
 
 [D529](decisions/03-syntax.md#current-d529) · [D530](decisions/04-effects.md#current-d530)
+
+В `fn example(first T, rest ...T)` неявный одиночный T нельзя
+использовать повторно в шаблоне пакета. Для однородного хвоста служит
+`...rest []T`. Явный внешний `[E effects]` сохраняет одну общую
+подстановку в `funcs ...Handler[E]`.
