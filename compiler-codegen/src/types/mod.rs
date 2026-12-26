@@ -28827,13 +28827,22 @@ impl<'a> TypeCheckCtx<'a> {
         };
         let mut ids: Vec<_> = calls.keys().copied().collect();
         ids.sort_unstable_by_key(|id| id.0);
+        // The merged module and per-file AST copies have different ExprIds.
+        // Specialize both for codegen, but report each source diagnostic once.
+        let mut reported = HashSet::new();
         for id in ids {
             let call = calls.get_mut(&id).unwrap();
             let (Some(template), Some(signature)) = (templates.get(&call.callee), &mut call.signature)
             else { continue };
             match crate::alpha_rename::specialize_pack_body(template, signature, &call.positions, &metadata, &key) {
                 Ok(body) => call.body = Some(body),
-                Err(diagnostics) => errors.extend(diagnostics),
+                Err(diagnostics) => {
+                    errors.extend(diagnostics.into_iter().filter(|diag| {
+                        let notes = diag.notes.iter()
+                            .map(|note| (note.span, note.message.clone())).collect::<Vec<_>>();
+                        reported.insert((call.callee, diag.span, diag.message.clone(), notes))
+                    }));
+                }
             }
         }
     }
