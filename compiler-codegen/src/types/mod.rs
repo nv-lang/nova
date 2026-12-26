@@ -260,7 +260,17 @@ impl ResolvedType {
     /// `int_width_rank`'s generics-guard, so `int[X]` — an arity error caught
     /// elsewhere — is `Named`, never a bogus scalar).
     pub fn from_type_ref(tr: &TypeRef) -> ResolvedType {
+        Self::from_type_ref_with(tr, &|_, _| None)
+    }
+
+    /// Keep a nominal reference's own identity before recursive lowering
+    /// discards its span. The normal checker uses the written path unchanged.
+    pub(crate) fn from_type_ref_with(
+        tr: &TypeRef,
+        identity: &dyn Fn(&TypeRef, &str) -> Option<String>,
+    ) -> ResolvedType {
         use ResolvedType as R;
+        let resolve = |child: &TypeRef| Self::from_type_ref_with(child, identity);
         match tr {
             TypeRef::Named { path, generics, .. } => {
                 let name = path.last().map(|s| s.as_str());
@@ -283,12 +293,12 @@ impl ResolvedType {
                     // type, Plan 134; it now falls through to `Named` like any unknown
                     // name. `ResolvedType::Ptr` stays for typed pointers `*T`/`*()`.)
                     Some(n) => R::Named {
-                        name: n.to_string(),
+                        name: identity(tr, n).unwrap_or_else(|| n.to_string()),
                         // U.5.5(a): carry the qualifier prefix (path minus the name
                         // segment) so the C mangle keeps the full identity, not just
                         // `path.last()`. `Some(n)` ⇒ `path` non-empty ⇒ no underflow.
                         module: path[..path.len() - 1].to_vec(),
-                        args: generics.iter().map(R::from_type_ref).collect(),
+                        args: generics.iter().map(resolve).collect(),
                     },
                     None => R::Any,
                 }
@@ -308,25 +318,25 @@ impl ResolvedType {
             TypeRef::Array(inner, _) => R::Named {
                 name: "Vec".to_string(),
                 module: Vec::new(),
-                args: vec![R::from_type_ref(inner)],
+                args: vec![resolve(inner)],
             },
             // `[N]T` fixed-size array is a DISTINCT built-in (stack-allocated, carries `N`) —
             // NOT growable `Vec`. [M-fixed-array-value-semantics] (2026-07-10, D27-амендмент):
             // closes [M-172.1-fixedarray-N] for the C-lowering path — `N` carried losslessly
             // in its own `R::FixedArray` variant (was `R::Array`, dropping `N`).
-            TypeRef::FixedArray(n, inner, _) => R::FixedArray(*n, Box::new(R::from_type_ref(inner))),
-            TypeRef::Tuple(elems, _) => R::Tuple(elems.iter().map(R::from_type_ref).collect()),
+            TypeRef::FixedArray(n, inner, _) => R::FixedArray(*n, Box::new(resolve(inner))),
+            TypeRef::Tuple(elems, _) => R::Tuple(elems.iter().map(resolve).collect()),
             TypeRef::Func {
                 params, return_type, effects, forbid, param_isolation, return_isolated, ..
             } => R::Func {
                 param_isolation: param_isolation.clone(),
                 return_isolated: *return_isolated,
-                params: params.iter().map(R::from_type_ref).collect(),
-                ret: Box::new(return_type.as_ref().map(|t| R::from_type_ref(t)).unwrap_or(R::Unit)),
+                params: params.iter().map(resolve).collect(),
+                ret: Box::new(return_type.as_ref().map(|t| resolve(t)).unwrap_or(R::Unit)),
                 forbid: forbid
                     .iter()
                     .filter_map(|e| match e {
-                        TypeRef::Named { .. } => Some(R::from_type_ref(e)),
+                        TypeRef::Named { .. } => Some(resolve(e)),
                         _ => None,
                     })
                     .collect(),
@@ -337,7 +347,7 @@ impl ResolvedType {
                 effects: effects
                     .iter()
                     .filter_map(|e| match e {
-                        TypeRef::Named { .. } => Some(R::from_type_ref(e)),
+                        TypeRef::Named { .. } => Some(resolve(e)),
                         _ => None,
                     })
                     .collect(),
@@ -348,7 +358,7 @@ impl ResolvedType {
             // int/never queries via `peel_view` and to the C lowering, but lossless in the
             // carrier (D315). `mut`/`unsafe` on a non-pointer stay transparent below — they
             // are binding-level, not a `readonly` content-view.
-            TypeRef::Readonly(inner, _) => R::Readonly(Box::new(R::from_type_ref(inner))),
+            TypeRef::Readonly(inner, _) => R::Readonly(Box::new(resolve(inner))),
             // U.5.5(a): `*mut T` / `*unsafe T` pointee-modifier fidelity. The canonical
             // mutable pointer is `Pointer(Mut(T))` / `Pointer(Unsafe(T))` (Nova V2 syntax,
             // Plan 131/118.5); the pre-U.5.5 arm collapsed BOTH spellings to
@@ -363,19 +373,19 @@ impl ResolvedType {
                     TypeRef::Uninit(ti, _) => (crate::ast::PointerModifier::Uninit, ti.as_ref()),
                     _ => (crate::ast::PointerModifier::Ro, inner.as_ref()),
                 };
-                R::TypedPtr(modifier, Box::new(R::from_type_ref(base)))
+                R::TypedPtr(modifier, Box::new(resolve(base)))
             }
             TypeRef::Mut(inner, _) => match inner.as_ref() {
                 TypeRef::Pointer(p, _) => {
-                    R::TypedPtr(crate::ast::PointerModifier::Mut, Box::new(R::from_type_ref(p)))
+                    R::TypedPtr(crate::ast::PointerModifier::Mut, Box::new(resolve(p)))
                 }
-                _ => R::from_type_ref(inner),
+                _ => resolve(inner),
             },
             TypeRef::Uninit(inner, _) => match inner.as_ref() {
                 TypeRef::Pointer(p, _) => {
-                    R::TypedPtr(crate::ast::PointerModifier::Uninit, Box::new(R::from_type_ref(p)))
+                    R::TypedPtr(crate::ast::PointerModifier::Uninit, Box::new(resolve(p)))
                 }
-                _ => R::from_type_ref(inner),
+                _ => resolve(inner),
             },
             // Plan 184 (D326-ревизия): `ref T` — ограниченный ссылочный тип.
             // Для системы типов ПРОЗРАЧЕН (Р5: чтение = разыменование → `T`):
@@ -383,7 +393,7 @@ impl ResolvedType {
             // и value, и heap `T` дают тот же `ResolvedType`, что и без `ref`.
             // Указатель-алиас (value `T`) — деталь C-lowering (ref-локалы,
             // `type_ref_to_c`), не наблюдаемая на уровне резолва.
-            TypeRef::Ref(inner, _) => R::from_type_ref(inner),
+            TypeRef::Ref(inner, _) => resolve(inner),
         }
     }
 

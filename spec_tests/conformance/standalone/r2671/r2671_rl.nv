@@ -1,0 +1,16 @@
+// EXPECT_STDOUT left=left:more right=42:73
+// D381, #2671. Both aliases name Point, with different field layouts.
+module r2671.r2671_rl
+
+import ./right_side.{Point as Right}
+import ./left_side.{Point as Left}
+
+type Boxed[T] { inner T }
+
+fn main() Io {
+    ro d Boxed[Right] = { inner: { x: 73 } }
+    ro c Boxed[Left] = { inner: { x: "more" } }
+    ro b Boxed[Right] = { inner: Right { x: 42 } }
+    ro a Boxed[Left] = { inner: Left { x: "left" } }
+    println("left=${a.inner.x}:${c.inner.x} right=${b.inner.x}:${d.inner.x}")
+}
