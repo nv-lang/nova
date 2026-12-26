@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D525: a type whose name another module of the support repeats. A name is
+// no identity: the two are different owners.
+module d525_support.left
+
+export type Point {
+    x str
+}

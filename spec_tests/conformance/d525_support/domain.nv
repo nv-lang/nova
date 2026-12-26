@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D525: a model. It imports no family; the families read it.
+module d525_support.domain
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+import spec_tests.conformance.d525_support.note.{Note}
+
+export type Task {
+    key str
+    #ui(label: "Title", order: 1)
+    #note(text: "first")
+    #note(text: "second")
+    title str
+    #serde(rename: "nextLabel")
+    next_label str
+    #serde(skip)
+    secret str
+}
+
+export type Vault priv {
+    token str
+}
+
+export type Envelope[T] {
+    payload T
+}
+
+export type Choice enum
+    | A(int)
+    | B(str)

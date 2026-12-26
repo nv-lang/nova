@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_PROJECTION_MULTIPLE
+// D525 section 6: a projected member shares its name with the member declared after it
+module neg.d525_member_collides_first
+
+type Task {
+    key str
+}
+
+type Copies[T] value {
+    for field in Task {
+        field
+    }
+    // nova:expect E_FIELD_PROJECTION_MULTIPLE -- D525 section 6: the projection above gives `key`, and this member declares it again
+    key int
+}
+
+fn take(copies Copies[Task]) -> () {}

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT carry 17 17 17 17 override 31
+// D525 section 2 item 4: the default of the source travels with the member
+// while its type is the same -- not spelled, spelled again, read off the
+// descriptor -- bare or as the element of `[]`, `[N]` and `*` -- or named
+// inside another type. A member with a type of its own has no default to
+// travel.
+module standalone.d525_default_carry
+
+type Source {
+    number int = 17
+}
+
+type Holder[V] value {
+    value V
+}
+
+type Implicit[T] value {
+    for f in T {
+        f
+    }
+}
+
+type Spelled[T] value {
+    for f in T {
+        ro f int
+    }
+}
+
+type OfType[T] value {
+    for f in T {
+        ro f f.type
+    }
+}
+
+type Inside[T] value {
+    for f in T {
+        ro f Holder[f.type] = {
+            value: 17
+        }
+    }
+}
+
+type OfSlice[T] value {
+    for f in T {
+        ro f []f.type
+    }
+}
+
+type OfFixed[T] value {
+    for f in T {
+        ro f [3]f.type
+    }
+}
+
+type OfPointer[T] value {
+    for f in T {
+        ro f *f.type
+    }
+}
+
+type Over[T] value {
+    for f in T {
+        ro f int = 31
+    }
+}
+
+fn take(s OfSlice[Source], x OfFixed[Source], p OfPointer[Source]) -> () {}
+
+fn main() -> () {
+    ro a Implicit[Source] = Implicit {}
+    ro b Spelled[Source] = Spelled {}
+    ro c OfType[Source] = OfType {}
+    ro d Inside[Source] = Inside {}
+    ro e Over[Source] = Over {}
+    print("carry ${a.number} ${b.number} ${c.number} ${d.number.value} override ${e.number}")
+}

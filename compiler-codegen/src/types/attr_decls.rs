@@ -195,7 +195,7 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// §1 items 2–3 and §6: the words of `#attr`. `None` when the declaration
     /// is not well-formed.
-    fn attr_declaration_words(
+    pub(super) fn attr_declaration_words(
         &self,
         decl: &crate::ast::AttrDecl,
         td: &TypeDecl,
@@ -522,7 +522,7 @@ impl<'a> TypeCheckCtx<'a> {
                 return Some(fault);
             }
         }
-        for decl in super::record_lit_schema::omitted_defaults(schema.fields, fields).into_iter().flatten() {
+        for decl in super::record_lit_schema::omitted_defaults(&schema.fields, fields).into_iter().flatten() {
             let key = (schema.display.clone(), decl.name.clone());
             let Some(inner) = &decl.default else { continue };
             if walk.active.contains(&key) {

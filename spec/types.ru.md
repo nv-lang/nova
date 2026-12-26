@@ -520,6 +520,57 @@ boxes: 5
 
 Если массив `a` типа `[2]int` доступен только для чтения, запись `ro p *mut int = a.ptr()` ошибочна (`E_POINTER_MUT_FROM_RO_SOURCE`). Аннотация типа не даёт права на запись.
 
+### Статический перебор полей
+
+[D525](decisions/02-types.md#current-d525) — Именованное семейство записей специализируется по номинальному владельцу. Два пакета с одним импортируемым семейством и владельцем получают один тип. Поля одного типа сохраняют разные идентичности деклараций даже при совпадении типов результата. Имя, которое порождённый член делит с другим членом состава, отказано; два обычных поля следуют правилам записей. Доступ проверяется из места объявления семейства. Имя для обмена и признак пропуска берутся из сериализатора. Интегратор принял проект 2026-12-25. Реализация в Oracle и решение о выпуске остаются отдельными этапами.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d525_family_example.nv -->
+
+```nova
+module standalone.d525_family_example
+
+#attr(field)
+type Ui { hidden bool = false }
+
+type Task {
+    #ui(hidden: false)
+    title str
+    #serde(rename: "nextLabel")
+    next_label str
+    #serde(skip)
+    note str
+}
+
+type Fields[T] value {
+    for f in T {
+        if !f.serde.skip {
+            ro f str = f.serde.name
+        }
+    }
+}
+
+type Marked[T] value {
+    for f in T {
+        if Ui in f.attrs {
+            ro f bool = f.ui.hidden
+        }
+    }
+}
+
+fn main() Io -> () {
+    ro keys Fields[Task] = Fields {}
+    ro flags Marked[Task] = Marked {}
+    assert(!flags.title)
+    println("${keys.title} ${keys.next_label}")
+}
+```
+
+Ожидаемый вывод программы.
+
+```text
+title nextLabel
+```
+
 ## Литералы коллекций
 
 В квадратных скобках перечисляйте элементы `[a, b]` или пары

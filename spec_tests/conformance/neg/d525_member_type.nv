@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D525 section 2 item 5: a member of a specialization has the type the
+// composition gives it, and is judged as any value is where it is passed.
+module neg.d525_member_type
+
+import spec_tests.conformance.d525_support.columns.{Present}
+import spec_tests.conformance.d525_support.domain.{Task}
+
+fn keeps(flag bool) -> bool => flag
+fn gives(text str) -> str => text
+
+fn good(schema Present[Task]) -> bool => keeps(schema.title)
+
+// nova:expect E7301 -- D525 section 2 item 5: `key` is a `bool` of the composition, not a `str`
+fn bad(schema Present[Task]) -> str => gives(schema.key)
+
+fn main() -> () {}

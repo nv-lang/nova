@@ -1544,6 +1544,66 @@ pub struct AttrDecl {
     pub span: Span,
 }
 
+/// D525. A static iteration among the members of a record: `for v in Src { … }`.
+/// It stands before the `before`-th ordinary field of the record (`fields.len()`
+/// when it is the last member).
+/// D525. The name of a membership read of a descriptor in a projection --
+/// `T in v.attrs` -- once the parser lifts the call the membership operator
+/// makes elsewhere. A call of two arguments: the attribute type and `v.attrs`.
+pub const FIELD_MEMBERSHIP_READ: &str = "__d525_in";
+/// The same for `T !in v.attrs`.
+pub const FIELD_NOT_MEMBERSHIP_READ: &str = "__d525_not_in";
+
+#[derive(Debug, Clone, Default)]
+pub struct FieldIteration {
+    pub var: String,
+    pub var_span: Span,
+    pub source: TypeRef,
+    /// Where `in` ends and the body opens; the place of the closing brace.
+    pub body: Vec<FieldProjection>,
+    pub span: Span,
+    /// How many ordinary fields of the record stand before this member.
+    pub before: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum FieldProjection {
+    Emit(FieldEmit),
+    Cond(FieldCond),
+}
+
+/// D525. One member the iteration gives to a source field: the loop variable
+/// as the name, an optional type and value.
+#[derive(Debug, Clone, Default)]
+pub struct FieldEmit {
+    pub mode: FieldEmitMode,
+    pub name: String,
+    pub name_span: Span,
+    pub ty: Option<TypeRef>,
+    pub value: Option<Box<Expr>>,
+    pub span: Span,
+}
+
+/// D525 §2 item 4: `ro` and `mut` set their mode, `-ro` and `-mut` clear it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FieldEmitMode {
+    #[default]
+    Carry,
+    SetReadonly,
+    SetMutable,
+    ClearReadonly,
+    ClearMutable,
+}
+
+/// D525. `if cond { … } else { … }` over a source field.
+#[derive(Debug, Clone)]
+pub struct FieldCond {
+    pub cond: Expr,
+    pub then: Vec<FieldProjection>,
+    pub els: Vec<FieldProjection>,
+    pub span: Span,
+}
+
 /// D520. The names the compiler reads as its own directive, in any position
 /// where it reads directives. A name that is not here is an application of a
 /// declared attribute. The registry with positions and diagnostics is
@@ -1603,6 +1663,9 @@ pub struct TypeDecl {
     /// consume-param, record-field-move, или defer).
     /// Backward-compat: default false.
     pub consume: bool,
+    /// D525: the static iterations among the members of a record, in the order
+    /// of the source. Empty for every record that is not a family.
+    pub iterations: Vec<FieldIteration>,
     /// Plan 124 (D220) / Plan 160 (D281): type-level default field visibility.
     /// `Public`  — no modifier, fields default = pub (D47 unchanged).
     /// `Private` — `priv` modifier, fields default = type-private; `pub` field
@@ -3373,6 +3436,10 @@ pub struct ArrayLiteral {
 }
 
 impl ArrayLiteral {
+    pub(crate) fn items(&self) -> &[ArrayElem] {
+        &self.items
+    }
+
     pub fn repeated(value: Expr, count: usize) -> Self {
         Self { items: vec![ArrayElem::Item(value)], repeat: Some(count) }
     }

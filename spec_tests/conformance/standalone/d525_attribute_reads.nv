@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT reads: present false true false false | values none some | defaults Title | notes first,second | parameter true
+// D520 section 4 read through a field descriptor (D525 section 4): presence,
+// the full form that never computes a default, the short form that takes the
+// defaults at the point of the read, a field of a value, `all` of a
+// repeatable attribute in the order of the source, and a parameter of the
+// family standing for the type of an attribute once it has its argument.
+module standalone.d525_attribute_reads
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+import spec_tests.conformance.d525_support.columns.{Present, Values, Defaults, Labels, Notes, OfAttribute}
+import spec_tests.conformance.d525_support.domain.{Task}
+
+fn main() -> () {
+    ro present Present[Task] = Present {}
+    ro values Values[Task] = Values {}
+    ro defaults Defaults[Task] = Defaults {}
+    ro labels Labels[Task] = Labels {}
+    ro notes Notes[Task] = Notes {}
+    ro by_parameter OfAttribute[Ui] = OfAttribute {}
+    ro some = if values.title.is_some() { "some" } else { "none" }
+    ro none = if values.key.is_some() { "some" } else { "none" }
+    println("reads: present ${present.key} ${present.title} ${present.next_label} ${present.secret} | values ${none} ${some} | defaults ${labels.title} | notes ${notes.title[0].text},${notes.title[1].text} | parameter ${by_parameter.title}")
+}

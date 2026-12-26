@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT title nextLabel
+module standalone.d525_family_example
+
+#attr(field)
+type Ui { hidden bool = false }
+
+type Task {
+    #ui(hidden: false)
+    title str
+    #serde(rename: "nextLabel")
+    next_label str
+    #serde(skip)
+    note str
+}
+
+type Fields[T] value {
+    for f in T {
+        if !f.serde.skip {
+            ro f str = f.serde.name
+        }
+    }
+}
+
+type Marked[T] value {
+    for f in T {
+        if Ui in f.attrs {
+            ro f bool = f.ui.hidden
+        }
+    }
+}
+
+fn main() Io -> () {
+    ro keys Fields[Task] = Fields {}
+    ro flags Marked[Task] = Marked {}
+    assert(!flags.title)
+    println("${keys.title} ${keys.next_label}")
+}

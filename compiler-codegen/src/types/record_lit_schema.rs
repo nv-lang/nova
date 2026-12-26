@@ -36,7 +36,9 @@ use super::*;
 pub(super) struct LitSchema<'t> {
     /// How the diagnostics name the type (`Hold`, `Shape.Sq`).
     pub(super) display: String,
-    pub(super) fields: &'t [RecordField],
+    /// The declared fields; borrowed, or the composition of a record family
+    /// (D525), which is this literal's own copy of what the family gives.
+    pub(super) fields: std::borrow::Cow<'t, [RecordField]>,
     /// The record's own type parameters.
     pub(super) own_generics: HashSet<String>,
     /// Concrete arguments for `own_generics`, when the position knows them.
@@ -77,6 +79,24 @@ impl<'a> TypeCheckCtx<'a> {
                 if td.attrs.iter().any(|a| matches!(a, TypeAttr::FromFields)) {
                     return None;
                 }
+                // D525 §2 item 5: a record family is built and read as its
+                // composition. The arguments are the position's; a family
+                // without parameters has one; with none to give, there is no
+                // composition to judge against (the literal door refuses it).
+                if Self::is_family(td) && args.len() == td.generics.len() {
+                    let mut faults = Vec::new();
+                    let found = self.family_specialization(td, args, at, &mut faults);
+                    self.family_flush(faults);
+                    let found = found?;
+                    return Some(LitSchema {
+                        display: name.to_string(),
+                        fields: std::borrow::Cow::Owned(found.fields.clone()),
+                        own_generics: HashSet::new(),
+                        subst: HashMap::new(),
+                        assoc_consts: td.assoc_consts.iter().map(|c| c.name.clone()).collect(),
+                        spread_target: None,
+                    });
+                }
                 let own_generics: HashSet<String> = td.generics.iter().map(|g| g.name.clone()).collect();
                 let subst = if args.len() == td.generics.len() {
                     td.generics.iter().map(|g| g.name.clone()).zip(args.iter().cloned()).collect()
@@ -90,7 +110,7 @@ impl<'a> TypeCheckCtx<'a> {
                 });
                 Some(LitSchema {
                     display: name.to_string(),
-                    fields: fields.as_slice(),
+                    fields: std::borrow::Cow::Borrowed(fields.as_slice()),
                     own_generics,
                     subst,
                     assoc_consts: td.assoc_consts.iter().map(|c| c.name.clone()).collect(),
@@ -114,7 +134,7 @@ impl<'a> TypeCheckCtx<'a> {
         let SumVariantKind::Record(fields) = &v.kind else { return None };
         Some(LitSchema {
             display: format!("{sum_name}.{variant}"),
-            fields: fields.as_slice(),
+            fields: std::borrow::Cow::Borrowed(fields.as_slice()),
             own_generics: td.generics.iter().map(|g| g.name.clone()).collect(),
             subst: HashMap::new(),
             assoc_consts: Vec::new(),
@@ -252,7 +272,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         if check_missing && !fields.iter().any(|f| f.is_spread) {
-            let missing = missing_fields(schema.fields, fields);
+            let missing = missing_fields(&schema.fields, fields);
             if !missing.is_empty() {
                 faults.push(Diagnostic::new(missing_field_message(ty, &missing), lit_span));
             }
@@ -294,7 +314,17 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let Some((schema, owns_missing)) = self.named_lit_schema(path, e.span) else { return };
+        // D525: the literal of a record family is checked against the
+        // composition of the specialization the expected type names, and this
+        // door owns its completeness.
+        let named = self.named_lit_schema(path, e.span);
+        let (schema, owns_missing, family) = match self.family_lit_schema(path, e) {
+            Some(schema) => (schema, true, true),
+            None => match named {
+                Some((schema, owns_missing)) => (schema, owns_missing, false),
+                None => return,
+            },
+        };
         if e.id.is_set() {
             if let Some(decl) = path.last().filter(|name| !self.colliding_type_names.contains(*name))
                 .and_then(|name| self.types_get_here(name)).filter(|decl| decl.generics.is_empty())
@@ -302,13 +332,88 @@ impl<'a> TypeCheckCtx<'a> {
                 self.lock_concrete_records.borrow_mut().insert(e.id, decl.span);
             }
         }
-        if !owns_missing {
+        if !owns_missing || family {
             // D521: `Self { … }` and a record variant declare no defaults today;
-            // the door is here so that they get them by the same rule.
+            // the door is here so that they get them by the same rule. D525: the
+            // members a family gives are the literal's own to default.
             self.record_lit_omitted_defaults(e, &schema, fields, gs, scope, errors);
         }
         self.note_lock_initializers(e.id, fields, &schema);
         errors.extend(self.record_lit_faults(fields, &schema, e.span, owns_missing, gs, gs, scope));
+    }
+
+    /// D525 §2 item 5. The schema of a literal `Name { … }` where `Name` is a
+    /// record family: the composition of `Name[args]` with the arguments of the
+    /// type expected of the literal (`ro schema Fields[Task] = Fields {}`).
+    /// `None` for any other record, and for a family with no expected
+    /// arguments, which is refused: a composition needs a concrete owner.
+    pub(super) fn family_lit_schema(&self, path: &[String], e: &Expr) -> Option<LitSchema<'a>> {
+        let last = path.last()?;
+        let td = self.type_decl_at_ref(last, e.span)?;
+        if !Self::is_family(td) {
+            return None;
+        }
+        let mut errors = Vec::new();
+        // A generic function that builds the family for its own parameter
+        // (`fn make[T]() -> Copies[T] { Copies {} }`) names that parameter;
+        // the composition then refuses the open source where it stands.
+        let own_parameters: Option<Vec<TypeRef>> = {
+            let generics = self.current_fn_generics.borrow();
+            let named: Option<Vec<TypeRef>> = td
+                .generics
+                .iter()
+                .map(|g| generics.iter().find(|p| p.name == g.name))
+                .collect::<Option<Vec<_>>>()
+                .map(|found| found.into_iter()
+                .map(|p| TypeRef::Named { path: vec![p.name.clone()], generics: Vec::new(), span: e.span })
+                .collect());
+            named
+        };
+        let args = self
+            .family_expected_lits
+            .borrow()
+            .get(&e.id)
+            .cloned()
+            .filter(|args| args.len() == td.generics.len())
+            .or(own_parameters);
+        let args = args.unwrap_or_default();
+        let unowned = args.is_empty() && !td.generics.is_empty();
+        let found = if unowned {
+            self.family_push(
+                Diagnostic::new(
+                    format!(
+                        "[E_FIELD_ITERATION_SOURCE] the literal `{}{{ … }}` names the record family `{last}`, whose \
+                         composition needs a concrete owner: give the expected type its arguments, as in \
+                         `ro value {last}[Owner] = {last} {{ … }}` (D525 §2 item 1).",
+                        path.join(".")
+                    ),
+                    e.span,
+                ),
+                &mut errors,
+            );
+            None
+        } else {
+            self.family_specialization(td, &args, e.span, &mut errors)
+        };
+        self.family_flush(errors);
+        let found = found?;
+        // The literal is of the specialization: the emitter reads the type of
+        // an expression from the checker, and the arguments are not to be
+        // inferred from members a family does not spell out.
+        if e.id.is_set() {
+            self.resolved_types_buf.borrow_mut().insert(
+                e.id,
+                ResolvedType::from_type_ref(&TypeRef::Named { path: vec![last.to_string()], generics: args, span: e.span }),
+            );
+        }
+        Some(LitSchema {
+            display: last.to_string(),
+            fields: std::borrow::Cow::Owned(found.fields.clone()),
+            own_generics: HashSet::new(),
+            subst: HashMap::new(),
+            assoc_consts: td.assoc_consts.iter().map(|c| c.name.clone()).collect(),
+            spread_target: None,
+        })
     }
 
     pub(super) fn record_lit_omitted_defaults(
@@ -321,7 +426,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) -> Option<Vec<RecordLitField>> {
         let added = self.record_omitted_defaults(
-            &schema.display, schema.fields, fields, e.id, e.span, gs, errors,
+            &schema.display, &schema.fields, fields, e.id, e.span, gs, errors,
         )?;
         self.check_default_field_types(schema, &added, e.span, gs, scope, errors);
         Some(added)
@@ -416,7 +521,7 @@ impl<'a> TypeCheckCtx<'a> {
         // diagnostics are kept and join the check's own at the end.
         let mut walk_errors = Vec::new();
         let added = self.record_omitted_defaults(
-            &schema.display, schema.fields, fields, expr.id, expr.span, expr_gs, &mut walk_errors,
+            &schema.display, &schema.fields, fields, expr.id, expr.span, expr_gs, &mut walk_errors,
         );
         self.default_errors.borrow_mut().extend(walk_errors);
         let mut all: Vec<RecordLitField> = fields.to_vec();

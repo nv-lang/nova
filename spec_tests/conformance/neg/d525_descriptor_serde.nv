@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_DESCRIPTOR_SCOPE
+// D525 section 6: `field.serde` is no way to read the descriptor. `field.serde` has `name` and `skip` (D525 section 5)
+module neg.d525_descriptor_serde
+
+type Task {
+    title str
+}
+
+type Copies[T] value {
+    for field in T {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- D525 section 6: `field.serde` has `name` and `skip` (D525 section 5)
+        ro field str = field.serde
+    }
+}
+
+fn take(copies Copies[Task]) -> () {}

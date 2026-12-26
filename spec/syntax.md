@@ -1853,6 +1853,57 @@ a supported escape sequence for a control character under
 [D481](decisions/03-syntax.md#current-d481).
 [Character escape test](../spec_tests/conformance/standalone/d481_char_escapes.nv).
 
+### Static field iteration
+
+[D525](decisions/02-types.md#current-d525) — Inside a record declaration, `for field in T` iterates at compile time. Each source field emits at most one member with the same name, and a projected member never shares its name with another member of the composition: both are `E_FIELD_PROJECTION_MULTIPLE`. The binder is local to the loop. A pure static boolean condition can exclude a field. This is the first context for reading field attributes under [D520](decisions/03-syntax.md#current-d520). The integrator accepted the draft on 2026-12-25. Oracle implementation and release approval are separate steps.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d525_family_example.nv -->
+
+```nova
+module standalone.d525_family_example
+
+#attr(field)
+type Ui { hidden bool = false }
+
+type Task {
+    #ui(hidden: false)
+    title str
+    #serde(rename: "nextLabel")
+    next_label str
+    #serde(skip)
+    note str
+}
+
+type Fields[T] value {
+    for f in T {
+        if !f.serde.skip {
+            ro f str = f.serde.name
+        }
+    }
+}
+
+type Marked[T] value {
+    for f in T {
+        if Ui in f.attrs {
+            ro f bool = f.ui.hidden
+        }
+    }
+}
+
+fn main() Io -> () {
+    ro keys Fields[Task] = Fields {}
+    ro flags Marked[Task] = Marked {}
+    assert(!flags.title)
+    println("${keys.title} ${keys.next_label}")
+}
+```
+
+Expected output.
+
+```text
+title nextLabel
+```
+
 ## Visibility and module declarations
 
 Another module can call `answer`. Its helper `twice` stays inside this module.

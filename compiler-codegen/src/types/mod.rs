@@ -38,6 +38,7 @@ pub(crate) use unknown_type_name::PRIMITIVE_TYPE_NAMES;
 use unknown_type_name::STDLIB_PROTOCOL_ALIASES;
 mod record_lit_schema; // #1448/#1096: a record literal against its record's fields
 mod attr_decls; // D520: attributes a library declares, `#attr` and their applications
+mod field_projection; // D525: a record family and the composition of its specializations
 mod generic_sum; // #1337/#1338: a user generic sum's ctor, payload and expected type
 pub(crate) mod gen_result;
 mod raw_ptr_ops; // #1473: raw-pointer address arithmetic outside unsafe (D216 part 1)
@@ -1189,6 +1190,41 @@ pub fn check_module_with_expr_types_ide(module: &Module) -> ModuleEnv {
     check_module_impl(module, None, true).0
 }
 
+/// D525: the composition of `family[args]`, for the emitter. The composition
+/// is the checker's to give -- the attributes are read, the conditions are
+/// computed and the values are judged there -- so a record family is asked
+/// for through a check of its own module, as `resolve_items_callees` does.
+/// The program was already checked: the faults here repeat what that check
+/// said, and name the first.
+pub(crate) fn family_composition(module: &Module, family: &TypeDecl, args: &[TypeRef]) -> Result<Vec<RecordField>, String> {
+    let mut sig = crate::sig_registry::SigRegistry::build_base(module);
+    for builtin in crate::codegen::external_registry::builtin_sig_modules() {
+        sig.merge_module_fns(builtin);
+    }
+    let arena = FnDeclArena::new();
+    let ctx = TypeCheckCtx::build(module, &arena, &sig);
+    let mut errors = Vec::new();
+    // The walk of the unit fills what a read of the source needs -- the module
+    // of every file, the callee of every call -- and asks, on its way, for the
+    // compositions the unit uses. Its own faults were said by the check that
+    // admitted the program; the ones below are the composition's.
+    let mut walked = Vec::new();
+    ctx.check_module(module, &mut walked);
+    let found = ctx.family_specialization(family, args, family.span, &mut errors);
+    match found {
+        Some(found) => Ok(found.fields.clone()),
+        None => {
+            let deferred = ctx.family_deferred.borrow().clone();
+            Err(deferred
+                .iter()
+                .chain(errors.iter())
+                .next()
+                .map(|d| format!("{} (at byte {} of file {:?})", d.message, d.span.start, d.span.file_id))
+                .unwrap_or_else(|| "the composition is refused".to_string()))
+        }
+    }
+}
+
 /// D511 needs D84's call targets before the items bodies have a result.
 /// Run only the type walk and retain only declaration identities. Diagnostics
 /// belong to the normal check after expansion.
@@ -2073,6 +2109,9 @@ fn check_module_impl(
     type_check_ctx.check_declared_record_defaults(module, &mut errors);
     // D520: the declarations of attributes and every application of them.
     type_check_ctx.check_declared_attributes(module, &mut errors);
+    // D525: the compositions of the families declared here, and the faults of
+    // the ones the check met in use.
+    type_check_ctx.check_families(module, &mut errors);
     // Dependent operands and structural overloads need the full call type.
     pending_bounds.extend(type_check_ctx.tuple_bounds.take());
     if !pending_bounds.is_empty() || !peer_bounds.is_empty() {
@@ -5116,6 +5155,21 @@ struct TypeCheckCtx<'a> {
     /// file, and the recursion bound of `const A = B` (`const_names.rs`).
     module_values: HashMap<String, Vec<const_names::ModuleValue<'a>>>,
     module_value_files: HashMap<crate::diag::FileId, &'a [String]>,
+    // D525: the composition of a record family, asked once per declaration
+    // and arguments; the requests being answered, for a cycle; the faults
+    // already said; the attribute values of a source field.
+    family_cache: std::cell::RefCell<HashMap<(Span, String), Option<std::rc::Rc<field_projection::Specialization>>>>,
+    family_active: std::cell::RefCell<Vec<(Span, String, Span)>>,
+    family_reported: std::cell::RefCell<HashSet<(String, Span)>>,
+    /// D525: the member-type hook is answering; the inference of a receiver
+    /// does not come back into it.
+    family_member_depth: std::cell::Cell<u8>,
+    family_attr_values: std::cell::RefCell<HashMap<(Span, Span), Option<Vec<field_projection::AttrRecord>>>>,
+    family_module: &'a Module,
+    // D525: a literal of a record family and the arguments of the type expected of it.
+    family_expected_lits: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<TypeRef>>>,
+    // D525: faults of a composition asked for where no sink is at hand.
+    family_deferred: std::cell::RefCell<Vec<Diagnostic>>,
     /// Source identity of the imported standard synchronization module.
     runtime_sync_file: Option<crate::diag::FileId>,
     /// Registry 221.1 №2347: per READING file, the item names its own direct
@@ -6222,6 +6276,14 @@ impl<'a> TypeCheckCtx<'a> {
             untyped_static_ctor_calls: std::cell::RefCell::new(HashSet::new()),
             module_values: const_names::collect_module_values(module),
             module_value_files: module.peer_files.iter().map(|p| (p.file_id, p.module_name.as_slice())).collect(),
+            family_cache: std::cell::RefCell::new(HashMap::new()),
+            family_active: std::cell::RefCell::new(Vec::new()),
+            family_reported: std::cell::RefCell::new(HashSet::new()),
+            family_member_depth: std::cell::Cell::new(0),
+            family_attr_values: std::cell::RefCell::new(HashMap::new()),
+            family_module: module,
+            family_expected_lits: std::cell::RefCell::new(HashMap::new()),
+            family_deferred: std::cell::RefCell::new(Vec::new()),
             runtime_sync_file: module.runtime_sync_file,
             file_imported_names: module.peer_files.iter().map(|p| (p.file_id, p.imported_item_names.clone())).collect(),
             module_value_depth: std::cell::Cell::new(0),
@@ -10428,7 +10490,7 @@ impl<'a> TypeCheckCtx<'a> {
                                     // omitted is initialised by that default.
                                     let schema = record_lit_schema::LitSchema {
                                         display: last.to_string(),
-                                        fields: rec_fields,
+                                        fields: std::borrow::Cow::Borrowed(rec_fields.as_slice()),
                                         own_generics: td.generics.iter().map(|g| g.name.clone()).collect(),
                                         subst: HashMap::new(),
                                         assoc_consts: Vec::new(),
@@ -12939,6 +13001,18 @@ impl<'a> TypeCheckCtx<'a> {
         if let Some(view) = self.empty_brace_record_view(e) {
             self.f1_expr_expected(&view, gs, scope, errors, expected);
             return;
+        }
+        // D525 §2 item 5: a literal of a record family is built with the
+        // arguments of the type expected of it; the schema door reads them.
+        if let (ExprKind::RecordLit { type_name: Some(path), .. }, Some(expected)) = (&e.kind, expected) {
+            if let TypeRef::Named { generics, .. } = expected.strip_modifiers() {
+                if !generics.is_empty()
+                    && e.id.is_set()
+                    && path.last().and_then(|n| self.type_decl_at_ref(n, e.span)).is_some_and(Self::is_family)
+                {
+                    self.family_expected_lits.borrow_mut().insert(e.id, generics.clone());
+                }
+            }
         }
         // A nested function or task cannot jump to the creator's loop.
         let boundary = matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. }
@@ -24331,6 +24405,11 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let TypeRef::Named { path, generics: recv_type_args, span: obj_tr_span } = &obj_tr else { return; };
         let Some(tname) = path.last() else { return; };
+        // D525: a field of a record family is read from the composition of the
+        // specialization, not from the members the declaration spells out.
+        if !is_call_func && self.family_member(tname, recv_type_args, *obj_tr_span, span, name, member_id, errors) {
+            return;
+        }
         // Plan 152.1 Ф.4 (D249): str's bare length / codepoint-access / byte-access
         // accessors are retired for the lens model. Targeted error (fires BEFORE the
         // priv-field-read path below — `str` has a priv `len` FIELD — and before the
@@ -31471,6 +31550,12 @@ impl<'a> TypeCheckCtx<'a> {
             // Generic records are excluded — field types may reference type params that the
             // bare Named{name} annotation cannot reproduce without generic mono args.
             ExprKind::Member { obj, name } => {
+                // D525 §2 item 5: a member of a specialization of a record family
+                // has the type the composition gives it. The declaration spells
+                // out no member to read a type off.
+                if let Some(ty) = self.family_member_type(obj, name, scope, expr.span) {
+                    return Some(ty);
+                }
                 // [Plan 228 Ф.1(b), реестр 221.1 №94-v2 mechanism (b)] Method-value
                 // expression `Type.@method` (UNBOUND form — the bound form `x.@len`
                 // was retracted Plan 132, D35 §6081/§6082, so `obj` here is always a

@@ -103,6 +103,9 @@ pub struct Parser {
     attr_decl: Option<crate::ast::AttrDecl>,
     // D514: type-position references within the current declaration.
     type_uses: Vec<(u8, Span)>,
+    // D525: the variables of the static iterations whose projections are being
+    // read, innermost last. `v.prop` in a type argument is their descriptor.
+    iteration_vars: Vec<String>,
     tokens: Vec<Token>,
     pos: usize,
     /// Когда true — `Ident { ... }` не парсится как record-литерал
@@ -445,6 +448,7 @@ impl Parser {
             pos: 0,
             no_struct_lit: false,
             no_struct_lit_since: 0,
+            iteration_vars: Vec::new(),
             no_trailing_block: false,
             attr_uses: Vec::new(),
             attr_equals: Vec::new(),
@@ -5785,6 +5789,7 @@ impl Parser {
             let last_span = self.tokens[self.pos.saturating_sub(1)].span;
             self.expect_newline_or_eof().ok();
             return Ok(TypeDecl {
+                iterations: Vec::new(),
                 attr_decl: None,
                 attr_uses: Vec::new(),
                 doc,
@@ -5876,6 +5881,7 @@ impl Parser {
                 self.expect_newline_or_eof().ok();
                 // Invariants and axioms not applicable for empty sum
                 return Ok(TypeDecl {
+                iterations: Vec::new(),
                     attr_decl: None,
                     attr_uses: Vec::new(),
                     doc,
@@ -5906,6 +5912,8 @@ impl Parser {
         // Plan 114.4.1 (D200): assoc consts собираются здесь; populates только
         // для Record-types в Ф.1 (Sum-type + Generic — Ф.2/Ф.3 followup).
         let mut assoc_consts: Vec<AssocConst> = Vec::new();
+        // D525: the static iterations among the members of a record.
+        let mut iterations: Vec<crate::ast::FieldIteration> = Vec::new();
         let kind = match self.peek().kind {
             TokenKind::KwEffect => {
                 self.bump();
@@ -5959,8 +5967,9 @@ impl Parser {
             TokenKind::LBrace => {
                 self.bump();
                 // Plan 124 (D220): pass type-level default visibility to field parser.
-                let (fields, acs) = self.parse_record_fields_with_default(field_default_visibility)?;
+                let (fields, acs, its) = self.parse_record_members_with_default(field_default_visibility)?;
                 assoc_consts.extend(acs);
+                iterations = its;
                 self.expect(&TokenKind::RBrace)?;
                 TypeDeclKind::Record(fields)
             }
@@ -6050,6 +6059,7 @@ impl Parser {
             kind,
             span,
             assoc_consts,
+            iterations,
             attrs,
             invariants,
             axioms: effect_axioms,
@@ -6284,18 +6294,38 @@ impl Parser {
     fn parse_record_fields(&mut self) -> Result<(Vec<RecordField>, Vec<AssocConst>), Diagnostic> {
         // Backward-compat shim: existing call sites still call без default_priv;
         // default = Public (D47 unchanged).
-        self.parse_record_fields_with_default(crate::ast::FieldDefaultVisibility::Public)
+        let members = self.parse_record_members_with_default(crate::ast::FieldDefaultVisibility::Public)?;
+        // D525 §6: an iteration is a member of a record only.
+        if let Some(first) = members.2.first() {
+            return Err(Diagnostic::new(
+                "[E_FIELD_ITERATION_MEMBER] a static iteration stands among the members of a \
+                 record only; a variant of a sum has none (D525).".to_string(),
+                first.span,
+            ));
+        }
+        Ok((members.0, members.1))
     }
 
     /// Plan 124 (D220) / Plan 160 (D281): parse record fields с type-level default visibility.
     /// `default_vis` приходит из `type X priv { ... }` / `type X priv(module) { ... }` syntax
     /// (parse_type_decl after type-level marker parsing); Public = fields default = public
     /// (D47 unchanged). Field-level explicit `priv`/`pub` override default.
-    fn parse_record_fields_with_default(&mut self, default_vis: crate::ast::FieldDefaultVisibility) -> Result<(Vec<RecordField>, Vec<AssocConst>), Diagnostic> {
+    /// D525: the members of a record body -- the fields and, between them in
+    /// the order of the source, the static iterations `for v in Src { … }`.
+    fn parse_record_members_with_default(&mut self, default_vis: crate::ast::FieldDefaultVisibility) -> Result<(Vec<RecordField>, Vec<AssocConst>, Vec<crate::ast::FieldIteration>), Diagnostic> {
         let mut fields = Vec::new();
+        let mut iterations: Vec<crate::ast::FieldIteration> = Vec::new();
         let assoc_consts = Vec::new();
         self.skip_newlines();
         while !matches!(self.peek().kind, TokenKind::RBrace) {
+            // D525: an iteration is a member, not a field.
+            if matches!(self.peek().kind, TokenKind::KwFor) {
+                let mut iteration = self.parse_field_iteration()?;
+                iteration.before = fields.len();
+                iterations.push(iteration);
+                self.skip_member_separator()?;
+                continue;
+            }
             // D104 rev-2 (2026-08-15): outer `///` on the line ABOVE a field
             // documents that field -- same door as `parse_item`. A doc block
             // followed by `}` (no field after it) is an orphan: warning as in
@@ -6686,9 +6716,315 @@ impl Parser {
                 ));
             }
         }
-        Ok((fields, assoc_consts))
+        Ok((fields, assoc_consts, iterations))
     }
 
+    /// D525, the grammar of the member: `for ident in type { projection* }`.
+    /// The projections are read here; what they mean is judged where the
+    /// record is specialized.
+    fn parse_field_iteration(&mut self) -> Result<crate::ast::FieldIteration, Diagnostic> {
+        let start = self.expect(&TokenKind::KwFor)?.span;
+        let (var, var_span) = self.parse_ident()?;
+        // D525 §1: the variable is in scope from the opening brace to the
+        // closing one; the source is read without it.
+        self.expect(&TokenKind::KwIn)?;
+        let source = self.parse_type()?;
+        self.skip_newlines();
+        self.expect(&TokenKind::LBrace)?;
+        self.iteration_vars.push(var.clone());
+        let body = self.parse_field_projections();
+        self.iteration_vars.pop();
+        let (body, end) = body?;
+        Ok(crate::ast::FieldIteration {
+            var,
+            var_span,
+            source,
+            body,
+            span: start.merge(end),
+            before: 0,
+        })
+    }
+
+    /// The projections of one block, up to its closing brace, which is eaten.
+    fn parse_field_projections(&mut self) -> Result<(Vec<crate::ast::FieldProjection>, Span), Diagnostic> {
+        let mut body = Vec::new();
+        self.skip_newlines();
+        loop {
+            match self.peek().kind.clone() {
+                TokenKind::RBrace => {
+                    let end = self.bump().span;
+                    return Ok((body, end));
+                }
+                TokenKind::Eof => {
+                    let sp = self.peek().span;
+                    return Err(Diagnostic::new(
+                        "[E_UNCLOSED_FIELD_ITERATION] the block of a static field iteration is not closed (D525)."
+                            .to_string(),
+                        sp,
+                    ));
+                }
+                TokenKind::KwIf => body.push(crate::ast::FieldProjection::Cond(self.parse_field_cond()?)),
+                _ => body.push(crate::ast::FieldProjection::Emit(self.parse_field_emit()?)),
+            }
+            self.skip_member_separator()?;
+        }
+    }
+
+    fn parse_field_cond(&mut self) -> Result<crate::ast::FieldCond, Diagnostic> {
+        let start = self.expect(&TokenKind::KwIf)?.span;
+        // The condition ends at `{`: the brace opens the block, never a record literal.
+        let cond = self.with_no_struct_lit(|p| p.parse_expr())?;
+        let cond = Self::lift_memberships(cond);
+        self.skip_newlines();
+        self.expect(&TokenKind::LBrace)?;
+        let (then, mut end) = self.parse_field_projections()?;
+        let mut els = Vec::new();
+        self.skip_newlines();
+        if self.eat(&TokenKind::KwElse).is_some() {
+            self.skip_newlines();
+            self.expect(&TokenKind::LBrace)?;
+            let (e, e_end) = self.parse_field_projections()?;
+            els = e;
+            end = e_end;
+        }
+        Ok(crate::ast::FieldCond { cond, then, els, span: start.merge(end) })
+    }
+
+    /// `emit ::= [ ro | mut | -ro | -mut ] binder [ type ] [ = expr ]`
+    fn parse_field_emit(&mut self) -> Result<crate::ast::FieldEmit, Diagnostic> {
+        use crate::ast::FieldEmitMode as M;
+        let start = self.peek().span;
+        let mut mode = M::Carry;
+        if matches!(self.peek().kind, TokenKind::Minus) {
+            self.bump();
+            let sp = self.peek().span;
+            mode = match self.peek().kind {
+                TokenKind::KwRo => M::ClearReadonly,
+                TokenKind::KwMut => M::ClearMutable,
+                _ => {
+                    return Err(Diagnostic::new(
+                        "[E_FIELD_PROJECTION_MODE] after `-` in a projected member stand `ro` or `mut` only (D525)."
+                            .to_string(),
+                        sp,
+                    ))
+                }
+            };
+            self.bump();
+        } else if matches!(self.peek().kind, TokenKind::KwRo | TokenKind::KwMut) {
+            mode = if matches!(self.peek().kind, TokenKind::KwRo) { M::SetReadonly } else { M::SetMutable };
+            self.bump();
+        }
+        let (name, name_span) = self.parse_ident()?;
+        // A type follows unless the member ends here.
+        let ty = if matches!(
+            self.peek().kind,
+            TokenKind::Newline | TokenKind::Semicolon | TokenKind::Comma | TokenKind::RBrace | TokenKind::Eq | TokenKind::Eof
+        ) {
+            None
+        } else if let Some(prefix) = Self::descriptor_type_ahead(self.peek(), self.peek_at(1), self.peek_at(2), self.peek_at(3), self.peek_at(4), self.peek_at(5), &name) {
+            // `ro f f.type` (D525 3): the binder is read above; what follows
+            // is the type of the field itself, read through the descriptor --
+            // bare, or as the element of `[]`, `[N]` or `*`.
+            let start = self.peek().span;
+            let length = match prefix {
+                TokenKind::LBracket => {
+                    self.bump();
+                    let n = match self.peek().kind {
+                        TokenKind::Int(n) => {
+                            self.bump();
+                            Some(n as usize)
+                        }
+                        _ => None,
+                    };
+                    self.expect(&TokenKind::RBracket)?;
+                    n
+                }
+                TokenKind::Star => {
+                    self.bump();
+                    None
+                }
+                _ => None,
+            };
+            self.bump();
+            self.bump();
+            let end = self.bump().span;
+            let span = start.merge(end);
+            let inner = TypeRef::Named {
+                path: vec![name.clone(), "type".to_string()],
+                generics: Vec::new(),
+                span,
+            };
+            Some(match prefix {
+                TokenKind::LBracket => match length {
+                    Some(n) => TypeRef::FixedArray(n, Box::new(inner), span),
+                    None => TypeRef::Array(Box::new(inner), span),
+                },
+                TokenKind::Star => TypeRef::Pointer(Box::new(inner), span),
+                _ => inner,
+            })
+        } else {
+            Some(self.parse_type()?)
+        };
+        let value = if matches!(self.peek().kind, TokenKind::Eq) {
+            self.bump();
+            // D525 §1 writes the value `RowField[T, v.type] = { … }`: a
+            // record literal of the type written before `=`. The braces are
+            // the literal, not a block: the member has a type and the value
+            // opens with `{`.
+            let written = ty.as_ref().filter(|_| matches!(self.peek().kind, TokenKind::LBrace));
+            if let Some(TypeRef::Named { path, .. }) = written {
+                self.expect(&TokenKind::LBrace)?;
+                let (fields, end) = self.parse_record_lit_fields()?;
+                Some(Box::new(Expr::new(
+                    ExprKind::RecordLit {
+                        type_name: Some(vec![path.last().cloned().unwrap_or_default()]),
+                        fields,
+                        inferred_map_v: None,
+                        inferred_target_type: None,
+                    },
+                    start.merge(end),
+                )))
+            } else {
+                Some(Box::new(Self::lift_memberships(self.parse_expr()?)))
+            }
+        } else {
+            None
+        };
+        let end = value.as_ref().map(|v| v.span).or(ty.as_ref().map(|t| t.span())).unwrap_or(name_span);
+        Ok(crate::ast::FieldEmit { mode, name, name_span, ty, value, span: start.merge(end) })
+    }
+
+    /// D525 3: is the type that starts at these tokens a read of the
+    /// descriptor's type -- `v.type`, `[]v.type`, `[N]v.type`, `*v.type`?
+    /// Returns the token the type starts with.
+    fn descriptor_type_ahead(
+        t0: &Token,
+        t1: &Token,
+        t2: &Token,
+        t3: &Token,
+        t4: &Token,
+        t5: &Token,
+        var: &str,
+    ) -> Option<TokenKind> {
+        let is_read = |name: &Token, dot: &Token, ty: &Token| {
+            matches!(&name.kind, TokenKind::Ident(n) if n == var)
+                && matches!(dot.kind, TokenKind::Dot)
+                && matches!(ty.kind, TokenKind::KwType)
+        };
+        if is_read(t0, t1, t2) {
+            return Some(TokenKind::Ident(var.to_string()));
+        }
+        if matches!(t0.kind, TokenKind::LBracket) && matches!(t1.kind, TokenKind::RBracket) && is_read(t2, t3, t4) {
+            return Some(TokenKind::LBracket);
+        }
+        if matches!(t0.kind, TokenKind::LBracket) && matches!(t1.kind, TokenKind::Int(_)) && matches!(t2.kind, TokenKind::RBracket) && is_read(t3, t4, t5) {
+            return Some(TokenKind::LBracket);
+        }
+        if matches!(t0.kind, TokenKind::Star) && is_read(t1, t2, t3) {
+            return Some(TokenKind::Star);
+        }
+        None
+    }
+
+    /// D525: `T in v.attrs` in a projection is a read of the descriptor, not
+    /// the call of `contains` the membership operator becomes elsewhere. The
+    /// block that operator makes (`let r = v.attrs.contains(T); r`) is
+    /// replaced, in the forms of a condition and of a value, by one call of
+    /// two arguments that names the read; the specialization answers it.
+    fn lift_memberships(expr: Expr) -> Expr {
+        fn re(e: &Expr, kind: ExprKind) -> Expr {
+            Expr { kind, span: e.span, id: e.id, debug_only: e.debug_only }
+        }
+        fn tail_of(e: &Expr) -> Option<&str> {
+            match &e.kind {
+                ExprKind::Ident(n) => Some(n),
+                ExprKind::Unary { op: UnOp::Not, operand } => tail_of(operand),
+                _ => None,
+            }
+        }
+        if let ExprKind::Block(block) = &expr.kind {
+            let negative = matches!(block.trailing.as_deref().map(|t| &t.kind), Some(ExprKind::Unary { op: UnOp::Not, .. }));
+            let read = match (block.stmts.as_slice(), block.trailing.as_deref()) {
+                ([Stmt::Let(ld)], Some(tail)) => match (&ld.pattern, &ld.value.kind) {
+                    (Pattern::Ident { name, .. }, ExprKind::Call { func, args, trailing: None })
+                        if name.starts_with("__membership_result_")
+                            && tail_of(tail) == Some(name.as_str())
+                            && matches!(&func.kind, ExprKind::Member { name, .. } if name == "contains")
+                            && matches!(args.as_slice(), [CallArg::Item(_)]) =>
+                    {
+                        let [CallArg::Item(key)] = args.as_slice() else { unreachable!() };
+                        let ExprKind::Member { obj, .. } = &func.kind else { unreachable!() };
+                        Some((key.clone(), (**obj).clone()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((key, attrs)) = read {
+                let marker = if negative { crate::ast::FIELD_NOT_MEMBERSHIP_READ } else { crate::ast::FIELD_MEMBERSHIP_READ };
+                return re(&expr, ExprKind::Call {
+                    func: Box::new(re(&expr, ExprKind::Ident(marker.to_string()))),
+                    args: vec![CallArg::Item(key), CallArg::Item(attrs)],
+                    trailing: None,
+                });
+            }
+        }
+        let kind = match &expr.kind {
+            ExprKind::Binary { op, left, right } => ExprKind::Binary {
+                op: *op,
+                left: Box::new(Self::lift_memberships((**left).clone())),
+                right: Box::new(Self::lift_memberships((**right).clone())),
+            },
+            ExprKind::Unary { op, operand } => ExprKind::Unary { op: *op, operand: Box::new(Self::lift_memberships((**operand).clone())) },
+            ExprKind::Member { obj, name } => {
+                ExprKind::Member { obj: Box::new(Self::lift_memberships((**obj).clone())), name: name.clone() }
+            }
+            ExprKind::Index { obj, index } => ExprKind::Index {
+                obj: Box::new(Self::lift_memberships((**obj).clone())),
+                index: Box::new(Self::lift_memberships((**index).clone())),
+            },
+            ExprKind::Call { func, args, trailing } => ExprKind::Call {
+                func: Box::new(Self::lift_memberships((**func).clone())),
+                args: args.iter().map(|a| match a {
+                    CallArg::Item(e) => CallArg::Item(Self::lift_memberships(e.clone())),
+                    CallArg::Spread(e) => CallArg::Spread(Self::lift_memberships(e.clone())),
+                    CallArg::Named { name, value } => {
+                        CallArg::Named { name: name.clone(), value: Self::lift_memberships((value).clone()) }
+                    }
+                }).collect(),
+                trailing: trailing.clone(),
+            },
+            ExprKind::TupleLit(items) => ExprKind::TupleLit(items.iter().cloned().map(Self::lift_memberships).collect()),
+            ExprKind::RecordLit { type_name, fields, inferred_map_v, inferred_target_type } => ExprKind::RecordLit {
+                type_name: type_name.clone(),
+                fields: fields.iter().map(|f| crate::ast::RecordLitField {
+                    value: f.value.as_ref().map(|v| Self::lift_memberships(v.clone())),
+                    ..f.clone()
+                }).collect(),
+                inferred_map_v: inferred_map_v.clone(),
+                inferred_target_type: inferred_target_type.clone(),
+            },
+            _ => return expr,
+        };
+        re(&expr, kind)
+    }
+
+    /// The separator after a member of a projection block: the ones of a record body.
+    fn skip_member_separator(&mut self) -> Result<(), Diagnostic> {
+        if self.eat(&TokenKind::Comma).is_some() {
+            self.skip_newlines();
+        } else if matches!(self.peek().kind, TokenKind::Newline | TokenKind::Semicolon | TokenKind::RBrace) {
+            self.skip_newlines();
+        } else {
+            let sp = self.peek().span;
+            return Err(Diagnostic::new(
+                "[E_RECORD_FIELD_MISSING_SEPARATOR] projected members on the same line must be separated by a \
+                 comma; add `,` after the member, or move the next one to a new line".to_string(),
+                sp,
+            ));
+        }
+        Ok(())
+    }
 
     /// Plan 172.3 (D310): parse `Member1 | Member2 | …` after the `set` kind-token.
     /// Члены — TypeRef'ы (конкретные типы по идентичности). Минимум один член.
@@ -9004,6 +9340,28 @@ impl Parser {
         self.expect(&TokenKind::LBracket)?;
         let mut args = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBracket) {
+            // D525: `Src[T, v.type]` names the type of the field `v` stands for.
+            if let TokenKind::Ident(v) = &self.peek().kind.clone() {
+                if self.iteration_vars.iter().any(|w| w == v)
+                    && matches!(self.peek_at(1).kind, TokenKind::Dot)
+                    // `type` is a keyword of its own; it is the one property a type names.
+                    && matches!(self.peek_at(2).kind, TokenKind::Ident(_) | TokenKind::KwType)
+                {
+                    let start = self.bump().span;
+                    self.bump();
+                    let prop = match self.peek().kind.clone() {
+                        TokenKind::Ident(p) => p,
+                        _ => "type".to_string(),
+                    };
+                    let end = self.bump().span;
+                    args.push(TypeRef::Named { path: vec![v.clone(), prop], generics: Vec::new(), span: start.merge(end) });
+                    self.merge_row_arg(&mut args)?;
+                    if self.eat(&TokenKind::Comma).is_none() {
+                        break;
+                    }
+                    continue;
+                }
+            }
             args.push(self.parse_type()?);
             // Plan 103.9 (D174): `T consume` — consume-typed generic arg.
             // e.g. `Option[MutexGuard consume]`. Eat the suffix qualifier.
@@ -12266,6 +12624,26 @@ impl Parser {
         start: Span,
     ) -> Result<Expr, Diagnostic> {
         self.expect(&TokenKind::LBrace)?;
+        let (fields, end) = self.parse_record_lit_fields()?;
+        Ok(Expr::new(
+            ExprKind::RecordLit {
+                type_name: if path.is_empty() { None } else { Some(path) },
+                fields,
+                // Plan 52 Ф.10: заполняется type-checker'ом (MapLitAnnotator)
+                // если запись стоит в позиции #from_fields-типа.
+                inferred_map_v: None,
+                // D450 (реестр 221.1 №503): заполняется той же точкой,
+                // что и `inferred_map_v` — см. `MapLitAnnotator`.
+                inferred_target_type: None,
+            },
+            start.merge(end),
+        ))
+    }
+
+    /// The fields of a record literal, up to the closing brace, which is
+    /// eaten. D525: also the body of `Type[Args] { … }` written as the value
+    /// of a projected member.
+    fn parse_record_lit_fields(&mut self) -> Result<(Vec<RecordLitField>, Span), Diagnostic> {
         let mut fields = Vec::new();
         let mut saw_spread = false;
         self.skip_newlines();
@@ -12336,19 +12714,7 @@ impl Parser {
             }
         }
         let end = self.expect(&TokenKind::RBrace)?.span;
-        Ok(Expr::new(
-            ExprKind::RecordLit {
-                type_name: if path.is_empty() { None } else { Some(path) },
-                fields,
-                // Plan 52 Ф.10: заполняется type-checker'ом (MapLitAnnotator)
-                // если запись стоит в позиции #from_fields-типа.
-                inferred_map_v: None,
-                // D450 (реестр 221.1 №503): заполняется той же точкой,
-                // что и `inferred_map_v` — см. `MapLitAnnotator`.
-                inferred_target_type: None,
-            },
-            start.merge(end),
-        ))
+        Ok((fields, end))
     }
 
     /// Парсит `[...]` — array-литерал (D27/D38) ИЛИ map-литерал (D108).

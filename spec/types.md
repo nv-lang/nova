@@ -508,6 +508,57 @@ check this pointer lifetime.
 
 For a read-only array `a` of type `[2]int`, `ro p *mut int = a.ptr()` is invalid (`E_POINTER_MUT_FROM_RO_SOURCE`). A type annotation cannot grant write access.
 
+### Static field iteration
+
+[D525](decisions/02-types.md#current-d525) — A named record family specializes on the nominal owner. Two packages importing the same family and owner share one type. Two fields of the same type keep distinct declaration identities even when their projected values have the same type. A name that a projected member shares with another member of the composition is refused; two ordinary fields follow the rules of records. Visibility is checked from the family declaration. The effective wire name and skip flag come from the serializer. The integrator accepted the draft on 2026-12-25. Oracle implementation and release approval are separate steps.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d525_family_example.nv -->
+
+```nova
+module standalone.d525_family_example
+
+#attr(field)
+type Ui { hidden bool = false }
+
+type Task {
+    #ui(hidden: false)
+    title str
+    #serde(rename: "nextLabel")
+    next_label str
+    #serde(skip)
+    note str
+}
+
+type Fields[T] value {
+    for f in T {
+        if !f.serde.skip {
+            ro f str = f.serde.name
+        }
+    }
+}
+
+type Marked[T] value {
+    for f in T {
+        if Ui in f.attrs {
+            ro f bool = f.ui.hidden
+        }
+    }
+}
+
+fn main() Io -> () {
+    ro keys Fields[Task] = Fields {}
+    ro flags Marked[Task] = Marked {}
+    assert(!flags.title)
+    println("${keys.title} ${keys.next_label}")
+}
+```
+
+Expected output.
+
+```text
+title nextLabel
+```
+
 ## Collection literals
 
 Inside square brackets list elements `[a, b]` or pairs

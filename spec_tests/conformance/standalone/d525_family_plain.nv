@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT wire: title|nextLabel
+// D525 section 2: a record family without type parameters. One member per
+// accessible field of the source, in the order of the source, between the
+// ordinary members; the wire name is the one the serializer computes.
+module standalone.d525_family_plain
+
+type Task {
+    title str
+    #serde(rename: "nextLabel")
+    next_label str
+    #serde(skip)
+    secret str
+}
+
+type Mirror {
+    head int = 0
+    for f in Task {
+        if !f.serde.skip {
+            ro f str = f.serde.name
+        }
+    }
+    tail str = ""
+}
+
+fn main() -> () {
+    ro m Mirror = { head: 1, tail: "" }
+    println("wire: ${m.title}|${m.next_label}")
+}

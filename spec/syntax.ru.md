@@ -1896,6 +1896,57 @@ true
 [D481](decisions/03-syntax.md#current-d481).
 [Проверка экранирования символов](../spec_tests/conformance/standalone/d481_char_escapes.nv).
 
+### Статический перебор полей
+
+[D525](decisions/02-types.md#current-d525) — В объявлении записи `for field in T` перебирает поля во время компиляции. Каждое исходное поле даёт не более одного члена с тем же именем, и порождённый член не носит имени другого члена состава: оба случая — `E_FIELD_PROJECTION_MULTIPLE`. Переменная доступна лишь внутри цикла. Чистое статическое условие типа bool позволяет исключить поле. Здесь впервые доступно чтение атрибутов поля по [D520](decisions/03-syntax.md#current-d520). Интегратор принял проект 2026-12-25. Реализация в Oracle и решение о выпуске остаются отдельными этапами.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d525_family_example.nv -->
+
+```nova
+module standalone.d525_family_example
+
+#attr(field)
+type Ui { hidden bool = false }
+
+type Task {
+    #ui(hidden: false)
+    title str
+    #serde(rename: "nextLabel")
+    next_label str
+    #serde(skip)
+    note str
+}
+
+type Fields[T] value {
+    for f in T {
+        if !f.serde.skip {
+            ro f str = f.serde.name
+        }
+    }
+}
+
+type Marked[T] value {
+    for f in T {
+        if Ui in f.attrs {
+            ro f bool = f.ui.hidden
+        }
+    }
+}
+
+fn main() Io -> () {
+    ro keys Fields[Task] = Fields {}
+    ro flags Marked[Task] = Marked {}
+    assert(!flags.title)
+    println("${keys.title} ${keys.next_label}")
+}
+```
+
+Ожидаемый вывод программы.
+
+```text
+title nextLabel
+```
+
 ## Видимость и объявления модуля
 
 Другой модуль может вызвать `answer`. Вспомогательная функция `twice` доступна только в этом модуле.

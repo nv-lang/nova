@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_ITERATION_SOURCE
+module neg.d525_source
+
+type Task { title str }
+
+type Copy[T] {
+    // nova:expect E_FIELD_ITERATION_SOURCE -- A scalar cannot supply a record layout.
+    for f in T {
+        f
+    }
+}
+fn bad(x Copy[int]) -> () {}
+fn main() -> () {}

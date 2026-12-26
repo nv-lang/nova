@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_DESCRIPTOR_SCOPE
+// D525 section 2 item 3: in a type the descriptor is read as `f.type` and as
+// nothing else -- not bare, not nested in a type argument, a tuple or a
+// pointer. The name of a field is a value.
+module neg.d525_descriptor_in_type
+
+type Source {
+    number int = 17
+}
+
+type Holder[V] value {
+    value V
+}
+
+type Pair[A, B] value {
+    a A
+    b B
+}
+
+type ByName[T] value {
+    for f in T {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- D525 section 2 item 3: `f.name` is the name of the field, a value; of the descriptor only `f.type` is a type
+        ro f f.name
+    }
+}
+
+type Nested[T] value {
+    for f in T {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- D525 section 2 item 3: `f.bogus` is no property of the descriptor, and in a type argument too
+        ro f Holder[f.bogus]
+    }
+}
+
+type InTuple[T] value {
+    for f in T {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- D525 section 2 item 3: `f.serde.skip` is a value; inside a tuple type it is still not a type
+        ro f (int, f.serde.skip)
+    }
+}
+
+type InPair[T] value {
+    for f in T {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- D525 section 2 item 3: the second type argument is judged like the first
+        ro f Pair[int, f.name]
+    }
+}
+
+type UnderPointer[T] value {
+    for f in T {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- D525 section 2 item 3: the pointee of a pointer is a type position too
+        ro f *f.ui
+    }
+}
+
+fn take(a ByName[Source], b Nested[Source], c InTuple[Source], d InPair[Source], e UnderPointer[Source]) -> () {}
+
+fn main() -> () {}

@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D525 section 1: a library declares the families; the compiler knows none of
+// their names. `Fields` is the example of the decision, the others read the
+// attributes of D520 section 4 through a field descriptor.
+module d525_support.columns
+
+import spec_tests.conformance.d520_support.ui.{Ui}
+import spec_tests.conformance.d525_support.note.{Note}
+
+export type RowField[O, V] value {
+    source str
+    wire str
+}
+
+export type Fields[T] value {
+    for field in T {
+        if !field.serde.skip {
+            ro field RowField[T, field.type] = {
+                source: field.name,
+                wire: field.serde.name
+            }
+        }
+    }
+}
+
+export type Present[T] value {
+    for field in T {
+        ro field bool = Ui in field.attrs
+    }
+}
+
+export type Values[T] value {
+    for field in T {
+        ro field Option[Ui] = field.attrs[Ui]
+    }
+}
+
+export type Defaults[T] value {
+    for field in T {
+        ro field Ui = field.ui
+    }
+}
+
+export type Labels[T] value {
+    for field in T {
+        ro field str = field.ui.label
+    }
+}
+
+export type Notes[T] value {
+    for field in T {
+        ro field []Note = field.attrs.all[Note]()
+    }
+}
+
+export type OfAttribute[A] value {
+    for field in Task2 {
+        ro field bool = A in field.attrs
+    }
+}
+
+export type Task2 {
+    #ui
+    title str
+}
