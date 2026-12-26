@@ -91,9 +91,9 @@ test "an OVERLOADED static method of the program is narrowed by the argument typ
     // declared types) and its C name. A static method of the PROGRAM's type is
     // ours, not the shell's (`c_name_door.nv`: StaticMethod is the shell's
     // role only for a type that is not the program's): every overload is
-    // `novac_fn_<name>__<param>__to_<ret>`, none bare (measured, mix st00).
-    assert(c.contains("novac_fn_row__nova_int__to_nova_int("), c)
-    assert(c.contains("novac_fn_row__nova_str__to_nova_str("), c)
+    // `novac_static_<length>_<owner>_<name>__<param>__to_<ret>`, none bare (measured, mix st00).
+    assert(c.contains("novac_static_2_Tb_row__nova_int__to_nova_int("), c)
+    assert(c.contains("novac_static_2_Tb_row__nova_str__to_nova_str("), c)
 }
 
 test "an OVERLOADED static method of the program is narrowed by the argument type, str declared first -- not by order (D84)" {
@@ -102,8 +102,8 @@ test "an OVERLOADED static method of the program is narrowed by the argument typ
     ro defs = "type Tb { n int }\nfn Tb.row(s str) -> int => 0\nfn Tb.row(h int) -> str => \"()\"\n"
     ro (good, c) = compile_to_c("${defs}fn main() {\n ro a str = Tb.row(7)\n ro b int = Tb.row(\"x\")\n println(a)\n println(b)\n}", std_decls())
     assert(good.len() == 0, messages(good))
-    assert(c.contains("novac_fn_row__nova_int__to_nova_str("), c)
-    assert(c.contains("novac_fn_row__nova_str__to_nova_int("), c)
+    assert(c.contains("novac_static_2_Tb_row__nova_int__to_nova_str("), c)
+    assert(c.contains("novac_static_2_Tb_row__nova_str__to_nova_int("), c)
 }
 
 test "a HANDED overloaded static method: both rows are chosen, and the body of one calls the other" {
@@ -402,4 +402,25 @@ test "static type arguments stop at the line boundary after a cast" {
     ro src = "fn pick(ok bool) -> []int {\n if ok {\n ro n = 7 as int\n [n]\n } else {\n [8 as int]\n }\n}\nfn main() { ro xs = pick(true) }"
     ro (ds, c) = compile_to_c(src, std)
     assert(ds.len() == 0 && c != "", messages(ds))
+}
+
+test "static calls with identical signatures keep their declaring type" {
+    ro defs = "type Aa { n int }\ntype Bb { n int }\nfn Aa.size() -> int => 1\nfn Bb.size() -> int => 2\n"
+    ro (ds, c) = compile_to_c("${defs}fn main() {\n println(Aa.size())\n println(Bb.size())\n}", std_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("novac_static_2_Aa_size__to_nova_int()"), c)
+    assert(c.contains("novac_static_2_Bb_size__to_nova_int()"), c)
+}
+
+test "the entry point has no static owner" {
+    ro record = "type Aa { n int }\n"
+    ro method = "fn Aa.main() -> int => 7\n"
+    ro entry = "fn main() { println(Aa.main()) }\n"
+    for decls in []str.of("${method}${entry}", "${entry}${method}") {
+        ro (ds, c) = compile_to_c("${record}${decls}", std_decls())
+        assert(ds.len() == 0, messages(ds))
+        ro (_, body) = c.split_once("static nova_unit nova_fn_main_impl(void) {") ?? ("", "")
+        ro (entry_body, _) = body.split_once("\n}") ?? ("", "")
+        assert(entry_body.contains("novac_static_2_Aa_main__to_nova_int()"), c)
+    }
 }

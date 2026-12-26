@@ -57,7 +57,7 @@ fn Checker @bad_owner_header(d Node, attr []Node, clash bool) -> Option[str] {
         ro fd = @ctx.fns.rows[r]
         ro args = attr_arg_names(attr)
         if attr_kids_name(attr, "os_thread") {
-            if fd.name == ENTRY_FN && !fd.has_recv { return Some("main cannot be an `#os_thread` entry") }
+            if @ctx.fns.is_entry_row(row) { return Some("main cannot be an `#os_thread` entry") }
             if fd.extern_c || clash || args.len() != 0 {
                 return Some("`#os_thread` requires a Nova body without `#blocking` or `#realtime`")
             }

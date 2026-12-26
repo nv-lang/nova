@@ -36,7 +36,8 @@ import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{TypeKind, OPTION_SUM, RESULT_SUM, option_variant}
 import ../sem.{CalleeTarget, VariantRow, raw_vrow, decl_of_ty, decl_index_of_ty, identity_slots, ArgSpec}
 import ../sem.{program_result}
-import ../sem.{FnRow, raw_row, bind_slots, call_arg_at, expr_leaf_name, is_arg_node, c_struct}
+import ../sem.{c_name_of_program_type}
+import ../sem.{FnRow, raw_row, bind_slots, call_arg_at, expr_leaf_name, is_arg_node, c_struct, c_maker}
 import ../sem.{variant_sum_count, branch_children, call_callee_text, arg_expr_of}
 
 /// A bare variant of a generic sum with nothing around it to say which
@@ -76,6 +77,30 @@ fn Checker @variant_sum_is_generic(v VariantRow) -> bool {
     decl_of_ty(@ctx, vd.sum_id).tparam_cnt > 0
 }
 
+/// A shell maker can construct its variant even when this unit only has
+/// the sum's forward declaration.
+fn Checker @variant_needs_sum_body(v VariantRow) -> bool {
+    ro vd = @ctx.variant_rows[raw_vrow(v)]
+    ro maker = c_maker(@ctx, v)
+    if @ctx.interop.carries(maker) {
+        return !@ctx.interop.has(maker) || missing_inline_sum_body(@ctx, vd.sum_id).is_some()
+    }
+    if @variant_sum_is_generic(v) { return missing_inline_sum_body(@ctx, vd.sum_id).is_some() }
+    ro i = decl_index_of_ty(@ctx, vd.sum_id)
+    if i < 0 || i >= @ctx.foreign_types_cnt || c_name_of_program_type(@ctx, vd.sum_id) { return false }
+    @ctx.c_name_body_defined(c_struct(@ctx, vd.sum_id)) || !@ctx.fields.rebuildable[i]
+}
+
+const VARIANT_LAYOUT_MSG = "variant construction requires a complete sum layout (E2-b)"
+
+/// Report a missing maker at the head of either constructor form.
+fn Checker mut @report_if_variant_maker_missing(kids []Node, v VariantRow) -> bool {
+    if !@variant_needs_sum_body(v) { return false }
+    ro vd = @ctx.variant_rows[raw_vrow(v)]
+    @report_first_leaf_of(kids, no_shell_instance_msg("sum", vd.name, VARIANT_LAYOUT_MSG))
+    true
+}
+
 /// `V(x, ...)` for a variant `v` resolved by name: type the arguments (the
 /// tail's expectation stops at the call; each PAYLOAD argument meets its own
 /// slot's declared type, D55), then record the decision. A non-generic sum's
@@ -84,6 +109,7 @@ fn Checker @variant_sum_is_generic(v VariantRow) -> bool {
 fn Checker mut @type_variant_call(e Node, kids []Node, v VariantRow) -> () {
     // SILENT-OK: the door just refused by the payload type's name, and the walk stops.
     if @refused_lost_payload(kids, v) { return }
+    if @report_if_variant_maker_missing(kids, v) { return }
     ro vbefore = @out.len()
     // The tail's expectation does not reach INTO a call: `f(None)` in a tail
     // is not the fn's own return.
@@ -266,6 +292,10 @@ fn Checker @expects_sum(sum_id TyId) -> bool {
 /// no expectation the form is refused by its cause, not typed by a guess.
 fn Checker mut @type_bare_variant_value(e Node, t Token, v VariantRow) -> () {
     ro vd = @ctx.variant_rows[raw_vrow(v)]
+    if @variant_needs_sum_body(v) {
+        @refuse(t, no_shell_instance_msg("sum", vd.name, VARIANT_LAYOUT_MSG))
+        return
+    }
     if vd.payload_cnt != 0 {
         @refuse(t, VARIANT_VALUE_NEEDS_ARGS_MSG)
         return

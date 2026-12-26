@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D186, D341 and the standard D438 declarations.
+// Role: shared names for checking and generating derived methods.
+// Used by: sem and check before checking the generated bodies.
+// Guarded by: nova test novac/src/pipeline.
+
+module novac.builtins
+
+/// Spellings shared by contract verification and method synthesis.
+export type DeriveNames value {
+    impl_attr str /// Standard spelling of impl.
+    serialize_method str /// Standard spelling of serialize.
+    reflect_proto str /// Standard spelling of Reflect.
+    reflect_method str /// Standard spelling of reflect.
+    shape str /// Standard spelling of TypeShape.
+    home str /// Standard spelling of std.reflect.
+    repr_name str /// Standard spelling of SumRepr.
+    record_case str /// Standard spelling of Record.
+    sum_case str /// Standard spelling of Sum.
+    ref_case str /// Standard spelling of Ref.
+    str_case str /// Standard spelling of Str.
+    int_case str /// Standard spelling of Int.
+    float_case str /// Standard spelling of Float.
+    bool_case str /// Standard spelling of Bool.
+    unit_case str /// Standard spelling of Unit.
+    arr_case str /// Standard spelling of Arr.
+    opt_case str /// Standard spelling of Opt.
+    opaque_case str /// Standard spelling of Opaque.
+    external_case str /// Standard spelling of External.
+    tag_case str /// Standard spelling of Tagged.
+    content_case str /// Standard spelling of TaggedContent.
+    untagged_case str /// Standard spelling of Untagged.
+}
+
+/// The semantic and generated views must use the same contract.
+#realtime nogc
+export fn derive_names() -> DeriveNames => {
+    impl_attr: "impl",
+    serialize_method: "serialize",
+    reflect_proto: "Reflect",
+    reflect_method: "reflect",
+    shape: "TypeShape",
+    home: "std.reflect",
+    repr_name: "SumRepr",
+    record_case: "Record",
+    sum_case: "Sum",
+    ref_case: "Ref",
+    str_case: "Str",
+    int_case: "Int",
+    float_case: "Float",
+    bool_case: "Bool",
+    unit_case: "Unit",
+    arr_case: "Arr",
+    opt_case: "Opt",
+    opaque_case: "Opaque",
+    external_case: "External",
+    tag_case: "Tagged",
+    content_case: "TaggedContent",
+    untagged_case: "Untagged"
+}

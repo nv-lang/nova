@@ -530,9 +530,6 @@ export const EQUAL_PROTO = "Equal"
 /// record or a sum into a SYNTHESIZED `@serialize[S Serializer]`.
 export const SERIALIZE_PROTO = "Serialize"
 
-/// The method `Serialize` requires and the synthesis writes (D341).
-export const SERIALIZE_METHOD = "serialize"
-
 /// The D341 static protocol used by record synthesis.
 export const DESERIALIZE_PROTO = "Deserialize"
 
@@ -589,11 +586,6 @@ export fn is_derived_proto(proto str, auto_hash bool = false) -> bool =>
     proto == HASH_PROTO || (!auto_hash && (proto == EQUAL_PROTO || proto == "Clone" || proto == "Compare" ||
     proto == DISPLAY_PROTO || proto == "Debug" || proto == SERIALIZE_PROTO || proto == DESERIALIZE_PROTO))
 
-/// The `#impl(P1 + P2 + ...)` attribute (D186): the type author's explicit
-/// opt-in that the type implements those protocols. Structural conformance is
-/// NOT enough for a bare `${x}` -- at least one of (type author, use site) must
-/// say so out loud, and this attribute is how the author does.
-export const IMPL_ATTR = "impl"
 /// `#share` -- the author vouches that a value of this type may be aliased
 /// for MUTATION from another fiber (06-concurrency.md:7383, audited vouch):
 /// the sync primitives of std carry it (`Atomic*`, `Mutex`, ...).

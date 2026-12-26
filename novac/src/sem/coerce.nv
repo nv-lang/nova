@@ -25,7 +25,7 @@
 module novac.sem
 
 import ../tree.{Node, NodeId, NodeKind}
-import ../builtins.{COERCE_ATTR, IMPL_ATTR, SHARE_ATTR, TypeKind}
+import ../builtins.{COERCE_ATTR, derive_names, SHARE_ATTR, TypeKind}
 import ../lex.{TokenKind}
 import ../types.{TyId, is_ty}
 
@@ -271,7 +271,7 @@ fn impl_protocols_before(kids []Node, id NodeId) -> []str {
     for c in kids {
         if c.kind_of() == NodeKind.AttrDecl {
             ro ch = branch_children(c)
-            if attr_kids_name(ch, IMPL_ATTR) {
+            if attr_kids_name(ch, derive_names().impl_attr) {
                 pending = attr_arg_names(ch)
             } else {
                 // Some other attribute: it marks this declaration, but not with

@@ -466,7 +466,7 @@ fn result_part_ready(ctx Ctx, t TyId, nested bool) -> bool {
     ro td = decl_of_ty(ctx, t)
     if td.tparam_cnt != 0 || (nested && (td.must_consume || td.copy_pinned)) { return false }
     if c_name_of_program_type(ctx, t) { return true }
-    if k == TypeKind.TkSum && ctx.interop.carries(c_struct(ctx, t)) { return false }
+    if k == TypeKind.TkSum && ctx.c_name_body_defined(c_struct(ctx, t)) { return false }
     ro i = decl_index_of_ty(ctx, t)
     ctx.c_name_body_defined(c_struct(ctx, t)) ||
         (i >= 0 && i < ctx.fields.portable.len() && ctx.fields.portable[i])
@@ -584,24 +584,29 @@ fn Ctx @portable_sum(i int) -> bool {
     ro td = @types[i]
     ro t = td.ty_id
     if !is_ty(t) || td.tparam_cnt != 0 || td.must_consume || td.copy_pinned { return false }
-    if c_name_of_program_type(@, t) || @interop.carries(c_struct(@, t)) { return false }
-    if @interop.carries(c_tag_enum(@, t)) { return false }
+    if c_name_of_program_type(@, t) || @c_name_body_defined(c_struct(@, t)) { return false }
+    ro shell_tags = @interop.carries(c_tag_enum(@, t))
     ro span = variant_range_of(td) ?? (no_vrow(), 0)
     mut has_payload = false
     for v in raw_vrow(span.0)..raw_vrow(span.0) + span.1 {
         ro vd = @variant_rows[v]
-        if vd.lost_type != "" || @interop.carries(c_tag(@, VariantRow(v))) { return false }
-        if @interop.carries(c_maker(@, VariantRow(v))) { return false }
+        if vd.lost_type != "" || shell_tags != @interop.carries(c_tag(@, VariantRow(v))) { return false }
         for j in 0..vd.payload_cnt {
             ro part = @payload_types[vd.payload_off + j]
             if !is_ty(part) { return false }
             if @tys.kind_of(part) == TypeKind.TkSum {
+                if part == t {
+                    has_payload = true
+                    continue
+                }
                 ro dep = decl_index_of_ty(@, part)
                 if dep < 0 || dep >= @fields.portable.len() { return false }
                 ro child = @types[dep]
                 if child.share || child.must_consume || child.copy_pinned || child.tparam_cnt != 0 { return false }
                 if !@fields.portable[dep] && !@c_name_body_defined(c_struct(@, part)) { return false }
-            } else if @tys.kind_of(part) != TypeKind.TkPrim || is_any_ty(@tys, part) || is_never_ty(@tys, part) {
+            } else if @tys.kind_of(part) == TypeKind.TkPrim {
+                if is_any_ty(@tys, part) || is_never_ty(@tys, part) { return false }
+            } else if !foreign_storage_known(@, part) {
                 return false
             }
             has_payload = true

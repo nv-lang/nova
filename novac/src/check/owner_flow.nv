@@ -6,7 +6,7 @@
 module novac.check
 
 import ../names.{NameTable, NamespaceId}
-import ../builtins.{PRINT_FN, PRINT_PIECE_FN, is_print_fn, PANIC_FN, ENTRY_FN, CANCEL_TOKEN_TYPE, EMPTY_CTOR}
+import ../builtins.{PRINT_FN, PRINT_PIECE_FN, is_print_fn, PANIC_FN, CANCEL_TOKEN_TYPE, EMPTY_CTOR}
 import ../tree.{Node, NodeKind}
 import ../builtins.{RECV_BINDING}
 import ../types.{TyId, no_ty, is_ty}
@@ -467,7 +467,7 @@ fn Checker mut @owner_proof(decls []Node) -> bool {
                     if use_name == "" || @ctx.fns.params[fd.param_off + j].name != use_name { continue }
                     use_at = j
                 }
-                root = if fd.name == ENTRY_FN && !fd.has_recv { fl.funcs.len() } else { root }
+                root = if @ctx.fns.is_entry_row(row) { fl.funcs.len() } else { root }
                 fl.complete = fl.complete && fd.tparam_cnt == 0 && @has_selected_fn(row)
                 fl.by_row[r] = fl.funcs.len()
                 if !fd.has_recv {

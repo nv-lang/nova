@@ -20,7 +20,7 @@ import ../names.{DeclId, NameTable, NamespaceId, raw_decl}
 import ../builtins.{BLOCKING_ATTR, caller_loc_name}
 import ../tree.{Node, NodeKind}
 import ../builtins.{COERCE_ATTR, REALTIME_ATTR}
-import ../builtins.{IMPL_ATTR, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
+import ../builtins.{derive_names, DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO}
 import ../resolve.{mode_word}
 import ../builtins.{is_derived_proto, DESERIALIZE_PROTO}
 import ../builtins.{TypeKind, SLICE_HEAD, UNIT_TYPE_NAME}
@@ -101,13 +101,13 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
         @pool_attrs.push(attr)
     } else if attr_kids_name(children, COERCE_ATTR) {
         // The pair attribute: the collector owns it.
-    } else if attr_kids_name(children, IMPL_ATTR)
-              && !attr_has_args(children, IMPL_ATTR) {
+    } else if attr_kids_name(children, derive_names().impl_attr)
+              && !attr_has_args(children, derive_names().impl_attr) {
         // `#impl()` or a bare `#impl` -- a LANGUAGE error since
         // the D186 amendment, so the door is `@reject_*`: the
         // form does not exist, as opposed to "not read yet".
         @reject_first_leaf_of(children, IMPL_NO_PROTOCOLS_MSG)
-    } else if attr_kids_name(children, IMPL_ATTR)
+    } else if attr_kids_name(children, derive_names().impl_attr)
               && !impl_has_type_args(children)
               && attr_args_among(children, []str.of(DISPLAY_PROTO, EQUAL_PROTO, SERIALIZE_PROTO)) {
         // `#impl(P)` (D186) -- the author's opt-in, READ ONLY FOR
@@ -136,7 +136,8 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
         // ONE DOOR, two texts: `#impl(P)` of a protocol the subset does not
         // derive yet is named by its cause and stage. Other attributes
         // keep the generic text.
-        @report_first_leaf_of(children, if attr_kids_name(children, IMPL_ATTR) { IMPL_DEFERRED_MSG } else { ATTR_MSG })
+        ro msg = if attr_kids_name(children, derive_names().impl_attr) { IMPL_DEFERRED_MSG } else { ATTR_MSG }
+        @report_first_leaf_of(children, msg)
     }
 }
 
@@ -149,7 +150,7 @@ fn Checker mut @judge_attr(attr Node, children []Node) -> () {
 /// to `@judge_attr`.
 fn Checker mut @impl_attr_judged(attr Node, next Node) -> bool {
     if attr.kind_of() != NodeKind.AttrDecl { return false }
-    if !attr_kids_name(branch_children(attr), IMPL_ATTR) { return false }
+    if !attr_kids_name(branch_children(attr), derive_names().impl_attr) { return false }
     // `#impl(P)` then `export fn T @m(..)`: the wrapper is no declaration of
     // its own, the method under it is what the attribute binds.
     if next.kind_of() == NodeKind.ExportDecl {
@@ -700,6 +701,7 @@ fn Checker mut @judge_fn_decl(n Node, children []Node) -> bool {
             return true
         }
         @judge_location_params(row, children)
+        @check_signature_storage(row, children)
     }
     // The row by NODE, the same door the emitter asks: the extern gate judges
     // the signature's TYPES off the row the collector registered (task 131).

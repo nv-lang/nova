@@ -82,7 +82,9 @@ fn Checker mut @type_is_test(e Node) -> () {
         // The sum half: the right side names one of THIS sum's variants, by
         // its last identifier (`Shape.Circle` or `Circle`).
         match variant_in_sum(@ctx, lt, type_ref_last_ident(rhs)) {
-            Some(_) => {
+            Some(vrow) => {
+                // SILENT-OK: matching_layout_missing reports the absent layout or tag.
+                if @matching_layout_missing(kids, lt, vrow) { return }
                 @record(e, @ctx.prims.bool_id)
             }
             None => @reject_first_leaf_of([]Node.of(rhs), IS_NOT_VARIANT_MSG)

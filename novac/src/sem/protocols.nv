@@ -29,7 +29,98 @@ import ../lex.{TokenKind}
 import ../diag.{ice}
 import ../builtins.{EQUAL_METHOD, TypeKind, SELF_TYPE, BYTE_TYPE, serde_cursor_ops}
 import ../builtins.{SLICE_HEAD, UNIT_TYPE_NAME, UNINIT_WORD, EQUAL_PROTO, DISPLAY_PROTO}
-import ../builtins.{SERIALIZE_METHOD, SERIALIZE_PROTO, DESERIALIZE_PROTO, RESULT_SUM}
+import ../builtins.{derive_names, SERIALIZE_PROTO, DESERIALIZE_PROTO, RESULT_SUM}
+
+/// Identify the standard static contract and the Record payload the derive constructs.
+fn reflect_contract(ctx Ctx, pd ProtoDef) -> bool {
+    ro api = derive_names()
+    ro home = if pd.home == "" { ctx.module_path } else { pd.home }
+    if pd.name != api.reflect_proto || (home != api.home && home != api.reflect_method) ||
+        pd.arity != 0 || pd.sig_cnt != 1 { return false }
+    ro sig = ctx.protos.sigs[pd.sig_off]
+    if !sig.is_static || sig.name != api.reflect_method || sig.param_cnt != 0 ||
+        !is_ty(sig.ret_id) || ctx.tys.kind_of(sig.ret_id) != TypeKind.TkSum { return false }
+    ro shape = if Some(id) = ctx.defs.exported_type(home, api.shape) { id } else { return false }
+    if ctx.tys.decl_head_of(sig.ret_id) != shape { return false }
+    for part in branch_children(ctx.protos.methods[pd.sig_off]) {
+        if part.kind_of() == NodeKind.EffectItem || part.kind_of() == NodeKind.Generics { return false }
+    }
+    if decl_ret_is_ro(branch_children(ctx.protos.methods[pd.sig_off])) { return false }
+    ro td = decl_of_ty(ctx, sig.ret_id)
+    ro variant_span = if Some(span) = variant_range_of(td) { span } else { return false }
+    ro (first, count) = variant_span
+    if td.tparam_cnt != 0 || count != 11 { return false }
+    ro record = ctx.variant_rows[raw_vrow(first)]
+    if variant_is_record(ctx, first) || record.indirect_payload ||
+        record.name != api.record_case || record.payload_cnt != 2 ||
+        ctx.payload_types[record.payload_off] != ctx.prims.str_id { return false }
+    ro fields = ctx.payload_types[record.payload_off + 1]
+    if !reflect_field_vector(ctx, fields, sig.ret_id) { return false }
+    ro sum = ctx.variant_rows[raw_vrow(first) + 1]
+    if variant_is_record(ctx, VariantRow(raw_vrow(first) + 1)) || sum.indirect_payload ||
+        sum.name != api.sum_case || sum.payload_cnt != 3 ||
+        ctx.payload_types[sum.payload_off] != ctx.prims.str_id ||
+        ctx.payload_types[sum.payload_off + 2] != fields { return false }
+    if !reflect_sum_repr(ctx, home, ctx.payload_types[sum.payload_off + 1]) { return false }
+    reflect_variant_tail(ctx, raw_vrow(first) + 2,
+        []str.of(api.ref_case, api.str_case, api.int_case, api.float_case,
+                 api.bool_case, api.unit_case, api.arr_case, api.opt_case, api.opaque_case),
+        []TyId.of(ctx.prims.str_id, no_ty(), no_ty(), no_ty(), no_ty(), no_ty(),
+                  sig.ret_id, sig.ret_id, ctx.prims.str_id))
+}
+
+/// Check the ordered unit and single-payload variants of the standard sums.
+fn reflect_variant_tail(ctx Ctx, first int, names []str, payloads []TyId) -> bool {
+    ro api = derive_names()
+    for i in 0..names.len() {
+        ro variant = ctx.variant_rows[first + i]
+        ro payload = payloads[i]
+        ro count = if is_ty(payload) { 1 } else { 0 }
+        ro recursive = names[i] == api.arr_case || names[i] == api.opt_case
+        if variant_is_record(ctx, VariantRow(first + i)) || variant.indirect_payload != recursive { return false }
+        if variant.name != names[i] || variant.payload_cnt != count { return false }
+        if count == 1 && ctx.payload_types[variant.payload_off] != payload { return false }
+    }
+    true
+}
+
+/// Verify all wire representations used by the standard sum.
+fn reflect_sum_repr(ctx Ctx, home str, t TyId) -> bool {
+    ro api = derive_names()
+    if !is_ty(t) || ctx.tys.kind_of(t) != TypeKind.TkSum { return false }
+    ro repr = if Some(id) = ctx.defs.exported_type(home, api.repr_name) { id } else { return false }
+    if ctx.tys.decl_head_of(t) != repr { return false }
+    ro td = decl_of_ty(ctx, t)
+    ro variant_span = if Some(span) = variant_range_of(td) { span } else { return false }
+    ro (first, count) = variant_span
+    if td.tparam_cnt != 0 || count != 4 { return false }
+    ro tagged = ctx.variant_rows[raw_vrow(first) + 2]
+    !variant_is_record(ctx, VariantRow(raw_vrow(first) + 2)) &&
+        !tagged.indirect_payload && tagged.name == api.content_case && tagged.payload_cnt == 2 &&
+        ctx.payload_types[tagged.payload_off] == ctx.prims.str_id &&
+        ctx.payload_types[tagged.payload_off + 1] == ctx.prims.str_id &&
+        reflect_variant_tail(ctx, raw_vrow(first) + 3, []str.of(api.untagged_case), []TyId.of(no_ty())) &&
+        reflect_variant_tail(ctx, raw_vrow(first), []str.of(api.external_case, api.tag_case),
+                             []TyId.of(no_ty(), ctx.prims.str_id))
+}
+
+/// Check the standard vector and the ordered name and shape pair.
+fn reflect_field_vector(ctx Ctx, fields TyId, shape TyId) -> bool {
+    if !is_ty(fields) || ctx.tys.kind_of(fields) != TypeKind.TkApp || ctx.tys.arg_count(fields) != 1 { return false }
+    ro vector = ctx.tys.decl_head_of(fields)
+    mut standard = false
+    for path in []str.of("collections.vec", "std.collections.vec") {
+        if Some(id) = ctx.defs.exported_type(path, SLICE_HEAD) {
+            standard = standard || id == vector
+        } else {
+            continue
+        }
+    }
+    if !standard { return false }
+    ro pair = ctx.tys.arg(fields, 0)
+    ctx.tys.kind_of(pair) == TypeKind.TkTuple && ctx.tys.arg_count(pair) == 2 &&
+        ctx.tys.arg(pair, 0) == ctx.prims.str_id && ctx.tys.arg(pair, 1) == shape
+}
 
 /// Preserve ordinary protocol names but reserve compiler gates for their defining modules.
 export fn synthesis_gate(ctx Ctx, home str, name str, handed Option[ProtoDef],
@@ -39,6 +130,12 @@ export fn synthesis_gate(ctx Ctx, home str, name str, handed Option[ProtoDef],
         ro ret = ctx.fns.rows[decoder_row].ret_id
         if !is_serde_result(ctx, ret) { return "" }
         return if serde_cursor_bound(ctx, FnRow(decoder_row), ctx.tys.arg(ret, 1)) { name } else { "" }
+    }
+    if name == derive_names().reflect_proto {
+        ro pd = if Some(row) = handed { row } else {
+            if Some(row) = ctx.protos.def_of(name, Some(home)) { row } else { return "" }
+        }
+        return if reflect_contract(ctx, pd) { name } else { "" }
     }
     if name == EQUAL_PROTO {
         ro selected = if Some(pd) = handed {
@@ -128,7 +225,7 @@ fn serialize_contract(ctx Ctx, pd ProtoDef) -> bool {
     ro home = if pd.home == "" { ctx.module_path } else { pd.home }
     if pd.name != SERIALIZE_PROTO || !serde_origin(ctx, pd) || pd.arity != 0 || pd.sig_cnt != 1 { return false }
     ro sig = ctx.protos.sigs[pd.sig_off]
-    if sig.is_static || sig.mode != ParamMode.ModeRo || sig.name != SERIALIZE_METHOD ||
+    if sig.is_static || sig.mode != ParamMode.ModeRo || sig.name != derive_names().serialize_method ||
         sig.param_cnt != 1 || ctx.protos.param_modes[sig.param_off] != ParamMode.ModeMut { return false }
     ro method = branch_children(ctx.protos.methods[pd.sig_off])
     if !serde_method_generics(method, "Serializer") { return false }
@@ -609,8 +706,11 @@ export fn ProtoTable @def_of(name str, home Option[str], own_only bool = false,
         ro item = @bound_items[idx]
         ro selected = @module_contract(item.home, item.original)
         ro pd = if Some(p) = selected { p } else {
-            if item.home != "encoding.serde" { return None }
-            @module_contract("std.encoding.serde", item.original)?
+            if item.home == "encoding.serde" {
+                @module_contract("std.encoding.serde", item.original)?
+            } else if item.home == derive_names().home {
+                @module_contract(derive_names().reflect_method, item.original)?
+            } else { return None }
         }
         if !pd.public { return None }
         return Some(pd)

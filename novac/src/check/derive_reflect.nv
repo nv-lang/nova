@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D438 and the sibling serde expansion.
+// Guarded by: nova test novac/src/pipeline/derive_reflect_test.nv.
+// Role: spell D438 static methods for concrete named records of scalars.
+// Used by: derive_serde.nv before the pipeline's second collect and check.
+
+module novac.check
+
+import ../builtins.{TypeKind, PrimFamily, derive_names}
+import ../sem.{Ctx, TypeDef, attr_arg_names, attr_kids_name, branch_children, decl_of_ty, field_range_of}
+import ../sem.{leaf_text, prim_row_of, raw_frow, raw_row, synthesis_gate}
+import ../resolve.{FnIndex}
+import ../tree.{Node, NodeKind}
+import ../types.{is_ty}
+
+
+/// Append Reflect methods to the same source and offset table as serde.
+fn append_reflect(ctx Ctx, index FnIndex, mut sb StringBuilder, mut starts []int,
+                  mut methods []str, mut protocols []str, mut owners []str) -> () {
+    ro api = derive_names()
+    mut imported = reflect_shape_imported(ctx)
+    ro qualify = !imported && (ctx.defs.declared_by_file(api.shape) || serde_name_taken(ctx, api.shape))
+    ro shape = if qualify { "${api.home}.${api.shape}" } else { api.shape }
+    mut selected = false
+    mut unsupported_attr = false
+    for decl in ctx.local_decls {
+        if decl.kind_of() == NodeKind.LeafNode { continue }
+        ro parts = branch_children(decl)
+        if decl.kind_of() == NodeKind.AttrDecl {
+            if attr_kids_name(parts, api.impl_attr) {
+                selected = reflect_opt_in(ctx, parts)
+            } else if !attr_kids_name(parts, "cfg") && !stable_doc_attr(parts) {
+                unsupported_attr = true
+            } else {
+                // Target and documentation attributes preserve the contract.
+            }
+            continue
+        }
+        ro gate = selected
+        selected = false
+        ro attributed = unsupported_attr
+        unsupported_attr = false
+        if !gate || attributed || decl.kind_of() != NodeKind.TypeDecl ||
+            parts.len() < 2 || !parts[1].is_ident() { continue }
+        ro t = if Some(id) = ctx.ty_of_name(leaf_text(parts[1])) { id } else { continue }
+        if ctx.tys.kind_of(t) != TypeKind.TkRecord { continue }
+        ro td = decl_of_ty(ctx, t)
+        if !deserialize_shape_ok(td) || author_wrote_reflect(ctx, index, td) { continue }
+        mut field_attr = false
+        mut declared = 0
+        for part in parts {
+            declared += if part.kind_of() == NodeKind.Field { 1 } else { 0 }
+            field_attr = field_attr || part.kind_of() == NodeKind.AttrDecl || part.kind_of() == NodeKind.Err
+        }
+        ro field_span = if Some(span) = field_range_of(td) { span } else { continue }
+        ro (_, count) = field_span
+        if field_attr || count != declared { continue }
+        mut locals = []str.new()
+        ro fields = if Some(body) = reflect_fields(ctx, td, shape, qualify, locals) { body } else { continue }
+        if !imported {
+            if qualify && !reflect_module_imported(ctx) {
+                sb.append("\nimport ${api.home}\n")
+            } else if !qualify {
+                sb.append("\nimport ${api.home}.{${api.shape}}\n")
+            } else {
+                // A qualified module import already exists.
+            }
+            imported = true
+        } else {
+            // Reuse the earlier import.
+        }
+        starts.push(sb.byte_len())
+        methods.push(".${api.reflect_method}")
+        protocols.push(api.reflect_proto)
+        owners.push(td.name)
+        sb.append("\nfn ${td.name}.${api.reflect_method}() -> ${shape} {\n")
+        for binding in locals { sb.append(binding) }
+        sb.append("    ro fields [](str, ${shape}) = [${fields}]\n")
+        if qualify {
+            sb.append("    ro record_shape ${shape} = ${api.record_case}(\"${td.name}\", fields)\n")
+            sb.append("    record_shape\n}\n")
+        } else {
+            sb.append("    ${shape}.${api.record_case}(\"${td.name}\", fields)\n}\n")
+        }
+    }
+}
+
+/// A whole standard import makes the qualified type visible.
+fn reflect_module_imported(ctx Ctx) -> bool {
+    for decl in ctx.local_decls {
+        if decl.kind_of() == NodeKind.LeafNode { continue }
+        if decl.kind_of() != NodeKind.ImportDecl { continue }
+        ro parts = branch_children(decl)
+        if parts.len() == 4 && leaf_text(parts[1]) == "std" &&
+            leaf_text(parts[3]) == derive_names().reflect_method { return true }
+    }
+    false
+}
+
+/// Keep the author's direct standard TypeShape import when present.
+#realtime nogc
+fn reflect_shape_imported(ctx Ctx) -> bool {
+    ro api = derive_names()
+    if ctx.protos.bound_scopes.len() == 0 || ctx.defs.declared_by_file(api.shape) { return false }
+    ro row = ctx.protos.bound_scopes[0].find(api.shape)
+    if row < 0 { return false }
+    ro binding = ctx.protos.bound_items[row]
+    binding.original == api.shape && (binding.home == api.home || binding.home == api.reflect_method)
+}
+
+/// Read the selected protocol, including an explicit selective-import alias.
+fn reflect_opt_in(ctx Ctx, parts []Node) -> bool {
+    ro api = derive_names()
+    if !attr_kids_name(parts, api.impl_attr) || impl_has_type_args(parts) { return false }
+    for name in attr_arg_names(parts) {
+        if ctx.protos.def_of(name, None, own_only: true).is_some() || ctx.defs.declared_by_file(name) { continue }
+        ro bound = serde_name_taken(ctx, name)
+        ro contract = if bound { ctx.protos.def_of(name, None, site: 0) } else {
+            ctx.protos.def_of(name, None, implicit: true)
+        }
+        if Some(pd) = contract {
+            if synthesis_gate(ctx, pd.home, pd.name, Some(pd)) == api.reflect_proto { return true }
+        } else {
+            continue
+        }
+    }
+    false
+}
+
+/// A target-active static method is checked by D186 instead of deriving.
+fn author_wrote_reflect(ctx Ctx, index FnIndex, td TypeDef) -> bool {
+    mut row = index.first_row_of(derive_names().reflect_method)
+    while raw_row(row) >= 0 {
+        ro fd = ctx.fns.rows[raw_row(row)]
+        if !fd.has_recv && fd.owner == td.ty_id && fd.target_state(ctx.target_os) == 1 &&
+            ctx.fns.compiles_body(row) { return true }
+        row = index.next_row_of(row)
+    }
+    false
+}
+
+/// Preserve field order. An unsupported field prevents the entire expansion.
+fn reflect_fields(ctx Ctx, td TypeDef, shape str, qualify bool, mut locals []str) -> Option[str] {
+    ro api = derive_names()
+    mut parts = []str.new()
+    if Some((first, count)) = field_range_of(td) {
+        for j in 0..count {
+            ro field = ctx.fields.rows[raw_frow(first) + j]
+            if !is_ty(field.type_id) { return None }
+            ro scalar = prim_row_of(ctx.tys, field.type_id)?
+            ro variant = match scalar.family {
+                PrimFamily.PfInt => if scalar.bits <= 64 { api.int_case } else { return None }
+                PrimFamily.PfFloat => if scalar.bits == 32 || scalar.bits == 64 { api.float_case } else { return None }
+                PrimFamily.PfBool => api.bool_case
+                PrimFamily.PfStr => api.str_case
+                PrimFamily.PfChar | PrimFamily.PfUnit | PrimFamily.PfAny | PrimFamily.PfNever => return None
+            }
+            parts.push(if j > 0 { ", " } else { "" })
+            // Give D478 the standard sum as the explicit expectation for each leaf.
+            if qualify {
+                locals.push("    ro scalar_shape_${j} ${shape} = ${variant}\n")
+                parts.push("(\"${field.name}\", scalar_shape_${j})")
+            } else {
+                parts.push("(\"${field.name}\", ${shape}.${variant})")
+            }
+        }
+    } else {
+        return None
+    }
+    consume fields = StringBuilder.new()
+    for part in parts { fields.append(part) }
+    Some(fields.into_str())
+}

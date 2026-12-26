@@ -59,6 +59,7 @@ fn Emitter mut @emit_result_layout(t TyId) -> () {
 /// The written constructor and the propagated error share this maker.
 fn Emitter mut @emit_result_maker(t TyId, name str, v VariantRow, payload str) -> () {
     ro maker = c_instance_maker(@ctx, t, v)
+    if @ctx.interop.has(maker) { return }
     ro variant = @ctx.variant_rows[raw_vrow(v)].name
     @body.append("static inline ${name}* ${maker}(${payload} x) {\n")
     @body.append("    ${name}* r = (${name}*)nova_alloc(sizeof(${name}));\n")

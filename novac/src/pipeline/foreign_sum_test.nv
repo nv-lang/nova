@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module novac.pipeline
+
+import ../sem.{EmbedTable, InteropTable, decl_index_of_ty, variant_range_of, raw_vrow, no_vrow}
+
+/// A local field demands the imported sum without constructing a variant.
+fn foreign_sum_fixture(shell_body bool, shell_name bool, shell_mark_tags bool = false,
+                       shell_result_err bool = false) -> str {
+    ro std = []str.of(
+        "module std.v\nexport type Vec[T] { data *mut T }\nexport type Option[T] enum Some(T) | None\nexport type Result[T, E] enum Ok(T) | Err(E)\n",
+        "module std.sensor\nimport std.v.{Result}\nexport type ForeignTree enum Empty | Branch(ForeignMark, [](str, ForeignTree), Option[str], Result[int, str])\nexport type ForeignMark enum Low | High\n")
+    mut interop = InteropTable.new()
+    if shell_name { interop.add("Nova_ForeignTree") }
+    if shell_body { interop.add_body("Nova_ForeignTree") }
+    if shell_result_err {
+        interop.add("NovaRes_nova_int_nova_str")
+        interop.add("nova_make_NovaRes_nova_int_nova_str_Err")
+    }
+    if shell_mark_tags {
+        interop.add("NovaValue_ForeignMark")
+        interop.add("Nova_ForeignMark_Tag")
+        interop.add("NOVA_TAG_ForeignMark_Low")
+        interop.add("NOVA_TAG_ForeignMark_High")
+    }
+    ro src = "import std.sensor.{ForeignTree}\ntype ForeignHolder { tree ForeignTree, other ForeignTree }\nfn main() { println(\"foreign-scope-start\") }\n"
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), interop)
+    assert(ds.len() == 0, messages(ds))
+    ro (_, unit) = c.split_once("\"foreign-scope-start\"") ?? ("", "")
+    ro (decls, _) = unit.split_once("static nova_unit nova_fn_main_impl(void) {") ?? ("", "")
+    assert(decls != "", "expected declarations between unit literal and entry")
+    decls
+}
+
+/// Count definition lines, excluding prototypes and forward typedefs.
+fn foreign_sum_lines(c str, head str, tail str) -> int {
+    mut n = 0
+    for line in c.lines() {
+        if line.starts_with(head) && line.ends_with(tail) { n += 1 }
+    }
+    n
+}
+
+test "an imported sum without a shell body emits complete layouts in order" {
+    for shell_name in []bool.of(false, true) {
+        ro c = foreign_sum_fixture(false, shell_name)
+        ro forward = c.find("typedef struct Nova_ForeignTree Nova_ForeignTree;") ?? -1
+        ro mark = c.find("struct NovaValue_ForeignMark {") ?? -1
+        ro vector = c.find("\nstruct Nova_Vec____") ?? -1
+        ro vector_forward = c.find("typedef struct Nova_Vec____") ?? -1
+        ro opt = c.find("typedef struct NovaOpt_nova_str {") ?? -1
+        ro tree = c.find("struct Nova_ForeignTree {") ?? -1
+        ro tags = c.find("} Nova_ForeignTree_Tag;") ?? -1
+        assert(tags >= 0 && tags < tree, c)
+        ro maker = c.find("nova_make_ForeignTree_Branch(") ?? -1
+        ro holder = c.find("struct Nova_ForeignHolder {") ?? -1
+        ro result_forward = c.find("typedef struct NovaRes_nova_int_nova_str NovaRes_nova_int_nova_str;") ?? -1
+        ro result_body = c.find("struct NovaRes_nova_int_nova_str {") ?? -1
+        ro pair = c.find("nova_str f0; Nova_ForeignTree* f1;") ?? -1
+        assert(forward >= 0 && mark >= 0 && vector_forward >= 0 && opt >= 0, c)
+        assert(result_forward >= 0 && tree > result_forward && result_body > tree, c)
+        assert(c.contains("NovaRes_nova_int_nova_str* _3;"), c)
+        assert(tree > forward && tree > mark && tree > vector_forward && tree > opt, c)
+        assert(maker > tree && holder > maker, c)
+        assert(pair > forward && vector > pair, c)
+        assert(c.contains("* data;"), c)
+        assert(foreign_sum_lines(c, "struct Nova_ForeignTree ", "{") == 1, c)
+        assert(foreign_sum_lines(c, "static Nova_ForeignTree* nova_make_ForeignTree_Branch(", "{") == 1, c)
+        assert(foreign_sum_lines(c, "struct Nova_Vec____", "{") == 1, c)
+        assert(foreign_sum_lines(c, "typedef struct NovaOpt_nova_str {", ";") == 1, c)
+    }
+}
+
+test "an imported sum reuses the shell Result maker for only its variant" {
+    ro c = foreign_sum_fixture(false, false, shell_result_err: true)
+    assert(c.contains("struct NovaRes_nova_int_nova_str {"), c)
+    ro maker = "static inline NovaRes_nova_int_nova_str* nova_make_NovaRes_nova_int_nova_str_"
+    assert(foreign_sum_lines(c, "${maker}Ok(", "{") == 1, c)
+    assert(foreign_sum_lines(c, "${maker}Err(", "{") == 0, c)
+}
+
+test "an embedded imported sum completes its shell typedef and reuses its tags" {
+    ro c = foreign_sum_fixture(false, false, shell_mark_tags: true)
+    ro mark = c.find("struct NovaValue_ForeignMark {") ?? -1
+    ro tree = c.find("struct Nova_ForeignTree {") ?? -1
+    assert(mark >= 0 && tree > mark, c)
+    assert(c.contains(" NovaValue_ForeignMark _0;"), c)
+    assert(c.contains(" Nova_ForeignMark_Tag tag;"), c)
+    assert(c.contains("= NOVA_TAG_ForeignMark_Low;"), c)
+    assert(!c.contains("} Nova_ForeignMark_Tag;"), c)
+    assert(!c.contains("NOVA_TAG_ForeignMark_Low,"), c)
+}
+
+test "an imported sum with a shell body borrows the shell layout" {
+    ro c = foreign_sum_fixture(true, true)
+    assert(c.contains("    Nova_ForeignTree* tree;"), c)
+    assert(!c.contains("struct Nova_ForeignTree {"), c)
+    assert(!c.contains("nova_make_ForeignTree_Branch("), c)
+    assert(!c.contains("struct NovaValue_ForeignMark {"), c)
+    assert(!c.contains("NovaRes_nova_int_nova_str"), c)
+    assert(!c.contains("typedef struct NovaOpt_nova_str {"), c)
+}
+
+test "a program sum is defined once by its owner before the consumer" {
+    ro owner = "module prog.owner\nexport type ForeignTree enum Empty | Branch(str)\n"
+    ro main = "module prog\nimport ./owner.{ForeignTree}\ntype ForeignHolder { tree ForeignTree }\nfn main() {}\n"
+    for owner_first in []bool.of(false, true) {
+        ro (ds, c) = value_owner_program_c(owner, main, owner_first)
+        assert(ds.len() == 0, messages(ds))
+        ro tree = c.find("struct Nova_ForeignTree {") ?? -1
+        ro holder = c.find("struct Nova_ForeignHolder {") ?? -1
+        assert(tree >= 0 && holder > tree, c)
+        assert(foreign_sum_lines(c, "struct Nova_ForeignTree ", "{") == 1, c)
+        assert(foreign_sum_lines(c, "static Nova_ForeignTree* novac_make_prog_owner_ForeignTree_Branch(", "{") == 1, c)
+    }
+}
+
+test "a foreign pointer payload only needs the incomplete sum's typedef" {
+    ro std = []str.of(
+        "module std.sensor\nexport type ForeignInner enum Empty | Missing(UnknownPayload)\nexport type ForeignOuter enum Wrap(ForeignInner)\n")
+    ro src = "import std.sensor.{ForeignOuter}\ntype ForeignHolder { outer ForeignOuter }\nfn main() {}\n"
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), InteropTable.new())
+    assert(ds.len() == 0, messages(ds))
+    ro forward = c.find("typedef struct Nova_ForeignInner Nova_ForeignInner;") ?? -1
+    ro outer = c.find("struct Nova_ForeignOuter {") ?? -1
+    assert(forward >= 0 && outer > forward, c)
+    assert(c.contains(" Nova_ForeignInner* _0;"), c)
+    assert(!c.contains("struct Nova_ForeignInner {"), c)
+}
+
+test "an explicit pointer payload declares a foreign record before the sum" {
+    ro std = []str.of(
+        "module std.sensor\nexport type ForeignRecord { id int }\nexport type ForeignPointer enum Wrap(*mut ForeignRecord)\n")
+    ro src = "import std.sensor.{ForeignPointer}\ntype ForeignHolder { pointer ForeignPointer }\nfn main() {}\n"
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), InteropTable.new())
+    assert(ds.len() == 0, messages(ds))
+    ro forward = c.find("typedef struct Nova_ForeignRecord Nova_ForeignRecord;") ?? -1
+    ro sum_body = c.find("struct Nova_ForeignPointer {") ?? -1
+    ro maker = c.find("nova_make_ForeignPointer_Wrap(") ?? -1
+    assert(forward >= 0 && sum_body > forward && maker > sum_body, c)
+    assert(c.contains(" Nova_ForeignRecord** _0;"), c)
+    assert(!c.contains("struct Nova_ForeignRecord {"), c)
+}
+
+test "an explicit pointer accepts an imported fenced sum with only a shell typedef and partial tags" {
+    ro std = []str.of(
+        "module std.sensor\nexport type ForeignMark enum Low | High\nexport type ForeignPointer enum Wrap(*mut ForeignMark)\n")
+    ro src = "import std.sensor.{ForeignPointer}\ntype ForeignHolder { pointer ForeignPointer }\nfn main() {}\n"
+    for shell_name in []bool.of(false, true) {
+        mut interop = InteropTable.new()
+        interop.add("Nova_ForeignMark_Tag")
+        interop.add("NOVA_TAG_ForeignMark_Low")
+        if shell_name { interop.add("Nova_ForeignMark") }
+        ro (ds, c) = compile_to_c_with(src, parse_decls(std), interop)
+        assert(ds.len() == 0, messages(ds))
+        ro sum_body = c.find("struct Nova_ForeignPointer {") ?? -1
+        ro maker = c.find("nova_make_ForeignPointer_Wrap(") ?? -1
+        ro forward = c.find("typedef struct Nova_ForeignMark Nova_ForeignMark;") ?? -1
+        assert(sum_body >= 0 && maker > sum_body, c)
+        assert(c.contains(" Nova_ForeignMark** _0;"), c)
+        assert(!c.contains("struct Nova_ForeignMark {"), c)
+        if shell_name {
+            assert(forward < 0, c)
+        } else {
+            assert(forward >= 0 && forward < sum_body, c)
+        }
+    }
+}
+
+test "a local sum declares its imported record pointee before its body" {
+    ro std = []str.of("module std.sensor\nexport type ForeignRecord { id int }\n")
+    ro src = "import std.sensor.{ForeignRecord}\ntype Local enum Empty | Wrap(*mut ForeignRecord)\nfn main() {}"
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), InteropTable.new())
+    assert(ds.len() == 0, messages(ds))
+    ro forward = c.find("typedef struct Nova_ForeignRecord Nova_ForeignRecord;") ?? -1
+    ro sum_body = c.find("struct Nova_Local {") ?? -1
+    ro maker = c.find("_Local_Wrap(") ?? -1
+    assert(forward >= 0 && sum_body > forward && maker > sum_body, c)
+    assert(c.contains(" Nova_ForeignRecord** _0;"), c)
+    assert(!c.contains("struct Nova_ForeignRecord {"), c)
+}
+
+test "Result constructors accept the imported recursive TypeShape without a shell body" {
+    ro std = []str.of(
+        "module std.v\nexport type Vec[T] { data *mut T }\nexport type Result[T, E] enum Ok(T) | Err(E)\n",
+        "${REFLECT_DECL}export type Reflect protocol { .reflect() -> TypeShape }\n")
+    ro src = "import std.reflect.{TypeShape}\nfn wrap(shape TypeShape) -> Result[TypeShape, str] => Ok(shape)\nfn main() { ro wrapped = wrap(TypeShape.Ref(\"example\")) }"
+    for shell_name in []bool.of(false, true) {
+        for shell_tags in []bool.of(false, true) {
+            mut interop = InteropTable.new()
+            if shell_tags { interop.add("nova_make_TypeShape_Arr") }
+            if shell_name { interop.add("Nova_TypeShape") }
+            if shell_tags {
+                interop.add("Nova_TypeShape_Tag")
+                for variant in []str.of("Record", "Sum", "Ref", "Str", "Int", "Float",
+                                        "Bool", "Unit", "Arr", "Opt", "Opaque") {
+                    interop.add("NOVA_TAG_TypeShape_${variant}")
+                }
+            }
+            ro (ds, c) = compile_to_c_with(src, parse_decls(std), interop)
+            assert(ds.len() == 0, messages(ds))
+            ro shape_body = c.find("struct Nova_TypeShape {") ?? -1
+            ro result_body = c.find("struct NovaRes_Nova_TypeShape_p_nova_str {") ?? -1
+            assert(shape_body >= 0 && result_body > shape_body, c)
+            assert(c.contains("} Nova_TypeShape_Tag;") == !shell_tags, c)
+            assert(c.contains(" Nova_TypeShape* _0; } Ok;"), c)
+            assert(c.contains("nova_make_NovaRes_Nova_TypeShape_p_nova_str_Ok("), c)
+        }
+    }
+}
+
+test "a pointer to an imported value record needs only its typedef" {
+    ro std = []str.of(
+        "module std.sensor\nexport type ForeignRecord value { id int }\nexport type ForeignPointer enum Wrap(*mut ForeignRecord)\n")
+    ro src = "import std.sensor.{ForeignPointer}\ntype ForeignHolder { pointer ForeignPointer }\nfn main() {}\n"
+    for shell_name in []bool.of(false, true) {
+        mut interop = InteropTable.new()
+        if shell_name { interop.add("NovaValue_ForeignRecord") }
+        ro (ds, c) = compile_to_c_with(src, parse_decls(std), interop)
+        assert(ds.len() == 0, messages(ds))
+        ro sum_body = c.find("struct Nova_ForeignPointer {") ?? -1
+        ro maker = c.find("nova_make_ForeignPointer_Wrap(") ?? -1
+        assert(sum_body >= 0 && maker > sum_body, c)
+        assert(c.contains(" NovaValue_ForeignRecord* _0;"), c)
+        ro forward = c.find("typedef struct NovaValue_ForeignRecord NovaValue_ForeignRecord;") ?? -1
+        if shell_name {
+            assert(forward < 0 && !c.contains("struct NovaValue_ForeignRecord {"), c)
+        } else {
+            assert(forward >= 0 && forward < sum_body, c)
+        }
+    }
+}
+
+test "D477 the contextual marker precedes the name, never the payload type" {
+    ro src = "type Tree enum Empty | indirect Branch(Tree)\nfn main() {}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("NOVAC_TAG_0_Tree_Branch"), c)
+    ro fr = front(src, parse_decls(std_decls()), InteropTable.new(), EmbedTable.new())
+    if Some(tree) = fr.ctx.ty_of_name("Tree") {
+        ro td = fr.ctx.types[decl_index_of_ty(fr.ctx, tree)]
+        ro (start, count) = variant_range_of(td) ?? (no_vrow(), 0)
+        assert(count == 2, "expected both local variants")
+        ro empty = fr.ctx.variant_rows[raw_vrow(start)]
+        ro branch = fr.ctx.variant_rows[raw_vrow(start) + 1]
+        assert(empty.name == "Empty" && !empty.indirect_payload, "Empty must be direct")
+        assert(branch.name == "Branch" && branch.indirect_payload, "Branch must retain indirect")
+    } else {
+        assert(false, "expected the local Tree sum")
+    }
+    ro bad = "type Tree enum Empty | indirect Branch(MissingPayload)\nfn main() {}"
+    assert(messages(compile(bad, std_decls())).contains("MissingPayload"))
+}
+
+test "an imported vector under Option has its element pointer interned" {
+    ro std = []str.of(
+        "module std.v\nexport type Vec[T] { data *mut T }\nexport type Option[T] enum Some(T) | None\n",
+        "module std.sensor\nexport type Nested enum Empty | Wrap(Option[[](str, Nested)])\n")
+    ro src = "import std.sensor.{Nested}\ntype NestedHolder { payload Nested }\nfn main() {}"
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), InteropTable.new())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("nova_str f0; Nova_Nested* f1;"), c)
+    assert(c.contains("_Nova_Nested_p* data;"), c)
+}
+
+test "a by-value field rejects an imported sum with an incomplete shell tag enum" {
+    ro std = []str.of("module std.sensor\nexport type ForeignMark enum Low | High\n")
+    ro src = "import std.sensor.{ForeignMark}\ntype ForeignHolder { mark ForeignMark }\nfn main() {}"
+    mut interop = InteropTable.new()
+    interop.add("Nova_ForeignMark_Tag")
+    interop.add("NOVA_TAG_ForeignMark_Low")
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), interop)
+    assert(ds.len() == 1, messages(ds))
+    assert(messages(ds).contains("field storage requires a complete C definition for imported sum ForeignMark"), messages(ds))
+    assert(c == "", c)
+}
+
+test "partial shell tags allow fenced enum fields, payloads and signatures" {
+    ro std = []str.of("module std.v\nexport type Vec[T] { data *mut T }\n", "module std.sensor\nexport type ForeignMark enum Low | High\n")
+    ro src = "import std.sensor.{ForeignMark}\ntype Holder { mark ForeignMark, marks []ForeignMark }\ntype Local enum Empty | Wrap(ForeignMark)\nfn keep(x ForeignMark) -> ro ForeignMark => x\nfn main() { ro f = keep }"
+    mut shell = InteropTable.new()
+    shell.add("Nova_ForeignMark_Tag")
+    shell.add("NOVA_TAG_ForeignMark_Low")
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), shell)
+    assert(ds.len() == 0, messages(ds))
+    ro forward = c.find("typedef struct Nova_ForeignMark Nova_ForeignMark;") ?? -1
+    assert(forward >= 0, c)
+    assert((c.find(" Nova_ForeignMark* mark;") ?? -1) > forward, c)
+    assert((c.find(" Nova_ForeignMark* _0;") ?? -1) > forward, c)
+    assert(!c.contains("struct Nova_ForeignMark {"), c)
+}
+
+test "partial shell tags reject a by-value function signature" {
+    ro std = []str.of("module std.sensor\nexport type ForeignMark enum Low | High\n")
+    ro src = "import std.sensor.{ForeignMark}\nfn keep(x ForeignMark) -> ro ForeignMark => x\nfn main() { ro f = keep }"
+    mut shell = InteropTable.new()
+    shell.add("NovaValue_ForeignMark")
+    shell.add("Nova_ForeignMark_Tag")
+    shell.add("NOVA_TAG_ForeignMark_Low")
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), shell)
+    assert(messages(ds).contains("parameter storage requires a complete C definition for imported sum ForeignMark"), messages(ds))
+    assert(messages(ds).contains("return value storage requires a complete C definition for imported sum ForeignMark"), messages(ds))
+    assert(c == "", c)
+}
+
+test "local variant payloads reject an imported value sum with partial shell tags" {
+    ro std = []str.of("module std.sensor\nexport type ForeignMark enum Low | High\n")
+    for shell_name in []bool.of(false, true) {
+        mut interop = InteropTable.new()
+        interop.add("Nova_ForeignMark_Tag")
+        interop.add("NOVA_TAG_ForeignMark_Low")
+        if shell_name { interop.add("NovaValue_ForeignMark") }
+        for variant in []str.of("Wrap(ForeignMark)", "Wrap { mark ForeignMark }",
+                                "Wrap([2]ForeignMark)", "Wrap((int, ForeignMark))") {
+            ro src = "import std.sensor.{ForeignMark}\ntype Local enum Empty | ${variant}\nfn main() {}"
+            ro (ds, c) = compile_to_c_with(src, parse_decls(std), interop)
+            // Fixed and tuple elements enter the argument pool, fencing this enum.
+            if variant.contains("[2]") || variant.contains("(int,") {
+                ro field = if variant.contains("[2]") { " Nova_ForeignMark* data[2];" } else {
+                    "nova_int f0; Nova_ForeignMark* f1;"
+                }
+                assert(ds.len() == 0 && c.contains(field), messages(ds))
+                assert(c.contains("typedef struct Nova_ForeignMark Nova_ForeignMark;"), c)
+                continue
+            }
+            assert(ds.len() == 1, "failed ${variant}: ${messages(ds)}")
+            assert(messages(ds).contains("variant payload storage requires a complete C definition for imported sum ForeignMark"), messages(ds))
+            assert(c == "", c)
+        }
+    }
+}
+
+test "direct imported variant requires a complete set of shell tags" {
+    ro std = []str.of("module std.sensor\nexport type ForeignMark enum Low | High\n")
+    ro src = "import std.sensor.{ForeignMark}\nfn main() { ro mark = ForeignMark.High }"
+    mut interop = InteropTable.new()
+    interop.add("Nova_ForeignMark_Tag")
+    interop.add("NOVA_TAG_ForeignMark_Low")
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), interop)
+    assert(ds.len() > 0 && messages(ds).contains("variant construction requires a complete sum layout"), messages(ds))
+    assert(c == "", c)
+}
+
+test "direct imported payload constructors require complete shell tags" {
+    for named in []bool.of(false, true) {
+        ro branch = if named { "Branch { n int }" } else { "Branch(int)" }
+        ro ctor = if named { "Branch { n: 1 }" } else { "Branch(1)" }
+        ro std = []str.of("module std.sensor\nexport type ForeignTree enum Empty | ${branch}\n")
+        ro src = "import std.sensor.{ForeignTree}\nfn main() { ro tree = ForeignTree.${ctor} }"
+        for shell_enum in []bool.of(false, true) {
+            for shell_name in []bool.of(false, true) {
+                mut interop = InteropTable.new()
+                if shell_enum { interop.add("Nova_ForeignTree_Tag") }
+                interop.add("NOVA_TAG_ForeignTree_Empty")
+                if shell_name { interop.add("Nova_ForeignTree") }
+                ro (ds, c) = compile_to_c_with(src, parse_decls(std), interop)
+                assert(ds.len() == 1 &&
+                    messages(ds).contains("variant construction requires a complete sum layout"), messages(ds))
+                assert(c == "", c)
+            }
+        }
+    }
+}
+
+test "matching a foreign sum needs its tag and a stub maker is not callable" {
+    ro std = []str.of("module std.sensor\nexport type ForeignTree enum Empty | Branch(int)\n")
+    ro head = "import std.sensor.{ForeignTree}\n"
+    mut shell = InteropTable.new()
+    shell.add("Nova_ForeignTree_Tag")
+    shell.add("NOVA_TAG_ForeignTree_Empty")
+    ro body = "fn read(t ForeignTree) -> int => match t { Empty => 0, Branch(n) => n }\nfn main() {}"
+    ro (ds, c) = compile_to_c_with("${head}${body}", parse_decls(std), shell)
+    assert(messages(ds).contains("matching requires a complete sum layout") && c == "", messages(ds))
+    mut stub = InteropTable.new()
+    stub.add("nova_make_ForeignTree_Branch")
+    stub.add_stub("nova_make_ForeignTree_Branch")
+    ro src = "${head}fn main() { ro tree = ForeignTree.Branch(1) }"
+    ro (bad, out) = compile_to_c_with(src, parse_decls(std), stub)
+    assert(messages(bad).contains("variant construction requires a complete sum layout") && out == "", messages(bad))
+}
+
+test "partial shell tags allow pointer storage and a wildcard match" {
+    ro std = []str.of("module std.sensor\nexport type ForeignTree enum Empty | Branch(int)\n")
+    ro src = "import std.sensor.{ForeignTree}\ntype Holder { tree ForeignTree }\ntype Local enum EmptyLocal | Pair((int, ForeignTree))\nfn inspect(t ForeignTree) -> int { match t { _ => 0 } }\nfn main() { ro f = inspect }"
+    mut shell = InteropTable.new()
+    shell.add("Nova_ForeignTree_Tag")
+    shell.add("NOVA_TAG_ForeignTree_Empty")
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), shell)
+    assert(ds.len() == 0, messages(ds))
+    ro forward = c.find("typedef struct Nova_ForeignTree Nova_ForeignTree;") ?? -1
+    ro field = c.find(" Nova_ForeignTree* tree;") ?? -1
+    assert(forward >= 0 && field > forward, c)
+    ro pair = c.find("nova_int f0; Nova_ForeignTree* f1;") ?? -1
+    assert(pair > forward, c)
+    assert(!c.contains("struct Nova_ForeignTree {"), c)
+    mut seen = false
+    for line in c.lines() {
+        if line.starts_with("static ") && line.contains("novac_fn_inspect") && line.ends_with("{") {
+            ro body = c[(c.find(line) ?? 0)..]
+            ro end = body.find("\n}") ?? 0
+            assert(end > 0 && !body[0..end].contains("->tag"), body)
+            seen = true
+        }
+    }
+    assert(seen, c)
+}
+
+test "partial shell tags reject variant patterns in matches and conditions" {
+    ro std = []str.of("module std.sensor\nexport type ForeignTree enum Empty | Branch(int) | Named { n int }\n")
+    mut shell = InteropTable.new()
+    shell.add("Nova_ForeignTree_Tag")
+    shell.add("NOVA_TAG_ForeignTree_Empty")
+    for expr in []str.of("match t { Empty => 0, _ => 1 }",
+                          "if t is ForeignTree.Branch { 1 } else { 0 }",
+                          "if Branch(n) = t { n } else { 0 }",
+                          "match t { Named { n } => n, _ => 0 }") {
+        ro src = "import std.sensor.{ForeignTree}\nfn inspect(t ForeignTree) -> int {\n ${expr}\n}\nfn main() { ro f = inspect }"
+        ro (ds, c) = compile_to_c_with(src, parse_decls(std), shell)
+        assert(messages(ds).contains("matching requires a complete sum layout") && c == "", messages(ds))
+    }
+}
+
+test "shell sum body still requires the selected variant tag" {
+    ro std = []str.of("module std.sensor\nexport type ForeignTree enum Empty | Branch(int) | Named { n int } | Missing\n")
+    ro head = "import std.sensor.{ForeignTree}\n"
+    mut shell = InteropTable.new()
+    shell.add("Nova_ForeignTree")
+    shell.add_body("Nova_ForeignTree")
+    shell.add("Nova_ForeignTree_Tag")
+    shell.add("NOVA_TAG_ForeignTree_Empty")
+    for expr in []str.of("match t { Branch(n) => n, _ => 0 }",
+                          "if t is ForeignTree.Branch { 1 } else { 0 }",
+                          "if Branch(n) = t { n } else { 0 }",
+                          "match t { Named { n } => n, _ => 0 }",
+                          "match t { Missing => 1, _ => 0 }") {
+        ro src = "${head}fn inspect(t ForeignTree) -> int {\n ${expr}\n}\nfn main() { ro f = inspect }"
+        ro (ds, c) = compile_to_c_with(src, parse_decls(std), shell)
+        assert(messages(ds).contains("matching requires shell variant tag NOVA_TAG_ForeignTree_") &&
+            c == "", messages(ds))
+    }
+    ro src = "${head}fn inspect(t ForeignTree) -> int => match t { Empty => 1, _ => 0 }\nfn main() { ro f = inspect }"
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), shell)
+    assert(ds.len() == 0 && c.contains("NOVA_TAG_ForeignTree_Empty"), messages(ds))
+}
+
+test "a shell maker returning a value still requires its complete result layout" {
+    ro std = []str.of("module std.sensor\nexport type ForeignMark enum Low | High\n")
+    ro src = "import std.sensor.{ForeignMark}\nfn main() { ro mark = ForeignMark.Low }"
+    mut shell = InteropTable.new()
+    shell.add("NovaValue_ForeignMark")
+    shell.add("Nova_ForeignMark_Tag")
+    shell.add("NOVA_TAG_ForeignMark_Low")
+    shell.add("nova_make_ForeignMark_Low")
+    ro (ds, c) = compile_to_c_with(src, parse_decls(std), shell)
+    assert(messages(ds).contains("variant construction requires a complete sum layout") && c == "", messages(ds))
+}

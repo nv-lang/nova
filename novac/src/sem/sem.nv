@@ -211,6 +211,7 @@ export type FieldDef value {
 /// compares, no text keys, no allocation) moved with it.
 export type FieldTable {
     omitted []TyId /// Owners with a field the declaration reader could not type.
+    rebuildable []bool /// Source layouts available to C even when nested pointers are opaque.
     portable []bool /// Complete value layouts indexed by declaration after interop is attached.
     safety []SafetyMarks /// D493 slot prohibitions by resolved field row
     rows []FieldDef /// The field rows, grouped per type via TypeDef.rows (the FieldRows arm)
@@ -218,7 +219,8 @@ export type FieldTable {
 
 /// Empty field registry.
 fn FieldTable.new() -> FieldTable =>
-    { rows: []FieldDef.new(), safety: []SafetyMarks.new(), omitted: []TyId.new(), portable: []bool.new() }
+    { rows: []FieldDef.new(), safety: []SafetyMarks.new(), omitted: []TyId.new(), portable: []bool.new(),
+      rebuildable: []bool.new() }
 
 /// Register one field of `owner_id`. The same-name chain is not grown here:
 /// the resolver builds its index FROM these rows (274.4 step 3).
@@ -267,6 +269,7 @@ export fn is_vrow(v VariantRow) -> bool => raw_vrow(v) >= 0
 /// One sum_id variant; a variant row is this record's index in Ctx.variant_rows.
 export type VariantDef value {
     sum_id TyId /// Owning sum's type id (backends derive the tag name from it).
+    indirect_payload bool /// D477 explicit indirection before the variant name.
     name str /// Variant spelling; backends derive maker names from it.
     payload_off int /// First payload row in Ctx.payload_types.
     payload_cnt int /// How many payload fields -- the DECLARATION's count, a position whose type novac could not read included (registry 1512).
@@ -590,6 +593,7 @@ export fn collect_imports(file Node, decls []Node, interop InteropTable, imports
     ctx.interop = interop
     ctx.mark_module_locals()
     ctx.mark_portable_records()
+    ctx.mark_rebuildable_sums()
     ctx
 }
 
@@ -849,4 +853,63 @@ fn has_priv_field(c Node) -> bool {
         }
     }
     false
+}
+
+/// Result checking uses the same source-layout proof as C declaration emission.
+fn Ctx mut @mark_rebuildable_sums() -> () {
+    for _ in 0..@foreign_types_cnt { @fields.rebuildable.push(false) }
+    for i in 0..@foreign_types_cnt {
+        ro td = @types[i]
+        if td.kind != TypeKind.TkSum || !is_ty(td.ty_id) { continue }
+        if c_name_of_program_type(@, td.ty_id) { continue }
+        @fields.rebuildable[i] = foreign_sum_can_emit(@, i)
+    }
+}
+
+/// A sum borrowed from std can use the normal declaration emitter when
+/// the variant table is complete and its payload storage can be supplied.
+fn foreign_sum_can_emit(ctx Ctx, i int) -> bool {
+    ro td = ctx.types[i]
+    if td.tparam_cnt != 0 || td.share || td.must_consume || td.copy_pinned { return false }
+    ro shell_tags = ctx.interop.carries(c_tag_enum(ctx, td.ty_id))
+    ro span = variant_range_of(td) ?? (no_vrow(), 0)
+    if span.1 == 0 { return false }
+    for v in raw_vrow(span.0)..raw_vrow(span.0) + span.1 {
+        ro vd = ctx.variant_rows[v]
+        if vd.lost_type != "" { return false }
+        if shell_tags != ctx.interop.carries(c_tag(ctx, VariantRow(v))) { return false }
+        for j in 0..vd.payload_cnt {
+            if !foreign_storage_known(ctx, ctx.payload_types[vd.payload_off + j]) { return false }
+        }
+    }
+    true
+}
+
+/// A pointer needs a forward declaration, an embedded value needs a body.
+fn foreign_storage_known(ctx Ctx, t TyId) -> bool {
+    if !is_ty(t) { return false }
+    ro u = carrier_of(ctx, t)
+    if ctx.tys.kind_of(u) == TypeKind.TkPtr {
+        ro target = carrier_of(ctx, ctx.tys.arg(u, 0))
+        ro target_kind = ctx.tys.kind_of(target)
+        if target_kind == TypeKind.TkRecord || target_kind == TypeKind.TkSum {
+            return decl_index_of_ty(ctx, target) >= 0
+        }
+    }
+    if ctx.tys.kind_of(u) == TypeKind.TkRecord {
+        if !is_value_record(ctx, u) || ctx.c_name_body_defined(c_struct(ctx, u)) { return true }
+        ro i = decl_index_of_ty(ctx, u)
+        return i >= 0 && i < ctx.fields.portable.len() && ctx.fields.portable[i]
+    }
+    if ctx.tys.kind_of(u) == TypeKind.TkSum && is_value_sum(ctx, u) {
+        if ctx.c_name_body_defined(c_struct(ctx, u)) || c_name_of_program_type(ctx, u) { return true }
+        ro i = decl_index_of_ty(ctx, u)
+        if i < 0 { return false }
+        // Value sums have no payloads in the current ABI, so this check cannot cycle.
+        return i >= ctx.foreign_types_cnt || foreign_sum_can_emit(ctx, i)
+    }
+    for j in 0..ctx.tys.arg_count(u) {
+        if !foreign_storage_known(ctx, ctx.tys.arg(u, j)) { return false }
+    }
+    true
 }

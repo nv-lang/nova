@@ -24,11 +24,14 @@
 
 module novac.check
 
+import ../types.{is_ty}
+import ../sem.{for_head_elem}
+
 import ../source.{SourceText}
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeId, NodeKind, no_node, raw_node}
 import ../diag.{Diagnostic}
-import ../builtins.{IMPL_ATTR}
+import ../builtins.{derive_names}
 import ../sem.{Ctx, CheckOut, branch_children, file_decls, file_exported_fns, attr_kids_name, FnRow, no_row}
 import ../sem.{raw_row, module_dotted, cfg_attr_state}
 import ../sem.{leaf_text, const_init_at}
@@ -220,6 +223,14 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false,
     }
     if c.out.len() == 0 {
         c.intern_vector_fields(0)
+        // A vector may occur directly in an imported variant, outside the argument pool.
+        for payload in c.ctx.payload_types {
+            if is_ty(payload) && is_ty(for_head_elem(c.ctx, payload, vector_only: true)) {
+                c.intern_record_layout(payload)
+            } else {
+                continue
+            }
+        }
     } else {
         // A refused unit has no C layouts.
     }
@@ -525,7 +536,7 @@ fn Checker mut @reject_repeated_impl(kids []Node) -> () {
         } else {
             // An attribute: it either starts a run or continues one.
         }
-        ro is_impl = attr_kids_name(branch_children(c), IMPL_ATTR)
+        ro is_impl = attr_kids_name(branch_children(c), derive_names().impl_attr)
         if is_impl && prev_impl {
             @reject_first_leaf_of(branch_children(c), IMPL_REPEATED_MSG)
         } else {

@@ -306,13 +306,13 @@ export fn FnDef @target_state(target_os str) -> int {
 ///     parameter types INTO the name, reopened here through the one name that
 ///     has no parameter types.
 ///
-/// So the rule is three facts about the row and not one about the string: the
-/// spelling, no parameters, no receiver. An overload of `main` is an ORDINARY
+/// So the rule is four facts about the row and not one about the string: the
+/// spelling, no parameters, no receiver and no static owner. An overload of `main` is an ORDINARY
 /// callable -- Nova allows it, the oracle compiles it, and it gets an ordinary
 /// mangled name.
 #realtime nogc
 fn is_entry_fn(fd FnDef) -> bool =>
-    fd.name == ENTRY_FN && fd.param_cnt == 0 && !fd.has_recv
+    fd.name == ENTRY_FN && fd.param_cnt == 0 && !fd.has_recv && !is_ty(fd.owner)
 
 /// The same question by ROW, for the readers that hold one.
 #realtime nogc

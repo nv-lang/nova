@@ -123,8 +123,7 @@ export fn literal_elems(kids []Node) -> []Node {
         if typed && !after_paren { continue }
         // Brackets, commas, the dot and the constructor's name are syntax and
         // are skipped; the `continue` is the other branch (P31 form 2).
-        ro is_elem = is_expr_kind(c.kind_of()) || c.kind_of() == NodeKind.ArraySpread ||
-            c.kind_of() == NodeKind.NamedArg
+        ro is_elem = is_arg_node(c) || c.kind_of() == NodeKind.ArraySpread
         if !is_elem { continue }
         out.push(c)
     }
@@ -264,7 +263,18 @@ export fn param_default_slot(pk []Node) -> Option[Node] {
 /// which is how this rule was learned. The rule itself was then written out a
 /// second time in the typing walk and was about to be written a third in the
 /// emitter, which is what P18 calls a door: one question, one place.
-export fn decl_name_at(kids []Node) -> Option[int] {
+/// For a sum variant skip the optional pipe and contextual D477 marker.
+export fn decl_name_at(kids []Node, variant bool = false) -> Option[int] {
+    if variant {
+        for j in 0..kids.len() {
+            if !kids[j].is_ident() { continue }
+            if leaf_text(kids[j]) == "indirect" && j + 1 < kids.len() && kids[j + 1].is_ident() {
+                return Some(j + 1)
+            }
+            return Some(j)
+        }
+        return None
+    }
     mut i = 0
     for c in kids {
         // Index zero is the `fn` keyword -- a keyword is no identifier, so the

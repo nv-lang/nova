@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D438 and std/src/reflect.nv.
+// Role: type-check and emit the D438 expansion through the pipeline.
+
+module novac.pipeline
+
+import ../sem.{EmbedTable, InteropTable}
+import ../check.{derive_serialize_text}
+import ../parse.{parse}
+
+const REFLECT_IMPORT = "import std.reflect.{Reflect, TypeShape}\n"
+const REFLECT_DECL = "module std.reflect\nexport type SumRepr enum\n    | External\n    | Tagged(str)\n    | TaggedContent(str, str)\n    | Untagged\n\nexport type TypeShape enum\n    | Record(str, [](str, TypeShape))\n    | Sum(str, SumRepr, [](str, TypeShape))\n    | Ref(str)\n    | Str\n    | Int\n    | Float\n    | Bool\n    | Unit\n    | indirect Arr(TypeShape)\n    | indirect Opt(TypeShape)\n    | Opaque(str)\n\n#unstable\n"
+
+fn reflect_decls(signature str = ".reflect() -> TypeShape", shape str = REFLECT_DECL) -> []str {
+    mut decls = paired_serde_decls()
+    for i in 0..decls.len() {
+        decls[i] = decls[i].replace("export type Vec[T] { n int }", "export type Vec[T] { n int }\nexport fn Vec[T].new(cap int = 0) -> Self => { n: 0 }\nexport fn Vec[T] mut @push(v T) -> @ => @")
+    }
+    decls.push("${shape}export type Reflect protocol { ${signature} }\n")
+    decls
+}
+
+test "D438 emits the static Record shape alongside both serde derives" {
+    ro src = "${REFLECT_IMPORT}import std.encoding.serde.{Serialize, Deserialize}\n#impl(Serialize + Deserialize + Reflect)\ntype TodoIdParam value { ro id int, ro enabled bool, ro title str }\nfn main() {\n ro shape = TodoIdParam.reflect()\n match shape {\n  Record(name, fields) => println(name)\n  _ => println(0)\n }\n}"
+    ro decls = reflect_decls()
+    ro ctx = context(parse(tokens_of(src)), parse_decls(decls), InteropTable.new())
+    ro generated = derive_serialize_text(ctx).text
+    assert(generated.contains("fn TodoIdParam @serialize"), generated)
+    assert(generated.contains("fn TodoIdParam.deserialize"), generated)
+    ro expected = "[(\"id\", TypeShape.Int), (\"enabled\", TypeShape.Bool), (\"title\", TypeShape.Str)]"
+    assert(generated.contains(expected), generated)
+    ro (ds, c) = compile_to_c(src, decls)
+    assert(ds.len() == 0, messages(ds))
+    assert_reflect_c(c, "TodoIdParam")
+}
+
+fn assert_reflect_c(c str, owner str) -> () {
+    ro symbol = "novac_static_${owner.byte_len()}_${owner}_reflect__to_TypeShape"
+    ro main_body = emitted_definition(c, "nova_fn_main_impl")
+    assert(main_body.contains("${symbol}();"), main_body)
+    ro reflect_body = emitted_definition(c, symbol)
+    mut builds_record = false
+    for line in reflect_body.lines() {
+        if line.contains("nova_make_") && line.contains("_TypeShape_Record(") {
+            builds_record = true
+        }
+    }
+    assert(builds_record && c.contains("\"${owner}\""), reflect_body)
+    assert(reflect_body.contains("push"), reflect_body)
+}
+
+test "D438 maps every supported numeric width" {
+    ro src = "${REFLECT_IMPORT}#impl(Reflect)\ntype Widths { a int, b i8, c i16, d i32, e i64, f uint, g u8, h u16, i u32, j u64, k f32, l f64 }\nfn main() {\n ro shape = Widths.reflect()\n println(1)\n}"
+    ro decls = reflect_decls()
+    ro ctx = context(parse(tokens_of(src)), parse_decls(decls), InteropTable.new())
+    ro generated = derive_serialize_text(ctx).text
+    for name in []str.of("a", "b", "c", "d", "e", "f", "g", "h", "i", "j") {
+        assert(generated.contains("(\"${name}\", TypeShape.Int)"), generated)
+    }
+    for name in []str.of("k", "l") {
+        assert(generated.contains("(\"${name}\", TypeShape.Float)"), generated)
+    }
+    ro (ds, _) = compile_to_c(src, decls)
+    assert(ds.len() == 0, messages(ds))
+}
+
+test "D438 uses the author's static method and leaves D186 signature checks active" {
+    ro head = "${REFLECT_IMPORT}#impl(Reflect)\ntype Ticket { id int }\n"
+    ro src = "${head}fn Ticket.reflect() -> TypeShape => TypeShape.Opaque(\"manual\")\nfn main() {\n ro shape = Ticket.reflect()\n println(1)\n}"
+    ro (ds, c) = compile_to_c(src, reflect_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("_TypeShape_Opaque(") && c.contains("manual"), c)
+    ro bad = messages(compile(prog_of("${head}fn Ticket.reflect() -> int => 0"), reflect_decls()))
+    assert(bad.contains("E_IMPL_WRONG_SIGNATURE"), bad)
+}
+
+fn assert_no_reflect(src str, decls []str) -> () {
+    ro fr = front(src, parse_decls(decls), described_surface(decls), EmbedTable.new())
+    ro generated = fr.derived.text
+    assert(!generated.contains("fn Ticket.reflect("), generated)
+}
+
+test "D438 refuses unsupported fields and type forms" {
+    ro decls = reflect_decls()
+    for definition in []str.of(
+        "type Ticket { id char }", "type Ticket { id byte }", "type Ticket { id i128 }",
+        "type Ticket { id u128 }", "type Ticket { ids []int }", "type Ticket { next Ticket }",
+        "type Ticket enum Open | Closed") {
+        ro src = prog_of("${REFLECT_IMPORT}#impl(Reflect)\n${definition}")
+        assert_no_reflect(src, decls)
+        ro bad = messages(compile(src, decls))
+        assert(bad.contains("E_IMPL_MISSING_METHODS") && bad.contains("reflect"), "${definition}\n${bad}")
+    }
+    ro generic = prog_of("${REFLECT_IMPORT}#impl(Reflect)\ntype Ticket[T] { id T }")
+    assert_no_reflect(generic, decls)
+    ro bad = messages(compile(generic, decls))
+    assert(bad.contains("other protocols require verifiable explicit methods"), bad)
+}
+
+test "D438 refuses wire attributes before generating a method" {
+    ro decls = reflect_decls()
+    for definition in []str.of(
+        "#serde(rename_all = \"camelCase\")\n#impl(Reflect)\ntype Ticket { raw_id int }",
+        "#impl(Reflect)\n#serde(rename_all = \"camelCase\")\ntype Ticket { raw_id int }") {
+        ro src = prog_of("${REFLECT_IMPORT}${definition}")
+        assert_no_reflect(src, decls)
+        ro bad = messages(compile(src, decls))
+        assert(bad.contains("an effect attribute is read but not compiled yet"), bad)
+    }
+    // The parser currently rejects serde field syntax. A guarded field uses
+    // the parsed AttrDecl path and must also suppress synthesis.
+    ro field = prog_of("${REFLECT_IMPORT}#impl(Reflect)\ntype Ticket { lock int, #guarded_by(lock)\n id int }")
+    assert_no_reflect(field, decls)
+    ro missing = messages(compile(field, decls))
+    assert(missing.contains("E_IMPL_MISSING_METHODS"), missing)
+    ro serde_field = prog_of("${REFLECT_IMPORT}#impl(Reflect)\ntype Ticket { #serde(rename = \"wire\")\n id int }")
+    assert_no_reflect(serde_field, decls)
+    assert(compile(serde_field, decls).len() > 0)
+}
+
+test "D438 binds the standard shape when local or imported names collide" {
+    mut decls = reflect_decls()
+    decls.push("module other\nexport type TypeShape { n int }\nexport type NovaReflectShape { n int }\n")
+    for conflict in []str.of("type TypeShape { n int }",
+        "import other.{TypeShape, NovaReflectShape}") {
+        ro src = "import std.reflect.{Reflect}\n${conflict}\n#impl(Reflect)\ntype Ticket { id int }\nfn main() {\n ro shape = Ticket.reflect()\n match shape {\n  Record(name, fields) => println(name)\n  _ => println(0)\n }\n}"
+        ro fr = front(src, parse_decls(decls), described_surface(decls), EmbedTable.new())
+        assert(fr.derived.text.contains("fn Ticket.reflect() -> std.reflect.TypeShape"), fr.derived.text)
+        ro (ds, c) = compile_to_c(src, decls)
+        assert(ds.len() == 0, messages(ds))
+        assert_reflect_c(c, "Ticket")
+    }
+}
+
+test "D438 rejects mutated standard sums with the original protocol signature" {
+    ro src = prog_of("${REFLECT_IMPORT}#impl(Reflect)\ntype Ticket { id int }")
+    for shape in []str.of(
+        REFLECT_DECL.replace("    | Unit\n", ""),
+        REFLECT_DECL.replace("Ref(str)", "Ref(int)"),
+        REFLECT_DECL.replace("indirect Opt", "Opt"),
+        REFLECT_DECL.replace("Record(str, [](str, TypeShape))", "Record { name str, fields [](str, TypeShape) }"),
+        REFLECT_DECL.replace("Sum(str, SumRepr, [](str, TypeShape))",
+            "Sum { name str, repr SumRepr, variants [](str, TypeShape) }"),
+        REFLECT_DECL.replace("Ref(str)", "Ref { name str }"),
+        REFLECT_DECL.replace("TaggedContent(str, str)", "TaggedContent { tag str, content str }"),
+        REFLECT_DECL.replace("| Record(", "| indirect Record("),
+        REFLECT_DECL.replace("| Sum(", "| indirect Sum("),
+        REFLECT_DECL.replace("| TaggedContent(", "| indirect TaggedContent("),
+        REFLECT_DECL.replace("| Untagged", "| indirect Untagged"),
+        REFLECT_DECL.replace("Opt(TypeShape)", "Opt(str)"),
+        REFLECT_DECL.replace("TaggedContent(str, str)", "TaggedContent(str, int)")) {
+        ro decls = reflect_decls(shape: shape)
+        assert_no_reflect(src, decls)
+        ro bad = messages(compile(src, decls))
+        assert(bad.contains("E_IMPL_MISSING_METHODS") && bad.contains("reflect"), bad)
+    }
+}
+
+test "D438 requires opt-in to the standard Reflect contract" {
+    ro record = "type Ticket { id int }"
+    ro bare = "${REFLECT_IMPORT}${record}\nfn main() {\n ro shape = Ticket.reflect()\n println(1)\n}"
+    assert(compile(bare, reflect_decls()).len() > 0)
+    ro local = "import std.reflect.{TypeShape}\ntype Reflect protocol { .reflect() -> TypeShape }\n#impl(Reflect)\n${record}"
+    ro decls = reflect_decls()
+    assert_no_reflect(prog_of(local), decls)
+    ro missing = messages(compile(prog_of(local), decls))
+    assert(missing.contains("E_IMPL_MISSING_METHODS"), missing)
+    ro explicit = compile(prog_of("${local}\nfn Ticket.reflect() -> TypeShape => TypeShape.Int"), decls)
+    assert(explicit.len() == 0, messages(explicit))
+    ro malformed = messages(compile(prog_of("${REFLECT_IMPORT}#impl(Reflect)\n${record}"),
+        reflect_decls(signature: ".reflect() -> int")))
+    assert(malformed.contains("E_IMPL_MISSING_METHODS"), malformed)
+}
+
+test "D438 honors the unique implicit D186 contract" {
+    ro src = "#impl(Reflect)\ntype Ticket { id int }\nfn main() { ro shape = Ticket.reflect() }"
+    ro (ds, c) = compile_to_c(src, reflect_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("novac_static_6_Ticket_reflect__to_TypeShape"), c)
+}
+
+test "D438 P06 all three request records derive both serde contracts and independent shapes" {
+    ro head = "${REFLECT_IMPORT}import std.encoding.serde.{Serialize, Deserialize}\n"
+    ro attr = "#impl(Serialize + Deserialize + Reflect)\n"
+    ro decl = "${attr}type TodoIdParam value { ro id int }\n${attr}type NoteQuery value { ro pinned bool }\n${attr}type NoteBody value { ro text str }\n"
+    ro src = "${head}${decl}fn main() {\n ro a = TodoIdParam.reflect()\n ro b = NoteQuery.reflect()\n ro c = NoteBody.reflect()\n}"
+    ro decls = reflect_decls()
+    ro ctx = context(parse(tokens_of(src)), parse_decls(decls), InteropTable.new())
+    ro generated = derive_serialize_text(ctx).text
+    ro (ds, c) = compile_to_c(src, decls)
+    assert(ds.len() == 0, messages(ds))
+    assert_p06_shape(generated, c, "TodoIdParam", "id", "Int")
+    assert_p06_shape(generated, c, "NoteQuery", "pinned", "Bool")
+    assert_p06_shape(generated, c, "NoteBody", "text", "Str")
+}
+
+fn assert_p06_shape(generated str, c str, owner str, field str, scalar str) -> () {
+    ro expected = "\nfn ${owner}.reflect() -> TypeShape {\n    ro fields [](str, TypeShape) = [(\"${field}\", TypeShape.${scalar})]\n    TypeShape.Record(\"${owner}\", fields)\n}\n"
+    assert(generated.contains(expected), generated)
+    assert(generated.contains("fn ${owner} @serialize"), generated)
+    assert(generated.contains("fn ${owner}.deserialize"), generated)
+    assert_reflect_c(c, owner)
+}

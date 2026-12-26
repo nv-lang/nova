@@ -788,7 +788,15 @@ fn callable_scheme(ctx Ctx, row FnRow, subst []TyId) -> str {
     // and no branch on `has_recv`. Overloading is by parameter types (and the
     // oracle accepts a difference in the return type alone), so both are here.
     consume s = StringBuilder.new(cap: 64)
-    s.append("novac_fn_")
+    // A static method has no receiver parameter. Encode the owner separately
+    // so two types can both declare the same signature (D438), even alongside
+    // a free function. Length separates the type tag from the module path.
+    if is_ty(fd.owner) {
+        ro tag = type_tag(ctx, fd.owner, subst)
+        s.append("novac_static_${tag.byte_len()}_${tag}_")
+    } else {
+        s.append("novac_fn_")
+    }
     // THE MODULE PATH IS PART OF THE IDENTITY (section 9.1d point 1) -- the ROW's
     // module, not this file's (E.10 step 1) -- and it goes
     // FIRST for the same reason the parameters go last: the name reads

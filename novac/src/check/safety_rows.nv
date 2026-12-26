@@ -5,7 +5,7 @@
 // Guarded by: acceptance tests for D493 in spec_tests/conformance/neg/p279_rows.
 module novac.check
 
-import ../builtins.{BLOCKING_ATTR, ENTRY_FN}
+import ../builtins.{BLOCKING_ATTR}
 import ../tree.{Node, NodeKind, is_node, raw_node}
 import ../sem.{attr_kids_name, detached, first_ident_of, SafetyContract, SafetyMarks, no_marks}
 import ../sem.{slot_forbids, result_forbids, expr_leaf_name}
@@ -181,7 +181,7 @@ fn Checker mut @check_safety_rows(decls []Node) -> () {
             if fd.extern_c || fd.tparam_cnt != 0 { continue }
             if on_pool && !fd.has_recv {
                 @pool_checked += 1
-                if fd.name != ENTRY_FN && @pool_callable(r, decls, 24, pool_safe) {
+                if !@ctx.fns.is_entry_row(row) && @pool_callable(r, decls, 24, pool_safe) {
                     @chan.pool_rows.push(row)
                 } else {
                     // The dispatch check will refuse the unproven row.

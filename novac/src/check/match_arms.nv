@@ -478,7 +478,7 @@ fn Checker mut @bind_name_pattern(pat Node, ty TyId, ak []Node, dmode ParamMode,
         // A payload-less variant binds nothing -- and it IS a variant pattern:
         // as refutable as `A(x)` where the position takes irrefutable forms
         // only, at any depth (registry 1379: `ro (a, None) = p`, `for B in xs`).
-        NameOwnVariant(_) => { return !@refused_unit_variant(ak, pos) }
+        NameOwnVariant(vrow) => { return !@refused_unit_variant(ak, pos) && !@matching_layout_missing(ak, ty, vrow) }
         NameForeignVariant(_) => {
             if is_ty(ty) {
                 @report_first_leaf_of(ak, WRONG_SUM_ARM_MSG)
@@ -552,7 +552,7 @@ fn Checker mut @bind_variant_pattern(pat Node, ty TyId, ak []Node, dmode ParamMo
     ro subs = pattern_subpatterns(pat)
     // A sub-pattern is a payload typed: the lost one refuses by its type's
     // name, before the arity rule below counts it (registry 1512).
-    if subs.len() > 0 && @refused_lost_payload(ak, vrow) { return false }
+    if (subs.len() > 0 && @refused_lost_payload(ak, vrow)) || @matching_layout_missing(ak, ty, vrow) { return false }
     // A RECORD-FORM variant read POSITIONALLY (`Circle(r)` of `| Circle {
     // radius int }`): D54 makes the brace form normative, and the oracle refuses
     // it by name (E_RECORD_VARIANT_POSITIONAL_PATTERN, registry 719). `Circle(..)`

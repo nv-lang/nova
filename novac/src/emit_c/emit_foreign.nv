@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: emit_decls.nv and emit_result.nv declaration ordering.
+// Role: resolve storage dependencies of imported sums.
+// Used by: emit_decls.nv while emitting required declarations.
+// Guarded by: nova test novac/src/pipeline/foreign_sum_test.nv.
+module novac.emit_c
+
+import ../sem.{c_type, carrier_of, shape_of, RecordShape, for_head_elem, result_error}
+import ../sem.{decl_index_of_ty, is_value_record, c_struct, c_name_of_program_type}
+import ../types.{TyId, is_ty}
+import ../builtins.{TypeKind}
+
+/// Import the typedef of a record whose body the unit cannot supply.
+fn Emitter mut @emit_foreign_record_forward(t TyId) -> () {
+    ro i = decl_index_of_ty(@ctx, t)
+    if i < 0 || i >= @ctx.foreign_types_cnt || @ctx.fields.portable[i] { return }
+    ro name = c_struct(@ctx, t)
+    if c_name_of_program_type(@ctx, t) || @ctx.interop.carries(name) || @ctx.c_name_body_defined(name) { return }
+    @open_once("foreign_record_forward_${name}")
+    @emit_type_fwd(i)
+    @close_once()
+}
+
+/// Write storage embedded in a foreign variant after its nominal dependencies.
+fn Emitter mut @emit_foreign_payload(t TyId, mut forwards []str, mut results []TyId) -> () {
+    if !is_ty(t) { return }
+    ro storage = carrier_of(@ctx, t)
+    if @ctx.tys.kind_of(storage) == TypeKind.TkPtr {
+        // C spells an explicit pointer using the pointee's C type name.
+        ro target = carrier_of(@ctx, @ctx.tys.arg(storage, 0))
+        if @ctx.tys.kind_of(target) == TypeKind.TkRecord {
+            @emit_foreign_record_forward(target)
+            return
+        }
+        @emit_foreign_payload(@ctx.tys.arg(storage, 0), forwards, results)
+        return
+    }
+    if @ctx.tys.kind_of(storage) == TypeKind.TkRecord {
+        if !is_value_record(@ctx, storage) {
+            @emit_foreign_record_forward(storage)
+        } else {
+            // Embedded records require a body.
+        }
+    } else if is_ty(result_error(@ctx, storage)) {
+        @emit_foreign_result(storage, forwards, results)
+    } else if @is_option_inst(storage) {
+        if @ctx.c_name_body_defined(c_type(@ctx, storage)) { return }
+        @emit_foreign_payload(@ctx.tys.arg(storage, 0), forwards, results)
+        @emit_option_typedef(storage, forwards)
+    } else if shape_of(@ctx, storage) == RecordShape.AnonPositionalTuple {
+        for j in 0..@ctx.tys.arg_count(storage) {
+            @emit_foreign_payload(@ctx.tys.arg(storage, j), forwards, results)
+        }
+        @emit_tuple_terms([]TyId.of(storage))
+    } else if @ctx.tys.kind_of(storage) == TypeKind.TkFixed {
+        @emit_foreign_payload(@ctx.tys.arg(storage, 0), forwards, results)
+        @ensure_fixed(storage)
+        return
+    } else {
+        // Generic storage only needs a forward declaration here.
+    }
+    @instance_forward_of(storage, forwards)
+}
+
+/// Supply structural elements before concrete vector bodies are written.
+fn Emitter mut @emit_foreign_vector_elements(t TyId, mut results []TyId) -> () {
+    ro elem = for_head_elem(@ctx, t, vector_only: true)
+    if is_ty(elem) {
+        mut forwards = []str.new()
+        @emit_foreign_payload(elem, forwards, results)
+    } else {
+        // Only vector storage depends on its element at this step.
+    }
+    for j in 0..@ctx.tys.arg_count(t) {
+        @emit_foreign_vector_elements(@ctx.tys.arg(t, j), results)
+    }
+}
+
+/// Forward newly reached Result instances before their holders. The normal
+/// Result pass writes their unions after the payload declarations.
+fn Emitter mut @emit_foreign_result(t TyId, mut forwards []str, mut results []TyId) -> () {
+    for existing in results {
+        if existing == t { return }
+    }
+    mut seen = []bool.new()
+    mut known = []TyId.new()
+    @collect_types(results, seen, known)
+    ro first = results.len()
+    @note_result_layout(t, seen, results)
+    ro end = results.len()
+    for i in first..end { @emit_result_forward(results[i]) }
+    for i in first..end {
+        ro result = results[i]
+        for j in 0..2 {
+            @emit_foreign_payload(@ctx.tys.arg(result, j), forwards, results)
+        }
+    }
+}

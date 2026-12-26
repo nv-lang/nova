@@ -186,7 +186,8 @@ fn Cursor mut @type_decl() -> Node {
         // `type Color enum Red(int) | Green(int)`. The pipe loop below cannot
         // start on it, so it is read here and the loop takes the rest.
         if @peek() == TokenKind.Ident {
-            mut vk = []Node.of(@take())
+            mut vk = []Node.new()
+            @variant_name(vk)
             // A RECORD-form variant: `| Circle { radius f64 }` -- its fields
             // are read by the record body's own door (`@variant_record_fields`).
             if @peek() == TokenKind.LBrace {
@@ -211,7 +212,7 @@ fn Cursor mut @type_decl() -> Node {
     if @peek() == TokenKind.Pipe {
         while @peek() == TokenKind.Pipe {
             mut vk = []Node.of(@take()) // '|'
-            @push_name(vk)
+            @variant_name(vk)
             // A RECORD-form variant: `| Circle { radius f64 }` -- its fields
             // are read by the record body's own door (`@variant_record_fields`).
             if @peek() == TokenKind.LBrace {
@@ -558,7 +559,7 @@ fn Cursor mut @variant_payload(mut vk []Node) -> () {
     // Parenthesized types include unit (D26) and positional tuples (D123).
     // Let type_ref consume the inner commas before looking for the next slot.
     while @peek() == TokenKind.Ident || @peek() == TokenKind.EmptyBrackets ||
-          @peek() == TokenKind.LParen || @at_fixed_array() {
+          @peek() == TokenKind.Star || @peek() == TokenKind.LParen || @at_fixed_array() {
         ro plain = @peek() == TokenKind.Ident
         ro parts = @type_ref(qualified: true)
         if plain && parts.len() == 1 {
@@ -570,4 +571,14 @@ fn Cursor mut @variant_payload(mut vk []Node) -> () {
         vk.push(@take())
     }
     @push_expected(vk, TokenKind.RParen)
+}
+
+/// D477 keeps the contextual marker as a leaf. A lone indirect is a name.
+fn Cursor mut @variant_name(mut vk []Node) -> () {
+    if @peek_ident("indirect") && @peek(skip: 1) == TokenKind.Ident {
+        vk.push(@take())
+    } else {
+        // No storage modifier before this name.
+    }
+    @push_name(vk)
 }

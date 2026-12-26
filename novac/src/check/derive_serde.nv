@@ -18,7 +18,7 @@
 
 module novac.check
 
-import ../builtins.{TypeKind, SERIALIZE_PROTO, SERIALIZE_METHOD, SLICE_HEAD, BYTE_TYPE}
+import ../builtins.{TypeKind, SERIALIZE_PROTO, derive_names, SLICE_HEAD, BYTE_TYPE}
 import ../builtins.{is_serde_seq_head, MAP_HEAD, serde_scalar}
 import ../builtins.{DESERIALIZE_PROTO, OPTION_SUM, RESULT_SUM}
 import ../types.{TyId, is_ty, no_ty}
@@ -149,6 +149,7 @@ export fn derive_serialize_text(ctx Ctx) -> DerivedText {
         }
         sb.append(spell_deserialize_record(ctx, td, cursor_name))
     }
+    append_reflect(ctx, index, sb, starts, methods, protocols, owners)
     DerivedText { text: sb.into_str(), starts, owners, protocols, methods }
 }
 
@@ -287,7 +288,7 @@ fn has_field_names(shape RecordShape) -> bool {
 /// the unit's OWN methods only -- the author's method is written in the unit.
 #realtime nogc
 fn author_wrote_serialize(ctx Ctx, index FnIndex, td TypeDef) -> bool {
-    mut r = index.first_row_of(SERIALIZE_METHOD)
+    mut r = index.first_row_of(derive_names().serialize_method)
     while raw_row(r) >= 0 {
         ro fd = ctx.fns.rows[raw_row(r)]
         if ctx.fns.compiles_body(r) && fd.has_recv && fd.param_cnt > 0 &&
