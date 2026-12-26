@@ -59,6 +59,13 @@ for other effects and how to handle them.
 
 <a id="names-values-and-arithmetic"></a>
 
+A static pack can retain the identity of a directly supplied named function,
+including through a type alias or static forwarding. In a static iteration,
+`f.name` and `f.attrs` read the original declaration. Attribute reads follow
+D520. `f.attrs.required[T]` requires one explicitly applied attribute.
+
+[D528](decisions/03-syntax.md#current-d528)
+
 ## Variables
 
 A **variable** stores a value under a name. For example, `price` can store
@@ -2357,7 +2364,3 @@ specified separately. [Report fields and programmatic access](effects.md#failure
   - <a id="type-sets"></a>[Type sets](protocols.md#type-sets)
 - <a id="contracts"></a>[Contracts](contracts.md#preconditions-and-postconditions)
   - <a id="verification"></a>[Verification](contracts.md#verification)
-
-[D414](decisions/06-concurrency.md#current-d414). A test body remains a root for installing handlers and using `detach`. An unhandled effect from a call or a direct operation in that body still produces an undeclared-effect warning, or an error under `--strict-effects`.
-
-[D519](decisions/03-syntax.md#current-d519). Membership uses the right-hand receiver’s method and requires a Boolean result. D84 governs ambiguous argument modes, and D296 governs chained comparisons.

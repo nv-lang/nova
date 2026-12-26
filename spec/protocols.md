@@ -83,15 +83,14 @@ the concrete type must satisfy the function's protocol.
 
 For each method pair, parameter and result types after substitution of
 `Self` and receiver modes must match exactly. In parameter position the
-slot protocol's method row must include every effect of the corresponding
-method required by the callee. For the function itself, the value's row
-must include the slot's effects. An empty slot row places no restriction
-on the function's effects.
+method provided by the slot protocol may use only effects allowed by
+the corresponding method required by the callee. For the function
+itself, the supplied row must fit within the expected row. An empty
+closed row admits only a pure function.
 
-When a parameter or result is itself a function, repeat the coverage
-and method signature checks, including method effects, at each level.
-D497 item 9 lists items 1–4, 6 and 8. It leaves the function's own
-effect row at nested levels unspecified.
+When a parameter or result is itself a function, repeat the coverage,
+method signature and effect checks at each level, according to the
+position of the nested type.
 For example, given a slot of type `fn(fn(Alpha) -> int) -> int` and a function
 of type `fn(fn(Bravo) -> int) -> int`, compare the methods of `Alpha` and `Bravo` too.
 If both require `one` but its parameter is `int` in one protocol and
@@ -329,4 +328,8 @@ The program prints these lines.
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
 
+[D514](decisions/02-types.md#current-d514). During traversal from the receiver through the input parameters, the first free reserved name introduces a parameter of its category. Explicit parameters are visible from the start. The result and body do not introduce ordinary type parameters.
+
 [D515](decisions/02-types.md#current-d515). A hidden concrete result exposes its declared protocol bound and its effect row. The caller must declare the effects required when using that bound under D530.
+
+[D524](decisions/03-syntax.md#current-d524). Write an attribute’s named argument as `name: value`. The colon identifies the parameter of the attribute declaration.

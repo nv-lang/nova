@@ -644,3 +644,14 @@ The built-in `Fail[E]` has its own support.
 [D456](decisions/04-effects.md#current-d456)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
+
+### Function effect bounds (D448, D493, D497, D530)
+
+In Oracle 0.1.20 a closed function slot bounds the effects of the
+supplied value from above. A pure value fits a Db slot, and a Db value
+does not fit a pure slot. A fresh row variable in a function type binds
+the remaining effects. Multiple constraints on a shared inferred row
+are combined. Fiber marker checks still use D493. Static function packs
+expose their union as `funcs.effects`, which can be carried by a result.
+
+[D530](decisions/04-effects.md#current-d530)

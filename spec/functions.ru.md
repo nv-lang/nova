@@ -875,3 +875,19 @@ true
 [D448](decisions/04-effects.md#current-d448) → [D493](decisions/04-effects.md#current-d493)
 
 Примеры решений этой главы пишут именованный аргумент атрибута как `имя: значение` ([D524](decisions/03-syntax.md#current-d524)); прежнюю запись с `=` Oracle отвергает.
+
+### Статические пакеты (D529, D530)
+
+Последний параметр `rest ...U` сохраняет тип каждого аргумента.
+`...rest []T` собирает значения в вектор (D69).
+`rest.len()` и `for (i, element) in rest` работают со статическими
+позициями. Свободные параметры шаблона связываются по позиции,
+явные внешние параметры остаются общими. Для пакета функций
+`rest.effects` объединяет строки позиций. Пустой пакет даёт пустую строку.
+
+```text
+type Handler alias fn(Request) E -> Response
+fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
+```
+
+[D529](decisions/03-syntax.md#current-d529) · [D530](decisions/04-effects.md#current-d530)

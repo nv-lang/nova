@@ -743,4 +743,9 @@ when any contiguous storage will do.
 
 [Conversion rules and executable examples](conversions.md).
 
-[D216](decisions/02-types.md#current-d216). Reach a typed pointer’s pointee with the glued postfix `*.`, with one star per pointer level. The pointer’s own methods use a plain dot. Writing a pointee field or calling a mutable method requires a mutable pointer.
+### Implicit parameters (D30, D514, D529)
+
+In `fn identity(x T) -> T` and `fn T @pair(other T) -> T`, the first
+free input occurrence binds T. Ordinary type parameters cannot originate
+in the result. A function alias such as `type Func alias fn() Db Io E -> ()`
+binds E as an effect parameter and retains Db and Io on specialization.

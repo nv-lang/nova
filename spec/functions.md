@@ -858,3 +858,19 @@ own row can contain a restriction.
 [D448](decisions/04-effects.md#current-d448) → [D493](decisions/04-effects.md#current-d493)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
+
+### Static packs (D529, D530)
+
+The last parameter `rest ...U` keeps a separate static type per
+argument. `...rest []T` collects values into a vector (D69).
+`rest.len()` and `for (i, element) in rest` use the static positions.
+Fresh template parameters bind per position. Explicit outer parameters
+remain shared. For a pack of functions, `rest.effects` is the union of
+the positions' rows, including the empty union.
+
+```text
+type Handler alias fn(Request) E -> Response
+fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
+```
+
+[D529](decisions/03-syntax.md#current-d529) · [D530](decisions/04-effects.md#current-d530)
