@@ -21,6 +21,7 @@
 //! `check_declared_attributes` judged -- merged by D520 §3, each default
 //! computed in the module that declares it.
 
+pub(crate) mod traversal;
 use super::attr_decls::attr_name_of;
 use std::rc::Rc;
 use super::*;

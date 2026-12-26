@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_DESCRIPTOR_SCOPE
+module neg.d531_capture
+
+type Task { title str }
+fn main() Io -> () {
+    ro task = Task { title: "title" }
+    for f in task.type.fields {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- The descriptor must not cross a closure boundary.
+        ro reader = fn() -> str => task[f]
+        println(reader())
+    }
+}

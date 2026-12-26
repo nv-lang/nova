@@ -208,6 +208,13 @@ pub fn prepare_module_for_check_with(
         resolved_types_seed = seed;
     }
 
+    // D531: D511 must first count each syntactic item position once,
+    // including the body of a traversal over a record with no fields.
+    if crate::types::field_projection::traversal::lower(module)
+        .map_err(PrepareError::FromItems)? {
+        resolved_types_seed = crate::number_exprs::number_exprs(module);
+    }
+
     Ok(PreparedModule {
         sig_table: Some(sig_table),
         embed_files,

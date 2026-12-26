@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_ITERATION_SOURCE
+module neg.d531_unknown
+
+fn main() Io -> () {
+    // nova:expect E_FIELD_ITERATION_SOURCE -- Unknown type names must not reach the runtime iterator.
+    for f in Missing.fields { println(f.name) }
+}

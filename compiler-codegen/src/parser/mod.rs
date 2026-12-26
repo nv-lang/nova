@@ -11039,6 +11039,11 @@ impl Parser {
                             );
                             continue;
                         }
+                        TokenKind::KwType => {
+                            let at = self.peek().span;
+                            self.bump();
+                            ("type".to_string(), at)
+                        }
                         TokenKind::Ident(_) => self.parse_ident()?,
                         TokenKind::At => {
                             // `obj.@method` — bound method value (Plan 11 Ф.4).
