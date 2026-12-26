@@ -1,7 +1,7 @@
 # Machine: CarinaBuild
 
 - machine: CarinaBuild
-- revision: 6
+- revision: 7
 - alula_version: 0.35
 - language: en
 
@@ -37,6 +37,8 @@ bit(n int) -> bool => n == 0 || n == 1
 | release | int | -1 | — |
 | attempted | int | -1 | — |
 | complete | int | -1 | — |
+| failures | int | -1 | — |
+| fresh_source | int | -1 | — |
 | failed_tree | str | "" | — |
 | failed_inputs | str | "" | — |
 | outcome | str | "" | — |
@@ -55,7 +57,7 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Actions | To |
 |---|---|
-| workload = input_text("workload")<br>decision = input_text("decision")<br>candidate = input_text("candidate")<br>reviewed = input_text("reviewed")<br>inputs = input_text("inputs")<br>prior = input_text("prior")<br>verified = measure("verified")<br>release = measure("release")<br>attempted = measure("attempted")<br>complete = measure("complete")<br>failed_tree = input_text("failed_tree")<br>failed_inputs = input_text("failed_inputs")<br>outcome = input_text("outcome")<br>regression = input_text("regression")<br>previous_build = input_text("previous_build")<br>repaired = measure("repaired") | Admit |
+| workload = input_text("workload")<br>decision = input_text("decision")<br>candidate = input_text("candidate")<br>reviewed = input_text("reviewed")<br>inputs = input_text("inputs")<br>prior = input_text("prior")<br>verified = measure("verified")<br>release = measure("release")<br>attempted = measure("attempted")<br>complete = measure("complete")<br>failures = measure("failures")<br>fresh_source = measure("fresh_source")<br>failed_tree = input_text("failed_tree")<br>failed_inputs = input_text("failed_inputs")<br>outcome = input_text("outcome")<br>regression = input_text("regression")<br>previous_build = input_text("previous_build")<br>repaired = measure("repaired") | Admit |
 
 ### Admit — fork
 
@@ -69,7 +71,8 @@ bit(n int) -> bool => n == 0 || n == 1
 | outcome == "ChecksFailed" | | Recheck |
 | regression != "" \|\| previous_build != "" \|\| repaired != -1 | notice = "Свидетельства регрессии требуют отдельной проверки." | Hold |
 | attempted == 0 && (failed_tree != "" \|\| failed_inputs != "" \|\| outcome != "") | notice = "Противоречивые данные предыдущей попытки." | Hold |
-| attempted == 1 && outcome == "BuildFailed" && failed_tree != "" && failed_tree != candidate && failed_inputs != "" && failed_inputs != inputs | action = "Build"<br>notice = "Исправленное дерево проверено. Одна сборка в отдельном каталоге восстановления."<br>result_code = 0 | Build |
+| outcome == "BuildFailed" && (failures < 1 \|\| fresh_source != 1 \|\| workload != "Prepare") | notice = "Проверьте журнал попыток, изменение исходников компилятора и решение CarinaWorkload." | Hold |
+| attempted == 1 && outcome == "BuildFailed" && failed_tree != "" && failed_tree != candidate && failed_inputs != "" && failed_inputs != inputs | action = "Build"<br>notice = "Исправленное дерево проверено. Отказов в журнале ${failures}. Одна сборка новых исходников в отдельном каталоге."<br>result_code = 0 | Build |
 | attempted == 1 | notice = "Запуск уже зарегистрирован. Сверьте журнал и результат перед продолжением." | Hold |
 | release == 1 | action = "Build"<br>notice = "Чистая самосборка для релизной приёмки."<br>result_code = 0 | Build |
 | verified == 1 && inputs == prior | action = "Reuse"<br>notice = "Входы совпали. Используем проверенный компилятор, проверки партии остаются обязательными."<br>result_code = 0 | Reuse |

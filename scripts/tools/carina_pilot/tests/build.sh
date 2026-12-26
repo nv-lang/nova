@@ -26,6 +26,9 @@ check() {
             "${total-6}" "${included-4}" "${remaining-2}" "${available-2}" >>facts
     fi
     if [[ ${snapshot-present} == bare ]]; then printf 'input/workload\tPrepare\n' >>facts; fi
+    if [[ ${10-} == BuildFailed && ${history-present} == present ]]; then
+        printf 'failures\t%s\nfresh_source\t%s\n' "${failures-1}" "${fresh-1}" >>facts
+    fi
     : >actions
     "$pilot" --supervise machine "$here/registry/series.md" facts "$PWD/runner" >result || rc=$?
     [[ $rc == "$code" ]]
@@ -64,6 +67,11 @@ check Hold 2 "$ready" candidate a a 0 0 1 BuildFailed old a
 check Hold 2 "$ready" draft b a 0 0 1 BuildFailed old a
 check Hold 2 "$ready" candidate b a 0 0 0 BuildFailed old a
 check Hold 2 "$ready" candidate b a 0 0 1 BuildFailed old ""
+history=missing check Hold 2 "$ready" candidate b a 0 0 1 BuildFailed old a
+failures=0 check Hold 2 "$ready" candidate b a 0 0 1 BuildFailed old a
+fresh=0 check Hold 2 "$ready" candidate b a 0 0 1 BuildFailed old a
+snapshot=missing check Hold 2 "$ready" candidate b a 0 0 1 BuildFailed old a
+failures=2 check Build 0 "$ready" candidate b a 0 0 1 BuildFailed old a
 check Build 0 "$ready" candidate b a 0 0 1 BuildFailed old a
 touch fail
 check Build 1 "$ready" candidate b a 1 0 0
@@ -88,3 +96,41 @@ if publish >second; then exit 1; fi
 grep -Fq 'output path' second
 [[ $(cat action) == Build && $(cat inputs) == b ]]
 echo 'PASS second publication refused'
+
+# Exercise the real history reader with distinct source trees and no commits.
+cd "$(git -C "$here" rev-parse --show-toplevel)"
+batch=$2/history
+mkdir "$batch"
+reserve() { bash "$here/reserve-repair.sh" "$batch" "$1"; }
+record_failure() {
+    mkdir "$1/build.claim"
+    echo Build >"$1/build.action"
+    echo "$2" >"$1/reviewed"
+    echo "$2" >"$1/build.manifest"
+    sha256sum <"$1/build.manifest" | cut -d' ' -f1 >"$1/build.inputs"
+    printf 'input/candidate\t%s\ninput/inputs\t%s\n' "$2" "$(<"$1/build.inputs")" >"$1/build.facts"
+    printf 'result_code\t2\nnext\tBuildFailed\n' >"$1/build.log"
+}
+fixture_tree() {
+    local module
+    module=$(printf '040000 tree %s\tsrc\n' "$(git rev-parse "HEAD:$1")" | git mktree)
+    printf '040000 tree %s\tnovac\n' "$module" | git mktree
+}
+one=$(fixture_tree novac/src)
+two=$(fixture_tree novac/src/check)
+three=$(fixture_tree novac/src/parse)
+record_failure "$batch" "$one"
+if reserve "$(git rev-parse HEAD^{tree})" 2>/dev/null; then exit 1; fi
+first=$(reserve "$two")
+[[ $first == "$batch/build-repair" ]]
+if reserve "$three" 2>/dev/null; then exit 1; fi
+record_failure "$first" "$two"
+if reserve "$one" 2>/dev/null; then exit 1; fi
+echo corrupt >>"$first/build.manifest"
+if reserve "$three" 2>/dev/null; then exit 1; fi
+echo "$two" >"$first/build.manifest"
+second=$(reserve "$three")
+[[ $second == "$batch/build-repair-2" ]]
+grep -Fxq $'failures\t2' "$second/history.facts"
+grep -Fxq $'input/failed_tree\t'"$two" "$second/history.facts"
+echo 'PASS recovery chain, pending attempt, changed manifest and source replay'
