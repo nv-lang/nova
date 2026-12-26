@@ -311,6 +311,8 @@ The literal creates a new record. Explicit fields after the spread
 replace the copied values. For a variable with the field's name, use
 the shorthand `{ ...p, y }`. Supply all required fields.
 
+One explicit override per field is allowed. A second explicit initializer is an error even when the expected type supplies the record name. Map keys under `#from_fields` follow the map rules. [D60](decisions/03-syntax.md#current-d60)
+
 > **Nova Oracle limitation.** The compiler can accept `{ x: 9, ...c }`. A second
 > spread triggers `E_RECORD_SPREAD_DUPLICATE`. A valid update of a `value` record
 > can fail to build.
@@ -742,5 +744,3 @@ when any contiguous storage will do.
 > local variable, a field or a function result with `E7301`.
 
 [Conversion rules and executable examples](conversions.md).
-
-[D216](decisions/02-types.md#current-d216). Reach a typed pointer’s pointee with the glued postfix `*.`, with one star per pointer level. The pointer’s own methods use a plain dot. Writing a pointee field or calling a mutable method requires a mutable pointer.
