@@ -1107,6 +1107,7 @@ pub struct ModuleEnv {
     /// not wrong). U.3.4 = ADDITIVE substrate (this map is written but not yet read —
     /// byte-identical, mirrors U.4.1); U.4.3 wires the codegen consumption + equivalence
     /// assert.
+    pub static_pack_calls: HashMap<ExprId, StaticPackCall>,
     pub resolved_callees: HashMap<crate::ast::ExprId, Span>,
     /// Call-site argument indices that must disarm cleanup under D446.
     pub lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
@@ -1140,6 +1141,27 @@ pub struct ModuleEnv {
     /// visited, by `ExprId` — including `()` and zero-width synthetic spans.
     /// Populated by [`check_module_with_expr_types`] only.
     pub all_expr_types: HashMap<crate::ast::ExprId, crate::ast::TypeRef>,
+}
+
+/// D529: the selected declaration and its source-ordered static arguments.
+#[derive(Debug, Clone)]
+pub struct StaticPackCall {
+    pub callee: Span,
+    pub positions: Vec<StaticPackPosition>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StaticPackPosition {
+    pub argument: usize,
+    pub ty: Option<TypeRef>,
+    /// D528: only a uniquely resolved named declaration carries attributes.
+    pub declaration: Option<StaticPackDeclaration>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StaticPackDeclaration {
+    pub span: Span,
+    pub type_args: Vec<TypeRef>,
 }
 
 /// Минимальная проверка модуля. Регистрирует имена и базовую структуру —
@@ -2429,6 +2451,7 @@ fn check_module_impl(
             }
         }
     }
+    env.static_pack_calls = type_check_ctx.static_pack_calls.take();
     env.resolved_callees = type_check_ctx.resolved_callees.take();
     // Plan 196.5 Stage-A: lift the per-call subst-value channel out of the checker (mirrors
     // resolved_callees above). ADDITIVE — not read by codegen yet.
@@ -4652,6 +4675,7 @@ struct TypeCheckCtx<'a> {
     /// W6 (№705): импорты КАЖДОГО файла — пути `import a.b.c` как сегменты.
     /// Нужны, когда одноимённый тип объявлен в нескольких файлах и различить
     /// их может только то, что импортировал использующий файл.
+    file_pack_namespaces: HashMap<crate::diag::FileId, HashMap<String, Vec<Vec<String>>>>,
     file_imports: HashMap<crate::diag::FileId, Vec<Vec<String>>>,
     /// #1097: (import path, item name) of every unaliased selective import item, per file.
     file_fn_imports: HashMap<crate::diag::FileId, Vec<(Vec<String>, String)>>,
@@ -4952,6 +4976,7 @@ struct TypeCheckCtx<'a> {
     /// `ModuleEnv.resolved_callees` after the check pass. Interior-mutable because the
     /// check walk is `&self` (mirrors the other `RefCell` side-tables here). ADDITIVE —
     /// not yet consumed by codegen (U.4.3), so byte-identical.
+    static_pack_calls: std::cell::RefCell<HashMap<ExprId, StaticPackCall>>,
     resolved_callees: std::cell::RefCell<HashMap<crate::ast::ExprId, Span>>,
     lock_associations: lock_isolation::Associations,
     stdlib_files: &'a HashMap<crate::diag::FileId, std::path::PathBuf>,
@@ -5946,6 +5971,22 @@ impl<'a> TypeCheckCtx<'a> {
         // ОБА кандидата объявляют ОДИН И ТОТ ЖЕ модуль `neg.kind` и различаются
         // ТОЛЬКО физическим каталогом (`a/` против `b/`). Имя модуля там не
         // различает ничего.
+        let mut file_pack_namespaces: HashMap<_, HashMap<String, Vec<Vec<String>>>> = HashMap::new();
+        let mut collect_pack_namespaces = |file_id, imports: &[Import]| {
+            for import in imports.iter().filter(|import| import.items.is_none()) {
+                let Some(prefix) = import.alias.as_ref().or_else(|| import.path.last()) else { continue };
+                let paths = file_pack_namespaces.entry(file_id).or_default().entry(prefix.clone()).or_default();
+                if !paths.contains(&import.path) {
+                    paths.push(import.path.clone());
+                }
+            }
+        };
+        if module.peer_files.is_empty() {
+            collect_pack_namespaces(module.span.file_id, &module.imports);
+        }
+        for file in &module.peer_files {
+            collect_pack_namespaces(file.file_id, &file.imports);
+        }
         let mut file_imports: HashMap<crate::diag::FileId, Vec<Vec<String>>> =
             HashMap::new();
         let mut file_paths: HashMap<crate::diag::FileId, std::path::PathBuf> =
@@ -6115,7 +6156,7 @@ impl<'a> TypeCheckCtx<'a> {
         let has_gen_requirements = module.items.iter().any(|item| matches!(item,
             Item::Type(TypeDecl { kind: TypeDeclKind::Protocol { methods, .. }, .. })
                 if methods.iter().any(|m| m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_some())));
-        TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_fn_imports, channel_name_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
+        TypeCheckCtx { arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_pack_namespaces, file_fn_imports, channel_name_imports, import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, file_method_table, methods_by_decl,
             current_recv_decl: std::cell::Cell::new(None), imported_modules,
             current_file: std::cell::Cell::new(None),
@@ -6155,6 +6196,7 @@ impl<'a> TypeCheckCtx<'a> {
             // that need cross-module symbol lookup call build_with_sig_table.
             sig_table: crate::imports::ModuleSigTable::new(),
             // Plan 172.1 U.3.4: empty callee channel; filled during the check walk.
+            static_pack_calls: Default::default(),
             resolved_callees: std::cell::RefCell::new(HashMap::new()),
             tuple_call_choices: std::cell::RefCell::new(HashMap::new()),
             tuple_bounds: Default::default(),
@@ -23411,6 +23453,24 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         let mapping = crate::argbind::bind_call_args(&callee.params, args);
+        if call_id.is_set() {
+            if let Some(crate::argbind::ArgBinding::StaticPack(indices)) =
+                mapping.as_ref().ok().and_then(|bound| bound.last())
+            {
+                let positions = indices.iter().map(|&argument| {
+                    let expr = args[argument].expr();
+                    let (ty, declaration) = match self.static_pack_named_value(expr, scope) {
+                        Some((ty, declaration)) => (Some(ty), Some(declaration)),
+                        None => (self.fn_slot_value_type(expr, scope), None),
+                    };
+                    StaticPackPosition { argument, ty, declaration }
+                }).collect();
+                self.static_pack_calls.borrow_mut().insert(call_id, StaticPackCall {
+                    callee: callee.span,
+                    positions,
+                });
+            }
+        }
         let mut arg_subst: Option<HashMap<String, TypeRef>> = None;
         // Plan 172.1 §0 (call-return type channel): annotate the CALL expr's type from
         // the callee's declared return type — mirrors the check_instance_overload channel
@@ -28579,6 +28639,75 @@ impl<'a> TypeCheckCtx<'a> {
         certain.then(|| typeref_display(found))
     }
 
+    fn static_pack_named_value(
+        &self,
+        expr: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<(TypeRef, StaticPackDeclaration)> {
+        let (reference, type_args) = match &expr.kind {
+            ExprKind::TurboFish { base, type_args } => (base.as_ref(), type_args.as_slice()),
+            _ => (expr, &[][..]),
+        };
+        let candidates = if let ExprKind::Ident(name) = &reference.kind {
+            if scope.contains_key(name) || scope.contains_key(&local_shadow_key(name))
+                || self.has_visible_module_value(name, reference.span)
+            {
+                return None;
+            }
+            let candidates = self.visible_free_fns(reference.span, name)?;
+            if self.import_alias_refs.contains_key(&reference.span) {
+                self.alias_import_target(reference.span, &candidates)?
+            } else {
+                candidates.into_iter().filter(|decl| {
+                    let caller = reference.span.file_id;
+                    self.same_physical_module(caller, decl.span.file_id)
+                        || self.imported_by_name_here(caller, name, decl)
+                }).collect()
+            }
+        } else {
+            let (prefix, name) = match &reference.kind {
+                ExprKind::Path(parts) => {
+                    let [prefix, name] = parts.as_slice() else { return None };
+                    (prefix, name)
+                }
+                ExprKind::Member { obj, name } => {
+                    let ExprKind::Ident(prefix) = &obj.kind else { return None };
+                    (prefix, name)
+                }
+                _ => return None,
+            };
+            if scope.contains_key(prefix) || scope.contains_key(&local_shadow_key(prefix))
+                || self.has_visible_module_value(prefix, reference.span)
+            {
+                return None;
+            }
+            let imports = self.file_pack_namespaces.get(&reference.span.file_id)?.get(prefix)?;
+            let [path] = imports.as_slice() else { return None };
+            let candidates = self.sig.fn_decls.get(name)?;
+            let modules = self.file_modules.borrow();
+            candidates.iter().copied().filter(|decl| {
+                modules.get(&decl.span.file_id).is_some_and(|module| module == path)
+                    || self.file_paths.get(&decl.span.file_id)
+                        .is_some_and(|file| Self::path_matches_import(file, path))
+            }).collect()
+        };
+        let [decl] = candidates.as_slice() else { return None };
+        if decl.receiver.is_some()
+            || (decl.file_private && decl.span.file_id != reference.span.file_id)
+            || decl.explicit_generics().len() != type_args.len()
+            || (type_args.is_empty() && !decl.generics.is_empty())
+        {
+            return None;
+        }
+        let bindings: HashMap<_, _> = decl.explicit_generics().iter().zip(type_args)
+            .map(|(param, ty)| (param.name.clone(), ty.clone())).collect();
+        let signature = Self::free_value_type(decl, decl.span);
+        Some((
+            subst_typeref(&signature, &bindings),
+            StaticPackDeclaration { span: decl.span, type_args: type_args.to_vec() },
+        ))
+    }
+
     /// Materialize a result projection only when every position has a
     /// resolved function type. An unknown position must not become an
     /// empty effect argument in the result.
@@ -28591,7 +28720,8 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
     ) -> Option<TypeRef> {
         substitute_pack_projections(result, &callee.params, args, bindings, |arg| {
-            let actual = self.fn_slot_value_type(arg.expr(), scope)?;
+            let actual = self.static_pack_named_value(arg.expr(), scope).map(|(ty, _)| ty)
+                .or_else(|| self.fn_slot_value_type(arg.expr(), scope))?;
             let expanded = self.fn_alias_expand(&actual, 0);
             let TypeRef::Func { effects, .. } = peel_fn_wrappers(expanded.as_ref().unwrap_or(&actual))
             else { return None };
@@ -49043,6 +49173,96 @@ test "dispatch effects" {
             "routes(health, users).dispatch()", "table.dispatch()",
             "serve(routes(health, users))", "serve(table)",
         ]);
+    }
+
+    #[test]
+    fn d528_pack_keeps_declaration_identity_separate_from_function_type() {
+        let module = crate::parser::parse(r#"module pack_test
+fn users(x int) -> int => x
+fn admins(x int) -> int => x
+fn routes(funcs ...fn(int) E -> int) -> int => 0
+"#).expect("pack signatures parse");
+        let sig = crate::sig_registry::SigRegistry::build_base(&module);
+        let arena = FnDeclArena::new();
+        let ctx = TypeCheckCtx::build(&module, &arena, &sig);
+        let [Item::Fn(users), Item::Fn(admins), Item::Fn(routes)] = module.items.as_slice()
+        else { panic!("expected handlers and router") };
+        let mut scope = HashMap::new();
+        let users_expr = Expr::new(ExprKind::Ident("users".into()), routes.span);
+        scope.insert("opaque".into(), ctx.fn_slot_value_type(&users_expr, &HashMap::new()).unwrap());
+        for (i, names, expected) in [
+            (1, ["users", "admins", "opaque"], [Some(users.span), Some(admins.span), None]),
+            (2, ["admins", "users", "opaque"], [Some(admins.span), Some(users.span), None]),
+        ] {
+            let args: Vec<_> = names.into_iter().map(|name| {
+                CallArg::Item(Expr::new(ExprKind::Ident(name.into()), routes.span))
+            }).collect();
+            let id = ExprId(i);
+            let caller = Expr::new(ExprKind::Ident("routes".into()), routes.span);
+            ctx.f1_check_call(&caller, &args, None, &GenericScope::new(), &scope,
+                              &mut Vec::new(), id, None);
+            let calls = ctx.static_pack_calls.borrow();
+            let pack = calls.get(&id).expect("resolved pack positions");
+            assert_eq!(pack.callee, routes.span);
+            let indices: Vec<_> = pack.positions.iter().map(|pos| pos.argument).collect();
+            assert_eq!(indices, [0, 1, 2]);
+            let decls: Vec<_> = pack.positions.iter()
+                .map(|pos| pos.declaration.as_ref().map(|decl| decl.span)).collect();
+            assert_eq!(decls, expected);
+            let types: Vec<_> = pack.positions.iter().map(|pos| {
+                render_type_ref(pos.ty.as_ref().expect("concrete function type"))
+            }).collect();
+            assert_eq!(types, ["fn(int) -> int"; 3]);
+        }
+    }
+
+    #[test]
+    fn d528_pack_resolves_item_and_namespace_aliases_to_the_original_file() {
+        let mut caller = crate::parser::parse_with_file_id(r#"module caller
+import first.api as left
+import second.api as right
+import first.api.{handler as imported}
+fn trial() -> int => inspect(imported, left.handler, right.handler)
+"#, 1).unwrap();
+        let first = crate::parser::parse_with_file_id(
+            r#"module first.api
+#http(path: "/users")
+export fn handler(x int) -> int => x
+"#, 2,
+        ).unwrap();
+        let second = crate::parser::parse_with_file_id(
+            r#"module second.api
+#http(path: "/admins")
+export fn handler(x int) -> int => x
+"#, 3,
+        ).unwrap();
+        for (file_id, path, peer) in [
+            (1, "caller.nv", &caller.clone()),
+            (2, "first/api.nv", &first),
+            (3, "second/api.nv", &second),
+        ] {
+            caller.peer_files.push(crate::ast::PeerFile {
+                path: path.into(), file_id, imports: peer.imports.clone(),
+                items_here: peer.items.iter().cloned().collect(), inactive_functions: Default::default(),
+                imported_item_names: Default::default(), is_entry_module: file_id == 1,
+                module_name: peer.name.clone(),
+            });
+        }
+        caller.items.extend(first.items.iter().chain(second.items.iter()).cloned());
+        crate::alpha_rename::alpha_rename(&mut caller);
+        let sig = crate::sig_registry::SigRegistry::build_base(&caller);
+        let arena = FnDeclArena::new();
+        let ctx = TypeCheckCtx::build(&caller, &arena, &sig);
+        let Item::Fn(trial) = &caller.items[0] else { panic!("expected caller") };
+        let FnBody::Expr(call) = &trial.body else { panic!("expected expression body") };
+        let ExprKind::Call { args, .. } = &call.kind else { panic!("expected call") };
+        let found: Vec<_> = args.iter().map(|arg| {
+            let (ty, decl) = ctx.static_pack_named_value(arg.expr(), &HashMap::new())
+                .expect("alias resolved to its original declaration");
+            assert_eq!(render_type_ref(&ty), "fn(int) -> int");
+            decl.span.file_id
+        }).collect();
+        assert_eq!(found, [2, 2, 3]);
     }
 
     #[test]

@@ -161,7 +161,7 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// Is `fd` among the functions `caller` imports by the very `name`
     /// (matched as in `narrow_by_fn_imports`)?
-    fn imported_by_name_here(&self, caller: crate::diag::FileId, name: &str, fd: &FnDecl) -> bool {
+    pub(super) fn imported_by_name_here(&self, caller: crate::diag::FileId, name: &str, fd: &FnDecl) -> bool {
         let Some(imports) = self.file_fn_imports.get(&caller) else { return false };
         let modules = self.file_modules.borrow();
         imports.iter().any(|(path, item)| {
