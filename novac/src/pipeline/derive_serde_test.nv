@@ -55,7 +55,12 @@ test "a field of a record type goes through ITS @serialize; a narrow unsigned wi
 }
 
 test "a sum, externally tagged: a unit variant its name, the others a one-key object (D345)" {
-    ro got = derived_of(prog_of("#impl(Serialize)\ntype Sh enum\n    | Dot\n    | C(int)\n    | Seg(int, int)\n    | R { w int, h str }"))
+    ro std = paired_serde_decls()
+    ro src = prog_of(lines([]str.of(
+        "import std.encoding.serde.{Serialize}\n",
+        "#impl(Serialize)\ntype Sh enum\n    | Dot\n    | C(int)\n    | Seg(int, int)\n    | R { w int, h str }")))
+    ro got = front(src, parse_decls(std), InteropTable.new(), EmbedTable.new()).derived.text
+    assert(got.contains("import std.encoding.serde.{Serializer, SerError}"), got)
     assert(got.contains("    match @ {\n        Dot => s.serialize_str(\"Dot\")\n"), got)
     ro tag = "            s.begin_struct(\"Sh\", 1)?\n"
     assert(got.contains(lines([]str.of(
@@ -170,14 +175,15 @@ fn foreign_result_decl() -> str =>
 fn deserialize_decls_with(contract str, int_result str = "int",
                           cursor_result str = "Result", foreign_result bool = false,
                           cursor_export str = "export ", serde_home str = "std.encoding.serde",
-                          vec_home str = "") -> []str {
+                          vec_home str = "", serializer str = "", foreign_vec bool = false) -> []str {
     mut decls = std_decls()
     decls.push("${vec_home}export type Vec[T] { n int }\nfn str @equal(other str) -> bool => true\n")
     decls.push("module prelude.core\nexport type Result[T, E] enum Ok(T) | Err(E)\n")
     if foreign_result { decls.push(foreign_result_decl()) }
+    if foreign_vec { decls.push("module other\nexport type Vec[T] { n int }\n") }
     decls.push(lines([]str.of(
         "module ${serde_home}\n",
-        if foreign_result { "import other\n" } else { "" },
+        if foreign_result || foreign_vec { "import other\n" } else { "" },
         "export type Option[T] enum Some(T) | None\n",
         "export type HashMap[K, V] { key K, value V }\n",
         "export type DeErrorKind enum | UnknownField(str) | OutOfRange(str)\n",
@@ -201,8 +207,299 @@ fn deserialize_decls_with(contract str, int_result str = "int",
         "    mut @map_keys() -> Result[[]str, DeError]\n",
         "    mut @enter_key(key str) -> Result[Self, DeError]\n",
         "}\n",
-        "export type Deserialize protocol { ${contract} }\n")))
+        "export type Deserialize protocol { ${contract} }\n", serializer)))
     decls
+}
+
+fn serializer_fixture_operations() -> []str =>
+    []str.of(
+        "mut @begin_struct(name str, n int) -> Result[(), SerError]",
+        "mut @struct_field(name str) -> Result[(), SerError]",
+        "mut @serialize_int(n int) -> Result[(), SerError]",
+        "mut @serialize_str(s str) -> Result[(), SerError]",
+        "mut @serialize_bool(b bool) -> Result[(), SerError]",
+        "mut @serialize_uint(n u64) -> Result[(), SerError]",
+        "mut @serialize_float(n f64) -> Result[(), SerError]",
+        "mut @serialize_bytes(b []u8) -> Result[(), SerError]",
+        "mut @begin_seq(n int) -> Result[(), SerError]",
+        "mut @end_seq() -> Result[(), SerError]",
+        "mut @serialize_unit() -> Result[(), SerError]",
+        "mut @serialize_none() -> Result[(), SerError]",
+        "mut @begin_map(n int) -> Result[(), SerError]",
+        "mut @map_key(k str) -> Result[(), SerError]",
+        "mut @end_map() -> Result[(), SerError]",
+        "mut @end_struct() -> Result[(), SerError]")
+
+fn paired_serde_decls(serialize_method str = "serialize", empty_serialize bool = false,
+                       empty_deserialize bool = false, change_operation int = -1,
+                       replacement str = "", extra_operation str = "", foreign_vec bool = false) -> []str {
+    ro contract = if empty_serialize { "" }
+                  else { "@${serialize_method}[S Serializer](mut s S) -> Result[(), SerError]" }
+    ro decoder = if empty_deserialize { "" }
+                 else { ".deserialize[D Deserializer](mut d D) -> Result[Self, DeError]" }
+    ro operations = serializer_fixture_operations()
+    mut sink = "export type SerError value { n int }\nexport type Serializer protocol {\n"
+    for i in 0..operations.len() {
+        ro operation = if i == change_operation { replacement } else { operations[i] }
+        sink = "${sink}    ${operation}\n"
+    }
+    deserialize_decls_with(decoder, vec_home: "module collections.vec\n", foreign_vec: foreign_vec,
+        serializer: "${sink}    ${extra_operation}\n}\nexport type Serialize protocol { ${contract} }\n")
+}
+
+test "D186 and D341 check and emit a record with both serde contracts in either order" {
+    ro std = paired_serde_decls()
+    ro parsed = parse_decls(std)
+    ro imports = "import std.encoding.serde.{Serialize, Deserialize}\n"
+    ro fields = "ro id int, ro title str, ro done bool"
+    for pair in []str.of("Serialize + Deserialize", "Deserialize + Serialize") {
+        ro src = prog_of("${imports}#impl(${pair})\ntype Todo value { ${fields} }")
+        ro derived = front(src, parsed, InteropTable.new(), EmbedTable.new()).derived.text
+        assert(derived.contains("import std.encoding.serde.{Serializer, SerError}"), derived)
+        assert(derived.contains("fn Todo @serialize[S Serializer](mut s S) -> Result[(), SerError]"), derived)
+        assert(derived.contains("fn Todo.deserialize["), derived)
+        ro ds = compile(src, std)
+        assert(ds.len() == 0, messages(ds))
+        ro (bad, out) = compile_to_c(src, std)
+        assert(bad.len() == 0 && out != "", messages(bad))
+    }
+}
+
+test "D341 qualifies the standard SerError when a selected type shadows it" {
+    mut std = paired_serde_decls()
+    std.push("module other\nexport type SerError value { code int }\n")
+    ro parsed = parse_decls(std)
+    mut interop = described_surface(std)
+    // As in the driver, register the standard prefix before resolving module aliases.
+    mark_standard(interop, parsed[0..parsed.len() - 1])
+    ro imports = "import other.{SerError}\nimport std.encoding.serde.{Serialize, Deserialize}\n"
+    for pair in []str.of("Serialize + Deserialize", "Deserialize + Serialize") {
+        ro src = prog_of("${imports}#impl(${pair})\ntype Todo value { ro id int }")
+        ro derived = front(src, parsed, interop, EmbedTable.new()).derived.text
+        assert(derived.contains("import std.encoding.serde\n"), derived)
+        assert(derived.contains("Result[(), std.encoding.serde.SerError]"), derived)
+        assert(!derived.contains("SerError as"), derived)
+        ro ds = compile_with(src, parsed, interop)
+        assert(ds.len() == 0, messages(ds))
+        ro (bad, out) = compile_to_c_with(src, parsed, interop)
+        assert(bad.len() == 0 && out != "", messages(bad))
+    }
+}
+
+test "D341 instantiates both methods of the same record" {
+    ro std = paired_serde_decls()
+    ro sink = lines([]str.of(
+        "type Sink value { n int }\n",
+        "fn Sink mut @begin_struct(name str, n int) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @struct_field(name str) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @serialize_int(n int) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @serialize_str(s str) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @serialize_bool(b bool) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @serialize_uint(n u64) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @serialize_float(n f64) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @serialize_bytes(b []u8) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @begin_seq(n int) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @end_seq() -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @serialize_unit() -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @serialize_none() -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @begin_map(n int) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @map_key(k str) -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @end_map() -> Result[(), SerError] => Ok(())\n",
+        "fn Sink mut @end_struct() -> Result[(), SerError] => Ok(())\n"))
+    ro src = lines([]str.of(
+        "import std.encoding.serde.{Serialize, Serializer, SerError}\n",
+        deserialize_cursor_source(), sink,
+        "#impl(Deserialize + Serialize)\ntype Todo value { ro a int, ro b str, ro c bool, ro d int }\n",
+        "fn main() {\n",
+        "    mut cursor = Cursor { n: 1 }\n",
+        "    mut sink = Sink { n: 0 }\n",
+        "    match Todo.deserialize(cursor) {\n",
+        "        Ok(todo) => {\n",
+        "            match todo.serialize(sink) { Ok(()) => println(todo.a), Err(_) => println(0) }\n",
+        "        }\n",
+        "        Err(_) => println(0)\n",
+        "    }\n",
+        "}\n"))
+    ro generated = front(src, parse_decls(std), InteropTable.new(), EmbedTable.new()).derived.text
+    assert(generated.contains("import std.encoding.serde.{Deserializer, DeErrorKind}"), generated)
+    assert(!generated.contains("import std.encoding.serde.{Serializer"), generated)
+    assert(!generated.contains("import std.encoding.serde.{SerError"), generated)
+    ro ds = compile(src, std)
+    assert(ds.len() == 0, messages(ds))
+    ro (bad, out) = compile_to_c(src, std)
+    assert(bad.len() == 0 && out != "", messages(bad))
+}
+
+test "D186 and D341 reject either incompatible serde method and unsupported list members" {
+    ro std = paired_serde_decls()
+    ro imports = "import std.encoding.serde.{Serialize, Deserialize, Serializer, SerError, Deserializer, DeError}\n"
+    for pair in []str.of("Serialize + Deserialize", "Deserialize + Serialize") {
+        ro head = "${imports}#impl(${pair})\ntype Todo value"
+        ro record = "${head} { ro id int }"
+        ro bad_field = messages(compile(prog_of("${head} { ro id char }"), std))
+        assert(bad_field.contains("does not implement `Serialize`"), bad_field)
+        assert(bad_field.contains("does not implement `Deserialize`"), bad_field)
+        ro encoder = "fn Todo @serialize[S Serializer](mut s S) -> int => 0"
+        ro decoder = "fn Todo.deserialize[D Deserializer](mut d D) -> int => 0"
+        for contract_name in []str.of("Serialize", "Deserialize") {
+            ro encoding = contract_name == "Serialize"
+            ro method = if encoding { encoder } else { decoder }
+            ro reason = if encoding { "requires Result[(), SerError]" }
+                        else { "requires Result[Self, DeError]" }
+            ro ds = compile(prog_of("${record}\n${method}"), std)
+            mut found = false
+            for d in ds {
+                found = found || (d.message.contains("#impl(${contract_name})") &&
+                    d.message.contains("E_IMPL_WRONG_SIGNATURE") && d.message.contains(reason))
+            }
+            assert(found, messages(ds))
+        }
+        ro bad = messages(compile(prog_of("${imports}#impl(${pair} + NoSuchProtocol)\ntype Todo value { ro id int }"), std))
+        assert(bad.contains("outside the subset: `#impl`"), bad)
+    }
+}
+
+test "D186 accepts an explicit Reflect method alongside both serde derives" {
+    mut std = paired_serde_decls()
+    std.push(lines([]str.of(
+        "module std.reflect\n",
+        "export type TypeShape enum\n    | Int\n    | Opaque(str)\n",
+        "export type Reflect protocol { .reflect() -> TypeShape }\n")))
+    ro imports = lines([]str.of(
+        "import std.encoding.serde.{Serialize, Deserialize}\n",
+        "import std.reflect.{Reflect, TypeShape}\n"))
+    for pair in []str.of("Serialize + Deserialize", "Deserialize + Serialize") {
+        ro record = "${imports}#impl(${pair} + Reflect)\ntype Todo value { ro id int }"
+        ro missing = messages(compile(prog_of(record), std))
+        assert(missing.contains("E_IMPL_MISSING_METHODS") && missing.contains("reflect"), missing)
+        ro explicit = prog_of("${record}\nfn Todo.reflect() -> TypeShape => Opaque(\"Todo\")")
+        ro ds = compile(explicit, std)
+        assert(ds.len() == 0, messages(ds))
+    }
+}
+
+test "D341 does not synthesize Serialize for a renamed contract method" {
+    ro std = paired_serde_decls(serialize_method: "encode")
+    ro parsed = parse_decls(std)
+    ro imports = "import std.encoding.serde.{Serialize, Deserialize, Serializer, SerError}\n"
+    for pair in []str.of("Serialize + Deserialize", "Deserialize + Serialize") {
+        ro src = prog_of("${imports}#impl(${pair})\ntype Todo value { ro id int }")
+        ro ds = messages(compile(src, std))
+        assert(ds.contains("#impl(Serialize)") && ds.contains("E_IMPL_MISSING_METHODS") &&
+            ds.contains("@encode"), ds)
+        ro derived = front(src, parsed, InteropTable.new(), EmbedTable.new()).derived.text
+        assert(!derived.contains("fn Todo @serialize"), derived)
+    }
+}
+
+test "D341 rejects empty serde contracts and incompatible sink operations in either order" {
+    ro imports = "import std.encoding.serde.{Serialize, Deserialize}\n"
+    for pair in []str.of("Serialize + Deserialize", "Deserialize + Serialize") {
+        ro src = prog_of("${imports}#impl(${pair})\ntype Todo value { ro id int }")
+        for contract_name in []str.of("Serialize", "Deserialize") {
+            ro encoding = contract_name == "Serialize"
+            ro method = if encoding { "@serialize" } else { ".deserialize" }
+            ro empty = paired_serde_decls(empty_serialize: encoding, empty_deserialize: !encoding)
+            ro ds = messages(compile(src, empty))
+            assert(ds.contains("`#impl(${contract_name})` on `Todo`: the ${contract_name} contract must declare `${method}` (E_IMPL_WRONG_SIGNATURE, D341)"), ds)
+        }
+        ro flush = "mut @flush() -> Result[(), SerError]"
+        assert_rejected_sink(src, paired_serde_decls(extra_operation: flush), "added flush")
+        ro operations = serializer_fixture_operations()
+        for i in 0..operations.len() {
+            assert_rejected_sink(src, paired_serde_decls(change_operation: i), "removed ${operations[i]}")
+            // Preserve the method count to exercise the required operation names independently.
+            ro replaced = paired_serde_decls(change_operation: i, replacement: flush)
+            assert_rejected_sink(src, replaced, "replaced ${operations[i]}")
+        }
+        for altered in []str.of("@begin_struct(name str, n int) -> Result[(), SerError]",
+                                "mut @begin_struct(mut name str, n int) -> Result[(), SerError]",
+                                "mut @begin_struct(name str, n int) Io -> Result[(), SerError]",
+                                "mut @begin_struct(name str, n int) -> Result[(), DeError]") {
+            assert_rejected_sink(src, paired_serde_decls(change_operation: 0, replacement: altered), altered)
+        }
+        for signature in []str.of("mut @begin_struct(name int, n int) -> Result[(), SerError]",
+                                  "mut @begin_struct(name str, n str) -> Result[(), SerError]",
+                                  "mut @begin_struct(name str, n int) -> Result[int, SerError]") {
+            assert_rejected_sink(src, paired_serde_decls(change_operation: 0, replacement: signature), signature)
+        }
+        ro foreign_bytes = "mut @serialize_bytes(b other.Vec[u8]) -> Result[(), SerError]"
+        ro foreign = paired_serde_decls(change_operation: 7, replacement: foreign_bytes, foreign_vec: true)
+        assert_rejected_sink(src, foreign, foreign_bytes)
+    }
+}
+
+fn assert_rejected_sink(src str, std []str, mutation str) {
+    ro bad = messages(compile(src, std))
+    assert(bad.contains("#impl(Serialize)") && bad.contains("E_IMPL_MISSING_METHODS"), "${mutation}\n${bad}")
+    ro derived = front(src, parse_decls(std), InteropTable.new(), EmbedTable.new()).derived.text
+    assert(!derived.contains("fn Todo @serialize") &&
+        derived.contains("fn Todo.deserialize["), "${mutation}\n${derived}")
+}
+
+test "D341 checks the contract for a record and the shape for a newtype" {
+    ro std = paired_serde_decls(serialize_method: "encode")
+    ro imports = "import std.encoding.serde.{Serialize, Deserialize}\n"
+    for pair in []str.of("Serialize + Deserialize", "Deserialize + Serialize") {
+        ro head = "${imports}#impl(${pair})\ntype Todo"
+        ro shape = messages(compile(prog_of("${head} u64"), std))
+        assert(shape.contains("does not support auto-derive for `Serialize`"), shape)
+        assert(!shape.contains("`#impl(Serialize)` on `Todo`: the protocol requires"), shape)
+        ro contract = messages(compile(prog_of("${head} value { ro id int }"), std))
+        assert(contract.contains("E_IMPL_MISSING_METHODS") && contract.contains("@encode"), contract)
+    }
+}
+
+test "D186 checks the next contract after an unreadable signature" {
+    ro imports = "import std.encoding.serde.{Serialize, Deserialize, Serializer, SerError, Deserializer, DeError}\n"
+    ro record = "type Todo value { ro id int }\nfn Todo @read(x int) -> int => x\n"
+    ro head = "${imports}import contracts.{Unreadable}\n#impl(Unreadable + Deserialize + Serialize)\n${record}"
+    ro src = prog_of("${head}fn Todo.deserialize[D Deserializer](mut d D) -> int => 0")
+    ro methods = lines([]str.of(
+        "fn Todo @serialize[S Serializer](mut s S) -> Result[(), SerError] => Ok(())\n",
+        "fn Todo.deserialize[D Deserializer](mut d D) -> Result[Todo, DeError] => Ok(Todo { id: 1 })\n"))
+    ro control = compile(prog_of("${imports}#impl(Deserialize + Serialize)\n${record}${methods}"), paired_serde_decls())
+    assert(control.len() == 0, messages(control))
+    // Exercise both the nameless row and the named row with an unresolved type.
+    for signature in []str.of("@() -> int", "@read(x UnknownType) -> int") {
+        mut decls = paired_serde_decls()
+        decls.push("module contracts\nexport type Unreadable protocol { ${signature} }\n")
+        ro ds = compile(src, decls)
+        mut found = false
+        for d in ds {
+            found = found || (d.message.contains("#impl(Deserialize)") &&
+                d.message.contains("E_IMPL_WRONG_SIGNATURE") &&
+                d.message.contains("requires Result[Self, DeError]"))
+        }
+        assert(found, messages(ds))
+        ro unreadable = messages(compile(prog_of("${head}${methods}"), decls))
+        assert(unreadable.contains("outside the subset: `#impl`"), unreadable)
+    }
+}
+
+test "D341 checks the explicit Serializer bound and cursor mode in a paired derive" {
+    ro imports = "import std.encoding.serde.{Serialize, Deserialize, Serializer, SerError, Deserializer, DeError}\n"
+    ro decls = paired_serde_decls()
+    for pair in []str.of("Serialize + Deserialize", "Deserialize + Serialize") {
+        ro record = "${imports}#impl(${pair})\ntype Todo value { ro id int }\n"
+        for contract_name in []str.of("Serialize", "Deserialize") {
+            ro encoding = contract_name == "Serialize"
+            ro method = if encoding {
+                "fn Todo @serialize[S Deserializer](mut s S) -> Result[(), SerError] => Ok(())"
+            } else {
+                "fn Todo.deserialize[D Deserializer](d D) -> Result[Todo, DeError] => Ok(Todo { id: 1 })"
+            }
+            ro reason = if encoding { "requires the serde Serializer bound" }
+                        else { "requires a mutable cursor with the Deserializer bound" }
+            ro ds = compile(prog_of("${record}${method}"), decls)
+            mut found = false
+            for d in ds {
+                found = found || (d.message.contains("#impl(${contract_name})") &&
+                    d.message.contains("E_IMPL_WRONG_SIGNATURE") && d.message.contains(reason))
+            }
+            assert(found, messages(ds))
+        }
+    }
 }
 
 fn deserialize_decls(vec_decoder bool = true, map_decoder bool = true, option_decoder bool = false) -> []str {
@@ -587,5 +884,17 @@ test "D341 slice syntax in cursor signatures resolves the standard vector withou
     ro contract = ".deserialize[D Deserializer](mut d D) -> Result[Self, DeError]"
     ro decls = deserialize_decls_with(contract, serde_home: "encoding.serde", vec_home: "module collections.vec\n")
     ro ds = compile(src, decls)
+    assert(ds.len() == 0, messages(ds))
+}
+
+test "D341 shares an existing whole core import across paired derives" {
+    mut std = paired_serde_decls()
+    std.push(foreign_result_decl())
+    ro imports = "import prelude.core\nimport std.encoding.serde.{Serialize, Deserialize}\nimport other.{Result}\n"
+    ro src = prog_of("${imports}#impl(Serialize + Deserialize)\ntype Todo value { ro id int }")
+    ro generated = front(src, parse_decls(std), InteropTable.new(), EmbedTable.new()).derived.text
+    assert(!generated.contains("import prelude.core"), generated)
+    assert(generated.contains("prelude.core.Result[Todo, DeError]"), generated)
+    ro ds = compile(src, std)
     assert(ds.len() == 0, messages(ds))
 }

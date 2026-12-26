@@ -968,8 +968,17 @@ export fn serde_scalar(prim str) -> (str, str, str, str, str, bool) {
             lo, hi, is_serde_nested_scalar(prim))
 }
 
-/// Cursor operation names, argument types and results in matching order.
-export fn serde_cursor_ops() -> ([]str, []str, []str) {
+/// Cursor names, inputs and outputs, or sink names and their two input slots.
+export fn serde_cursor_ops(sink bool = false) -> ([]str, []str, []str) {
+    if sink {
+        ro ops = []str.of("begin_struct", "struct_field", "end_struct", "begin_seq", "end_seq",
+            "serialize_bool", "serialize_int", "serialize_uint", "serialize_float", "serialize_str", "serialize_bytes",
+            "serialize_unit", "serialize_none", "begin_map", "map_key", "end_map")
+        ro first = []str.of("str", "str", "", "int", "", "bool", "int", "u64", "f64", "str", "[]u8",
+            "", "", "int", "str", "")
+        ro second = []str.of("int", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "")
+        return (ops, first, second)
+    }
     ro names = []str.of("deser_bool", "deser_int", "deser_uint", "deser_float", "deser_str", "deser_bytes",
         "is_null", "is_str", "enter_field", "enter_field_or_null", "has_field", "seq_len",
         "enter_index", "map_keys", "enter_key")

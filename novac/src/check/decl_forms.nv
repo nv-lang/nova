@@ -28,6 +28,7 @@ import ../sem.{synthesis_gate}
 import ../sem.{branch_children, attr_kids_name, attr_args_among, attr_has_args, leaf_text, cfg_attr_state, decl_fn_row}
 import ../sem.{FnRow, no_row, raw_row, leaf_kind, FnDef, type_path_end, qualified_type_decl, RelativeModule}
 import ../sem.{ProtoSig, ProtoDef, ParamMode, attr_arg_names, ty_source_name, impl_type_args, decl_index_of_ty}
+import ../sem.{decl_of_ty, gate_names}
 import ../types.{TyId, is_ty, no_ty}
 import ../lex.{TokenKind}
 
@@ -218,11 +219,32 @@ fn Checker mut @judge_impl_on_type(attr Node, decl Node) -> bool {
         }
     }
     ro site = kids[3]
+    mut judged = true
     for p in names {
-        ro pd = if Some(x) = @type_impl_protocol(kids[3], p) { x } else { continue }
+        ro pd = if Some(x) = @type_impl_protocol(site, p) { x } else { continue }
+        if @ctx.tys.kind_of(t) == TypeKind.TkNewtype {
+            ro td = decl_of_ty(@ctx, t)
+            // The field pass reports unsupported shapes for active gates.
+            // A malformed Serialize contract has no gate, so report here.
+            if pd.name == SERIALIZE_PROTO && serde_origin(@ctx, pd) &&
+                !gate_names(@ctx.gates, td.gate_off, td.gate_cnt, SERIALIZE_PROTO) &&
+                @reject_serialize_newtype(nk[1], td) { continue }
+            if pd.name == DESERIALIZE_PROTO &&
+                gate_names(@ctx.gates, td.gate_off, td.gate_cnt, DESERIALIZE_PROTO) &&
+                !author_wrote_deserialize(@ctx, @res, td) { continue }
+        } else {
+            // Records and sums use the method checks below.
+        }
+        if serde_origin(@ctx, pd) && pd.sig_cnt == 0 {
+            ro method = if pd.name == SERIALIZE_PROTO { "@serialize" } else { ".deserialize" }
+            @reject_first_leaf_of(kids, "`#impl(${p})` on `${tname}`: the ${pd.name} contract must declare `${method}` (E_IMPL_WRONG_SIGNATURE, D341)")
+            continue
+        }
         ro imported = pd.home != @selected_types.home &&
             (@impl_absolute_selection(site, p) >= 0 || @impl_relative_selection(site, p) >= 0)
-        ro synthesized = if Some(local) = @ctx.protos.def_of(p, None, own_only: true) {
+        ro synthesized = if pd.name == SERIALIZE_PROTO {
+            serialize_contract(@ctx, pd)
+        } else if Some(local) = @ctx.protos.def_of(p, None, own_only: true) {
             impl_synthesized(p) && synthesis_gate(@ctx, @ctx.module_path, p, Some(local)) == p
         } else {
             ro handed Option[ProtoDef] = if imported { None } else { Some(pd) }
@@ -230,17 +252,23 @@ fn Checker mut @judge_impl_on_type(attr Node, decl Node) -> bool {
         }
         for si in pd.sig_off..pd.sig_off + pd.sig_cnt {
             ro sig = @ctx.protos.sigs[si]
-            if sig.name == "" { return false }
+            if sig.name == "" {
+                judged = false
+                continue
+            }
             if Some(why) = @impl_signature_gap(p, tname, t, pd, sig, synthesized) {
-                if why == "" { return false }
+                if why == "" {
+                    judged = false
+                    continue
+                }
                 @reject_first_leaf_of(kids, why)
-                return true
+                break
             } else {
                 // Met, explicitly or by synthesis.
             }
         }
     }
-    true
+    judged
 }
 
 /// First local overload in the method table, before checking receiver identity.
@@ -255,55 +283,6 @@ fn impl_recv_code(have ParamMode, want ParamMode) -> str {
         return if have == ParamMode.ModeRo { "E_PROTO_IMPL_RO_FOR_MUT" } else { "E_PROTO_IMPL_CONSUME_FOR_MUT" }
     }
     "E_PROTO_IMPL_MUT_FOR_RO"
-}
-
-/// Why the type `t`, named `tname`, does not meet the required `sig` of the
-/// contract `proto`: None when it does. An EMPTY text is "not judged" (see
-/// `@judge_impl_on_type`). One diagnostic per gap: a missing method, a wrong
-/// receiver mode, a wrong signature.
-fn Checker mut @impl_signature_gap(proto str, tname str, t TyId, pd ProtoDef, sig ProtoSig,
-                                   synthesized bool) -> Option[str] {
-    ro mark = if sig.is_static { "." } else { "@" }
-    ro params = @contract_param_types(sig, t)
-    ro required_sig = @sig_spelling(sig.is_static, sig.mode, params, @contract_ret(sig, t), sig.name)
-    mut why_first = ""
-    mut r = @first_impl_method(sig.name)
-    while r >= 0 {
-        ro candidate = r
-        ro fd = @ctx.fns.rows[r]
-        r = @ctx.fns.own_next[r]
-        if fd.target_state(@ctx.target_os) != 1 { continue }
-        ro here = if fd.has_recv { @ctx.fns.params[fd.param_off].type_id == t } else { fd.owner == t }
-        if !here { continue }
-        if !sig.is_static && fd.has_recv {
-            ro have = @recv_mode_of(fd)
-            if have != sig.mode {
-                if why_first != "" { continue }
-                why_first = "`#impl(${proto})` on `${tname}`: `${@method_spelling(fd, t)}` provides `${sig.name}` but the receiver is `${mode_word(have)}` where the contract requires `${mode_word(sig.mode)}` (${impl_recv_code(have, sig.mode)}, D186)"
-                continue
-            }
-        }
-        ro home = if pd.home == "" { @ctx.module_path } else { pd.home }
-        ro decode = pd.name == DESERIALIZE_PROTO && synthesis_gate(@ctx, home, pd.name, Some(pd)) == pd.name
-        ro gap = if decode { deserialize_signature_gap(@ctx, FnRow(candidate), 0) }
-                 else { @sig_gap(fd, sig, t, []TyId.new()) }
-        if Some(gap) = gap {
-            if gap == "" { return Some("") }
-            if why_first != "" { continue }
-            why_first = "`#impl(${proto})` on `${tname}`: `${@method_spelling(fd, t)}` provides `${sig.name}` but ${gap} -- the signature must match the contract's `${required_sig}` exactly (E_IMPL_WRONG_SIGNATURE, D186)"
-        } else {
-            ro decl = if Some(d) = @impl_method_decl(candidate) { d } else { continue }
-            ro gap = @impl_effect_gap(pd, sig, decl, []Node.new(), proto)
-            if gap == "" { return None }
-            if why_first != "" { continue }
-            why_first = gap
-        }
-    }
-    if why_first == "" {
-        if synthesized { return None }
-        return Some("`#impl(${proto})` on `${tname}`: the protocol requires `${required_sig}` and this file declares no such method on `${tname}` -- novac synthesizes none of `${proto}` (E_IMPL_MISSING_METHODS, D186): write it yourself, `fn ${tname} ${mark}${sig.name}(..)`")
-    }
-    Some(why_first)
 }
 
 /// The judgment of one method declaration; false for any other node and for

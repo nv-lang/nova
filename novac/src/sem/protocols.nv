@@ -29,7 +29,7 @@ import ../lex.{TokenKind}
 import ../diag.{ice}
 import ../builtins.{EQUAL_METHOD, TypeKind, SELF_TYPE, BYTE_TYPE, serde_cursor_ops}
 import ../builtins.{SLICE_HEAD, UNIT_TYPE_NAME, UNINIT_WORD, EQUAL_PROTO, DISPLAY_PROTO}
-import ../builtins.{SERIALIZE_PROTO, DESERIALIZE_PROTO, RESULT_SUM}
+import ../builtins.{SERIALIZE_METHOD, SERIALIZE_PROTO, DESERIALIZE_PROTO, RESULT_SUM}
 
 /// Preserve ordinary protocol names but reserve compiler gates for their defining modules.
 export fn synthesis_gate(ctx Ctx, home str, name str, handed Option[ProtoDef],
@@ -52,14 +52,16 @@ export fn synthesis_gate(ctx Ctx, home str, name str, handed Option[ProtoDef],
         }
         return if equality_contract(ctx, selected) { name } else { "" }
     }
-    if name == DESERIALIZE_PROTO {
+    if name == SERIALIZE_PROTO || name == DESERIALIZE_PROTO {
         if !synthesis_contract(home, name) { return "" }
-        ro decoder = if Some(row) = handed { row } else {
+        ro selected = if Some(row) = handed { row } else {
             if Some(row) = ctx.protos.def_of(name, Some(home)) { row } else { return "" }
         }
-        return if deserialize_contract(ctx, decoder, home) { name } else { "" }
+        ro matches = if name == SERIALIZE_PROTO { serialize_contract(ctx, selected) }
+                     else { deserialize_contract(ctx, selected, home) }
+        return if matches { name } else { "" }
     }
-    if name != SERIALIZE_PROTO && name != DISPLAY_PROTO { return name }
+    if name != DISPLAY_PROTO { return name }
     if synthesis_contract(home, name) { return name }
     return ""
 }
@@ -84,7 +86,7 @@ fn deserialize_contract(ctx Ctx, pd ProtoDef, home str) -> bool {
     if !sig.is_static || sig.name != "deserialize" || sig.param_cnt != 1 ||
         ctx.protos.param_modes[sig.param_off] != ParamMode.ModeMut { return false }
     ro mk = branch_children(ctx.protos.methods[pd.sig_off])
-    if !deserialize_generics(mk) { return false }
+    if !serde_method_generics(mk, "Deserializer") { return false }
     for binding in pd.imports {
         if binding.qualifier == "Deserializer" && (binding.home != home || binding.original != "Deserializer") {
             return false
@@ -110,6 +112,107 @@ fn deserialize_contract(ctx Ctx, pd ProtoDef, home str) -> bool {
     } else { ctx.defs.exported_type(home, "DeError") }
     if Some(d) = expected {
         return ctx.tys.decl_head_of(err) == d && deserialize_cursor_contract(ctx, home, err)
+    }
+    false
+}
+
+/// Whether the selected contract is one of the standard serde derives.
+fn serde_origin(ctx Ctx, pd ProtoDef) -> bool {
+    if pd.name != SERIALIZE_PROTO && pd.name != DESERIALIZE_PROTO { return false }
+    ro home = if pd.home == "" { ctx.module_path } else { pd.home }
+    synthesis_contract(home, pd.name)
+}
+
+/// Recognize the method-local scheme of the standard Serialize contract.
+fn serialize_contract(ctx Ctx, pd ProtoDef) -> bool {
+    ro home = if pd.home == "" { ctx.module_path } else { pd.home }
+    if pd.name != SERIALIZE_PROTO || !serde_origin(ctx, pd) || pd.arity != 0 || pd.sig_cnt != 1 { return false }
+    ro sig = ctx.protos.sigs[pd.sig_off]
+    if sig.is_static || sig.mode != ParamMode.ModeRo || sig.name != SERIALIZE_METHOD ||
+        sig.param_cnt != 1 || ctx.protos.param_modes[sig.param_off] != ParamMode.ModeMut { return false }
+    ro method = branch_children(ctx.protos.methods[pd.sig_off])
+    if !serde_method_generics(method, "Serializer") { return false }
+    for part in method {
+        if part.kind_of() == NodeKind.EffectItem { return false }
+        if part.kind_of() != NodeKind.RetType { continue }
+        ro result = branch_children(part)
+        if result.len() > 1 && is_leaf_kind(result[1], TokenKind.KwRo) { return false }
+    }
+    for binding in pd.imports {
+        if binding.qualifier == "Serializer" && (binding.home != home || binding.original != "Serializer") {
+            return false
+        }
+    }
+    ro serializer = if home == ctx.module_path {
+        if Some(own) = ctx.protos.def_of("Serializer", None, own_only: true) {
+            Some(own)
+        } else {
+            ctx.protos.def_of("Serializer", Some(home))
+        }
+    } else { ctx.protos.def_of("Serializer", Some(home)) }
+    ro cursor = ctx.protos.sig_params[sig.param_off]
+    if !is_ty(cursor) || ctx.tys.kind_of(cursor) != TypeKind.TkParam ||
+        ctx.tys.param_slot_of(cursor) != 0 || !is_serde_result(ctx, sig.ret_id) ||
+        ctx.tys.arg(sig.ret_id, 0) != ctx.prims.unit_id { return false }
+    ro err = ctx.tys.arg(sig.ret_id, 1)
+    if !is_ty(err) || !ctx.tys.names_a_decl(err) { return false }
+    ro expected = if pd.home == "" { ctx.defs.type_decl("SerError") }
+                  else { ctx.defs.exported_type(home, "SerError") }
+    if Some(d) = expected {
+        if ctx.tys.decl_head_of(err) != d { return false }
+        if Some(sink) = serializer { return serialize_sink_contract(ctx, sink, err) }
+    } else { return false }
+    false
+}
+
+/// Require the complete standard Serializer contract.
+fn serialize_sink_contract(ctx Ctx, sink ProtoDef, err TyId) -> bool {
+    if !sink.public || sink.arity != 0 { return false }
+    ro (operations, inputs, extra) = serde_cursor_ops(sink: true)
+    if sink.sig_cnt != operations.len() { return false }
+    for i in 0..operations.len() {
+        ro second = extra[i]
+        mut found = false
+        for si in sink.sig_off..sink.sig_off + sink.sig_cnt {
+            if ctx.protos.sigs[si].name != operations[i] { continue }
+            if found || !serialize_sink_signature(ctx, si, inputs[i], second, err) { return false }
+            found = true
+        }
+        if !found { return false }
+    }
+    true
+}
+
+/// Check one sink method including its receiver, effects and output.
+fn serialize_sink_signature(ctx Ctx, si int, first str, second str, err TyId) -> bool {
+    ro sig = ctx.protos.sigs[si]
+    ro inputs = []str.of(first, second)
+    ro count = if second != "" { 2 } else if first != "" { 1 } else { 0 }
+    if sig.is_static || sig.mode != ParamMode.ModeMut || sig.param_cnt != count { return false }
+    for i in 0..count {
+        ro slot = sig.param_off + i
+        if ctx.protos.param_modes[slot] != ParamMode.ModeRo ||
+            !serde_operation_type(ctx, ctx.protos.marked_params[slot], inputs[i]) { return false }
+        if inputs[i] == "[]u8" && !is_serializer_byte_vector(ctx, ctx.protos.marked_params[slot]) {
+            return false
+        }
+    }
+    for part in branch_children(ctx.protos.methods[si]) {
+        if part.kind_of() == NodeKind.EffectItem || part.kind_of() == NodeKind.Generics { return false }
+        if part.kind_of() != NodeKind.RetType { continue }
+        ro result = branch_children(part)
+        if result.len() > 1 && is_leaf_kind(result[1], TokenKind.KwRo) { return false }
+    }
+    ro ret = ctx.protos.marked_params[sig.param_off - 1]
+    is_serde_result(ctx, ret) && ctx.tys.arg(ret, 0) == ctx.prims.unit_id && ctx.tys.arg(ret, 1) == err
+}
+
+/// Require the vector declaration selected by D239 slice syntax.
+fn is_serializer_byte_vector(ctx Ctx, t TyId) -> bool {
+    for home in []str.of("collections.vec", "std.collections.vec") {
+        if Some(expected) = ctx.defs.exported_type(home, SLICE_HEAD) {
+            return ctx.tys.decl_head_of(t) == expected
+        }
     }
     false
 }
@@ -229,7 +332,7 @@ fn deserialize_cursor_signature(ctx Ctx, si int, input str, output str, err TyId
     if input == "" {
         if sig.param_cnt != 0 { return false }
     } else if sig.param_cnt != 1 || ctx.protos.param_modes[sig.param_off] != ParamMode.ModeRo ||
-        !deserialize_cursor_type(ctx, ctx.protos.marked_params[sig.param_off], input) { return false }
+        !serde_operation_type(ctx, ctx.protos.marked_params[sig.param_off], input) { return false }
     for part in branch_children(ctx.protos.methods[si]) {
         if part.kind_of() == NodeKind.EffectItem { return false }
         if part.kind_of() != NodeKind.RetType { continue }
@@ -238,11 +341,11 @@ fn deserialize_cursor_signature(ctx Ctx, si int, input str, output str, err TyId
     }
     ro ret = ctx.protos.marked_params[sig.param_off - 1]
     is_serde_result(ctx, ret) && ctx.tys.arg(ret, 1) == err &&
-        deserialize_cursor_type(ctx, ctx.tys.arg(ret, 0), output)
+        serde_operation_type(ctx, ctx.tys.arg(ret, 0), output)
 }
 
-/// Compare a cursor term with its required primitive, slice or Self.
-fn deserialize_cursor_type(ctx Ctx, t TyId, spelling str) -> bool {
+/// Compare a serde operation term with its required primitive, slice or Self.
+fn serde_operation_type(ctx Ctx, t TyId, spelling str) -> bool {
     if !is_ty(t) { return false }
     if spelling == SELF_TYPE {
         return ctx.tys.kind_of(t) == TypeKind.TkParam && ctx.tys.param_slot_of(t) == 0
@@ -259,13 +362,13 @@ fn deserialize_cursor_type(ctx Ctx, t TyId, spelling str) -> bool {
     false
 }
 
-/// Require exactly one type parameter bounded by Deserializer.
-fn deserialize_generics(mk []Node) -> bool {
+/// Require exactly one method type parameter with the specified bound.
+fn serde_method_generics(mk []Node, bound str) -> bool {
     for part in mk {
         if part.kind_of() != NodeKind.Generics { continue }
         ro g = branch_children(part)
         return g.len() == 4 && is_leaf_kind(g[0], TokenKind.LBracket) && g[1].is_ident() &&
-            g[2].is_ident() && leaf_text(g[2]) == "Deserializer" && is_leaf_kind(g[3], TokenKind.RBracket)
+            g[2].is_ident() && leaf_text(g[2]) == bound && is_leaf_kind(g[3], TokenKind.RBracket)
     }
     false
 }

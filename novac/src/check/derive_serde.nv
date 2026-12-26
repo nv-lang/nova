@@ -26,7 +26,8 @@ import ../names.{raw_decl}
 import ../diag.{ice}
 import ../sem.{Ctx, TypeDef, VariantDef, decl_of_ty, field_range_of, variant_range_of, gate_names, decl_index_of_ty}
 import ../sem.{raw_frow, raw_vrow, no_vrow, prim_row_of, shape_of, RecordShape, raw_row}
-import ../resolve.{FnIndex, missing_sig_of}
+import ../sem.{ProtoDef, ProtoSig}
+import ../resolve.{mode_word, FnIndex, missing_sig_of}
 import ../tree.{Node, NodeKind}
 import ../sem.{branch_children, leaf_text, ty_source_name, FnDef, FnRow, ParamMode, synthesis_gate, decl_fn_row}
 
@@ -43,7 +44,7 @@ export type DerivedText {
 
 /// Check the type, protocol and selective-import names in the synthesis site.
 #realtime nogc
-fn deserialize_name_taken(ctx Ctx, name str) -> bool {
+fn serde_name_taken(ctx Ctx, name str) -> bool {
     if ctx.protos.def_of(name, None, own_only: true).is_some() { return true }
     if ctx.protos.bound_scopes.len() > 0 && ctx.protos.bound_scopes[0].find(name) >= 0 { return true }
     if Some(id) = ctx.defs.type_decl(name) { return raw_decl(id) >= ctx.foreign_types_cnt }
@@ -51,10 +52,10 @@ fn deserialize_name_taken(ctx Ctx, name str) -> bool {
 }
 
 /// Choose a synthetic name outside the occupied names.
-fn fresh_deserialize_name(ctx Ctx, stem str) -> str {
+fn fresh_serde_name(ctx Ctx, stem str) -> str {
     mut name = stem
     mut suffix = 0
-    while deserialize_name_taken(ctx, name) {
+    while serde_name_taken(ctx, name) {
         suffix += 1
         name = "${stem}${suffix}"
     }
@@ -77,16 +78,41 @@ export fn derive_serialize_text(ctx Ctx) -> DerivedText {
     mut methods = []str.new()
     mut protocols = []str.new()
     mut deserialize_import = false
-    ro shadow = deserialize_name_taken(ctx, "Deserializer")
-    ro cursor_name = if shadow { fresh_deserialize_name(ctx, "NovaSerdeCursor") } else { "Deserializer" }
+    mut serialize_import = false
+    mut result_import = has_core_import(ctx)
+    ro encode_names = serialize_names(ctx)
+    ro shadow = !serde_imported(ctx, "Deserializer") && serde_name_taken(ctx, "Deserializer")
+    ro cursor_name = if shadow { fresh_serde_name(ctx, "NovaSerdeCursor") } else { "Deserializer" }
     for i in ctx.foreign_types_cnt..ctx.types.len() {
         ro td = ctx.types[i]
         if serde_derivable(ctx, index, td) {
+            if !serialize_import && encode_names.needs_import {
+                if encode_names.whole_import {
+                    sb.append("\nimport std.encoding.serde\n")
+                } else {
+                    // The error type needs no module qualifier.
+                }
+                if encode_names.imports != "" {
+                    sb.append("\nimport std.encoding.serde.{${encode_names.imports}}\n")
+                } else {
+                    // Both names already refer to the standard module.
+                }
+                if encode_names.result != RESULT_SUM && !result_import {
+                    sb.append("import prelude.core\n")
+                    result_import = true
+                } else {
+                    // The unqualified result or its import is available.
+                }
+                serialize_import = true
+            } else {
+                // No further bindings are needed.
+            }
             starts.push(sb.byte_len())
             owners.push(td.name)
             methods.push("@serialize")
             protocols.push(SERIALIZE_PROTO)
-            sb.append(if td.kind == TypeKind.TkRecord { spell_record(ctx, td) } else { spell_sum(ctx, td) })
+            sb.append(if td.kind == TypeKind.TkRecord { spell_record(ctx, td, encode_names) }
+                      else { spell_sum(ctx, td, encode_names) })
         } else {
             // No Serialize method to emit.
         }
@@ -100,9 +126,20 @@ export fn derive_serialize_text(ctx Ctx) -> DerivedText {
         protocols.push(DESERIALIZE_PROTO)
         if !deserialize_import {
             ro binding = if shadow { "Deserializer as ${cursor_name}" } else { cursor_name }
-            sb.append("\nimport std.encoding.serde.{${binding}, DeError, DeErrorKind}\n")
-            if deserialize_name_taken(ctx, RESULT_SUM) {
+            mut imports = ""
+            for name in []str.of("Deserializer", "DeError", "DeErrorKind") {
+                if serde_imported(ctx, name) { continue }
+                ro spelling = if name == "Deserializer" { binding } else { name }
+                imports = if imports == "" { spelling } else { "${imports}, ${spelling}" }
+            }
+            if imports != "" {
+                sb.append("\nimport std.encoding.serde.{${imports}}\n")
+            } else {
+                // All decoder symbols are in scope.
+            }
+            if serde_name_taken(ctx, RESULT_SUM) && !result_import {
                 sb.append("import prelude.core\n")
+                result_import = true
             } else {
                 // The prelude result is already visible.
             }
@@ -113,6 +150,14 @@ export fn derive_serialize_text(ctx Ctx) -> DerivedText {
         sb.append(spell_deserialize_record(ctx, td, cursor_name))
     }
     DerivedText { text: sb.into_str(), starts, owners, protocols, methods }
+}
+
+/// Report the unsupported shape when the author relies on synthesis.
+fn Checker mut @reject_serialize_newtype(name Node, td TypeDef) -> bool {
+    if author_wrote_serialize(@ctx, @res, td) { return false }
+    @reject_first_leaf_of([]Node.of(name),
+        "type `${td.name}` (newtype) does not support auto-derive for `Serialize` (E_AUTO_DERIVE_UNSUPPORTED_KIND, D341) -- write `fn ${td.name} @serialize[S Serializer](mut s S) -> Result[(), SerError]` yourself")
+    true
 }
 
 /// The checker's half: every `#impl(Serialize)` of this file the synthesis
@@ -139,14 +184,7 @@ fn Checker mut @judge_serde_fields(kids []Node) -> () {
         }
         if !gate_names(@ctx.gates, td.gate_off, td.gate_cnt, SERIALIZE_PROTO) { continue }
         if kind == TypeKind.TkNewtype {
-            // D341 derives for a record and a sum: a newtype is a LANGUAGE
-            // error, as the oracle refuses it (`type Pt(int, int)` included).
-            if !author_wrote_serialize(@ctx, @res, td) {
-                @reject_first_leaf_of([]Node.of(dk[1]),
-                    "type `${td.name}` (newtype) does not support auto-derive for `Serialize` (E_AUTO_DERIVE_UNSUPPORTED_KIND, D341) -- write `fn ${td.name} @serialize[S Serializer](mut s S) -> Result[(), SerError]` yourself")
-            } else {
-                // The author's method: nothing to derive, nothing to refuse (D77).
-            }
+            @reject_serialize_newtype(dk[1], td)
             continue
         } else {
             // A record or a sum: the shape and the fields decide.
@@ -346,9 +384,79 @@ fn is_byte_seq(ctx Ctx, t TyId) -> bool {
     }
 }
 
+/// Bind generated signature names in the serde module even if the caller only
+/// imported the derive protocols. Keep the stand-alone spelling for bare gates.
+type SerializeNames {
+    needs_import bool /// Import the serde symbols once.
+    imports str /// Missing selective bindings in declaration order.
+    bound str /// Local serializer protocol.
+    error str /// Error type in the generated signature.
+    whole_import bool /// Bring the module path into scope for a shadowed error type.
+    param str /// Fresh method parameter.
+    result str /// Qualified result when shadowed.
+}
+
+/// Recognize an existing direct import of a serde symbol.
+#realtime nogc
+fn serde_imported(ctx Ctx, name str) -> bool {
+    if ctx.protos.bound_scopes.len() == 0 { return false }
+    ro idx = ctx.protos.bound_scopes[0].find(name)
+    if idx < 0 { return false }
+    ro item = ctx.protos.bound_items[idx]
+    if item.original != item.qualifier { return false }
+    (item.home == "std.encoding.serde" || item.home == "encoding.serde")
+}
+
+/// Choose unambiguous method and type names at the injection site.
+fn serialize_names(ctx Ctx) -> SerializeNames {
+    mut needs_import = false
+    for path in []str.of("std.encoding.serde", "encoding.serde") {
+        if ctx.defs.exported_type(path, "SerError").is_some() &&
+            ctx.protos.def_of("Serializer", Some(path)).is_some() {
+            needs_import = true
+            break
+        }
+    }
+    ro bound = if needs_import && !serde_imported(ctx, "Serializer") && serde_name_taken(ctx, "Serializer") {
+        fresh_serde_name(ctx, "NovaSerdeSink")
+    } else { "Serializer" }
+    ro has_error = serde_imported(ctx, "SerError")
+    ro qualify = needs_import && !has_error && serde_name_taken(ctx, "SerError")
+    ro error = if qualify { "std.encoding.serde.SerError" } else { "SerError" }
+    ro whole_import = qualify && !has_serde_import(ctx)
+    ro bound_import = if serde_imported(ctx, "Serializer") { "" }
+                      else if bound == "Serializer" { bound } else { "Serializer as ${bound}" }
+    ro imports = if has_error || qualify { bound_import }
+                 else if bound_import == "" { "SerError" } else { "${bound_import}, SerError" }
+    ro result = if needs_import && serde_name_taken(ctx, RESULT_SUM) { "prelude.core.Result" } else { RESULT_SUM }
+    SerializeNames { needs_import, imports, bound, error, whole_import, param: fresh_serde_name(ctx, "S"), result }
+}
+
+/// A whole, unaliased prelude.core import already provides qualified Result.
+fn has_core_import(ctx Ctx) -> bool {
+    for decl in ctx.local_decls {
+        if decl.kind_of() != NodeKind.ImportDecl { continue }
+        ro parts = branch_children(decl)
+        if parts.len() == 4 && parts[1].is_ident() && parts[3].is_ident() &&
+            leaf_text(parts[1]) == "prelude" && leaf_text(parts[3]) == "core" { return true }
+    }
+    false
+}
+
+/// Recognize a whole standard serde import before adding the qualified path.
+fn has_serde_import(ctx Ctx) -> bool {
+    for decl in ctx.local_decls {
+        if decl.kind_of() != NodeKind.ImportDecl { continue }
+        ro parts = branch_children(decl)
+        if parts.len() == 6 && leaf_text(parts[1]) == "std" && leaf_text(parts[3]) == "encoding" &&
+            leaf_text(parts[5]) == "serde" { return true }
+    }
+    false
+}
+
 /// The method's head, the same for every opted-in type.
-fn spell_head(name str) -> str =>
-    "\nfn ${name} @serialize[S Serializer](mut s S) -> Result[(), SerError] {\n"
+fn spell_head(name str, names SerializeNames) -> str =>
+    "\nfn ${name} @serialize[${names.param} ${names.bound}](mut s ${names.param}) -> ${names.result}[(), ${names.error}] {\n"
 
 /// Verify the defining module of the error type.
 fn is_deserialize_error(ctx Ctx, t TyId) -> bool {
@@ -365,9 +473,9 @@ fn is_deserialize_error(ctx Ctx, t TyId) -> bool {
 
 /// D341, a record: `begin_struct`, then per field in the order of declaration
 /// its key and its value, then `end_struct` as the tail.
-fn spell_record(ctx Ctx, td TypeDef) -> str {
+fn spell_record(ctx Ctx, td TypeDef, names SerializeNames) -> str {
     consume sb = StringBuilder.new()
-    sb.append(spell_head(td.name))
+    sb.append(spell_head(td.name, names))
     match field_range_of(td) {
         None => {
             sb.append(spell_begin_struct(td.name, 0, IND1))
@@ -387,9 +495,9 @@ fn spell_record(ctx Ctx, td TypeDef) -> str {
 /// D345, a sum, externally tagged: a unit variant is its name as a string; any
 /// other is a one-key object whose key is the variant -- its single payload, a
 /// sequence of a tuple's payloads, or an object of a record variant's fields.
-fn spell_sum(ctx Ctx, td TypeDef) -> str {
+fn spell_sum(ctx Ctx, td TypeDef, names SerializeNames) -> str {
     consume sb = StringBuilder.new()
-    sb.append(spell_head(td.name))
+    sb.append(spell_head(td.name, names))
     sb.append("${IND1}match @ {\n")
     match variant_range_of(td) {
         None => {}
@@ -482,7 +590,7 @@ fn Checker mut @judge_deserialize_fields(dk []Node, td TypeDef) -> () {
     if author_wrote_deserialize(@ctx, @res, td) { return }
     if td.kind == TypeKind.TkNewtype {
         @reject_first_leaf_of([]Node.of(dk[1]),
-            "type `${td.name}` (newtype) does not support auto-derive for `Deserialize` (E_AUTO_DERIVE_UNSUPPORTED_KIND, D341)")
+            "type `${td.name}` (newtype) does not support auto-derive for `#impl(Deserialize)` (E_AUTO_DERIVE_UNSUPPORTED_KIND, D341)")
         return
     }
     if !deserialize_shape_ok(td) {
@@ -675,8 +783,8 @@ fn spell_deserialize_value(ctx Ctx, mut sb StringBuilder, t TyId, cursor str, va
 /// names keep generated bindings independent of the author's field names.
 fn spell_deserialize_record(ctx Ctx, td TypeDef, cursor_name str) -> str {
     consume sb = StringBuilder.new()
-    ro result = if deserialize_name_taken(ctx, RESULT_SUM) { "prelude.core.Result" } else { RESULT_SUM }
-    ro cursor_param = fresh_deserialize_name(ctx, "D")
+    ro result = if serde_name_taken(ctx, RESULT_SUM) { "prelude.core.Result" } else { RESULT_SUM }
+    ro cursor_param = fresh_serde_name(ctx, "D")
     sb.append("\nfn ${td.name}.deserialize[${cursor_param} ${cursor_name}](mut d ${cursor_param})")
     sb.append(" -> ${result}[${td.name}, DeError] {\n")
     sb.append("${IND1}ro wire_keys = d.map_keys()?\n${IND1}for wire_key in wire_keys {\n")
@@ -721,12 +829,12 @@ fn deserialize_signature_gap(ctx Ctx, row FnRow, cursor_slot int) -> Option[str]
         return Some("requires a static method with one cursor parameter and one type parameter")
     }
     if Some(decl) = ctx.handed.decl_of(row) {
-        if decoder_has_effect(decl) { return Some("requires an effect-free decoder") }
+        if serde_method_has_effect(decl) { return Some("requires an effect-free decoder") }
     } else {
         for decl in ctx.local_decls {
             if decl.kind_of() != NodeKind.FnDecl { continue }
             ro selected = if Some(id) = decl_fn_row(decl, ctx) { id } else { continue }
-            if selected == row && decoder_has_effect(decl) { return Some("requires an effect-free decoder") }
+            if selected == row && serde_method_has_effect(decl) { return Some("requires an effect-free decoder") }
         }
     }
     ro cursor = ctx.fns.params[fd.param_off]
@@ -747,10 +855,112 @@ fn deserialize_signature_gap(ctx Ctx, row FnRow, cursor_slot int) -> Option[str]
     None
 }
 
-/// A derived call must not add effects to the method required by Deserialize.
-fn decoder_has_effect(decl Node) -> bool {
+/// Serde methods must match the effect-free standard contracts.
+fn serde_method_has_effect(decl Node) -> bool {
     for part in branch_children(decl) {
         if part.kind_of() == NodeKind.EffectItem { return true }
+    }
+    false
+}
+
+/// Why the type `t`, named `tname`, does not meet the required `sig` of the
+/// contract `proto`: None when it does. An EMPTY text is "not judged" (see
+/// `@judge_impl_on_type`). One diagnostic per gap: a missing method, a wrong
+/// receiver mode, a wrong signature.
+fn Checker mut @impl_signature_gap(proto str, tname str, t TyId, pd ProtoDef, sig ProtoSig,
+                                   synthesized bool) -> Option[str] {
+    ro mark = if sig.is_static { "." } else { "@" }
+    ro params = @contract_param_types(sig, t)
+    ro required_sig = @sig_spelling(sig.is_static, sig.mode, params, @contract_ret(sig, t), sig.name)
+    mut why_first = ""
+    ro encode = serialize_contract(@ctx, pd)
+    mut r = @first_impl_method(sig.name)
+    while r >= 0 {
+        ro candidate = r
+        ro fd = @ctx.fns.rows[r]
+        r = @ctx.fns.own_next[r]
+        if fd.target_state(@ctx.target_os) != 1 { continue }
+        ro here = if fd.has_recv { @ctx.fns.params[fd.param_off].type_id == t } else { fd.owner == t }
+        if !here { continue }
+        if !sig.is_static && fd.has_recv {
+            ro have = @recv_mode_of(fd)
+            if have != sig.mode {
+                if why_first != "" { continue }
+                why_first = "`#impl(${proto})` on `${tname}`: `${@method_spelling(fd, t)}` provides `${sig.name}` but the receiver is `${mode_word(have)}` where the contract requires `${mode_word(sig.mode)}` (${impl_recv_code(have, sig.mode)}, D186)"
+                continue
+            }
+        }
+        ro home = if pd.home == "" { @ctx.module_path } else { pd.home }
+        ro decode = pd.name == DESERIALIZE_PROTO && synthesis_gate(@ctx, home, pd.name, Some(pd)) == pd.name
+        ro gap = if decode { deserialize_signature_gap(@ctx, FnRow(candidate), 0) }
+                 else if encode { @serialize_signature_gap(candidate, sig, home) }
+                 else { @sig_gap(fd, sig, t, []TyId.new()) }
+        if Some(gap) = gap {
+            if gap == "" { return Some("") }
+            if why_first != "" { continue }
+            why_first = "`#impl(${proto})` on `${tname}`: `${@method_spelling(fd, t)}` provides `${sig.name}` but ${gap} -- the signature must match the contract's `${required_sig}` exactly (E_IMPL_WRONG_SIGNATURE, D186)"
+        } else {
+            ro decl = if Some(d) = @impl_method_decl(candidate) { d } else { continue }
+            ro gap = @impl_effect_gap(pd, sig, decl, []Node.new(), proto)
+            if gap == "" { return None }
+            if why_first != "" { continue }
+            why_first = gap
+        }
+    }
+    if why_first == "" {
+        if synthesized { return None }
+        return Some("`#impl(${proto})` on `${tname}`: the protocol requires `${required_sig}` and this file declares no such method on `${tname}` -- novac synthesizes none of `${proto}` (E_IMPL_MISSING_METHODS, D186): write it yourself, `fn ${tname} ${mark}${sig.name}(..)`")
+    }
+    Some(why_first)
+}
+
+/// Compare Serialize's method-local slot and bound in the method's own scope.
+fn Checker @serialize_signature_gap(candidate int, sig ProtoSig, home str) -> Option[str] {
+    ro fd = @ctx.fns.rows[candidate]
+    if !fd.has_recv || fd.param_cnt != 2 || fd.tparam_cnt != 1 || fd.ret_ro {
+        return Some("requires an instance method with one serializer parameter and one type parameter")
+    }
+    ro cursor = @ctx.fns.params[fd.param_off + 1]
+    if cursor.mode != ParamMode.ModeMut || !is_ty(cursor.type_id) ||
+        @ctx.tys.kind_of(cursor.type_id) != TypeKind.TkParam ||
+        @ctx.tys.param_slot_of(cursor.type_id) != 0 {
+        return Some("requires a mutable serializer parameter of the method's type parameter")
+    }
+    ro decl = if Some(d) = @impl_method_decl(candidate) { d } else { return Some("") }
+    ro bound = @ctx.fns.tbounds[fd.tparam_off]
+    if bound == "" || !serde_method_generics(branch_children(decl), bound) {
+        return Some("requires exactly one bound, the serde Serializer contract")
+    }
+    ro selected = if Some(pd) = @type_impl_protocol(decl, bound) { pd }
+                  else { return Some("requires the serde Serializer bound") }
+    ro selected_home = if selected.home == "" { @ctx.module_path } else { selected.home }
+    if selected.name != "Serializer" || selected_home != home {
+        return Some("requires the serde Serializer bound")
+    }
+    if serde_method_has_effect(decl) { return Some("requires an effect-free serializer") }
+    if fd.ret_id != sig.ret_id { return Some("requires Result[(), SerError]") }
+    None
+}
+
+/// Only standard declarations get the diagnostics for unsupported serde shapes.
+fn serde_origin(ctx Ctx, pd ProtoDef) -> bool {
+    ro home = if pd.home == "" { ctx.module_path } else { pd.home }
+    (pd.name == SERIALIZE_PROTO || pd.name == DESERIALIZE_PROTO) &&
+        (home == "encoding.serde" || home == "std.encoding.serde")
+}
+
+/// Use the same gate as the collector for explicit method checks.
+fn serialize_contract(ctx Ctx, pd ProtoDef) -> bool {
+    ro home = if pd.home == "" { ctx.module_path } else { pd.home }
+    pd.name == SERIALIZE_PROTO && synthesis_gate(ctx, home, pd.name, Some(pd)) == pd.name
+}
+
+/// Check the explicit method has exactly one bound on its sole type parameter.
+fn serde_method_generics(parts []Node, bound str) -> bool {
+    for part in parts {
+        if part.kind_of() != NodeKind.Generics { continue }
+        ro g = branch_children(part)
+        return g.len() == 4 && g[1].is_ident() && g[2].is_ident() && leaf_text(g[2]) == bound
     }
     false
 }

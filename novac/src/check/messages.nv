@@ -373,10 +373,8 @@ const IMPORT_ALIAS_MSG = "outside the subset: an `import ... as ...` alias arriv
 /// `#realtime nogc` and its kin.
 const ATTR_MSG = "outside the subset: an effect attribute is read but not compiled yet"
 
-/// `#impl(P)` for a protocol other than `Display` / `Equal` / `Serialize` --
-/// `Deserialize` first of all: its derived `.deserialize` is a STATIC method
-/// whose body reads a cursor per field (D341), a synthesis of its own.
-const IMPL_DEFERRED_MSG = "outside the subset: `#impl` of this protocol is derived only for `Display`, `Equal` and `Serialize` -- the derived methods of the others (`Deserialize`, D341; `Hash`, `Clone`, `Compare`, `Debug`) are not synthesized yet (E2-b3)"
+/// A protocol list which the declaration checker could not verify.
+const IMPL_DEFERRED_MSG = "outside the subset: `#impl` is derived only for supported contracts; other protocols require verifiable explicit methods (D186, D341)"
 
 /// D268: `#impl(P)` on a METHOD declaration binds that explicit method to the
 /// contract -- the three codes of its table, said at the attribute. A LANGUAGE
