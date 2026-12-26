@@ -890,6 +890,8 @@ type Handler alias fn(Request) E -> Response
 fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 ```
 
+Отдельный оператор `funcs.require_unique { |f| … }` проверяет по одному статическому ключу на позицию до генерации кода. Параметризованный блок D527 записывается без скобок вызова. Ошибка повтора указывает обе позиции, в том числе в release. Блок не исполняется во время работы программы.
+
 [D529](decisions/03-syntax.md#current-d529) · [D530](decisions/04-effects.md#current-d530)
 
 В `fn example(first T, rest ...T)` неявный одиночный T нельзя

@@ -873,6 +873,8 @@ type Handler alias fn(Request) E -> Response
 fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 ```
 
+A stand-alone `funcs.require_unique { |f| … }` statement checks one static key per position before code generation. Its parameterized D527 block has no call parentheses. Duplicate keys report both positions, including in release builds. The block does not run at runtime.
+
 [D529](decisions/03-syntax.md#current-d529) · [D530](decisions/04-effects.md#current-d530)
 
 In `fn example(first T, rest ...T)` the implicitly bound single T cannot
