@@ -1215,7 +1215,7 @@ impl StaticPackSignature {
         match rows {
             Some(rows) => {
                 let row = known_pack_effects(rows);
-                projections.insert(format!("{}.effects", pack.name), TypeRef::Tuple(row, pack.span));
+                projections.insert(format!("{}.effects", pack.name), effect_row_argument(row, pack.span));
             }
             None if needs_projection => return None,
             None => {}
@@ -40992,7 +40992,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
             for (name, row) in rows {
                 if !unresolved_rows.contains(&name) && unknown.remove(&name) {
-                    bindings.insert(name, TypeRef::Tuple(row, callee.span));
+                    bindings.insert(name, effect_row_argument(row, callee.span));
                 }
             }
             if unknown.len() == before { break; }
@@ -49285,9 +49285,18 @@ fn row_arg_names(a: &TypeRef, n: &str) -> bool {
 /// (`Db`) or a tuple of names.
 fn row_of_type_arg(a: &TypeRef) -> Option<Vec<TypeRef>> {
     match a {
+        TypeRef::Unit(_) => Some(Vec::new()),
         TypeRef::Named { .. } => Some(vec![a.clone()]),
         TypeRef::Tuple(members, _) => Some(members.clone()),
         _ => None,
+    }
+}
+
+fn effect_row_argument(row: Vec<TypeRef>, span: Span) -> TypeRef {
+    if row.is_empty() {
+        TypeRef::Unit(span)
+    } else {
+        TypeRef::Tuple(row, span)
     }
 }
 
@@ -49342,7 +49351,7 @@ fn substitute_pack_projections(
         }
         let rows: Vec<_> = indices.iter().map(|&index| row_of(args.get(index)?)).collect::<Option<_>>()?;
         let row = known_pack_effects(rows.iter().map(Vec::as_slice));
-        projections.insert(format!("{}.effects", param.name), TypeRef::Tuple(row, result.span()));
+        projections.insert(format!("{}.effects", param.name), effect_row_argument(row, result.span()));
     }
     Some(subst_typeref(result, &projections))
 }
@@ -49434,8 +49443,11 @@ fn routes(funcs ...fn() E -> int) -> RouteTable[funcs.effects] => 0
                                                   routes, &args, &bindings, &scope)?;
             let TypeRef::Named { path, generics, .. } = ret else { panic!("expected RouteTable") };
             assert_eq!(path, ["RouteTable"]);
-            let [TypeRef::Tuple(row, _)] = generics.as_slice() else { panic!("expected row argument") };
-            Some(row.iter().filter_map(effect_name).collect::<Vec<_>>())
+            let [row] = generics.as_slice() else { panic!("expected row argument") };
+            if names.is_empty() {
+                assert!(matches!(row, TypeRef::Unit(_)), "{row:?}");
+            }
+            Some(row_of_type_arg(row)?.iter().filter_map(effect_name).collect::<Vec<_>>())
         };
         assert_eq!(row_names(&["health", "users", "report"]), Some(vec!["Db".into(), "Time".into()]));
         assert_eq!(row_names(&[]), Some(vec![]));
@@ -51098,6 +51110,7 @@ pub(crate) fn splice_row(effects: &[TypeRef], subst: &HashMap<String, TypeRef>) 
     let mut out = Vec::with_capacity(effects.len());
     for e in effects {
         match subst_typeref(e, subst) {
+            TypeRef::Unit(_) if matches!(e, TypeRef::Named { .. }) => {}
             TypeRef::Tuple(members, _) if matches!(e, TypeRef::Named { .. }) => out.extend(members),
             other => out.push(other),
         }
