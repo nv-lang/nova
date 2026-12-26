@@ -601,53 +601,35 @@ callback contracts, recursive variants and Linux linker requirements.
 
 ## [0.1.13] - 2026-12-06
 
-Oracle 0.1.13 (alpha) speeds up the ready path of `select` over the
-nvchan channels, removes the shared-header runtime state that blocked
-per-module compilation, and fixes generic monomorphization leaking local
-promotion across bodies. Oracle compiles Nova to C and then to a native
-binary.
-
 ### Changed
 
-- Code generation no longer clones its binding tables at every scope
-  entry: a write journal with rollback replaces the copies, and the
-  emitted C is byte-identical (verified on all 930 conformance artifacts).
-  On the Canopus build (Selectel, clang/lld, 14 workers) the codegen phase
-  fell from ~36 s to ~2.4 s, and a clean build from ~79 s to ~46 s
-  (plan 297, D506).
-- Experimental per-module compilation behind `NOVA_MULTI_TU=1` (plan 297,
-  D506): each module gets its own translation unit, unchanged units keep
-  their object files (keyed by the unit text, flags, toolchain and the
-  headers from `-MD`), and units compile in parallel with a ThinLTO link.
-  A one-file edit of Canopus rebuilds 1 of 90 objects (clean ~50 s, edit
-  ~43 s against ~125/~117 s on the previous single-unit path). The flag
-  stays opt-in until the remaining shared-state work lands.
-
-- The ready path of `select` over `std.concurrency.nvchan` no longer
-  registers and unregisters waiters when an arm can fire at once: a
-  two-phase probe fires ready arms without registration, one wake token
-  is written per `select`, channel notify counters skip needless condvar
-  wakeups, and up to eight arms use an inline list instead of a heap
-  vector. Measured on 100,000 ready two-arm selects (release, Clang,
-  paired interleaved runs): ~16.5 ms against ~17.6 ms before; the
-  blocking ping-pong of 20,000 parked selects improved from ~1.2x to
-  ~1.13x of the built-in channel (plan 244).
+- Generating C no longer copies the full binding table at each scope.
+  On Canopus `14061a6` (Selectel, Clang/lld 18.1.3, 14 workers, warm runtime),
+  median C generation time fell from 35.71 s to 2.36 s. Total build time
+  with an empty module cache fell from 79.16 s to 45.68 s.
+  See the [measurement conditions](docs/dev/oracle-release-notes-v0.1.13.md#changed).
+- A ready `nvchan` select can transfer a value without registering waiters.
+  The selector uses one wake token and stores up to eight arms inline.
 
 ### Fixed
 
-- Mutable runtime state declared in shared headers (`os_arg` argv/argc
-  triple, panic location pool, idle-dump TLS) now has a single definition
-  in `runtime.c` with `extern` declarations: a multi-TU build no longer
-  gets a private copy per translation unit (the blocker for enabling
-  per-module compilation by default; proven by `nm` on a two-TU probe).
-- A generic instantiation no longer inherits another function's promoted
-  locals: taking the address of a primitive or value-record local in one
-  function corrupted monomorphized bodies emitted after it (for example
-  `Vec[byte] @equal` gained an indirection on a by-value parameter and
-  failed to compile). Function-level promotion sets are now scoped to
-  their body on the monomorphization path as well.
-- `AtomicPtrCell[T]` joins the atomic cell family in `std.runtime.sync`
-  (blocked by the monomorphization defect above).
+- Taking a local's address no longer changes how the compiler passes a
+  same-named parameter in a later generic function, fixing native builds
+  of code such as `Vec[u8].equal`.
+- Separately compiled modules share command-line arguments, panic locations
+  and idle diagnostic state. The runtime archive uses the same effect
+  storage count as the generated modules.
+
+### Added
+
+- `NOVA_MULTI_TU=1` enables experimental per-module compilation with
+  parallel builds and object reuse. Header contents participate in cache
+  invalidation. Set `NOVA_MULTI_TU_JOBS` to limit parallelism and
+  `NOVA_MULTI_TU_LTO` to choose release link-time optimization.
+- `std.runtime.sync.AtomicPtrCell[T]` supports atomic pointer loads, stores,
+  swaps and compare-and-exchange operations with explicit memory orders.
+- `SelectArms` adds `arm_token` and `rewind`. The send and receive helpers
+  add `fire_now` for transfers that can complete immediately.
 
 ## [0.1.12] - 2026-12-06
 
