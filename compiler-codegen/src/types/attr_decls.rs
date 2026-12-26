@@ -7,9 +7,95 @@
 use super::*;
 
 
+/// D528: validated inputs to compile-time attribute evaluation, keyed by
+/// the original function and attribute type declarations.
+#[derive(Debug, Default)]
+pub struct StaticFunctionAttributes {
+    types: HashMap<Span, AttributeType>,
+    functions: HashMap<Span, FunctionAttributes>,
+}
+
+#[derive(Debug)]
+struct AttributeType {
+    name: String,
+    repeatable: bool,
+    on_function: bool,
+}
+
+#[derive(Debug)]
+struct FunctionAttributes {
+    name: String,
+    read_values: HashMap<Span, Vec<StaticAttributeValue>>,
+}
+
+#[derive(Debug)]
+pub struct StaticAttributeValue {
+    /// Source expressions retain the spans of their explicit arguments or
+    /// declared defaults, including the module in which each name resolves.
+    pub fields: Vec<(String, Expr)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum StaticAttributeAccess {
+    Presence,
+    Optional,
+    Required,
+    All,
+}
+
+#[derive(Debug)]
+pub enum StaticAttributeRead<'a> {
+    Presence(bool),
+    One(Option<&'a StaticAttributeValue>),
+    All(&'a [StaticAttributeValue]),
+}
+
+impl StaticFunctionAttributes {
+    pub fn function_name(&self, declaration: Span) -> Option<&str> {
+        self.functions.get(&declaration).map(|f| f.name.as_str())
+    }
+
+    pub fn read(
+        &self,
+        function: Span,
+        attribute: Span,
+        mode: StaticAttributeAccess,
+        at: Span,
+    ) -> Result<StaticAttributeRead<'_>, Diagnostic> {
+        let fun = self.functions.get(&function)
+            .ok_or_else(|| Diagnostic::new("function attribute access requires a visible named declaration (D528)", at))?;
+        let attr = self.types.get(&attribute)
+            .ok_or_else(|| Diagnostic::new("attribute access requires a declared attribute type (D520)", at))?;
+        if !attr.on_function {
+            return Err(Diagnostic::new(format!(
+                "[E_ATTR_TARGET_MISMATCH] attribute `{}` does not apply to functions (D520).", attr.name,
+            ), at));
+        }
+        let values = fun.read_values.get(&attribute).map(Vec::as_slice).unwrap_or_default();
+        match mode {
+            StaticAttributeAccess::Presence => Ok(StaticAttributeRead::Presence(!values.is_empty())),
+            StaticAttributeAccess::All if attr.repeatable => Ok(StaticAttributeRead::All(values)),
+            StaticAttributeAccess::All => Err(Diagnostic::new(format!(
+                "`attrs.all` requires a repeatable attribute. Read `{}` as a single value (D520).", attr.name,
+            ), at)),
+            StaticAttributeAccess::Optional | StaticAttributeAccess::Required if attr.repeatable =>
+                Err(Diagnostic::new(format!(
+                    "[E_ATTR_REQUIRES_ALL] attribute `{}` is repeatable. Read it with `attrs.all[{}]()` (D520).",
+                    attr.name, attr.name,
+                ), at)),
+            StaticAttributeAccess::Required if values.is_empty() => Err(Diagnostic::new(format!(
+                "function `{}` is missing required attribute `{}` (D528).", fun.name, attr.name,
+            ), at).with_note_at("function declared here", function)),
+            StaticAttributeAccess::Optional | StaticAttributeAccess::Required =>
+                Ok(StaticAttributeRead::One(values.first())),
+        }
+    }
+}
+
 /// A declared attribute as a target of applications, reached under one name.
 #[derive(Clone)]
 struct DeclaredAttr<'a> {
+    declaration: Span,
     type_name: String,
     fields: &'a [RecordField],
     repeatable: bool,
@@ -90,7 +176,12 @@ fn nearest<'i>(name: &str, known: impl Iterator<Item = &'i String>) -> Option<St
 
 impl<'a> TypeCheckCtx<'a> {
     /// D520. Judge the declarations of this module and every application in it.
-    pub(super) fn check_declared_attributes(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
+    pub(super) fn check_declared_attributes(
+        &self,
+        module: &Module,
+        errors: &mut Vec<Diagnostic>,
+    ) -> StaticFunctionAttributes {
+        let mut static_attributes = StaticFunctionAttributes::default();
         let own_files: std::collections::HashSet<crate::diag::FileId> = std::iter::once(module.span.file_id)
             .chain(module.peer_files.iter().map(|p| p.file_id))
             .collect();
@@ -131,7 +222,10 @@ impl<'a> TypeCheckCtx<'a> {
                 continue;
             }
             names.push(attr_name);
-            attrs.push(DeclaredAttr { type_name: visible_as.clone(), fields, repeatable, targets });
+            static_attributes.types.insert(td.span, AttributeType {
+                name: td.name.clone(), repeatable, on_function: targets.contains(&"fn"),
+            });
+            attrs.push(DeclaredAttr { declaration: td.span, type_name: visible_as.clone(), fields, repeatable, targets });
         }
         // §2 item 3: the name follows the import. `Ui as PanelUi` reaches the
         // same attribute under `#panel_ui`.
@@ -157,7 +251,7 @@ impl<'a> TypeCheckCtx<'a> {
 
         // §2–§3: the applications.
         let judge = |uses: &[&crate::ast::AttrUse], target: Target, on: &str, errors: &mut Vec<Diagnostic>| {
-            self.judge_attr_uses(&attrs, &names, module, uses, target, on, errors);
+            self.judge_attr_uses(&attrs, &names, module, uses, target, on, errors)
         };
         // The entry file is listed once more as a peer of its own module; its
         // items are judged once.
@@ -186,11 +280,15 @@ impl<'a> TypeCheckCtx<'a> {
                         None => format!("function `{}`", f.name),
                     };
                     let uses: Vec<&crate::ast::AttrUse> = f.attr_uses.iter().collect();
-                    judge(&uses, Target::Fn, &on, errors);
+                    let read_values = judge(&uses, Target::Fn, &on, errors);
+                    static_attributes.functions.insert(f.span, FunctionAttributes {
+                        name: f.name.clone(), read_values,
+                    });
                 }
                 _ => {}
             }
         }
+        static_attributes
     }
 
     /// §1 items 2–3 and §6: the words of `#attr`. `None` when the declaration
@@ -282,30 +380,35 @@ impl<'a> TypeCheckCtx<'a> {
         target: Target,
         on: &str,
         errors: &mut Vec<Diagnostic>,
-    ) {
-        let mut by_name: Vec<(String, Vec<&crate::ast::AttrUse>)> = Vec::new();
-        for u in uses {
-            match by_name.iter_mut().find(|(n, _)| n == &u.name) {
-                Some((_, v)) => v.push(u),
-                None => by_name.push((u.name.clone(), vec![u])),
+    ) -> HashMap<Span, Vec<StaticAttributeValue>> {
+        let mut values: HashMap<Span, Vec<StaticAttributeValue>> = HashMap::new();
+        let mut groups: Vec<(&DeclaredAttr, Vec<&crate::ast::AttrUse>)> = Vec::new();
+        let mut rejected = HashSet::new();
+        for &usage in uses {
+            let name = &usage.name;
+            if rejected.contains(name) {
+                continue;
             }
-        }
-        for (name, group) in by_name {
-            // Name. A directive's name never reaches here: the parser leaves it
-            // to its own parsers. `E_ATTR_NAME_RESERVED` is the declaration's.
-            let found: Vec<&DeclaredAttr> = attrs.iter().filter(|a| attr_name_of(&a.type_name) == name).collect();
+            // Resolve the spelling first. Group by declaration so an
+            // imported alias and the original spelling name the same value.
+            let mut found: Vec<&DeclaredAttr> = Vec::new();
+            for attr in attrs.iter().filter(|a| attr_name_of(&a.type_name) == *name) {
+                if !found.iter().any(|other| other.declaration == attr.declaration) {
+                    found.push(attr);
+                }
+            }
             let [attr] = found.as_slice() else {
-                let hint = nearest(&name, names.iter());
+                let hint = nearest(name, names.iter());
                 let hint = hint.map(|h| format!(" The nearest declared attribute is `#{h}`.")).unwrap_or_default();
                 let why = if found.is_empty() {
                     format!("`#{name}` is not an attribute visible in this module (D520).{hint}")
                 } else {
                     format!("`#{name}` names {} declared attributes; import all but one under another name (D520).", found.len())
                 };
-                errors.push(Diagnostic::new(format!("[E_ATTR_UNKNOWN] {why}"), group[0].span));
+                errors.push(Diagnostic::new(format!("[E_ATTR_UNKNOWN] {why}"), usage.span));
+                rejected.insert(name.clone());
                 continue;
             };
-            // Target.
             if !attr.targets.contains(&target.word()) {
                 let places: Vec<&str> = attr.targets.iter().map(|t| match *t {
                     "field" => "fields",
@@ -314,15 +417,29 @@ impl<'a> TypeCheckCtx<'a> {
                 errors.push(Diagnostic::new(format!(
                     "[E_ATTR_TARGET_MISMATCH] `#{name}` is declared for {} and is applied to {on} (D520).",
                     places.join(" and ")
-                ), group[0].span));
+                ), usage.span));
+                rejected.insert(name.clone());
                 continue;
             }
+            match groups.iter_mut().find(|(other, _)| other.declaration == attr.declaration) {
+                Some((_, group)) => group.push(usage),
+                None => groups.push((attr, vec![usage])),
+            }
+        }
+        for (attr, group) in groups {
+            let name = &group[0].name;
             // Repetition, then arguments.
             if attr.repeatable {
                 for u in &group {
-                    self.judge_one_application(attr, module, std::slice::from_ref(u), on, errors);
+                    let before = errors.len();
+                    let application = std::slice::from_ref(u);
+                    self.judge_one_application(attr, module, application, on, errors);
+                    if target == Target::Fn && errors.len() == before {
+                        values.entry(attr.declaration).or_default().push(Self::attribute_value(attr, application));
+                    }
                 }
             } else {
+                let before = errors.len();
                 let bare: Vec<&&crate::ast::AttrUse> = group.iter().filter(|u| u.args.is_empty()).collect();
                 if let [first, second, ..] = bare.as_slice() {
                     let text = format!(
@@ -332,8 +449,25 @@ impl<'a> TypeCheckCtx<'a> {
                     errors.push(Diagnostic::new(text, second.span));
                 }
                 self.judge_one_application(attr, module, &group, on, errors);
+                if target == Target::Fn && errors.len() == before {
+                    values.entry(attr.declaration).or_default().push(Self::attribute_value(attr, &group));
+                }
             }
         }
+        values
+    }
+
+    /// Reuse the argument/default choices just accepted by the D520 judge.
+    fn attribute_value(attr: &DeclaredAttr<'a>, uses: &[&crate::ast::AttrUse]) -> StaticAttributeValue {
+        let fields = attr.fields.iter().filter_map(|field| {
+            let explicit = uses.iter().flat_map(|u| &u.args).find(|arg| arg.name == field.name);
+            let expression = match explicit {
+                Some(arg) => arg.value.clone().unwrap_or_else(|| Expr::new(ExprKind::BoolLit(true), arg.span)),
+                None => *field.default.clone()?,
+            };
+            Some((field.name.clone(), expression))
+        }).collect();
+        StaticAttributeValue { fields }
     }
 
     /// §3: one value — a single application, or all applications of a single
@@ -584,4 +718,130 @@ impl<'a> TypeCheckCtx<'a> {
         }
         ev
     }
+}
+
+#[cfg(test)]
+mod static_function_attribute_tests {
+    use super::*;
+
+    #[test]
+    fn d528_reads_checked_attributes_by_original_declaration() {
+        let module = crate::parser::parse(r#"module descriptors
+#attr(fn)
+type Http {
+    ro path str
+    ro cache bool = false
+    ro method str = "GET"
+}
+
+#attr(fn, repeatable)
+type Tag { ro text str }
+
+#attr(field)
+type FieldOnly { ro label str = "" }
+
+#http(path: "/users")
+#http(cache)
+#tag(text: "first")
+#tag(text: "second")
+fn users(req int) -> int => req
+
+#http(path: "/admins")
+fn admins(req int) -> int => req
+
+fn health(req int) -> int => req
+"#).expect("attribute declarations parse");
+        let sig = crate::sig_registry::SigRegistry::build_base(&module);
+        let arena = FnDeclArena::new();
+        let ctx = TypeCheckCtx::build(&module, &arena, &sig);
+        let mut errors = Vec::new();
+        let index = ctx.check_declared_attributes(&module, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        let ty = |name| module.items.iter().find_map(|item| match item {
+            Item::Type(t) if t.name == name => Some(t.span),
+            _ => None,
+        }).unwrap();
+        let decl = |name| sig.fn_decls[name][0].span;
+        let http = ty("Http");
+        let tag = ty("Tag");
+        let users = decl("users");
+        let admins = decl("admins");
+        let health = decl("health");
+        let at = Span::dummy();
+
+        assert_eq!(index.function_name(admins), Some("admins"));
+        for (function, path, cache) in [(users, "/users", true), (admins, "/admins", false)] {
+            let StaticAttributeRead::One(Some(value)) =
+                index.read(function, http, StaticAttributeAccess::Required, at).unwrap()
+            else { panic!("missing HTTP attribute") };
+            let field = |name| &value.fields.iter().find(|(key, _)| key == name).unwrap().1.kind;
+            assert!(matches!(field("path"), ExprKind::StrLit(actual) if actual == path));
+            assert!(matches!(field("method"), ExprKind::StrLit(actual) if actual == "GET"));
+            assert!(matches!(field("cache"), ExprKind::BoolLit(actual) if *actual == cache));
+        }
+
+        let error = index.read(health, http, StaticAttributeAccess::Required, at).unwrap_err();
+        assert!(error.message.contains("`health`") && error.message.contains("`Http`"));
+        assert!(matches!(index.read(health, http, StaticAttributeAccess::Optional, at).unwrap(),
+                         StaticAttributeRead::One(None)));
+        assert!(matches!(index.read(users, tag, StaticAttributeAccess::Presence, at).unwrap(),
+                         StaticAttributeRead::Presence(true)));
+        let StaticAttributeRead::All(tags) = index.read(users, tag, StaticAttributeAccess::All, at).unwrap()
+        else { panic!("expected repeatable values") };
+        assert_eq!(tags.len(), 2);
+        for (value, expected) in tags.iter().zip(["first", "second"]) {
+            assert!(matches!(&value.fields[0].1.kind, ExprKind::StrLit(actual) if actual == expected));
+        }
+        assert!(matches!(index.read(health, tag, StaticAttributeAccess::All, at).unwrap(),
+                         StaticAttributeRead::All([])));
+        assert!(index.read(health, tag, StaticAttributeAccess::Required, at).unwrap_err()
+                     .message.contains("E_ATTR_REQUIRES_ALL"));
+        assert!(index.read(users, ty("FieldOnly"), StaticAttributeAccess::Presence, at).unwrap_err()
+                     .message.contains("E_ATTR_TARGET_MISMATCH"));
+    }
+
+    #[test]
+    fn d528_attribute_aliases_share_declaration_and_source_order() {
+        let mut caller = crate::parser::parse_with_file_id(r#"module descriptors
+import metadata.{Tag, Tag as Marker, Http, Http as Route}
+#tag(text: "first")
+#marker(text: "second")
+#tag(text: "third")
+#http(path: "/users")
+#route(method: "POST")
+fn users(req int) -> int => req
+"#, 1).unwrap();
+        let metadata = crate::parser::parse_with_file_id(r#"module metadata
+#attr(fn, repeatable)
+export type Tag { ro text str }
+#attr(fn)
+export type Http {
+    ro path str
+    ro method str
+}
+"#, 2).unwrap();
+        caller.items.extend(metadata.items.iter().cloned());
+        let sig = crate::sig_registry::SigRegistry::build_base(&caller);
+        let arena = FnDeclArena::new();
+        let ctx = TypeCheckCtx::build(&caller, &arena, &sig);
+        let mut errors = Vec::new();
+        let index = ctx.check_declared_attributes(&caller, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        let ty = |name| metadata.items.iter().find_map(|item| match item {
+            Item::Type(t) if t.name == name => Some(t.span),
+            _ => None,
+        }).unwrap();
+        let function = sig.fn_decls["users"][0].span;
+        let StaticAttributeRead::All(tags) = index.read(function, ty("Tag"), StaticAttributeAccess::All, Span::dummy()).unwrap()
+        else { panic!("expected repeatable values") };
+        assert_eq!(tags.len(), 3);
+        for (value, expected) in tags.iter().zip(["first", "second", "third"]) {
+            assert!(matches!(&value.fields[0].1.kind, ExprKind::StrLit(actual) if actual == expected));
+        }
+        let StaticAttributeRead::One(Some(http)) = index.read(function, ty("Http"), StaticAttributeAccess::Required, Span::dummy()).unwrap()
+        else { panic!("expected merged attribute") };
+        assert!(matches!(&http.fields[0].1.kind, ExprKind::StrLit(path) if path == "/users"));
+        assert!(matches!(&http.fields[1].1.kind, ExprKind::StrLit(method) if method == "POST"));
+    }
+
 }

@@ -38,6 +38,7 @@ pub(crate) use unknown_type_name::PRIMITIVE_TYPE_NAMES;
 use unknown_type_name::STDLIB_PROTOCOL_ALIASES;
 mod record_lit_schema; // #1448/#1096: a record literal against its record's fields
 mod attr_decls; // D520: attributes a library declares, `#attr` and their applications
+pub use attr_decls::{StaticAttributeAccess, StaticAttributeRead, StaticAttributeValue, StaticFunctionAttributes};
 mod generic_sum; // #1337/#1338: a user generic sum's ctor, payload and expected type
 pub(crate) mod gen_result;
 mod raw_ptr_ops; // #1473: raw-pointer address arithmetic outside unsafe (D216 part 1)
@@ -1108,6 +1109,7 @@ pub struct ModuleEnv {
     /// byte-identical, mirrors U.4.1); U.4.3 wires the codegen consumption + equivalence
     /// assert.
     pub static_pack_calls: HashMap<ExprId, StaticPackCall>,
+    pub static_function_attributes: StaticFunctionAttributes,
     pub resolved_callees: HashMap<crate::ast::ExprId, Span>,
     /// Call-site argument indices that must disarm cleanup under D446.
     pub lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
@@ -2134,7 +2136,7 @@ fn check_module_impl(
     // D521: every declared default, built or not, is checked where it is declared.
     type_check_ctx.check_declared_record_defaults(module, &mut errors);
     // D520: the declarations of attributes and every application of them.
-    type_check_ctx.check_declared_attributes(module, &mut errors);
+    env.static_function_attributes = type_check_ctx.check_declared_attributes(module, &mut errors);
     // Dependent operands and structural overloads need the full call type.
     pending_bounds.extend(type_check_ctx.tuple_bounds.take());
     if !pending_bounds.is_empty() || !peer_bounds.is_empty() {
