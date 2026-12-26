@@ -1340,6 +1340,7 @@ mod tests {
             ty: ty_named(ty),
             span: sp(),
             is_variadic: false,
+            is_static_pack: false,
             default: None,
             consume: false,
             is_mut: false,

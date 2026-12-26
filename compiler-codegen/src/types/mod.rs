@@ -8201,6 +8201,14 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     fn check_fn(&self, fd: &FnDecl, errors: &mut Vec<Diagnostic>) {
+        if let Some(pack) = fd.params.iter().find(|param| param.is_static_pack) {
+            errors.push(Diagnostic::new(
+                "static pack specialization is not implemented yet (D529)",
+                pack.span,
+            ));
+            return;
+        }
+
         // [M-channel-try-recv-ro-binding-p67-ice] (ICE-пачка п.6): `Channel[T]`
         // is declared `external type Channel[T]` purely as a NAMESPACE for the
         // `Channel.new(cap)`/`Channel.with_capacity(cap)` static constructors
@@ -26127,6 +26135,7 @@ impl<'a> TypeCheckCtx<'a> {
                     span: param.span,
                     isolation: ParamIsolation::Unspecified,
                     is_variadic: false,
+                    is_static_pack: false,
                     default: None,
                     consume: false,
                     is_mut: false,

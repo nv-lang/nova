@@ -988,6 +988,8 @@ pub struct Param {
     /// Caller'ы могут передать N args (которые collected'ятся в []T)
     /// или `...arr` (spread в variadic position).
     pub is_variadic: bool,
+    /// D529: a template for individually typed trailing arguments.
+    pub is_static_pack: bool,
     /// Plan 46 (D102): значение по умолчанию `fn f(x int = expr)`.
     /// Default-выражение вычисляется **на месте вызова** (не def-time),
     /// может ссылаться на предшествующие параметры и module-level const.
