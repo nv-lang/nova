@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 0
+module standalone.pos_2687_effect_row_field_call
+
+import std.runtime.sync.{AtomicInt}
+
+type Callback[E effects] fn() E -> int
+type Leaf[E effects] value { ro callback Callback[E] }
+
+fn run[E effects](leaf Option[Leaf[E]]) E -> int {
+    return match leaf {
+        Some(value) => value.callback()
+        None => 0
+    }
+}
+
+fn main() Io {
+    mut calls = AtomicInt.new(0)
+    ro read Callback[Io] = fn() Io -> int {
+        ro _ = calls.fetch_add(1)
+        42
+    }
+    ro leaf Leaf[Io] = { callback: read }
+    ro absent Option[Leaf[Io]] = None
+
+    ro hit = run[Io](Some(leaf))
+    assert(hit == 42)
+    assert(calls.load() == 1)
+
+    ro miss = run[Io](absent)
+    assert(miss == 0)
+    assert(calls.load() == 1)
+
+    println(hit)
+    println(miss)
+}

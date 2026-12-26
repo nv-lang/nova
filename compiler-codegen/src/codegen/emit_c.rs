@@ -12482,7 +12482,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     r => self.resolved_type_to_c(r).ok()?,
                 };
             }
-            R::Named { name, args, .. } if args.is_empty() => {
+            R::Named { name, args, .. } => {
+                if !args.is_empty() && !self.is_row_only_fn_type(name) {
+                    return None;
+                }
                 let crate::ast::TypeRef::Func { params, return_type, .. } =
                     self.fn_newtype_sig(name)? else { return None };
                 param_tys = params.iter()
@@ -50313,6 +50316,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         return Ok(format!("Nova_{}_static_{}({})", safe_type, method, arg_strs.join(", ")));
                     }
                 }
+                // A checked callable field stores a closure. Invoke it before
+                // the zero-argument field-read fallback below (#2687).
+                if let Some((param_tys, ret_ty)) = self.local_fn_value_sig(func.id) {
+                    let field = self.emit_expr(func)?;
+                    let callee = self.fresh_tmp();
+                    self.line(&format!("void* {callee} = (void*)({field});"));
+                    return self.emit_clos_call_dispatch(&callee, Some(func), &param_tys, &ret_ty, args);
+                }
+
                 // Fallback: generic member call (field-function or unknown)
                 let accessor = if Self::is_value_type(&obj_ty) { "." } else { "->" };
                 let obj_c = self.emit_expr(obj)?;
