@@ -2060,6 +2060,7 @@ fn check_module_impl(
     let gen_method_results = bound_ctx.gen_method_results.into_inner();
     let method_arity_errors = bound_ctx.method_arity_errors.into_inner();
     let trailing_results = bound_ctx.trailing_results;
+    let rejected_trailing_slots = bound_ctx.rejected_trailing_slots.into_inner();
     let mut method_witnesses = bound_ctx.method_witnesses.into_inner();
     let mut static_bound_witnesses = bound_ctx.static_bound_witnesses.into_inner();
     let mut pending_bounds = bound_ctx.pending_bounds.into_inner();
@@ -2242,6 +2243,7 @@ fn check_module_impl(
     type_check_ctx.gen_method_results = gen_method_results;
     type_check_ctx.method_arity_errors = method_arity_errors;
     type_check_ctx.trailing_results = trailing_results;
+    type_check_ctx.rejected_trailing_slots = rejected_trailing_slots;
     type_check_ctx.unknown_embeds = unknown_embeds;
     type_check_ctx.lock_associations =
         lock_isolation::check_associations(module, &type_check_ctx, &mut errors);
@@ -5154,6 +5156,7 @@ struct TypeCheckCtx<'a> {
     /// Fallback argument-count diagnostics emitted by the bounds pass, indexed by call.
     method_arity_errors: HashMap<crate::ast::ExprId, usize>,
     trailing_results: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
+    rejected_trailing_slots: HashSet<crate::ast::ExprId>,
     /// Heads diagnosed by protocol composition. Arguments still need checking.
     unknown_embeds: HashSet<Span>,
     /// Plan 196.5 Stage-A: write-buffer for the per-call SUBST-VALUE channel (call-site
@@ -6399,6 +6402,7 @@ impl<'a> TypeCheckCtx<'a> {
             lock_slots_requiring_body: std::cell::RefCell::new(HashSet::new()),
             method_arity_errors: HashMap::new(),
             trailing_results: Default::default(),
+            rejected_trailing_slots: Default::default(),
             unknown_embeds: HashSet::new(),
             // Plan 196.5 Stage-A: empty subst-value channel; filled during the check walk.
             node_substs: std::cell::RefCell::new(HashMap::new()),
@@ -23424,6 +23428,11 @@ impl<'a> TypeCheckCtx<'a> {
         call_id: crate::ast::ExprId,
         expected: Option<&TypeRef>,
     ) {
+        // The binding pass already diagnosed the invalid slot. The argument
+        // expressions and trailing body were visited before this call check.
+        if self.rejected_trailing_slots.contains(&call_id) {
+            return;
+        }
         // D43/D102: a unique function gives the final callback a name.
         // Consume the trailing form exactly once, including in qualified
         // calls with omitted defaults. In an overload family the winner
@@ -40039,6 +40048,7 @@ struct BoundCtx<'a, 'sig> {
     pending_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
     method_arity_errors: std::cell::RefCell<HashMap<crate::ast::ExprId, usize>>,
     trailing_results: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
+    rejected_trailing_slots: std::cell::RefCell<HashSet<crate::ast::ExprId>>,
     method_witnesses: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
     static_bound_witnesses: std::cell::RefCell<HashMap<Span, Vec<StaticBoundWitness>>>,
     /// Plan 15 D53 strict: только protocol-kind типов. Effect-kind
@@ -40447,7 +40457,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 }
             }
         }
-        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), rejected_trailing_slots: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -42740,6 +42750,9 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 "[E_TRAILING_NON_FUNCTION] a trailing argument requires a final function parameter (D43)",
                 trailing.span(),
             ));
+            if call.id.is_set() {
+                self.rejected_trailing_slots.borrow_mut().insert(call.id);
+            }
             return false;
         };
         if let crate::ast::Trailing::Block(block) = trailing {
@@ -42748,6 +42761,9 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     "[E_TRAILING_BLOCK_ARITY] a block after ')' takes no parameters, but '{}' expects {}. Pass a closure as an argument or use a typed trailing fn.",
                     name, params.len()
                 ), block.span));
+                if call.id.is_set() {
+                    self.rejected_trailing_slots.borrow_mut().insert(call.id);
+                }
                 return false;
             }
         }

@@ -20,4 +20,12 @@ fn main() -> () {
     ro b = Padded(1) { mk(1) }
     // nova:expect E_TRAILING_NON_FUNCTION -- the function takes no parameters
     ro c = zero() { mk(1) }
+    // nova:expect E7301 -- a closure passed as an ordinary argument still needs a compatible type
+    ro explicit = Column(fn() -> Text { mk(1) })
+    // nova:expect E_TRAILING_NON_FUNCTION -- the rejected slot does not hide an error inside its block
+    ro bad = Column() {
+        // nova:expect E7301 -- independent type error in the trailing body
+        ro value int = "wrong"
+        mk(1)
+    }
 }
