@@ -1,6 +1,6 @@
-//! D414 §2: a handler operation borrows the Detach permission at dispatch.
-//! Probe the resolved operation and its callees with the installed handlers;
-//! only the operation invocation consumes the resulting permission.
+//! Requirements of the handler operation selected at a concrete invocation.
+//! D414 grants Detach permission, D63 checks prohibitions, and D493 checks
+//! owner and exclusivity requirements at execution boundaries.
 
 use super::{effect_name, effect_named, CapState, CapabilityCtx, ScopeBinding};
 use crate::ast::*;
@@ -22,19 +22,23 @@ struct Candidate {
 #[derive(Clone, Default)]
 pub(super) struct HandlerValue {
     candidates: Vec<Candidate>,
+    callables: Vec<Span>,
     fields: HashMap<String, HandlerValue>,
 }
 
 impl HandlerValue {
     fn merge(&mut self, other: Self) {
         self.candidates.extend(other.candidates);
+        self.callables.extend(other.callables);
         for (name, value) in other.fields {
             self.fields.entry(name).or_default().merge(value);
         }
     }
 
     fn known(&self) -> bool {
-        !self.candidates.is_empty() || self.fields.values().any(Self::known)
+        !self.candidates.is_empty()
+            || !self.callables.is_empty()
+            || self.fields.values().any(Self::known)
     }
 
     fn origins(&self, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Span)>) {
@@ -43,6 +47,7 @@ impl HandlerValue {
                 .iter()
                 .map(|candidate| (path.clone(), candidate.expression.span)),
         );
+        out.extend(self.callables.iter().map(|origin| (path.clone(), *origin)));
         let mut fields: Vec<_> = self.fields.iter().collect();
         fields.sort_by(|(left, _), (right, _)| left.cmp(right));
         for (name, field) in fields {
@@ -53,10 +58,120 @@ impl HandlerValue {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Effect {
+    Detach,
+    SameThread,
+    MainThread,
+    Exclusive,
+}
+
+impl Effect {
+    const ALL: [Self; 4] = [
+        Self::Detach,
+        Self::SameThread,
+        Self::MainThread,
+        Self::Exclusive,
+    ];
+
+    pub(super) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|effect| effect.name() == name)
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Detach => "Detach",
+            Self::SameThread => "SameThread",
+            Self::MainThread => "MainThread",
+            Self::Exclusive => "Exclusive",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Effects(u8);
+
+impl Effects {
+    fn insert(&mut self, effect: Effect) {
+        self.0 |= 1 << (effect as u8);
+    }
+
+    pub(super) fn contains(self, effect: Effect) -> bool {
+        self.0 & (1 << (effect as u8)) != 0
+    }
+
+    fn iter(self) -> impl Iterator<Item = Effect> {
+        Effect::ALL
+            .into_iter()
+            .filter(move |effect| self.contains(*effect))
+    }
+
+    fn union(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Requirement {
-    launch: bool,
-    forbidden: bool,
+    effects: Effects,
+    forbidden: Effects,
+    caller_markers: Effects,
+    unsafe_markers: Effects,
+}
+
+impl Requirement {
+    fn merge(&mut self, other: Self) {
+        self.effects.union(other.effects);
+        self.forbidden.union(other.forbidden);
+        self.caller_markers.union(other.caller_markers);
+        self.unsafe_markers.union(other.unsafe_markers);
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum Placement {
+    #[default]
+    Caller,
+    Same,
+    Main,
+    New,
+    Unstable,
+}
+
+impl Placement {
+    fn task(self, mode: Option<TaskPlacement>) -> Self {
+        match mode {
+            Some(TaskPlacement::Main) => Self::Main,
+            Some(TaskPlacement::Same) => match self {
+                Self::Caller => Self::Same,
+                Self::Unstable => Self::New,
+                known => known,
+            },
+            Some(TaskPlacement::New) => Self::New,
+            Some(TaskPlacement::Pool) | None => Self::Unstable,
+        }
+    }
+
+    fn project(self, request: &mut Requirement, synthetic_operation: bool) {
+        let markers = request.caller_markers;
+        request.caller_markers = Effects::default();
+        for effect in markers.iter() {
+            match (self, effect) {
+                (Self::Caller, _) | (Self::Same, Effect::MainThread) => {
+                    request.caller_markers.insert(effect);
+                }
+                (Self::Same | Self::Main | Self::New, Effect::SameThread)
+                | (Self::Main, Effect::MainThread) => {}
+                _ if synthetic_operation => request.unsafe_markers.insert(effect),
+                // The normal fiber pass judges physical calls in their own bodies.
+                _ => {}
+            }
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -71,6 +186,7 @@ pub(super) struct Scope {
     handlers: Vec<(String, HandlerValue)>,
     active: Vec<Invocation>,
     requirement: Option<Rc<Cell<Requirement>>>,
+    pub(super) placement: Placement,
 }
 
 impl Scope {
@@ -90,20 +206,19 @@ impl Scope {
         self.requirement.is_some()
     }
 
-    pub(super) fn record_launch(&self, forbidden: bool) -> bool {
-        self.record(Requirement {
-            launch: true,
-            forbidden,
-        })
+    pub(super) fn enter_task(&mut self, mode: Option<TaskPlacement>) -> Placement {
+        let previous = self.placement;
+        self.placement = previous.task(mode);
+        previous
     }
 
-    fn record(&self, requirement: Requirement) -> bool {
+    fn record(&self, mut requirement: Requirement, synthetic_operation: bool) -> bool {
         if let Some(record) = &self.requirement {
-            let previous = record.get();
-            record.set(Requirement {
-                launch: previous.launch || requirement.launch,
-                forbidden: previous.forbidden || requirement.forbidden,
-            });
+            self.placement
+                .project(&mut requirement, synthetic_operation);
+            let mut previous = record.get();
+            previous.merge(requirement);
+            record.set(previous);
             return true;
         }
         false
@@ -137,19 +252,54 @@ impl Scope {
 }
 
 impl CapState {
-    pub(super) fn forbids_detach(&self) -> bool {
-        self.forbidden_stack
-            .iter()
-            .any(|effects| effects.contains("Detach"))
+    pub(super) fn forbids_effect(&self, effect: Effect) -> bool {
+        self.forbidden_stack.iter().any(|names| {
+            names.contains(effect.name())
+                || (effect == Effect::MainThread && names.contains("SameThread"))
+        })
+    }
+
+    fn operation_effect(&self, effect: Effect) -> Requirement {
+        let mut requirement = Requirement::default();
+        requirement.effects.insert(effect);
+        if self.forbids_effect(effect) {
+            requirement.forbidden.insert(effect);
+        }
+        if effect != Effect::Detach {
+            requirement.caller_markers.insert(effect);
+        }
+        requirement
+    }
+
+    pub(super) fn record_operation_effect(&self, effect: Effect) -> bool {
+        self.operation_scope.is_probing()
+            && self
+                .operation_scope
+                .record(self.operation_effect(effect), false)
     }
 }
 
 impl CapabilityCtx<'_> {
-    pub(super) fn detach_handler_value(&self, expr: &Expr, state: &CapState) -> HandlerValue {
+    pub(super) fn known_operation_callable_effects(
+        &self,
+        value: &Expr,
+        state: &CapState,
+    ) -> Vec<TypeRef> {
+        self.handler_operation_value(value, state)
+            .callables
+            .into_iter()
+            .filter_map(|origin| self.declarations_by_span.get(&origin))
+            .flat_map(|callee| callee.effects.iter())
+            .filter(|ty| effect_name(ty).is_some_and(|name| Effect::named(&name).is_some()))
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn handler_operation_value(&self, expr: &Expr, state: &CapState) -> HandlerValue {
         self.find_handler_value(expr, state, &mut Vec::new())
     }
 
-    pub(super) fn record_detach_assignment(
+    pub(super) fn record_operation_assignment(
         &self,
         target: &Expr,
         value: &Expr,
@@ -164,7 +314,7 @@ impl CapabilityCtx<'_> {
         let ExprKind::Ident(name) = &place.kind else {
             return;
         };
-        let value = self.detach_handler_value(value, state);
+        let value = self.handler_operation_value(value, state);
         let Some(binding) = state
             .scopes
             .iter_mut()
@@ -173,23 +323,23 @@ impl CapabilityCtx<'_> {
         else {
             return;
         };
-        let mut destination = &mut binding.detach_handler;
+        let mut destination = &mut binding.operation_handler;
         for field in fields.into_iter().rev() {
             destination = destination.fields.entry(field.clone()).or_default();
         }
-        if state.detach_conditional {
+        if state.operation_conditional {
             destination.merge(value);
         } else {
             *destination = value;
         }
     }
 
-    pub(super) fn detach_relay_value(&self, value: &Expr, state: &CapState) -> Option<Span> {
+    pub(super) fn operation_relay_value(&self, value: &Expr, state: &CapState) -> Option<Span> {
         let ExprKind::Ident(name) = &value.unwrap_turbofish().kind else {
             return None;
         };
         if let Some(binding) = self.lookup_binding(name, state) {
-            return binding.detach_relay;
+            return binding.operation_relay;
         }
         let [function] = self.sig.bare_fn_decls(name, value.span)?.as_slice() else {
             return None;
@@ -197,7 +347,7 @@ impl CapabilityCtx<'_> {
         Some(function.span)
     }
 
-    fn detach_callee_decl(&self, call: &Expr, state: &CapState) -> Option<&FnDecl> {
+    fn operation_callee_decl(&self, call: &Expr, state: &CapState) -> Option<&FnDecl> {
         let ExprKind::Call { func, .. } = &call.kind else {
             return None;
         };
@@ -205,7 +355,7 @@ impl CapabilityCtx<'_> {
             if let Some(binding) = self.lookup_binding(name, state) {
                 return self
                     .declarations_by_span
-                    .get(&binding.detach_relay?)
+                    .get(&binding.operation_relay?)
                     .copied();
             }
         }
@@ -227,12 +377,20 @@ impl CapabilityCtx<'_> {
                     expression: Rc::new(expr.clone()),
                     capture_scopes: Rc::new(state.scopes.clone()),
                 }],
-                fields: HashMap::new(),
+                ..Default::default()
             },
-            ExprKind::Ident(name) => self
-                .lookup_binding(name, state)
-                .map(|binding| binding.detach_handler.clone())
-                .unwrap_or_default(),
+            ExprKind::Ident(name) => {
+                if let Some(binding) = self.lookup_binding(name, state) {
+                    return binding.operation_handler.clone();
+                }
+                HandlerValue {
+                    callables: self
+                        .operation_relay_value(expr, state)
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                }
+            }
             ExprKind::RecordLit { fields, .. } => {
                 let mut value = HandlerValue::default();
                 for field in fields {
@@ -240,7 +398,7 @@ impl CapabilityCtx<'_> {
                         Some(expr) => self.find_handler_value(expr, state, factories),
                         None => self
                             .lookup_binding(&field.name, state)
-                            .map(|binding| binding.detach_handler.clone())
+                            .map(|binding| binding.operation_handler.clone())
                             .unwrap_or_default(),
                     };
                     if field.is_spread {
@@ -281,7 +439,7 @@ impl CapabilityCtx<'_> {
                 })
                 .unwrap_or_default(),
             ExprKind::Call { .. } => {
-                let Some(factory) = self.detach_callee_decl(expr, state) else {
+                let Some(factory) = self.operation_callee_decl(expr, state) else {
                     return HandlerValue::default();
                 };
                 if !factory
@@ -310,7 +468,7 @@ impl CapabilityCtx<'_> {
                             Some((
                                 param.name.clone(),
                                 ScopeBinding {
-                                    detach_handler: value,
+                                    operation_handler: value,
                                     ..Default::default()
                                 },
                             ))
@@ -327,6 +485,9 @@ impl CapabilityCtx<'_> {
     fn is_handler_type(&self, ty: &TypeRef) -> bool {
         fn contains(ctx: &CapabilityCtx<'_>, ty: &TypeRef, seen: &mut Vec<String>) -> bool {
             // A read-only view changes access, not the contracts of the fields.
+            if matches!(ty.strip_readonly(), TypeRef::Func { .. }) {
+                return true;
+            }
             let Some(name) = effect_name(ty.strip_readonly()) else {
                 return false;
             };
@@ -389,7 +550,7 @@ impl CapabilityCtx<'_> {
         returns.value.unwrap_or_default()
     }
 
-    fn report_operation_launch(
+    fn report_operation_requirements(
         &self,
         label: &str,
         span: Span,
@@ -397,26 +558,46 @@ impl CapabilityCtx<'_> {
         requirement: Requirement,
         errors: &mut Vec<Diagnostic>,
     ) {
-        if !requirement.launch || state.detach_operations.record(requirement) {
+        if requirement.effects.is_empty() || state.operation_scope.record(requirement, true) {
             return;
         }
-        if requirement.forbidden && !state.forbids_detach() {
+        if !requirement.caller_markers.is_empty() {
+            self.required_operation_markers
+                .borrow_mut()
+                .entry(span)
+                .or_default()
+                .union(requirement.caller_markers);
+        }
+        for effect in requirement.unsafe_markers.iter() {
             errors.push(Diagnostic::new(
-                format!("function `{label}` requires effect `Detach`, forbidden by a `forbid Detach` block in the invoked handler operation (D63, D414 §2)."),
+                format!("[E_FIBER_UNSAFE_CALL] operation reached by `{label}` requires `{}` inside a task boundary that does not satisfy it (D493, D517).", effect.name()),
                 span,
             ));
-            return;
         }
-        let detach = TypeRef::Named {
-            path: vec!["Detach".into()],
-            generics: Vec::new(),
-            span,
-        };
-        let row = std::slice::from_ref(&detach);
-        self.check_callee_effect_rows(label, row, row, state, span, errors);
+        let mut row = Vec::new();
+        for effect in requirement.effects.iter() {
+            if requirement.forbidden.contains(effect) && !state.forbids_effect(effect) {
+                let prohibition = if effect == Effect::Detach {
+                    "a `forbid Detach` block"
+                } else {
+                    "a lexical `forbid` block"
+                };
+                errors.push(Diagnostic::new(
+                    format!("function `{label}` requires effect `{}`, forbidden by {prohibition} in the invoked handler operation (D63, D414 §2).", effect.name()),
+                    span,
+                ));
+            } else {
+                row.push(TypeRef::Named {
+                    path: vec![effect.name().into()],
+                    generics: Vec::new(),
+                    span,
+                });
+            }
+        }
+        self.check_callee_effect_rows(label, &row, &row, state, span, errors);
     }
 
-    pub(super) fn check_detach_operation(
+    pub(super) fn check_handler_operation(
         &self,
         effect: &str,
         operation: &str,
@@ -425,31 +606,23 @@ impl CapabilityCtx<'_> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let ambient;
+        let mut requirements = Requirement::default();
         let handler = if let Some((_, handler)) = state
-            .detach_operations
+            .operation_scope
             .handlers
             .iter()
             .rev()
             .find(|(name, _)| name == effect)
         {
             handler
-        } else if let Some(factory) = self.detach_default_handlers.get(effect) {
-            if factory
+        } else if let Some(factory) = self.operation_default_handlers.get(effect) {
+            for effect in factory
                 .effects
                 .iter()
-                .any(|effect| effect_named(effect, "Detach"))
+                .filter_map(effect_name)
+                .filter_map(|name| Effect::named(&name))
             {
-                self.report_operation_launch(
-                    &format!("{effect}.{operation}"),
-                    span,
-                    state,
-                    Requirement {
-                        launch: true,
-                        forbidden: state.forbids_detach(),
-                    },
-                    errors,
-                );
-                return;
+                requirements.merge(state.operation_effect(effect));
             }
             ambient = self.find_handler_factory(factory, &CapState::default(), &mut Vec::new());
             &ambient
@@ -484,38 +657,37 @@ impl CapabilityCtx<'_> {
                 }
                 _ => continue,
             };
-            let requirement = self.probe_detach(state, origin, &[], |probe, discarded| {
-                probe.scopes = (*candidate.capture_scopes).clone();
-                match body {
-                    Body::Expr(expr) | Body::Function(FnBody::Expr(expr)) => {
-                        self.walk_expr(expr, probe, discarded)
+            let requirement =
+                self.probe_operation_requirements(state, origin, &[], |probe, discarded| {
+                    probe.scopes = (*candidate.capture_scopes).clone();
+                    match body {
+                        Body::Expr(expr) | Body::Function(FnBody::Expr(expr)) => {
+                            self.walk_expr(expr, probe, discarded)
+                        }
+                        Body::Block(block) | Body::Function(FnBody::Block(block)) => {
+                            self.walk_block(block, probe, discarded)
+                        }
+                        Body::Function(FnBody::External) => {}
                     }
-                    Body::Block(block) | Body::Function(FnBody::Block(block)) => {
-                        self.walk_block(block, probe, discarded)
-                    }
-                    Body::Function(FnBody::External) => {}
-                }
-            });
-            self.report_operation_launch(
-                &format!("{effect}.{operation}"),
-                span,
-                state,
-                requirement,
-                errors,
-            );
-            if requirement.forbidden || (requirement.launch && !state.detach_allowed) {
-                break;
-            }
+                });
+            requirements.merge(requirement);
         }
+        self.report_operation_requirements(
+            &format!("{effect}.{operation}"),
+            span,
+            state,
+            requirements,
+            errors,
+        );
     }
 
-    pub(super) fn check_detach_operation_relay(
+    pub(super) fn check_operation_relay(
         &self,
         call: &Expr,
         state: &CapState,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let Some(callee) = self.detach_callee_decl(call, state) else {
+        let Some(callee) = self.operation_callee_decl(call, state) else {
             return;
         };
         let ExprKind::Call { args, .. } = &call.kind else {
@@ -528,7 +700,7 @@ impl CapabilityCtx<'_> {
             .zip(&callee.params)
             .filter_map(|(binding, param)| {
                 let argument = binding.supplied(args)?;
-                let value = self.detach_handler_value(argument.expr(), state);
+                let value = self.handler_operation_value(argument.expr(), state);
                 (value.known() && (!value.fields.is_empty() || self.is_handler_type(&param.ty)))
                     .then(|| (param.name.clone(), value))
             })
@@ -536,7 +708,7 @@ impl CapabilityCtx<'_> {
         let dispatches_installed_effect =
             callee.effects.iter().filter_map(effect_name).any(|effect| {
                 state
-                    .detach_operations
+                    .operation_scope
                     .handlers
                     .iter()
                     .any(|(name, _)| *name == effect)
@@ -550,29 +722,35 @@ impl CapabilityCtx<'_> {
         {
             return;
         }
-        let requirement = self.probe_detach(state, callee.span, &arguments, |probe, discarded| {
-            probe.scopes.clear();
-            self.walk_fn_body_with_detach_arguments(callee, probe, discarded, &arguments);
-        });
-        self.report_operation_launch(&callee.name, call.span, state, requirement, errors);
+        let requirement = self.probe_operation_requirements(
+            state,
+            callee.span,
+            &arguments,
+            |probe, discarded| {
+                probe.scopes.clear();
+                self.walk_fn_body_with_operation_arguments(callee, probe, discarded, &arguments);
+            },
+        );
+        self.report_operation_requirements(&callee.name, call.span, state, requirement, errors);
     }
 
-    fn probe_detach(
+    fn probe_operation_requirements(
         &self,
         state: &CapState,
         origin: Span,
         arguments: &[(String, HandlerValue)],
         walk: impl FnOnce(&mut CapState, &mut Vec<Diagnostic>),
     ) -> Requirement {
-        let invocation = state.detach_operations.invocation(origin, arguments);
-        if state.detach_operations.active.contains(&invocation) {
+        let invocation = state.operation_scope.invocation(origin, arguments);
+        if state.operation_scope.active.contains(&invocation) {
             return Requirement::default();
         }
         let mut probe = state.clone();
         let requirement = Rc::new(Cell::new(Requirement::default()));
-        probe.detach_operations.active.push(invocation);
-        probe.detach_operations.requirement = Some(Rc::clone(&requirement));
-        probe.detach_conditional = false;
+        probe.operation_scope.active.push(invocation);
+        probe.operation_scope.requirement = Some(Rc::clone(&requirement));
+        probe.operation_scope.placement = Placement::Caller;
+        probe.operation_conditional = false;
         probe.effect_root = false;
         probe.is_export = false;
         walk(&mut probe, &mut Vec::new());
@@ -623,7 +801,7 @@ impl Visit for HandlerReturns<'_, '_> {
                 frame.insert(
                     name.clone(),
                     ScopeBinding {
-                        detach_handler: value,
+                        operation_handler: value,
                         ..Default::default()
                     },
                 );

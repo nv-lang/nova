@@ -1,0 +1,85 @@
+// EXPECT_COMPILE_ERROR forbidden by enclosing
+module neg.operation_markers_forbid_neg
+
+import ../standalone.operation_markers.worker.{MarkerAsk, make, pure, forward_same, read_quiet}
+
+extern "C" fn abs(value i32) SameThread -> i32
+
+extern "C" fn isdigit(value i32) MainThread -> i32
+
+test "direct calls use the same asymmetric prohibition" {
+    forbid SameThread {
+        // nova:expect function `isdigit` requires effect `MainThread` -- forbidding SameThread also excludes MainThread
+        ro _ = isdigit(97)
+    }
+    forbid MainThread {
+        ro _ = abs(-2)
+    }
+}
+
+type HandlerBox { handler Effect[MarkerAsk] }
+fn wrap(handler Effect[MarkerAsk]) -> HandlerBox { HandlerBox { handler } }
+fn preserve(box HandlerBox) -> ro HandlerBox => box
+
+test "literal and factory operations retain independent forbidden markers" {
+    with MarkerAsk = effect MarkerAsk {
+        same() -> i32 => abs(-2)
+        main_only() -> i32 => 1
+        exclusive_only() -> i32 => 1
+        quiet() -> i32 => 3
+    } {
+        forbid SameThread {
+            // nova:expect function `MarkerAsk.same` requires effect `SameThread` -- selected literal operation calls abs
+            ro _ = MarkerAsk.same()
+            assert(MarkerAsk.quiet() == 3)
+        }
+    }
+    with MarkerAsk = make() {
+        forbid SameThread {
+            // nova:expect function `MarkerAsk.same` requires effect `SameThread` -- factory retains the selected operation
+            ro _ = MarkerAsk.same()
+            // nova:expect forbidden by enclosing `forbid SameThread` block -- SameThread forbids MainThread
+            ro _ = MarkerAsk.main_only()
+            ro _ = MarkerAsk.exclusive_only()
+            ro _ = MarkerAsk.quiet()
+        }
+        forbid MainThread {
+            ro _ = MarkerAsk.same()
+            // nova:expect function `MarkerAsk.main_only` requires effect `MainThread` -- MainThread forbids itself
+            ro _ = MarkerAsk.main_only()
+        }
+        forbid Exclusive {
+            ro _ = MarkerAsk.same()
+            ro _ = MarkerAsk.main_only()
+            // nova:expect function `MarkerAsk.exclusive_only` requires effect `Exclusive` -- independent prohibition
+            ro _ = MarkerAsk.exclusive_only()
+        }
+    }
+}
+
+test "wrapper and readonly returned field preserve the operation until replacement" {
+    mut box = wrap(make())
+    forbid SameThread {
+        // nova:expect function `forward_same` requires effect `SameThread` -- through parameter and readonly returned record
+        ro _ = forward_same(preserve(box).handler)
+        ro _ = read_quiet(preserve(box).handler)
+    }
+    box.handler = pure()
+    forbid SameThread {
+        ro _ = forward_same(preserve(box).handler)
+    }
+}
+
+test "placement provides an owner inside the lexical prohibition" {
+    with MarkerAsk = make() {
+        forbid SameThread {
+            supervised {
+                #thread(main)
+                spawn {
+                    // nova:expect forbidden by enclosing `forbid SameThread` block -- providing an owner does not lift forbid
+                    ro _ = MarkerAsk.main_only()
+                }
+            }
+        }
+    }
+}

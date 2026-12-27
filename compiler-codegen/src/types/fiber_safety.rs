@@ -4098,6 +4098,7 @@ enum Proj {
 
 struct ClosureInfo {
     span: Span,
+    handler_operation: bool,
     free: Vec<String>,
     /// The `let` that binds the closure to a name, by its declaration span.
     bound: Option<Span>,
@@ -4170,7 +4171,7 @@ enum Site<'a> {
     },
     /// Entering a boundary: the handlers of the `with` blocks around it are
     /// judged here (entry point (c)).
-    Boundary { withs: Vec<WithId> },
+    Boundary { span: Span, withs: Vec<WithId> },
     Handler { handler: &'a Expr, with: WithId },
     RecordField { type_name: &'a str, field: &'a str, value: &'a Expr },
     FieldAssign { obj: &'a Expr, field: &'a str, value: &'a Expr },
@@ -4909,6 +4910,7 @@ impl<'a> Collector<'a> {
     ) {
         self.frame.closures.push(ClosureInfo {
             span,
+            handler_operation: false,
             free: free.into_iter().collect(),
             bound,
             bound_name,
@@ -5094,7 +5096,7 @@ impl<'a> Collector<'a> {
 
     fn enter_boundary(&mut self, span: Span) {
         self.frame.boundaries.push(span);
-        self.sites.push(Site::Boundary { withs: self.withs_stack.clone() });
+        self.sites.push(Site::Boundary { span, withs: self.withs_stack.clone() });
     }
 
     fn expr(&mut self, e: &'a Expr, role: Role, ic: usize) {
@@ -5150,6 +5152,9 @@ impl<'a> Collector<'a> {
                     }
                 }
                 self.note_closure(e.span, free, None, None, false, role == Role::Return);
+                if let Some(closure) = self.frame.closures.last_mut() {
+                    closure.handler_operation = true;
+                }
                 for m in methods {
                     match &m.body {
                         HandlerMethodBody::Expr(be) => self.expr(be, Role::Read, ic + 1),
@@ -5334,6 +5339,12 @@ impl<'a> Collector<'a> {
                     self.withs_stack.push(id);
                     self.sites.push(Site::Handler { handler: &b.handler, with: id });
                     self.expr(&b.handler, Role::Read, ic);
+                    if is_closure_lit(&b.handler) {
+                        if let Some(closure) = self.frame.closures.iter_mut()
+                            .find(|closure| closure.span == b.handler.span) {
+                            closure.handler_operation = true;
+                        }
+                    }
                 }
                 self.block(body, ic);
                 self.withs_stack.truncate(open);
@@ -5464,6 +5475,7 @@ struct Collected<'a> {
 
 /// Everything every judge of the module shares.
 struct JudgeCtx<'a> {
+    operation_markers: &'a HashMap<Span, super::operation_requirements::Effects>,
     type_decls: &'a HashMap<String, &'a TypeDecl>,
     fn_decls: &'a HashMap<String, Vec<&'a FnDecl>>,
     resolved_types: &'a HashMap<ExprId, super::ResolvedType>,
@@ -6216,28 +6228,32 @@ impl<'a> Judge<'a> {
         // A closure created earlier cannot capture one created later, so a
         // closure never waits on its own verdict here.
         self.marking.borrow_mut().push(span);
-        let m = self.infer_closure(idx);
+        let m = self.infer_closure(idx, false);
         self.marking.borrow_mut().pop();
         self.marked.borrow_mut().insert(span, m);
         m
     }
 
-    fn infer_closure(&self, idx: usize) -> Marks {
+    fn infer_closure(&self, idx: usize, internal_boundary: bool) -> Marks {
         let c = &self.f.closures[idx];
         let mut marks = Marks::default();
-        marks.main_thread = self.cx.all[self.instance.frame].sites.iter().any(|site| {
-            let Site::Call { func, .. } = site else { return false };
-            c.span.start <= func.span.start && func.span.end <= c.span.end
-                && self.cx.targets.get(&func.id).is_some_and(|fd| owner::main_thread(fd))
-        });
-        marks.same_thread = !self.cx.affine.is_empty()
-            && self.cx.all[self.instance.frame].sites.iter().any(|site| {
-                let Site::Call { id, func, .. } = site else { return false };
+        // A handler value carries its captures. Calls in an operation body
+        // travel with that operation, unless judging a boundary inside it.
+        if !c.handler_operation || internal_boundary {
+            marks.main_thread = self.cx.all[self.instance.frame].sites.iter().any(|site| {
+                let Site::Call { func, .. } = site else { return false };
                 c.span.start <= func.span.start && func.span.end <= c.span.end
-                    && (self.cx.targets.get(&func.id).is_some_and(|fd| self.cx.affine.contains(&fd.span))
-                        // D493 §3: the call hands `SameThread` to an invoked parameter
-                        || self.cx.same_thread_calls.requires_owner(id, &self.instance))
+                    && self.cx.targets.get(&func.id).is_some_and(|fd| owner::main_thread(fd))
             });
+            marks.same_thread = !self.cx.affine.is_empty()
+                && self.cx.all[self.instance.frame].sites.iter().any(|site| {
+                    let Site::Call { id, func, .. } = site else { return false };
+                    c.span.start <= func.span.start && func.span.end <= c.span.end
+                        && (self.cx.targets.get(&func.id).is_some_and(|fd| self.cx.affine.contains(&fd.span))
+                            // D493 §3: the call hands `SameThread` to an invoked parameter
+                            || self.cx.same_thread_calls.requires_owner(id, &self.instance))
+                });
+        }
         for name in &c.free {
             let Some(di) = self.decl_at(name, c.span.start) else { continue };
             // A captured fn value: the marker travels with it (D493 §4).
@@ -6817,13 +6833,20 @@ fn returned_row(&self) -> RetVerdict {
         self.check_slot_store(&elem, &self.f.generics, value, "the element slot of the container");
     }
 
-    fn judge_handler(&mut self, handler: &Expr, with: WithId) {
+    fn judge_handler(&mut self, handler: &Expr, with: WithId, boundary: Option<Span>) {
         if !self.judged_handlers.insert(with) {
             return;
         }
-        match self.row_of_expr(handler, 0) {
-            Some(row) => self.refuse_boundary(&row, handler.span, "with", "the handler installed by `with`"),
-            None => {}
+        let mut row = self.row_of_expr(handler, 0);
+        if boundary.is_some_and(|span| handler.span.file_id == span.file_id
+            && handler.span.start <= span.start && span.end <= handler.span.end)
+        {
+            if let Some(index) = self.f.closures.iter().position(|c| c.span == handler.span) {
+                row = Some(Row::Exact { marked: self.infer_closure(index, true) });
+            }
+        }
+        if let Some(row) = row {
+            self.refuse_boundary(&row, handler.span, "with", "the handler installed by `with`");
         }
     }
 
@@ -6853,7 +6876,7 @@ fn returned_row(&self) -> RetVerdict {
             let Some(di) = callee.decl_at(name, handler.span.start) else { continue };
             let Some(param) = fd.params.get(di) else { continue };
             if effect_name(&param.ty) != Some("Effect") { continue; }
-            if !sites.iter().any(|s| matches!(s, Site::Boundary { withs } if withs.contains(with))) {
+            if !sites.iter().any(|s| matches!(s, Site::Boundary { withs, .. } if withs.contains(with))) {
                 continue;
             }
             installs.push((di, handler, *with));
@@ -6885,7 +6908,7 @@ fn returned_row(&self) -> RetVerdict {
             if !callee.actuals.contains_key(&index) {
                 continue;
             }
-            callee.judge_handler(handler, with);
+            callee.judge_handler(handler, with, None);
             for mut d in std::mem::take(&mut callee.errors) {
                 if let Some(at) = written.get(&index) {
                     let name = fd.params.get(index).map(|p| p.name.as_str()).unwrap_or("?");
@@ -6907,12 +6930,12 @@ fn returned_row(&self) -> RetVerdict {
         }
     }
 
-    fn check_installed(&mut self, sites: &[Site<'a>], withs: &[WithId]) {
+    fn check_installed(&mut self, sites: &[Site<'a>], withs: &[WithId], boundary: Span) {
         for w in withs {
             if let Some(Site::Handler { handler, with }) =
                 sites.iter().find(|s| matches!(s, Site::Handler { with, .. } if with == w))
             {
-                self.judge_handler(handler, *with);
+                self.judge_handler(handler, *with, Some(boundary));
             }
         }
     }
@@ -6952,7 +6975,7 @@ fn returned_row(&self) -> RetVerdict {
         }
         for site in sites {
             match site {
-                Site::Boundary { withs } => self.check_installed(sites, withs),
+                Site::Boundary { span, withs } => self.check_installed(sites, withs, *span),
                 Site::Handler { .. } => {}
                 Site::LocalAssign { target, value } => {
                     if let Some(ty) = self.expr_type(target, 0) {
@@ -6975,7 +6998,7 @@ fn returned_row(&self) -> RetVerdict {
                 }
                 Site::Call { id, call, withs, func, args, trailing_fn, bd, member } => {
                     if self.cx.launches.contains(id) {
-                        self.check_installed(sites, withs);
+                        self.check_installed(sites, withs, call.span);
                     }
                     if let Some((obj, name)) = member {
                         if *name == "send" {
@@ -6993,6 +7016,34 @@ fn returned_row(&self) -> RetVerdict {
                             // at their own sites below, once per crossing.
                             .map(|fd| Row::Exact { marked: self.decl_marked(fd) })
                             .or_else(|| self.row_of_expr(func, 0));
+                        if let Some(operation) = self.cx.operation_markers.get(&call.span) {
+                            use super::operation_requirements::Effect;
+                            let main = operation.contains(Effect::MainThread);
+                            let mut marked = Marks {
+                                exclusive: operation.contains(Effect::Exclusive),
+                                main_thread: main,
+                                same_thread: main || operation.contains(Effect::SameThread),
+                            };
+                            // Placement can prove an owner. The resource proof
+                            // for a direct target does not cover a selected operation.
+                            if *bd == "#thread(main)" {
+                                marked.main_thread = false;
+                                marked.same_thread = false;
+                            } else if !main && matches!(*bd, "#thread(same)" | "#thread(new)") {
+                                marked.same_thread = false;
+                            }
+                            if marked.main_thread {
+                                self.errors.push(crate::diag::Diagnostic::new(
+                                    format!("[E_FIBER_UNSAFE_CALL] the selected handler operation requires `MainThread` inside a `{bd}` body (D493, D517)."),
+                                    func.span,
+                                ));
+                                marked.main_thread = false;
+                                marked.same_thread = false;
+                            }
+                            if marked != Marks::default() {
+                                self.refuse_boundary(&Row::Exact { marked }, func.span, bd, "the selected handler operation");
+                            }
+                        }
                         if let Some(row) = row {
                             let callee = self.cx.targets.get(&func.id)
                                 .map(|fd| fd.name.clone())
@@ -7190,6 +7241,7 @@ pub fn check_exclusive(
     module: &Module,
     resolved: &HashMap<ExprId, Span>,
     resolved_types: &HashMap<ExprId, super::ResolvedType>,
+    operation_markers: &HashMap<Span, super::operation_requirements::Effects>,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
     let type_decls = build_type_decls(module);
@@ -7398,6 +7450,7 @@ pub fn check_exclusive(
         }
     }
     let mut cx = JudgeCtx {
+        operation_markers,
         isolated: HashSet::new(),
         launches: HashSet::new(),
         same_thread_calls: owner::CallMarks::default(),
@@ -7789,7 +7842,7 @@ mod boundary_cause_tests {
                 let mut p = Parser::new(lex(src).unwrap());
                 let module = p.parse_module().unwrap();
                 let mut errors = Vec::new();
-                check_exclusive(&module, &HashMap::new(), &HashMap::new(), &mut errors);
+                check_exclusive(&module, &HashMap::new(), &HashMap::new(), &HashMap::new(), &mut errors);
                 let fiber: Vec<_> = errors
                     .iter()
                     .filter(|d| d.message.starts_with("[E_FIBER_UNSAFE_CALL]"))

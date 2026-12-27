@@ -801,7 +801,7 @@ impl Pass<'_> {
         }
         for site in &self.item.sites {
             let active = match site {
-                Site::Boundary { withs } => Some(withs),
+                Site::Boundary { withs, .. } => Some(withs),
                 Site::Call { call, withs, .. }
                     if self.target(call).is_some_and(|(_, s)| s.launches) =>
                 {
@@ -828,6 +828,31 @@ impl Pass<'_> {
             let ExprKind::Call { args, .. } = &call.kind else {
                 continue;
             };
+            if self.reaches_here(site) {
+                if let Some(requirements) = self.cx.operation_markers.get(&call.span) {
+                    use super::super::operation_requirements::Effect;
+                    let main = requirements.contains(Effect::MainThread);
+                    let same = main || requirements.contains(Effect::SameThread);
+                    if let Some(fd) = self.item.fd {
+                        let main_owner = !entry && !fd.blocking_attr
+                            && (main_thread(fd) || (fd.name == "main" && fd.receiver.is_none()));
+                        let stable_owner = !fd.blocking_attr && (main_owner || entry || marked(fd));
+                        if main && !main_owner {
+                            diagnostics.push(Diagnostic::new(
+                                "[E_MAIN_THREAD_REQUIRED] the selected handler operation requires MainThread (D493)",
+                                func.span,
+                            ));
+                        } else if same && !stable_owner {
+                            diagnostics.push(Diagnostic::new(
+                                "[E_OWNER_PROOF] the selected handler operation requires SameThread (D493)",
+                                func.span,
+                            ));
+                        }
+                    }
+                    result.same_thread |= same && !entry;
+                    result.main_only |= main && !entry;
+                }
+            }
             let target = self.target(call);
             if target.is_none()
                 && self
