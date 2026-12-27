@@ -1,0 +1,35 @@
+// EXPECT_COMPILE_ERROR forbidden by enclosing
+module neg.operation_markers_callback_neg
+
+extern "C" fn abs(value i32) SameThread -> i32
+
+type Ask effect {
+    fn get() -> i32
+    fn quiet() -> i32
+}
+
+fn marked() SameThread -> i32 => abs(-2)
+fn invoke(callback fn() -> i32) -> i32 => callback()
+
+fn make(callback fn() -> i32) -> Effect[Ask] {
+    effect Ask {
+        get() -> i32 => invoke(callback)
+        quiet() -> i32 => 7
+    }
+}
+
+fn ordinary() -> i32 => invoke(marked)
+
+test "a callback carries an operation requirement only during a selected operation" {
+    assert(ordinary() == 2)
+    with Ask = make(marked) {
+        assert(invoke(marked) == 2)
+        forbid SameThread {
+            assert(Ask.quiet() == 7)
+            // nova:expect function `invoke` requires effect `SameThread` -- the callback still obeys D63
+            ro _ = invoke(marked)
+            // nova:expect function `Ask.get` requires effect `SameThread` -- selected operation invokes the actual callback
+            ro _ = Ask.get()
+        }
+    }
+}

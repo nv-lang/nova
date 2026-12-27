@@ -119,6 +119,7 @@ impl Effects {
 struct Requirement {
     effects: Effects,
     forbidden: Effects,
+    callback_forbidden: Effects,
     caller_markers: Effects,
     unsafe_markers: Effects,
 }
@@ -127,6 +128,7 @@ impl Requirement {
     fn merge(&mut self, other: Self) {
         self.effects.union(other.effects);
         self.forbidden.union(other.forbidden);
+        self.callback_forbidden.union(other.callback_forbidden);
         self.caller_markers.union(other.caller_markers);
         self.unsafe_markers.union(other.unsafe_markers);
     }
@@ -186,6 +188,7 @@ pub(super) struct Scope {
     handlers: Vec<(String, HandlerValue)>,
     active: Vec<Invocation>,
     requirement: Option<Rc<Cell<Requirement>>>,
+    in_handler_operation: bool,
     pub(super) placement: Placement,
 }
 
@@ -272,10 +275,16 @@ impl CapState {
     }
 
     pub(super) fn record_operation_effect(&self, effect: Effect) -> bool {
-        self.operation_scope.is_probing()
-            && self
-                .operation_scope
-                .record(self.operation_effect(effect), false)
+        let requirement = if self.operation_scope.in_handler_operation {
+            self.operation_effect(effect)
+        } else if self.forbids_effect(effect) {
+            let mut requirement = Requirement::default();
+            requirement.callback_forbidden.insert(effect);
+            requirement
+        } else {
+            return false;
+        };
+        self.operation_scope.record(requirement, false)
     }
 }
 
@@ -445,7 +454,7 @@ impl CapabilityCtx<'_> {
                 if !factory
                     .return_type
                     .as_ref()
-                    .is_some_and(|ty| self.is_handler_type(ty))
+                    .is_some_and(|ty| self.carries_operation_values(ty))
                     || factories.contains(&factory.span)
                 {
                     return HandlerValue::default();
@@ -460,7 +469,7 @@ impl CapabilityCtx<'_> {
                         .iter()
                         .zip(bindings.iter())
                         .filter_map(|(param, binding)| {
-                            if !self.is_handler_type(&param.ty) {
+                            if !self.carries_operation_values(&param.ty) {
                                 return None;
                             }
                             let argument = binding.supplied(args)?;
@@ -482,9 +491,10 @@ impl CapabilityCtx<'_> {
         }
     }
 
-    fn is_handler_type(&self, ty: &TypeRef) -> bool {
+    fn carries_operation_values(&self, ty: &TypeRef) -> bool {
         fn contains(ctx: &CapabilityCtx<'_>, ty: &TypeRef, seen: &mut Vec<String>) -> bool {
-            // A read-only view changes access, not the contracts of the fields.
+            // A callback can dispatch an operation, including through a captured
+            // handler. Its type alone does not establish that dispatch.
             if matches!(ty.strip_readonly(), TypeRef::Func { .. }) {
                 return true;
             }
@@ -558,7 +568,25 @@ impl CapabilityCtx<'_> {
         requirement: Requirement,
         errors: &mut Vec<Diagnostic>,
     ) {
-        if requirement.effects.is_empty() || state.operation_scope.record(requirement, true) {
+        if state.operation_scope.record(requirement, true) {
+            return;
+        }
+        for effect in requirement.callback_forbidden.iter() {
+            if state.forbids_effect(effect) {
+                let row = [TypeRef::Named {
+                    path: vec![effect.name().into()],
+                    generics: Vec::new(),
+                    span,
+                }];
+                self.check_callee_effect_rows(label, &row, &row, state, span, errors);
+            } else {
+                errors.push(Diagnostic::new(
+                    format!("function `{label}` requires effect `{}`, forbidden by a lexical `forbid` block in the invoked callback (D63).", effect.name()),
+                    span,
+                ));
+            }
+        }
+        if requirement.effects.is_empty() {
             return;
         }
         if !requirement.caller_markers.is_empty() {
@@ -659,6 +687,11 @@ impl CapabilityCtx<'_> {
             };
             let requirement =
                 self.probe_operation_requirements(state, origin, &[], |probe, discarded| {
+                    // Only executing a selected handler body makes physical
+                    // effects part of an operation contract. Relay probes
+                    // can discover such dispatch, but their ordinary calls
+                    // are judged separately by D493.
+                    probe.operation_scope.in_handler_operation = true;
                     probe.scopes = (*candidate.capture_scopes).clone();
                     match body {
                         Body::Expr(expr) | Body::Function(FnBody::Expr(expr)) => {
@@ -701,7 +734,7 @@ impl CapabilityCtx<'_> {
             .filter_map(|(binding, param)| {
                 let argument = binding.supplied(args)?;
                 let value = self.handler_operation_value(argument.expr(), state);
-                (value.known() && (!value.fields.is_empty() || self.is_handler_type(&param.ty)))
+                (value.known() && (!value.fields.is_empty() || self.carries_operation_values(&param.ty)))
                     .then(|| (param.name.clone(), value))
             })
             .collect();
