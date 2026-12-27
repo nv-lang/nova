@@ -97,11 +97,12 @@ impl<'a> TypeCheckCtx<'a> {
                         spread_target: None,
                     });
                 }
-                let own_generics: HashSet<String> = td.generics.iter().map(|g| g.name.clone()).collect();
-                let subst = if args.len() == td.generics.len() {
-                    td.generics.iter().map(|g| g.name.clone()).zip(args.iter().cloned()).collect()
+                let (own_generics, subst) = if args.len() == td.generics.len() {
+                    // A contextual argument can use the same name as the record's
+                    // parameter. It is still bound, so judge the substituted field.
+                    (HashSet::new(), td.generics.iter().map(|g| g.name.clone()).zip(args.iter().cloned()).collect())
                 } else {
-                    HashMap::new()
+                    (td.generics.iter().map(|g| g.name.clone()).collect(), HashMap::new())
                 };
                 let spread_target = td.generics.is_empty().then(|| TypeRef::Named {
                     path: vec![name.to_string()],

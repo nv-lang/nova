@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2688_record_field_type
+
+type Callback[E effects] fn() E -> int
+type Router[E effects] value { ro layers []Callback[E] }
+
+fn Router.new() -> Router[()] => { layers: []Callback[()].new() }
+
+fn Router[E effects].wrong() -> Router[E] {
+    // nova:expect E7301
+    { layers: Router.new() }
+}
+
+fn wrong_local[E effects](other Router[()]) {
+    // nova:expect E7301
+    ro bad Router[E] = { layers: other }
+}
