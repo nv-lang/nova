@@ -853,3 +853,10 @@ planned
 active
 done
 ```
+
+### Implicit parameters (D30, D514, D529)
+
+In `fn identity(x T) -> T` and `fn T @pair(other T) -> T`, the first
+free input occurrence binds T. Ordinary type parameters cannot originate
+in the result. A function alias such as `type Func alias fn() Db Io E -> ()`
+binds E as an effect parameter and retains Db and Io on specialization.

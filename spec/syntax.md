@@ -59,6 +59,13 @@ for other effects and how to handle them.
 
 <a id="names-values-and-arithmetic"></a>
 
+A static pack can retain the identity of a directly supplied named function,
+including through a type alias or static forwarding. In a static iteration,
+`f.name` and `f.attrs` read the original declaration. Attribute reads follow
+D520. `f.attrs.required[T]` requires one explicitly applied attribute.
+
+[D528](decisions/03-syntax.md#current-d528)
+
 ## Variables
 
 A **variable** stores a value under a name. For example, `price` can store

@@ -83,15 +83,14 @@ the concrete type must satisfy the function's protocol.
 
 For each method pair, parameter and result types after substitution of
 `Self` and receiver modes must match exactly. In parameter position the
-slot protocol's method row must include every effect of the corresponding
-method required by the callee. For the function itself, the value's row
-must include the slot's effects. An empty slot row places no restriction
-on the function's effects.
+method provided by the slot protocol may use only effects allowed by
+the corresponding method required by the callee. For the function
+itself, the supplied row must fit within the expected row. An empty
+closed row admits only a pure function.
 
-When a parameter or result is itself a function, repeat the coverage
-and method signature checks, including method effects, at each level.
-D497 item 9 lists items 1–4, 6 and 8. It leaves the function's own
-effect row at nested levels unspecified.
+When a parameter or result is itself a function, repeat the coverage,
+method signature and effect checks at each level, according to the
+position of the nested type.
 For example, given a slot of type `fn(fn(Alpha) -> int) -> int` and a function
 of type `fn(fn(Bravo) -> int) -> int`, compare the methods of `Alpha` and `Bravo` too.
 If both require `one` but its parameter is `int` in one protocol and

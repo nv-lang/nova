@@ -84,6 +84,13 @@ This index covers decisions tagged for the consolidated specification.
 | [D463](08-runtime.md#current-d463) | — | [D462](08-runtime.md#current-d462) |
 | [D492](04-effects.md#current-d492) | — | [D453](04-effects.md#current-d453) |
 | [D523](04-effects.md#current-d523) | — | [D31](04-effects.md#current-d31), [D446](06-concurrency.md#current-d446) |
+| [D530](04-effects.md#current-d530) | — | — |
+
+## functions
+
+| Decision | Revised by | Revises |
+| --- | --- | --- |
+| [D529](03-syntax.md#current-d529) | — | — |
 
 ## modules
 
@@ -215,5 +222,6 @@ This index covers decisions tagged for the consolidated specification.
 | [D521](02-types.md#current-d521) | — | [D62](04-effects.md#current-d62), [D482](02-types.md#current-d482), [D485](03-syntax.md#current-d485), [D512](03-syntax.md#current-d512) |
 | [D524](03-syntax.md#current-d524) | — | [D96](09-tooling.md#current-d96), [D105](09-tooling.md#current-d105), [D382](02-types.md#current-d382), [D520](03-syntax.md#current-d520) |
 | [D525](02-types.md#current-d525) | — | [D520](03-syntax.md#current-d520) |
+| [D528](03-syntax.md#current-d528) | — | — |
 | [D531](02-types.md#current-d531) | — | — |
 | [D532](02-types.md#current-d532) | — | [D52](02-types.md#current-d52), [D520](03-syntax.md#current-d520) |

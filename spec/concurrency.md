@@ -195,6 +195,13 @@ Join does not restore moved values. Unknown origins, unproven isolation
 and opaque `Exclusive` calls without a contract prevent transfer.
 Capture checks, slot prohibitions, D503 and `SameThread` still apply.
 
+The body of a `test` block is an effect root: a handler may be installed in it
+and `detach` needs no `Detach` row (D414 §2). The root does not waive the effects
+of the callees. A call of a function that carries an effect, or an effect operation,
+without a handler inside the test is reported as an undeclared transitive effect
+([D62](decisions/04-effects.md#current-d62), rule 1): a warning, a refusal under
+`--strict-effects` (D414 §2, the note of 2026-12-25).
+
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
 In E6 `#thread(new) fn work(x int) -> int { return x }` declares an
