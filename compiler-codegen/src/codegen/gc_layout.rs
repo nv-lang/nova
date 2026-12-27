@@ -198,9 +198,8 @@ fn align_up(n: usize, align: usize) -> usize {
     }
 }
 
-/// Names of built-in primitive SCALAR types (non-GC, fixed C layout).  `char`
-/// is sized 4 (emitted `nova_char` = `uint32_t`, D128 AMEND Plan 152.8), see `prim_emit`.
-fn prim_emit(name: &str) -> Option<(usize, usize)> {
+/// Size and alignment of non-GC scalars in the emitted 64-bit C ABI.
+pub(crate) fn emitted_scalar_layout(name: &str) -> Option<(usize, usize)> {
     // (emitted size, align) — matches emit_c's C typedefs.
     match name {
         "int" | "i64" | "u64" | "f64" | "uint" => Some((8, 8)),
@@ -266,7 +265,7 @@ fn inner_lowers_to_single_pointer(
                 return false;
             }
             // Primitive scalars → not a pointer.
-            if generics.is_empty() && prim_emit(name).is_some() {
+            if generics.is_empty() && emitted_scalar_layout(name).is_some() {
                 return false;
             }
             // Built-in heap containers → `Nova_Vec____*` etc.
@@ -482,9 +481,9 @@ fn classify_field(
                 };
             }
 
-            // Primitive scalar (sized per the EMITTED width, char = 8).
+            // Primitive scalar, sized per the emitted C ABI.
             if generics.is_empty() {
-                if let Some((size, align)) = prim_emit(name) {
+                if let Some((size, align)) = emitted_scalar_layout(name) {
                     return FieldClass {
                         size,
                         align,

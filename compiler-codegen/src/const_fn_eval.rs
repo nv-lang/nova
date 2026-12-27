@@ -1001,14 +1001,9 @@ fn is_unresolved_generic_param(t: &crate::ast::TypeRef) -> bool {
         }
         _ => return false,
     };
-    let is_primitive = matches!(
-        name.as_str(),
-        // Plan 133: usize/isize removed; int/uint are address-sized.
-        "int" | "i64" | "u64" | "f64" | "i32" | "u32" | "f32" | "i16" | "u16"
-            | "i8" | "u8" | "bool" | "char" | "str" | "uint"
-            | "ptr" | "never" | "byte"
-    );
-    if is_primitive {
+    if crate::codegen::gc_layout::emitted_scalar_layout(name).is_some()
+        || matches!(name.as_str(), "str" | "ptr" | "byte")
+    {
         return false;
     }
     // Known user type → not a generic param (const-fold can compute layout).
@@ -1178,19 +1173,15 @@ fn type_size_or_align_resolved_d(
             if generics.is_empty() && path.len() == 1 =>
         {
             let name = &path[0];
-            // Primitive type table (default 64-bit ABI, matches nova_rt).
-            // (size, align) tuples — для str align != size (slice ABI).
-            let prim = match name.as_str() {
-                "int" | "i64" | "u64" | "f64" => Some((8i64, 8i64)),
-                "i32" | "u32" | "f32" => Some((4, 4)),
-                "i16" | "u16" => Some((2, 2)),
-                "i8" | "u8" | "bool" => Some((1, 1)),
-                "char" => Some((4, 4)),
+            // Use the emitted scalar ABI for concrete value primitives.
+            let layout = match name.as_str() {
                 "str" => Some((16, 8)),
-                _ => None,
+                // The emitter's placeholder for never has no source-level layout.
+                "never" => None,
+                _ => crate::codegen::gc_layout::emitted_scalar_layout(name),
             };
-            if let Some((size, align)) = prim {
-                return Some(if is_align { align } else { size });
+            if let Some((size, align)) = layout {
+                return Some(if is_align { align } else { size } as i64);
             }
             // Plan 114.4.4 V4.6 M1: lookup в TypeDecl registry.
             let td = type_decls.get(name)?;

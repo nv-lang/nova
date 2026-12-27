@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR E_CONST_FN_GENERIC_NEEDS_T_REFLECTION
+module neg.d199_never_layout_neg
+
+fn invalid_size() -> const int {
+    // nova:expect E_CONST_FN_GENERIC_NEEDS_T_REFLECTION
+    size_of[never]()
+}
+
+fn invalid_alignment() -> const int {
+    // nova:expect E_CONST_FN_GENERIC_NEEDS_T_REFLECTION
+    align_of[never]()
+}
+
+fn main() -> () {
+    ro _ = invalid_size()
+    ro _ = invalid_alignment()
+}
