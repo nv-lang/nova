@@ -4,8 +4,8 @@
 Carina 0.2.2 is a Windows x86_64 alpha. It fixes compiler crashes
 on anonymous records and adds support for simple C function declarations,
 standalone blocks and inclusive ranges. The published compiler combines
-selected changes with the 0.2.1 source base. The release tag also
-contains features outside the Windows binary.
+selected changes with the 0.2.1 source base. The six focused examples linked below
+were tested against that specific Windows build.
 
 ## Upgrading
 
@@ -38,12 +38,6 @@ $env:NOVA_STD_PATH = Join-Path $PWD 'std/src'
   without running Oracle. The [build manifest](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/doc/tasks/135-proverit-obedinennye-ispravleniya-0-3-na/evidence/seed-combined/MANIFEST.md)
   lists the files taken from the base revision and the changes applied
   to them. Its local candidate label predates publication.
-- The [tagged source](https://github.com/nv-lang/nova/commit/9a78d29d6f2c301032f849ad472b9acb5b956ddf) also includes
-  [target OS selection](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/spec_tests/conformance/standalone/cfg_target_os_item.nv),
-  [text-only backtick and tagged literals](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/spec_tests/conformance/standalone/carina_text_backtick_tag.nv)
-  and driver support for [dependencies](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/nova-driver/src/program.rs)
-  and [embedded files](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/nova-driver/src/embed_stage.rs).
-  These changes are outside the compiler backports listed for this ZIP.
 
 ## Fixed
 
@@ -74,10 +68,11 @@ $env:NOVA_STD_PATH = Join-Path $PWD 'std/src'
 
 ## Known issues
 
-- [Program emission](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/docs/plans/221.1-bug-sweep.md#L2374) can fail
-  with an internal error for a relative entry path when `NOVAC_SELF_PATH`
-  is set. The recorded workaround runs from the parent directory and
-  includes the source tree's directory name in the entry path.
+- The [compiler inputs](https://github.com/nv-lang/nova/blob/carina-v0.2.2/doc/tasks/135-proverit-obedinennye-ispravleniya-0-3-na/evidence/seed-combined/MANIFEST.md)
+  retain the 0.2.1 command parser. The Windows ZIP lacks the
+  [`--target-os` option](https://github.com/nv-lang/nova/blob/carina-v0.2.2/novac/src/main.nv#L574-L612) present in the tag.
+  For target selection and text-only backtick literals, use
+  [Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3).
 - The [six focused examples](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/doc/tasks/135-proverit-obedinennye-ispravleniya-0-3-na/evidence/probes-green.txt) that
   [failed on 0.2.1](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/doc/tasks/135-proverit-obedinennye-ispravleniya-0-3-na/evidence/probes-red.txt) all built and ran.
   In the [broader trial](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/doc/tasks/135-proverit-obedinennye-ispravleniya-0-3-na/evidence/table-118.tsv), 62 of 118 examples
@@ -85,9 +80,7 @@ $env:NOVA_STD_PATH = Join-Path $PWD 'std/src'
   records a modified driver for that trial. These figures do not establish
   compatibility with the unmodified driver or the full package collection.
 - This release ships no Linux executable or standalone `novac build`
-  or `novac test` command. The compiler build ran without Oracle, while
-  [repository CI](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/.github/workflows/nova-gate.yml) still used Oracle
-  for compatibility checks.
+  or `novac test` command.
 
 ## Artifacts
 

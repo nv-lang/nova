@@ -14,23 +14,12 @@ cancellable scopes, ownership transfer to child tasks and array spreads.
   `$env:NOVA_STD_PATH = Join-Path $PWD 'std/src'` in PowerShell.
 - Use `./novac check hello.nv` and `./novac emit hello.nv` on Linux
   or `.\novac.exe check hello.nv` and `.\novac.exe emit hello.nv` on
-  Windows. Supply one entry file per emission. Check the exit status
-  before compiling the output with a separate C toolchain.
-- Review effect declarations when adopting the new library. Printing
-  uses `Io`, network cleanup uses `Net` and child-process cleanup uses
-  `Proc`. Keep strict effect checks on Oracle.
+  Windows. [`emit` uses only the first entry file](https://github.com/nv-lang/nova/blob/carina-v0.2.3/novac/src/main.nv#L743-L755).
+  Invoke it once per entry and check the exit status before compiling
+  the resulting C with a separate toolchain.
 
 ## Changed
 
-- **Breaking:** The [Carina build driver](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/nova-driver/src/main.rs#L85-L101)
-  rejects `--strict-effects` before or after `build`. Previous versions
-  silently ignored it. The standalone `novac` compiler does not implement
-  strict effect checking.
-- **Breaking:** The bundled [prelude](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/prelude/runtime.nv#L80-L95)
-  declares `Io` on `print` and `println`. Cleanup methods for
-  [TCP](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/net/tcp.nv), [UDP](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/net/udp.nv),
-  [child processes](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/os/proc.nv) and [pseudo-terminals](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/os/pty.nv)
-  now declare their effects.
 - The [0.2.2 ZIP](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.2) combined selected
   changes with an older source base. Both 0.2.3 archives ship compilers
   built from [the release revision](https://github.com/nv-lang/nova/commit/c1f65b007f70863b4b35bff36d525a45aa04c7b1) through an intermediate
@@ -42,8 +31,7 @@ cancellable scopes, ownership transfer to child tasks and array spreads.
   matching timeout and receives [the thrown error](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/with_lambda/pos_7.nv).
   Execution resumes after the handler. Previously
   the handler could run twice and skip the following statement.
-- An [interrupted wait](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/concurrency/supervised_cancel_direct_body_test.nv)
-  stops the rest of the cancelled scope's body. A [value-returning scope](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/supervised_value/pos_1.nv)
+- A [value-returning scope](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/supervised_value/pos_1.nv)
   waits for child tasks before returning. [Effect handlers](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/fiber_tls/pos_1.nv)
   stay with their fiber when it resumes on another worker.
 - [Rebinding a name](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/rebind_cname/pos_1.nv) can read its previous
@@ -61,9 +49,11 @@ cancellable scopes, ownership transfer to child tasks and array spreads.
 - The Windows and Linux binaries now include features that were in the
   0.2.2 source tag but absent from its ZIP. [`novac emit --target-os`](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/src/main.nv#L574-L612)
   selects `windows`, `linux` or `macos` for conditional compilation.
+  The flag is valid only for `emit`. When omitted, Carina reads
+  `NOVA_TARGET_OS` and falls back to the host OS if it is unset.
   Carina also accepts [text-only backtick and tagged literals](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/spec_tests/conformance/standalone/carina_text_backtick_tag.nv).
 - [Supervised scopes](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/supervised_cancel/pos_1.nv) support cancellation
-  tokens and linked cancellation. A value-producing scope returns
+  tokens and linked cancellation. A scope with a cancellation token returns
   `Finished(value)` or `Aborted`. Timed scopes can supply an
   `on_timeout` closure.
 - [`spawn consume`](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/spawn_consume/pos_1.nv) moves one or more
@@ -80,14 +70,12 @@ cancellable scopes, ownership transfer to child tasks and array spreads.
   Annotate the array if its first element is `None`.
 - Carina compiles [`loop` with `break` and `continue`](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/loop_stmt/pos_1.nv)
   and [`()` in expression bodies](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/unit_expr_body/pos_1.nv).
-- The bundled library adds [`io.read_line`](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/io/core.nv#L186),
-  an optional [`fs.read` buffer size](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/fs/fs.nv#L440)
-  (8192 bytes by default), [fused multiply-add](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/math/fma.nv)
-  and [`StringBuilder.append` for `u64`](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/runtime/string_builder.nv).
-  Library declarations can cover more operations than Carina can emit.
 
 ## Known issues
 
+- The standalone compiler does not implement `--strict-effects`.
+  Use [Oracle](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10)
+  for strict checking of compatible sources.
 - The Windows Clang trial passed **65 of 118 examples**. The baseline
   was an Oracle-built Carina at [fd75b53e6](https://github.com/nv-lang/nova/commit/fd75b53e641ba805df03b049a347415101395dcf)
   with 63 passes. The two additional passes were [array spread](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/examples/basics/demo.nv)
