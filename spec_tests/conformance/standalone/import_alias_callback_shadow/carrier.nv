@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module import_alias_callback_shadow.carrier
+
+import std.net.{NetError}
+
+export fn serve_connection[E effects](value int, add int, observe fn() E -> ()) E -> Result[int, NetError] {
+    observe()
+    Ok(value + add)
+}

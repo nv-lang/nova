@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT alias=15 field=15 calls=4
+module import_alias_callback_shadow.import_alias_callback_shadow
+
+import ./carrier
+import ./carrier.{serve_connection as serve_http_connection}
+
+type Counter { mut value int }
+
+fn serve_connection[T](value T, add int) -> () { assert(add == 0) }
+
+fn increment_field(mut value int, add int) -> () {
+    value += add
+}
+
+fn observe() -> () {}
+
+fn main() Io -> () {
+    mut counter = Counter { value: 1 }
+    mut calls = 0
+    ro amount = || {
+        calls += 1
+        7
+    }
+    serve_connection(counter.value, 0)
+    ro serve_connection fn(mut int, int) -> () = increment_field
+    serve_connection(counter.value, amount())
+    assert(counter.value == 8)
+    assert(calls == 1)
+    ro served = serve_http_connection(counter.value, amount(), observe)
+    assert(counter.value == 8)
+    assert(calls == 2)
+    ro qualified = carrier.serve_connection(counter.value, amount(), observe)
+    assert(counter.value == 8)
+    assert(calls == 3)
+    match qualified {
+        Ok(value) => assert(value == 15)
+        Err(_) => assert(false)
+    }
+    {
+        ro serve_http_connection fn(mut int, int) -> () = increment_field
+        serve_http_connection(counter.value, amount())
+        assert(counter.value == 15)
+        assert(calls == 4)
+    }
+    match served {
+        Ok(value) => {
+            assert(value == 15)
+            println("alias=${value} field=${counter.value} calls=${calls}")
+        }
+        Err(_) => assert(false)
+    }
+}

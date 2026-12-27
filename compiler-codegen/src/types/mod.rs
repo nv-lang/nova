@@ -14914,7 +14914,7 @@ impl<'a> TypeCheckCtx<'a> {
                                         width: 64, signed: true, wide_default: true,
                                     },
                                 );
-                            } else if !scope.contains_key(tf_n) {
+                            } else if !self.local_named_callee(tf_n, tf_base.span, scope) {
                                 // [M-196.5-node-substs] Producer D (Stage-B4): FREE-FN
                                 // turbofish `f[U](args)` — the explicit `type_args` ARE
                                 // the subst, directly (no inference needed, unlike
@@ -14927,7 +14927,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 // strategy) — kept independent here rather than threaded
                                 // through `BoundCtx` (a separate checker pass with no
                                 // `node_substs` handle).
-                                if let Some(overloads) = self.sig.fn_decls.get(tf_n.as_str()) {
+                                if let Some(overloads) = self.visible_free_fns(tf_base.span, tf_n) {
                                     let arity_matches: Vec<&&FnDecl> = overloads.iter()
                                         .filter(|f| f.params.len() == args.len())
                                         .collect();
@@ -15018,7 +15018,7 @@ impl<'a> TypeCheckCtx<'a> {
                             self.resolved_types_buf
                                 .borrow_mut()
                                 .insert(e.id, ResolvedType::Unit);
-                        } else if !scope.contains_key(fname) {
+                        } else if !self.local_named_callee(fname, func.span, scope) {
                             // [M-196-rtbuf-producers] Q1/static-return producer:
                             // `TypeName(args)` newtype/named-tuple CONSTRUCTOR call
                             // (bare `Ident` callee resolving to a registered type, not
@@ -23145,6 +23145,13 @@ impl<'a> TypeCheckCtx<'a> {
         Some(Expr::new(closure, trailing.span()))
     }
 
+    /// Alpha renaming has already checked lexical bindings of the written
+    /// alias. Its recorded reference survives the change to the original name.
+    fn local_named_callee(&self, name: &str, at: Span, scope: &HashMap<String, TypeRef>) -> bool {
+        !self.import_alias_refs.get(&at).is_some_and(|reference| reference.name == name)
+            && (scope.contains_key(name) || scope.contains_key(&local_shadow_key(name)))
+    }
+
     /// D43, D102 «Взаимодействие»: the parenthesised arguments plus the
     /// trailing block, bound BY NAME to the last parameter of the ONE
     /// declaration the call reaches. The other parameters are then given
@@ -23163,7 +23170,7 @@ impl<'a> TypeCheckCtx<'a> {
         let base = func.unwrap_turbofish();
         let last: &Param = match &base.kind {
             ExprKind::Ident(n) => match self.visible_free_fns(base.span, n)?.as_slice() {
-                [single] if !scope.contains_key(n) => single.params.last()?,
+                [single] if !self.local_named_callee(n, base.span, scope) => single.params.last()?,
                 _ => return None,
             },
             ExprKind::Member { obj, name } => {
@@ -23417,8 +23424,9 @@ impl<'a> TypeCheckCtx<'a> {
         let (args, trailing) = match (normalized.as_deref(), trailing) {
             (Some(full), _) => (full, None),
             (None, Some(t @ Trailing::Block(_))) => {
-                let ExprKind::Ident(name) = &func.unwrap_turbofish().kind else { return };
-                if scope.contains_key(name)
+                let base = func.unwrap_turbofish();
+                let ExprKind::Ident(name) = &base.kind else { return };
+                if self.local_named_callee(name, base.span, scope)
                     || !self.sig.fn_decls.get(name).is_some_and(|fs| fs.len() > 1)
                 {
                     return;
@@ -23466,7 +23474,7 @@ impl<'a> TypeCheckCtx<'a> {
             ExprKind::Ident(n) => {
                 // A local call has no free FnDecl. Attaching a namesake's
                 // span here also gives codegen its unrelated return type.
-                if scope.contains_key(n) || scope.contains_key(&local_shadow_key(n)) {
+                if self.local_named_callee(n, base.span, scope) {
                     self.check_fn_value_call(n, scope.get(n), args, base.span, gs, scope, call_id, errors);
                     return;
                 }
@@ -33640,12 +33648,10 @@ impl<'a> TypeCheckCtx<'a> {
                     // D497: preserve the declared function shape before the
                     // lossy category round trip. Both the argument checker and
                     // inferred locals need the same result, including nesting.
-                    let factory_result = if let Some(local) = scope.get(name) {
-                        self.peel_func_return_depth(local, 0).flatten()
-                    } else if scope.contains_key(&local_shadow_key(name)) {
-                        None
+                    let factory_result = if self.local_named_callee(name, func.span, scope) {
+                        scope.get(name).and_then(|local| self.peel_func_return_depth(local, 0).flatten())
                     } else {
-                        match self.sig.free_fns(name).map(Vec::as_slice) {
+                        match self.visible_free_fns(func.span, name).as_deref() {
                             Some([f]) if f.generics.is_empty() => f.return_type.as_ref()
                                 .filter(|t| matches!(t.strip_modifiers(), TypeRef::Func { .. })).cloned(),
                             _ => None,

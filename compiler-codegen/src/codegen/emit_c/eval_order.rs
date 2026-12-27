@@ -268,13 +268,16 @@ impl super::CEmitter {
         if let Some(flags) = self.method_call_inout_flags(args, call_id) {
             return Some(flags);
         }
-        if let Some((name, type_args)) = self.mono_free_call(func) {
+        if let Some((name, type_args)) = self.mono_free_call(func, call_id) {
             if let Some(callee) = self.mono_fn_decl_for_call(func.span.file_id, name, Some(call_id)) {
                 if !callee.params.iter().any(|p| p.is_mut && !p.consume) {
                     return None;
                 }
                 let subst = self.resolve_mono_type_args_ch(&callee, type_args, args, call_id).ok()?;
                 return Some(self.mono_inout_flags(&callee, &subst));
+            }
+            if self.resolved_callees.contains_key(&call_id) {
+                return self.callee_inout_flags(name, call_id);
             }
         }
         if let Some(crate::ast::TypeRef::Func { params, .. }) = self.callback_expr_type(func) {

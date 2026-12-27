@@ -12472,6 +12472,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 || !self.local_frames.iter().any(|(_, free)| free.contains(name)))
     }
 
+    /// Lowering can turn a qualified or aliased reference into a bare name.
+    /// A declaration selected by the checker takes priority over that spelling.
+    fn call_shadows_free_function(&self, name: &str, call_id: ExprId) -> bool {
+        !self.resolved_callees.contains_key(&call_id) && self.shadows_free_function(name)
+    }
+
     /// Registry 221.1 (plan 279 P14): `(param C types, return C type)` of a
     /// LOCAL callable, read from the resolved type of the callee expression
     /// (`emit_call`'s `local fn value` arm). `None` when the expression is not
@@ -43243,14 +43249,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// The same free-function specialization is used for operand ordering
     /// and final call emission.
     fn mono_free_call<'e>(
-        &self, func: &'e Expr,
+        &self, func: &'e Expr, call_id: ExprId,
     ) -> Option<(&'e str, &'e [TypeRef])> {
         let (base, type_args) = match &func.kind {
             ExprKind::TurboFish { base, type_args } => (base.as_ref(), type_args.as_slice()),
             _ => (func, &[][..]),
         };
-        let ExprKind::Ident(name) = &base.kind else { return None };
-        if self.shadows_free_function(name) { return None; }
+        let name = match &base.kind {
+            ExprKind::Ident(name) if !self.call_shadows_free_function(name, call_id) => name,
+            ExprKind::Member { name, .. } if self.resolved_callees.contains_key(&call_id) => name,
+            _ => return None,
+        };
         Some((name, type_args))
     }
 
@@ -43314,7 +43323,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             _ => func,
         };
         let name: &str = match &base.kind {
-            ExprKind::Ident(name) if !self.shadows_free_function(name) => name.as_str(),
+            ExprKind::Ident(name) if !self.call_shadows_free_function(name, call_id) => name.as_str(),
             ExprKind::Ident(_) => "",
             ExprKind::Member { .. } | ExprKind::Path(_) => "",
             _ => return None,
@@ -44476,7 +44485,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // But variant constructors: `Circle(r)` → `nova_make_Shape_Circle(r)`
         // And effect operations: `Counter.next()` → `Nova_Counter_next()`
         // Check if func is a function-typed parameter (closure call via NovaClos_XX macro)
-        if let ExprKind::Ident(name) = &func.kind {
+        let local_call_name = match &func.kind {
+            ExprKind::Ident(name) if !self.resolved_callees.contains_key(&call_id) => Some(name),
+            _ => None,
+        };
+        if let Some(name) = local_call_name {
             if let Some((mut param_tys, mut ret_ty)) = self.fn_param_sigs.get(name).cloned() {
                 // Plan 172.1 D402: unannotated ClosureLight call-site type re-derivation.
                 // When the stored fn_param_sigs entry has nova_int defaults (bootstrap
@@ -51271,7 +51284,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Result_Err takes nova_str directly. User-defined sum types have proper typed fields.
         let is_option_or_result_ok_ctor = func_c == "nova_make_Option_Some"
             || func_c == "nova_make_Result_Ok";
-        if let Some((fn_name, turbofish_type_refs)) = self.mono_free_call(func) {
+        if let Some((fn_name, turbofish_type_refs)) = self.mono_free_call(func, call_id) {
             if let Some(fn_decl) = self.mono_fn_decl_for_call(func.span.file_id, fn_name, Some(call_id)) {
                 // Plan 59.1 (2026-06-01): bailout «skip monomorphization for
                 // tuple-returning generics» удалён. Plan 48 V1 fallback на
