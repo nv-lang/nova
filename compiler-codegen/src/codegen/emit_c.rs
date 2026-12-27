@@ -23133,7 +23133,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // signature referencing an undefined type. Recursing here returns
                 // the erased base pointer `Nova_FilterIter*` for the stub (never
                 // called; the mono call-site emits the concrete instance).
-                if !generics.is_empty() && self.generic_template(&name).is_some() {
+                // Row-only function types already lower to closure values.
+                // The erased record pointer would add an extra indirection.
+                if !generics.is_empty()
+                    && !self.is_row_only_fn_type(&name)
+                    && self.generic_template(&name).is_some()
+                {
                     let any_param = generics.iter()
                         .any(|g| Self::type_ref_uses_any_type_param(g, type_params));
                     if any_param {
