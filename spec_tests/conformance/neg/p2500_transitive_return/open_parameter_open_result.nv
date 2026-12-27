@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §4: an open factory result stays open even when its implementation is visible.
+module p2500_transitive_return.open_parameter_open_result
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn through(task fn() -> ()) -> fn() -> () {
+    return || { relay(task) }
+}
+fn main() Io -> () {
+    // nova:expect E_FIBER_UNSAFE_CALL -- the clean actual does not supply a result prohibition
+    supervised { spawn { through(clean)() } }
+    print("ok")
+}

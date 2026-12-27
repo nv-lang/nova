@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §4: an open factory result stays open even when its implementation is visible.
+module p2500_transitive_return.not_invoked_open_result
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn ignore(task fn() -> ()) -> () {
+    ro _kept = task
+}
+fn wrap_stored() -> fn() -> () {
+    return || { ignore(pinned) }
+}
+fn main() Io -> () {
+    // nova:expect E_FIBER_UNSAFE_CALL -- the outer closure has an open result row even when it never invokes the stored callback
+    supervised { spawn { wrap_stored()() } }
+    print("ok")
+}

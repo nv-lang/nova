@@ -12,7 +12,11 @@ fn ignore(task fn() -> ()) -> () {
 fn wrap_stored() -> fn() -> () {
     return || { ignore(pinned) }
 }
+fn wrap_stored_closed() -> fn() forbid Exclusive SameThread -> () {
+    return || { ignore(pinned) }
+}
 fn main() Io -> () {
-    supervised { spawn { wrap_stored()() } }
+    wrap_stored()()
+    supervised { spawn { wrap_stored_closed()() } }
     print("ok")
 }

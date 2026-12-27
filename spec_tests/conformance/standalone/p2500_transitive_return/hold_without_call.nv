@@ -10,16 +10,18 @@ fn store(task fn() -> ()) -> () { ro _kept = task }
 fn pass_hold(task fn() -> ()) -> () { store(task) }
 fn keep() -> () { store(pinned) }
 fn holder() -> fn() -> () { return || { store(pinned) } }
+fn holder_closed() -> fn() forbid Exclusive SameThread -> () { return || { store(pinned) } }
 fn pass_twice(task fn() -> ()) -> () { pass_hold(task) }
 fn main() Io -> () {
     // outside the boundary the affine value is at home
     pass_hold(pinned)
     pass_twice(pinned)
+    holder()()
     supervised {
         // a named wrapper that only stores
         spawn { keep() }
         // a closure returned by a factory, which only stores
-        spawn { holder()() }
+        spawn { holder_closed()() }
         // the same holder through its parameter
         spawn { pass_hold(clean) }
         // two storing wrappers deep

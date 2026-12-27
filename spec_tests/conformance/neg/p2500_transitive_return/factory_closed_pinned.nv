@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p2500_transitive_return.factory_closed_pinned
+
+fn pinned() SameThread -> () {}
+fn clean() -> () {}
+
+fn through_closed(task fn() forbid Exclusive SameThread -> ()) -> ro fn() forbid Exclusive SameThread -> () {
+    return task
+}
+
+fn main() -> () {
+    supervised { spawn { through_closed(clean)() } }
+    // nova:expect E_FIBER_UNSAFE_ARG -- the same closed factory refuses the pinned actual at entry
+    through_closed(pinned)()
+}

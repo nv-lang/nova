@@ -10,14 +10,17 @@ fn relay(task fn() -> ()) -> () { task() }
 fn through(task fn() -> ()) -> fn() -> () {
     return || { relay(task) }
 }
+fn through_closed(task fn() forbid Exclusive SameThread -> ()) -> fn() forbid Exclusive SameThread -> () {
+    return || { relay(task) }
+}
 fn runs() -> () {
     ro g = through(pinned)
     g()
 }
 fn main() Io -> () {
     supervised {
-        spawn { through(clean)() }
-        // nova:expect E_FIBER_UNSAFE_CALL -- the returned closure requires `SameThread` with THIS actual
+        spawn { through_closed(clean)() }
+        // nova:expect E_FIBER_UNSAFE_CALL -- the explicitly open factory result cannot cross the fiber boundary
         spawn { through(
             // nova:expect E_FIBER_UNSAFE_CALL -- the affine value read inside the body
             pinned)() }
