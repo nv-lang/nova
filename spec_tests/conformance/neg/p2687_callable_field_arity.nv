@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FN_VALUE_CALL_ARITY
+module neg.p2687_callable_field_arity
+
+type Callback[E effects] fn() E -> int
+type Leaf[E effects] value { ro callback Callback[E] }
+
+fn field[E effects](leaf Option[Leaf[E]]) E -> int {
+    match leaf {
+        // nova:expect E_FN_VALUE_CALL_ARITY
+        Some(value) => value.callback(1)
+        None => 0
+    }
+}
+
+fn local[E effects](callback Callback[E]) E -> int {
+    // nova:expect E_FN_VALUE_CALL_ARITY
+    callback(1)
+}

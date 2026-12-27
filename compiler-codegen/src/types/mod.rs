@@ -29914,6 +29914,7 @@ impl<'a> TypeCheckCtx<'a> {
                     _ => None,
                 }
             }
+            TypeRef::Named { .. } => self.fn_alias_expand(tr, depth),
             _ => None,
         }
     }
