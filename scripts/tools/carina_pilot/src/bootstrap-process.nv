@@ -5,6 +5,7 @@ import std.fs.{Fs, File, Path}
 import std.io.{read_to_end}
 import std.os.{Command, Stdio, Child, Signal}
 import std.time.duration
+import std.concurrency.nvchan.{Chan}
 
 fn bootstrap_command(exe str, argv []str, cwd Path, repo Path, source str, temp Path) -> Command {
     mut cmd = Command.new(exe)

@@ -9,7 +9,7 @@ import std.os.{args, exit_process, Command, real_os, real_proc}
 import alula.machine.{Value, Int, Null, List, RecordField, make_record, load_host}
 import alula.machine_text.{translate_report}
 import alula.machine_run.{alula_step, load_alula_machine}
-import alula.host.{Host, ReadEnv, ActEnv, new_host}
+import alula.host.{Host, ReadEnv, ActEnv}
 import alula.host_impls.{new_id}
 import alula.engine.{Incoming, EventKind, StepEnvironment}
 
@@ -257,7 +257,7 @@ fn main() Os Fs Io -> () {
         Err(err) => { println(err)
             exit_process(2) }
         Ok(machine) => {
-            mut host = new_host()
+            mut host = Host.new()
             host.bind_volatile("new_id", new_id)
             for tool in registry.tools {
                 if tool.name == "first_word" { host.bind_pure(tool.name, first_word) }
