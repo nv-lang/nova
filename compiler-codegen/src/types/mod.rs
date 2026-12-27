@@ -31221,7 +31221,8 @@ impl<'a> TypeCheckCtx<'a> {
         // `Any` path.
         let proto = |t: &TypeRef| -> Option<&'a TypeDecl> {
             let mut cur = t;
-            for _ in 0..16 {
+            let mut visited = HashSet::new();
+            loop {
                 // Resolve the protocol under input views. The original
                 // parameter types still carry the modes checked below.
                 cur = peel(cur);
@@ -31232,11 +31233,15 @@ impl<'a> TypeCheckCtx<'a> {
                 let name = path.last()?;
                 match self.types_get_here(name) {
                     Some(td) if matches!(td.kind, TypeDeclKind::Protocol { .. }) => return Some(td),
-                    Some(TypeDecl { kind: TypeDeclKind::Alias(inner), .. }) => cur = inner,
+                    Some(td @ TypeDecl { kind: TypeDeclKind::Alias(inner), .. }) => {
+                        if !visited.insert(td.span) {
+                            return None;
+                        }
+                        cur = inner;
+                    }
                     _ => return None,
                 }
             }
-            None
         };
         let ep_peeled = peel(ep);
         let fp_peeled = peel(fp);

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.fn_proto_mut_alias_depth_40_neg
+
+type Readable protocol { @read() -> int }
+type Writable protocol { mut @read() -> int }
+
+type Alias1 alias Writable
+type Alias2 alias Alias1
+type Alias3 alias Alias2
+type Alias4 alias Alias3
+type Alias5 alias Alias4
+type Alias6 alias Alias5
+type Alias7 alias Alias6
+type Alias8 alias Alias7
+type Alias9 alias Alias8
+type Alias10 alias Alias9
+type Alias11 alias Alias10
+type Alias12 alias Alias11
+type Alias13 alias Alias12
+type Alias14 alias Alias13
+type Alias15 alias Alias14
+type Alias16 alias Alias15
+type Alias17 alias Alias16
+type Alias18 alias Alias17
+type Alias19 alias Alias18
+type Alias20 alias Alias19
+type Alias21 alias Alias20
+type Alias22 alias Alias21
+type Alias23 alias Alias22
+type Alias24 alias Alias23
+type Alias25 alias Alias24
+type Alias26 alias Alias25
+type Alias27 alias Alias26
+type Alias28 alias Alias27
+type Alias29 alias Alias28
+type Alias30 alias Alias29
+type Alias31 alias Alias30
+type Alias32 alias Alias31
+type Alias33 alias Alias32
+type Alias34 alias Alias33
+type Alias35 alias Alias34
+type Alias36 alias Alias35
+type Alias37 alias Alias36
+type Alias38 alias Alias37
+type Alias39 alias Alias38
+type Alias40 alias Alias39
+
+fn takes_plain(f fn(Writable) -> int) -> () {}
+fn takes_readable(f fn(mut Readable) -> int) -> () {}
+fn takes_writable(f fn(mut Writable) -> int) -> () {}
+fn callee(mut x Alias40) -> int => 0
+
+fn probe() {
+    takes_writable(callee)
+    // nova:expect E7301 -- the callback requires a mutable input
+    takes_plain(callee)
+    // nova:expect E_FN_PROTO_METHOD_MUT_MISMATCH -- inputs agree, receivers differ
+    takes_readable(callee)
+}

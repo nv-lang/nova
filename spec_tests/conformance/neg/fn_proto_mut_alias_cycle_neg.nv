@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_INFINITE_TYPE
+module neg.fn_proto_mut_alias_cycle_neg
+
+type CycleProtocol protocol { @read() -> int }
+// nova:expect E_INFINITE_TYPE
+type CycleAlpha alias CycleBeta
+// nova:expect E_INFINITE_TYPE
+type CycleBeta alias CycleAlpha
+
+fn takes(f fn(CycleProtocol) -> int) -> () {}
+fn callee(mut x CycleAlpha) -> int => 0
+fn probe() {
+    // nova:expect E7301
+    takes(callee)
+}
