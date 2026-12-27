@@ -14,9 +14,10 @@
 
 module novac.emit_c
 
+import ../sem.{resolved_call_form}
 import ../sem.{c_free_symbol, is_shell_outcome}
 // The absent local (F65): a node that was not hoisted.
-import ../lower.{no_local}
+import ../lower.{no_local, LocalKind}
 
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind, BinOp, UnOp, bin_op_of, un_op_of, raw_node, is_node, no_node}
@@ -224,12 +225,14 @@ fn c_unary_form(op UnOp) -> str {
 
 
 /// Emit one expression: literals, names, fields, method/fn calls, binary ops.
-fn Emitter mut @emit_expr(e Node) -> () {
+fn Emitter mut @emit_expr(expr Node) -> () {
+    ro e = resolved_call_form(expr, @out)
     // A NODE THE LOWERING PUT IN A TEMPORARY (registry 1619) prints as it -- except
     // the value of the assignment that defines it, which would read `x = x`.
     ro hl = if e.id_of() != @hoist_root { @lo.ir.local_of_node(e.id_of()) } else { no_local() }
     if hl != no_local() {
-        @body.append(@lo.ir.decl_of(hl).name)
+        ro d = @lo.ir.decl_of(hl)
+        @body.append(if d.kind == LocalKind.Address { "(*${d.name})" } else { d.name })
         return
     } else {
         // Not laid down, or the defining value: printed from the tree below.
@@ -242,7 +245,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         ro gone = if bind >= 0 { @lo.ir.gone_of(bind) } else { no_local() }
         if gone != no_local() {
             @gone_root = e.id_of()
-            @body.append("(${@lo.ir.decl_of(gone).name} = 1, ")
+            @body.append("(novac_drop_unlink(_drop_${@lo.ir.decl_of(gone).name}), ${@lo.ir.decl_of(gone).name} = 1, ")
             @emit_expr(e)
             @body.append(")")
             @gone_root = no_node()
@@ -456,112 +459,7 @@ fn Emitter mut @emit_expr(e Node) -> () {
         @body.append(c_ident(leaf_text(kids[2])))
         @body.append(")")
     } else if k == NodeKind.MethodCall {
-        // kids: [recv, '.', name, '(', args..., ')'] -> <Recv>_method_<name>(recv, args...)
-        // The C receiver prefix follows the oracle's mono naming: str ->
-        // Nova_str_method_, []int -> Vec____nova_int_method_.
-        ro kids = branch_children(e)
-        if !@out.has_callee(e.id_of()) && @emit_overflow(e, kids) { return }
-        // A RAW POINTER's method is the language's own (emit_ptr.nv, D216).
-        if @is_ptr_receiver(kids[0]) {
-            @emit_ptr_op(kids)
-            return
-        } else {
-            // A method of a type: the row the checker decided, below.
-        }
-        // A FIXED array's two accessors (D440, emit_fixed.nv): no callable row
-        // stands behind them; the door is reached only once the checker
-        // admits such a call (it refuses them today, emit_fixed.nv).
-        ro frecv = @fixed_of(@out.type_if_known(kids[0].id_of()))
-        if is_ty(frecv) {
-            @emit_fixed_accessor(e, kids, frecv)
-            return
-        } else {
-            // A method of some other type: the row below.
-        }
-        // The ROW the checker decided on, not a name rebuilt from the receiver's
-        // type: after the checker, nobody infers.
-        ro cr = @out.callee_of(e.id_of())
-        // `Sum.Variant(x)` WEARS THIS SHAPE and is a CONSTRUCTION, not a call:
-        // the checker recorded a variant row, and asking that record for a
-        // callable row ices by design ("a variant row is not a callable row").
-        // The same maker the unqualified `Variant(x)` prints, from the same
-        // recorded decision -- one form of the language, two spellings, one
-        // emission (2026-09-04, wave V3-4b).
-        match cr.target {
-            CalleeVariant(v) => {
-                // `Option.Some(x)`: the shell's compound literal (wave W4).
-                ro nt = @out.type_if_known(e.id_of())
-                if @is_option_inst(nt) {
-                    @emit_option_some(nt, call_arg_at(kids, 3, 0))
-                    return
-                } else if is_shell_outcome(@ctx, nt) {
-                    @emit_outcome_variant(nt, v, kids, 3)
-                    return
-                } else {
-                    // A file sum's variant: its maker, below.
-                }
-                @body.append("${@variant_maker(v, nt)}(")
-                @emit_bound_args(kids, 3, false, e.id_of(), callee_row_or_none(cr), false)
-                @body.append(")")
-                return
-            }
-            CalleeFn(_) | CalleeCtor(_) => {
-                // An ordinary method call: the row below is the decision.
-            }
-            CalleeSynthDisplay(_) => ice("emit: a method call resolved to a synthesized display -- the synthesis is recorded on an INTERPOLATION SLOT, and a written call has a row")
-            CalleeLocal(t) => {
-                @emit_field_call(e, kids, t)
-                return
-            }
-            CalleeEffectOp(op) => {
-                @emit_operation(e, kids, op)
-                return
-            }
-        }
-        // The SUBSTITUTION comes from the same record as the row: one question
-        // ("which instance does this call name"), one read. An ordinary call
-        // carries an empty one, so there is no branch here to get wrong.
-        // `body_ours`: the file's own, a program module's, or an instance this
-        // unit makes from a handed body (274.11 E.10 step 4c).
-        ro static = !@ctx.fns.rows[raw_row(cr.callable_row())].has_recv
-        // A fluent `-> @` of a `value` receiver by pointer returns the POINTER (1654).
-        ro deref = !static && row_returns_recv_pointer(@ctx, cr.callable_row())
-        ro unit_call = @c_returns_void(cr.callable_row())
-        @body.append(if unit_call { "(" } else { "" })
-        @body.append(if deref { "(*" } else { "" })
-        // ONE question decides whose body this is (`Ctx @instantiates` asks the
-        // shell by `c_overload_symbol`), and the name printed below is that
-        // door's answer: a `consume` method of the shell (1564) and a second
-        // overload (1524) are spelled by it alike, so no override is needed here.
-        if @ctx.body_ours(cr.callable_row(), @out.callee_subst_of(e.id_of())) {
-            @body.append(c_callable(@ctx, cr.callable_row(), @out.callee_subst_of(e.id_of())))
-        } else if static && !is_ty(@ctx.fns.rows[raw_row(cr.callable_row())].owner) {
-            // A module qualifier selects a free function, with no owner type.
-            ro row = cr.callable_row()
-            @body.append(if @ctx.fns.extern_c(row) { extern_c_symbol(@ctx, row) } else { c_free_symbol(@ctx, row) })
-        } else if static {
-            // A STATIC method the shell carries (274.11 E.10 step 4c-2): no
-            // receiver to spell it from -- the row and its substitution are.
-            @body.append(c_static_symbol(@ctx, cr.callable_row(), @out.callee_subst_of(e.id_of())))
-        } else {
-            // INTEROP (sub-plan L2): a method row with no body of ours is an
-            // instance method the SHELL emits, named by the receiver's
-            // instance -- `Vec____nova_int_method_len`; the checker admitted
-            // it against the lifted surface. Goes the day novac emits the
-            // whole prelude.
-            // The OVERLOAD the checker picked, spelled by the same door the
-            // checker asked the shell with (registry 1524, 1564).
-            @body.append(c_overload_symbol(@ctx, cr.callable_row(), @out.type_of(kids[0].id_of()),
-                                           @out.callee_subst_of(e.id_of())))
-        }
-        @body.append("(")
-        // The receiver is parameter ZERO (plan 273), so it is slot zero of the
-        // recorded binding -- not a special case bolted onto the front. The
-        // written arguments start at child 3 (receiver, dot, name).
-        // A static method takes no receiver: its slots are its written arguments.
-        @emit_bound_args(kids, 3, !static, e.id_of(), cr.callable_row(), false)
-        @body.append(if deref { "))" } else { ")" })
-        @body.append(if unit_call { ", NOVA_UNIT)" } else { "" })
+        @emit_method_expr(e, branch_children(e))
     } else if k == NodeKind.Call && @out.embed_row_at(e.id_of()) >= 0 {
         // `embed("path")` (D412): the checker noted the door's row; the blob is printed.
         @emit_embed(e)
@@ -995,4 +893,90 @@ fn Emitter mut @emit_numeric_token(t Node, neg bool, row BuiltinType) -> () {
         @body.append(literal_digits(leaf_text(t)))
     }
     @body.append(")")
+}
+
+/// Emit the selected method with the receiver in slot zero.
+fn Emitter mut @emit_method_expr(e Node, kids []Node) -> () {
+    if !@out.has_callee(e.id_of()) && @emit_overflow(e, kids) { return }
+    // A RAW POINTER's method is the language's own (emit_ptr.nv, D216).
+    if @is_ptr_receiver(kids[0]) {
+        @emit_ptr_op(kids)
+        return
+    } else {
+        // A method of a type: the row the checker decided, below.
+    }
+    // A FIXED array's two accessors (D440, emit_fixed.nv): no callable row
+    // stands behind them; the door is reached only once the checker
+    // admits such a call (it refuses them today, emit_fixed.nv).
+    ro frecv = @fixed_of(@out.type_if_known(kids[0].id_of()))
+    if is_ty(frecv) {
+        @emit_fixed_accessor(e, kids, frecv)
+        return
+    } else {
+        // A method of some other type: the row below.
+    }
+    // The ROW the checker decided on, not a name rebuilt from the receiver's
+    // type: after the checker, nobody infers.
+    ro cr = @out.callee_of(e.id_of())
+    // `Sum.Variant(x)` WEARS THIS SHAPE and is a CONSTRUCTION, not a call:
+    // the checker recorded a variant row, and asking that record for a
+    // callable row ices by design ("a variant row is not a callable row").
+    // The same maker the unqualified `Variant(x)` prints, from the same
+    // recorded decision -- one form of the language, two spellings, one
+    // emission (2026-09-04, wave V3-4b).
+    match cr.target {
+        CalleeVariant(v) => {
+            // `Option.Some(x)`: the shell's compound literal (wave W4).
+            ro nt = @out.type_if_known(e.id_of())
+            if @is_option_inst(nt) {
+                @emit_option_some(nt, call_arg_at(kids, 3, 0))
+                return
+            } else if is_shell_outcome(@ctx, nt) {
+                @emit_outcome_variant(nt, v, kids, 3)
+                return
+            } else {
+                // A file sum's variant: its maker, below.
+            }
+            @body.append("${@variant_maker(v, nt)}(")
+            @emit_bound_args(kids, 3, false, e.id_of(), callee_row_or_none(cr), false)
+            @body.append(")")
+            return
+        }
+        CalleeFn(_) | CalleeCtor(_) => {
+            // An ordinary method call: the row below is the decision.
+        }
+        CalleeSynthDisplay(_) => ice("emit: a method call resolved to a synthesized display -- the synthesis is recorded on an INTERPOLATION SLOT, and a written call has a row")
+        CalleeLocal(t) => {
+            @emit_field_call(e, kids, t)
+            return
+        }
+        CalleeEffectOp(op) => {
+            @emit_operation(e, kids, op)
+            return
+        }
+    }
+    ro static = !@ctx.fns.rows[raw_row(cr.callable_row())].has_recv
+    // A fluent `-> @` of a `value` receiver by pointer returns the POINTER (1654).
+    ro deref = !static && row_returns_recv_pointer(@ctx, cr.callable_row())
+    ro unit_call = @c_returns_void(cr.callable_row())
+    @body.append(if unit_call { "(" } else { "" })
+    @body.append(if deref { "(*" } else { "" })
+    if @ctx.body_ours(cr.callable_row(), @out.callee_subst_of(e.id_of())) {
+        @body.append(c_callable(@ctx, cr.callable_row(), @out.callee_subst_of(e.id_of())))
+    } else if static && !is_ty(@ctx.fns.rows[raw_row(cr.callable_row())].owner) {
+        // A module qualifier selects a free function, with no owner type.
+        ro row = cr.callable_row()
+        @body.append(if @ctx.fns.extern_c(row) { extern_c_symbol(@ctx, row) } else { c_free_symbol(@ctx, row) })
+    } else if static {
+        // A STATIC method the shell carries (274.11 E.10 step 4c-2): no
+        // receiver to spell it from -- the row and its substitution are.
+        @body.append(c_static_symbol(@ctx, cr.callable_row(), @out.callee_subst_of(e.id_of())))
+    } else {
+        @body.append(c_overload_symbol(@ctx, cr.callable_row(), @out.type_of(kids[0].id_of()),
+                                       @out.callee_subst_of(e.id_of())))
+    }
+    @body.append("(")
+    @emit_bound_args(kids, 3, !static, e.id_of(), cr.callable_row(), false)
+    @body.append(if deref { "))" } else { ")" })
+    @body.append(if unit_call { ", NOVA_UNIT)" } else { "" })
 }

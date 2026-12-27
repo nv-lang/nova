@@ -32,7 +32,7 @@ import ../sem.{FnRow, raw_row, c_callable, coerce_shell_symbol, c_shell_method, 
 import ../sem.{c_overload_symbol}
 import ../sem.{is_shell_outcome, variant_is_record}
 import ../types.{TyId, is_ty}
-import ../lower.{Local, LocalDecl, AssignStmt, StoreStmt, Rvalue, Operand, OutputStmt, no_local}
+import ../lower.{Local, LocalDecl, LocalKind, AssignStmt, StoreStmt, Rvalue, Operand, OutputStmt, no_local}
 import ../builtins.{VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_LEN_METHOD, bool_c_literal}
 import ../builtins.{TypeKind}
 
@@ -98,7 +98,11 @@ fn Emitter mut @emit_decl(l Local) -> () {
     if d.decl_at != DeclAt.Zeroed {
         ice("emit: a Decl statement for a local that is not zero-initialised")
     }
-    @emit_local_head(d)
+    if @is_drop_flag(l) {
+        @body.append("    volatile ${c_type(@ctx, d.ty)} ${d.name} = ")
+    } else {
+        @emit_local_head(d)
+    }
     @body.append("(${c_type(@ctx, d.ty)}){0};\n")
 }
 
@@ -131,6 +135,16 @@ fn Emitter @expr_of(rv Rvalue) -> Node {
 /// local's role (`emit_assign_head`).
 fn Emitter mut @emit_assign(a AssignStmt) -> () {
     ro d = @lo.ir.decl_of(a.dest)
+    if d.kind == LocalKind.Address {
+        ro e = @expr_of(a.src)
+        @hoist_root = e.id_of()
+        @hoist_array_lits(e)
+        @body.append("    ${c_type(@ctx, d.ty)}* ${d.name} = &(")
+        @emit_expr(e)
+        @body.append(");\n")
+        @hoist_root = no_node()
+        return
+    }
     match a.src {
         Expr(e) => {
             // The value this line DEFINES is printed from the tree even when its
@@ -355,6 +369,7 @@ fn Emitter mut @emit_assign_head(d LocalDecl) -> () {
     // level, eight for an assignment standing inside a branch.
     match d.kind {
         Return => @body.append("    return ")
+        Address => ice("emit_c: an address temporary requires an address capture")
         Binding | Temp => {
             match d.decl_at {
                 FirstAssign => @emit_local_head(d)
@@ -733,4 +748,12 @@ fn Emitter mut @build_brace_value(e Node, ty TyId) -> str {
         // No callee: a record's construction, built below.
     }
     return @emit_record_ctor(e, ty, false)
+}
+
+/// A move inside a handler can change this flag before a nonlocal exit.
+fn Emitter @is_drop_flag(l Local) -> bool {
+    for flag in @lo.ir.bound_gone {
+        if flag == l { return true }
+    }
+    false
 }

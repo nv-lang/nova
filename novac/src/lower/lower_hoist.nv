@@ -25,9 +25,12 @@
 module novac.lower
 
 import ../tree.{Node, NodeKind, bin_op_of}
-import ../types.{is_ty}
-import ../sem.{branch_children, contains_call, is_expr_kind, is_printer_build_kind, leaf_kind}
-import ../sem.{is_place_expr, row_recv_by_pointer, raw_row, no_row, call_returns_recv_ref, slice_shape_of}
+import ../types.{TyId, is_ty}
+import ../builtins.{TypeKind}
+import ../sem.{resolved_call_form, branch_children, contains_call, is_expr_kind, is_printer_build_kind, leaf_kind}
+import ../sem.{is_heap_type}
+import ../sem.{is_place_expr, row_recv_by_pointer, raw_row, no_row, call_returns_recv_ref}
+import ../sem.{slice_shape_of, is_value_record}
 
 /// A form whose value is laid down by blocks of the lowering and so cannot be
 /// printed inline from the tree.
@@ -76,7 +79,8 @@ fn slice_snapshot(kind NodeKind, kids []Node) -> bool {
 /// handler literal, a closure, a supervised value -- stop the search: their branches
 /// go through `@lower_place` (the closure and supervised bodies through their own
 /// emission, into a builder of their own, never this one).
-fn contains_block_form(e Node) -> bool {
+fn Lowerer @contains_block_form(e Node) -> bool {
+    if @has_temporary_loan(e) { return true }
     match e {
         Leaf(_) => false
         Branch { kind, children, .. } => {
@@ -87,7 +91,7 @@ fn contains_block_form(e Node) -> bool {
                 return false
             }
             for c in children {
-                if conditional_slot(kind, c) || contains_block_form(c) { return true }
+                if conditional_slot(kind, c) || @contains_block_form(carried_expr(c)) { return true }
             }
             false
         }
@@ -124,18 +128,26 @@ fn contains_construction(e Node) -> bool {
 
 /// Does a CONDITION need a place to stand before its test -- a block form the lowering
 /// lays down, or a construction the printer builds (`contains_construction`)?
-fn cond_needs_place(e Node) -> bool => contains_block_form(e) || contains_construction(e)
+fn Lowerer @cond_needs_place(e Node) -> bool => @contains_block_form(e) || contains_construction(e)
+
+/// A loan recorded on this call needs a place for its value and cleanup.
+fn Lowerer @has_temporary_loan(e Node) -> bool {
+    ro call = resolved_call_form(e, @out)
+    ro kind = call.kind_of()
+    (kind == NodeKind.Call || kind == NodeKind.MethodCall) &&
+        @out.cleanup_first(call.id_of()) >= 0
+}
 
 /// Does this NODE itself need the lowering (rather than a walk of its insides)?
 /// A block form, or a short-circuit whose right side holds one.
-fn needs_own_lowering(e Node) -> bool {
+fn Lowerer @needs_own_lowering(e Node) -> bool {
     if is_block_form(e.kind_of()) { return true }
     if !is_short_circuit(e) { return false }
     // A direct match needs a destination even on the left. The right
     // operand must stay inside the selected branch, including nested forms.
     ro kids = branch_children(e)
     conditional_slot(NodeKind.Bin, kids[0]) || conditional_slot(NodeKind.Bin, kids[2]) ||
-        contains_block_form(kids[2])
+        @contains_block_form(kids[2])
 }
 
 /// The expression a wrapper carries: a named argument's value, a constructor
@@ -160,14 +172,15 @@ fn carried_expr(c Node) -> ro Node {
 /// An earlier operand that calls something goes first, into its own temporary, so
 /// the effects keep the source's order (F65). Already-hoisted nodes are skipped.
 fn Lowerer mut @hoist_block_forms(e Node) -> () {
-    if !contains_block_form_inside(e) || lowers_itself(e) { return }
+    if !@contains_block_form_inside(e) || @lowers_itself(e) { return }
     if is_short_circuit(e) {
         // Only the LEFT side runs unconditionally; a right side holding a block
         // form makes the whole `&&`/`||` its parent's to lower as a branch.
-        @hoist_block_forms(branch_children(e)[0])
+        @hoist_operand(branch_children(e)[0])
         return
     }
-    ro kids = branch_children(e)
+    ro call = resolved_call_form(e, @out)
+    ro kids = branch_children(call)
     if slice_snapshot(e.kind_of(), kids) {
         @hoist_earlier(kids[0], true)
         ro bounds = branch_children(kids[2])
@@ -185,14 +198,22 @@ fn Lowerer mut @hoist_block_forms(e Node) -> () {
     for i in 0..kids.len() {
         ro c = carried_expr(kids[i])
         ro slot = conditional_slot(e.kind_of(), c)
-        if !is_expr_kind(c.kind_of()) || (!slot && !contains_block_form(c)) { continue }
+        if !is_expr_kind(c.kind_of()) || (!slot && !@contains_block_form(c)) { continue }
         // Every earlier operand that calls something runs first (F65).
         for j in next..i {
-            @hoist_earlier(carried_expr(kids[j]), e.kind_of() == NodeKind.InterpStr)
+            ro earlier = carried_expr(kids[j])
+            if j == 0 && @has_instance_receiver(call) {
+                @capture_method_receiver(call, earlier)
+            } else {
+                @hoist_earlier(earlier, e.kind_of() == NodeKind.InterpStr)
+            }
         }
         next = i + 1
         if @ir.local_of_node(c.id_of()) != no_local() { continue }
-        if slot || needs_own_lowering(c) {
+        if @has_temporary_loan(c) && !(i == 0 && @has_instance_receiver(call) &&
+                                      @receiver_place_needs_cleanup(c)) {
+            @hoist_earlier(c, true)
+        } else if slot || @needs_own_lowering(c) {
             ro t = @out.type_if_known(c.id_of())
             if !is_ty(t) {
                 // SILENT-OK: an untyped operand was refused where it was typed.
@@ -214,9 +235,9 @@ fn Lowerer mut @hoist_block_forms(e Node) -> () {
 /// branching short-circuit (`@lower_value_source`), an `if` value, a `match`,
 /// `unsafe`, a handler literal: a walk into it would hoist a part that runs only
 /// on one of its branches.
-fn lowers_itself(e Node) -> bool {
+fn Lowerer @lowers_itself(e Node) -> bool {
     ro k = e.kind_of()
-    needs_own_lowering(e) || k == NodeKind.IfExpr || k == NodeKind.MatchExpr ||
+    @needs_own_lowering(e) || k == NodeKind.IfExpr || k == NodeKind.MatchExpr ||
         k == NodeKind.Unsafe || k == NodeKind.HandlerLit ||
         k == NodeKind.ClosureLit || k == NodeKind.SupervisedStmt
 }
@@ -225,7 +246,9 @@ fn lowers_itself(e Node) -> bool {
 /// index: lowered into a temporary when it IS a block form, walked when it
 /// holds one. The printer reads the temporary either way.
 fn Lowerer mut @hoist_operand(e Node) -> () {
-    if needs_own_lowering(e) && @ir.local_of_node(e.id_of()) == no_local() {
+    if @has_temporary_loan(e) {
+        @hoist_earlier(e, true)
+    } else if @needs_own_lowering(e) && @ir.local_of_node(e.id_of()) == no_local() {
         ro t = @out.type_if_known(e.id_of())
         if !is_ty(t) {
             // SILENT-OK: an untyped operand was refused where it was typed.
@@ -243,13 +266,13 @@ fn Lowerer mut @hoist_operand(e Node) -> () {
 }
 
 /// Does `e` hold a block form strictly below its own node?
-fn contains_block_form_inside(e Node) -> bool {
+fn Lowerer @contains_block_form_inside(e Node) -> bool {
     match e {
         Leaf(_) => false
         Branch { kind, children, .. } => {
             if slice_snapshot(kind, children) { return true }
             for c in children {
-                if conditional_slot(kind, c) || contains_block_form(c) { return true }
+                if conditional_slot(kind, c) || @contains_block_form(carried_expr(c)) { return true }
             }
             false
         }
@@ -261,13 +284,14 @@ fn contains_block_form_inside(e Node) -> bool {
 fn Lowerer mut @hoist_earlier(c Node, snapshot bool) -> () {
     if !is_expr_kind(c.kind_of()) || (!snapshot && !contains_call(c)) { return }
     if @ir.local_of_node(c.id_of()) != no_local() { return }
-    ro t = @out.type_if_known(c.id_of())
+    ro source = loan_operand(c)
+    ro t = @out.type_if_known(source.id_of())
     if !is_ty(t) {
         // SILENT-OK: an untyped operand was refused where it was typed.
         return
     }
     ro l = @ir.temp(t)
-    @lower_place(c, l)
+    @lower_place(source, l)
     @ir.remember_hoist(c.id_of(), l)
 }
 
@@ -308,9 +332,10 @@ fn Lowerer mut @lower_short_circuit(e Node) -> Local {
 /// whose behaviour belongs to the C compiler; until this door the subset
 /// refused the form instead, which was the honest half-answer.
 ///
-/// ONE effectful argument is left alone: a single effect has no order to get
-/// wrong, and a temporary for it would be emission nobody needs.
-fn Lowerer mut @hoist_ordered_args(call Node) -> () {
+/// A lone effectful argument can stay inline unless its cleanup needs its
+/// own sequence of statements.
+fn Lowerer mut @hoist_ordered_args(original Node) -> () {
+    ro call = resolved_call_form(original, @out)
     // `a && b` / `a || b` IS NOT A CALL: its right side runs only when the left
     // allows, so laying both down in order ran `b` always (measured 2026-10-02:
     // `mark("x", 0) > 1 && mark("y", 1) > 0` printed `eval y`). C's own `&&`
@@ -319,14 +344,32 @@ fn Lowerer mut @hoist_ordered_args(call Node) -> () {
     // A `match` / `if` / block form LOWERS ITS OWN INSIDES (its scrutinee or
     // condition once, its arms only on their branch): its children are not
     // arguments, and laying them down here ran the scrutinee twice (registry 1680).
-    if lowers_itself(call) || !holds_arguments(call.kind_of()) { return }
+    if @lowers_itself(call) || !holds_arguments(call.kind_of()) { return }
     ro kids = branch_children(call)
+    ro by_pointer = @method_recv_by_pointer(call)
     mut effectful = 0
     for k in kids {
         ro c = carried_expr(k)
         if !is_expr_kind(c.kind_of()) { continue }
         if !contains_call(c) { continue }
         effectful += 1
+    }
+    // A later argument can change the receiver's value or the path to its
+    // storage. Commit that receiver before any argument is lowered or printed.
+    if @has_instance_receiver(call) {
+        ro recv = kids[0]
+        for i in 3..kids.len() {
+            ro arg = carried_expr(kids[i])
+            if !contains_call(arg) && !@cond_needs_place(arg) && !@needs_own_lowering(arg) &&
+                @ir.local_of_node(arg.id_of()) == no_local() { continue }
+            @capture_method_receiver(call, recv)
+            if !contains_call(recv) && @ir.local_of_node(recv.id_of()) != no_local() {
+                effectful += 1
+            } else {
+                // The existing call already counts as an effect.
+            }
+            break
+        }
     }
     if effectful < 2 {
         // ONE effectful argument has no order against its siblings -- but its
@@ -336,7 +379,14 @@ fn Lowerer mut @hoist_ordered_args(call Node) -> () {
             ro c = carried_expr(k)
             if !is_expr_kind(c.kind_of()) || !contains_call(c) { continue }
             if @ir.local_of_node(c.id_of()) != no_local() { continue }
-            @hoist_ordered_args(c)
+            if by_pointer && c.id_of() == kids[0].id_of() && @receiver_place_needs_cleanup(c) {
+                @capture_receiver_address(c)
+            } else if @has_temporary_loan(loan_operand(c)) || @receiver_borrows_temp(c) {
+                // Even a lone nested call must finish its own temporary loans.
+                @hoist_earlier(c, false)
+            } else {
+                @hoist_ordered_args(c)
+            }
         }
         return
     }
@@ -347,34 +397,29 @@ fn Lowerer mut @hoist_ordered_args(call Node) -> () {
     for k in kids {
         ro c = carried_expr(k)
         if !is_expr_kind(c.kind_of()) { continue }
-        if !contains_call(c) { continue }
+        if !contains_call(c) && !@contains_block_form(c) && !@needs_own_lowering(c) { continue }
         // Laid down already (an enclosing door got here first): once is the rule.
         if @ir.local_of_node(c.id_of()) != no_local() { continue }
-        ro t = @out.type_if_known(c.id_of())
-        if !is_ty(t) {
-            // SILENT-OK: an argument the checker recorded no type for was
-            // refused where it was typed; hoisting it would need a type for
-            // the temporary, and inventing one is how a wrong C type is
-            // spelled. The call still prints it inline, as before.
-            continue
+        if by_pointer && c.id_of() == kids[0].id_of() && @receiver_place(c) {
+            @capture_receiver_address(c)
         } else {
-            // A typed effectful argument: it gets its own local.
+            @hoist_earlier(c, true)
         }
-        ro l = @ir.temp(t)
-        @lower_place(c, l)
-        @ir.remember_hoist(c.id_of(), l)
     }
 }
 
-/// A TEMPORARY as the receiver of a method that takes a `value` record by POINTER
-/// (D488: `mut @` always, a large `ro @`) -- `mk().bump()`, `Pv { n: 4 }.bump()`,
-/// the inner link of `mk().set(5).set(6)` -- is laid down in a local first, and
-/// the call takes the local's address: D32's "a value temporary as a `mut @`
-/// receiver is legal: hoisted, `&temp`". The printer reads the local back
-/// (`@emit_expr`'s head) inside `(&...)`. A place needs nothing; a receiver
-/// already in a local (`@hoist_ordered_args`) keeps it.
-fn Lowerer mut @spill_value_receiver(call Node) -> () {
-    if call.kind_of() != NodeKind.MethodCall || !@out.has_callee(call.id_of()) { return }
+/// A static qualifier occupies the same syntax slot but has no runtime value.
+fn Lowerer @has_instance_receiver(call Node) -> bool {
+    if call.kind_of() != NodeKind.MethodCall || !@out.has_callee(call.id_of()) { return false }
+    if CalleeFn(row) = @out.callee_of(call.id_of()).target {
+        return raw_row(row) >= 0 && @ctx.fns.rows[raw_row(row)].has_recv
+    }
+    false
+}
+
+/// Whether the selected method receives the address of its receiver.
+fn Lowerer @method_recv_by_pointer(call Node) -> bool {
+    if call.kind_of() != NodeKind.MethodCall || !@out.has_callee(call.id_of()) { return false }
     ro row = match @out.callee_of(call.id_of()).target {
         CalleeFn(r) => r
         // A local fn callee (door A) is recorded on free calls only -- this
@@ -386,11 +431,119 @@ fn Lowerer mut @spill_value_receiver(call Node) -> () {
     // Until here the program's rows were spilled and the shell's refused
     // (`Path.posix(..).to_str()` reached clang as `&` of an rvalue at a merge
     // where this restriction was off and the refusal not yet written).
-    if raw_row(row) < 0 || !row_recv_by_pointer(@ctx, row, @out.callee_subst_of(call.id_of())) { return }
+    raw_row(row) >= 0 && row_recv_by_pointer(@ctx, row, @out.callee_subst_of(call.id_of()))
+}
+
+/// Freeze the selected receiver before a later written argument runs.
+fn Lowerer mut @capture_method_receiver(call Node, recv Node) -> () {
+    // A heap self is a stable handle. Arguments can mutate its fields but cannot rebind the handle.
+    if recv.kind_of() == NodeKind.SelfExpr && is_heap_type(@ctx, @out.type_if_known(recv.id_of())) { return }
+    if @method_recv_by_pointer(call) && @receiver_place(recv) {
+        // A direct binding already denotes a stable address.
+        if recv.kind_of() != NodeKind.Name && recv.kind_of() != NodeKind.SelfExpr {
+            @capture_receiver_address(recv)
+        } else {
+            // Names and self already have stable addresses.
+        }
+    } else {
+        @hoist_earlier(recv, true)
+    }
+}
+
+/// A receiver place may project through a fluent call or a heap record.
+fn Lowerer @receiver_place(e Node) -> bool {
+    if is_place_expr(e) || call_returns_recv_ref(@ctx, @out, e) { return true }
+    match e.kind_of() {
+        Paren => @receiver_place(branch_children(e)[1])
+        FieldAccess => {
+            ro base = branch_children(e)[0]
+            ro t = @out.type_if_known(base.id_of())
+            @receiver_place(base) ||
+                (is_ty(t) && @ctx.tys.kind_of(t) == TypeKind.TkRecord && !is_value_record(@ctx, t))
+        }
+        // All remaining expressions require temporary storage.
+        _ => false
+    }
+}
+
+/// A projection keeps the cleanup scope of the call that produced its place.
+fn Lowerer @receiver_place_needs_cleanup(e Node) -> bool {
+    match e.kind_of() {
+        Paren => @receiver_place_needs_cleanup(branch_children(e)[1])
+        FieldAccess => @receiver_place_needs_cleanup(branch_children(e)[0])
+        // Other expressions may themselves be fluent calls.
+        _ => call_returns_recv_ref(@ctx, @out, e) && @out.cleanup_first(e.id_of()) >= 0
+    }
+}
+
+/// Address captures use the type of the original storage. A grouped place
+/// can derive it from its inner expression, and a binding read from its local.
+fn Lowerer @address_place_type(e Node) -> TyId {
+    ro ty = @out.type_if_known(e.id_of())
+    if is_ty(ty) { return ty }
+    if e.kind_of() == NodeKind.Paren {
+        return @address_place_type(branch_children(e)[1])
+    }
+    // A fluent method returns the same place. Parentheses may carry the
+    // recorded type of the whole call while its receiver retains the storage.
+    if call_returns_recv_ref(@ctx, @out, e) {
+        return @address_place_type(branch_children(resolved_call_form(e, @out))[0])
+    }
+    ro identity = @out.binding_read(e.id_of())
+    if identity >= 0 {
+        for binding in @ir.source_bindings {
+            if binding.identity == identity { return @ir.decl_of(binding.local).ty }
+        }
+        ro declared = @out.type_if_known(@out.binding_def(identity).site)
+        if is_ty(declared) { return declared }
+    } else {
+        // Expressions without a binding use their recorded type.
+    }
+    @out.type_of(e.id_of())
+}
+
+/// Evaluate a by-pointer receiver once, retaining the original storage.
+fn Lowerer mut @capture_receiver_address(e Node) -> () {
+    if @ir.local_of_node(e.id_of()) != no_local() { return }
+    // A projected fluent call with its own loans must finish its cleanup
+    // before the projection can be used by the enclosing call.
+    if e.kind_of() == NodeKind.Paren {
+        ro source = loan_operand(e)
+        @capture_receiver_address(source)
+        @ir.remember_hoist(e.id_of(), @ir.local_of_node(source.id_of()))
+        return
+    }
+    if e.kind_of() == NodeKind.FieldAccess {
+        ro base = branch_children(e)[0]
+        if @receiver_place_needs_cleanup(base) {
+            @capture_receiver_address(base)
+        } else {
+            // A projection without loans needs no prior cleanup.
+        }
+    } else {
+        // Only a field projection has a separate base to capture.
+    }
+    ro cs = @d476_args(e)
+    @hoist_ordered_args(e)
+    @hoist_sealed_args(e)
+    @hoist_block_forms(e)
+    @ir.hoist_address(e, @address_place_type(e))
+    @d476_cleanups(cs)
+}
+
+/// A TEMPORARY as the receiver of a method that takes a `value` record by POINTER
+/// (D488: `mut @` always, a large `ro @`) -- `mk().bump()`, `Pv { n: 4 }.bump()`,
+/// the inner link of `mk().set(5).set(6)` -- is laid down in a local first, and
+/// the call takes the local's address: D32's "a value temporary as a `mut @`
+/// receiver is legal: hoisted, `&temp`". The printer reads the local back
+/// (`@emit_expr`'s head) inside `(&...)`. A place needs nothing; a receiver
+/// already in a local (`@hoist_ordered_args`) keeps it.
+fn Lowerer mut @spill_value_receiver(call Node) -> () {
+    if !@method_recv_by_pointer(call) { return }
     ro recv = branch_children(call)[0]
     // A `-> @` by reference is a PLACE too: the receiver's own storage, which a
     // spill would copy away (R6/R8: `c.set(5).set(6)` writes `c` twice).
-    if is_place_expr(recv) || call_returns_recv_ref(@ctx, @out, recv) { return }
+    if @receiver_place(recv) { return }
     if @ir.local_of_node(recv.id_of()) != no_local() { return }
     ro t = @out.type_if_known(recv.id_of())
     if !is_ty(t) {
@@ -414,13 +567,14 @@ fn Lowerer mut @spill_value_receiver(call Node) -> () {
 /// live, this wave). Lowered HERE instead -- before the seal --
 /// `@emit_bound_args` (emit_expr.nv) already reads the hoist back through
 /// `@lo.ir.local_of_node`, so no printer-side change is needed at all.
-fn Lowerer mut @hoist_sealed_args(call Node) -> () {
+fn Lowerer mut @hoist_sealed_args(original Node) -> () {
+    ro call = resolved_call_form(original, @out)
     // Not into a short circuit's right side: it lowers as a branch (lower_hoist.nv).
     if is_short_circuit(call) { return }
     // Not into a form that lowers its own insides: a `match`'s scrutinee is laid
     // down by `@lower_match` itself, and taking it for an argument here ran it
     // twice (registry 1680, `match match f() {..} {..}`).
-    if lowers_itself(call) || !holds_arguments(call.kind_of()) { return }
+    if @lowers_itself(call) || !holds_arguments(call.kind_of()) { return }
     @spill_value_receiver(call)
     ro kids = branch_children(call)
     for k in kids {
@@ -463,4 +617,50 @@ fn Lowerer mut @hoist_sealed_args(call Node) -> () {
             }
         }
     }
+}
+
+/// WHICH SHAPE OF `else` THIS `if` HAS -- the ONE place that decides it. A question about
+/// the SHAPE of a node, so it travels with the lowering. It lived in `emit_c/` as a private
+/// helper and was almost left behind: the closure measure counted `@method(` calls and a free
+/// function is invisible to it.
+///
+/// IT TAKES THE CHILDREN AND AN INDEX, not the tail node, and that is not a detail of taste.
+/// Until 2026-09-13 both callers wrote the same line by hand --
+/// `if has_else { else_is_braced(kids[N]) } else { false }` -- two verbatim copies of one
+/// rule, in `lower_if` and in `lower_if_let`, which would not have followed a change to
+/// either. The first version of this door took `(has_else, tail)` and BROKE: arguments are
+/// evaluated before the call, so `kids[4]` on an `if` without an else indexed past the end
+/// and four tests said so ("index 4 out of bounds for length 3"). The old hand-written line
+/// was lazy BY SHAPE -- the indexing sat inside the branch -- and a guard moved into the
+/// function cannot protect an argument computed outside it.
+///
+/// With the index, both questions are answered by ONE reading of the length, and they were
+/// one question all along: every caller's `has_else` was literally `kids.len() > N` for the
+/// same N it then indexed with.
+fn Lowerer @else_shape(kids []Node, tail_at int) -> ElseShape {
+    if kids.len() <= tail_at {
+        return ElseShape.NoElse
+    }
+    // Bound first: the index expression is not a receiver the method table accepts
+    // (`E_RECV_METHOD_MISMATCH` on `Vec`), and binding it also names the thing.
+    ro tail = kids[tail_at]
+    ro k = tail.kind_of()
+    // An `else if` whose condition holds a block form -- or a construction the
+    // printer builds (task #23) -- cannot chain: its condition's statements need a
+    // place to stand, and `} else if (` has none (registry 1619).
+    ro braced_if = is_if_branch(k) && @cond_needs_place(branch_children(tail)[1])
+    if k == NodeKind.Block || k == NodeKind.IfLet || braced_if {
+        ElseShape.Braced
+    } else {
+        ElseShape.Chained
+    }
+}
+
+/// A fluent argument can carry a receiver whose factory has already
+/// borrowed a temporary. Finish the chain before entering the outer call.
+fn Lowerer @receiver_borrows_temp(e Node) -> bool {
+    ro call = resolved_call_form(loan_operand(e), @out)
+    if !@has_instance_receiver(call) { return false }
+    ro recv = loan_operand(branch_children(call)[0])
+    @has_temporary_loan(recv) || @receiver_borrows_temp(recv)
 }

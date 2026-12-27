@@ -80,9 +80,10 @@ export fn Lowerer mut @lower_coalesce(e Node) -> Local {
             // An exit across live scope protocol (`@ret_via`'s reason, ir.nv):
             // the value waits in a temporary so the join and the restores print
             // before the `return`, not dead below it.
-            if @ir.exit_scopes_open() {
+            if @ir.exit_scopes_open() || @ir.active_loans.len() > 0 {
                 ro t = @ir.temp(@ir.decl_of(@ir.ret_place()).ty)
                 @lower_place(qk[3], t)
+                @leave_loans(ExitOutcome.NormalExit)
                 @lower_cleanups(e.id_of(), ExitOutcome.NormalExit)
                 @ir.ret_via(t)
             } else {
@@ -94,6 +95,7 @@ export fn Lowerer mut @lower_coalesce(e Node) -> Local {
             // terminator prints the unit, or the receiver (emit_flow.nv). A `return`,
             // so its cleanups are handed `Success` (D314's row for `return`).
             // It prints at the terminator, above nothing: the protocol is safe.
+            @leave_loans(ExitOutcome.NormalExit)
             @lower_cleanups(e.id_of(), ExitOutcome.NormalExit)
             @ir.ret()
         }
@@ -149,7 +151,7 @@ export fn Lowerer mut @lower_try(e Node) -> Local {
         } else {
             @ir.take_field(failure, lo, result_err_variant(@ctx, ot), 0)
         }
-        @lower_cleanups(e.id_of(), ExitOutcome.FailureExit(failure))
+        @lower_cleanups(e.id_of(), ExitOutcome.RaisedExit)
         ro next = @ir.reserve()
         @ir.close(Terminator.Raise(failure), next)
         @ir.end_if(c)
@@ -166,6 +168,7 @@ export fn Lowerer mut @lower_try(e Node) -> Local {
     // at its placement and the protocol prints dead below it.
     mut via = no_local()
     if is_opt {
+        @leave_loans(ExitOutcome.NormalExit)
         @lower_cleanups(e.id_of(), ExitOutcome.NormalExit)
         if @ir.exit_scopes_open() {
             via = @ir.temp(@ir.decl_of(@ir.ret_place()).ty)
@@ -177,6 +180,7 @@ export fn Lowerer mut @lower_try(e Node) -> Local {
         ro err = result_err_variant(@ctx, ot)
         ro le = @ir.temp(result_error(@ctx, ot))
         @ir.take_field(le, lo, err, 0)
+        @leave_loans(ExitOutcome.FailureExit(le))
         @lower_cleanups(e.id_of(), ExitOutcome.FailureExit(le))
         ro rt = @ir.decl_of(@ir.ret_place()).ty
         ro boxed = is_any_ty(@ctx.tys, result_error(@ctx, rt)) && !is_any_ty(@ctx.tys, result_error(@ctx, ot))

@@ -228,7 +228,7 @@ fn Emitter mut @emit_spawn_worker(s SpawnSite) -> () {
         // it. A capture whose binding carries no flag prints nothing.
         ro gone = @lo.ir.gone_of(raw_node(@out.binding_def(@out.capture_binding(c)).site))
         if raw_local(gone) >= 0 {
-            @body.append("    ${@lo.ir.decl_of(gone).name} = 1;\n")
+            @body.append("    novac_drop_unlink(_drop_${@lo.ir.decl_of(gone).name}), ${@lo.ir.decl_of(gone).name} = 1;\n")
         } else {
             // No drop flag on this binding: an unconditional cleanup, or
             // none at all.

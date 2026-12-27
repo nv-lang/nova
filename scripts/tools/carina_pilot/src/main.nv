@@ -19,6 +19,13 @@ fn input_text(env ReadEnv, argv []Value) -> Value {
     Text("")
 }
 
+fn read_cursor(env ReadEnv, argv []Value) -> Value {
+    if Text(key) = argv[0] {
+        if env.has("cursor/${key}") { return env.read("cursor/${key}") }
+    }
+    Int(0)
+}
+
 fn read_count(env ReadEnv, argv []Value) -> Value => env.read("count")
 fn read_prior(env ReadEnv, argv []Value) -> Value => env.read("prior")
 fn read_rows(env ReadEnv, argv []Value) -> Value => env.read("rows")
@@ -270,6 +277,7 @@ fn main() Os Fs Io -> () {
                 }
                 host.world_put("count", Int(count))
                 host.bind_volatile("task_count", read_count)
+                host.bind_volatile("cursor", read_cursor)
                 host.bind_acting("perform", invoke)
             } else {
                 if !series {
@@ -290,12 +298,39 @@ fn main() Os Fs Io -> () {
                 if code != 0 { println("Runner failed")
                     exit_process(1) }
             }
-            ro state = match step.state_value() {
+            mut state = match step.state_value() {
                 Some(st) => st
                 None => {
                     println("Machine did not produce a decision")
                     exit_process(2)
                     return
+                }
+            }
+            // A cycle can yield after a slot. Resume only from an explicit
+            // decision, never after a lost response or a failed transition.
+            mut continuations = 0
+            while cycle && state.name == "ContinueCycle" {
+                continuations += 1
+                validate(continuations <= 2 * count, "cycle continuation limit")
+                match state.data {
+                    Record { fields } => {
+                        for field in fields {
+                            if field.name == "slot" || field.name == "wave" || field.name == "deferred" {
+                                host.world_put("cursor/${field.name}", field.value)
+                            }
+                        }
+                    }
+                    _ => exit_process(2)
+                }
+                mut next_env = StepEnvironment.new()
+                ro next_step = alula_step(machine, machine.initial(), start, next_env, host)
+                state = match next_step.state_value() {
+                    Some(st) => st
+                    None => {
+                        println("Machine did not produce a continuation decision")
+                        exit_process(2)
+                        return
+                    }
                 }
             }
             mut rc = if packages || build_run || prepare || checkpoint || cycle || native { 2 } else { 0 }

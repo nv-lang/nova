@@ -575,9 +575,14 @@ fn Checker mut @instance_args_fit(kids []Node, row FnRow, key []ArgSpec, slots [
 
 /// Diagnose both a concrete signature and an instantiated signature alike.
 fn Checker mut @static_arg_mismatch(kids []Node, param str, actual TyId, expected TyId) -> () {
+    @reject_first_leaf_of(kids, @argument_mismatch_text(param, actual, expected))
+}
+
+/// Describe the actual and substituted types at the failing parameter.
+fn Checker @argument_mismatch_text(param str, actual TyId, expected TyId) -> str {
     ro gn = ty_source_name(@ctx, actual)
     ro wn = ty_source_name(@ctx, expected)
-    @reject_first_leaf_of(kids, "cannot pass `${gn}` as argument `${param}` of type `${wn}` (E7301)")
+    "cannot pass `${gn}` as argument `${param}` of type `${wn}` (E7301)"
 }
 
 /// Type arguments on a static call inside an instance use that instance's

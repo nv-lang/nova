@@ -15,9 +15,11 @@ cd repo
 git init -q
 printf 'base\n' > a
 printf 'base\n' > b
-git add -- a b
+mkdir -p novac/src/check
+echo seed > novac/src/check/typing.nv
+git add -- a b novac/src/check/typing.nv
 printf 'Seed the isolated worker fixture\n' > ../message
-git -C "$PWD" commit -q -s -F ../message --only -- a b
+git -C "$PWD" commit -q -s -F ../message --only -- a b novac/src/check/typing.nv
 printf 'a\n' > ../plan/1.paths
 printf 'b\n' > ../plan/2.paths
 # The first line is the visible title; the second line must never reach progress.
@@ -45,32 +47,85 @@ case "$CASE:$PWD" in
 esac
 GATE
 chmod +x ../plan/accept
+cat > ../plan/1.check <<'CHECK'
+grep -qx changed a
+case $CASE:$PWD in
+    recurring:*/try-[12]/*) echo 'check feedback'; echo "  FAIL: D38 substitution — location $PWD"; exit 1 ;;
+    check-limit:*|check-fail:*/try-1/*|check-repeat:*/try-[1-4]/*) echo 'check feedback'; exit 1 ;;
+    check-infra:*) exit 127 ;;
+    check-dirty:*) echo tamper >> a ;;
+esac
+CHECK
+echo 'grep -qx changed b' > ../plan/2.check
 cat > ../bb <<'DOUBLE'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $1 == thread ]]
 cmd=$2
 shift 2
+if [[ $CASE == architecture && ${1:-} == thr_testparent ]]; then
+    case $cmd in
+        show)
+            if [[ -s $previous/run/decision ]]; then touch "$previous/stop"; fi
+            echo '{"thread":{"status":"idle","projectId":"proj_test"}}'; exit 0 ;;
+        output) echo idle; exit 0 ;;
+    esac
+fi
 case $cmd in
 spawn)
+    [[ " $* " == *" --parent-notifications stuck "* ]] || exit 2
     # Every author and reviewer must be a child of the coordinating thread.
     [[ " $* " == *" --parent-self "* ]] || exit 2
     while (($#)); do
         case $1 in
             --environment) tree=$2 ;;
+            --model) model=$2 ;;
+            --reasoning-level) effort=$2 ;;
             --prompt-file) prompt=$2 ;;
         esac
         shift
     done
+    grep -q 'Не задавай вопросов владельцу' "$prompt"
+    grep -q 'NEEDS_PATH путь' "$prompt"
     id=thr_$(printf '%s' "$tree" | sha256sum | cut -c1-16)
-    if [[ $tree == */work ]]; then
+    case $tree in
+        */managed.abcdefgh/run/*/try-1/review) expected="gpt-6.3-astra high" ;;
+        */try-1/review|*/try-[12]/work) expected="gpt-6.2-sol low" ;;
+        */try-[23]/review|*/try-[3-6]/work|*/try-[234]/analysis) expected="gpt-6.3-astra low" ;;
+        */try-[4-6]/review) expected="gpt-6.3-astra high" ;;
+        *) exit 2 ;;
+    esac
+    [[ "$model $effort" == "$expected" ]]
+    echo "$effort" > "$PILOT_ROOT/$id.effort"
+    echo "$model" > "$PILOT_ROOT/$id.model"
+    if [[ $tree == */analysis ]]; then
+        digest=$(sha256sum < "${tree%/*}/change.patch" | cut -d' ' -f1)
+        prior=${tree%/analysis}
+        [[ $(grep -c '^Попытка [1-4], материалы' "$prompt") == "${prior##*try-}" ]]
+        verdict=SOLUTION
+        if [[ $CASE == blocked ]]; then verdict=REPLAN; fi
+        if [[ $CASE == bad-analysis ]]; then digest=stale; fi
+        jq -nc --arg digest "$digest" --arg verdict "$verdict" '{
+            digest:$digest, verdict:$verdict, blockers:"failure", cause:"ordering", canon:"D484",
+            industry:"JLS 15.12", recommendations:"temporaries", solution:"capture once",
+            test:"redirect holder", negative:"readonly mutation", mutation:"remove capture", advantage:"deterministic order"}' > "$PILOT_ROOT/$id"
+    elif [[ $tree == */work ]]; then
+        if [[ $tree == */try-[56]/work ]]; then grep -q 'capture once' "$prompt"; fi
         path=a
         if [[ $tree == */task-2/* ]]; then path=b; fi
         if [[ $CASE == scope ]]; then path=unexpected; fi
-        if [[ $tree == */try-2/* ]]; then grep -q 'review feedback' "$prompt"; fi
+        if [[ $tree == */try-2/* ]]; then grep -Eq '(check|review) feedback' "$prompt"; fi
         if [[ $tree == */wave-2/* ]]; then grep -q 'gate feedback' "$prompt"; fi
         if [[ $CASE != no-delta ]]; then echo changed > "$tree/$path"; fi
         report=$(grep -o 'DONE [a-f0-9/]\+' "$prompt")
+        if [[ $CASE == reserve && $tree == */task-1/try-1/work ]]; then
+            report=$'NEEDS_PATH novac/src/check/typing.nv  \ncheck feedback'
+        elif [[ $CASE == reserve && $tree == */task-1/try-2/work ]]; then
+            grep -Fxq novac/src/check/typing.nv "$prompt"
+            grep -qx changed "$tree/a"
+            echo verified > "$tree/novac/src/check/typing.nv"
+        fi
+        if [[ $CASE == missing-path ]]; then report='NEEDS_PATH novac/src/lower/ir_cleanup.nv'; fi
         # silent*: the author finished with a report but never wrote the DONE line.
         if [[ $CASE == silent* ]]; then report='Change complete, residual risks: none'; fi
         if [[ $CASE == stale ]]; then report='DONE stale'; fi
@@ -82,12 +137,14 @@ spawn)
         digest=$(sha256sum < "$patch" | cut -d' ' -f1)
         verdict=APPROVE
         case "$CASE:$tree" in
-            revise:*task-1/try-1/*|early:*task-1/try-1/*|limit:*) verdict=REVISE ;;
+            revise:*task-1/try-1/*|early:*task-1/try-1/*|blocked:*|bad-analysis:*|limit:*task-1/*|recurring-review:*task-1/try-[12]/*|downgrade:*|low-only:*) verdict=REVISE ;;
             same:*) id=$(cat "${tree%/*}/author.id") ;;
             swap:*) echo corrupted >> "$patch" ;;
             mismatch:*) digest=stale ;;
         esac
         printf 'review feedback\n%s %s\n' "$verdict" "$digest" > "$PILOT_ROOT/$id"
+        if [[ $CASE == recurring-review && $verdict == REVISE ]]; then sed -i '1iBLOCKER D38.substitution.type' "$PILOT_ROOT/$id"; fi
+        if [[ $CASE == review-path ]]; then printf "NEEDS_PATH novac/src/sem/value_recv.nv\nREVISE %s\n" "$digest" > "$PILOT_ROOT/$id"; fi
         # early: REVISE with the exact digest above a final APPROVE still returns the task.
         if [[ $CASE == early && $verdict == REVISE ]]; then printf 'APPROVE %s\n' "$digest" >> "$PILOT_ROOT/$id"; fi
         # trailing: findings after APPROVE leave no final approval.
@@ -119,6 +176,7 @@ show)
             silent-swap) printf 'tampered\n' > "$dir/change.patch" ;;
             silent-id) echo thr_other > "$dir/author.id" ;;
             silent-show) exit 2 ;;
+            silent-path) echo 'NEEDS_PATH novac/src/lower/ir_cleanup.nv' > "$PILOT_ROOT/$1" ;;
             silent-busy) state=running ;;
             silent-queued) queue=1 ;;
             silent-crashed) failure='{"code":1}' ;;
@@ -128,7 +186,10 @@ show)
         esac
     fi
     state=${state:-idle} queue=${queue:-0}
-    provider=${provider:-acp-codex-davidanderson-selectel} model=${model:-'gpt-6.2-sol'}
+    provider=${provider:-acp-codex-davidanderson-selectel} model=${model:-$(cat "$PILOT_ROOT/$1.model")}
+    effort=$(cat "$PILOT_ROOT/$1.effort")
+    if [[ $CASE == low-only ]]; then effort=low; fi
+    if [[ $CASE == downgrade && $path == */try-2/review ]]; then model=gpt-6.2-sol; fi
     failure=${failure:-null}
     if [[ $CASE == wrongdir ]]; then path=/wrong; fi
     if [[ $CASE == quota ]]; then failure='{"code":1308}'; fi
@@ -140,11 +201,11 @@ show)
     # (the first show of an author is collect). No archive may follow.
     if [[ $CASE == foreign && $path == */work && $(wc -l < "$shows") -gt 1 ]]; then parent=thr_other; fi
     jq -nc --arg id "$1" --arg path "$path" --arg state "$state" --arg provider "$provider" \
-        --arg parent "$parent" --arg model "$model" --argjson failure "$failure" --argjson queue "$queue" '
+        --arg parent "$parent" --arg model "$model" --arg effort "$effort" --argjson failure "$failure" --argjson queue "$queue" '
         {thread:{id:$id,status:$state,runtime:{failure:$failure},queuedMessageCount:$queue,
           providerId:$provider,parentThreadId:$parent,activeBackgroundAgentCount:0,
           pinnedAt:null,archivedAt:null},environment:{path:$path},
-          executionOptions:{model:$model,reasoningLevel:"low"}}'
+          executionOptions:{model:$model,reasoningLevel:$effort}}'
     ;;
 output) jq -n --rawfile output "$PILOT_ROOT/$1" '{output:$output}' ;;
 list)
@@ -168,6 +229,26 @@ run_case() {
     git diff --quiet HEAD
     echo "PASS $CASE"
 }
+echo novac/src/check/typing.nv > ../plan/1.reserve
+run_case reserve ReadyForIntegrator 0
+grep -Fxq verified ../reserve/wave-1/candidate/novac/src/check/typing.nv
+grep -Fq $'grant\t1\t1\t1' ../reserve/events
+test ! -e ../reserve/wave-1/task-1/deferred.tsv
+cp ../plan/1.reserve ../plan/2.reserve
+if CASE=reserve bash "$here/run-cycle.sh" "$pilot" "$sandbox/plan" "$sandbox/overlap"; then exit 1; fi
+test ! -e ../overlap/events
+rm ../plan/1.reserve ../plan/2.reserve
+echo 'PASS conflicting reserves rejected before dispatch'
+run_case review-path Replan 1
+test -s ../review-path/wave-1/task-1/try-1/reviewer.report
+test ! -e ../review-path/wave-1/task-1/try-2
+run_case missing-path Replan 1
+grep -Fq 'Для исправления нужны файлы novac/src/lower/ir_cleanup.nv' ../missing-path.log
+grep -Fq 'продолжить с сохранённой правкой' ../missing-path.log
+grep -Fq 'Волна 1, попытка 1. Задача 1 из 2' ../missing-path.log
+if grep -Eq 'Replan|(^|] )(attempt|result_code|deferred|cleanup|status|slot|next)[[:space:]]' ../missing-path.log; then exit 1; fi
+test -s ../missing-path/wave-1/task-1/try-1/change.patch
+test ! -e ../missing-path/wave-1/task-1/try-1/reviewer.id
 run_case happy ReadyForIntegrator 0
 test -e ../happy/interrupted
 # progress names each task differently, prints the overview once and nothing else of the plan.
@@ -203,7 +284,7 @@ test "$(grep -c '^  | ' "$progress")" = 5
 # A plan without overview runs as before and prints no plan block. Single-line tasks
 # without a final LF still yield a title, and a long Russian title is cut at 120 characters.
 mkdir ../plan-bare
-cp ../plan/*.paths ../plan/accept ../plan-bare/
+cp ../plan/*.paths ../plan/*.check ../plan/accept ../plan-bare/
 printf 'Правка a: привести a к changed' > ../plan-bare/1.task
 long="Правка b: $(printf 'й%.0s' {1..130})"
 printf '%s' "$long" > ../plan-bare/2.task
@@ -216,10 +297,10 @@ grep -Fq "Выдаю задание 1 из 2: Правка a: привести a
 grep -Fq "Выдаю задание 2 из 2: ${long:0:120}" ../bare/progress
 if grep -Fq -- "${long:0:121}" ../bare/progress; then exit 1; fi
 iconv -f UTF-8 -t UTF-8 ../bare/progress > /dev/null
-test "$(events bare)" = "$(events happy)"
 events() { cut -f1 "../$1/events" | paste -sd,; }
+test "$(events bare)" = "$(events happy)"
 # retire follows every review with a valid verdict and keeps its code; events stay strict.
-cycle1=assign,assign,collect,review,retire,collect,review,retire,prepare,apply,apply,seal,accept
+cycle1=assign,assign,collect,check,review,retire,collect,check,review,retire,prepare,apply,apply,seal,accept
 test "$(events happy)" = "$cycle1"
 test "$(events bare)" = "$cycle1"
 # Every work and review clone is gone, the candidate, patches and reports stay.
@@ -240,7 +321,7 @@ test "$(wc -l < ../happy/archives)" = 4
 test "$(sort ../happy/archives | uniq | wc -l)" = 4
 test "$(wc -l < ../happy/listed)" = 4
 run_case revise ReadyForIntegrator 0
-test "$(events revise)" = assign,assign,collect,review,retire,revise,collect,review,retire,collect,review,retire,prepare,apply,apply,seal,accept
+test "$(events revise)" = assign,assign,collect,check,review,retire,revise,collect,check,review,retire,collect,check,review,retire,prepare,apply,apply,seal,accept
 test "$(grep -c '^revise' ../revise/events)" = 1
 # REVISE with the exact digest anywhere beats APPROVE at the end.
 run_case early ReadyForIntegrator 0
@@ -250,7 +331,7 @@ run_case no-delta NoDelta 2
 test "$(events no-delta)" = assign,assign,collect
 test -s ../no-delta/wave-1/task-1/try-1/author.report
 run_case trailing TransportFailure 2
-test "$(events trailing)" = assign,assign,collect,review
+test "$(events trailing)" = assign,assign,collect,check,review
 retired revise
 # Both attempts of task 1 and the one of task 2: six archives.
 test "$(wc -l < ../revise/archives)" = 6
@@ -263,8 +344,46 @@ plain_progress ../revise/progress
 grep -Eq '^[[][0-9]+/1 · 2[]] Возвращаю правку с замечаниями: Правка a: ' ../revise/progress.plain
 run_case retry ReadyForIntegrator 0
 test "$(grep -c '^accept' ../retry/events)" = 2
-run_case limit ReviewExhausted 1
-test "$(grep -c '^review' ../limit/events)" = 3
+run_case check-fail ReadyForIntegrator 0
+test ! -e ../check-fail/wave-1/task-1/try-1/reviewer.id
+test -s ../check-fail/wave-1/task-1/try-1/author.archive.json
+run_case check-dirty TransportFailure 2
+test ! -e ../check-dirty/wave-1/task-1/try-1/reviewer.id
+run_case check-infra TransportFailure 2
+test ! -e ../check-infra/wave-1/task-1/try-2
+run_case check-repeat ReadyForIntegrator 0
+test -s ../check-repeat/wave-1/task-1/try-4/analyst.archive.json
+test -s ../check-repeat/wave-1/task-1/try-5/reviewer.report
+run_case blocked Replan 1
+test ! -e ../blocked/wave-1/task-1/try-5
+run_case bad-analysis TransportFailure 2
+test ! -e ../bad-analysis/wave-1/task-1/try-5
+for name in recurring recurring-review; do
+    run_case "$name" ReadyForIntegrator 0
+    grep -Fxq $'analyze\t1\t3\t1' "../$name/events"
+    test -s "../$name/wave-1/task-1/try-2/repeated"
+    test -s "../$name/wave-1/task-1/try-3/solution.json"
+done
+run_case limit Replan 1
+test -s ../limit/wave-1/task-1/deferred.tsv
+test -s ../limit/wave-1/task-2/approved.patch
+if grep -q '^prepare' ../limit/events; then exit 1; fi
+test "$(grep -c '^analyze' ../limit/events)" = 1
+grep -Fxq $'analyze\t1\t5\t1' ../limit/events
+test ! -d ../limit/wave-1/task-1/try-4/analysis
+test "$(grep -c $'^review\t1\t' ../limit/events)" = 6
+test ! -e ../limit/wave-1/task-1/try-7
+test ! -e ../limit/wave-1/candidate
+run_case check-limit Replan 1
+test "$(grep -c $'^check\t1\t' ../check-limit/events)" = 6
+test "$(grep -c '^analyze' ../check-limit/events)" = 1
+if grep -q $'^review\t1\t' ../check-limit/events; then exit 1; fi
+test ! -e ../check-limit/wave-1/task-1/try-7
+test ! -e ../check-limit/wave-1/candidate
+run_case low-only TransportFailure 2
+test "$(grep -c '^review' ../low-only/events)" = 4
+run_case downgrade TransportFailure 2
+test "$(grep -c '^review' ../downgrade/events)" = 2
 run_case exhaust BatchExhausted 1
 for fault in quota wrongdir timeout stale forged scope same swap mismatch dirty; do
     run_case "$fault" TransportFailure 2
@@ -304,7 +423,11 @@ done
 
 # Without a DONE line the author is confirmed once, no thread is spawned for it, and the
 # same patch goes to the mandatory review: two tasks, so two confirms and four spawns.
-silent=assign,assign,collect,confirm,review,retire,collect,confirm,review,retire,prepare,apply,apply,seal,accept
+silent=assign,assign,collect,confirm,check,review,retire,collect,confirm,check,review,retire,prepare,apply,apply,seal,accept
+run_case silent-path Replan 1
+test -s ../silent-path/wave-1/task-1/deferred.tsv
+test -s ../silent-path/wave-1/task-2/deferred.tsv
+test ! -e ../silent-path/wave-1/candidate
 run_case silent ReadyForIntegrator 0
 test "$(events silent)" = "$silent"
 test "$(ls ../silent/*.path | wc -l)" = 4
@@ -331,8 +454,10 @@ done
 # Exercise the chain budget at the maximum load, independent of git and bb.
 cat > ../load <<'LOAD'
 #!/bin/sh
-echo "$@" >> trace
-if [ "$1" = review ] && [ "$3" -lt 3 ]; then exit 10; fi
+echo "$1 $2 $3 $4" >> trace
+echo "$@" >> profiles
+if [ "$1" = collect ]; then exit 11; fi
+if [ "$1" = review ] && [ "$3" -lt 6 ]; then exit 10; fi
 if [ "$1:$4" = accept:1 ]; then exit 10; fi
 exit 0
 LOAD
@@ -352,16 +477,44 @@ awk '
         if (active>peak) peak=active
     }
     $1=="collect" && ($2>issued[$4] || $2!=done[$4]+1) {exit 1}
-    $1=="retire" && $3==3 {done[$4]++; active--}
+    $1=="retire" && $3==6 {done[$4]++; active--}
     $1=="prepare" && (active || done[$4]!=25) {exit 1}
     END {if (peak!=3 || active || done[1]!=25 || done[2]!=25) exit 1}
 ' trace
 grep -Fxq $'next\tReadyForIntegrator' result
-test "$(wc -l < trace)" = 656
+test "$(wc -l < trace)" = 2006
+test "$(grep -c '^analyze ' trace)" = 50
+test "$(grep -c '^check ' trace)" = 300
+test "$(grep -c '^confirm ' trace)" = 300
 for wave in 1 2; do
     awk -v wave="$wave" '$1=="apply" && $4==wave {print $2}' trace | diff - <(seq 1 25)
 done
 echo 'PASS capacity and invalid counts'
+cat > ../drain <<'DRAIN'
+#!/bin/sh
+echo "$1 $2 $3 $4" >> drain.trace
+if [ "$1:$2" = collect:1 ]; then exit 14; fi
+exit 0
+DRAIN
+chmod +x ../drain
+rc=0
+"$pilot" --cycle "$here/machines/cycle.alula.md" "$here/registry/cycle.md" 5 "$sandbox/drain" > drain.result || rc=$?
+test "$rc" = 1
+grep -Fxq $'next\tReplan' drain.result
+grep -Fxq 'scope 1 1 1' drain.trace
+grep -Fxq 'retire 5 1 1' drain.trace
+if grep -Eq '^(prepare|apply|seal|accept) ' drain.trace; then exit 1; fi
+echo 'PASS deferred work refills the slot but blocks integration'
+
+# Change only the machine. The same runner must receive the new profile.
+grep -Fxq 'review 1 6 1 gpt-6.3-astra high' profiles
+grep -Fxq 'collect 2 1 1 gpt-6.2-sol low' profiles
+sed 's/astra, "high"/sol, "medium"/' "$here/machines/cycle.alula.md" > alternate
+: > profiles
+"$pilot" --cycle alternate "$here/registry/cycle.md" 1 "$sandbox/load" > result
+grep -Fxq 'review 1 6 1 gpt-6.2-sol medium' profiles
+grep -Fxq 'revise 1 6 1 gpt-6.3-astra low' profiles
+echo 'PASS machine controls model and reasoning level'
 
 # A managed cycle must verify its frozen revision before changing the ledger
 # or issuing the first command. All worker activity stays in the bb double.
@@ -405,7 +558,7 @@ echo 'PASS one pin across waves and revision comparison mutation'
 # may seal a complete candidate. A lost host response must not retry.
 cat > ../conflict <<'LOAD'
 #!/bin/sh
-echo "$@" >> trace
+echo "$1 $2 $3 $4" >> trace
 if [ "$1:$2:$4" = apply:2:1 ]; then exit "$APPLY_RC"; fi
 exit 0
 LOAD
@@ -433,7 +586,7 @@ printf 'L001\n' > "$sandbox/verify/focus"
 touch "$sandbox/verify/verify-only"
 cat > "$sandbox/verify/accept" <<'CHECK'
 #!/bin/sh
-echo "$@" >> "$PILOT_ROOT/checks"
+echo "$1 $2 $3 $4" >> "$PILOT_ROOT/checks"
 exit "${VERIFY_RC:-0}"
 CHECK
 chmod +x "$sandbox/verify/accept"
@@ -454,7 +607,7 @@ verify_plan blocked 17 2 VerificationFailed yes
 echo stale > "$sandbox/managed/base"
 verify_plan stale 0 2 RevisionMismatch no
 git rev-parse HEAD > "$sandbox/managed/base"
-cp "$sandbox/plan/1.task" "$sandbox/plan/1.paths" "$sandbox/verify/"
+cp "$sandbox/plan/1.task" "$sandbox/plan/1.check" "$sandbox/plan/1.paths" "$sandbox/verify/"
 verify_plan mixed 0 2 InvalidPlan no
 echo 'PASS isolated remeasurement without workers, acceptance or retries'
 
@@ -473,3 +626,42 @@ done
 grep -Fq 'Не удалось выдать задание' "$sandbox/assign.out"
 grep -Fq 'Общая проверка не прошла' "$sandbox/accept.out"
 echo 'PASS stage-specific operator notices'
+source "$here/tests/architecture.sh"
+# Carry the original four attempts across a scope split, including their receipts.
+(
+    export CASE=continued
+    sub=$sandbox/continued
+    mkdir -p "$sub/plan" "$sub/prior"
+    cp -a "$sandbox/limit" "$sub/prior/run"
+    cp "$sandbox/plan/"1.{task,paths,check} "$sub/plan/"
+    printf '#!/bin/bash\ngrep -qx changed a\n' > "$sub/plan/accept"
+    chmod +x "$sub/plan/accept"
+    printf '%s\n' "$sub/prior/run/wave-1/task-1/try-"{1..4} > "$sub/plan/history"
+    git rev-parse HEAD > "$sandbox/base"
+    touch "$sandbox/focus.owner" "$sandbox/operator.log"
+    bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/run" > "$sub/result"
+    grep -Fxq $'next\tReadyForIntegrator' "$sub/run/decision"
+    grep -Fxq $'analyze\t1\t5\t1' "$sub/run/events"
+    test "$(grep -c '^revise' "$sub/run/events")" = 1
+    grep -Fq 'Архитектурный разбор перед попыткой 5' "$sandbox/operator.log"
+    grep -Fq 'личная приёмка интегратора' "$sandbox/operator.log"
+    cmp "$sub/result" "$sub/run/summary"
+    if grep -Eq 'ReadyForIntegrator|attempt|result_code|deferred|cleanup|status|slot|next' "$sub/result"; then exit 1; fi
+    archived=$sub/transport
+    mkdir -p "$archived/wave-1/task-1"
+    cp -a "$sub/run/plan" "$sub/run/base" "$archived/"
+    cp -a "$sub/run/wave-1/task-1/try-4" "$archived/wave-1/task-1/"
+    printf 'attempt\t5\nnext\tTransportFailure\n' > "$archived/decision"
+    echo "$archived" > "$sub/plan/analysis-from"
+    bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/recovery" > "$sub/recovered"
+    grep -Fxq $'next\tReadyForIntegrator' "$sub/recovery/decision"
+    test ! -f "$sub/recovery/wave-1/task-1/try-4/analyst.id"
+    if bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/duplicate" 2>/dev/null; then exit 1; fi
+    test ! -f "$sub/duplicate/events"
+    rm "$sub/plan/analysis-from"
+    echo 'PASS archived analysis consumed once'
+    echo corrupt >> "$sub/prior/run/wave-1/task-1/try-1/change.patch"
+    if bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/bad"; then exit 1; fi
+    test ! -f "$sub/bad/events"
+    echo 'PASS verified continuation and nested progress'
+)

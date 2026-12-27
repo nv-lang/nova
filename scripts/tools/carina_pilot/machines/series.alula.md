@@ -1,7 +1,7 @@
 # Machine: CarinaSeries
 
 - machine: CarinaSeries
-- revision: 7
+- revision: 8
 - alula_version: 0.35
 - language: en
 
@@ -96,6 +96,7 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Condition | Actions | To |
 |---|---|---|
+| review == "architecture" && source_kind == "git" && ready == 1 && accepted == "" && covered == 0 && missing == "" && (decision == "Replan" \|\| decision == "ReviewExhausted") | | ResumeReview |
 | review == "external" | | Review |
 | decision == "NoDelta" | notice = "Пауза. Исполнитель сдал отчёт без изменений. Новых заданий не выдаю." | Wait |
 | decision == "BatchExhausted" | notice = "Обе попытки объединения исчерпаны. Итог партии — BatchExhausted." | Wait |
@@ -156,6 +157,9 @@ bit(n int) -> bool => n == 0 || n == 1
 ### Start — end
 - On entry: dispatch("Start")
 
+### ResumeReview — end
+- On entry: dispatch("ResumeReview")
+
 ### Wait — end
 - On entry: dispatch("Wait")
 
@@ -178,6 +182,7 @@ bit(n int) -> bool => n == 0 || n == 1
 | Fault | true | Response("Fault") |
 | Busy | true | Response("Busy") |
 | Start | true | Response("Start") |
+| ResumeReview | true | Response("ResumeReview") |
 | Wait | true | Response("Wait") |
 | Finish | true | Response("Finish") |
 | Park | true | Response("Park") |

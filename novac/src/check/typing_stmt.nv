@@ -48,6 +48,11 @@ import ../sem.{shape_of}
 /// the subset")` at novac/src/lower/lowering.nv:438), and a second death here
 /// would only move the message.
 fn Checker mut @type_stmt(st Node) -> () {
+    if st.kind_of() == NodeKind.BindStmt {
+        @save_cleanup_scope(st)
+    } else {
+        // Only bindings register a new local cleanup.
+    }
     ro lexical = @scope.lexical
     ro kind = st.kind_of()
     if kind == NodeKind.ForStmt || kind == NodeKind.IfLet || kind == NodeKind.WhileLet {

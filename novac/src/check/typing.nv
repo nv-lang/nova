@@ -329,6 +329,7 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
     }
     @push_throw_keys(kids)
     @begin_fail_row(row, exported)
+    @save_cleanup_scope(f)
     if !exported && @scope.fail_keys.len() == 0 {
         // D28 permits private inference. A callable boundary hides this
         // marker exactly as it hides an explicitly declared Fail.
@@ -516,6 +517,7 @@ fn Checker mut @type_body(b Node) -> () {
 
 /// Statements of a block, in order.
 fn Checker mut @type_block(b Node) -> () {
+    @save_cleanup_scope(b)
     ro mark = @scope.mark()
     ro lexical = @scope.lexical
     @scope.lexical = b.id_of()

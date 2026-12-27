@@ -1,28 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Donor: rustc_borrowck's move analysis (`MirBorrowckCtxt::check_if_path_or_subpath_is_moved`)
-//   -- a value is tracked from its binding, each use asks whether it was moved, and the
-//   end of scope asks what is still owned; the JOIN of `rustc_mir_dataflow`'s
-//   `MaybeUninitializedPlaces` -- two paths that disagree leave the value MAYBE moved.
-//   NOT taken: the dataflow over a control-flow graph -- the tree is walked, a branch
-//   is the only join, and a loop or an early exit is refused by name.
-// Role: the CONSUMPTION OBLIGATION of a must-consume type (D133), steps 1-4 of the
-//   track (the integrator's word 2026-10-02): a `type X consume` of any module
-//   (registry #1723), its `consume` bindings and `consume` parameters, and the
-//   `consume` fields of a `consume` receiver by path (`@.f1.f2`, D133 "Field-aware
-//   flow") -- consumed by a `consume` method, a
-//   `consume` parameter, a `return` or the tail, a `consume y = x` transfer; used
-//   after that is D131's error, still owned at an exit is `D133-not-consumed` (a
-//   field still owned at an exit of its `consume` method too -- the record closes,
-//   registry #1745), and a
-//   fresh one handed to a view is the same error (D476 s4). The paths -- branches,
-//   loops, exits and their joins -- are check/consume_paths.nv's; the shapes a value
-//   hides in -- containers, fields, patterns -- check/consume_shapes.nv's. Every
-//   value of such a type these steps do not track is refused by name, with the
-//   track's stage.
+// Role: track D131 moves, D133 obligations and D476 temporary loans.
+// Donor: rustc_borrowck's move analysis. This pass walks the tree with
+// branch joins (consume_paths.nv) and shape checks (consume_shapes.nv).
 // Used by: check/run.nv, once the file is typed (`@check_consume_flow`).
 // Guarded by: nova test over pipeline/consume_flow_test.nv; the fixtures
 //   must_consume/ through check-novac-fixture-expect.sh and the differential.
-// novac/src/check/consume_flow.nv -- who owns a must-consume value, and until when.
 
 module novac.check
 
@@ -31,7 +13,7 @@ import ../lex.{TokenKind}
 import ../names.{NameTable, NamespaceId}
 import ../sem.{branch_children, leaf_text, leaf_kind, expr_leaf_name, file_decls, file_exported_fns, decl_fn_row}
 import ../sem.{CalleeTarget, raw_row, call_arg_at, bind_mode_at, ParamMode, ty_source_name}
-import ../sem.{is_never_ty}
+import ../sem.{is_never_ty, resolved_call_form}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{FAIL_EFFECT}
 
@@ -54,6 +36,7 @@ type ConsumeFlow {
     fields int /// how many LEADING entries are field paths of a `consume` receiver (`@.f1.f2`, D133 "Field-aware flow"): judged at each use, and at each exit of the method as one record (`@flow_close_record`), never by a scope's own end
     autos AutoCleanups /// the file's affine types (D432)
     fn_effects []str /// the effects the walked function declares -- an auto-cleanup's must be among them in an exported one (D432 s1 amendment)
+    caller int /// Resolved row of this ownership walk.
     fn_export bool /// the walked function is written under `export`: its effects are declared, never inferred (D28/D62)
     depth int /// how many `with`, `spawn`, handler bodies or assignments enclose the walk: inside one, nothing may change who owns what
     nest int /// how many arms, loop bodies or nested blocks enclose the walk: a tracked name as their value moves out of them
@@ -64,7 +47,8 @@ type ConsumeFlow {
     cont []MoveFact /// the innermost loop's pass: the joined state at its `continue`s
     cont_paths int /// how many `continue`s (and pass ends) joined into `cont`
     forced bool /// the expression walked next stands where the grammar forces a move (an arm's or a body's value, a `return`, a constructor argument)
-    scope_call Node /// the call whose value is a statement's or a binding's own (D476 s2: a scope can embrace it), valid while `scope_ok`
+    scope_call Node /// the call currently being evaluated, valid while `scope_ok`
+    receiver_site Node /// last user of a fresh receiver across -> @ links
     scope_ok bool /// `scope_call` names such a call
     returning Node /// D188 explicit return expression, or the enclosing function outside a return.
     child_marks []int /// First binding owned by each spawn child or handler invocation.
@@ -235,9 +219,9 @@ fn Checker mut @flow_fn(f Node, kinds []TyId, autos AutoCleanups, exported bool)
     mut fl = ConsumeFlow { kinds, names: NameTable.new(NamespaceId.NsLocals), nm: []str.new(),
                            owned_ty: []TyId.new(), at: []Node.new(), state: []MoveFact.new(), loose: []bool.new(),
                            auto_at: []int.new(), origin: []Node.new(), autos, fn_effects: effect_names_of(f),
-                           fn_export: exported,
+                           caller: raw_row(row), fn_export: exported,
                            depth: 0, nest: 0, dead: false, loop_mark: -1, brk: []MoveFact.new(), brk_paths: 0,
-                           cont: []MoveFact.new(), cont_paths: 0, forced: false, scope_call: f,
+                           cont: []MoveFact.new(), cont_paths: 0, forced: false, scope_call: f, receiver_site: f,
                            scope_ok: false, returning: f, child_depth: 0, child_marks: []int.new(), stopped: false,
                            recv_end_here: false, recv_required: false, fields: 0, paths: []MovePath.new() }
     @flow_begin_receiver(fd, fk[0], fl)
@@ -329,17 +313,17 @@ fn Checker mut @flow_scope_end(mut fl ConsumeFlow, mark int, site Node) -> () {
 /// An affine value at an exit (D432): owned on every path, it is cleaned there --
 /// recorded by `@flow_record_cleanups`; owned on SOME paths, the call is guarded by
 /// the binding's drop flag (s5), set by every move of it (`@flow_take`). Refused by
-/// name: a `@cleanup` with effects (their propagation, s1 amendment 2026-08-04), and
+/// name: a missing declared effect (s1 amendment 2026-08-04), and
 /// a `consume` PARAMETER owned on some paths (its flag would live outside a body
 /// statement, where the lowering lays none).
 fn Checker mut @flow_settle_auto(mut fl ConsumeFlow, i int) -> () {
     if fl.state[i].status == VarState.VsConsumed { return }
-    if !@flow_cleanup_effects_ok(fl.at[i], fl.nm[i], fl.auto_at[i], fl) {
+    if !@flow_cleanup_effects_ok(fl.origin[i], fl.nm[i], fl.auto_at[i], fl) {
         // Refused, by name or as a language error: tracking stopped.
     } else if fl.state[i].status == VarState.VsMaybe && fl.origin[i].kind_of() == NodeKind.FnDecl {
         @flow_stop(fl.at[i], "consumed on only some paths before its `@cleanup` would run, as a `consume` parameter (its drop flag, D432 s5)", fl)
     } else {
-        // An effect-free cleanup, owned on every path or behind the drop flag:
+        // A checked cleanup, owned on every path or behind the drop flag:
         // recorded at the site.
     }
 }
@@ -528,12 +512,9 @@ fn Checker mut @flow_stmt(st Node, mut fl ConsumeFlow, is_last bool) -> () {
         @flow_nested(st, fl, false)
     } else {
         // An expression statement: its value is the tail's when it is the last one,
-        // else it is used and dropped. A call standing alone is a scope D476 can embrace;
-        // one that never returns ends the path there (`@flow_diverge`).
+        // else it is used and dropped. Each call opens its scope during expression flow.
         fl.forced = forced
-        flow_open_scope(st, fl)
         @flow_expr(st, fl, is_last)
-        fl.scope_ok = false
     }
 }
 
@@ -545,26 +526,19 @@ fn Checker mut @flow_bind(st Node, mut fl ConsumeFlow) -> () {
     ro init = kids[kids.len() - 1]
     ro it = @chan.type_if_known(init.id_of())
     if !@is_owned_kind(fl.kinds, it) {
-        // Not a must-consume value: the initializer is an ordinary use -- a call
-        // there is a scope D476 can embrace (its value lands in the binding).
-        flow_open_scope(init, fl)
+        // The initializer is an ordinary use when it produces no owned value.
         @flow_expr(init, fl, false)
         if kids[1].kind_of() == NodeKind.LeafNode {
             @flow_copy_binding(fl, leaf_text(kids[1]), it, kids[1])
         } else {
             // Pattern bindings have their own scope.
         }
-        fl.scope_ok = false
         return
-    } else {
-        // A must-consume value: judged below.
     }
     if bind_mode_at(kids) != ParamMode.ModeConsume {
         @reject_first_leaf_of(kids, consume_keyword_missing_msg(ty_source_name(@ctx, it)))
         fl.stopped = true
         return
-    } else {
-        // The `consume` form: the obligation is visible here.
     }
     if fl.depth > 0 && fl.depth != fl.child_depth {
         @flow_stop(st, "bound inside a `with`, a `spawn`, a handler or an assignment", fl)
@@ -572,10 +546,9 @@ fn Checker mut @flow_bind(st Node, mut fl ConsumeFlow) -> () {
     } else if kids[1].kind_of() != NodeKind.LeafNode {
         @flow_stop(st, "bound by a destructuring pattern", fl)
         return
-    } else {
-        // One name.
     }
-    // The initializer MOVES into the binding: a name is consumed by it.
+    // The result moves into the binding. The call's view arguments still
+    // have their own D476 lifetime, ending before the binding takes ownership.
     @flow_expr(init, fl, true)
     if fl.stopped { return }
     flow_own(fl, leaf_text(kids[1]), it, kids[1])
@@ -597,8 +570,6 @@ fn Checker mut @flow_destructure(st Node, mut fl ConsumeFlow) -> () {
     if !@is_owned_kind(fl.kinds, it) {
         @flow_expr(init, fl, false)
         return
-    } else {
-        // A must-consume value: judged below.
     }
     if bind_mode_at(kids) != ParamMode.ModeConsume {
         @flow_reject(st, consume_keyword_missing_msg(ty_source_name(@ctx, it)), fl)
@@ -610,8 +581,6 @@ fn Checker mut @flow_destructure(st Node, mut fl ConsumeFlow) -> () {
     } else if is_kind_of(fl.kinds, it) || @is_consume_decl(it) {
         @flow_stop(st, "taken apart by a destructuring pattern (a `consume` record)", fl)
         return
-    } else {
-        // A structural value of must-consume parts: its pattern binds them.
     }
     @flow_expr(init, fl, true)
     if fl.stopped { return }
@@ -681,7 +650,7 @@ fn Checker mut @flow_expr(e Node, mut fl ConsumeFlow, moved bool) -> () {
         // No must-consume value, a view used in place, or a value that moves.
     }
     if (k == NodeKind.Call || k == NodeKind.MethodCall) && @chan.has_callee(e.id_of()) {
-        @flow_call(e, fl, chain)
+        @flow_call_scope(resolved_call_form(e, @chan), fl, chain)
     } else if is_branch_kind(k) {
         @flow_branch(e, fl, moved)
     } else if is_short_circuit(e) {
@@ -729,14 +698,11 @@ fn Checker mut @flow_expr(e Node, mut fl ConsumeFlow, moved bool) -> () {
 /// as at a `return` (`@flow_exit`): a strictly linear one is D133's error, an affine
 /// one is cleaned there (D432). The path with a value goes on in the same state.
 /// Refused by name: a `?` inside a `with`, a `spawn` or a handler (it leaves their
-/// body, not the function), and one after a D476 temporary of the call it stands in
-/// was made (the temporary is no owned entry the exit could clean).
+/// body, not the function). Lowering tracks temporary loans separately.
 fn Checker mut @flow_try_exit(e Node, mut fl ConsumeFlow) -> () {
     if fl.stopped { return }
     if fl.depth > 0 && @flow_any_live(fl) {
         @flow_stop(e, "left early by a `?` inside a `with`, a `spawn` or a handler", fl)
-    } else if fl.scope_ok && @chan.cleanup_first(fl.scope_call.id_of()) >= 0 {
-        @flow_stop(e, "left early by a `?` while a D476 temporary of the same call is alive", fl)
     } else {
         @flow_exit(fl, 0, e, "this `?`")
     }
@@ -789,8 +755,25 @@ fn Checker mut @flow_take(e Node, i int, moved bool, forced bool, mut fl Consume
             // Strictly linear, or a use with no identity: no flag to set.
         }
     } else {
-        // Used, and still owned.
+        // A borrow leaves the binding and its drop flag unchanged.
     }
+}
+
+/// Enter a narrow scope for a nested call. Receiver traversal can already
+/// have opened the call's scope with a different end site for a fluent chain.
+fn Checker mut @flow_call_scope(e Node, mut fl ConsumeFlow, chain bool) -> () {
+    if fl.scope_ok && fl.scope_call.id_of() == e.id_of() {
+        @flow_call(e, fl, chain)
+        return
+    }
+    ro outer = fl.scope_call
+    ro site = fl.receiver_site
+    ro valid = fl.scope_ok
+    flow_open_scope(e, fl)
+    @flow_call(e, fl, chain)
+    fl.scope_call = outer
+    fl.receiver_site = site
+    fl.scope_ok = valid
 }
 
 /// A call with a recorded callable: each argument goes where its parameter's MODE
@@ -819,7 +802,7 @@ fn Checker mut @flow_call(e Node, mut fl ConsumeFlow, chain bool) -> () {
                 ro arg = call_arg_at(kids, from, slots[i].arg_row)
                 ro mode = @ctx.effects.op_modes[@ctx.effects.ops[op.op].param_off + i]
                 if mode != ParamMode.ModeConsume && @is_fresh_owned(arg, fl) {
-                    @flow_fresh_in_view(arg, e, fl)
+                    @flow_fresh_in_view(arg, e, fl, false)
                 } else {
                     @flow_expr(arg, fl, mode == ParamMode.ModeConsume)
                 }
@@ -852,13 +835,16 @@ fn Checker mut @flow_call(e Node, mut fl ConsumeFlow, chain bool) -> () {
         ro mode = if s < fd.param_cnt { @ctx.fns.params[fd.param_off + s].mode } else { ParamMode.ModeRo }
         if @conversion_consumes(slots[s].via_row) {
             @flow_finalize(arg, e, slots[s].via_row, row, fl)
-        } else if chain && is_method && at == 0 {
-            // The receiver of a `-> @` call whose value moves: it moves with it.
-            @flow_expr(arg, fl, true)
-        } else if mode != ParamMode.ModeConsume && @is_fresh_owned(arg, fl) {
-            @flow_fresh_in_view(arg, e, fl)
         } else {
-            @flow_expr(arg, fl, mode == ParamMode.ModeConsume)
+            ro recv_moves = chain && is_method && at == 0
+            ro moves = recv_moves || mode == ParamMode.ModeConsume
+            if !moves && @is_fresh_owned(arg, fl) {
+                @flow_fresh_in_view(arg, e, fl, is_method && at == 0)
+            } else if is_method && at == 0 && fl.scope_ok && fl.scope_call.id_of() == e.id_of() {
+                @flow_scoped_receiver(arg, fl, moves)
+            } else {
+                @flow_expr(arg, fl, moves)
+            }
         }
     }
     if fl.dead || !(typed_never || is_never_ty(@ctx.tys, fd.ret_id)) { return }
@@ -866,14 +852,17 @@ fn Checker mut @flow_call(e Node, mut fl ConsumeFlow, chain bool) -> () {
 }
 
 /// A FRESH value of a must-consume type: produced here, not named by a place.
-fn Checker @is_fresh_owned(e Node, fl ConsumeFlow) -> bool =>
+fn Checker @is_fresh_owned(original Node, fl ConsumeFlow) -> bool {
+    ro e = flow_origin(original)
     is_node(e.id_of()) && !is_place_kind(e.kind_of()) && !@answers_receiver(e) &&
-    @is_owned_kind(fl.kinds, @chan.type_if_known(e.id_of()))
+        @is_owned_kind(fl.kinds, @chan.type_if_known(e.id_of()))
+}
 
 /// Is `e` a call of a method that returns its receiver (`-> @`, D409 -- `ret_self`)?
 /// Its value is the place the receiver was, not a value made here.
 fn Checker @answers_receiver(e Node) -> bool {
-    if e.kind_of() != NodeKind.MethodCall || !is_node(e.id_of()) || !@chan.has_callee(e.id_of()) { return false }
+    if resolved_call_form(e, @chan).kind_of() != NodeKind.MethodCall ||
+        !is_node(e.id_of()) || !@chan.has_callee(e.id_of()) { return false }
     match @chan.callee_of(e.id_of()).target {
         CalleeFn(r) => @ctx.fns.rows[raw_row(r)].ret_self
         // Door A: locals ride free calls only; a fn type has no `-> @` fact.
@@ -881,15 +870,10 @@ fn Checker @answers_receiver(e Node) -> bool {
     }
 }
 
-/// A fresh value handed to a view in `call`. Of an AFFINE type (D432) in a call
-/// that is a statement's or a binding's own, D476 desugars it to `consume t = e {
-/// call }` -- the scope embraces the call (s2) -- and the temporary is cleaned once
-/// the call is done: recorded at the call (`@flow_record_temp`). Anywhere else the
-/// one judge (`@judge_fresh_in_view`, consume_shapes.nv) says which verdict, and
-/// tracking stops either way.
-fn Checker mut @flow_fresh_in_view(e Node, call Node, mut fl ConsumeFlow) -> () {
+/// D476: arguments end at their call. A fluent receiver lives through its last use.
+fn Checker mut @flow_fresh_in_view(e Node, call Node, mut fl ConsumeFlow, receiver bool) -> () {
     if fl.stopped { return }
-    ro t = @chan.type_if_known(e.id_of())
+    ro t = @chan.type_if_known(flow_origin(e).id_of())
     ro a = auto_index_of(fl.autos, t)
     ro embraced = fl.scope_ok && fl.scope_call.id_of() == call.id_of()
     if a < 0 {
@@ -901,33 +885,29 @@ fn Checker mut @flow_fresh_in_view(e Node, call Node, mut fl ConsumeFlow) -> () 
     } else if !embraced {
         @flow_stop(e, "handed to a view inside a larger expression (the D476 scope embracing that expression, s2)", fl)
     } else {
-        @flow_record_temp(call, e, fl.autos.rows[a])
+        @flow_record_temp(if receiver { fl.receiver_site } else { call }, e, fl.autos.rows[a])
         // The value moves into the scope's binding: its parts are walked as moved.
         fl.forced = true
-        @flow_expr(e, fl, true)
+        if receiver {
+            // The factory's own view arguments end at the factory. The value
+            // it produces still belongs to the outer receiver's cleanup site.
+            @flow_scoped_receiver(e, fl, true)
+        } else {
+            @flow_expr(e, fl, true)
+        }
     }
 }
 
-/// The effects of affine type `a`'s `@cleanup`, called for the value `name` bound at
-/// `at` ("" for a D476 temporary), become the walked function's own (D432 s1
-/// amendment 2026-08-04, point 1: direct, not transitive). A private function
-/// takes them inferred (point 3); an exported one must declare each -- else the
-/// oracle's E_D432_CLEANUP_EFFECT_NOT_DECLARED. A `Fail` stays refused by name: its
-/// failure joins the exit's (point 4), and novac compiles no `Fail`. True when the
-/// value may be cleaned here.
+/// D432: infer direct cleanup effects privately, check exported declarations and propagate typed failures.
 fn Checker mut @flow_cleanup_effects_ok(at Node, name str, a int, mut fl ConsumeFlow) -> bool {
     if fl.stopped { return false }
     ro off = fl.autos.eff_off[a]
     ro cnt = fl.autos.eff_cnt[a]
-    for k in off..off + cnt {
-        if fl.autos.eff_names[k] != FAIL_EFFECT { continue }
-        @flow_stop(at, "cleaned by a `@cleanup` that can fail (`Fail`: its failure joins the exit's, D432 s1 amendment point 4)", fl)
-        return false
-    }
+    @cleanup_edge(fl.caller, at, fl.autos.rows[a], fl.autos.declarations[a])
     if !fl.fn_export { return true }
     for k in off..off + cnt {
         ro eff = fl.autos.eff_names[k]
-        if str_among(fl.fn_effects, eff) { continue }
+        if eff == FAIL_EFFECT || str_among(fl.fn_effects, eff) { continue }
         @flow_reject(at, cleanup_effect_msg(name, eff), fl)
         return false
     }
@@ -948,19 +928,20 @@ fn flow_open_scope(e Node, mut fl ConsumeFlow) -> () {
     ro k = e.kind_of()
     fl.scope_ok = k == NodeKind.Call || k == NodeKind.MethodCall
     fl.scope_call = e
+    fl.receiver_site = e
 }
 
 /// One D476 temporary of `call`: cleaned after the call by `row` -- recorded once
-/// (a loop's second pass reaches the same call), the call's temporaries together.
+/// (a loop's second pass reaches the same call), nested loans may interleave sites.
 fn Checker mut @flow_record_temp(call Node, arg Node, row FnRow) -> () {
     ro first = @chan.cleanup_first(call.id_of())
     if first >= 0 {
         for k in first..@chan.cleanups.len() {
-            if @chan.cleanups[k].site != call.id_of() { break }
-            if @chan.cleanups[k].binder == arg.id_of() { return } else { continue }
+            if @chan.cleanups[k].site != call.id_of() { continue }
+            if @chan.cleanups[k].binder == arg.id_of() { return }
         }
     } else {
-        // The call's first temporary.
+        // The first loan creates the site entry below.
     }
     @note_cleanup_call(call, arg, "", row, false)
 }

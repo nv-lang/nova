@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module novac.pipeline
+
+test "D38, a temporary value receiver is spilled before its address is taken" {
+    ro src = "${explicit_method_source()}fn make_router() -> D38Router => { count: 0 }\nfn main() {\n println(make_router().install[D38Request](\"/note\", |req| req.read()))\n}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("novac_fn_install") && c.contains("(&_novac_l"), c)
+    assert(!c.contains("(&novac_fn_make_router"), c)
+}
+
+test "D38 orders fluent mutation and a plain argument call" {
+    ro src = "type D38Sink value { mut n int }\n\
+fn make_tag() -> int => 7\n\
+fn D38Sink mut @prepare() -> @ {\n @n = 10\n}\n\
+fn D38Sink mut @set[T](n int, tag T) -> int {\n @n = n\n @n\n}\n\
+fn main() {\n\
+ mut recv = D38Sink { n: 0 }\n\
+ ro n = recv.prepare().set[int](make_tag(), 0)\n\
+ assert(recv.n == 7, \"mutation must reach recv\")\n\
+ println(n)\n}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    ro capture = c.find(" = &((*novac_fn_prepare") ?? -1
+    ro tag = c.find(" = novac_fn_make_tag") ?? -1
+    ro call = c.find(" = novac_fn_set") ?? -1
+    assert(capture >= 0 && capture < tag && tag < call, c)
+    assert(c[capture..tag].contains("((&recv))"), c)
+    assert(c[call..].contains("((&(*_novac_l"), c)
+}
+
+test "D38, D476 captures a fluent receiver address and cleans its loan before constructing the next" {
+    ro src = "type D38Sink value { mut n int }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn make_loan() -> D38Loan => { n: 1 }\n\
+fn D38Sink mut @prepare(loan D38Loan) -> @ {\n @n = loan.n\n}\n\
+fn D38Sink mut @inspect[T](loan D38Loan, tag T) -> int {\n @n += loan.n\n @n\n}\n\
+fn main() {\n\
+ mut recv = D38Sink { n: 0 }\n\
+ ro n = recv.prepare(make_loan()).inspect[int](make_loan(), 7)\n\
+ println(n)\n\
+ println(recv.n)\n}"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    ro grouped = src.replace("recv.prepare(make_loan()).inspect", "((recv.prepare(make_loan()))).inspect")
+    for program in []str.of(src, grouped) {
+        ro (ds, c) = compile_to_c(program, decls)
+        assert(ds.len() == 0, messages(ds))
+        ro capture = c.find(" = &((*novac_fn_prepare") ?? -1
+        ro inner_loan = c.find(" = novac_fn_make_loan") ?? -1
+        ro outer_loan = c.rfind(" = novac_fn_make_loan") ?? -1
+        ro inner_cleanup = c.find("(void)(novac_fn_cleanup") ?? -1
+        ro call = c.find(" = novac_fn_inspect") ?? -1
+        ro outer_cleanup = c.rfind("(void)(novac_fn_cleanup") ?? -1
+        assert(inner_loan >= 0 && inner_loan < capture && capture < inner_cleanup, c)
+        assert(inner_cleanup < outer_loan && outer_loan < call && call < outer_cleanup, c)
+        assert(c.contains("((&(*_novac_l"), c)
+    }
+}
+
+test "D38, D476 cleans a fluent receiver loan before a by-value method call" {
+    ro src = "type D38Sink value { mut n int }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn make_loan() -> D38Loan => { n: 1 }\n\
+fn D38Sink mut @prepare(loan D38Loan) -> @ {\n @n = loan.n\n}\n\
+fn D38Sink @inspect[T](tag T) -> int => @n\n\
+fn main() {\n mut recv = D38Sink { n: 0 }\n ro n = recv.prepare(make_loan()).inspect[int](7)\n println(n)\n}"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    ro (ds, c) = compile_to_c(src, decls)
+    assert(ds.len() == 0, messages(ds))
+    ro loan = c.find(" = novac_fn_make_loan") ?? -1
+    ro prepare = c.find(" = (*novac_fn_prepare") ?? -1
+    ro cleanup = c.find("(void)(novac_fn_cleanup") ?? -1
+    ro inspect = c.find(" = novac_fn_inspect") ?? -1
+    assert(loan >= 0 && loan < prepare && prepare < cleanup && cleanup < inspect, c)
+    assert(c[inspect..].contains("(_novac_l"), c)
+    ro nested = src.replace("ro n = recv.prepare(make_loan()).inspect[int](7)\n println(n)",
+                            "println(recv.prepare(make_loan()).inspect[int](7))")
+    ro (nested_ds, nested_c) = compile_to_c(nested, decls)
+    assert(nested_ds.len() == 0, messages(nested_ds))
+    assert_nested_receiver_order(nested_c)
+}
+
+test "D38, D476 closes a fluent receiver loan through a field projection" {
+    ro head = "type D38Sink value { mut n int }\n\
+type D38Holder value { mut field D38Sink }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn make_loan() -> D38Loan => { n: 1 }\n\
+fn D38Holder mut @prepare(loan D38Loan) -> @ {\n @field.n = loan.n\n}\n\
+fn D38Sink mut @inspect[T](tag T) -> int => @n\n"
+    ro main = "fn main() {\n mut recv = D38Holder { field: D38Sink { n: 0 } }\n"
+    ro call = "recv.prepare(make_loan()).field.inspect[int](7)"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    ro (ds, c) = compile_to_c("${head}${main} ro n = ${call}\n println(n)\n}", decls)
+    assert(ds.len() == 0, messages(ds))
+    ro prepare = c.find(" = &((*novac_fn_prepare") ?? -1
+    ro cleanup = c.find("(void)(novac_fn_cleanup") ?? -1
+    ro inspect = c.find(" = novac_fn_inspect") ?? -1
+    assert(prepare >= 0 && prepare < cleanup && cleanup < inspect, c)
+
+    ro (nested_ds, nested_c) = compile_to_c("${head}${main} println(${call})\n}", decls)
+    assert(nested_ds.len() == 0, messages(nested_ds))
+    assert_nested_receiver_order(nested_c)
+}
+
+test "D38, D476 captures a field address before a loan factory redirects its base" {
+    ro src = "type D38Sink value { mut n int }\n\
+type D38Holder { mut sink D38Sink }\n\
+type D38Link { mut holder D38Holder }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn make_loan(mut link D38Link, next D38Holder) -> D38Loan {\n link.holder = next\n D38Loan { n: 1 }\n}\n\
+fn D38Sink mut @inspect[T](loan D38Loan, tag T) -> int {\n @n += loan.n\n @n\n}\n\
+fn main() {\n\
+ ro first = D38Holder { sink: D38Sink { n: 10 } }\n\
+ ro next = D38Holder { sink: D38Sink { n: 20 } }\n\
+ mut link = D38Link { holder: first }\n\
+ ro n = link.holder.sink.inspect[int](make_loan(link, next), 7)\n\
+ assert(n == 11, \"inspect must use the original holder\")\n\
+ println(n)\n}"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    ro (ds, c) = compile_to_c(src, decls)
+    assert(ds.len() == 0, messages(ds))
+    ro capture = c.find(" = &(") ?? -1
+    ro loan = c.find(" = novac_fn_make_loan") ?? -1
+    ro inspect = c.find(" = novac_fn_inspect") ?? -1
+    ro cleanup = c.find("(void)(novac_fn_cleanup") ?? -1
+    assert(capture >= 0 && capture < loan && loan < inspect && inspect < cleanup, c)
+    assert(c[capture..loan].contains("holder") && c[capture..loan].contains("sink"), c)
+    assert(c[inspect..cleanup].contains("((&(*_novac_l"), c)
+}
+
+test "D38, D326 passes the original mutable argument alongside a D476 loan" {
+    ro src = "type D38Sink { n int }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn make_loan() -> D38Loan => { n: 1 }\n\
+fn D38Sink @inspect[T](loan D38Loan, mut counter int) -> T {\n counter += loan.n\n counter\n}\n\
+fn main() {\n\
+ ro recv = D38Sink { n: 0 }\n\
+ mut counter = 0\n\
+ ro n = recv.inspect[int](make_loan(), counter)\n\
+ assert(counter == 1, \"write must reach caller\")\n\
+ println(n)\n}"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    ro (ds, c) = compile_to_c(src, decls)
+    assert(ds.len() == 0, messages(ds))
+    ro loan = c.find(" = novac_fn_make_loan") ?? -1
+    ro address = c.find(" = &(counter);") ?? -1
+    ro inspect = c.find(" = novac_fn_inspect") ?? -1
+    ro cleanup = c.find("(void)(novac_fn_cleanup") ?? -1
+    assert(loan >= 0 && loan < address && address < inspect && inspect < cleanup, c)
+    assert(c[inspect..cleanup].contains("(&((*_novac_l"), c)
+}
+
+test "D38, D484 captures a field before a plain argument redirects its holder" {
+    ro src = "type D38Sink value { mut n int }\n\
+type D38Holder { mut sink D38Sink }\n\
+type D38Link { mut holder D38Holder }\n\
+fn redirect(mut link D38Link, next D38Holder) -> int {\n link.holder = next\n 1\n}\n\
+fn D38Sink mut @inspect[T](delta int, tag T) -> int {\n @n += delta\n @n\n}\n\
+fn main() {\n\
+ ro first = D38Holder { sink: D38Sink { n: 10 } }\n\
+ ro next = D38Holder { sink: D38Sink { n: 20 } }\n\
+ mut link = D38Link { holder: first }\n\
+ ro n = link.holder.sink.inspect[int](redirect(link, next), 7)\n\
+ assert(n == 11, \"original holder\")\n\
+ println(n)\n}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    ro capture = c.find(" = &(((link->holder)->sink));") ?? -1
+    ro redirect = c.find(" = novac_fn_redirect") ?? -1
+    ro inspect = c.find(" = novac_fn_inspect") ?? -1
+    assert(capture >= 0 && capture < redirect && redirect < inspect, c)
+    ro local = c[..capture].rfind(" _novac_l") ?? -1
+    assert(local >= 0, c)
+    ro saved = c[local + 1..capture]
+    assert(c[inspect..].contains("((&(*${saved})), "), c)
+}
+
+test "D484, a read-only call captures a field before a plain argument redirects its holder" {
+    ro src = "type D38Sink value { mut n int }\n\
+type D38Holder { mut sink D38Sink }\n\
+type D38Link { mut holder D38Holder }\n\
+fn redirect(mut link D38Link, next D38Holder) -> int {\n link.holder = next\n 1\n}\n\
+fn D38Sink @inspect[T](delta int, tag T) -> int {\n @n + delta\n}\n\
+fn main() {\n\
+ ro first = D38Holder { sink: D38Sink { n: 10 } }\n\
+ ro next = D38Holder { sink: D38Sink { n: 20 } }\n\
+ mut link = D38Link { holder: first }\n\
+ ro n = link.holder.sink.inspect[int](redirect(link, next), 7)\n\
+ assert(n == 11, \"original holder\")\n\
+ println(n)\n}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    ro capture = c.find(" = ((link->holder)->sink);") ?? -1
+    ro inspect = c.find(" = novac_fn_inspect") ?? -1
+    ro redirect = c.find(" = novac_fn_redirect") ?? -1
+    assert(capture >= 0 && capture < redirect && redirect < inspect, c)
+    ro local = c[..capture].rfind(" _novac_l") ?? -1
+    assert(local >= 0, c)
+    ro saved = c[local + 1..capture]
+    assert(c[inspect..].contains("(${saved}, "), c)
+}
+
+test "D38 with a record constructor orders fluent mutation and a plain argument call" {
+    ro src = "type Config { n int }\ntype D38Sink value { mut n int }\n\
+fn make_tag() -> int => 7\n\
+fn D38Sink mut @prepare(cfg Config) -> @ {\n @n = 10\n}\n\
+fn D38Sink mut @set[T](n int, tag T) -> int {\n @n = n\n @n\n}\n\
+fn main() {\n\
+ mut recv = D38Sink { n: 0 }\n\
+ ro n = recv.prepare(Config { n: 1 }).set[int](make_tag(), 0)\n\
+ assert(recv.n == 7, \"mutation must reach recv\")\n\
+ println(n)\n}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    ro config = c.find("sizeof(Nova_Config)") ?? -1
+    ro capture = c.find(" = &((*novac_fn_prepare") ?? -1
+    ro tag = c.find(" = novac_fn_make_tag") ?? -1
+    ro call = c.find(" = novac_fn_set") ?? -1
+    assert(config >= 0 && config < capture && capture < tag && tag < call, c)
+    assert(c[call..].contains("((&(*_novac_l"), c)
+}
+
+
+fn assert_nested_receiver_order(c str) -> () {
+    ro body = emitted_definition(c, "nova_fn_main_impl")
+    ro loan = body.find("novac_fn_make_loan") ?? -1
+    ro prepare = body.find("novac_fn_prepare") ?? -1
+    ro cleanup = body.find("(void)(novac_fn_cleanup") ?? -1
+    ro inspect = body.find("novac_fn_inspect") ?? -1
+    assert(loan >= 0 && loan < prepare && prepare < cleanup && cleanup < inspect, c)
+    assert(cleanup == (body.rfind("(void)(novac_fn_cleanup") ?? -1), c)
+}
+
+test "D432: both initialized owners protect the body and unwind in reverse order" {
+    ro head = "${loan_failure_head()}fn work() Fail[CloseErr] -> () {\n consume a = open_loan(1)\n consume b = open_loan(2)\n"
+    for exit in []str.of("", "throw CloseErr { n: 0 }", "panic (\"body\")") {
+        ro (ds, c) = compile_to_c("${head} ${exit}\n}\nfn main() { work() }", loan_failure_decls())
+        assert(ds.len() == 0, messages(ds))
+        ro a = c.find(" = novac_fn_open_loan__nova_int__to_LoanFile(") ?? -1
+        ro b = c.rfind(" = novac_fn_open_loan__nova_int__to_LoanFile(") ?? -1
+        assert(a >= 0 && b > a, c)
+        assert(c[a..b].contains("nova_fail_push(_drop_") && c[b..].contains("nova_fail_push(_drop_"), c)
+        assert(c[b..].contains("novac_drop_suppress(_novac_drop_first, _novac_drop_later)") &&
+               c[b..].contains("novac_drop_resume(_novac_drop_first)"), c)
+        assert(c[b..].contains("_novac_drop_first->error_kind == NOVA_THROW_PANIC"), c)
+        if exit == "" {
+            ro first = c.find("(void)(novac_fn_cleanup") ?? -1
+            ro last = c.rfind("(void)(novac_fn_cleanup") ?? -1
+            assert(b < first && first < last, c)
+            assert(c[first..last].contains("(b,") && c[last..].contains("(a,"), c)
+        } else {
+            assert(!c.contains("(void)(novac_fn_cleanup"), c)
+        }
+    }
+}
+
+test "D476: a transferred value has no cleanup edge at its old owner" {
+    ro src = "${loan_failure_head()}export fn transfer() -> () {\n consume x = open_loan(1)\n x.finish()\n}\nfn main() { transfer() }"
+    ro (ds, c) = compile_to_c(src, loan_failure_decls())
+    assert(ds.len() == 0 && c.contains("novac_fn_finish") && !c.contains("nova_fail_push(_drop_"), messages(ds))
+}
+
+test "D476: returning from a later argument ends the earlier loan on both paths" {
+    mut decls = loan_failure_decls()
+    decls.push("module std.o\nexport type Option[T] enum Some(T) | None\n")
+    ro head = "${loan_failure_head()}fn combine_loan(x LoanFile, n int) -> int => x.n + n\n"
+    ro src = "${head}fn pick(n Option[int]) Fail[CloseErr] -> Option[int] {\n ro sum = combine_loan(open_loan(0), n?)\n Some(sum)\n}\nfn main() { println(pick(None) ?? 0) }"
+    ro (ds, c) = compile_to_c(src, decls)
+    assert(ds.len() == 0, messages(ds))
+    ro made = c.find(" = novac_fn_open_loan__nova_int__to_LoanFile(") ?? -1
+    ro early = c.find("(void)(novac_fn_cleanup") ?? -1
+    ro called = c.find(" = novac_fn_combine_loan__LoanFile__nova_int__to_nova_int(") ?? -1
+    ro normal = c.rfind("(void)(novac_fn_cleanup") ?? -1
+    assert(made >= 0 && made < early && early < called && called < normal, c)
+}
+
+test "D432: unhandled typed Fail reports the suppressed cleanup chain" {
+    ro runtime = embed_str("../../../compiler-codegen/nova_rt/effects.h")
+    ro start = runtime.find("static inline nova_unit nova_throw_typed_ex(") ?? -1
+    ro end = runtime.find("static inline nova_unit nova_throw_typed(") ?? -1
+    assert(start >= 0 && end > start, "typed throw entry points")
+    ro typed = runtime[start..end]
+    ro report = typed.find("nova_report_emit(NOVA_THROW_USER_TYPED") ?? -1
+    assert(report >= 0 && typed[report..].contains("nova_typeid_to_name(tid), suppressed)"), typed)
+    ro src = "${loan_failure_head()}fn main() Fail[CloseErr] {\n consume a = open_loan(1)\n throw CloseErr { n: 0 }\n}"
+    ro (ds, c) = compile_to_c(src, loan_failure_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("nova_throw_typed_ex(f->error_msg, f->error_user_payload, f->error_user_type_id, f->error_suppressed)"), c)
+}

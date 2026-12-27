@@ -131,7 +131,8 @@ fn key_fully_typed(key []ArgSpec) -> bool {
 /// The key is TYPED since E2-b3 M1, so the lookup narrows an overload set by
 /// the argument types and modes; what it cannot narrow is a real D84 tie,
 /// refused in the verdict below.
-fn Checker mut @record_method_callee(e Node, kids []Node, recv_t TyId, arg_row FnRow) -> () {
+fn Checker mut @record_method_callee(e Node, kids []Node, recv_t TyId, arg_row FnRow,
+            payload_expect TyId = no_ty()) -> () {
     if kids.len() < 3 {
         return
     } else {
@@ -145,7 +146,8 @@ fn Checker mut @record_method_callee(e Node, kids []Node, recv_t TyId, arg_row F
         Leaf(t) => {
             mut key = @method_call_key(kids, recv_t)
             @lift_callback_args(kids, 3, 1, arg_row, key)
-            ro exact = @local_method_lookup(kids[0], t.text, key)
+            ro direct = @local_method_lookup(kids[0], t.text, key)
+            ro exact = @method_by_result(t.text, key, direct, payload_expect)
             match exact {
                 FnUnknown => @judge_method_lookup(e, t, key, @method_view_lookup(t.text, key), true)
                 FnFound(_) | FnOverloaded(_) => @judge_method_lookup(e, t, key, exact, false)
@@ -436,6 +438,9 @@ fn Checker mut @judge_method_lookup(e Node, t Token, key []ArgSpec, found FnLook
                 @chan.record_callee(e.id_of(), CalleeTarget.CalleeFn(row), []TyId.new(),
                     if view { @coerced_slots(row, key) } else {
                             bind_slots(@ctx.fns.params, mfd.param_off, mfd.param_cnt, key) })
+                // A condition has no parent expression to request its type.
+                // Lowering a temporary loan still needs the decided return.
+                @record(e, mfd.ret_id)
             } else {
                 // A HANDED method of a PLAIN type (274.7 B1b-1, 2026-09-05): callable
                 // when the shell carries its symbol -- the very rule the generic
@@ -500,6 +505,12 @@ fn Checker mut @record_instance_method(e Node, t Token, row FnRow, key []ArgSpec
         None => return
         Some(v) => v
     }
+    @record_method_instance(e, t, row, key, ids)
+}
+
+/// Validate and record a method with its ordered type arguments.
+fn Checker mut @record_method_instance(e Node, t Token, row FnRow, key []ArgSpec, ids []TyId) -> () {
+    ro kids = branch_children(e)
     // THE BOUND AS A FILTER, the free call's door (check/bounds.nv): a generic
     // method's own parameter may carry one (`@add[U Sizer]`, D122).
     // SILENT-OK: the door refused the unmet bound by name.
@@ -562,12 +573,9 @@ fn Checker mut @record_instance_method(e Node, t Token, row FnRow, key []ArgSpec
     @record(e, ret)
 }
 
-/// `Sum.Variant(x)`. Lifted out of `@type_expr` on 2026-09-15 when exprs.nv passed the
-/// 1000-line limit (274, decision 12); moved again 2026-09-21 from `calls.nv`, which
-/// crossed the same limit -- to its own sibling file, matching this file's own header:
-/// "calls.nv is its sibling for a FREE call, and the split is the language's own". The
-/// cut is by SUBJECT, not by size: a method call's home is this file.
-fn Checker mut @type_method_call(e Node) -> () {
+/// Resolve an ordinary or explicitly specialized method.
+fn Checker mut @type_method_call(e Node, explicit bool = false, written []TyId = [],
+                                        payload_expect TyId = no_ty()) -> () {
     ro kids = branch_children(e)
     ro end = kids.len()
     if end < 3 {
@@ -583,41 +591,8 @@ fn Checker mut @type_method_call(e Node) -> () {
     // refuse it as unknown and say nothing about types (registry #1150).
     // Module functions and callable fields both consume the free-call shape.
     ro call = kids[2..end]
-    // SILENT-OK: qualified_call recorded the free target or rejected the call.
-    if @qualified_call(e, kids, call) { return }
-    if @report_if_path_head_unknown(kids) { return }
-    // AN EFFECT-OPERATION CALL is judged BEFORE the variant door below:
-    // `Fs.read("p")` wears this shape with an EFFECT name as its head, and
-    // the variant judge would name a non-sum head ("not one of its
-    // variants") instead of asking the effect schema. Measured 2026-09-23:
-    // without this door the call refused as "no such method" (walk) or as
-    // a non-sum variant head (typing), while the oracle types it green.
-    if @type_effect_op_call(e, kids) {
-        // SILENT-OK: the door DECIDED -- it recorded the call's type, or
-        // refused by name (unknown operation, arity, an argument's type).
-        // The variant and ordinary-method paths below answer questions
-        // this shape does not ask.
-        return
-    } else {
-        // The head is no effect: an ordinary call, judged below.
-    }
-    // A STATIC method of a type (`RawMem.alloc(n)`, 274.11 E.10 step 4c-2)
-    // wears the same spelling as a qualified variant: asked first, and it
-    // answers false for a head that has no static method of this name.
-    if @type_static_call(e, kids) {
-        // SILENT-OK: the door DECIDED -- it recorded the call or refused it by name.
-        return
-    } else {
-        // No static method of this name: the variant door below.
-    }
-    if @judge_type_head_variant(e, kids, 3) {
-        // SILENT-OK: the door DECIDED -- it recorded the construction and
-        // its type, or refused the shape. Nothing is left for the method
-        // path to say about this node.
-        return
-    } else {
-        // Not a variant construction: an ordinary method call, judged below.
-    }
+    // SILENT-OK: the special call recorded its result or refused it.
+    if !explicit && @type_special_method_call(e, kids, call) { return }
     // ARGUMENTS FIRST -- the free-call rule of 2026-08-21, arriving here
     // with the typed method key (E2-b3 M1). The key of a call IS its
     // argument types, and the walk is what VERIFIES each argument before
@@ -632,17 +607,32 @@ fn Checker mut @type_method_call(e Node) -> () {
     @value_expect = no_ty()
     ro rmark = @out.len()
     @type_expr(kids[0])
-    // Parameter zero is the receiver. Keep earlier deductions separate
-    // so only later closures see them as an expected signature.
-    if @out.len() == rmark && @callable_member(e, kids, call) {
+    if !explicit && @out.len() == rmark && @callable_member(e, kids, call) {
         // SILENT-OK: the typed member recorded or refused a local or handler call.
         @value_expect = saved_expect
         return
     }
     mut shape = []ArgSpec.new()
-    ro arg_row = @method_arg_row(kids, rmark, shape)
-    ro pre = @method_ids(arg_row, saved_expect, shape)
-    mut closure_ids = @method_ids(arg_row, saved_expect, shape)
+    ro ordinary_row = @method_arg_row(kids, rmark, shape)
+    mut arg_row = ordinary_row
+    mut heap_places = false
+    mut pretyped = []int.new()
+    if explicit {
+        ro (selected, uses_heap) = @select_explicit_method(e, kids, shape, written, saved_expect,
+            payload_expect, ordinary_row, pretyped, rmark)
+        arg_row = selected
+        heap_places = uses_heap
+        if raw_row(arg_row) < 0 {
+            // SILENT-OK: selection reported the failed specialization.
+            @value_expect = saved_expect
+            return
+        }
+    }
+    ro pre = if !explicit { @method_ids(arg_row, saved_expect, shape) }
+        else if @ctx.fns.rows[raw_row(arg_row)].tparam_cnt > 0 { written }
+        else { []TyId.new() }
+    mut closure_ids = []TyId.new()
+    closure_ids.append(pre)
     mut argi = 1
     mut i = 0
     for c in kids {
@@ -652,7 +642,8 @@ fn Checker mut @type_method_call(e Node) -> () {
             // typed like a positional one (registry 1630), and binds by name:
             // no positional expectation (part 7 of p274-carina-k1).
             ro ae = arg_expr_of(c)
-            if ae.kind_of() == NodeKind.ClosureLit && c.kind_of() != NodeKind.NamedArg {
+            ro slot = if c.kind_of() == NodeKind.NamedArg { @named_arg_slot(arg_row, shape, argi) } else { argi }
+            if ae.kind_of() == NodeKind.ClosureLit && (explicit || c.kind_of() != NodeKind.NamedArg) {
                 // THE CLOSURE-ARGUMENT DOOR (E.11, D22 context 1): the literal
                 // takes its signature from the callee's fn-typed parameter, the
                 // receiver fixing its slots and the body's return the fresh one.
@@ -663,7 +654,7 @@ fn Checker mut @type_method_call(e Node) -> () {
                     // at all (the branch below). Silence so far is what makes
                     // the read legal.
                     ro closure_recv = type_of(kids[0], @ctx, @scope, @chan)
-                    @type_closure_arg(ae, arg_row, argi, closure_recv, closure_ids)
+                    @type_closure_arg(ae, arg_row, slot, closure_recv, closure_ids)
                 } else {
                     // A prior refusal (the receiver, an earlier argument): the
                     // walk spoke; a second word would be the second death.
@@ -672,8 +663,13 @@ fn Checker mut @type_method_call(e Node) -> () {
                 i += 1
                 continue
             }
-            ro slot = if c.kind_of() == NodeKind.NamedArg { @named_arg_slot(arg_row, shape, argi) } else { argi }
-            @type_arg_expecting(ae, @param_expect(arg_row, slot, pre))
+            ro want = @method_param_expect(arg_row, slot, pre, explicit)
+            // Independent arguments were checked during overload selection.
+            if !pretyped.contains(i) {
+                @type_arg_expecting(ae, want)
+            } else {
+                // Reuse the earlier channel entry.
+            }
             @fix_slots_by_arg(arg_row, slot, ae, closure_ids, before)
             argi += 1
         } else if i > 2 && is_arg_node(c) {
@@ -715,7 +711,7 @@ fn Checker mut @type_method_call(e Node) -> () {
         }
         // A RAW POINTER's method is no row of anyone's: D216's methods are the
         // language's own (unsafe.nv, 274.11 E.10 step 3c).
-        if @ctx.tys.kind_of(recv_t) == TypeKind.TkPtr {
+        if !explicit && @ctx.tys.kind_of(recv_t) == TypeKind.TkPtr {
             @type_ptr_method(e, kids, recv_t)
             // SILENT-OK: the pointer door DECIDED -- it recorded the call's type or refused it by name.
             return
@@ -728,7 +724,11 @@ fn Checker mut @type_method_call(e Node) -> () {
         // the receiver's type. That is two answers to one question, the
         // shape plan 196 exists to remove, and it is why the mangling door
         // had to be two doors. Same lookup door the diagnostics use.
-        @record_method_callee(e, kids, recv_t, arg_row)
+        if explicit {
+            @record_explicit_method(e, kids, recv_t, arg_row, pre, heap_places)
+        } else {
+            @record_method_callee(e, kids, recv_t, arg_row, payload_expect: payload_expect)
+        }
         // D227 rule 2: a bare literal argument now takes the type of the
         // parameter the binding gave it (and rule 3 judges its range).
         @adapt_literal_args(e, kids, 3, 1)

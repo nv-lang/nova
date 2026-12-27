@@ -24,6 +24,7 @@
 
 module novac.check
 
+import ../sem.{resolved_call_form}
 import ../lex.{Token, TokenKind}
 import ../tree.{Node, NodeKind, BinOp, bin_op_of, un_op_of, raw_node}
 import ../diag.{ice}
@@ -190,8 +191,14 @@ fn Checker @display_row_of(key []ArgSpec) -> Option[FnRow] {
 }
 
 /// One expression: record what the emitter asks about, walk what it emits.
-fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false, argument bool = false) -> () {
+fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false, argument bool = false,
+                                 payload_expect TyId = no_ty()) -> () {
     ro k = e.kind_of()
+    if k == NodeKind.Call || k == NodeKind.MethodCall {
+        @save_cleanup_scope(e)
+    } else {
+        // Only calls introduce argument loans.
+    }
     if k == NodeKind.Try {
         // D85: `a?` returns, `a!!` throws. Both expose the payload.
         @type_try(e)
@@ -713,11 +720,11 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
             Branch { .. } => {}
         }
     } else if k == NodeKind.MethodCall {
-        @type_method_call(e)
+        @type_method_call(e, payload_expect: payload_expect)
         @judge_resolved_call(e)
     } else if k == NodeKind.Call {
-        @type_free_call(e)
-        @judge_resolved_call(e)
+        @type_free_call(e, payload_expect: payload_expect)
+        @judge_resolved_call(resolved_call_form(e, @chan))
     } else if k == NodeKind.AddrOf {
         @type_addr_of(e)
     } else if k == NodeKind.PtrTarget {
@@ -770,7 +777,7 @@ fn Checker mut @type_expr(e Node, result_slot bool = false, writing bool = false
             // Carry the parameter expectation through the entire group.
             @type_arg_expecting(kids[1], @value_expect)
         } else {
-            @type_expr(kids[1])
+            @type_expr(kids[1], payload_expect: payload_expect)
         }
         // The mark, not the file's count: a refusal in an EARLIER declaration
         // used to stop this walk too, and `@type_bind` then skipped its
@@ -947,6 +954,11 @@ fn Checker mut @record(n Node, t TyId) -> () {
         @chan.retype_constant(n.id_of(), t, @ctx.prims.int_id)
         return
     }
+    if is_kind_of(@consume_kinds, t) {
+        @save_cleanup_scope(n)
+    } else {
+        // Ordinary types have no cleanup effect.
+    }
     @chan.record_type(n.id_of(), t)
 }
 
@@ -969,29 +981,4 @@ fn Checker mut @field_under(owner TyId, ft TyId) -> TyId {
 fn Checker @field_owner(owner TyId) -> TyId {
     if !is_ty(owner) || @ctx.tys.kind_of(owner) != TypeKind.TkApp { return owner }
     decl_of_ty(@ctx, owner).ty_id
-}
-
-/// A missing guard rejects the access, but does not erase the declared
-/// element type. Keep it for checking dependent projections and patterns
-/// so a single guard failure does not invent missing fields (D446, D411).
-fn Checker mut @judge_projection(e Node, owner TyId, t Token, writing bool) -> () {
-    ro base = @field_owner(owner)
-    ro row = @fres.field_row_of(@ctx.fields, base, t.text)
-    if !is_frow(row) {
-        @refuse(t, "unknown field: this type has no field with this name")
-        return
-    }
-    if @ctx.fields.rows[raw_frow(row)].guard {
-        @note_guard_use(e, row, t, writing)
-    } else {
-        ro action = if writing { "E_PRIV_FIELD_WRITE" } else { "E_PRIV_FIELD_READ" }
-        ro denial = @field_denial(owner, t.text, action)
-        if denial != "" {
-            @reject(t, denial)
-            return
-        }
-    }
-    @chan.projection_rows[raw_node(e.id_of())] = row
-    @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, t.text)
-    @record(e, @field_under(owner, @ctx.fields.rows[raw_frow(row)].type_id))
 }

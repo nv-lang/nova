@@ -20,7 +20,8 @@ module novac.check
 import ../tree.{Node, NodeKind, is_node}
 import ../sem.{branch_children, expr_leaf_name, ty_source_name, leaf_kind, is_coalesce_return}
 import ../sem.{match_scrutinee_at, iflet_body_at, iflet_else_at, arm_body_at, loop_ctl_is_break}
-import ../builtins.{is_true_literal}
+import ../builtins.{is_true_literal, FAIL_EFFECT}
+import ../sem.{first_ident_of}
 import ../lex.{TokenKind}
 import ../sem.{pattern_mode_word, is_frow}
 
@@ -75,28 +76,12 @@ fn Checker mut @flow_exit(mut fl ConsumeFlow, mark int, at Node, exit str) -> ()
 /// tail, the value of an arm, an argument, an operand (registry #1762: until then only
 /// a statement typed `never` was seen) -- is an EXIT POINT (D133: "`panic` / `expr!!` /
 /// `expr?` / unwinding-paths"): what is owned there is judged as at a `return`, and the
-/// path ends. Its outcome is a panic, and no cleanup is placed on that path (D432): an
-/// affine value still owned, or a D476 temporary of the call it stands in, is refused by
-/// name; so is one left inside a `with`, a `spawn`, a handler or an assignment while a
-/// value is owned (it leaves their body first, which this step does not follow).
+/// path ends. Unwinding frames run the live cleanups.
 fn Checker mut @flow_diverge(e Node, mut fl ConsumeFlow) -> () {
     if fl.stopped { return }
     if fl.depth > 0 && @flow_any_live(fl) {
         @flow_stop(e, "left by a diverging call inside a `with`, a `spawn`, a handler or an assignment while one is tracked", fl)
         return
-    } else if fl.scope_ok && @chan.cleanup_first(fl.scope_call.id_of()) >= 0 {
-        @flow_stop(e, "left by a diverging call while a D476 temporary of the same call is alive (the Panic outcome, D432)", fl)
-        return
-    } else {
-        // No body of another kind to leave first, no temporary: the owned values below.
-    }
-    for i in 0..fl.owned_ty.len() {
-        if fl.auto_at[i] >= 0 && fl.state[i].status != VarState.VsConsumed {
-            @flow_stop(e, "left by a diverging call before its `@cleanup` (the Panic outcome, D432)", fl)
-            return
-        } else {
-            continue
-        }
     }
     @flow_exit(fl, 0, e, "this diverging call")
     fl.dead = true
@@ -273,8 +258,6 @@ fn Checker mut @flow_coalesce_return(e Node, kids []Node, mut fl ConsumeFlow) ->
     }
     if fl.depth > 0 && @flow_any_live(fl) {
         @flow_stop(e, "left early by a `?? return` inside a `with`, a `spawn` or a handler", fl)
-    } else if fl.scope_ok && @chan.cleanup_first(fl.scope_call.id_of()) >= 0 {
-        @flow_stop(e, "left early by a `?? return` while a D476 temporary of the same call is alive", fl)
     } else {
         @flow_exit(fl, 0, e, "this `?? return`")
     }
@@ -667,7 +650,7 @@ fn Checker mut @flow_nested(n Node, mut fl ConsumeFlow, carried bool) -> () {
             continue
         }
         if n.kind_of() == NodeKind.WithStmt && !carried && c.kind_of() == NodeKind.Block &&
-            @with_returns_normally(kids) {
+            @with_cleanup_boundary(kids) {
             // D432: cleanup belongs to the body, before the enclosing slots are restored.
             // A move from outside the body still crosses a handler boundary.
             ro parent = fl.enter_child(fl.owned_ty.len())
@@ -722,16 +705,51 @@ fn has_cancel_arg(kids []Node) -> bool {
     return false
 }
 
-/// D61/D87: each installed handler must have a proven never interrupt type.
-/// A Fail arm or an unknown handler cannot promise normal block cleanup.
-fn Checker @with_returns_normally(kids []Node) -> bool {
+/// Fail dispatch is delayed by armed resources. Other handlers still
+/// require a never interrupt type because they can bypass the fail stack.
+fn Checker @with_cleanup_boundary(kids []Node) -> bool {
     mut found = false
     for i in 1..kids.len() - 1 {
         if kids[i].kind_of() != NodeKind.EffectItem { continue }
         if i + 2 >= kids.len() - 1 || !is_node(kids[i + 2].id_of()) { return false }
+        if first_ident_of(kids[i]) == FAIL_EFFECT {
+            found = true
+            continue
+        }
         ro handler = @tail_type_of(kids[i + 2], TypeRead.Recorded)
         if @handler_irt(handler) != @ctx.prims.never_id { return false }
         found = true
     }
     found
+}
+
+/// Ownership follows grouped expressions. Only the receiver scope also
+/// follows projections to the enclosing fluent call.
+fn flow_origin(e Node, projections bool = false) -> ro Node {
+    if e.kind_of() == NodeKind.Paren { return flow_origin(branch_children(e)[1], projections: projections) }
+    if projections && e.kind_of() == NodeKind.FieldAccess {
+        return flow_origin(branch_children(e)[0], projections: true)
+    }
+    return e
+}
+
+/// D476 s2: a receiver call finishes its loans before the next argument.
+/// Follow field projections to the fluent call that supplies their storage.
+fn Checker mut @flow_scoped_receiver(e Node, mut fl ConsumeFlow, moved bool) -> () {
+    ro outer = fl.scope_call
+    ro site = fl.receiver_site
+    ro recv = flow_origin(e)
+    ro source = flow_origin(recv, projections: true)
+    // A transfer through the receiver does not transfer the call's other loans.
+    ro fluent = @answers_receiver(source)
+    flow_open_scope(if fluent { source } else { recv }, fl)
+    if fluent {
+        fl.receiver_site = site
+    } else {
+        // A new receiver owns the scope opened for this call.
+    }
+    @flow_expr(recv, fl, moved)
+    fl.receiver_site = site
+    fl.scope_call = outer
+    fl.scope_ok = true
 }

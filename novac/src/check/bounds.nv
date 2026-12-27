@@ -14,13 +14,13 @@
 module novac.check
 
 import ../tree.{Node, NodeKind}
-import ../sem.{leaf_text, leaf_kind}
+import ../sem.{leaf_text, leaf_kind, branch_children, tparam_slot}
 import ../lex.{TokenKind}
 import ../sem.{FnRow, raw_row, ty_source_name}
 import ../types.{TyId, is_ty, no_ty}
 import ../sem.{ArgSpec, slot_binding_in}
 import ../builtins.{TypeKind, DESERIALIZE_PROTO}
-import ../sem.{module_dotted, synthesis_gate}
+import ../sem.{module_dotted, synthesis_gate, ProtoDef, ProtoSig}
 import ../resolve.{missing_sig_of}
 
 /// Does every bound of `row`'s type parameters hold for the substitution
@@ -33,25 +33,100 @@ import ../resolve.{missing_sig_of}
 /// ("`Plain` is missing: size() -> int"): a refusal that names only the bound
 /// leaves the reader to guess which requirement failed.
 fn Checker mut @bounds_hold(kids []Node, row FnRow, ids []TyId) -> bool {
-    ro fd = @ctx.fns.rows[raw_row(row)]
-    for slot in 0..fd.tparam_cnt {
-        if slot >= ids.len() { break }
-        ro bound = @ctx.fns.tbounds[fd.tparam_off + slot]
-        if bound == "" { continue }
-        ro missing = @bound_gap(row, ids[slot], bound)
-        if Some(missing) = missing {
-            ro tp = @ctx.fns.tparams[fd.tparam_off + slot]
-            @reject_first_leaf_of(kids, unmet_bound_msg(ty_source_name(@ctx, ids[slot]), bound, fd.name, tp, missing))
-            return false
-        } else {
-            // The contract is met on this slot; the next one decides.
-        }
+    if Some(reason) = @call_bound_gap(row, ids) {
+        @reject_first_leaf_of(kids, reason)
+        return false
     }
     true
 }
 
+/// D464 probes must not publish diagnostics for discarded overloads.
+fn Checker mut @call_bound_gap(row FnRow, ids []TyId) -> Option[str] {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    mut has_bound = false
+    for slot in 0..fd.tparam_cnt {
+        if slot >= ids.len() { break }
+        ro bound = @ctx.fns.tbounds[fd.tparam_off + slot]
+        if bound == "" { continue }
+        has_bound = true
+        ro missing = @bound_gap(row, ids[slot], bound)
+        if Some(missing) = missing {
+            ro tp = @ctx.fns.tparams[fd.tparam_off + slot]
+            return Some(unmet_bound_msg(ty_source_name(@ctx, ids[slot]), bound, fd.name, tp, missing))
+        } else {
+            // The contract is met on this slot; the next one decides.
+        }
+    }
+    if fd.has_recv && has_bound { return @additional_method_gap(row, ids) }
+    None
+}
+
+/// The registry stores the first bound of each parameter. Read the
+/// remaining protocols from the selected method's declaration.
+fn Checker mut @additional_method_gap(row FnRow, ids []TyId) -> Option[str] {
+    if Some(decl) = @ctx.handed.decl_of(row) {
+        return @method_bound_terms_gap(row, ids, decl)
+    }
+    if Some(decl) = @impl_method_decl(raw_row(row)) {
+        return @method_bound_terms_gap(row, ids, decl)
+    }
+    None
+}
+
+/// Check each additional protocol on the declared method parameters.
+fn Checker mut @method_bound_terms_gap(row FnRow, ids []TyId, decl Node) -> Option[str] {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    ro params = @row_type_params(row)
+    for child in branch_children(decl) {
+        if child.kind_of() != NodeKind.Generics { continue }
+        mut first = true
+        mut extra = false
+        mut slot = -1
+        for term in branch_children(child) {
+            ro k = leaf_kind(term)
+            if k == TokenKind.Comma {
+                first = true
+                extra = false
+                slot = -1
+            } else if k == TokenKind.Plus {
+                extra = true
+            } else if k == TokenKind.Ident && first {
+                slot = tparam_slot(leaf_text(term), params) ?? -1
+                first = false
+            } else if k == TokenKind.Ident && extra && slot >= 0 && slot < ids.len() {
+                ro bound = leaf_text(term)
+                if Some(missing) = @bound_gap(row, ids[slot], bound, additional: true) {
+                    return Some(unmet_bound_msg(ty_source_name(@ctx, ids[slot]),
+                        bound, fd.name, params[slot], missing))
+                }
+                extra = false
+            }
+        }
+    }
+    None
+}
+
+/// A static requirement has an owner but no receiver slot. Check the
+/// whole contract, including any instance requirements, with D186's
+/// substitution of Self and its callback and effect checks.
+fn Checker mut @bound_signature_present(pd ProtoDef, sig ProtoSig, t TyId) -> bool {
+    mut row = @res.first_row_of(sig.name)
+    while raw_row(row) >= 0 {
+        ro candidate = row
+        row = @res.next_row_of(row)
+        ro fd = @ctx.fns.rows[raw_row(candidate)]
+        if fd.target_state(@ctx.target_os) != 1 { continue }
+        if @sig_gap(fd, sig, t, []TyId.new()).is_some() { continue }
+        ro decl = if Some(d) = @ctx.handed.decl_of(candidate) { d } else {
+            if Some(d) = @impl_method_decl(raw_row(candidate)) { d } else { continue }
+        }
+        if @impl_effect_gap(pd, sig, decl, []Node.new(), pd.name) == "" { return true }
+    }
+    false
+}
+
 /// Resolve the callee's bound before selecting the Deserialize check.
-fn Checker mut @bound_gap(row FnRow, t TyId, bound str) -> Option[str] {
+fn Checker mut @bound_gap(row FnRow, t TyId, bound str, additional bool = false) -> Option[str] {
     ro tree = @ctx.handed.tree_of(row)
     ro home = if tree < 0 { @ctx.module_path } else { module_dotted(@ctx.handed.files[tree]) }
     ro local = if tree < 0 { @ctx.protos.def_of(bound, None, own_only: true) } else { None }
@@ -59,6 +134,21 @@ fn Checker mut @bound_gap(row FnRow, t TyId, bound str) -> Option[str] {
     ro selected = if own.is_some() { own } else { @ctx.protos.def_of(bound, None, site: tree + 1) }
     ro resolved = if selected.is_some() { selected } else { @ctx.protos.def_of(bound, None, implicit: true) }
     if Some(pd) = resolved {
+        // Keep the dedicated serde synthesis rules below.
+        if pd.name != DESERIALIZE_PROTO && bound != DESERIALIZE_PROTO {
+            mut full_check = additional
+            for i in pd.sig_off..(pd.sig_off + pd.sig_cnt) {
+                if full_check { break }
+                full_check = @ctx.protos.sigs[i].is_static
+            }
+            if full_check {
+                for j in pd.sig_off..(pd.sig_off + pd.sig_cnt) {
+                    ro sig = @ctx.protos.sigs[j]
+                    if !@bound_signature_present(pd, sig, t) { return Some(sig.name) }
+                }
+                return None
+            }
+        }
         if pd.name == "Deserializer" || (pd.name != bound && pd.name != DESERIALIZE_PROTO) {
             return missing_sig_of(@ctx, @res, t, pd.name, contract_home: pd.home, local: pd.home == "")
         }
@@ -70,7 +160,7 @@ fn Checker mut @bound_gap(row FnRow, t TyId, bound str) -> Option[str] {
             }
             return missing_sig_of(@ctx, @res, t, pd.name, contract_home: pd.home, local: pd.home == "")
         }
-    } else if bound == DESERIALIZE_PROTO { return Some(bound) }
+    } else if additional || bound == DESERIALIZE_PROTO { return Some(bound) }
     missing_sig_of(@ctx, @res, t, bound)
 }
 

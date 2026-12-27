@@ -40,7 +40,7 @@ import ../sem.{branch_children, leaf_text, vec_op_c}
 import ../sem.{is_unit_ty}
 import ../types.{is_ty}
 import ../lower.{IfCtx, LoopHead, Cond, Fn, Stmt, BlockId, SwitchTerm, no_block, raw_block}
-import ../lower.{HandlerSwap, CleanupCall, Local, raw_local}
+import ../lower.{HandlerSwap, CleanupCall, ExitOutcome, Local, raw_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
 import ../sem.{c_type, effect_slot_c, effect_vtable_c, is_any_ty, is_int_prim, c_is_pointer}
@@ -198,6 +198,37 @@ fn Emitter mut @print_loop_head(head LoopHead) -> () {
 // then ONE walk over what it returned.
 /// Prints a finished body: one walk over the graph `finish` returned.
 fn Emitter mut @print_body(f Fn) -> () {
+    // Parameter and capture obligations start at entry. Exit lists are
+    // innermost first, so register their common suffix in reverse.
+    mut incoming = []CleanupCall.new()
+    for block in f.blocks {
+        for stmt in block.stmts {
+            if Cleanup(c) = stmt {
+                if raw_local(c.local) >= 0 { continue }
+                mut seen = false
+                for old in incoming {
+                    if old.name == c.name {
+                        seen = true
+                        break
+                    }
+                }
+                if !seen {
+                    incoming.push(c)
+                } else {
+                    // The first use already registered this parameter.
+                }
+            } else {
+                continue
+            }
+        }
+    }
+    mut at = incoming.len()
+    while at > 0 {
+        at -= 1
+        ro c = incoming[at]
+        @emit_cleanup(CleanupCall { arm: true, local: c.local, name: c.name, row: c.row,
+                                    gone: c.gone, outcome: ExitOutcome.NormalExit })
+    }
     ro bindings = @lo.ir.source_bindings
     ro parameters = @lo.ir.source_parameters
     @lo.ir.source_bindings = f.source_bindings
@@ -213,6 +244,16 @@ fn Emitter mut @print_body(f Fn) -> () {
         printed.push(false)
     }
     @print_chain(f, BlockId(0), no_block(), false, printed)
+    // Frame aliases are local to the generated callable, including early exits.
+    for block in f.blocks {
+        for stmt in block.stmts {
+            if PushFrame(scope) = stmt {
+                @body.append("#undef _novac_f${scope.frame}\n")
+            } else if PushFailFrame(id) = stmt {
+                @body.append("#undef _novac_wff${id}\n")
+            } else { continue }
+        }
+    }
     @lo.ir.source_bindings = bindings
     @lo.ir.source_parameters = parameters
 }
@@ -562,6 +603,7 @@ fn Emitter mut @emit_cleanup(c CleanupCall) -> () {
     }
     ro outcome_t = @ctx.ty_of_name(SCOPE_OUTCOME_TYPE) ?? no_ty()
     ro arg = match c.outcome {
+        RaisedExit => return
         NormalExit => {
             ro success = variant_named_in(@ctx, SCOPE_OUTCOME_SUCCESS, outcome_t)
             assert(raw_vrow(success) >= 0, "emit: an auto-cleanup reached the emitter with no `ScopeOutcome.Success` to pass")
@@ -584,7 +626,17 @@ fn Emitter mut @emit_cleanup(c CleanupCall) -> () {
         ro fd = @ctx.fns.rows[raw_row(c.row)]
         c_overload_symbol(@ctx, c.row, @ctx.fns.params[fd.param_off].type_id, []TyId.new())
     }
-    @body.append("    ${guard}(void)(${sym}(${recv}, ${arg}));\n")
+    ro key = if raw_local(c.gone) >= 0 { @lo.ir.decl_of(c.gone).name } else if raw_local(c.local) >= 0 {
+        "temp${raw_local(c.local)}"
+    } else { "param_${c_ident(c.name)}" }
+    ro frame = "_drop_${key}"
+    if c.arm {
+        ro failure = variant_named_in(@ctx, SCOPE_OUTCOME_FAILURE, outcome_t)
+        ro pan = variant_named_in(@ctx, "Panic", outcome_t)
+        @emit_drop_arm(frame, sym, recv, c_maker(@ctx, failure), c_maker(@ctx, pan))
+        return
+    }
+    @body.append("    ${guard}{ novac_drop_unlink(${frame}); (void)(${sym}(${recv}, ${arg})); }\n")
 }
 
 /// The C that boxes the value of the local `name`, of type `t`, into `any` (D53):
@@ -718,12 +770,20 @@ fn Emitter mut @fail_e_nominal_tid_c(t TyId) -> str {
     }
 }
 
+/// Runtime dispatch writes into both frames between setjmp and longjmp.
+/// Keep only a fixed pointer automatic. The lvalue alias preserves the
+/// runtime frame ABI at pushes, owner links and both landing pads.
+fn Emitter mut @emit_frame_storage(ty str, name str) -> () {
+    @body.append("    struct { ${ty} ${name}; } *const ${name}_storage = nova_alloc(sizeof(*${name}_storage));\n")
+    @body.append("#define ${name} (${name}_storage->${name})\n")
+}
+
 /// The `with Fail`'s fail frame (registry 221.1 No.2052): declared, pushed, and the
 /// active scope saved beside it -- the oracle's `_nv_tmp = _nova_active_scope` that its
 /// exit puts back (a longjmp out of a nested scope skips that scope's own restore).
 fn Emitter mut @emit_push_fail_frame(f int) -> () {
     @body.append("    NovaFiberQueue* _novac_wsq${f} = _nova_active_scope;\n")
-    @body.append("    NovaFailFrame _novac_wff${f};\n")
+    @emit_frame_storage("NovaFailFrame", "_novac_wff${f}")
     @body.append("    nova_fail_push(&_novac_wff${f});\n")
 }
 
@@ -773,7 +833,7 @@ fn Emitter mut @emit_landed(frame int, dest Local) -> () {
 /// The `with`'s interrupt frame, declared and pushed (the runtime's frame
 /// type and stack -- interop, as the oracle installs one on every `with`).
 fn Emitter mut @emit_push_frame(f int, swaps []HandlerSwap) -> () {
-    @body.append("    NovaInterruptFrame _novac_f${f};\n")
+    @emit_frame_storage("NovaInterruptFrame", "_novac_f${f}")
     @body.append("    nova_interrupt_push(&_novac_f${f});\n")
     // The pointer slot starts empty: a reader of it tests NULL, never garbage.
     @body.append("    _novac_f${f}.value_ptr = NULL;\n")

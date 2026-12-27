@@ -2252,7 +2252,7 @@ static inline nova_unit nova_throw_typed_ex(nova_str msg_repr,
     /* No fail-frame at all — abort с diagnostic. */
     fflush(stdout);
     nova_report_emit(NOVA_THROW_USER_TYPED, "nova: unhandled typed Fail ", msg_repr,
-                     nova_typeid_to_name(tid), NULL);  /* D462 */
+                     nova_typeid_to_name(tid), suppressed);  /* D462 */
     nova_exit_program_error();  /* №436: ошибка ПРОГРАММЫ — управляемый выход, не авария */
     return NOVA_UNIT;  /* unreachable */
 }

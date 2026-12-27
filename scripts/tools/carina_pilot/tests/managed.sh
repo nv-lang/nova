@@ -30,6 +30,7 @@ tell)
     if [[ $scenario == transport ]]; then exit 1; fi
     mkdir "$root/run"
     echo progress > "$root/operator.log"
+    printf '[06:39:03] attempt\t1\n[06:39:03] result_code\t1\n[06:39:03] next\tReplan\n' >> "$root/operator.log"
     printf "[06:01:02] Проверка оператора\n" >> "$root/operator.log"
     printf "[07:08:09] [1/2 · 3] Проверяю пример\n[1/0 · 0] Проверяю партию\n" > "$root/run/progress"
     printf '[08:15:05] [1/1 · 2] Возвращаю правку с замечаниями: P18 PostgreSQL\n[08:15:07] [1/1 · 2] author thr_a: P18 PostgreSQL\n[08:15:07] [1/1 · 2] Жду результат автора: P18 PostgreSQL\n[08:16:00] [1/1 · 2] Начинаю независимое ревью: P18 PostgreSQL\n[08:16:01] [1/1 · 2] reviewer thr_b: P18 PostgreSQL\n' >> "$root/run/progress"

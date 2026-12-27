@@ -103,7 +103,7 @@ fn Emitter @closure_number(lit Node) -> int {
 /// The closure's parameter NAMES -- the Ident leaves before the body (`_`
 /// lexes as an Ident). The body is the LAST child, never a parameter; the
 /// `||` form (ONE PipePipe leaf) has none. Allocates, so it lives here and not
-/// beside the typist's `#realtime` counter (`closure_param_count`, sem).
+/// beside the typist's `#realtime` counter (`closure_param_count`, check).
 fn closure_param_names(lit Node) -> []str {
     mut out = []str.new()
     if lit.kind_of() != NodeKind.ClosureLit { return out }
@@ -141,6 +141,7 @@ fn closure_c_param(pname str, i int) -> str =>
 /// closure singletons the shell calls through (the oracle's shape). A capturing
 /// literal gets only the context typedef: its env is built where it stands.
 fn Emitter mut @emit_closure_protos() -> () {
+    @emit_cleanup_support()
     for n in 0..@closures.len() {
         ro lit = @closures[n]
         ro sig = @out.type_of(lit.id_of())

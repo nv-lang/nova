@@ -172,7 +172,7 @@ export fn row_returns_recv_ref(ctx Ctx, row FnRow) -> bool {
 /// (`row_returns_recv_ref`)? Such a call is a PLACE: the lowering does not
 /// spill it as a receiver, and the printer reads through the pointer.
 export fn call_returns_recv_ref(ctx Ctx, out CheckOut, e Node) -> bool {
-    if e.kind_of() != NodeKind.MethodCall || !out.has_callee(e.id_of()) { return false }
+    if resolved_call_form(e, out).kind_of() != NodeKind.MethodCall || !out.has_callee(e.id_of()) { return false }
     match out.callee_of(e.id_of()).target {
         CalleeFn(r) => row_returns_recv_ref(ctx, r)
         // A local fn callee (door A) is recorded on free calls only; a type

@@ -64,23 +64,6 @@ mode=${PILOT_MODE:-continuous}
 trap 'echo "Pilot остановлен. Уже выданная работа продолжится в чате."; exit 0' INT TERM
 declare -A seen=()
 # Display a complete decision once. The raw protocol remains in run/decision.
-show_decision() {
-    local file=$1
-    TZ=Europe/Moscow awk -F "\t" -v t="$(stat -c %Y "$file")" -v plan="$root/run/plan" '
-        NF==2 { field[$1]=$2; next }
-        NF==1 && length { message=$0 }
-        END {
-            stamp=strftime("[%H:%M:%S]",t)
-            slot=field["slot"]
-            if (slot ~ /^[1-9][0-9]*$/ && field["total"] ~ /^[1-9][0-9]*$/) {
-                titlefile=plan "/" slot ".title"
-                if ((getline title < titlefile)>0)
-                    print stamp, "Задача", slot, "из", field["total"], "—", title
-                close(titlefile)
-            }
-            if (message!="") print stamp, message
-        }' "$file"
-}
 flush() {
     for f in "$root/operator.log" "$root/run/progress" "$root/run/decision"; do
         [[ -f $f ]] || continue
@@ -90,14 +73,17 @@ flush() {
         if ((n > old)); then
             if [[ $f == "$root/run/decision" ]]; then
                 grep -q $'^next\t[A-Za-z]\+$' "$f" || continue
-                show_decision "$f"
+                python3 -IB "$here/cycle-summary.py" "$root/run"
             elif [[ $f == "$root/run/progress" ]]; then
                 sed -n "$((old+1)),${n}p" "$f" | sed -E \
                     '/^(\[[0-9:]{8}\] )?\[[0-9]+\/[0-9]+ · [0-9]+\] ((author|reviewer) thr_[a-z0-9]+: |Жду результат автора: )/d
                      s@^(\[[0-9:]{8}\] )?\[([0-9]+)/0 · 0\]@\1[Волна \2, вся партия]@
                      s@^(\[[0-9:]{8}\] )?\[([0-9]+)/([0-9]+) · ([0-9]+)\]@\1[Волна \2, задача \3, попытка \4]@'
             else
-                sed -n "$((old+1)),${n}p" "$f"
+                # Old nested drivers could pipe a timestamped TSV dump into operator.log.
+                sed -n "$((old+1)),${n}p" "$f" | awk -F '\t' '
+                    NF == 2 && $1 ~ /^(\[[0-9:]{8}\] )*(attempt|cleanup|deferred|result_code|slot|status|total|wave|next)$/ { next }
+                    { print }'
             fi
             seen[$key]=$n
         fi
@@ -110,7 +96,17 @@ pointer=$home/$thread.series
 export pointer
 repo=$(git rev-parse --show-toplevel)
 "$pilot" --storage "$here/machines/boot.alula.md" "$here/registry/series.md" \
-    "$home" "$thread" "$session" "$repo" > "$session/start.result" || { cat "$session/start.result" >&2; exit 1; }
+    "$home" "$thread" "$session" "$repo" > "$session/start.result" || {
+    awk -F '\t' 'NF==1' "$session/start.result" | pilot_log >&2
+    if grep -Fxq $'next\tBlocked' "$session/start.result" && grep -Fxq $'reserved\t1' "$session/start.result"; then
+        old=$(<"$pointer")
+        key=first
+        if [[ -s $old/current ]]; then key=$(basename "$(<"$old/current")"); fi
+        python3 -IB "$here/intent.py" recover "$old" "$key" "$session/recovered" || { echo INVALID >&2; exit 1; }
+        echo "Recovered $session/recovered" >&2
+    fi
+    exit 1
+}
 session=$(<"$pointer")
 initial=1
 if [[ -s $session/current ]]; then
@@ -139,17 +135,32 @@ while true; do
         if [[ -e $root/stop ]]; then stop=1; fi
         if [[ $idle == 0 || -s $root/operator.log || -s $root/run/decision ]]; then observed=1; fi
         if ((idle && observed && !reported)); then
-            pilot_read_bb "$session" "$pilot" "$here" output "$thread"
+            pilot_read_bb "$session" "$pilot" "$here" output "$thread" | pilot_log
             reported=1
         fi
         if [[ -s $root/run/decision ]]; then
             decision=$(awk -F "\t" '$1=="next" {n++; v=$2; if(NF!=2) bad=1} END {if(n==1 && !bad && v~/^[A-Za-z]+$/) print v}' "$root/run/decision")
             [[ -z $decision ]] || ready=1
         fi
+        if [[ -d $root/architecture.ready && ! -e $root/accepted && ! -e $root/stop ]]; then
+            if [[ ! -s $root/run/decision && -s $root/run-before-review/decision && ! -e $root/run/wave-1/review-1-1.lock ]]; then
+                decision=$(awk -F '\t' '$1=="next"{print $2}' "$root/run-before-review/decision")
+                observed=1 ready=1
+            fi
+            if [[ $decision == Replan || $decision == ReviewExhausted ]]; then
+                printf 'input/review\tarchitecture\n' >> "$session/facts"
+            fi
+        fi
         if [[ -s $root/accepted ]]; then
             head=$(git rev-parse HEAD)
             base=$(<"$root/base")
             accepted=$(<"$root/accepted")
+            if [[ ! -e $root/metrics.txt && -s $root/packages.decision && -s $root/native.decision ]]; then
+                if python3 -IB "$here/batch-metrics.py" "$root" > "$root/metrics.tmp"; then
+                    mv -T "$root/metrics.tmp" "$root/metrics.txt"
+                    pilot_log < "$root/metrics.txt"
+                fi
+            fi
             oid="^[0-9a-f]{40}([0-9a-f]{24})?$"
             if [[ $base =~ $oid && $head =~ $oid && $accepted =~ $oid ]]; then
                 printf "input/base\t%s\ninput/head\t%s\ninput/accepted\t%s\n" "$base" "$head" "$accepted" >> "$session/facts"
@@ -162,8 +173,9 @@ while true; do
     done >> "$session/facts"
     [[ -z $decision ]] || printf "input/decision\t%s\n" "$decision" >> "$session/facts"
     [[ -z $missing_path ]] || printf "input/missing\t%s\n" "$missing_path" >> "$session/facts"
+    export project
     PILOT_QUEUE="$session" "$pilot" --supervise "$here/machines/series.alula.md" "$here/registry/observer.md" \
-        "$session/facts" "$here/series-action.sh" >"$session/result" || { if [[ -s $session/delivery.err ]]; then cat "$session/delivery.err" >&2; fi; cat "$session/result" >&2; echo "Pilot: см. $session" >&2; exit 1; }
+        "$session/facts" "$here/series-action.sh" >"$session/result" || { if [[ -s $session/delivery.err ]]; then cat "$session/delivery.err" >&2; fi; awk -F '\t' 'NF==1' "$session/result" | pilot_log >&2; echo "Pilot не завершил действие. Сверьте журнал передачи в $session перед повтором." | pilot_log >&2; exit 1; }
     case $(awk -F '\t' '$1=="next" {print $2}' "$session/result") in
         Start|Next|Park)
             previous=$(<"$session/current")
@@ -171,6 +183,7 @@ while true; do
             echo "Запрос передан. Ctrl+C остановит выдачу следующих партий."
             seen=()
             initial=0 observed=0 reported=0 ;;
+        ResumeReview) seen=() reported=0 ;;
         Wait)
             if ((reported == 1)); then
                 awk -F "\t" 'NF==1' "$session/result" | pilot_log

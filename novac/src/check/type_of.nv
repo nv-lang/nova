@@ -14,6 +14,7 @@
 // separately often enough that the cut is along meaning, not size.
 module novac.check
 
+import ../sem.{resolved_call_form}
 import ../lex.{Token, TokenKind}
 import ../tree.{Node, NodeKind, bin_op_of, un_op_of, raw_node}
 import ../diag.{ice}
@@ -171,6 +172,9 @@ fn recv_class(c ArgClass) -> ArgClass => match c {
 /// ("forbids calling `mut` methods on a value of type `ro T`", registry 1458).
 /// Every other shape answers what `arg_class` answers.
 fn typed_arg_class(e Node, ctx Ctx, scope Scope, chan CheckOut, fres FieldIndex) -> ArgClass {
+    if e.kind_of() == NodeKind.Paren {
+        return typed_arg_class(branch_children(e)[1], ctx, scope, chan, fres)
+    }
     if call_hands_ro_view(e, ctx, chan) { return ArgClass.ArgRo }
     if e.kind_of() == NodeKind.PtrTarget { return pointer_place_class(e, scope) }
     // A fluent call retains the class of its receiver (D409, D181):
@@ -185,6 +189,13 @@ fn typed_arg_class(e Node, ctx Ctx, scope Scope, chan CheckOut, fres FieldIndex)
     // D133: a path is transferable only through owned fields of an owned root.
     // The flow pass judges whole-record versus individual-field transfers.
     if owned_field_of_owned_recv(e, ctx, scope, chan, fres) { return ArgClass.ArgConsume }
+    // A field lends the root's mutability through a resolved -> @ chain.
+    // Only the owned-field check above can grant a transfer.
+    if e.kind_of() == NodeKind.FieldAccess {
+        ro base = typed_arg_class(branch_children(e)[0], ctx, scope, chan, fres)
+        if base == ArgClass.ArgMut || base == ArgClass.ArgConsume { return ArgClass.ArgMut }
+        return ArgClass.ArgRo
+    }
     arg_class(e, scope)
 }
 
@@ -213,12 +224,13 @@ fn owned_field_of_owned_recv(e Node, ctx Ctx, scope Scope, chan CheckOut, fres F
 fn fluent_receiver(e Node, ctx Ctx, chan CheckOut) -> Option[Node] {
     ro k = e.kind_of()
     if k == NodeKind.Paren { return fluent_receiver(branch_children(e)[1], ctx, chan) }
-    if k != NodeKind.MethodCall { return None }
+    ro form = resolved_call_form(e, chan)
+    if form.kind_of() != NodeKind.MethodCall { return None }
     if !chan.has_callee(e.id_of()) { return None }
     match chan.callee_of(e.id_of()).target {
         CalleeFn(row) => {
             if ctx.fns.rows[raw_row(row)].ret_self {
-                return Some(branch_children(e)[0])
+                return Some(branch_children(form)[0])
             } else {
                 // A method with any other return: its value is a fresh one.
                 return None
@@ -846,7 +858,8 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
     if k == NodeKind.Call {
         // Intrinsics without callable rows record their own results:
         // size_of (D216), try_as (D54) and embed (D412).
-        if chan.has_subst(e.id_of()) || chan.embed_row_at(e.id_of()) >= 0 { return chan.type_of(e.id_of()) }
+        if chan.has_subst(e.id_of()) || chan.embed_row_at(e.id_of()) >= 0 ||
+            resolved_call_form(e, chan).kind_of() == NodeKind.MethodCall { return chan.type_of(e.id_of()) }
         // `assert(..)` and `panic(..)` are no row's calls either: the intrinsic
         // door noted the call and recorded its type (`()`, `never`).
         if chan.contract_of(e.id_of()).is_some() { return chan.type_of(e.id_of()) }

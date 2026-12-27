@@ -85,3 +85,63 @@ fn Emitter mut @emit_catch_all(name str) -> () {
     @body.append("    } else {\n")
     @body.append("        ${name} = nova_any_box(&${info}, &_novac_msg, sizeof(nova_str));\n    }\n")
 }
+
+/// Shared by ordinary functions, closures and generic instances in this unit.
+/// A transfer can remove an older obligation while younger ones stay live.
+fn Emitter mut @emit_cleanup_support() -> () {
+    @body.append("#ifndef NOVAC_DROP_HELPERS\n#define NOVAC_DROP_HELPERS\n")
+    @body.append("static inline void novac_drop_unlink(NovaFailFrame *f) {\n")
+    @body.append("    NovaFailFrame **p = &_nova_fail_top;\n")
+    @body.append("    while (*p && *p != f) p = &(*p)->prev;\n")
+    @print_if_head(false)
+    @body.append("!*p) abort();\n    *p = f->prev;\n}\n")
+    @body.append("static inline void novac_drop_suppress(NovaFailFrame *first, NovaFailFrame *later) {\n")
+    @body.append("    NovaErrorChain **tail = &first->error_suppressed;\n")
+    @body.append("    while (*tail) tail = &(*tail)->next;\n")
+    @body.append("    NovaErrorChain *n = (NovaErrorChain*)nova_alloc(sizeof(*n));\n")
+    @body.append("    n->msg = later->error_msg; n->kind = later->error_kind;\n")
+    @body.append("    n->user_payload = later->error_user_payload; n->user_type_id = later->error_user_type_id;\n")
+    @body.append("    n->next = later->error_suppressed; *tail = n;\n}\n")
+    @body.append("static inline void novac_drop_resume(NovaFailFrame *f) {\n")
+    @print_if_head(false)
+    @body.append("f->error_kind == NOVA_THROW_USER_TYPED) {\n")
+    @body.append("        nova_throw_typed_ex(f->error_msg, f->error_user_payload, f->error_user_type_id, f->error_suppressed);\n")
+    @body.append("    } else if (f->error_kind == NOVA_THROW_USER) {\n")
+    @body.append("        nova_fail_string_ex(f->error_msg, f->error_suppressed);\n")
+    @body.append("    } else { nova_scope_exit(f, NOVA_SCOPE_EXIT_TRANSPARENT); }\n    abort();\n}\n#endif\n")
+}
+
+/// The primary and secondary frames are heap objects. No automatic object
+/// changed after setjmp is read on either landing. Dispatch only after
+/// leaving the innermost cleanup boundary.
+fn Emitter mut @emit_drop_arm(frame str, sym str, recv str, failure str, panic_maker str) -> () {
+    ro info = @type_info_of(@ctx.prims.str_id)
+    ro end = NOVAC_TID_BASE + BuiltinType.ALL.len()
+    @body.append("    NovaFailFrame *const ${frame} = (NovaFailFrame*)nova_alloc(sizeof(NovaFailFrame));\n")
+    @body.append("    nova_fail_push(${frame}); ${frame}->dispatch_boundary = 1;\n")
+    @print_if_head(false)
+    @body.append("setjmp(${frame}->jmp) != 0) {\n")
+    @body.append("        NovaFailFrame *const _novac_drop_first = ${frame};\n        _nova_fail_top = _novac_drop_first->prev;\n")
+    @body.append("        NovaFailFrame *const _novac_drop_later = (NovaFailFrame*)nova_alloc(sizeof(NovaFailFrame));\n")
+    @body.append("        nova_fail_push(_novac_drop_later); _novac_drop_later->is_cleanup = 1; _novac_drop_later->dispatch_boundary = 1;\n")
+    @body.append("    ")
+    @print_if_head(false)
+    @body.append("setjmp(_novac_drop_later->jmp) == 0) {\n")
+    @body.append("        ")
+    @print_if_head(false)
+    @body.append("_novac_drop_first->error_kind == NOVA_THROW_PANIC) {\n")
+    @body.append("                ${sym}(${recv}, ${panic_maker}(_novac_drop_first->error_msg));\n")
+    @body.append("            } else {\n                void *_novac_drop_err;\n")
+    @body.append("            ")
+    @print_if_head(false)
+    @body.append("_novac_drop_first->error_kind == NOVA_THROW_USER_TYPED) {\n")
+    @body.append("                    NovaTypeId _novac_drop_tid = _novac_drop_first->error_user_type_id;\n")
+    @body.append("                    _novac_drop_err = nova_any_from_boxed(_novac_drop_first->error_user_payload, _novac_drop_tid);\n")
+    @body.append("                ")
+    @print_if_head(false)
+    @body.append("_novac_drop_tid >= ${ERROR_VALUE_BIT}u || (_novac_drop_tid >= ${NOVAC_TID_BASE}u && _novac_drop_tid < ${end}u)) ((NovaAny*)_novac_drop_err)->data = _novac_drop_first->error_user_payload;\n")
+    @body.append("                } else { _novac_drop_err = nova_any_box(&${info}, &_novac_drop_first->error_msg, sizeof(nova_str)); }\n")
+    @body.append("                ${sym}(${recv}, ${failure}(_novac_drop_err));\n            }\n")
+    @body.append("        } else { novac_drop_suppress(_novac_drop_first, _novac_drop_later); }\n")
+    @body.append("        _nova_fail_top = _novac_drop_later->prev;\n        novac_drop_resume(_novac_drop_first);\n    }\n")
+}

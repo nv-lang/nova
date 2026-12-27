@@ -316,13 +316,14 @@ fn Checker mut @judge_fresh_in_view(e Node, t TyId) -> bool {
 /// `fn T consume @cleanup(o ScopeOutcome) -> ()` -- the row of that method, and
 /// whether its signature carries effects. An effect-free one is cleaned where an
 /// owned value of it is left (s1); an effectful one would add its effects to the
-/// enclosing function (the 2026-08-04 amendment), which the track does not follow.
+/// enclosing function (the 2026-08-04 amendment).
 type AutoCleanups {
     affine []TyId /// the affine types
     rows []FnRow /// per type: its `@cleanup`
     eff []bool /// per type: the `@cleanup` declares effects
     eff_off []int /// per type: where its `@cleanup`'s effect names start in `eff_names`
     eff_cnt []int /// per type: how many effect names its `@cleanup` declares
+    declarations []Node /// Resolve typed Fail keys for handed methods on demand.
     eff_names []str /// the effect names of every `@cleanup`, flat, by `eff_off`/`eff_cnt`
 }
 
@@ -331,7 +332,7 @@ type AutoCleanups {
 /// `MutexGuard` is affine wherever it is used, not only in sync.nv).
 fn Checker @auto_cleanups_of(file Node, kinds []TyId) -> AutoCleanups {
     mut a = AutoCleanups { affine: []TyId.new(), rows: []FnRow.new(), eff: []bool.new(), eff_off: []int.new(),
-                           eff_cnt: []int.new(), eff_names: []str.new() }
+                           declarations: []Node.new(), eff_cnt: []int.new(), eff_names: []str.new() }
     for d in file_decls(file) {
         if d.kind_of() != NodeKind.FnDecl { continue }
         // No row: the subset walk refused the declaration already.
@@ -365,6 +366,7 @@ fn Checker @note_auto_cleanup(mut a AutoCleanups, row FnRow, d Node, kinds []TyI
     ro names = effect_names_of(d)
     a.affine.push(recv.type_id)
     a.rows.push(row)
+    a.declarations.push(d)
     a.eff.push(names.len() > 0)
     a.eff_off.push(a.eff_names.len())
     a.eff_cnt.push(names.len())

@@ -37,9 +37,15 @@ pilot_read_bb() (
 
 # Timestamp human messages at the producer. Keep the Alula TSV stream intact.
 pilot_log() (
-    local line
+    local line stamp='^\[([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\] '
     export TZ=Europe/Moscow
     while IFS= read -r line || [[ -n $line ]]; do
-        printf '[%(%H:%M:%S)T] %s\n' -1 "$line" || return 1
+        if [[ $line =~ $stamp ]]; then
+            # The rightmost consecutive prefix is the producer's timestamp.
+            while [[ ${line:11} =~ $stamp ]]; do line=${line:11}; done
+            printf '%s\n' "$line" || return 1
+        else
+            printf '[%(%H:%M:%S)T] %s\n' -1 "$line" || return 1
+        fi
     done
 )

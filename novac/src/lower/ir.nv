@@ -74,6 +74,7 @@ export fn raw_block(b BlockId) -> int => b as int
 export type LocalKind enum
     | Return // local 0, the value the body returns (rustc `_0`)
     | Binding // a source binding: its name is the author's
+    | Address // a temporary holding the address of a receiver place
     | Temp // a temporary of the lowering: its name comes from its own index (M2c)
 
 /// WHERE A LOCAL'S DECLARATION IS PRINTED. Two shapes, and they are the two the C needs:
@@ -554,6 +555,7 @@ export type FnBuilder {
     frames int /// interrupt frames this body has opened -- the source of their names
     bound_at []int /// `consume` binding statements laid down, by node id, parallel to `bound_to` (ir_cleanup.nv)
     bound_to []Local /// the local each of `bound_at` laid down
+    active_loans []CleanupCall /// Initialized D476 operands visible to an early return.
     bound_gone []Local /// the drop flag of each of `bound_at` (D432 s5), `no_local()` when it is cleaned unconditionally wherever it is
 }
 
@@ -623,7 +625,7 @@ export fn FnBuilder.seeded(ret_ty TyId, seed int) -> FnBuilder {
                 blocks, cur, cur_id: BlockId(0), open_arms, arm_start, switches: 0,
                 hoisted_at, hoisted_to, scopes: []WithScope.new(), loops: 0, frames: seed,
                 bound_at: []int.new(), bound_to: []Local.new(),
-                bound_gone: []Local.new(), jump_locals: []Local.new() }
+                active_loans: []CleanupCall.new(), bound_gone: []Local.new(), jump_locals: []Local.new() }
 }
 
 
@@ -643,6 +645,14 @@ export fn FnBuilder @ret_place() -> Local => Local(0)
 export fn FnBuilder mut @temp(ty TyId) -> Local {
     ro name = "_novac_l${@locals.len()}"
     @local(ty, LocalKind.Temp, @available_temp_name(name))
+}
+
+/// Capture a receiver place before evaluating the rest of the call.
+fn FnBuilder mut @hoist_address(e Node, ty TyId) -> () {
+    ro name = "_novac_l${@locals.len()}"
+    ro dest = @local(ty, LocalKind.Address, @available_temp_name(name))
+    @place(e, dest)
+    @remember_hoist(e.id_of(), dest)
 }
 
 /// A local for the source binding `name` of type `ty`; each discard `_` gets its own C name (registry 1816).

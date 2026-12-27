@@ -35,7 +35,7 @@
 
 module novac.sem
 
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, branch}
 import ../lex.{TokenKind}
 import ../diag.{ice}
 import ../types.{TyId}
@@ -694,29 +694,6 @@ export fn whilelet_init_at(kids []Node) -> int => 3
 /// The slot of the loop body block.
 export fn whilelet_body_at(kids []Node) -> int => 4
 
-/// Count declared Param nodes in full literals or the Ident
-/// leaves between the two Pipe leaves (a Comma separator is not a param), or 0
-/// for the `||` form (ONE PipePipe leaf, no params). The body is the LAST child
-/// (a Branch), never counted -- the loop stops before it. Allocates nothing:
-/// the typist and the emitter both ask it, and a vector per query would turn
-/// the hot path into the allocation П18 forbids.
-#realtime nogc
-export fn closure_param_count(n Node) -> int {
-    ro kids = branch_children(n)
-    if kids.len() < 2 { return 0 }
-    if leaf_kind(kids[0]) == TokenKind.PipePipe { return 0 }
-    mut cnt = 0
-    for i in 1..kids.len() - 1 {
-        ro c = kids[i]
-        if c.kind_of() == NodeKind.Param || (c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Ident) {
-            cnt += 1
-        } else {
-            // A Comma separator or the closing Pipe leaf: not a parameter.
-        }
-    }
-    cnt
-}
-
 /// D157. An explicit transfer is a modifier of the match, not its operand.
 /// The parser keeps the keyword in the tree even during error recovery.
 export fn match_scrutinee_at(kids []Node) -> int {
@@ -724,4 +701,37 @@ export fn match_scrutinee_at(kids []Node) -> int {
         return 2
     }
     1
+}
+
+/// A dotted generic application is stored losslessly as Call(Member, Generics, ...).
+fn has_explicit_method_head(e Node) -> bool {
+    if e.kind_of() != NodeKind.Call { return false }
+    ro kids = branch_children(e)
+    if kids.len() < 3 || kids[1].kind_of() != NodeKind.Generics { return false }
+    ro k = kids[0].kind_of()
+    k == NodeKind.FieldAccess || k == NodeKind.SelfField
+}
+
+/// The ordinary method slot layout, retaining the call and operand identities.
+fn explicit_method_form(e Node) -> Node {
+    ro kids = branch_children(e)
+    ro head = branch_children(kids[0])
+    mut method = []Node.new()
+    if kids[0].kind_of() == NodeKind.SelfField {
+        method.push(branch(kids[0].id_of(), NodeKind.SelfExpr, []Node.of(head[0])))
+    } else {
+        // A field access already carries its receiver.
+    }
+    method.append(head)
+    method.append(kids[2..kids.len()])
+    branch(e.id_of(), NodeKind.MethodCall, method)
+}
+
+/// Argument geometry after resolution. Intrinsics such as any.try_as[T]()
+/// have no callable row and retain their original syntax.
+export fn resolved_call_form(e Node, out CheckOut, resolving bool = false) -> ro Node {
+    if has_explicit_method_head(e) && (resolving || out.has_callee(e.id_of())) {
+        return explicit_method_form(e)
+    }
+    e
 }

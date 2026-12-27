@@ -733,12 +733,12 @@ fn Checker mut @record_arg_types(kids []Node, from int) -> () {
 /// A call by bare name: a variant constructor, a declared callable, or the subset's one
 /// builtin. Lifted out of `@type_expr` together with the method-call arm, for the same
 /// reason and with the same property: it reads its own children and answers for the node.
-fn Checker mut @type_free_call(e Node) -> () {
+fn Checker mut @type_free_call(e Node, payload_expect TyId = no_ty()) -> () {
     ro kids = branch_children(e)
     if kids[0].kind_of() == NodeKind.FieldAccess || kids[0].kind_of() == NodeKind.SelfField {
         // SILENT-OK: the downcast recorded a result or diagnosed its operands.
         if @type_any_downcast(e, kids) { return }
-        @report_first_leaf_of(kids, "outside the subset: method calls with explicit type arguments need method specialization (E2-b3, D38)")
+        @type_explicit_method(e, kids, payload_expect)
         return
     }
     if kids[0].kind_of() == NodeKind.Paren || kids[0].kind_of() == NodeKind.SelfExpr {

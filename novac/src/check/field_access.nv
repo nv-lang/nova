@@ -7,8 +7,8 @@
 module novac.check
 
 import ../builtins.{TypeKind, RECV_BINDING, PRIV_MARKER}
-import ../lex.{TokenKind}
-import ../tree.{Node, NodeKind}
+import ../lex.{Token, TokenKind}
+import ../tree.{Node, NodeKind, raw_node}
 import ../types.{TyId, is_ty}
 import ../sem.{FieldDef, FieldRow, raw_row, leaf_kind, leaf_text, decl_of_ty, field_range_of}
 import ../sem.{raw_frow, no_frow, is_frow}
@@ -116,4 +116,29 @@ fn Checker @spread_denial(owner TyId) -> Option[str] {
         if denial != "" { return Some(denial) }
     }
     None
+}
+
+/// A missing guard rejects the access, but does not erase the declared
+/// element type. Keep it for checking dependent projections and patterns
+/// so a single guard failure does not invent missing fields (D446, D411).
+fn Checker mut @judge_projection(e Node, owner TyId, t Token, writing bool) -> () {
+    ro base = @field_owner(owner)
+    ro row = @fres.field_row_of(@ctx.fields, base, t.text)
+    if !is_frow(row) {
+        @refuse(t, "unknown field: this type has no field with this name")
+        return
+    }
+    if @ctx.fields.rows[raw_frow(row)].guard {
+        @note_guard_use(e, row, t, writing)
+    } else {
+        ro action = if writing { "E_PRIV_FIELD_WRITE" } else { "E_PRIV_FIELD_READ" }
+        ro denial = @field_denial(owner, t.text, action)
+        if denial != "" {
+            @reject(t, denial)
+            return
+        }
+    }
+    @chan.projection_rows[raw_node(e.id_of())] = row
+    @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, t.text)
+    @record(e, @field_under(owner, @ctx.fields.rows[raw_frow(row)].type_id))
 }

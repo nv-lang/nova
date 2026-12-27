@@ -24,7 +24,7 @@ module novac.check
 
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind, no_node}
-import ../sem.{branch_children, leaf_text, leaf_kind, closure_param_count, ParamMode, FnRow, raw_row, slot_binding_in}
+import ../sem.{branch_children, leaf_text, leaf_kind, ParamMode, FnRow, raw_row, slot_binding_in}
 import ../sem.{decl_index_of_ty, param_name_at, param_mode_at, param_type_at, ty_of_type_ref}
 import ../names.{DeclId}
 import ../builtins.{TypeKind}
@@ -509,4 +509,27 @@ fn Checker mut @type_local_closure(e Node) -> () {
     } else {
         // The body failed to produce a type. Do not invent a signature.
     }
+}
+
+/// Count declared Param nodes in full literals or the Ident
+/// leaves between the two Pipe leaves (a Comma separator is not a param), or 0
+/// for the `||` form (ONE PipePipe leaf, no params). The body is the LAST child
+/// (a Branch), never counted -- the loop stops before it. Allocates nothing:
+/// the typist asks it on every closure, and a vector per query would turn
+/// the hot path into the allocation П18 forbids.
+#realtime nogc
+fn closure_param_count(n Node) -> int {
+    ro kids = branch_children(n)
+    if kids.len() < 2 { return 0 }
+    if leaf_kind(kids[0]) == TokenKind.PipePipe { return 0 }
+    mut cnt = 0
+    for i in 1..kids.len() - 1 {
+        ro c = kids[i]
+        if c.kind_of() == NodeKind.Param || (c.kind_of() == NodeKind.LeafNode && leaf_kind(c) == TokenKind.Ident) {
+            cnt += 1
+        } else {
+            // A Comma separator or the closing Pipe leaf: not a parameter.
+        }
+    }
+    cnt
 }

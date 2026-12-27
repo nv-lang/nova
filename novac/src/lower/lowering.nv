@@ -440,7 +440,7 @@ export fn Lowerer mut @lower_stmt(st Node) -> () {
         ro payload = branch_children(st)[1]
         ro value = @ir.temp(@out.type_of(payload.id_of()))
         @lower_place(payload, value)
-        @lower_cleanups(st.id_of(), ExitOutcome.FailureExit(value))
+        @lower_cleanups(st.id_of(), ExitOutcome.RaisedExit)
         // Handler frames must still be live when the runtime dispatches.
         ro next = @ir.reserve()
         @ir.close(Terminator.Raise(value), next)
@@ -571,12 +571,14 @@ fn Lowerer mut @lower_bind(st Node) -> () {
     // cleaned on some paths only, its drop flag (s5): zero here, set by each move.
     if @out.cleanups.len() > 0 {
         mut gone = no_local()
-        if @out.has_cond(st.id_of()) {
+        for action in @out.cleanups {
+            if action.binder != st.id_of() { continue }
             gone = @ir.temp(@ctx.prims.int_id)
             @ir.declare_zeroed(gone)
-        } else {
-            // Cleaned unconditionally wherever it is cleaned: no flag.
+            @ir.arm_cleanup(l, action.row, gone)
+            break
         }
+        assert(gone != no_local() || !@out.has_cond(st.id_of()), "lower: conditional binding needs a flag")
         @ir.remember_binding(st.id_of(), l, gone)
     } else {
         // Nothing is cleaned in this file: no exit asks.
@@ -627,7 +629,7 @@ fn Lowerer mut @lower_if(st Node, outer Option[IfCtx]) -> () {
     // a chained `else if` with one is lowered braced instead (`else_shape`).
     @hoist_operand(kids[1])
     ro cond = Cond.Expr(kids[1])
-    ro shape = else_shape(kids, 4)
+    ro shape = @else_shape(kids, 4)
     ro c = match outer {
         None => @ir.begin_if(cond, shape)
         // THE door for "else, then a chain" -- until 2026-09-08 this pair was opened by
@@ -673,7 +675,7 @@ fn Lowerer mut @lower_else_tail(c IfCtx, tail Node) -> () {
     if tk == NodeKind.Block {
         @ir.begin_else(c)
         @lower_block_stmts_fn(tail, false)
-    } else if is_if_branch(tk) && cond_needs_place(branch_children(tail)[1]) {
+    } else if is_if_branch(tk) && @cond_needs_place(branch_children(tail)[1]) {
         // The braced shape `else_shape` chose: the `if` stands alone in the else block.
         @ir.begin_else(c)
         @lower_if(tail, None)
@@ -725,7 +727,7 @@ fn Lowerer mut @lower_if_let(st Node, outer Option[IfCtx]) -> () {
     // (M2b-2 step 3a). The head is identical to what this function spelled by hand:
     // `option_some_test` reads the local's type and name, which is what it was passed.
     ro cond = @variant_test(kids[iflet_pattern_at(kids)], ot, lo)
-    ro shape = else_shape(kids, else_at)
+    ro shape = @else_shape(kids, else_at)
     // THE TEMPORARY BELONGS TO THE ELSE BLOCK, and under the walk that is decided by
     // MEMBERSHIP rather than by the moment of printing (found 2026-09-09, the last divergence
     // of step 3b: `NovaOpt T2 = b;` printed one line ABOVE its `} else {` in
@@ -886,8 +888,13 @@ fn Lowerer mut @lower_eval(e Node) -> () {
     @hoist_sealed_args(e)
     // A statement that IS a block form (`o ?? f()`, `x?`) is laid down, its value
     // dropped; one that holds one has it laid down first (registry 1619).
-    @hoist_operand(e)
-    if needs_own_lowering(e) { return }
+    if @has_temporary_loan(e) {
+        // The statement door already prepared this call's loans.
+        @hoist_block_forms(e)
+    } else {
+        @hoist_operand(e)
+    }
+    if @needs_own_lowering(e) { return }
     @ir.eval(e)
 }
 
@@ -918,7 +925,7 @@ fn Lowerer mut @lower_value_source(e Node, ty TyId) -> Option[Local] {
     // `x?` (D85) lays down the same Some-test, and its None branch RETURNS (lower_coalesce.nv).
     if k == NodeKind.Try { return Some(@lower_try(e)) }
     // `a && b` / `a || b` whose right side holds one: a branch (lower_hoist.nv, 1619).
-    if is_short_circuit(e) && needs_own_lowering(e) { return Some(@lower_short_circuit(e)) }
+    if is_short_circuit(e) && @needs_own_lowering(e) { return Some(@lower_short_circuit(e)) }
     if k == NodeKind.IfExpr || k == NodeKind.IfStmt {
         // A tail `if` and an if-expression lay down the same pair (wave B14); the door
         // hands back the local it declared.
@@ -956,41 +963,4 @@ fn Lowerer @tail_places_value(c Node) -> bool {
     is_value_tail_kind(k) || k == NodeKind.IfStmt || k == NodeKind.HandlerLit ||
         ((k == NodeKind.MatchExpr || k == NodeKind.IfLet || k == NodeKind.SupervisedStmt || k == NodeKind.WithStmt) &&
             is_ty(@out.type_if_known(c.id_of())))
-}
-
-/// WHICH SHAPE OF `else` THIS `if` HAS -- the ONE place that decides it. A question about
-/// the SHAPE of a node, so it travels with the lowering. It lived in `emit_c/` as a private
-/// helper and was almost left behind: the closure measure counted `@method(` calls and a free
-/// function is invisible to it.
-///
-/// IT TAKES THE CHILDREN AND AN INDEX, not the tail node, and that is not a detail of taste.
-/// Until 2026-09-13 both callers wrote the same line by hand --
-/// `if has_else { else_is_braced(kids[N]) } else { false }` -- two verbatim copies of one
-/// rule, in `lower_if` and in `lower_if_let`, which would not have followed a change to
-/// either. The first version of this door took `(has_else, tail)` and BROKE: arguments are
-/// evaluated before the call, so `kids[4]` on an `if` without an else indexed past the end
-/// and four tests said so ("index 4 out of bounds for length 3"). The old hand-written line
-/// was lazy BY SHAPE -- the indexing sat inside the branch -- and a guard moved into the
-/// function cannot protect an argument computed outside it.
-///
-/// With the index, both questions are answered by ONE reading of the length, and they were
-/// one question all along: every caller's `has_else` was literally `kids.len() > N` for the
-/// same N it then indexed with.
-fn else_shape(kids []Node, tail_at int) -> ElseShape {
-    if kids.len() <= tail_at {
-        return ElseShape.NoElse
-    }
-    // Bound first: the index expression is not a receiver the method table accepts
-    // (`E_RECV_METHOD_MISMATCH` on `Vec`), and binding it also names the thing.
-    ro tail = kids[tail_at]
-    ro k = tail.kind_of()
-    // An `else if` whose condition holds a block form -- or a construction the
-    // printer builds (task #23) -- cannot chain: its condition's statements need a
-    // place to stand, and `} else if (` has none (registry 1619).
-    ro braced_if = is_if_branch(k) && cond_needs_place(branch_children(tail)[1])
-    if k == NodeKind.Block || k == NodeKind.IfLet || braced_if {
-        ElseShape.Braced
-    } else {
-        ElseShape.Chained
-    }
 }

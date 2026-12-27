@@ -178,12 +178,7 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false,
         c.finish_guard_uses()
         c.finish_blob_views(file)
         if c.out.len() == 0 {
-            c.check_fail_reach()
-            if c.out.len() == 0 {
-                c.check_contract_calls(file_decls(file))
-            } else {
-                // Rule out a broken effect graph before walking contract calls.
-            }
+            c.check_contract_calls(file_decls(file))
         } else {
             // An incomplete call graph cannot establish an effect path.
         }
@@ -196,6 +191,11 @@ export fn check(file Node, src SourceText, ctx Ctx, static_only bool = false,
         // statement's type, and a refused one (an unknown `panic`) is not trusted.
         if c.out.len() == 0 {
             c.check_consume_flow(file)
+            if c.out.len() == 0 {
+                c.check_fail_reach()
+            } else {
+                // Incomplete consumption data cannot determine cleanup effects.
+            }
             if c.out.len() == 0 {
                 c.check_safety_rows(file_decls(file))
             } else {
@@ -483,6 +483,11 @@ export fn check_instance(decl Node, src SourceText, ctx Ctx, row FnRow, substs [
             c.check_contract_calls([]Node.of(decl))
             if c.out.len() == 0 {
                 c.check_consume_flow_instance(decl, body_file)
+                if c.out.len() == 0 {
+                    c.check_fail_reach()
+                } else {
+                    // Incomplete consumption data cannot determine cleanup effects.
+                }
             } else {
                 // The contract is already invalid.
             }

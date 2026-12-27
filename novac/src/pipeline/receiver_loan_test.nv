@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module novac.pipeline
+
+test "D38, D476 cleans a fresh affine argument after a specialized borrow" {
+    ro head = "type D38Sink { n int }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @finish() -> () { consume @ }\n\
+fn make_loan() -> D38Loan => { n: 1 }\n\
+fn D38Sink @inspect[T](loan D38Loan, tag T) -> int => loan.n\n"
+    ro main = "fn main() {\n ro recv = D38Sink { n: 0 }\n ro n = recv.inspect[int](make_loan(), 7)\n println(n)\n}"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    ro (ok, output) = compile_to_c("${head}fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n${main}", decls)
+    assert(ok.len() == 0, messages(ok))
+    assert(output.contains("novac_fn_inspect") && output.contains("(void)(novac_fn_cleanup"), output)
+    ro (ds, c) = compile_to_c("${head}${main}", decls)
+    assert(ds.len() == 1 && c == "" && messages(ds).contains("handed to a view here"), messages(ds))
+}
+test "D38, D476 cleans a fresh affine argument and preserves a mutable receiver" {
+    ro head = "type D38Sink value { mut n int }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @finish() -> () { consume @ }\n\
+fn make_loan() -> D38Loan => { n: 1 }\n\
+fn D38Sink mut @inspect[T](loan D38Loan, tag T) -> int {\n @n += loan.n\n @n\n}\n"
+    ro main = "fn main() {\n mut recv = D38Sink { n: 0 }\n ro n = recv.inspect[int](make_loan(), 7)\n println(n)\n println(recv.n)\n}"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    ro (ok, output) = compile_to_c("${head}fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n${main}", decls)
+    assert(ok.len() == 0, messages(ok))
+    assert(output.contains("novac_fn_inspect") && output.contains("(void)(novac_fn_cleanup"), output)
+    assert(output.contains(" = &(recv);") && output.contains("((&(*_novac_l"), output)
+    ro (ds, c) = compile_to_c("${head}${main}", decls)
+    assert(ds.len() == 1 && c == "" && messages(ds).contains("handed to a view here"), messages(ds))
+}
+
+test "D476, a tail fluent chain closes the receiver loan before the next argument" {
+    ro head = "type D38Sink value { mut n int }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn make_loan() -> D38Loan => { n: 1 }\n\
+fn D38Sink mut @prepare(loan D38Loan) -> @ { @n = loan.n }\n\
+fn D38Sink mut @update[T](loan D38Loan, tag T) -> @ { @n += loan.n }\n"
+    ro body = "mut recv = D38Sink { n: 0 }\n recv.prepare(make_loan()).update[int](make_loan(), 7)"
+    ro src = "${head}fn changed() -> D38Sink {\n ${body}\n}\nfn main() { ro result = changed()\n println(result.n) }"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    ro (ds, c) = compile_to_c(src, decls)
+    assert(ds.len() == 0, messages(ds))
+    ro prepare = c.find(" = &((*novac_fn_prepare") ?? -1
+    ro first_cleanup = c.find("(void)(novac_fn_cleanup") ?? -1
+    ro next_loan = c.rfind(" = novac_fn_make_loan") ?? -1
+    ro update = c.find(" = (*novac_fn_update") ?? -1
+    ro last_cleanup = c.rfind("(void)(novac_fn_cleanup") ?? -1
+    assert(prepare >= 0 && prepare < first_cleanup && first_cleanup < next_loan &&
+           next_loan < update && update < last_cleanup, c)
+    assert(c[update..last_cleanup].contains("((&(*_novac_l"), c)
+}
+
+test "D476, a fresh fluent receiver moves through a tail or directly into a consume binding" {
+    ro head = "type D38Ticket consume { n int }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn make_loan() -> D38Loan => { n: 1 }\n\
+fn make_ticket() -> D38Ticket => { n: 0 }\n\
+fn D38Ticket mut @prepare(loan D38Loan) -> @ { @n = loan.n }\n\
+fn D38Ticket mut @update[T](loan D38Loan, tag T) -> @ { @n += loan.n }\n\
+fn D38Ticket consume @finish() -> () { consume @ }\n"
+    ro chain = "make_ticket().prepare(make_loan()).update[int](make_loan(), 7)"
+    ro tail = "${head}fn changed() -> D38Ticket {\n ${chain}\n}\nfn main() {\n consume ticket = changed()\n ticket.finish()\n}"
+    ro direct = "${head}fn main() {\n consume ticket = ${chain}\n ticket.finish()\n}"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    for src in []str.of(tail, direct) {
+        ro (ds, c) = compile_to_c(src, decls)
+        assert(ds.len() == 0, messages(ds))
+        ro ticket = c.find(" = novac_fn_make_ticket") ?? -1
+        ro first_loan = c.find(" = novac_fn_make_loan") ?? -1
+        ro first_cleanup = c.find("(void)(novac_fn_cleanup") ?? -1
+        ro next_loan = c.rfind(" = novac_fn_make_loan") ?? -1
+        ro last_cleanup = c.rfind("(void)(novac_fn_cleanup") ?? -1
+        assert(ticket >= 0 && ticket < first_loan && first_loan < first_cleanup &&
+               first_cleanup < next_loan && next_loan < last_cleanup, c)
+        assert(c[first_loan..first_cleanup].contains("novac_fn_prepare"), c)
+        assert(c[next_loan..last_cleanup].contains("novac_fn_update"), c)
+        ro finish = c.find("(void)(novac_fn_finish") ?? -1
+        assert(finish > last_cleanup && finish == (c.rfind("(void)(novac_fn_finish") ?? -1), c)
+    }
+}
+
+test "D476, moving a fresh receiver closes the factory loan before update" {
+    ro head = "type D38Ticket consume { n int }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn make_loan() -> D38Loan => { n: 1 }\n\
+fn make_ticket(loan D38Loan) -> D38Ticket => { n: loan.n }\n\
+fn D38Ticket mut @update[T](tag T) -> @ { @n += 1 }\n\
+fn D38Ticket consume @finish() -> () { consume @ }\n"
+    ro chain = "make_ticket(make_loan()).update[int](7)"
+    ro tail = "${head}fn changed() -> D38Ticket {\n ${chain}\n}\nfn main() {\n consume ticket = changed()\n ticket.finish()\n}"
+    ro direct = "${head}fn main() {\n consume ticket = ${chain}\n ticket.finish()\n}"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    for src in []str.of(tail, direct) {
+        ro (ds, c) = compile_to_c(src, decls)
+        assert(ds.len() == 0, messages(ds))
+        ro main = emitted_definition(c, "nova_fn_main_impl")
+        ro body = if src == tail { emitted_definition(c, "novac_fn_changed__to_D38Ticket") } else { main }
+        ro loan = body.find(" = novac_fn_make_loan") ?? -1
+        ro ticket = body.find(" = novac_fn_make_ticket") ?? -1
+        ro cleanup = body.find("(void)(novac_fn_cleanup__c_D38Loan__") ?? -1
+        // The non-value receiver returns its handle directly. In the tail the
+        // destination is the return place, which emits a return statement.
+        ro symbol = "novac_fn_update__m_D38Ticket__nova_int__to_D38Ticket__nova_int("
+        ro prefix = if src == tail { "    return " } else { " = " }
+        ro target = "${prefix}${symbol}"
+        ro update = body.find(target) ?? -1
+        assert((body.find(symbol) ?? -1) == (body.rfind(symbol) ?? -1), c)
+        assert(loan >= 0 && loan < ticket && ticket < cleanup && cleanup < update, c)
+        assert(cleanup == (body.find("(void)(novac_fn_cleanup") ?? -1) &&
+               cleanup == (body.rfind("(void)(novac_fn_cleanup") ?? -1), c)
+        ro finish = main.find("(void)(novac_fn_finish__c_D38Ticket__") ?? -1
+        ro ready = if src == tail { main.find(" = novac_fn_changed__to_D38Ticket(") ?? -1 } else { update }
+        assert(ready >= 0 && ready < finish && finish == (main.rfind("(void)(novac_fn_finish") ?? -1), c)
+    }
+    ro nested = "${head}fn take(consume ticket D38Ticket) -> () { ticket.finish() }\nfn main() { take(${chain}) }"
+    ro (nested_ds, nested_c) = compile_to_c(nested, decls)
+    assert(nested_ds.len() == 0, messages(nested_ds))
+    ro body = emitted_definition(nested_c, "nova_fn_main_impl")
+    ro loan = body.find("novac_fn_make_loan") ?? -1
+    ro ticket = body.find("novac_fn_make_ticket") ?? -1
+    ro cleanup = body.find("(void)(novac_fn_cleanup") ?? -1
+    ro update = body.find("novac_fn_update") ?? -1
+    ro take = body.find("novac_fn_take") ?? -1
+    assert(loan >= 0 && loan < ticket && ticket < cleanup && cleanup < update && update < take, nested_c)
+    assert(cleanup == (body.rfind("(void)(novac_fn_cleanup") ?? -1), nested_c)
+}
+
+test "D38, D131 preserves ownership through grouped fluent receivers" {
+    ro head = "type D38Ticket consume { n int }\n\
+fn D38Ticket consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn D38Ticket consume @finish() -> () { consume @ }\n\
+fn D38Ticket @prepare[T](tag T) -> @ {}\n\
+fn D38Ticket @inspect[T](tag T) -> int => @n\n"
+    ro main = "fn main() {\n consume ticket = D38Ticket { n: 1 }\n"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    ro factory = "fn make_ticket() -> D38Ticket => { n: 1 }\n"
+    ro fresh = "fn main() {\n ro n = make_ticket().prepare[int](7).inspect[int](7)\n println(n)\n}"
+    ro (fresh_ds, output) = compile_to_c("${head}${factory}${fresh}", decls)
+    assert(fresh_ds.len() == 0, messages(fresh_ds))
+    ro ticket = output.find(" = novac_fn_make_ticket") ?? -1
+    ro prepare = output.find(" = novac_fn_prepare") ?? -1
+    ro inspect = output.find(" = novac_fn_inspect") ?? -1
+    ro cleanup = output.find("(void)(novac_fn_cleanup") ?? -1
+    assert(ticket >= 0 && ticket < prepare && prepare < inspect && inspect < cleanup, output)
+    assert(cleanup == (output.rfind("(void)(novac_fn_cleanup") ?? -1), output)
+    for recv in ["ticket.prepare[int](7)", "(ticket.prepare[int](7))"] {
+        ro (ds, c) = compile_to_c("${head}${main} ro n = ${recv}.inspect[int](7)\n ticket.finish()\n println(n)\n}", decls)
+        assert(ds.len() == 0 && c != "", messages(ds))
+        assert(!c.contains("(void)(novac_fn_cleanup"), c)
+    }
+}
+
+test "D476, borrowing a fresh receiver closes the factory loan before inspect" {
+    ro head = "type D38Ticket consume { n int }\n\
+type D38Loan consume { n int }\n\
+fn D38Loan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn make_loan() -> D38Loan => { n: 1 }\n\
+fn make_ticket(loan D38Loan) -> D38Ticket => { n: loan.n }\n\
+fn D38Ticket @inspect[T](tag T) -> int => @n\n\
+fn D38Ticket consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n\
+fn D38Ticket consume @finish() -> () { consume @ }\n"
+    ro next = "fn next_tag() -> int => 7\n"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    for tag in ["7", "next_tag()"] {
+        ro chain = "make_ticket(make_loan()).inspect[int](${tag})"
+        ro (ds, c) = compile_to_c("${head}${next}fn main() { ro n = ${chain}\n println(n) }", decls)
+        assert(ds.len() == 0, messages(ds))
+        ro body = emitted_definition(c, "nova_fn_main_impl")
+        ro loan = body.find(" = novac_fn_make_loan__to_D38Loan(") ?? -1
+        ro ticket = body.find(" = novac_fn_make_ticket__D38Loan__to_D38Ticket(") ?? -1
+        ro loan_cleanup = body.find("(void)(novac_fn_cleanup__c_D38Loan__") ?? -1
+        ro inspect = body.find(" = novac_fn_inspect__D38Ticket__nova_int__to_nova_int__nova_int(") ?? -1
+        ro ticket_cleanup = body.find("(void)(novac_fn_cleanup__c_D38Ticket__") ?? -1
+        assert(loan >= 0 && loan < ticket && ticket < loan_cleanup &&
+               loan_cleanup < inspect && inspect < ticket_cleanup, c)
+        assert(loan_cleanup == (body.rfind("(void)(novac_fn_cleanup__c_D38Loan__") ?? -1) &&
+               ticket_cleanup == (body.rfind("(void)(novac_fn_cleanup__c_D38Ticket__") ?? -1), c)
+        if tag != "7" {
+            ro next_arg = body.find(" = novac_fn_next_tag__to_nova_int(") ?? -1
+            assert(loan_cleanup < next_arg && next_arg < inspect, c)
+        }
+    }
+}
+
+test "D476, the while test cleans its receiver before either loop exit or body" {
+    ro head = "type LoopLoan consume { n int }\n\
+fn make_loop_loan() -> LoopLoan => { n: 2 }\n\
+fn LoopLoan @more(i int) -> bool => i < @n\n\
+fn LoopLoan consume @finish() -> () { consume @ }\n"
+    mut decls = std_decls()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+
+    ro cleanup = "fn LoopLoan consume @cleanup(_outcome ScopeOutcome) -> () { consume @ }\n"
+    for condition in ["make_loop_loan().more(i)", "i < 2 && make_loop_loan().more(i)"] {
+        ro main = "fn main() {\n mut i = 0\n while ${condition} { i += 1 }\n println(i)\n}"
+        ro (ok, c) = compile_to_c("${head}${cleanup}${main}", decls)
+        assert(ok.len() == 0, messages(ok))
+        ro body = emitted_definition(c, "nova_fn_main_impl")
+        ro loop_at = body.find("while (1) {") ?? -1
+        ro make_at = body.find(" = novac_fn_make_loop_loan") ?? -1
+        ro more_at = body.find(" = novac_fn_more") ?? -1
+        ro clean_at = body.find("(void)(novac_fn_cleanup") ?? -1
+        ro exit_at = body.rfind("break;") ?? -1
+        assert(loop_at >= 0 && loop_at < make_at && make_at < more_at &&
+               more_at < clean_at && clean_at < exit_at, c)
+        assert(clean_at == (body.rfind("(void)(novac_fn_cleanup") ?? -1), c)
+
+        ro (ds, output) = compile_to_c("${head}${main}", decls)
+        assert(ds.len() == 1 && output == "" && messages(ds).contains("handed to a view here"), messages(ds))
+    }
+}
+
+/// Shared declarations keep the thrown key distinct from the handler's key.
+fn loan_failure_head() -> str =>
+    "type CloseErr value { n int }\ntype OtherErr value { n int }\n\
+type LoanFile consume { n int }\n\
+fn LoanFile consume @cleanup(_outcome ScopeOutcome) Fail[CloseErr] -> () {\n\
+ ro n = @n\n consume @\n if n > 0 { throw CloseErr { n: n } }\n}\n\
+fn LoanFile consume @finish() -> () { consume @ }\n\
+fn open_loan(n int) -> LoanFile => { n: n }\n\
+fn inspect_loan(x LoanFile) -> int => x.n\n"
+
+fn loan_failure_decls() -> []str {
+    mut decls = fail_decl()
+    decls.push("module std.prelude.core\nexport type ScopeOutcome enum Success | Failure(any) | Panic(str)\n")
+    decls
+}
+
+test "D476 s6: the implicit call preserves its error key across a private helper" {
+    ro head = loan_failure_head()
+    ro helper = "fn borrow_file() -> int => inspect_loan(open_loan(1))\n"
+    for body in []str.of("inspect_loan(open_loan(1))", "borrow_file()") {
+        ro prefix = "${head}${helper}export fn read_file()"
+        ro tail = " -> int => ${body}\nfn main() { println(0) }"
+        ro (ok, output) = compile_to_c("${prefix} Fail[CloseErr]${tail}", loan_failure_decls())
+        assert(ok.len() == 0 && output != "", messages(ok))
+        for effects in []str.of("", " Fail[OtherErr]") {
+            ro (ds, c) = compile_to_c("${prefix}${effects}${tail}", loan_failure_decls())
+            assert(ds.len() == 1 && c == "" && messages(ds).contains("Fail[CloseErr]"), messages(ds))
+            assert(!messages(ds).contains("_novac_"), messages(ds))
+        }
+    }
+}
+
+test "D476 s6: Fail keys cover only the protected body" {
+    ro head = "${loan_failure_head()}export fn read_file() Io -> () {\n"
+    ro tail = "\n}\nfn main() { read_file() }"
+    ro call = "println(inspect_loan(open_loan(1)))"
+    ro handled = "with Fail[CloseErr] = |e| { println(e.n)\n interrupt () } {\n ${call}\n }"
+    ro wrong = "with Fail[OtherErr] = |e| { println(e.n)\n interrupt () } {\n ${call}\n }"
+    ro (ok, output) = compile_to_c("${head}${handled}${tail}", loan_failure_decls())
+    assert(ok.len() == 0 && output.contains("nova_fail_push(&_novac_wff"), messages(ok))
+    assert(output.contains("_novac_wff0_storage = nova_alloc") &&
+           output.contains("_novac_f0_storage = nova_alloc"), output)
+    ro named = "with Fail[CloseErr] = |e| { println(e.n)\n interrupt () } {\n consume owned = open_loan(1)\n }"
+    ro (bound, emitted) = compile_to_c("${head}${named}${tail}", loan_failure_decls())
+    assert(bound.len() == 0 && emitted.contains("nova_fail_push(_drop_"), messages(bound))
+    for body in []str.of(wrong, "${handled}\n ${call}") {
+        ro (ds, c) = compile_to_c("${head}${body}${tail}", loan_failure_decls())
+        assert(ds.len() == 1 && c == "" && messages(ds).contains("Fail[CloseErr]"), messages(ds))
+    }
+}

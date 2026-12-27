@@ -347,16 +347,19 @@ test "each local carries its role: the return place, a binding, a temporary" {
     ro n = b.named(TyId(5), "count")
     ro t = b.temp(TyId(5))
     match b.decl_of(b.ret_place()).kind {
+        Address => assert(false)
         Return => { } // the expected role of local 0
         Binding => assert(false)
         Temp => assert(false)
     }
     match b.decl_of(n).kind {
+        Address => assert(false)
         Binding => { } // the expected role of a named local
         Return => assert(false)
         Temp => assert(false)
     }
     match b.decl_of(t).kind {
+        Address => assert(false)
         Temp => { } // the expected role of a temporary
         Return => assert(false)
         Binding => assert(false)

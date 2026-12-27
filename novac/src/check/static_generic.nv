@@ -29,9 +29,16 @@
 module novac.check
 
 import ../tree.{Node, NodeKind}
+import ../resolve.{FnLookup, args_misfit, ARGS_FIT}
+import ../sem.{resolved_call_form, arg_expr_of, is_arg_node, coalesce_payload}
+import ../lex.{TokenKind}
+import ../sem.{leaf_kind, leaf_text, ty_of_type_ref, lit_admits, call_arg_at}
+import ../sem.{ArgClass, ParamMode, expr_leaf_name}
+import ../sem.{ArgSpec, bind_fault, bind_slots, mode_admits, type_admits}
+import ../builtins.{RECV_BINDING}
 import ../sem.{raw_row, branch_children}
-import ../sem.{decl_fn_row, decl_of_ty, FnRow, slot_binding_in}
-import ../types.{is_ty, TyId}
+import ../sem.{decl_fn_row, decl_of_ty, FnRow, no_row, slot_binding_in}
+import ../types.{is_ty, no_ty, TyId}
 import ../builtins.{TypeKind}
 
 /// A method on a generic owner can use the owner's own slots
@@ -149,4 +156,529 @@ fn Checker mut @fix_slots_by_arg(row FnRow, slot int, arg Node, mut pre []TyId, 
         if !is_ty(b) || !@ctx.tys.is_concrete(b) { continue }
         pre[s] = b
     }
+}
+
+const EXPLICIT_METHOD_MSG = "outside the subset: method calls with explicit type arguments require a concrete non-generic receiver and a matching instance method (E2-b3, D38)"
+
+/// Report a missing method without falling back to a free function.
+fn Checker mut @refuse_explicit_method(e Node, kids []Node, key []ArgSpec) -> () {
+    if key.len() == 0 { return }
+    if Leaf(t) = kids[2] {
+        if @only_row_on_receiver(t.text, key).is_none() {
+            @refuse(t, EXPLICIT_METHOD_MSG)
+        } else {
+            @refuse_method_call(e, t, key)
+        }
+    } else {
+        @report_first_leaf_of(kids, EXPLICIT_METHOD_MSG)
+    }
+}
+
+/// Check the written substitution before recording its instance.
+fn Checker mut @record_explicit_method(e Node, kids []Node, recv TyId, row FnRow, ids []TyId, heap_places bool) -> () {
+    if Leaf(t) = kids[2] {
+        ro fd = @ctx.fns.rows[raw_row(row)]
+        if @ctx.fns.params[fd.param_off].type_id != recv {
+            @refuse(t, EXPLICIT_METHOD_MSG)
+            return
+        }
+        mut key = @method_call_key(kids, recv)
+        if heap_places {
+            key = @heap_temps_as_places(key)
+        } else {
+            // Strict lookup retains the original binding classes.
+        }
+        ro receiver = @ctx.fns.params[fd.param_off]
+        if receiver.mode == ParamMode.ModeConsume && !mode_admits(receiver.mode, key[0].cls) {
+            key[0] = @explicit_local_move(kids[0], key[0])
+        } else {
+            // A borrowing receiver needs no move conversion.
+        }
+        @lift_callback_args(kids, 3, 1, row, key)
+        ro slots = bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key)
+        for i in 0..slots.len() {
+            ro at = slots[i].arg_row
+            if at < 0 { continue }
+            ro p = @ctx.fns.params[fd.param_off + i]
+            ro got = key[at]
+            if !mode_admits(p.mode, got.cls) {
+                @reject_first_leaf_of(kids, mode_refusal_msg(p, got.cls))
+                return
+            }
+            ro want = @ctx.tys.subst(p.type_id, ids)
+            if !type_admits(@ctx.tys, want, got.type_id) && !lit_admits(@ctx.tys, got.lit, want) {
+                @static_arg_mismatch(kids, p.name, got.type_id, want)
+                return
+            }
+        }
+        if fd.tparam_cnt == 0 {
+            // Turbofish can select a concrete row. Use its ordinary ABI and
+            // deferred-argument path, with no instance substitution.
+            ro before = @out.len()
+            @judge_method_lookup(e, t, key, FnLookup.FnFound(row), false)
+            if @out.len() != before || !@chan.has_callee(e.id_of()) { return }
+            @record(e, @tail_type_of(e, TypeRead.Expression))
+            return
+        }
+        if !@call_context_ok(row, kids) { return }
+        ro before = @out.len()
+        @record_method_instance(e, t, row, key, ids)
+        if @out.len() != before { return }
+        ro saved = @value_expect
+        for i in 1..slots.len() {
+            ro at = slots[i].arg_row
+            if at < 1 { continue }
+            ro arg = call_arg_at(kids, 3, at - 1)
+            if !@is_deferred_arg(arg) { continue }
+            @value_expect = @ctx.tys.subst(@ctx.fns.params[fd.param_off + i].type_id, ids)
+            @type_expr(arg)
+        }
+        @value_expect = saved
+    }
+}
+
+/// Read the receiver and arguments in ordinary method slot order. Preserve
+/// the source IDs so the call decision and argument types reach mono.
+fn Checker mut @type_explicit_method(e Node, kids []Node, payload_expect TyId) -> () {
+    ro call = resolved_call_form(e, @chan, resolving: true)
+    if call.kind_of() != NodeKind.MethodCall {
+        @report_first_leaf_of(kids, EXPLICIT_METHOD_MSG)
+        return
+    }
+    ro refs = branch_children(kids[1])
+    ro tps = if raw_row(@inst_row) >= 0 { @row_type_params(@inst_row) } else { []str.new() }
+    mut ids = []TyId.new()
+    mut depth = 0
+    mut start = 1
+    for i in 1..refs.len() {
+        if refs[i].kind_of() != NodeKind.LeafNode { continue }
+        ro k = leaf_kind(refs[i])
+        if depth == 0 && (k == TokenKind.Comma || k == TokenKind.RBracket) {
+            if i > start {
+                ro recv = if @scope.is_bound(RECV_BINDING) { @scope.type_of_name(RECV_BINDING) } else { no_ty() }
+                ro id = ty_of_type_ref(refs[start..i], 0, recv, tps, @substs, @ctx.types, @ctx.defs, @ctx.tys)
+                if !is_ty(id) || !@ctx.tys.is_concrete(id) {
+                    @report_type_arg_unknown(kids)
+                    return
+                }
+                ids.push(id)
+            }
+            start = i + 1
+        } else if k == TokenKind.LBracket || k == TokenKind.LParen {
+            depth += 1
+        } else if k == TokenKind.RBracket || k == TokenKind.RParen {
+            depth -= 1
+        } else {
+            // A type component leaves the nesting depth unchanged.
+        }
+    }
+    @type_method_call(call, explicit: true, written: ids, payload_expect: payload_expect)
+}
+
+/// Resolve the forms that share ordinary method-call syntax.
+fn Checker mut @type_special_method_call(e Node, kids []Node, call []Node) -> bool {
+    // SILENT-OK: qualified dispatch recorded the result or refused it.
+    if @qualified_call(e, kids, call) { return true }
+    if @report_if_path_head_unknown(kids) { return true }
+    if @type_effect_op_call(e, kids) { return true }
+    if @type_static_call(e, kids) { return true }
+    @judge_type_head_variant(e, kids, 3)
+}
+
+/// Collect the methods that admit the arguments and expected result after substitution.
+fn Checker mut @explicit_method_candidates(kids []Node, key []ArgSpec, written []TyId,
+            expect TyId, payload_expect TyId, mut rejected []str) -> []FnRow {
+    mut candidates = []FnRow.new()
+    mut concrete = []FnRow.new()
+    mut row = @res.first_row_of(leaf_text(kids[2]))
+    while raw_row(row) >= 0 {
+        ro here = row
+        row = @res.next_row_of(row)
+        ro fd = @ctx.fns.rows[raw_row(here)]
+        if !fd.has_recv || fd.param_cnt == 0 || (fd.tparam_cnt != 0 && fd.tparam_cnt != written.len()) { continue }
+        if @ctx.fns.params[fd.param_off].type_id != key[0].type_id { continue }
+        if @ctx.target_os != "" && fd.target_state(@ctx.target_os) != 1 { continue }
+        if !@explicit_method_fits(here, kids, key, written, rejected) { continue }
+        if fd.tparam_cnt == 0 {
+            concrete.push(here)
+        } else {
+            candidates.push(here)
+        }
+    }
+    ro generic_count = candidates.len()
+    for candidate in concrete {
+        for i in 0..generic_count {
+            if @matches_written_method(candidate, candidates[i], key, written) {
+                candidates.push(candidate)
+                break
+            }
+        }
+    }
+    // A concrete row needs a matching written signature, but does not
+    // inherit the generic row's constraints. Apply D464 before D84 results.
+    mut viable = []FnRow.new()
+    for candidate in candidates {
+        if @ctx.fns.rows[raw_row(candidate)].tparam_cnt > 0 {
+            if Some(reason) = @call_bound_gap(candidate, written) {
+                remember_rejection(rejected, reason)
+                continue
+            }
+        }
+        viable.push(candidate)
+    }
+    if viable.len() > 0 {
+        rejected.clear()
+    } else {
+        // Keep the reasons when no row remains.
+    }
+    if !is_ty(expect) && !is_ty(payload_expect) { return viable }
+    // Establish turbofish eligibility before filtering either kind of row by result.
+    mut matching = []FnRow.new()
+    for candidate in viable {
+        ro fd = @ctx.fns.rows[raw_row(candidate)]
+        ro result = if fd.tparam_cnt == 0 || !is_ty(fd.ret_id) { fd.ret_id }
+            else { @ctx.tys.subst(fd.ret_id, written) }
+        if @method_result_fits(result, expect, payload_expect) {
+            matching.push(candidate)
+        } else {
+            // A different return type cannot satisfy this context.
+        }
+    }
+    matching
+}
+
+/// D84: a concrete parameter must admit the argument type fixed by turbofish.
+/// Compare bound arguments in source order to account for labels and defaults.
+/// The caller checks each result against the expected type independently.
+fn Checker mut @matches_written_method(concrete FnRow, generic FnRow, key []ArgSpec, ids []TyId) -> bool {
+    ro c = @ctx.fns.rows[raw_row(concrete)]
+    ro g = @ctx.fns.rows[raw_row(generic)]
+    ro cs = bind_slots(@ctx.fns.params, c.param_off, c.param_cnt, key)
+    ro gs = bind_slots(@ctx.fns.params, g.param_off, g.param_cnt, key)
+    for i in 0..gs.len() {
+        ro at = gs[i].arg_row
+        if at < 0 { continue }
+        ro param = @ctx.fns.params[g.param_off + i].type_id
+        if @ctx.tys.is_concrete(param) { continue }
+        ro want = @ctx.tys.subst(param, ids)
+        for j in 0..cs.len() {
+            if cs[j].arg_row != at { continue }
+            if !type_admits(@ctx.tys, @ctx.fns.params[c.param_off + j].type_id, want) { return false }
+            break
+        }
+    }
+    true
+}
+
+/// Select a unique best applicable method.
+fn Checker mut @rank_method_rows(candidates []FnRow, key []ArgSpec, written []TyId) -> FnLookup {
+    if candidates.len() == 0 { return FnLookup.FnUnknown }
+    for candidate in candidates {
+        mut best = true
+        for other in candidates {
+            if candidate != other && !@method_row_dominates(candidate, other, key, written) {
+                best = false
+                break
+            }
+        }
+        if best { return FnLookup.FnFound(candidate) }
+    }
+    FnLookup.FnOverloaded(candidates[0])
+}
+
+/// Compare the bound positions in written argument order (D84 and P14).
+fn Checker mut @method_row_dominates(a FnRow, b FnRow, key []ArgSpec, ids []TyId) -> bool {
+    ro fa = @ctx.fns.rows[raw_row(a)]
+    ro fb = @ctx.fns.rows[raw_row(b)]
+    ro sa = bind_slots(@ctx.fns.params, fa.param_off, fa.param_cnt, key)
+    ro sb = bind_slots(@ctx.fns.params, fb.param_off, fb.param_cnt, key)
+    mut mode_better = false
+    mut type_better = false
+    mut type_worse = false
+    for i in 0..sa.len() {
+        ro at = sa[i].arg_row
+        if at < 0 { continue }
+        ro pa = @ctx.fns.params[fa.param_off + i]
+        for j in 0..sb.len() {
+            if sb[j].arg_row != at { continue }
+            ro pb = @ctx.fns.params[fb.param_off + j]
+            if pa.mode.specificity() < pb.mode.specificity() { return false }
+            mode_better = mode_better || pa.mode.specificity() > pb.mode.specificity()
+            ro ta = if ids.len() == 0 { pa.type_id } else { @ctx.tys.subst(pa.type_id, ids) }
+            ro tb = if ids.len() == 0 { pb.type_id } else { @ctx.tys.subst(pb.type_id, ids) }
+            type_worse = type_worse || !type_admits(@ctx.tys, tb, ta)
+            type_better = type_better || !type_admits(@ctx.tys, ta, tb)
+            break
+        }
+    }
+    if mode_better { return true }
+    if (fa.tparam_cnt == 0) != (fb.tparam_cnt == 0) { return fa.tparam_cnt == 0 }
+    if type_worse { return false }
+    if type_better { return true }
+    if fa.tparam_cnt == 0 { return false }
+    mut linear_better = false
+    for i in 0..ids.len() {
+        ro la = @ctx.fns.tlinear[fa.tparam_off + i]
+        ro lb = @ctx.fns.tlinear[fb.tparam_off + i]
+        if la && !lb { return false }
+        linear_better = linear_better || (!la && lb)
+    }
+    linear_better
+}
+
+/// Check applicability after substituting the written types.
+fn Checker mut @explicit_method_fits(row FnRow, kids []Node, key []ArgSpec, written []TyId,
+            mut rejected []str) -> bool {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    ro fault = bind_fault(@ctx.fns.params, fd.param_off, fd.param_cnt, key)
+    if FaultNone = fault {} else { return false }
+    ro slots = bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key)
+    for i in 0..slots.len() {
+        ro at = slots[i].arg_row
+        if at < 0 { continue }
+        ro param = @ctx.fns.params[fd.param_off + i]
+        if !mode_admits(param.mode, key[at].cls) {
+            // A fluent call or projection gets its mode from its resolved place.
+            // Keep its candidate until the argument walk supplies that place.
+            if at == 0 || is_ty(key[at].type_id) ||
+                !method_arg_mode_needs_typing(call_arg_at(kids, 3, at - 1)) { return false }
+        } else {
+            // The binding mode already matches the declared parameter.
+        }
+        ro want = @ctx.tys.subst(param.type_id, written)
+        if !type_admits(@ctx.tys, want, key[at].type_id) && !lit_admits(@ctx.tys, key[at].lit, want) {
+            if at > 0 && fd.tparam_cnt > 0 && is_ty(want) && is_ty(key[at].type_id) {
+                ro detail = @argument_mismatch_text(param.name, key[at].type_id, want)
+                remember_rejection(rejected, "${detail} after explicit type substitution")
+            } else {
+                // An unknown type or receiver has its own diagnostic.
+            }
+            return false
+        }
+    }
+    true
+}
+
+/// A call can return its receiver, and a field can project through that call.
+fn method_arg_mode_needs_typing(e Node) -> bool => match e.kind_of() {
+    Call | MethodCall | PtrTarget => true
+    Paren => method_arg_mode_needs_typing(branch_children(e)[1])
+    FieldAccess => method_arg_mode_needs_typing(branch_children(e)[0])
+    // Other argument forms already carry their mode.
+    _ => false
+}
+
+/// D84: pass only a unanimous parameter expectation into a nested expression.
+/// Labels and defaults can put the same argument in different slots.
+fn Checker mut @shared_method_expect(rows []FnRow, key []ArgSpec, at int, named bool, ids []TyId) -> TyId {
+    mut common = no_ty()
+    for row in rows {
+        ro slot = if named { @named_arg_slot(row, key, at) } else { at }
+        ro want = @method_param_expect(row, slot, ids, true)
+        if !is_ty(want) || (is_ty(common) && common != want) { return no_ty() }
+        common = want
+    }
+    common
+}
+
+/// D131: the same local-only move fallback as ordinary method lookup.
+fn Checker @explicit_local_move(e Node, a ArgSpec) -> ArgSpec {
+    ro movable = e.kind_of() == NodeKind.Name && @scope.is_plain_local(expr_leaf_name(e)) &&
+        !@chan.capture_at(e.id_of()).is_some() && is_ty(a.type_id) && @ctx.tys.kind_of(a.type_id) == TypeKind.TkRecord
+    ro mode = if movable { ArgClass.ArgOwnedTemp } else { a.cls }
+    ArgSpec { type_id: a.type_id, cls: mode, name: a.name, lit: a.lit }
+}
+
+/// Follow local_method_lookup: strict, D326 heap places, then D131 move.
+/// The flags describe the key to reconstruct after typing the arguments.
+fn Checker mut @explicit_method_choices(kids []Node, mut key []ArgSpec, written []TyId,
+                                        expect TyId, payload_expect TyId, mut rejected []str) -> ([]FnRow, bool, bool) {
+    rejected.clear()
+    ro direct = @explicit_method_candidates(kids, key, written, expect, payload_expect, rejected)
+    if direct.len() > 0 { return (direct, false, false) }
+    if @has_heap_temp(key) {
+        ro places = @heap_temps_as_places(key)
+        ro retry = @explicit_method_candidates(kids, places, written, expect, payload_expect, rejected)
+        if retry.len() > 0 { return (retry, false, true) }
+    } else {
+        // Without heap temporaries a second lookup has the same key.
+    }
+    ro original = key[0]
+    ro moved = @explicit_local_move(kids[0], original)
+    if moved.cls == original.cls { return (direct, false, false) }
+    key[0] = moved
+    ro candidates = @explicit_method_candidates(kids, key, written, expect, payload_expect, rejected)
+    key[0] = original
+    (candidates, true, false)
+}
+
+/// A single provisional match still depends on unresolved types and places.
+fn Checker @explicit_args_pending(row FnRow, key []ArgSpec) -> bool {
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    ro slots = bind_slots(@ctx.fns.params, fd.param_off, fd.param_cnt, key)
+    for i in 1..slots.len() {
+        ro at = slots[i].arg_row
+        if at < 0 { continue }
+        // An unknown type can invalidate the only strict match and
+        // make a previously excluded heap-place overload applicable.
+        if !is_ty(key[at].type_id) || !mode_admits(@ctx.fns.params[fd.param_off + i].mode, key[at].cls) {
+            return true
+        }
+    }
+    false
+}
+
+/// Choose a row under the written substitution before typing contextual arguments.
+fn Checker mut @select_explicit_method(e Node, kids []Node, mut shape []ArgSpec, written []TyId,
+            expect TyId, payload_expect TyId,
+                                     ordinary_row FnRow, mut pretyped []int, rmark int) -> (FnRow, bool) {
+    if @out.len() != rmark {
+        return (no_row(), false)
+    }
+    if shape.len() == 0 { return (no_row(), false) }
+    ro recv = shape[0].type_id
+    if !is_ty(recv) {
+        return (no_row(), false)
+    }
+    if !@ctx.tys.is_concrete(recv) || @ctx.tys.kind_of(recv) == TypeKind.TkApp {
+        @report_first_leaf_of(kids, EXPLICIT_METHOD_MSG)
+        return (no_row(), false)
+    }
+    ro head = shape[0]
+    shape[0] = ArgSpec { type_id: recv, cls: recv_class(typed_arg_class(kids[0], @ctx, @scope, @chan, @fres)),
+        name: head.name, lit: head.lit }
+    mut rejected = []str.new()
+    ro (initial, initial_move, initial_heap) = @explicit_method_choices(kids, shape, written,
+            expect, payload_expect, rejected)
+    mut heap_places = initial_heap
+    mut candidates = initial
+    mut local_move = initial_move
+    if candidates.len() != 1 || @explicit_args_pending(candidates[0], shape) {
+        // Type each expression once before ranking the surviving rows.
+        mut actual = 1
+        for j in 3..kids.len() {
+            if !is_arg_node(kids[j]) { continue }
+            ro arg = arg_expr_of(kids[j])
+            if arg.kind_of() != NodeKind.ClosureLit && !@is_deferred_arg(kids[j]) {
+                ro mark = @out.len()
+                ro child = kids[j]
+                ro is_named = child.kind_of() == NodeKind.NamedArg
+                ro want = @shared_method_expect(candidates, shape, actual, is_named, written)
+                @type_arg_expecting(arg, want)
+                if @out.len() != mark { break }
+                ro spec = typed_args([kids[j]], 0, @ctx, @scope, @chan, @fres)
+                shape[actual] = spec[0]
+                pretyped.push(j)
+            } else {
+                // A contextual argument needs the selected parameter.
+            }
+            actual += 1
+        }
+        if @out.len() != rmark {
+            return (no_row(), false)
+        }
+        ro (updated, moves_local, uses_heap) = @explicit_method_choices(kids, shape, written,
+            expect, payload_expect, rejected)
+        heap_places = uses_heap
+        candidates = updated
+        local_move = moves_local
+    }
+    ro ranked = @rank_method_rows(candidates, shape, written)
+    ro selected = if !local_move { ranked } else {
+        match ranked {
+            FnFound(row) => {
+                ro fd = @ctx.fns.rows[raw_row(row)]
+                if @ctx.fns.params[fd.param_off].mode == ParamMode.ModeConsume { ranked } else { FnLookup.FnUnknown }
+            }
+            FnUnknown | FnOverloaded(_) => FnLookup.FnUnknown
+        }
+    }
+    match selected {
+        FnFound(row) => {
+            if @ctx.fns.rows[raw_row(row)].tparam_cnt > 0 {
+                @intern_instance_sig(row, written)
+            } else {
+                // A concrete method has no substitution to intern.
+            }
+            return (row, heap_places)
+        }
+        FnOverloaded(_) => {
+            @report_first_leaf_of(kids, "ambiguous method call after explicit type substitution (E2-b3)")
+        }
+        FnUnknown => {
+            if rejected.len() > 0 {
+                @reject_first_leaf_of(kids, rejection_text(rejected))
+            } else if raw_row(ordinary_row) >= 0 && @ctx.fns.rows[raw_row(ordinary_row)].tparam_cnt != written.len() {
+                @report_first_leaf_of(kids, "the call gives a different number of type arguments than the declaration binds (E2-b3)")
+            } else {
+                @refuse_explicit_method(e, kids, shape)
+            }
+        }
+    }
+    (no_row(), false)
+}
+
+/// Explicit arguments also substitute nested parameter types.
+fn Checker mut @method_param_expect(row FnRow, slot int, ids []TyId, explicit bool) -> TyId {
+    if !explicit { return @param_expect(row, slot, ids) }
+    ro fd = @ctx.fns.rows[raw_row(row)]
+    if slot < 0 || slot >= fd.param_cnt { return no_ty() }
+    @ctx.tys.subst(@ctx.fns.params[fd.param_off + slot].type_id, ids)
+}
+
+/// D84 filters the result of a call. D85 projects its success type when
+/// the call is the operand of a postfix unwrap.
+fn Checker @method_result_fits(result TyId, expect TyId, payload_expect TyId) -> bool {
+    if is_ty(payload_expect) {
+        if !is_ty(result) { return false }
+        ro payload = coalesce_payload(@ctx, result)
+        return is_ty(payload) && type_admits(@ctx.tys, payload_expect, payload)
+    }
+    type_admits(@ctx.tys, expect, result)
+}
+
+/// A mode winner can hide a compatible result on a less specific row.
+/// Start at the name head even when ordinary lookup returned FnFound.
+fn Checker mut @method_by_result(name str, key []ArgSpec, found FnLookup, payload_expect TyId) -> ro FnLookup {
+    if (!is_ty(@value_expect) && !is_ty(payload_expect)) || !key_fully_typed(key) { return found }
+    if FnLookup.FnUnknown = found { return found }
+    mut row = @res.first_row_of(name)
+    if raw_row(row) < 0 || raw_row(@res.next_row_of(row)) < 0 { return found }
+    mut matching = []FnRow.new()
+    mut excluded = false
+    while raw_row(row) >= 0 {
+        ro here = row
+        row = @res.next_row_of(row)
+        ro fd = @ctx.fns.rows[raw_row(here)]
+        if !fd.has_recv || is_ty(fd.owner) { continue }
+        if @ctx.target_os != "" && fd.target_state(@ctx.target_os) != 1 { continue }
+        if args_misfit(@ctx.fns, @ctx.tys, here, key) != ARGS_FIT { continue }
+        if !is_ty(fd.ret_id) || !@ctx.tys.is_concrete(fd.ret_id) { return found }
+        if @method_result_fits(fd.ret_id, @value_expect, payload_expect) {
+            matching.push(here)
+        } else {
+            excluded = true
+        }
+    }
+    // Preserve the original mismatch diagnostic when no result fits.
+    if !excluded || matching.len() == 0 { return found }
+    @rank_method_rows(matching, key, []TyId.new())
+}
+
+
+/// Place and move retries may eliminate the same candidate more than once.
+fn remember_rejection(mut reasons []str, reason str) -> () {
+    for previous in reasons { if previous == reason { return } }
+    reasons.push(reason)
+}
+
+/// Keep a single diagnostic when more than one candidate was rejected.
+fn rejection_text(reasons []str) -> str {
+    consume message = StringBuilder.new()
+    message.append(reasons[0])
+    for i in 1..reasons.len() {
+        message.append("\n  ")
+        message.append(reasons[i])
+    }
+    message
 }

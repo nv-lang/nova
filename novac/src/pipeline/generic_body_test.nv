@@ -155,3 +155,391 @@ test "explicit type arguments require a generic declaration" {
     assert(ds.len() == 1 && c == "", messages(ds))
     assert(ds[0].code != "E_NOVAC_SUBSET" && ds[0].message.contains("declares none"), messages(ds))
 }
+
+/// Only the explicit type arguments fix T when the handler is an inline closure.
+fn explicit_method_source() -> str {
+    "type D38Input protocol {\n @read() -> int\n}\n\
+type D38Shape protocol {\n @shape() -> int\n}\n\
+type D38Request { n int }\n\
+fn D38Request @read() -> int => @n\n\
+fn D38Request @shape() -> int => @n\n\
+type D38OnlyInput { n int }\n\
+fn D38OnlyInput @read() -> int => @n\n\
+type D38Router value { mut count int }\n\
+fn D38Router mut @install[T D38Input + D38Shape](path str, handler fn(T) -> int) -> int {\n\
+ @count += 1\n\
+ @count\n\
+}\n"
+}
+
+test "D38, a concrete mutable receiver and an explicitly specialized callback" {
+    ro src = "${explicit_method_source()}fn main() {\n mut app = D38Router { count: 0 }\n println(app.install[D38Request](\"/note\", |req| req.read()))\n println(app.count)\n}"
+    ro (before, after) = instances_named(src, std_decls(), "install")
+    assert(before == 1 && after == 1, "the call and definition must share one instance")
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("install__m_D38Router") && c.contains("D38Router* _novac_self"), c)
+    assert(c.contains("((&app),") && c.contains("&novac_lambda_"), c)
+}
+
+test "D38, explicit specialization checks the second bound independently" {
+    ro src = "${explicit_method_source()}fn main() {\n mut app = D38Router { count: 0 }\n println(app.install[D38OnlyInput](\"/note\", |req| req.read()))\n}"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 1 && c == "", messages(ds))
+    assert(messages(ds).contains("E_BOUND_NOT_SATISFIED") &&
+           messages(ds).contains("D38Shape"), messages(ds))
+}
+
+test "D38, explicit specialization still checks arity and receiver mutability" {
+    ro head = explicit_method_source()
+    ro (arity, arity_c) = compile_to_c("${head}fn main() {\n mut app = D38Router { count: 0 }\n println(app.install[D38Request, D38Request](\"/note\", |req| req.read()))\n}", std_decls())
+    assert(arity.len() == 1 && arity_c == "" && messages(arity).contains("number of type arguments"), messages(arity))
+    ro (immut, immut_c) = compile_to_c("${head}fn main() {\n ro app = D38Router { count: 0 }\n println(app.install[D38Request](\"/note\", |req| req.read()))\n}", std_decls())
+    assert(immut.len() == 1 && immut_c == "" && messages(immut).contains("mutable place"), messages(immut))
+}
+
+test "D38, the written substitution checks the value argument" {
+    ro head = "type D38Receiver { n int }\nfn D38Receiver @echo[T](value T) -> T => value\n"
+    ro src = "${head}fn main() {\n ro recv = D38Receiver { n: 1 }\n println(recv.echo[int](7))\n}"
+    ro (ok, output) = compile_to_c(src, std_decls())
+    assert(ok.len() == 0 && output != "", messages(ok))
+    ro bad = "${head}fn main() {\n ro recv = D38Receiver { n: 1 }\n println(recv.echo[int](\"wrong\"))\n}"
+    ro (ds, c) = compile_to_c(bad, std_decls())
+    assert(ds.len() == 1 && c == "" && messages(ds).contains("E7301"), messages(ds))
+    assert(messages(ds).contains("explicit type substitution") &&
+           messages(ds).contains("str") && messages(ds).contains("int"), messages(ds))
+}
+
+test "D38, written type arguments and typed values select an overload" {
+    ro head = "type D38Picker { n int }\n\
+fn D38Picker mut @pick[T](x T, tag int) -> int => tag\n\
+fn D38Picker @pick[T](x T, tag str) -> str => tag\nfn tag_value() -> str => \"tag\"\n"
+    ro main = "fn main() {\n mut recv = D38Picker { n: 1 }\n ro picked str = recv.pick[int](1, tag_value())\n println(picked)\n}"
+    ro (ok, output) = compile_to_c("${head}${main}", std_decls())
+    assert(ok.len() == 0 && output != "", messages(ok))
+    ro bad_main = "fn main() {\n mut recv = D38Picker { n: 1 }\n println(recv.pick[int](1, true))\n}"
+    ro (ds, c) = compile_to_c("${head}${bad_main}", std_decls())
+    assert(ds.len() == 1 && c == "", messages(ds))
+}
+
+test "D84, concrete instance methods keep priority after turbofish" {
+    ro head = "type D84Picker { n int }\n\
+fn D84Picker @pick[T](x T) -> int => 11\n\
+fn D84Picker @pick(x int) -> int => 22\n"
+    ro main = "fn main() { ro recv = D84Picker { n: 0 }\n println(recv.pick[int](7)) }"
+    ro src = "${head}${main}"
+    ro (before, after) = instances_named(src, std_decls(), "pick")
+    assert(before == 0 && after == 0, "the concrete overload must suppress the generic instance")
+    ro (ok, c) = compile_to_c(src, std_decls())
+    assert(ok.len() == 0 && c.contains("novac_fn_pick"), messages(ok))
+
+    // The integer literal also fits int, but the written type here is u8.
+    ro other = src.replace("pick[int](7)", "pick[u8](7)")
+    ro (generic_before, generic_after) = instances_named(other, std_decls(), "pick")
+    assert(generic_before == 1 && generic_after == 1, "an unrelated concrete overload must not capture the call")
+    ro concrete_only = src.replace("fn D84Picker @pick[T](x T) -> int => 11\n", "")
+    ro (refused, no_c) = compile_to_c(concrete_only, std_decls())
+    assert(refused.len() == 1 && no_c == "" &&
+           messages(refused).contains("number of type arguments"), messages(refused))
+}
+
+test "D84, explicit candidates share the expected result of a nested method" {
+    ro head = "type D84Source { n int }\n\
+fn D84Source @into() -> str => \"wrong\"\n\
+fn D84Source @into() -> int => 7\n\
+type D84Picker { n int }\n\
+fn D84Picker @pick[T](x T) -> int => 11\n\
+fn D84Picker @pick(x int) -> int => x\n"
+    ro main = "fn main() { ro recv = D84Picker { n: 0 }\n ro c = D84Source { n: 1 }\n println(recv.pick[int](c.into())) }"
+    ro src = "${head}${main}"
+    ro (ok, output) = compile_to_c(src, std_decls())
+    assert(ok.len() == 0 && output.contains("novac_fn_pick"), messages(ok))
+    ro (before, after) = instances_named(src, std_decls(), "pick")
+    assert(before == 0 && after == 0, "the concrete pick must receive the int overload of into")
+
+    ro bare = "fn main() { ro c = D84Source { n: 1 }\n ro value = c.into() }"
+    ro (ds, no_c) = compile_to_c("${head}${bare}", std_decls())
+    assert(ds.len() == 1 && no_c == "" && messages(ds).contains("more than one method"), messages(ds))
+}
+
+test "D216, ordinary function and method parameters accept raw pointer types" {
+    // Isolate declaration checking from turbofish and overload selection.
+    ro src = "type PointerReader { n int }\n\
+fn PointerReader @read(p *int) -> int => @n\n\
+fn forward(p *mut int) -> int {\n ro reader = PointerReader { n: 1 }\n reader.read(p)\n}\n\
+fn main() { mut n = 0\n println(forward(&n)) }"
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("novac_fn_forward") && c.contains("novac_fn_read"), "missing ordinary pointer call")
+}
+
+test "D84, a concrete overload admits a written mutable pointer as read-only" {
+    ro src = "type D84PointerPicker { n int }\n\
+fn D84PointerPicker @pick[T](x T) -> int => 11\n\
+fn D84PointerPicker @pick(x *int) -> int => 22\n\
+fn choose(p *mut int) -> int {\n ro recv = D84PointerPicker { n: 0 }\n recv.pick[*mut int](p)\n}\n\
+fn main() { mut n = 0\n println(choose(&n)) }"
+    ro (ok, c) = compile_to_c(src, std_decls())
+    assert(ok.len() == 0, messages(ok))
+    assert(c.contains("novac_fn_pick"), "missing concrete pick")
+    ro (before, after) = instances_named(src, std_decls(), "pick")
+    assert(before == 0 && after == 0, "pointer narrowing must preserve concrete priority")
+
+    ro reverse = src.replace("pick(x *int)", "pick(x *mut int)")
+        .replace("choose(p *mut int)", "choose(p *int)")
+        .replace("pick[*mut int](p)", "pick[*int](p)")
+    ro (reverse_ok, reverse_c) = compile_to_c(reverse, std_decls())
+    assert(reverse_ok.len() == 0, messages(reverse_ok))
+    assert(reverse_c.contains("novac_fn_pick"), "missing specialized pick")
+    ro (reverse_before, reverse_after) = instances_named(reverse, std_decls(), "pick")
+    assert(reverse_before == 1 && reverse_after == 1, "read-only pointers cannot select a mutable concrete parameter")
+}
+
+test "D84, a fluent argument retains its mutable place during specialization" {
+    ro src = "type D84Place { mut n int }\n\
+type D84PlacePicker { n int }\n\
+fn D84Place mut @prepare() -> @ { @n += 1 }\n\
+fn D84PlacePicker @pick[T](place D84Place, tag T) -> int => place.n\n\
+fn D84PlacePicker @pick(mut place D84Place, tag int) -> int {\n place.n += tag\n place.n\n}\n\
+fn main() {\n\
+ mut place = D84Place { n: 0 }\n\
+ ro picker = D84PlacePicker { n: 0 }\n\
+ println(picker.pick[int](place.prepare(), 7))\n}"
+    ro (before, after) = instances_named(src, std_decls(), "pick")
+    assert(before == 0 && after == 0, "the fluent place must admit the concrete mut parameter")
+}
+
+test "D84, result context filters explicit overloads before concrete priority" {
+    ro head = "type D84ResultPicker { n int }\n\
+fn D84ResultPicker @pick[T](x T) -> T => x\n\
+fn D84ResultPicker @pick(x int) -> str => \"concrete\"\n"
+    ro main = "fn main() { ro recv = D84ResultPicker { n: 0 }\n ro picked int = recv.pick[int](7)\n println(picked) }"
+    ro src = "${head}${main}"
+    ro (ok, c) = compile_to_c(src, std_decls())
+    assert(ok.len() == 0 && c != "", messages(ok))
+    ro (before, after) = instances_named(src, std_decls(), "pick")
+    assert(before == 1 && after == 1, "the concrete result must be filtered before ranking")
+
+    ro concrete_main = main.replace("picked int", "picked str")
+    ro concrete = "${head}${concrete_main}"
+    ro (concrete_ok, concrete_c) = compile_to_c(concrete, std_decls())
+    assert(concrete_ok.len() == 0 && concrete_c != "", messages(concrete_ok))
+    ro (concrete_before, concrete_after) = instances_named(concrete, std_decls(), "pick")
+    assert(concrete_before == 0 && concrete_after == 0, "result filtering must preserve turbofish eligibility")
+}
+
+test "D38, dotted specialization cannot select a free function" {
+    ro head = "type D38NoMethod { n int }\nfn pick[T](x T) -> T => x\n"
+    ro (ok, output) = compile_to_c("${head}fn main() { println(pick[int](7)) }", std_decls())
+    assert(ok.len() == 0 && output != "", messages(ok))
+    ro (ds, c) = compile_to_c("${head}fn main() {\n ro recv = D38NoMethod { n: 1 }\n println(recv.pick[int](7))\n}", std_decls())
+    assert(ds.len() == 1 && c == "" && messages(ds).contains("matching instance method"), messages(ds))
+}
+
+test "D38, consume applies to the explicit argument slot" {
+    ro head = "type D38Sink { n int }\n\
+type D38Ticket consume { n int }\n\
+fn D38Ticket consume @finish() -> () { consume @ }\n\
+fn D38Sink @take[T](consume ticket D38Ticket, tag T) -> () { ticket.finish() }\n"
+    ro main = "fn main() {\n ro recv = D38Sink { n: 0 }\n consume ticket = D38Ticket { n: 1 }\n recv.take[int](ticket, 7)\n"
+    ro (ok, output) = compile_to_c("${head}${main}}", std_decls())
+    assert(ok.len() == 0 && output != "", messages(ok))
+    ro (ds, c) = compile_to_c("${head}${main} ticket.finish()\n}", std_decls())
+    assert(ds.len() > 0 && c == "" && messages(ds).contains("used after it was consumed"), messages(ds))
+}
+
+test "D38 and D131, inferred and explicit calls both move a plain local receiver" {
+    ro head = "type D38Local { n int }\nfn D38Local consume @take[T](tag T) -> int => @n\n"
+    for suffix in []str.of("", "[int]") {
+        ro main = "fn main() {\n ro recv = D38Local { n: 1 }\n ro tag int = 7\n println(recv.take${suffix}(tag))\n"
+        ro (ok, output) = compile_to_c("${head}${main}}", std_decls())
+        assert(ok.len() == 0 && output != "", messages(ok))
+        ro (ds, c) = compile_to_c("${head}${main} println(recv.n)\n}", std_decls())
+        assert(ds.len() > 0 && c == "" && messages(ds).contains("used after it was consumed"), messages(ds))
+    }
+}
+
+test "P06, FromRequest and derived Reflect constrain a typed route with throwing postfix" {
+    ro head = "import std.reflect.{Reflect}\n\
+type P06ServerRequest { text str }\n\
+type FromRequest protocol { .from_request(req P06ServerRequest) -> Result[Self, str] }\n\
+#impl(FromRequest + Reflect)\n\
+type P06NoteBody value { ro text str }\n\
+fn P06NoteBody.from_request(req P06ServerRequest) -> Result[P06NoteBody, str] => Ok(P06NoteBody { text: req.text })\n\
+type P06Router { count int }\n\
+fn P06Router mut @post_typed_h[T FromRequest + Reflect](path str, handler fn(T) -> str) -> Result[int, str] {\n\
+ @count += 1\n\
+ Ok(@count)\n\
+}\n"
+    ro main = "fn main() Io Fail[str] {\n\
+ mut app = P06Router { count: 0 }\n\
+ ro n int = app.post_typed_h[P06NoteBody](\"/note\", |req| req.text)!!\n\
+ println(n)\n\
+}"
+    // Keep the focused pipeline suite independent of the serde test helpers.
+    mut decls = std_decls()
+    decls.push("module prelude.core\nexport type Result[T, E] enum Ok(T) | Err(E)\n")
+    decls.push("module collections.vec\nexport type Vec[T] { n int }\n\
+export fn Vec[T].new(cap int = 0) -> Self => { n: 0 }\n\
+export fn Vec[T] mut @push(v T) -> @ => @\nfn str @equal(other str) -> bool => true\n")
+    decls.push("module std.reflect\nexport type SumRepr enum\n    | External\n    | Tagged(str)\n    | TaggedContent(str, str)\n    | Untagged\n\nexport type TypeShape enum\n    | Record(str, [](str, TypeShape))\n    | Sum(str, SumRepr, [](str, TypeShape))\n    | Ref(str)\n    | Str\n    | Int\n    | Float\n    | Bool\n    | Unit\n    | indirect Arr(TypeShape)\n    | indirect Opt(TypeShape)\n    | Opaque(str)\n\n#unstable\nexport type Reflect protocol { .reflect() -> TypeShape }\n")
+    decls.push("module std.e13\nexport type Fail[E] effect { fn fail(e E) -> never }\n")
+    ro (ds, c) = compile_to_c("${head}${main}", decls)
+    if ds.len() > 0 { println(messages(ds)) }
+    assert(ds.len() == 0, messages(ds))
+    ro (_, body) = c.split_once("static nova_unit nova_fn_main_impl(void) {") ?? ("", "")
+    ro (main_body, _) = body.split_once("\n}") ?? ("", "")
+    assert(main_body.contains("novac_fn_post_typed_h"), main_body)
+
+    // Structural conformance must reject a same-name static with the
+    // wrong Self result even without an explicit FromRequest gate.
+    ro wrong = head.replace("#impl(FromRequest + Reflect)", "#impl(Reflect)")
+        .replace("Result[P06NoteBody, str] => Ok(P06NoteBody { text: req.text })",
+                 "Result[P06ServerRequest, str] => Ok(req)")
+    ro (bad, rejected) = compile_to_c("${wrong}${main}", decls)
+    assert(rejected == "" && messages(bad).contains("E_BOUND_NOT_SATISFIED") &&
+           messages(bad).contains("FromRequest"), messages(bad))
+}
+
+test "D38, a P06-shaped mutable call composes with the throwing postfix" {
+    ro head = "${explicit_method_source()}\n\
+fn D38Router mut @post_typed_h[T D38Input + D38Shape](path str, handler fn(T) -> int) -> Result[int, str] {\n\
+ @count += 1\n\
+ Ok(@count)\n\
+}\n"
+    ro body = "{\n mut app = D38Router { count: 0 }\n ro n int = app.post_typed_h[D38Request](\"/note\", |req| req.read())!!\n println(n)\n}"
+    mut decls = applied_sum_decls()
+    decls.push("module std.e13\nexport type Fail[E] effect { fn fail(e E) -> never }\n")
+    ro (ok, output) = compile_to_c("${head}fn main() Io Fail[str] ${body}", decls)
+    assert(ok.len() == 0 && output.contains("novac_fn_post_typed_h"), messages(ok))
+    ro (ds, c) = compile_to_c("${head}export fn run_request() Io ${body}\nfn main() { println(0) }", decls)
+    assert(ds.len() == 1 && c == "" && messages(ds).contains("E_BANG_REQUIRES_FAIL"), messages(ds))
+}
+
+test "D38, explicit substitution can make two overloads ambiguous" {
+    ro head = "type D38Ambiguous { n int }\n\
+fn D38Ambiguous @pick[T](a T, b int) -> int => b\n\
+fn D38Ambiguous @pick[T](a int, b T) -> int => a\n"
+    ro main = "fn main() { ro recv = D38Ambiguous { n: 1 }\n println(recv.pick[int](1, 2)) }"
+    ro (ds, c) = compile_to_c("${head}${main}", std_decls())
+    assert(ds.len() == 1 && c == "" && messages(ds).contains("ambiguous method call"), messages(ds))
+}
+
+test "D85, a typed initializer selects the success type of a specialized method" {
+    ro head = "${explicit_method_source()}\n\
+fn D38Router mut @post_typed_h[T D38Input + D38Shape](path str, handler fn(T) -> int) -> Result[int, str] {\n\
+ @count += 1\n\
+ Ok(@count)\n\
+}\n\
+fn D38Router mut @post_typed_h[T D38Input + D38Shape](path str, handler fn(T) -> int) -> Result[str, str] => Ok(path)\n"
+    ro body = "{\n mut app = D38Router { count: 0 }\n ro n int = (app.post_typed_h[D38Request](\"/note\", |req| req.read()))!!\n println(n)\n}"
+    mut decls = applied_sum_decls()
+    decls.push("module std.e13\nexport type Fail[E] effect { fn fail(e E) -> never }\n")
+    ro (ok, output) = compile_to_c("${head}fn main() Io Fail[str] ${body}", decls)
+    assert(ok.len() == 0 && output.contains("novac_fn_post_typed_h"), messages(ok))
+
+    ro text_body = body.replace("ro n int =", "ro n str =")
+    ro (text_ok, text_c) = compile_to_c("${head}fn main() Io Fail[str] ${text_body}", decls)
+    assert(text_ok.len() == 0 && text_c.contains("novac_fn_post_typed_h"), messages(text_ok))
+
+    ro untyped_body = body.replace("ro n int =", "ro n =")
+    ro (ambiguous, no_c) = compile_to_c("${head}fn main() Io Fail[str] ${untyped_body}", decls)
+    assert(ambiguous.len() == 1 && no_c == "" && messages(ambiguous).contains("ambiguous method call"),
+        messages(ambiguous))
+}
+
+test "D84, receiver mode precedes concrete specificity in either declaration order" {
+    ro generic = "fn D84Mode mut @pick[T](x T) -> int => 11\n"
+    ro concrete = "fn D84Mode @pick(x int) -> int => 22\n"
+    for methods in []str.of("${generic}${concrete}", "${concrete}${generic}") {
+        for suffix in []str.of("", "[int]") {
+            ro src = "type D84Mode { n int }\n${methods}fn main() {\n mut recv = D84Mode { n: 1 }\n ro arg int = 7\n println(recv.pick${suffix}(arg))\n}"
+            ro (before, after) = instances_named(src, std_decls(), "pick")
+            assert(before == 1 && after == 1, "the mutable generic receiver must win")
+            ro (same, reached) = instances_named(src.replace("mut @pick", "@pick"), std_decls(), "pick")
+            assert(same == 0 && reached == 0, "equal modes must select the concrete method")
+        }
+    }
+}
+
+test "D464, only applicable substitutions participate in explicit ambiguity" {
+    ro head = "type D464Filter { n int }\ntype D464Required protocol {\n @required() -> int\n}\n"
+    ro constrained = "fn D464Filter @pick[T D464Required](a T, b int) -> int => b\n"
+    ro fallback = "fn D464Filter @pick[T](a int, b T) -> int => a\n"
+    ro main = "fn main() { ro recv = D464Filter { n: 1 }\n println(recv.pick[int](1, 2)) }"
+    for methods in []str.of("${constrained}${fallback}", "${fallback}${constrained}") {
+        ro (ok, c) = compile_to_c("${head}${methods}${main}", std_decls())
+        assert(ok.len() == 0 && c.contains("novac_fn_pick"), messages(ok))
+        ro blocked = methods.replace("@pick[T]", "@pick[T D464Required]")
+        ro (ds, out) = compile_to_c("${head}${blocked}${main}", std_decls())
+        assert(ds.len() == 1 && out == "" && messages(ds).contains("E_BOUND_NOT_SATISFIED") &&
+            messages(ds).contains("D464Required"), messages(ds))
+    }
+}
+
+test "D38, an unknown second protocol is not an empty contract" {
+    ro head = explicit_method_source().replace("D38Input + D38Shape", "D38Input + MissingShape")
+    ro main = "fn main() {\n mut app = D38Router { count: 0 }\n println(app.install[D38Request](\"/note\", |req| req.read()))\n}"
+    ro (ds, c) = compile_to_c("${head}${main}", std_decls())
+    assert(ds.len() == 1 && c == "" && messages(ds).contains("MissingShape"), messages(ds))
+}
+
+test "D326, fresh heap arguments become mutable only after strict lookup fails" {
+    ro head = "type D326Bag { mut n int }\ntype D326Sink { n int }\n"
+    ro fill = "fn D326Sink @fill[T](mut b D326Bag, tag T) -> int {\n b.n += 1\n b.n\n}\n"
+    ro read = "fn D326Sink @fill[T](b D326Bag, tag T) -> int => b.n\n"
+    ro concrete = "fn D326Sink @fill(mut b D326Bag, tag int) -> int => tag\n"
+    for suffix in []str.of("", "[int]") {
+        ro main = "fn main() {\n ro recv = D326Sink { n: 0 }\n ro tag int = 7\n println(recv.fill${suffix}(D326Bag { n: 1 }, tag))\n}"
+        ro (ok, c) = compile_to_c("${head}${fill}${main}", std_decls())
+        assert(ok.len() == 0 && c.contains("novac_fn_fill"), messages(ok))
+        ro unrelated = read.replace("b D326Bag", "b str").replace("=> b.n", "=> 0")
+        for methods in []str.of("${unrelated}${fill}", "${fill}${unrelated}") {
+            ro (accepted, output) = compile_to_c("${head}${methods}${main}", std_decls())
+            assert(accepted.len() == 0 && output.contains("novac_fn_fill"), messages(accepted))
+        }
+        for methods in []str.of("${read}${concrete}", "${concrete}${read}") {
+            ro (before, after) = instances_named("${head}${methods}${main}", std_decls(), "fill")
+            assert(before == 1 && after == 1, "strict read must win over mutable fallback")
+        }
+        ro value_head = head.replace("type D326Bag {", "type D326Bag value {")
+        ro named = main.replace("D326Bag { n: 1 }", "bag").replace("ro tag", "ro bag = D326Bag { n: 1 }\n ro tag")
+        for bad in []str.of("${value_head}${fill}${main}", "${head}${fill}${named}") {
+            ro (ds, out) = compile_to_c(bad, std_decls())
+            assert(ds.len() == 1 && out == "" && messages(ds).contains("mutable place"), messages(ds))
+        }
+    }
+}
+
+test "D72, inferred and written method arguments satisfy every protocol parameter mode" {
+    ro head = "${explicit_method_source()}\n\
+type D72Exchange protocol {\n @exchange(mut v int) -> int\n}\n\
+fn D38Request @exchange(mut v int) -> int => v\n\
+fn D38Router @accept[T D38Input + D72Exchange](x T) -> int => 1\n"
+    for suffix in []str.of("", "[D38Request]") {
+        ro main = "fn main() {\n ro recv = D38Router { count: 0 }\n ro x = D38Request { n: 1 }\n println(recv.accept${suffix}(x))\n}"
+        ro (ok, output) = compile_to_c("${head}${main}", std_decls())
+        assert(ok.len() == 0 && output.contains("novac_fn_accept"), messages(ok))
+        ro wrong = head.replace("D38Request @exchange(mut v", "D38Request @exchange(v")
+        ro missing = head.replace("fn D38Request @exchange(mut v int) -> int => v", "")
+        for bad in []str.of(wrong, missing) {
+            ro (ds, c) = compile_to_c("${bad}${main}", std_decls())
+            assert(ds.len() == 1 && c == "" && messages(ds).contains("E_BOUND_NOT_SATISFIED") &&
+                messages(ds).contains("D72Exchange") && messages(ds).contains("exchange"), messages(ds))
+        }
+    }
+}
+
+test "D85, ordinary unwrap filters the payload before receiver specificity" {
+    mut decls = applied_sum_decls()
+    decls.push("module std.e13\nexport type Fail[E] effect { fn fail(e E) -> never }\n")
+    ro read = "fn D85Source @fetch() -> Result[int, str] => Ok(1)\n"
+    ro write = "fn D85Source mut @fetch() -> Result[str, str] => Ok(\"text\")\n"
+    for methods in []str.of("${read}${write}", "${write}${read}") {
+        for ty in []str.of("int", "str") {
+            ro src = "type D85Source { mut n int }\n${methods}fn main() Io Fail[str] {\n mut recv = D85Source { n: 0 }\n ro n ${ty} = recv.fetch()!!\n println(n)\n}"
+            ro (ds, c) = compile_to_c(src, decls)
+            assert(ds.len() == 0 && c.contains("novac_fn_fetch"), messages(ds))
+        }
+    }
+}

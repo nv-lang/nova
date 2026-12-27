@@ -10,9 +10,22 @@ base=$(cat "$root/base")
 digest=$(sha256sum < "$dir/change.patch" | cut -d' ' -f1)
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/read-bb.sh"
-verdict=$("${PILOT_BIN:-$here/target/pilot}" --review "$here/machines/verdict.alula.md" \
-    "$here/registry/verdict.md" "$dir/reviewer.report" "$digest")
-grep -Eq $'^next\t(Approve|Revise)$' <<<"$verdict"
+pairs=(author:work reviewer:review)
+if [[ ${2:-} == analyst ]]; then
+    [[ -s $dir/analysis.json ]]
+    pairs=(analyst:analysis)
+elif [[ ${2:-} == scope && ! -e $dir/reviewer.id ]]; then
+    grep -q '^NEEDS_PATH [^[:space:]]' "$dir/author.report"
+    pairs=(author:work)
+elif [[ -f $dir/failed ]]; then
+    cmp "$dir/failed" "$dir/author.receipt"
+    [[ -s $dir/feedback && ! -e $dir/reviewer.id && ! -e $dir/passed ]]
+    pairs=(author:work)
+else
+    verdict=$("${PILOT_BIN:-$here/target/pilot}" --review "$here/machines/verdict.alula.md" \
+        "$here/registry/verdict.md" "$dir/reviewer.report" "$digest")
+    grep -Eq $'^next\t(Approve|Revise)$' <<<"$verdict"
+fi
 [[ $(cat "$dir/author.receipt") == "$(cat "$dir/author.id")"$'\t'"$digest" ]]
 objects=$(git -C "${PILOT_REPO:?}" rev-parse --path-format=absolute --git-path objects)
 
@@ -59,7 +72,7 @@ retire() {
     echo "Архивирован $id, освобождено $(awk '{print $1}' "$dir/$role.space") КиБ"
 }
 
-for pair in author:work reviewer:review; do
+for pair in "${pairs[@]}"; do
     [[ -e $dir/${pair#*:} ]] || continue
     set +e
     ( set -e; retire "${pair%:*}" "${pair#*:}" )

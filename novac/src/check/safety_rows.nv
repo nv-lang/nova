@@ -5,6 +5,7 @@
 // Guarded by: acceptance tests for D493 in spec_tests/conformance/neg/p279_rows.
 module novac.check
 
+import ../sem.{resolved_call_form}
 import ../builtins.{BLOCKING_ATTR}
 import ../tree.{Node, NodeKind, is_node, raw_node}
 import ../sem.{attr_kids_name, detached, first_ident_of, SafetyContract, SafetyMarks, no_marks}
@@ -362,7 +363,7 @@ fn Checker mut @row_value(n Node, mut fl RowFlow, r int) -> RowTerm {
         ro target = @safety_target(n)
         if target >= 0 {
             ro result = fl.results[target]
-            return @substitute_row(n, result, fl, r)
+            return @substitute_row(resolved_call_form(n, @chan), result, fl, r)
         }
         ro id = @chan.binding_read(n.id_of())
         if id >= 0 { return term(fl.result_bans[id].possible()) }
@@ -437,7 +438,8 @@ fn Checker mut @loop_payload(n Node, ht TyId) -> TyId {
 }
 
 /// Propagate call dependencies and enforce slot and fiber boundaries on the reporting pass.
-fn Checker mut @row_walk(n Node, mut fl RowFlow, remote bool, r int) -> RowTerm {
+fn Checker mut @row_walk(expr Node, mut fl RowFlow, remote bool, r int) -> RowTerm {
+    ro n = resolved_call_form(expr, @chan)
     ro k = n.kind_of()
     if k == NodeKind.LeafNode { return term(no_marks()) }
     ro kids = branch_children(n)
