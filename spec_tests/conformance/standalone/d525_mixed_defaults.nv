@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT mixed defaults checked
+module standalone.d525_mixed_defaults
+
+type Source { title str, done bool }
+
+type Mixed[T] value {
+    fixed str = "fixed"
+    for f in T {
+        ro f str = f.name
+    }
+}
+
+type Closed value {
+    for f in Source {
+        ro f str = f.name
+    }
+    fixed str = "fixed"
+}
+
+type Boxed[T] {
+    fixed str = "fixed"
+    for f in T {
+        ro f str = f.name
+    }
+}
+
+fn main() Io -> () {
+    ro a Mixed[Source] = Mixed {}
+    ro b = Closed {}
+    ro c Boxed[Source] = Boxed {}
+    ro d Mixed[Source] = { title: "override" }
+    assert(a.fixed == "fixed" && a.title == "title" && a.done == "done")
+    assert(b.fixed == "fixed" && b.title == "title" && b.done == "done")
+    assert(c.fixed == "fixed" && c.title == "title" && c.done == "done")
+    assert(d.fixed == "fixed" && d.title == "override" && d.done == "done")
+    println("mixed defaults checked")
+}

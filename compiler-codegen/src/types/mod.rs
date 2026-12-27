@@ -10655,7 +10655,10 @@ impl<'a> TypeCheckCtx<'a> {
                                 // «поля нет вовсе» — более ранний вопрос, чем «к
                                 // полю нет доступа».
                                 let has_spread = fields.iter().any(|f| f.is_spread);
-                                if !has_spread {
+                                // D525: only the composed schema owns missing members and
+                                // defaults. A partial entry here would win the per-literal
+                                // cache before projected members are known (issue 2681).
+                                if !has_spread && !Self::is_family(td) {
                                     // D521: a field with a default that the literal
                                     // omitted is initialised by that default.
                                     let schema = record_lit_schema::LitSchema {
