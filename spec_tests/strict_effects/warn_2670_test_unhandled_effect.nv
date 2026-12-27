@@ -15,5 +15,5 @@ fn timed(x int) Db -> int {
 }
 
 test "a callee's unhandled effect is a warning in a test body" {
-    assert(timed(1) == 1)
+    assert(timed(1) == 1) // strict-effects: warn E_UNDECLARED_TRANSITIVE_EFFECT
 }

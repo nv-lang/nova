@@ -27,10 +27,17 @@ pass_count=0
 output=$(mktemp "${TMPDIR:-/tmp}/nova-strict-effects.XXXXXXXX")
 trap 'rm -f -- "$output"' EXIT
 
+# The predicates below consume plain diagnostic lines, including under
+# CLICOLOR_FORCE. An explicit CLI setting takes precedence over the environment.
+nova_check() {
+    local file="$1"; shift
+    "$NOVA_BIN" "$@" check --color never "$file" >"$output" 2>&1
+}
+
 check_pass() {
     local file="$1"; shift
     local label="$1"; shift
-    if "$NOVA_BIN" "$@" check "$file" >"$output" 2>&1; then
+    if nova_check "$file" "$@"; then
         echo "PASS  $label"
         pass_count=$((pass_count + 1))
     else
@@ -42,7 +49,7 @@ check_pass() {
 
 check_fail_with_code() {
     local file="$1"; local code="$2"
-    if "$NOVA_BIN" --strict-effects check "$file" >"$output" 2>&1; then
+    if nova_check "$file" --strict-effects; then
         echo "FAIL  $file --strict-effects (expected FAIL with $code, got PASS)"
         fail_count=$((fail_count + 1))
     elif grep -q "\[$code\]" "$output"; then
@@ -55,22 +62,6 @@ check_fail_with_code() {
     fi
 }
 
-# №2670: the file must pass without the flag AND carry the code as a warning.
-check_warn_with_code() {
-    local file="$1"; local code="$2"
-    if ! "$NOVA_BIN" check "$file" >"$output" 2>&1; then
-        echo "FAIL  $file (no flag, expected PASS with $code as a warning, got FAIL)"
-        sed 's/^/      /' "$output"
-        fail_count=$((fail_count + 1))
-    elif grep -q "^  warning: .*\[$code\]" "$output"; then
-        echo "PASS  $file (no flag, warning $code as expected)"
-        pass_count=$((pass_count + 1))
-    else
-        echo "FAIL  $file (no flag, expected the warning $code, got none)"
-        fail_count=$((fail_count + 1))
-    fi
-}
-
 # In these dual-mode fixtures, "warn" pins the same source line in both
 # modes. "expect" pins a named-function check that runs only in strict mode.
 # Match primary diagnostics by file, location, severity and code.
@@ -78,7 +69,7 @@ check_row_pins() {
     local file="$1" mode="$2" status=0
     local -a flags=()
     if [ "$mode" = strict ]; then flags+=(--strict-effects); fi
-    "$NOVA_BIN" "${flags[@]}" check "$file" >"$output" 2>&1 || status=$?
+    nova_check "$file" "${flags[@]}" || status=$?
     if { [ "$mode" = ordinary ] && [ "$status" -eq 0 ]; } ||
        { [ "$mode" = strict ] && [ "$status" -eq 1 ]; }; then
         if awk -v mode="$mode" -v file="$file" '
@@ -182,7 +173,7 @@ for f in "$FIXTURES_DIR"/neg_2670_*.nv; do
     check_pass "$f" "$(basename "$f") (no flag)"
     check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
 done
-check_warn_with_code "$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+check_row_pins "$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv" ordinary
 
 # No. 2689: dispatch through an optional handler preserves its effect row.
 check_pass "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "neg_2689_option_effect_handler.nv (no flag)"
