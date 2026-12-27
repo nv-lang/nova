@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module pos_d493_hidden_detach.worker
+
+export type Job[E effects] value { ro call fn() E forbid Exclusive SameThread MainThread -> () }
+
+export fn launch[E effects](job Job[E]) E Detach -> () {
+    detach { job.call() }
+}
+
+
+export fn invoke[E effects](job Job[E]) E -> () => job.call()

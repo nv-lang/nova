@@ -72,7 +72,7 @@ pub(super) fn target<'a>(cx: &JudgeCtx<'a>, i: usize, mut e: &'a Expr) -> Option
         }
         // A factory call resolves to the factory, not to the function it returns.
         if !matches!(
-            e.kind,
+            e.unwrap_turbofish().kind,
             ExprKind::Ident(_) | ExprKind::Member { .. } | ExprKind::Path(_)
         ) {
             return None;
