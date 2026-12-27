@@ -248,7 +248,7 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 | [nova-bignum](https://github.com/nv-lang/nova-bignum) | Числа произвольной точности на чистом Nova, без C-зависимостей | [v0.1.0](https://github.com/nv-lang/nova-bignum/tree/v0.1.0) |
 | [nova-duckdb](https://github.com/nv-lang/nova-duckdb) | Привязка DuckDB для Nova с нативными библиотеками | [v0.2.2](https://github.com/nv-lang/nova-duckdb/tree/v0.2.2) |
 | [nova-postgres](https://github.com/nv-lang/nova-postgres) | Ядро протокола PostgreSQL и plaintext-адаптер на `std.net`; работа продолжается, TLS подключает потребитель | [v0.1.1](https://github.com/nv-lang/nova-postgres/tree/v0.1.1) |
-| [nova-alula](https://github.com/nv-lang/nova-alula) | Alula — ядро языка конечных автоматов, написанное на Nova | [v0.35.1](https://github.com/nv-lang/nova-alula/tree/v0.35.1) |
+| [nova-alula](https://github.com/nv-lang/nova-alula) | Alula — ядро языка конечных автоматов, написанное на Nova | [v0.36.0](https://github.com/nv-lang/nova-alula/tree/v0.36.0) |
 
 ### Инструменты и инфраструктура
 
