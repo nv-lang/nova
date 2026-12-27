@@ -16,3 +16,9 @@ fn wrong_local[E effects](other Router[()]) {
     // nova:expect E7301
     ro bad Router[E] = { layers: other }
 }
+
+fn wrong_pun[E effects](other Router[()]) -> Router[E] {
+    ro layers = other
+    // nova:expect E7301
+    { layers }
+}

@@ -11368,7 +11368,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // №959: хвостовое выражение блочного тела — тот же
                         // возврат, что и arrow-body.
                         if !fd.returns_receiver {
-                            self.check_return_compat_tail(trailing, ret, &gs, &scope, errors);
+                            self.check_return_compat_tail_block(b, ret, &gs, &scope, errors);
                         }
                         self.materialize_literal_coercion(trailing, ret);
                         // №658: implicit tail return — same fill as the
@@ -28203,7 +28203,8 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         if let Some(t) = &b.trailing {
-            self.check_return_compat_tail(t, ret, gs, scope, errors);
+            let local_scope = self.scope_with_block_lets(b, scope);
+            self.check_return_compat_tail(t, ret, gs, &local_scope, errors);
         }
     }
 
