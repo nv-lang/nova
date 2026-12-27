@@ -29,6 +29,12 @@ Ordinary functions declare `Detach` in their effect row for direct launches
 and calls that require it. `forbid Detach` rejects both. `with Detach` and
 `effect Detach` are rejected before C generation. The scheduler launches orphan
 fibers and reports their failures on stderr under LogAndDrop.
+
+A handler operation's contract carries the Detach permission required by
+its direct and transitive launches. Check it at the invocation, including
+through a wrapper or module boundary. Creating or installing the handler
+does not invoke the operation. The same test-root, declaration and forbid
+rules apply at the call.
 [D414](decisions/06-concurrency.md#current-d414).
 
 Use `supervised(cancel: tok) { … }` to make the scope externally cancellable.
