@@ -37,7 +37,7 @@ fn through_name(o Outer) -> int {
 }
 
 type Slot value {
-    h fn(int) -> int
+    h fn(int) Db -> int
 }
 
 fn closure_in_field() -> int {

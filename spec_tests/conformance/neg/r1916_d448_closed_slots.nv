@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+module neg.r1916_d448_closed_slots
+
+type Counter effect { fn next() -> int }
+fn tick() Counter -> int => Counter.next()
+fn take(f fn() -> int) -> int => f()
+type Holder value { f fn() -> int }
+type Slot value { f fn(int) -> int }
+
+fn named_argument() -> int {
+    take(tick) // nova:expect E_FN_EFFECT_ROW_MISSING -- a closed argument slot excludes Counter
+}
+
+fn named_local() -> int {
+    ro f fn() -> int = tick // nova:expect E_FN_EFFECT_ROW_MISSING -- a closed local rejects the effectful function
+    f()
+}
+
+fn named_field() -> Holder {
+    Holder { f: tick } // nova:expect E_FN_EFFECT_ROW_MISSING -- a closed field excludes a named effectful function
+}
+
+fn closure_field() -> Slot {
+    Slot { f: fn(x int) Counter -> int { Counter.next(); x } } // nova:expect E_FN_EFFECT_ROW_MISSING -- a closed field also excludes an effectful closure
+}
