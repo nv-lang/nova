@@ -238,16 +238,16 @@ for f in "$FIXTURES_DIR"/neg_2670_*.nv; do
 done
 effect_code=E_UNDECLARED_TRANSITIVE_EFFECT
 warning_2670="$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv"
-check_exact "$warning_2670" ordinary warning 18:12 "$effect_code"
-check_exact "$warning_2670" strict error 18:12 "$effect_code"
+check_exact "$warning_2670" ordinary warning 18:12=Db "$effect_code"
+check_exact "$warning_2670" strict error 18:12=Db "$effect_code"
 
 # Compile-only boundary probes. The ordinary check must succeed cleanly.
 membership="$FIXTURES_DIR/neg_d519_membership.nv"
 implicit_alias="$FIXTURES_DIR/neg_d448_implicit_alias_effect.nv"
 check_exact "$membership" ordinary none
-check_exact "$membership" strict error 13:5 "$effect_code"
+check_exact "$membership" strict error 13:5=Io "$effect_code"
 check_exact "$implicit_alias" ordinary none
-check_exact "$implicit_alias" strict error 8:5 "$effect_code"
+check_exact "$implicit_alias" strict error 8:5=Audit "$effect_code"
 
 # No. 2689: dispatch through an optional handler preserves its effect row.
 check_pass "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "neg_2689_option_effect_handler.nv (no flag)"
