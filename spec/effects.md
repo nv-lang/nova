@@ -173,6 +173,8 @@ The launch checks compatibility. Reuse the command with fresh resources.
 Custom `Fs` and `Proc` handlers must implement the new operations in D492.
 Existing calls to `cmd.start()` remain valid.
 
+On Windows, `Command.start()` with `Tree.Group` requires Job Object membership before any child code runs. If the OS cannot provide it, the call fails before the program runs. This also covers a grandchild created immediately at startup.
+
 A handler value other than a lambda or a literal must have the type
 `Effect[E]` or `Effect[E, IRT]`. A function bound before the `with` block, as
 in `ro h = fn(e int) -> never { … }`, is not a handler: write a handler

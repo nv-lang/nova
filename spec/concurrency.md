@@ -154,6 +154,8 @@ delivered, its ordinary return contract applies. The value
 If a timeout interrupts the wait, the outer `Fail[TimeoutError]` handler receives the timeout. [D453](decisions/04-effects.md#current-d453) → [D492](decisions/04-effects.md#current-d492) ·
 Wait interruption rule [D442](decisions/06-concurrency.md#current-d442)
 
+On Windows, `Command.start()` with `Tree.Group` places the child in a Job Object before its first instruction. If the system cannot assign the job, the program never starts. This covers descendants created immediately at startup.
+
 A deadline sets the time of the request. Cleanup and uninterruptible work
 may take longer. If the compiler proves that a path under an explicit or
 inherited deadline cannot be interrupted, it issues a warning. A timed
