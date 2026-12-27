@@ -15077,7 +15077,7 @@ impl<'a> TypeCheckCtx<'a> {
                                         args: vec![],
                                     },
                                 );
-                            } else if let Some(overloads) = self.sig.bare_fn_decls(fname.as_str(), func.span) {
+                            } else if let Some(overloads) = self.visible_free_fns(func.span, fname) {
                                 // Q1/static-return producer: bare free-fn call
                                 // (`name(args)`) — channel the callee's OWN DECLARED
                                 // return type directly, mirroring legacy `user_fn_sigs`

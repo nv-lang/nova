@@ -265,7 +265,7 @@ impl super::CEmitter {
     fn ordered_call_inout_flags(
         &mut self, func: &Expr, args: &[CallArg], call_id: crate::ast::ExprId,
     ) -> Option<Vec<bool>> {
-        if let Some((name, type_args)) = self.mono_free_call(func, call_id) {
+        if let Some((name, type_args)) = self.mono_free_call(func) {
             if let Some(callee) = self.mono_fn_decl_for_call(func.span.file_id, name, Some(call_id)) {
                 if !callee.params.iter().any(|p| p.is_mut && !p.consume) {
                     return None;

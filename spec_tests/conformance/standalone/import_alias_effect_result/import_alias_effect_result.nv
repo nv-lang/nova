@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT imported closed
+module import_alias_effect_result.import_alias_effect_result
+
+import ./carrier.{serve_connection as serve_http_connection}
+import std.net.{NetError}
+
+fn handler() -> () {}
+
+fn serve_connection(n int) Io -> () {
+    ro served = serve_http_connection(handler)
+    match served {
+        Err(NetError.Closed) => println("imported closed")
+        _ => assert(false)
+    }
+}
+
+fn main() Io => serve_connection(1)

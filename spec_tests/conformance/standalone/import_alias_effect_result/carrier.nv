@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module import_alias_effect_result.carrier
+
+import std.net.{NetError}
+
+export fn serve_connection[E effects](handler fn() E -> ()) E -> Result[(), NetError] {
+    handler()
+    Err(NetError.Closed)
+}

@@ -23639,23 +23639,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
-    /// [Facet-B D307 §1/§3] True when the CALLING file (`caller_fid`) itself
-    /// declares a `priv(file)` CONCRETE (non-generic) overload of `name` —
-    /// per D84, a file-visible concrete overload beats a same-named generic
-    /// that happens to live (as `priv(file)`) in an unrelated peer file.
-    /// Consulted BEFORE routing a call to `name` through the bare-name
-    /// (file-oblivious) `generic_fns`/`mono_fn_decls` generic-mono
-    /// machinery, which would otherwise hijack EVERY call to `name` in the
-    /// whole folder-CU the moment ANY peer file declares a same-named
-    /// `priv(file)` generic (byte-identical when no such collision exists).
-    fn facetb_file_local_concrete_overload(&self, caller_fid: crate::diag::FileId, name: &str) -> bool {
-        self.file_priv_free_fn_decls
-            .get(&(caller_fid, name.to_string()))
-            .map(|d| d.generics.is_empty())
-            .unwrap_or(false)
-    }
-
-
     /// Plan 63 Fix F+: get C-name of callee for fn_result_ok_inner_types lookup.
     /// Plan 81 Ф.6: C-имя символа пользовательской свободной функции.
     ///
@@ -43229,29 +43212,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// The same free-function specialization is used for operand ordering
     /// and final call emission.
     fn mono_free_call<'e>(
-        &self, func: &'e Expr, call_id: crate::ast::ExprId,
+        &self, func: &'e Expr,
     ) -> Option<(&'e str, &'e [TypeRef])> {
-        let caller_fid = func.span.file_id;
-        let (name, type_args) =
-            match &func.kind {
-                ExprKind::Ident(name) if self.generic_fns.contains(name.as_str())
-                    && !self.facetb_file_local_concrete_overload(caller_fid, name)
-                    && !self.resolved_callee_is_concrete(name, Some(call_id)) =>
-                {
-                    (name, &[][..])
-                }
-                ExprKind::TurboFish { base, type_args } => {
-                    if let ExprKind::Ident(name) = &base.kind {
-                        if self.generic_fns.contains(name.as_str())
-                            && !self.facetb_file_local_concrete_overload(caller_fid, name)
-                        {
-                            (name, type_args.as_slice())
-                        } else { return None }
-                    } else { return None }
-                }
-                _ => return None,
-            };
-
+        let (base, type_args) = match &func.kind {
+            ExprKind::TurboFish { base, type_args } => (base.as_ref(), type_args.as_slice()),
+            _ => (func, &[][..]),
+        };
+        let ExprKind::Ident(name) = &base.kind else { return None };
         Some((name, type_args))
     }
 
@@ -51239,7 +51206,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Result_Err takes nova_str directly. User-defined sum types have proper typed fields.
         let is_option_or_result_ok_ctor = func_c == "nova_make_Option_Some"
             || func_c == "nova_make_Result_Ok";
-        if let Some((fn_name, turbofish_type_refs)) = self.mono_free_call(func, call_id) {
+        if let Some((fn_name, turbofish_type_refs)) = self.mono_free_call(func) {
             if let Some(fn_decl) = self.mono_fn_decl_for_call(func.span.file_id, fn_name, Some(call_id)) {
                 // Plan 59.1 (2026-06-01): bailout «skip monomorphization for
                 // tuple-returning generics» удалён. Plan 48 V1 fallback на
@@ -61099,11 +61066,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         };
         if let ExprKind::Ident(name) = &base.kind {
             let fid = func.span.file_id;
-            if self.generic_fns.contains(name)
-                && !self.facetb_file_local_concrete_overload(fid, name)
-                && !self.resolved_callee_is_concrete(name, Some(call_id))
-            {
-                let decl = self.mono_fn_decl_for_call(fid, name, Some(call_id))?;
+            if let Some(decl) = self.mono_fn_decl_for_call(fid, name, Some(call_id)) {
                 return decl.params.last()?.is_variadic.then(|| decl.params.len() - 1);
             }
         }
@@ -65555,15 +65518,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // Plan 48: infer concrete return type for monomorphized generic fn calls.
                         // When a generic fn's return type is a bare type param T, resolve T
                         // from the first matching argument type.
-                        // [Facet-B D307 §1/§3]: same file-local-concrete-wins gate as
-                        // emit_call's mono-dispatch detection — a same-named `priv(file)`
-                        // CONCRETE overload in THIS call's own file must not have its
-                        // return type inferred through an unrelated peer's generic.
-                        let facetb_caller_fid = func.span.file_id;
-                        if self.generic_fns.contains(name.as_str())
-                            && !self.facetb_file_local_concrete_overload(facetb_caller_fid, name)
-                        {
-                            if let Some(fn_decl) = self.mono_fn_decl_for_call(facetb_caller_fid, name, Some(expr.id)) {
+                        if self.generic_fns.contains(name.as_str()) {
+                            if let Some(fn_decl) = self.mono_fn_decl_for_call(func.span.file_id, name, Some(expr.id)) {
                                 self.icr_trace("B10j_generic_fn_mono_resolve");
                                 // Plan 59.1 (2026-06-01): tuple-returning bailout
                                 // (was: return "void*") удалён. Plan 59 Ф.7.5

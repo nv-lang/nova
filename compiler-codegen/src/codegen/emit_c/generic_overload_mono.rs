@@ -21,7 +21,7 @@ use std::collections::HashMap;
 
 use super::CEmitter;
 use crate::ast::{ExprId, FnDecl};
-use crate::diag::{FileId, Span};
+use crate::diag::FileId;
 
 /// Every generic free-fn declaration per name, in registration order, and the
 /// declaration each monomorph instance was registered from.
@@ -70,25 +70,19 @@ impl CEmitter {
         }
     }
 
-    /// The FnDecl to monomorphize for the call `call_id` to generic `name`: the
-    /// declaration the checker resolved the call to when the name has several
-    /// generic declarations; else the caller file's own `priv(file)` generic
-    /// (Facet-B D307 §1/§3 — the only `priv(file)` decl a caller may reference);
-    /// else the bare-name entry.
+    /// Select the generic declaration used for routing, type inference and emission.
     pub(super) fn mono_fn_decl_for_call(
         &self, caller_fid: FileId, name: &str, call_id: Option<ExprId>,
     ) -> Option<FnDecl> {
-        let resolved: Option<Span> = call_id.and_then(|id| self.resolved_callees.get(&id).copied());
-        if let (Some(decls), Some(sp)) = (self.generic_overload_set(name), resolved) {
-            if let Some(d) = decls.iter().find(|d| d.span == sp) {
-                return Some(d.clone());
-            }
+        let decls = self.generic_overloads.by_name.get(name)?;
+        if let Some(span) = call_id.and_then(|id| self.resolved_callees.get(&id)) {
+            return decls.iter().find(|f| f.span == *span).cloned();
         }
-        self.file_priv_free_fn_decls
-            .get(&(caller_fid, name.to_string()))
-            .filter(|d| !d.generics.is_empty())
-            .cloned()
-            .or_else(|| self.mono_fn_decls.get(name).cloned())
+        let local = self.file_priv_free_fn_decls.get(&(caller_fid, name.to_string()));
+        match local {
+            Some(f) => (!f.generics.is_empty()).then(|| f.clone()),
+            None => self.mono_fn_decls.get(name).cloned(),
+        }
     }
 
     /// Symbol base of the monomorphs of generic declaration `f`. One generic
@@ -97,12 +91,16 @@ impl CEmitter {
     /// among the name's generic declarations, so two overloads instantiated at
     /// the same type arguments stay two C functions.
     pub(super) fn mono_fn_base_c_name(&self, f: &FnDecl) -> String {
+        let base = self.file_priv_fn_c_names
+            .get(&(f.span.file_id, f.name.clone()))
+            .cloned()
+            .unwrap_or_else(|| self.decl_base_c_name(f));
         match self.generic_overload_set(&f.name) {
             Some(decls) => {
                 let idx = decls.iter().position(|d| d.span == f.span).unwrap_or(0);
-                format!("{}__ov{}", self.decl_base_c_name(f), idx)
+                format!("{base}__ov{idx}")
             }
-            None => self.free_fn_c_name(&f.name),
+            None => base,
         }
     }
 
