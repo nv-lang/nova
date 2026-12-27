@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR forbidden by enclosing `forbid Db` block
+module neg.neg_d530_call_result_alias
+
+import ../standalone.d530_result_alias.carrier.{Db, TableView as ImportedTable, preserve as carry, make}
+
+fn probe() -> int {
+    ro input ImportedTable[Db] = make()
+    ro table = carry(carry(input))
+    forbid Db {
+        table.dispatch(2) // nova:expect requires effect `Db`
+    }
+}

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT d530-alias-ok
+module d530_result_alias.d530_result_alias
+
+import ./carrier.{Db, TableView as ImportedTable, preserve as carry, make}
+
+fn main() Io {
+    ro input ImportedTable[Db] = make()
+    ro table = carry(carry(input))
+    with Db = effect Db { load() -> int => 40 } {
+        assert(table.dispatch(2) == 42)
+    }
+    println("d530-alias-ok")
+}

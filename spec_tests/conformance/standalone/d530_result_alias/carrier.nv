@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d530_result_alias.carrier
+
+export type Db effect { fn load() -> int }
+export type Table[E effects] value { ro dispatch fn(int) E -> int }
+export type TableView[E effects] alias Table[E]
+
+export fn preserve[E effects](table TableView[E]) -> TableView[E] => { dispatch: table.dispatch }
+export fn make() -> TableView[Db] => { dispatch: fn(id int) Db -> int => Db.load() + id }

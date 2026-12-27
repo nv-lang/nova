@@ -2230,7 +2230,10 @@ fn check_module_impl(
     // alongside the rows directly declared at the call site.
     let mut cap_ctx = CapabilityCtx::build(module, &sig);
     cap_ctx.bound_effect_rows = bound_effect_rows;
+    let selected_callees = type_check_ctx.resolved_callees.borrow();
+    cap_ctx.selected_callees = Some(&selected_callees);
     cap_ctx.check_module(module, &mut errors);
+    drop(selected_callees);
 
     check_consume(
         module,
@@ -2626,7 +2629,9 @@ fn check_module_impl(
     {
         let defaults = type_check_ctx.record_lit_defaults_buf.borrow().clone();
         if !defaults.is_empty() {
-            errors.extend(CapabilityCtx::check_default_effects(module, &sig, &defaults));
+            errors.extend(CapabilityCtx::check_default_effects(
+                module, &sig, &defaults, &env.resolved_callees,
+            ));
         }
     }
     // D521: lift the omitted-default channel (read by `annotate_map_literals`).
@@ -43887,6 +43892,8 @@ fn nogc_blacklisted_call(callee_path: &[String]) -> bool {
 
 /// Plan 16: registry для capability enforcement.
 struct CapabilityCtx<'a> {
+    selected_callees: Option<&'a HashMap<crate::ast::ExprId, Span>>,
+    declarations_by_span: HashMap<Span, &'a FnDecl>,
     bound_effect_rows: BoundEffectRows,
     /// Plan 172.1 U.2.3.2: shared base signature registry — replaces the local
     /// `fn_decls`/`method_table` build (§0 single source). Read via
@@ -44172,8 +44179,10 @@ impl<'a> CapabilityCtx<'a> {
         module: &'a Module,
         sig: &'a crate::sig_registry::SigRegistry<'a>,
         defaults: &HashMap<crate::ast::ExprId, Vec<RecordLitField>>,
+        selected_callees: &'a HashMap<crate::ast::ExprId, Span>,
     ) -> Vec<Diagnostic> {
         let mut ctx = Self::build(module, sig);
+        ctx.selected_callees = Some(selected_callees);
         ctx.record_defaults = Some(defaults.clone());
         ctx.defaults_only.set(true);
         let mut sink = Vec::new();
@@ -44206,6 +44215,9 @@ impl<'a> CapabilityCtx<'a> {
         }
         CapabilityCtx {
             sig, effect_decls, type_decls,
+            selected_callees: None,
+            declarations_by_span: sig.by_key.values().flatten()
+                .map(|entry| (entry.fn_decl.span, entry.fn_decl)).collect(),
             default_active: std::cell::RefCell::new(HashSet::new()),
             record_defaults: None,
             bound_effect_rows: Default::default(),
@@ -45610,33 +45622,125 @@ impl<'a> CapabilityCtx<'a> {
         None
     }
 
-    /// D530: the declared result type of a bare call of a single non-generic
-    /// free function — what the syntax states, no inference. For a hidden
-    /// result the declaration is read: the registry carries the concrete type
-    /// the implementation chose, the declared constraint names the row.
+    /// D530: the selected declaration's result, with statically bound rows.
+    /// A hidden result exposes its declared constraint, not its representation.
     fn static_call_result_decl(&self, call: &Expr, state: &CapState) -> Option<TypeRef> {
         let ExprKind::Call { func, args, .. } = &call.kind else { return None };
-        let ExprKind::Ident(n) = &func.kind else { return None };
-        if self.lookup_binding(n, state).is_some() {
+        let head = func.unwrap_turbofish();
+        if matches!(&head.kind, ExprKind::Ident(name) if self.lookup_binding(name, state).is_some()) {
             return None;
         }
-        let overloads = self.sig.fn_decls.get(n)?;
-        let [fd] = overloads.as_slice() else { return None };
-        if fd.receiver.is_some() || !fd.generics.is_empty() {
-            return None;
-        }
-        let result = self.sig
-            .gen_declarations
-            .get(&fd.span)
-            .and_then(|d| d.return_type.clone())
-            .or_else(|| fd.return_type.clone())?;
-        if !fd.params.iter().any(|param| param.is_static_pack) {
-            return Some(result);
+        let fd = if let Some(span) = self.selected_callees.and_then(|selected| selected.get(&call.id)) {
+            *self.declarations_by_span.get(span)?
+        } else {
+            let ExprKind::Ident(name) = &head.kind else { return None };
+            let mut candidates = self.sig.bare_fn_decls(name, call.span)?.iter().copied()
+                .filter(|f| (!f.file_private || f.span.file_id == call.span.file_id)
+                    && cap_call_arity_matches(f, args));
+            let (Some(only), None) = (candidates.next(), candidates.next()) else { return None };
+            only
+        };
+        let result = self.sig.declared_method(fd).return_type.as_ref()?;
+        let rows: HashSet<_> = fd.generics.iter().filter(|g| is_row_var(g))
+            .map(|g| g.name.clone()).collect();
+        let needed: HashSet<_> = rows.iter().filter(|name| {
+            type_ref_contains(result, &|ty| effect_named(ty, name))
+        }).cloned().collect();
+        let has_pack = fd.params.iter().any(|p| p.is_static_pack);
+        if needed.is_empty() && !has_pack {
+            // Ordinary generic result inference belongs to the type checker.
+            return (!type_ref_contains(result, &|ty| {
+                fd.generics.iter().any(|formal| effect_named(ty, &formal.name))
+            })).then(|| result.clone());
         }
         let bindings = crate::argbind::bind_call_args(&fd.params, args).ok()?;
+        let subst = self.result_row_substitutions(fd, func, args, state, &bindings, &rows, needed)?;
+        let result = subst_typeref(result, &subst);
         substitute_pack_projections(&result, &fd.params, args, &bindings, |arg| {
             self.pack_argument_effect_row(arg, state)
         })
+    }
+
+    fn result_row_substitutions(
+        &self,
+        callee: &FnDecl,
+        func: &Expr,
+        args: &[CallArg],
+        state: &CapState,
+        bindings: &[crate::argbind::ArgBinding],
+        row_names: &HashSet<String>,
+        mut needed: HashSet<String>,
+    ) -> Option<HashMap<String, TypeRef>> {
+        use crate::argbind::ArgBinding;
+        let mut explicit = HashMap::new();
+        if let ExprKind::TurboFish { type_args, .. } = &func.kind {
+            for (formal, written) in callee.explicit_generics().iter().zip(type_args) {
+                if needed.remove(&formal.name) {
+                    explicit.insert(formal.name.clone(), written.clone());
+                }
+            }
+        }
+        if needed.is_empty() {
+            return Some(explicit);
+        }
+        let type_variables: HashSet<_> = callee.generics.iter()
+            .filter(|formal| !is_row_var(formal) || needed.contains(&formal.name))
+            .map(|formal| formal.name.clone()).collect();
+        let mut exact: HashMap<String, Vec<TypeRef>> = HashMap::new();
+        let mut lower: HashMap<String, Vec<TypeRef>> = HashMap::new();
+        for (param, binding) in callee.params.iter().zip(bindings) {
+            if let Some(slot) = self.param_fn_row(&param.ty) {
+                let slot = splice_row(&slot, &explicit);
+                let mut unsolved = row_names.iter().filter(|name| !explicit.contains_key(*name)
+                    && slot.iter().any(|effect| effect_named(effect, name)));
+                let Some(name) = unsolved.next() else { continue };
+                if !needed.contains(name) || unsolved.next().is_some() { continue; }
+                let actual = if let ArgBinding::StaticPack(indices) = binding {
+                    let rows = indices.iter().map(|&index| {
+                        self.pack_argument_effect_row(args.get(index)?, state)
+                    }).collect::<Option<Vec<_>>>()?;
+                    known_pack_effects(rows.iter().map(Vec::as_slice))
+                } else {
+                    let arg = binding.supplied(args)?.expr();
+                    self.arg_fn_row(arg, state).or_else(|| {
+                        let ty = self.declared_value_type(arg, state)?;
+                        self.param_fn_row(&ty)
+                    })?
+                };
+                let residual = effect_row_residual(&actual, &slot, |variable| variable == name);
+                let row = lower.entry(name.clone()).or_default();
+                *row = union_rows(std::mem::take(row), residual);
+                continue;
+            }
+
+            let formal = self.expand_row_carrier_alias(&param.ty);
+            if !typeref_mentions_any(&formal, &needed) { continue; }
+            let arg = binding.supplied(args)?.expr();
+            let ty = self.declared_value_type(arg, state)?;
+            let found = self.expand_row_carrier_alias(ty.gen_result_bound().unwrap_or(&ty));
+            let mut inferred = HashMap::new();
+            crate::const_fn_trampoline::unify_type(
+                peel_fn_wrappers(&formal), peel_fn_wrappers(&found), &type_variables, &mut inferred,
+            ).ok()?;
+            for (name, ty) in inferred.into_iter().filter(|(name, _)| needed.contains(name)) {
+                let row = row_of_type_arg(&ty)?;
+                if let Some(prior) = exact.get(&name) {
+                    if !row_includes(prior, &row) || !row_includes(&row, prior) { return None; }
+                } else {
+                    exact.insert(name, row);
+                }
+            }
+        }
+        for name in needed {
+            let minimum = lower.remove(&name);
+            let row = match exact.remove(&name) {
+                Some(row) if minimum.as_ref().is_none_or(|minimum| row_includes(&row, minimum)) => row,
+                Some(_) => return None,
+                None => minimum?,
+            };
+            explicit.insert(name, effect_row_argument(row, func.span));
+        }
+        Some(explicit)
     }
 
     fn pack_argument_effect_row(&self, arg: &CallArg, state: &CapState) -> Option<Vec<TypeRef>> {
@@ -45667,7 +45771,7 @@ impl<'a> CapabilityCtx<'a> {
             ExprKind::Member { obj, name } => self.field_decl_type(obj, name, state),
             ExprKind::ArrayLit(items) => {
                 let mut elements = items.iter().map(|item| match item {
-                    ArrayElem::Item(value) => self.vector_source_type(value, state),
+                    ArrayElem::Item(value) => self.declared_value_type(value, state),
                     ArrayElem::Spread(values) => self.vector_loop_element(values, state),
                 });
                 let first = self.expand_row_carrier_alias(&elements.next()??);
@@ -45833,7 +45937,7 @@ impl<'a> CapabilityCtx<'a> {
             })
     }
 
-    fn vector_source_type(&self, expr: &Expr, state: &CapState) -> Option<TypeRef> {
+    fn declared_value_type(&self, expr: &Expr, state: &CapState) -> Option<TypeRef> {
         if let ExprKind::Ident(name) = &expr.kind {
             let binding = self.lookup_binding(name, state)?;
             binding.ty.clone().or_else(|| binding.init_ty.clone())
@@ -45843,7 +45947,7 @@ impl<'a> CapabilityCtx<'a> {
     }
 
     fn vector_loop_element(&self, iter: &Expr, state: &CapState) -> Option<TypeRef> {
-        let collection = self.vector_source_type(iter, state)?;
+        let collection = self.declared_value_type(iter, state)?;
         let expanded = self.expand_row_carrier_alias(&collection);
         match peel_fn_wrappers(&expanded) {
             TypeRef::Array(element, _) => Some(element.as_ref().clone()),
@@ -46548,18 +46652,19 @@ impl<'a> CapabilityCtx<'a> {
                 .map(|n| TypeRef::Named { path: vec![n.clone()], generics: Vec::new(), span: obj.span })
                 .into_iter()
                 .collect(),
-            ExprKind::Call { func, args, .. } => self
-                .static_callee_decls(func, args, state)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|fd| {
-                    if fd.params.iter().any(|param| param.is_static_pack) {
-                        self.static_call_result_decl(obj, state)
-                    } else {
-                        fd.return_type.clone()
-                    }
-                })
-                .collect(),
+            ExprKind::Call { func, args, .. } => {
+                if let Some(ty) = self.static_call_result_decl(obj, state) {
+                    return vec![ty.gen_result_bound().cloned().unwrap_or(ty)];
+                }
+                let selected = self.selected_callees.and_then(|selected| selected.get(&obj.id));
+                self.static_callee_decls(func, args, state).unwrap_or_default()
+                    .into_iter()
+                    .filter(|fd| selected.is_none_or(|span| *span == fd.span)
+                        && !fd.params.iter().any(|param| param.is_static_pack)
+                        && !fd.generics.iter().any(is_row_var))
+                    .filter_map(|fd| fd.return_type.clone())
+                    .collect()
+            }
             ExprKind::Member { obj, name } =>
                 self.field_decl_type(obj, name, state).into_iter().collect(),
             _ => Vec::new(),
@@ -49632,21 +49737,27 @@ fn is_pack_effect_projection(ty: &TypeRef, pack_name: &str) -> bool {
 }
 
 fn mentions_pack_projection(ty: &TypeRef, pack_name: &str) -> bool {
-    if is_pack_effect_projection(ty, pack_name) {
-        return true;
-    }
-    let mentions = |inner: &TypeRef| mentions_pack_projection(inner, pack_name);
+    type_ref_contains(ty, &|inner| is_pack_effect_projection(inner, pack_name))
+}
+
+fn type_ref_contains(ty: &TypeRef, predicate: &impl Fn(&TypeRef) -> bool) -> bool {
+    if predicate(ty) { return true; }
+    let contains = |inner: &TypeRef| type_ref_contains(inner, predicate);
     match ty {
-        TypeRef::Named { generics, .. } | TypeRef::Tuple(generics, _) => generics.iter().any(mentions),
+        TypeRef::Named { generics, .. } | TypeRef::Tuple(generics, _) => generics.iter().any(contains),
         TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _)
         | TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _)
-        | TypeRef::Ref(inner, _) | TypeRef::Pointer(inner, _) | TypeRef::Uninit(inner, _) => mentions(inner),
+        | TypeRef::Ref(inner, _) | TypeRef::Pointer(inner, _) | TypeRef::Uninit(inner, _) => contains(inner),
         TypeRef::Func { params, return_type, effects, forbid, .. } => {
-            params.iter().chain(effects).chain(forbid).any(mentions)
-                || return_type.as_deref().is_some_and(mentions)
+            params.iter().chain(effects).chain(forbid).any(contains)
+                || return_type.as_deref().is_some_and(contains)
         }
         _ => false,
     }
+}
+
+fn row_includes(row: &[TypeRef], required: &[TypeRef]) -> bool {
+    required.iter().all(|effect| row.iter().any(|candidate| typeref_equal(candidate, effect)))
 }
 
 fn substitute_pack_projections(
