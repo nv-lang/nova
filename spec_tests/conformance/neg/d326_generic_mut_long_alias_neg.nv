@@ -1,0 +1,51 @@
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.d326_generic_mut_long_alias_neg
+
+// The carrier is an int even after more than 32 aliases.
+type A00 alias int
+type A01 alias A00
+type A02 alias A01
+type A03 alias A02
+type A04 alias A03
+type A05 alias A04
+type A06 alias A05
+type A07 alias A06
+type A08 alias A07
+type A09 alias A08
+type A10 alias A09
+type A11 alias A10
+type A12 alias A11
+type A13 alias A12
+type A14 alias A13
+type A15 alias A14
+type A16 alias A15
+type A17 alias A16
+type A18 alias A17
+type A19 alias A18
+type A20 alias A19
+type A21 alias A20
+type A22 alias A21
+type A23 alias A22
+type A24 alias A23
+type A25 alias A24
+type A26 alias A25
+type A27 alias A26
+type A28 alias A27
+type A29 alias A28
+type A30 alias A29
+type A31 alias A30
+type A32 alias A31
+type A33 alias A32
+type A34 alias A33
+type A35 alias A34
+type A36 alias A35
+type A37 alias A36
+type A38 alias A37
+type A39 alias A38
+
+fn pass[T](mut x T) -> T => x
+
+test "the full alias chain determines addressability" {
+    // nova:expect E_MUT_ARG_NOT_MUTABLE
+    ro _ = pass[A39](42)
+}

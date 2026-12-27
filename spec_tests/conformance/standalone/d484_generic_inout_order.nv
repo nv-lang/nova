@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d484_generic_inout_order
+
+type Slot { mut n int }
+type State { mut current Slot, mut order int }
+
+fn write[T](mut target T, value T) { target = value }
+fn write_after[T](step int, mut target T, value T) {
+    assert(step == 1)
+    target = value
+}
+fn write_int(mut target int, value int) { target = value }
+
+fn record(mut state State, digit int) -> int {
+    state.order = state.order * 10 + digit
+    digit
+}
+
+fn redirect(mut state State, mut next Slot, digit int) -> int {
+    state.current = next
+    record(state, digit)
+}
+
+test "inferred and explicit mut arguments retain the caller's slot" {
+    mut first = Slot { n: 1 }
+    mut state = State { current: first, order: 0 }
+    mut local = 0
+    write(local, record(state, 1))
+    assert(local == 1)
+    write[int](first.n, record(state, 2))
+    assert(first.n == 2)
+    assert(state.order == 12)
+}
+
+test "capture the original field between earlier and later arguments" {
+    mut first = Slot { n: 10 }
+    mut second = Slot { n: 20 }
+    mut original = Slot { n: 30 }
+    mut state = State { current: original, order: 0 }
+    write_after(redirect(state, first, 1), state.current.n, redirect(state, second, 2))
+    assert(state.order == 12)
+    assert(original.n == 30)
+    assert(first.n == 2)
+    assert(second.n == 20)
+}
+
+test "a statement-form operand cannot redirect an earlier in-out address" {
+    mut first = Slot { n: 10 }
+    mut second = Slot { n: 20 }
+    mut state = State { current: first, order: 0 }
+    write_int(state.current.n, { redirect(state, second, 2) })
+    assert(state.order == 2)
+    assert(first.n == 2)
+    assert(second.n == 20)
+}

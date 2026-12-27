@@ -49,7 +49,8 @@ pub(super) fn may_write_statements(e: &Expr) -> bool {
         | ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. } => false,
         ExprKind::Member { obj, .. } | ExprKind::TurboFish { base: obj, .. }
         | ExprKind::As(obj, _) | ExprKind::Is(obj, _)
-        | ExprKind::Unary { operand: obj, .. } => may_write_statements(obj),
+        | ExprKind::Unary { operand: obj, .. } | ExprKind::PtrDeref { obj, .. }
+        | ExprKind::RefArg(obj) => may_write_statements(obj),
         ExprKind::Index { obj, index } => may_write_statements(obj) || may_write_statements(index),
         ExprKind::Binary { left, right, .. } => may_write_statements(left) || may_write_statements(right),
         ExprKind::Call { func, args, trailing } => {
@@ -113,7 +114,8 @@ impl super::CEmitter {
             ExprKind::Call { .. } => !self.old_snapshots.contains_key(&(e as *const Expr as usize)),
             ExprKind::Member { obj, .. } | ExprKind::TurboFish { base: obj, .. }
             | ExprKind::As(obj, _) | ExprKind::Is(obj, _)
-            | ExprKind::Unary { operand: obj, .. } => self.inline_call(obj),
+            | ExprKind::Unary { operand: obj, .. } | ExprKind::PtrDeref { obj, .. }
+            | ExprKind::RefArg(obj) => self.inline_call(obj),
             ExprKind::Index { obj, index } => self.inline_call(obj) || self.inline_call(index),
             ExprKind::Binary { left, right, .. } => self.inline_call(left) || self.inline_call(right),
             _ => false,
@@ -144,7 +146,7 @@ impl super::CEmitter {
             if is_literal(key) || is_literal(obj) {
                 return Ok(None);
             }
-            let by_ref = self.synthesize_method_byref_at_callsite(func, args)
+            let by_ref = self.synthesize_method_byref_at_callsite(func, args, e.id)
                 .is_some_and(|a| matches!(a[0].expr().kind, ExprKind::RefArg(_)));
             if by_ref || (is_place(key) && (is_place(obj) || !self.is_scalar_read(key))) {
                 return Ok(None);
@@ -194,14 +196,30 @@ impl super::CEmitter {
         // need the original place, as do method receivers.
         let refs = if last_call > offset {
             let wrapped = self.synthesize_inout_refargs(func, args, e.id);
-            self.synthesize_method_byref_at_callsite(func, wrapped.as_deref().unwrap_or(args))
+            self.synthesize_method_byref_at_callsite(func, wrapped.as_deref().unwrap_or(args), e.id)
                 .or(wrapped)
+        } else {
+            None
+        };
+        let inout = if last_call > offset || statement.is_some_and(|last| last > offset) {
+            self.ordered_call_inout_flags(func, args, e.id)
         } else {
             None
         };
         let mut hoisted: Vec<Option<Expr>> = vec![None; ops.len()];
         for (i, op) in ops.iter().enumerate() {
             let before_read = i < last_read && self.inline_call(op);
+            let before_later_operand = i < last_call || statement.is_some_and(|last| i < last);
+            if let Some(ai) = i.checked_sub(offset) {
+                let by_inout = inout.as_ref().and_then(|flags| flags.get(ai)).copied().unwrap_or(false)
+                    && matches!(args[ai], CallArg::Item(_));
+                if by_inout {
+                    if !matches!(op.kind, ExprKind::RefArg(_)) && (before_later_operand || before_read) {
+                        hoisted[i] = Some(self.hoist_inout_operand(op)?);
+                    }
+                    continue;
+                }
+            }
             let snapshot = i >= offset && i < last_call
                 && op.id.is_set() && is_place(op)
                 && !matches!(refs.as_deref().unwrap_or(args)[i - offset].expr().kind, ExprKind::RefArg(_))
@@ -242,6 +260,49 @@ impl super::CEmitter {
             id: e.id,
             debug_only: e.debug_only,
         }))
+    }
+
+    fn ordered_call_inout_flags(
+        &mut self, func: &Expr, args: &[CallArg], call_id: crate::ast::ExprId,
+    ) -> Option<Vec<bool>> {
+        if let Some((name, type_args)) = self.mono_free_call(func, call_id) {
+            if let Some(callee) = self.mono_fn_decl_for_call(func.span.file_id, name, Some(call_id)) {
+                if !callee.params.iter().any(|p| p.is_mut && !p.consume) {
+                    return None;
+                }
+                let subst = self.resolve_mono_type_args_ch(&callee, type_args, args, call_id).ok()?;
+                return Some(self.mono_inout_flags(&callee, &subst));
+            }
+        }
+        let ExprKind::Ident(name) = &func.unwrap_turbofish().kind else { return None };
+        self.callee_inout_flags(name, call_id)
+    }
+
+    /// Save the address at this operand's position. Inference still sees
+    /// the pointee, and call lowering consumes the existing ABI wrapper.
+    fn hoist_inout_operand(&mut self, op: &Expr) -> Result<Expr, String> {
+        let ty = self.infer_expr_c_type(op);
+        let value_ty = if self.starred_value_is_place(op, &ty) {
+            ty.strip_suffix('*').unwrap_or(&ty)
+        } else {
+            &ty
+        };
+        let borrowed = Expr::new(ExprKind::RefArg(Box::new(op.clone())), op.span);
+        let address = self.emit_expr(&borrowed)?;
+        let tmp = self.fresh_tmp();
+        let pointer_ty = format!("{value_ty}*");
+        self.line(&format!("{pointer_ty} {tmp} = {address};"));
+        self.var_types.insert(tmp.clone(), pointer_ty);
+        let pointee = Expr {
+            kind: ExprKind::PtrDeref {
+                obj: Box::new(Expr::new(ExprKind::Ident(tmp), op.span)),
+                stars: 1,
+            },
+            id: op.id,
+            span: op.span,
+            debug_only: op.debug_only,
+        };
+        Ok(Expr::new(ExprKind::RefArg(Box::new(pointee)), op.span))
     }
 
     /// Evaluate `op` now into a temporary and return the name as an expression.

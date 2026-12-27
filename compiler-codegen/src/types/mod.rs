@@ -23143,7 +23143,8 @@ impl<'a> TypeCheckCtx<'a> {
     /// D326 P3: classify the storage of a concrete parameter, following
     /// aliases and newtypes to the representation of their carrier.
     fn specialized_mut_inout_type<'t>(&'t self, mut ty: &'t TypeRef) -> bool {
-        for _ in 0..32 {
+        let mut visited = HashSet::new();
+        loop {
             match ty.strip_modifiers() {
                 TypeRef::Named { path, span, .. } => {
                     if let [name] = path.as_slice() {
@@ -23153,7 +23154,12 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                     let Some(decl) = self.select_type_decl_at(path, *span) else { return false };
                     match &decl.kind {
-                        TypeDeclKind::Alias(carrier) | TypeDeclKind::Newtype(carrier) => ty = carrier,
+                        TypeDeclKind::Alias(carrier) | TypeDeclKind::Newtype(carrier) => {
+                            if !visited.insert(decl.span) {
+                                return false;
+                            }
+                            ty = carrier;
+                        }
                         TypeDeclKind::NamedTuple(_) => return true,
                         _ => return decl.allocation.is_stack_value(),
                     }
@@ -23162,7 +23168,6 @@ impl<'a> TypeCheckCtx<'a> {
                 _ => return false,
             }
         }
-        false
     }
 
     fn check_specialized_mut_arg(

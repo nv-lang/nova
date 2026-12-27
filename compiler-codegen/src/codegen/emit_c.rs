@@ -43217,6 +43217,48 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Ok(())
     }
 
+    /// The same free-function specialization is used for operand ordering
+    /// and final call emission.
+    fn mono_free_call<'e>(
+        &self, func: &'e Expr, call_id: crate::ast::ExprId,
+    ) -> Option<(&'e str, &'e [TypeRef])> {
+        let caller_fid = func.span.file_id;
+        let (name, type_args) =
+            match &func.kind {
+                ExprKind::Ident(name) if self.generic_fns.contains(name.as_str())
+                    && !self.facetb_file_local_concrete_overload(caller_fid, name)
+                    && !self.resolved_callee_is_concrete(name, Some(call_id)) =>
+                {
+                    (name, &[][..])
+                }
+                ExprKind::TurboFish { base, type_args } => {
+                    if let ExprKind::Ident(name) = &base.kind {
+                        if self.generic_fns.contains(name.as_str())
+                            && !self.facetb_file_local_concrete_overload(caller_fid, name)
+                        {
+                            (name, type_args.as_slice())
+                        } else { return None }
+                    } else { return None }
+                }
+                _ => return None,
+            };
+
+        Some((name, type_args))
+    }
+
+    fn mono_inout_flags(&mut self, callee: &FnDecl, subst: &[(String, String)]) -> Vec<bool> {
+        let saved = std::mem::replace(
+            &mut self.current_type_subst,
+            Self::subst_map_from_c_pairs(subst.iter().cloned()),
+        );
+        let flags = callee.params.iter().map(|p| {
+            p.is_mut && !p.consume
+                && self.type_ref_to_c(&p.ty).is_ok_and(|ty| Self::param_is_inout_ptr(p, &ty))
+        }).collect();
+        self.current_type_subst = saved;
+        flags
+    }
+
     /// Plan 184 Р10: build a `RefArg`-wrapped copy of `args` for the positional
     /// arguments that bind to a value/primitive `mut x T` param of the resolved
     /// FREE-fn callee (by-pointer in-out ABI). Returns `None` when nothing needs
@@ -43571,7 +43613,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // value-struct → RefArg) в начале emit_call — покрывает все downstream
         // sub-пути method-диспатча. Идемпотентно с точечными sub-обёртками.
         let method_wrapped: Option<Vec<CallArg>> =
-            self.synthesize_method_byref_at_callsite(func, args);
+            self.synthesize_method_byref_at_callsite(func, args, call_id);
         let args: &[CallArg] = method_wrapped.as_deref().unwrap_or(args);
         // [M-d55-anon-recordlit-codegen-gap] bug1 fix (2026-07-10, ветка
         // recordlit-callarg-fix): анонимный record-литерал `{x:1,y:2}` в
@@ -51154,34 +51196,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Result_Err takes nova_str directly. User-defined sum types have proper typed fields.
         let is_option_or_result_ok_ctor = func_c == "nova_make_Option_Some"
             || func_c == "nova_make_Result_Ok";
-        // Plan 48: detect monomorphizable call (generic free fn, turbofish or inferred)
-        // [Facet-B D307 §1/§3]: gated by `facetb_file_local_concrete_overload`
-        // — a file-local CONCRETE `priv(file)` overload of the SAME name wins
-        // over a same-named generic living (as `priv(file)`) in a peer file
-        // (D84 specificity); see helper doc.
-        let caller_fid = func.span.file_id;
-        let (mono_fn_name_opt, turbofish_type_refs): (Option<String>, Vec<crate::ast::TypeRef>) =
-            match &func.kind {
-                ExprKind::Ident(name) if self.generic_fns.contains(name.as_str())
-                    && !self.facetb_file_local_concrete_overload(caller_fid, name)
-                    && !self.resolved_callee_is_concrete(name, Some(call_id)) =>
-                {
-                    (Some(name.clone()), vec![])
-                }
-                ExprKind::TurboFish { base, type_args } => {
-                    if let ExprKind::Ident(name) = &base.kind {
-                        if self.generic_fns.contains(name.as_str())
-                            && !self.facetb_file_local_concrete_overload(caller_fid, name)
-                        {
-                            (Some(name.clone()), type_args.clone())
-                        } else { (None, vec![]) }
-                    } else { (None, vec![]) }
-                }
-                _ => (None, vec![]),
-            };
-
-        if let Some(ref fn_name) = mono_fn_name_opt {
-            if let Some(fn_decl) = self.mono_fn_decl_for_call(caller_fid, fn_name, Some(call_id)) {
+        if let Some((fn_name, turbofish_type_refs)) = self.mono_free_call(func, call_id) {
+            if let Some(fn_decl) = self.mono_fn_decl_for_call(func.span.file_id, fn_name, Some(call_id)) {
                 // Plan 59.1 (2026-06-01): bailout «skip monomorphization for
                 // tuple-returning generics» удалён. Plan 48 V1 fallback на
                 // legacy `_NovaTupleN` (nova_int placeholders) был актуален
@@ -51194,7 +51210,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // (см. emit_c.rs:4562-4596, 10105, 2786-2807 finalize emit).
                 //
                 // Ф.0: resolve type args
-                match self.resolve_mono_type_args_ch(&fn_decl, &turbofish_type_refs, args, call_id) {
+                match self.resolve_mono_type_args_ch(&fn_decl, turbofish_type_refs, args, call_id) {
                     Ok(type_subst) => {
                         let base_c_name = self.mono_fn_base_c_name(&fn_decl);
                         // Plan 172.12 A1″: structural RT seed (byte-identity-guarded) for
@@ -51203,7 +51219,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             fn_decl.generics.iter().map(|g| g.name.clone()).collect();
                         let mut a1pp_slots = self.rt_slots_from_call(
                             call_id, fn_decl.params.iter().map(|p| &p.ty), args, &a1pp_names);
-                        self.rt_slots_seed_turbofish(&mut a1pp_slots, &turbofish_type_refs);
+                        self.rt_slots_seed_turbofish(&mut a1pp_slots, turbofish_type_refs);
                         // #895: a newtype slot keys the instance by the Nova type (mono_nominal.rs).
                         let nominal = self.mono_nominal_slots(&type_subst, &a1pp_slots);
                         let mono_name = Self::compute_mono_name_nominal(&base_c_name, &type_subst, &nominal);
@@ -51215,15 +51231,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // A bare type parameter can become a value only after
                         // specialization, too late for the ordinary call-site
                         // in-out flags. Use the same concrete ABI as the callee.
-                        let saved_subst = std::mem::replace(
-                            &mut self.current_type_subst,
-                            Self::subst_map_from_c_pairs(type_subst.iter().cloned()),
-                        );
-                        let inout: Vec<bool> = fn_decl.params.iter().map(|p| {
-                            p.is_mut && !p.consume
-                                && self.type_ref_to_c(&p.ty).is_ok_and(|ty| Self::param_is_inout_ptr(p, &ty))
-                        }).collect();
-                        self.current_type_subst = saved_subst;
+                        let inout = self.mono_inout_flags(&fn_decl, &type_subst);
                         let mut arg_strs = Vec::new();
                         for ((param_decl, a), inout) in fn_decl.params.iter().zip(args.iter()).zip(inout) {
                             if inout && !matches!(a.expr().kind, ExprKind::RefArg(_)) {
@@ -51301,7 +51309,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         let proven = self.node_substs.get(&call_id).cloned();
                                         let slot = self.concretize_callback_slot(
                                             &param_decl.ty, &fn_decl.generics,
-                                            &turbofish_type_refs, proven.as_deref(), &slot_subst);
+                                            turbofish_type_refs, proven.as_deref(), &slot_subst);
                                         match slot.and_then(|slot| self.adapter_for_slot(a.expr(), &slot)) {
                                             Some(adapter) => self.wrap_callback(&adapter, value),
                                             None => value,
@@ -63342,6 +63350,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         &self,
         func: &Expr,
         args: &[CallArg],
+        call_id: crate::ast::ExprId,
     ) -> Option<Vec<CallArg>> {
         if self.method_byref_params.is_empty() {
             return None;
@@ -63376,10 +63385,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let receiver_c = self.subst_val_c(subst);
                     let instances = self.generic_type_instance_info.borrow();
                     if let Some((template, _)) = instances.get(receiver_c.trim_end_matches('*').trim()) {
-                        let declaration = self.generic_type_methods.get(template)?
+                        let mut candidates = self.generic_type_methods.get(template)?
                             .iter()
-                            .find(|f| f.name == *method && f.receiver.as_ref().is_some_and(|r|
-                                matches!(r.kind, crate::ast::ReceiverKind::Static)))?;
+                            .filter(|f| f.name == *method && f.receiver.as_ref().is_some_and(|r|
+                                matches!(r.kind, crate::ast::ReceiverKind::Static)));
+                        // An overload must use the chosen declaration. An
+                        // unresolved family has no name-keyed by-ref entry.
+                        let declaration = self.resolved_callees.get(&call_id)
+                            .and_then(|span| candidates.clone().find(|f| f.span == *span))
+                            .or_else(|| {
+                                let only = candidates.next()?;
+                                candidates.next().is_none().then_some(only)
+                            })?;
                         return self.synthesize_method_byref_args(
                             &declaration.receiver.as_ref()?.type_name, method, args,
                         );
