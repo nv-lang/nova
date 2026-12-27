@@ -326,7 +326,8 @@ impl CapabilityCtx<'_> {
 
     fn is_handler_type(&self, ty: &TypeRef) -> bool {
         fn contains(ctx: &CapabilityCtx<'_>, ty: &TypeRef, seen: &mut Vec<String>) -> bool {
-            let Some(name) = effect_name(ty) else {
+            // A read-only view changes access, not the contracts of the fields.
+            let Some(name) = effect_name(ty.strip_readonly()) else {
                 return false;
             };
             if name == "Effect" {

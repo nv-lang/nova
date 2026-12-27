@@ -61,3 +61,36 @@ test "replacing a launching field with a pure handler replaces its contract" {
         ro _ = forward_box_direct(box)
     }
 }
+
+fn wrap(handler Effect[Counter]) -> HandlerBox {
+    HandlerBox { handler }
+}
+
+type HandlerBoxAlias alias HandlerBox
+
+fn preserve(box HandlerBox) -> ro HandlerBox => box
+fn preserve_alias(box HandlerBox) -> ro HandlerBoxAlias => box
+fn extract(box HandlerBox) -> Effect[Counter] => box.handler
+fn extract_readonly(box HandlerBox) -> ro Effect[Counter] => box.handler
+
+test "readonly return views retain the selected operation contract" {
+    forbid Detach {
+        ro _ = forward_direct(wrap(pure_counter()).handler)
+        ro _ = read_quiet(wrap(counter()).handler)
+        // nova:expect function `forward_direct` requires effect `Detach` -- a returned record retains its handler field
+        ro _ = forward_direct(wrap(counter()).handler)
+        ro _ = forward_direct(preserve(wrap(pure_counter())).handler)
+        ro _ = read_quiet(preserve(wrap(counter())).handler)
+        // nova:expect function `forward_direct` requires effect `Detach` -- a returned readonly record retains its handler field
+        ro _ = forward_direct(preserve(wrap(counter())).handler)
+        // nova:expect function `forward_direct` requires effect `Detach` -- the readonly wrapper can be behind a type alias
+        ro _ = forward_direct(preserve_alias(wrap(counter())).handler)
+        ro _ = forward_direct(extract(preserve(wrap(pure_counter()))))
+        ro _ = read_quiet(extract(preserve(wrap(counter()))))
+        // nova:expect function `forward_direct` requires effect `Detach` -- extracting the field retains the handler contract
+        ro _ = forward_direct(extract(preserve(wrap(counter()))))
+        ro _ = read_quiet(extract_readonly(wrap(counter())))
+        // nova:expect function `forward_direct` requires effect `Detach` -- a readonly handler result retains its operation contract
+        ro _ = forward_direct(extract_readonly(wrap(counter())))
+    }
+}
