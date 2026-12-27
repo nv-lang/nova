@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT direct=37 local=42 ro=20 receivers=1 arguments=1
+module standalone.d488_nested_callback_modes
+
+type Wide value { mut a int; ro b int; ro c int; ro d int }
+type Cell { mut item Wide }
+type Table[E effects] value {
+    ro update fn(mut Wide, int) E -> ()
+    ro read fn(Wide, int) E -> int
+}
+type Outer[E effects] value { ro inner Table[E] }
+
+fn wrap[E effects](table Table[E]) -> ro Outer[E] => { inner: table }
+
+fn counted_wrap[E effects](table Table[E], mut receivers int) -> ro Outer[E] {
+    receivers += 1
+    { inner: table }
+}
+
+fn make_wide(mut calls int) -> Wide {
+    calls += 1
+    Wide { a: 10, b: 2, c: 3, d: 4 }
+}
+
+fn main() Io {
+    mut cell = Cell { item: Wide { a: 30, b: 2, c: 3, d: 4 } }
+    ro update = fn(mut value Wide, delta int) -> () { value.a += delta }
+    ro read = fn(value Wide, tail int) -> int => value.a + value.b + value.c + value.d + tail
+    ro table Table[()] = { update, read }
+
+    table.update(cell.item, 7)
+    ro direct = cell.item.a
+    assert(direct == 37)
+
+    ro outer = wrap(table)
+    outer.inner.update(cell.item, 5)
+    ro local = cell.item.a
+    assert(local == 42)
+
+    mut receivers = 0
+    mut calls = 0
+    ro observed = counted_wrap(table, receivers).inner.read(make_wide(calls), calls)
+    assert(observed == 20)
+    assert(receivers == 1)
+    assert(calls == 1)
+    println("direct=${direct} local=${local} ro=${observed} receivers=${receivers} arguments=${calls}")
+}

@@ -13478,23 +13478,6 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
-        // Plan 172.1.1 (U.4.5 — Member probe): annotate `obj.field` with the checker's field type.
-        // Same authoritative-channel logic as Index. `infer_expr_type` returns Err/None for
-        // method-receiver / module-path / enum-path Members → those fall through to legacy via the
-        // consumer's `Ok(ir_c)` guard, so this only covers genuine field accesses.
-        if let ExprKind::Member { .. } = &e.kind {
-            if e.id.is_set() {
-                if let Some(tr) = self.infer_expr_type(e, scope) {
-                    let rt = ResolvedType::from_type_ref(&tr);
-                    if std::env::var_os("NOVA_MEMBER_INT_TRACE").is_some()
-                        && matches!(&rt, ResolvedType::Scalar { wide_default: true, signed: true, .. })
-                    {
-                        eprintln!("[MEMBER-INT preamble] id={:?} span={:?} tr={:?}", e.id, e.span, tr);
-                    }
-                    self.resolved_types_buf.borrow_mut().insert(e.id, rt);
-                }
-            }
-        }
         // Plan 172.1 tally (2026-07-02) — тривиальные каналы:
         // Range: `a..b` ВСЕГДА имеет тип Range (std value-record) — фундаментальный факт §0.
         // Лоуэринг — через единый resolved_type_to_c (NovaValue_Range / Nova_Range*).
@@ -15921,6 +15904,19 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 let is_call_func = self.in_call_func.replace(false);
                 self.f1_expr(obj, gs, scope, errors);
+                // Project the checked receiver. Before its walk, a generic call
+                // may provide only the uninstantiated declaration of its result.
+                if e.id.is_set() {
+                    if let Some(tr) = self.infer_expr_type(e, scope) {
+                        let rt = ResolvedType::from_type_ref(&tr);
+                        if std::env::var_os("NOVA_MEMBER_INT_TRACE").is_some()
+                            && matches!(&rt, ResolvedType::Scalar { wide_default: true, signed: true, .. })
+                        {
+                            eprintln!("[MEMBER-INT projection] id={:?} span={:?} tr={:?}", e.id, e.span, tr);
+                        }
+                        self.resolved_types_buf.borrow_mut().insert(e.id, rt);
+                    }
+                }
                 // Plan 172.1 U.4.4: thread the Member expr's `ExprId` so the
                 // field-found site can annotate a concrete primitive field type.
                 self.f3_check_member_ctx(obj, name, e.span, e.id, scope, errors, is_call_func);
@@ -24559,6 +24555,7 @@ impl<'a> TypeCheckCtx<'a> {
                             {
                                 let rt = ResolvedType::from_type_ref(&concrete);
                                 self.resolved_types_buf.borrow_mut().insert(call_id, rt);
+                                self.call_return_decl_span.borrow_mut().insert(call_id, ret_ty.span());
                             } else if self.gen_exits.borrow().is_some()
                                 && callee_gs_inner.keys().all(|n| subst.contains_key(n))
                             {
@@ -29790,6 +29787,17 @@ impl<'a> TypeCheckCtx<'a> {
         Self::callable_payload_type(rt, span)
     }
 
+    // For projections and inferred locals, retain the checked type arguments.
+    // The declaration-only fallback still contains the callee's generic parameters.
+    fn resolved_readonly_record_result(&self, expr: &Expr) -> Option<TypeRef> {
+        let types = self.resolved_types_buf.borrow();
+        let ResolvedType::Readonly(inner) = types.get(&expr.id)? else { return None };
+        let ResolvedType::Named { .. } = inner.as_ref() else { return None };
+        let span = self.call_return_decl_span.borrow().get(&expr.id).copied()?;
+        let ty = Self::callable_payload_type(inner, span)?;
+        Some(TypeRef::Readonly(Box::new(ty), span))
+    }
+
     fn typeref_is_func_compatible(&self, tr: &TypeRef) -> bool {
         self.typeref_is_func_compatible_depth(tr, 0)
     }
@@ -32934,7 +32942,13 @@ impl<'a> TypeCheckCtx<'a> {
                         return tys.get(ix).cloned();
                     }
                 }
-                if let TypeRef::Named { path, generics, span: obj_span } = &obj_tr {
+                // A readonly record view still has the same declared field types.
+                // Keep the receiver's type arguments when projecting its fields.
+                let mut record_view = &obj_tr;
+                while let TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _) = record_view {
+                    record_view = inner;
+                }
+                if let TypeRef::Named { path, generics, span: obj_span } = record_view {
                     if let Some(type_name) = path.last() {
                         // [M-198-f4c-1-privfile-type-not-discriminated]: same
                         // file-aware lookup as f3_check_member_ctx — `expr` is
@@ -33106,7 +33120,9 @@ impl<'a> TypeCheckCtx<'a> {
             // Plan 125.1 (Ф.2): never-returning builtins + user fns whose
             // return_type resolves to `Ty::Never` → propagate `never`.
             ExprKind::Call { func, args: outer_call_args, .. } => {
-                if let Some(ty) = self.resolved_callable_result(expr) {
+                if let Some(ty) = self.resolved_callable_result(expr)
+                    .or_else(|| self.resolved_readonly_record_result(expr))
+                {
                     return Some(ty);
                 }
                 if let Some(pair) = self.intrinsic_channel_pair_type(expr, scope) {

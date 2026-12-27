@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.d488_nested_callback_places_neg
+
+type Wide value { mut a int; ro b int; ro c int; ro d int }
+type Table[E effects] { ro callback fn(mut Wide, int) E -> () }
+type Outer[E effects] value { ro inner Table[E] }
+
+fn wrap[E effects](table Table[E]) -> ro Outer[E] => { inner: table }
+
+fn reject(table Table[()], value Wide) {
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- a temporary cannot supply the writable place
+    wrap(table).inner.callback(Wide { a: 3, b: 2, c: 3, d: 4 }, 7)
+    ro outer = wrap(table)
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- the readonly parameter cannot supply it either
+    outer.inner.callback(value, 7)
+}

@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42 1
+module standalone.d488_nested_writeback
+
+type Wide value { mut a int; ro b int; ro c int; ro d int }
+type Cell { mut item Wide }
+type Table[E effects] value { ro callback fn(mut Wide, int) E -> () }
+type Outer[E effects] value { ro inner Table[E] }
+
+fn wrap[E effects](table Table[E]) -> ro Outer[E] => { inner: table }
+fn delta(mut calls int) -> int {
+    calls += 1
+    7
+}
+
+fn main() Io {
+    mut cell = Cell { item: Wide { a: 30, b: 2, c: 3, d: 4 } }
+    ro updater = fn(mut value Wide, n int) -> () { value.a += n }
+    ro table Table[()] = { callback: updater }
+    mut calls = 0
+    wrap(table).inner.callback(cell.item, delta(calls))
+    assert(cell.item.a == 37)
+    ro outer = wrap(table)
+    outer.inner.callback(cell.item, 5)
+    assert(cell.item.a == 42)
+    assert(calls == 1)
+    println("${cell.item.a} ${calls}")
+}
