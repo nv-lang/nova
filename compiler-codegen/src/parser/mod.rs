@@ -13840,6 +13840,7 @@ impl Parser {
                 handler,
                 span,
                 verification,
+                local_handler_cannot_interrupt: false,
             });
             if self.eat(&TokenKind::Comma).is_none() {
                 break;

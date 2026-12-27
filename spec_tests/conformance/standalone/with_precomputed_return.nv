@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT precomputed-return-ok
+module standalone.with_precomputed_return
+
+type Counter effect {
+    fn read() -> int
+    fn other() -> int
+}
+
+fn read_counter(choice Option[int]) -> int {
+    ro h = effect Counter {
+        read() -> int => 3
+        other() -> int => 4
+    }
+    match choice {
+        Some(n) => {
+            ro h = effect Counter {
+                read() -> int => n
+                other() -> int => n + 1
+            }
+            ro selected = h
+            with Counter = selected {
+                return Counter.other() * 10 + Counter.read()
+            }
+        }
+        None => with Counter = h {
+            return Counter.other() * 10 + Counter.read()
+        }
+    }
+}
+
+fn main() Io {
+    assert(read_counter(Some(7)) == 87)
+    assert(read_counter(None) == 43)
+    println("precomputed-return-ok")
+}

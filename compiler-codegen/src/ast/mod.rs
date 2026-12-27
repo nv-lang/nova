@@ -3647,6 +3647,8 @@ pub struct WithBinding {
     /// ссылающимися на pure_view данного эффекта (gate в types/mod.rs).
     /// По умолчанию — `Unverified`.
     pub verification: HandlerVerification,
+    /// Lexically resolved immutable local whose handler literal has no interrupt.
+    pub(crate) local_handler_cannot_interrupt: bool,
 }
 
 /// Plan 33.3 Ф.9.6 (D24): верификация handler'а для конкретного эффекта.

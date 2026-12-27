@@ -51876,6 +51876,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if !path.last().is_some_and(|name| name != "Fail") {
                         return false;
                     }
+                    if binding.local_handler_cannot_interrupt {
+                        return true;
+                    }
                     // A literal's resolved Effect[E] records the handled
                     // effect even when the literal itself can interrupt.
                     if matches!(&binding.handler.kind, ExprKind::HandlerLit { .. }) {

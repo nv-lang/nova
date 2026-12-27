@@ -314,6 +314,8 @@ struct Scope {
     /// THIS scope (inherited outer bindings are found by searching enclosing
     /// scopes).
     map: HashMap<String, String>,
+    /// Source names with a proven non-interrupting handler value in this scope.
+    non_interrupting_handlers: HashSet<String>,
     /// Base names first bound by a *matching-context* pattern (if-let /
     /// while-let / match / for / select-recv). Rebinding such a name in the same
     /// scope is NOT uniquified: that narrow form (`if Some(u) = e { ro u = … }`)
@@ -372,6 +374,13 @@ impl<'t> Renamer<'t> {
         None
     }
 
+    fn local_handler_cannot_interrupt(&self, value: &Expr) -> bool {
+        let ExprKind::Ident(name) = &value.kind else { return false };
+        self.scopes.iter().rev()
+            .find(|scope| scope.map.contains_key(name))
+            .is_some_and(|scope| scope.non_interrupting_handlers.contains(name))
+    }
+
     /// Declare `name` in the current (innermost) scope. If the SAME scope
     /// already binds `name`, this is a same-scope rebind: mint a fresh unique
     /// name, record the shadow / original tables, and return the fresh name.
@@ -421,6 +430,7 @@ impl<'t> Renamer<'t> {
         };
         let scope = self.scopes.last_mut().expect("declare requires an active scope");
         scope.map.insert(name.to_string(), unique.clone());
+        scope.non_interrupting_handlers.remove(name);
         if from_pattern && is_first {
             scope.pattern_origin.insert(name.to_string());
         }
@@ -509,6 +519,19 @@ impl<'t> Renamer<'t> {
         }
         match s {
             Stmt::Let(d) => {
+                let non_interrupting_handler = match &d.pattern {
+                    Pattern::Ident { name, is_mut: false, is_consume: false, .. }
+                        if !d.mutable && !d.consume && name != "_" =>
+                    {
+                        let proven = match &d.value.kind {
+                            ExprKind::HandlerLit { .. } =>
+                                !crate::number_exprs::contains_interrupt(&d.value),
+                            _ => self.local_handler_cannot_interrupt(&d.value),
+                        };
+                        proven.then(|| name.clone())
+                    }
+                    _ => None,
+                };
                 // R3: the RHS sees the PREVIOUS binding — rename it first.
                 self.expr(&mut d.value);
                 self.pack_substitute(d.ty.as_mut());
@@ -534,6 +557,9 @@ impl<'t> Renamer<'t> {
                     _ => false,
                 };
                 self.declare_pattern(&mut d.pattern, false);
+                if let Some(name) = non_interrupting_handler {
+                    self.scopes.last_mut().unwrap().non_interrupting_handlers.insert(name);
+                }
                 self.nested_self_read = false;
             }
             Stmt::Const(d) => {
@@ -1304,6 +1330,7 @@ impl<'t> Renamer<'t> {
             }
             ExprKind::With { bindings, body } => {
                 for b in bindings.iter_mut() {
+                    b.local_handler_cannot_interrupt = self.local_handler_cannot_interrupt(&b.handler);
                     self.expr(&mut b.handler);
                 }
                 self.block(body);
