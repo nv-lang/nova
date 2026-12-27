@@ -45189,50 +45189,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // адаптеры `priv f fn(T)->U`) — для последних param/ret
                 // резолвятся из template + current_type_subst, иначе `(@f)(x)`
                 // эмитился бы как невалидный `void*`-вызов.
-                {
-                    if let Some((param_tys, ret_ty)) = self.fn_field_call_sig(obj, method) {
-                            let o = self.emit_expr(obj)?;
-                            let mut arg_strs = Vec::new();
-                            for (i, a) in args.iter().enumerate() { arg_strs.push(self.emit_closure_argument(a, param_tys.get(i))?); }
-                            let field_mangled = Self::mangle_field_name(method);
-                            // Plan 153.2 Ф.1 (STAGE 1 — by-value generic
-                            // value-records): a fn-typed field on a VALUE receiver
-                            // (`@step` where `nova_self : NovaValue_BoxIter…*`,
-                            // emitted as the value `(*nova_self)`) is accessed with
-                            // `.`, not `->`. Heap records (`Nova_X*`) stay `->`.
-                            let obj_field_ty = self.recv_c_type_materialized(obj).unwrap_or_default();
-                            let accessor = if Self::is_value_type(&obj_field_ty) {
-                                "."
-                            } else {
-                                "->"
-                            };
-                            let f_expr = format!("({}{}{})", o, accessor, field_mangled);
-                            let macro_name = Self::clos_call_macro(&param_tys, &ret_ty);
-                            return match macro_name {
-                                Some(m) => {
-                                    if arg_strs.is_empty() {
-                                        Ok(format!("{}({})", m, f_expr))
-                                    } else {
-                                        Ok(format!("{}({}, {})", m, f_expr, arg_strs.join(", ")))
-                                    }
-                                }
-                                None => {
-                                    // Generic closure-call через NovaClosBase.
-                                    let mut cast_params = vec!["void*".to_string()];
-                                    cast_params.extend(param_tys.iter().map(|ty| self.closure_param_c(ty)));
-                                    let cps = cast_params.join(", ");
-                                    let mut all_args = vec![format!("((NovaClosBase*)({}))->env", f_expr)];
-                                    all_args.extend(arg_strs.iter().cloned());
-                                    Ok(format!(
-                                        "(({ret}(*)({params}))(((NovaClosBase*)({fc}))->fn))({args})",
-                                        ret = ret_ty,
-                                        params = cps,
-                                        fc = f_expr,
-                                        args = all_args.join(", ")
-                                    ))
-                                }
-                            };
-                    }
+                if let Some((param_tys, ret_ty)) = self.fn_field_call_sig(obj, method) {
+                    let receiver = self.emit_expr(obj)?;
+                    let field = Self::mangle_field_name(method);
+                    let obj_ty = self.recv_c_type_materialized(obj).unwrap_or_default();
+                    let accessor = if Self::is_value_type(&obj_ty) { "." } else { "->" };
+                    let callee = format!("({receiver}{accessor}{field})");
+                    return self.emit_clos_call_dispatch(&callee, Some(func), &param_tys, &ret_ty, args);
                 }
                 // D38 array-static-method: `[]T.new()` / `[]T.with_capacity(n)`.
                 // Парсер строит obj = Path(["__array", "<T>"]); здесь

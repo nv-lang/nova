@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT writeback=8 15 ro=12 temporary=20 calls=1 method=23
+module standalone.d488_wide_callback_review
+
+type Wide value { mut a int; ro b int; ro c int; ro d int }
+type Cell { mut item Wide }
+type WideReviewUpdate fn(mut Wide, int) -> ()
+type Hooks { ro update WideReviewUpdate }
+type WideReviewReader fn(Wide, int) -> int
+
+fn int @review_wide(w Wide) -> int => @ + w.a + w.b + w.c + w.d
+
+fn make_request(mut calls int) -> Wide {
+    calls += 1
+    Wide { a: 10, b: 2, c: 3, d: 4 }
+}
+
+fn next_delta(mut calls int) -> int {
+    calls += 1
+    7
+}
+
+fn main() Io {
+    mut cell = Cell { item: Wide { a: 3, b: 2, c: 3, d: 4 } }
+    ro updater WideReviewUpdate = fn(mut value Wide, delta int) -> () { value.a += delta }
+    updater(cell.item, 5)
+    ro direct = cell.item.a
+    assert(direct == 8)
+
+    ro hooks = Hooks { update: updater }
+    mut deltas = 0
+    hooks.update(cell.item, next_delta(deltas))
+    ro through_field = cell.item.a
+    assert(through_field == 15)
+    assert(deltas == 1)
+
+    ro reader WideReviewReader = fn(value Wide, tail int) -> int =>
+        value.a + value.b + value.c + value.d + tail
+    ro immutable = reader(Wide { a: 3, b: 2, c: 3, d: 4 }, 0)
+    mut calls = 0
+    ro temporary = reader(make_request(calls), calls)
+    ro method = int.@review_wide
+    ro adapted = method(11, Wide { a: 3, b: 2, c: 3, d: 4 })
+    assert(immutable == 12)
+    assert(temporary == 20)
+    assert(calls == 1)
+    assert(adapted == 23)
+    println("writeback=${direct} ${through_field} ro=${immutable} temporary=${temporary} calls=${calls} method=${adapted}")
+}

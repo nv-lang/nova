@@ -23989,6 +23989,14 @@ impl<'a> TypeCheckCtx<'a> {
             // Plan 70.1 known-limitation); теперь — compile-error E7401.
             ExprKind::Member { obj, name } => {
                 if let Some(field_ty) = self.field_closure_type(obj, name, base, scope) {
+                    if base.id.is_set() {
+                        if let Some(signature) = self.peel_func_shape_depth(&field_ty, 0) {
+                            let resolved = Self::mark_type_params(
+                                ResolvedType::from_type_ref(&signature), gs,
+                            );
+                            self.resolved_types_buf.borrow_mut().insert(base.id, resolved);
+                        }
+                    }
                     self.check_fn_value_call(
                         name, Some(&field_ty), args, base.span, gs, scope, call_id, errors,
                     );

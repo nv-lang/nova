@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module wide_neighbor.provider
+
+export type NeighborWide value { mut a int; ro b int; ro c int; ro d int }
+export type NeighborUpdate fn(mut NeighborWide, int) -> ()
+export type NeighborRead fn(NeighborWide) -> int
+
+export fn accumulate(mut value NeighborWide, delta int) { value.a += delta }
+export fn checksum(value NeighborWide) -> int => value.a + value.b + value.c + value.d

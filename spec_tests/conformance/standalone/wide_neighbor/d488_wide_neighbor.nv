@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT imported=12 writeback=21
+module wide_neighbor.d488_wide_neighbor
+
+import ./provider.{NeighborWide, NeighborUpdate, NeighborRead, accumulate, checksum}
+
+type Cell { mut item NeighborWide }
+
+fn main() Io {
+    mut cell = Cell { item: NeighborWide { a: 3, b: 2, c: 3, d: 4 } }
+    ro reader NeighborRead = checksum
+    ro initial = reader(cell.item)
+    ro updater NeighborUpdate = accumulate
+    updater(cell.item, 9)
+    assert(cell.item.a == 12)
+    ro updated = reader(cell.item)
+    assert(updated == 21)
+    println("imported=${initial} writeback=${updated}")
+}

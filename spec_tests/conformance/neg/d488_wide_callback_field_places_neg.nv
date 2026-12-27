@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.d488_wide_callback_field_places_neg
+
+type Wide value { mut a int; ro b int; ro c int; ro d int }
+type WideReviewUpdate fn(mut Wide, int) -> ()
+type Hooks { ro update WideReviewUpdate }
+
+fn reject(hooks Hooks, value Wide) {
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- a readonly parameter cannot supply the writable place
+    hooks.update(value, 7)
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- a temporary cannot be used for writeback
+    hooks.update(Wide { a: 3, b: 2, c: 3, d: 4 }, 7)
+}
