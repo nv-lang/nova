@@ -2,10 +2,10 @@
 //
 // Plan 279, wave 3, point 1 (owner's decision 2026-12-08, «Правило полного
 // запрета»): a slot proves the marker absent only by forbidding EVERY marker
-// of the table. A slot that forbids a CAPABILITY (`[E forbid Db]`) forbids no
-// marker: its value is `Undecided` and is refused where a contract demands
-// `forbid Exclusive`. Positive side:
-// standalone/exclusive_full_forbid_pos.nv.
+// of the table. A capability bound (`[E forbid Db]`) proves no marker
+// prohibition. The closed target also excludes the source row `E` (D448).
+// The shared-row control isolates D493: exclusive_full_forbid_shared_row_neg.nv.
+// Positive side: standalone/exclusive_full_forbid_pos.nv.
 //
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
 
@@ -14,7 +14,7 @@ module neg.exclusive_full_forbid_neg
 fn excl_contract(g fn() forbid Exclusive -> ()) {}
 
 fn excl_via_db[E forbid Db](f fn() E -> ()) E -> () {
-    // nova:expect E_FIBER_UNSAFE_ARG -- the parameter `g` forbids `Exclusive`, and the row variable `E` leaves `f` unproven
+    // The Rust test full_forbid_reports_both_errors_at_the_argument pins both diagnostics here.
     excl_contract(f)
 }
 

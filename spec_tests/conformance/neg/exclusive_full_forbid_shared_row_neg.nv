@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module neg.exclusive_full_forbid_shared_row_neg
+
+fn excl_contract[E effects](g fn() E forbid Exclusive -> ()) {}
+
+fn excl_via_db[E forbid Db](f fn() E -> ()) E -> () {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the explicit shared row satisfies D448, but its bound does not forbid Exclusive
+    excl_contract[E](f)
+}
+
+fn main() Io -> () {
+    excl_via_db(fn() Io -> () {})
+}
