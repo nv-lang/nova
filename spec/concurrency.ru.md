@@ -213,7 +213,7 @@ SIGTERM. Источник подтверждает только `AppEvents.shutd
 транзитивный Detach, включая вызовы через обёртки (D414 §2).
 Остальные необработанные эффекты дают предупреждение, а под
 `--strict-effects` — ошибку (№2670, [D62](decisions/04-effects.md#current-d62)).
-В строке `Detach Time` это правило действует для `Time`. D493 и
+В строке `Detach Time` это правило действует для `Time`, включая эффект, выведенный для приватной функции. D493 и
 `SameThread` проверяются независимо.
 
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)

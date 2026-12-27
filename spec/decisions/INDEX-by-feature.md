@@ -65,10 +65,10 @@ This index covers decisions tagged for the consolidated specification.
 
 | Decision | Revised by | Revises |
 | --- | --- | --- |
-| [D28](04-effects.md#current-d28) | — | — |
+| [D28](04-effects.md#current-d28) | [D62](04-effects.md#current-d62) | — |
 | [D31](04-effects.md#current-d31) | [D523](04-effects.md#current-d523) | — |
 | [D61](04-effects.md#current-d61) | [D434](04-effects.md#current-d434) | — |
-| [D62](04-effects.md#current-d62) | [D493](04-effects.md#current-d493), [D521](02-types.md#current-d521) | — |
+| [D62](04-effects.md#current-d62) | [D493](04-effects.md#current-d493), [D521](02-types.md#current-d521) | [D28](04-effects.md#current-d28) |
 | [D63](04-effects.md#current-d63) | [D493](04-effects.md#current-d493) | — |
 | [D85](04-effects.md#current-d85) | — | — |
 | [D86](04-effects.md#current-d86) | — | — |

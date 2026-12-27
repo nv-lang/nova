@@ -284,6 +284,13 @@ marker exclusions, such as `forbid Exclusive SameThread`.
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D448](decisions/04-effects.md#current-d448)
 
+An ordinary effect inferred for a private function remains visible through
+calls, including chains of private wrappers with inferred rows. If the
+caller neither declares nor handles that effect at the call site, an
+exported function is rejected in both modes. A private function or
+`main` warns by default and is rejected before C generation in strict
+mode. Explicitly declared callee effects follow the general rule above.
+
 If an unhandled typed failure can escape a function, its effect list
 must account for `Fail[E]`. The same requirement applies to a
 transitive failure. The compiler can infer the effect in a private

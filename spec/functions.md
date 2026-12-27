@@ -104,6 +104,10 @@ under [D448](decisions/04-effects.md#current-d448). At a fiber boundary,
 D493 also requires proof of a compatible owner or explicit exclusions
 of the relevant marker effects.
 
+Calls to named private functions can carry inferred ordinary effects
+through private wrappers. An exported caller must declare or handle
+such effects in both checking modes (D28, D62).
+
 A `#thread(new)` entry allows direct calls only. A function value cannot
 represent it. Returning a resource preserves its owner (D493, D441).
 

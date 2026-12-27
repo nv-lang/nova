@@ -208,7 +208,7 @@ A `test` body grants the static permission for direct and transitive Detach,
 including calls through wrappers (D414 §2). Unhandled effects other than
 `Detach` still produce a warning, elevated to an error under `--strict-effects`
 (№2670, [D62](decisions/04-effects.md#current-d62)). In a `Detach Time` row,
-this rule still applies to `Time`. D493 and `SameThread` apply independently.
+this rule still applies to `Time`, including effects inferred for a private callee. D493 and `SameThread` apply independently.
 
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
