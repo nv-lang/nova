@@ -1,0 +1,21 @@
+// EXPECT_STDOUT factory result rows ok
+module standalone.factory_result_row
+
+import ./worker.{closed_result, open_result}
+
+fn leaf() -> int => 42
+fn forward() -> fn() forbid Exclusive SameThread -> int => closed_result()
+
+fn main() Io -> () {
+    ro local = leaf
+    ro sequential = open_result()
+    ro transported = forward()
+    assert(sequential() == 42)
+    supervised {
+        spawn {
+            assert(local() == 42)
+            assert(transported() == 42)
+        }
+    }
+    println("factory result rows ok")
+}
