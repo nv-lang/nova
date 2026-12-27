@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 2 42
+module standalone.d531_control
+
+type Steps { start int, value int, stop int, tail int }
+fn Steps @fields() -> []int => [42]
+fn collect(row Steps) -> int {
+    mut n = 0
+    for f in row.type.fields {
+        if row[f] == 1 { continue }
+        if row[f] == 3 { break }
+        n += row[f]
+    }
+    return n
+}
+fn main() Io -> () {
+    ro row = Steps { start: 1, value: 2, stop: 3, tail: 4 }
+    for n in row.fields() { println("${collect(row)} ${n}") }
+}

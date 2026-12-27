@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.mut_effect_value_parameter_pos
+
+type RowCounter[E effects] value { mut n int }
+
+fn bump_row[E effects](mut counter RowCounter[E]) -> Result[RowCounter[E], str] {
+    counter.n = counter.n + 1
+    Ok(counter)
+}
+
+test "a generic function mutates the caller's effect carrier" {
+    mut counter RowCounter[()] = { n: 1 }
+    match bump_row(counter) {
+        Ok(value) => assert(value.n == 2)
+        Err(_) => assert(false)
+    }
+    assert(counter.n == 2)
+}
+
+test "an explicit effect row retains the same in-out ABI" {
+    mut counter RowCounter[()] = { n: 10 }
+    match bump_row[()](counter) {
+        Ok(value) => assert(value.n == 11)
+        Err(_) => assert(false)
+    }
+    assert(counter.n == 11)
+}
+
+fn replace_value[T](mut target T, replacement T) {
+    target = replacement
+}
+
+test "a bare mutable type parameter passes a specialized value by address" {
+    mut counter RowCounter[()] = { n: 1 }
+    ro replacement RowCounter[()] = { n: 3 }
+    replace_value(counter, replacement)
+    assert(counter.n == 3)
+}

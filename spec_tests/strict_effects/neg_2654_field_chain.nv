@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2654 (D530, --strict-effects fixture, NEGATIVE): the same
+// rule through longer roads. Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A field of a field; a name bound from a field; a closure literal written
+// into a field; a field typed by an instantiated newtype; a name bound from
+// a call with a hidden result, used as a receiver.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2654_field_chain
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Inner value {
+    h fn(int) Db -> int
+}
+
+type Outer value {
+    inner Inner
+}
+
+fn chain(o Outer) -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the field of a field declares `Db`, and the caller declares no `Db` (D530 §2)
+    o.inner.h(1)
+}
+
+fn through_name(o Outer) -> int {
+    ro i = o.inner
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the name keeps the type of the field it was read from
+    i.h(1)
+}
+
+type Slot value {
+    h fn(int) -> int
+}
+
+fn closure_in_field() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the closure written into the field declares `Db`
+    Slot { h: fn(x int) Db -> int { Db.load(); x } }.h(1)
+}
+
+type Handler[E effects] fn(int) E -> int
+
+type Wrapped value {
+    h Handler[Db]
+}
+
+fn alias_field(b Wrapped) -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the field's newtype expands to a `Db` function type
+    b.h(1)
+}
+
+type Routes[E effects] protocol {
+    @dispatch(id int) E -> int
+}
+
+type StaticRoutes[E effects] value {
+    ro f fn(int) E -> int
+}
+
+#impl(Routes[E])
+fn StaticRoutes @dispatch(id int) E -> int => @f(id)
+
+fn routes(n int) -> gen[Routes[Db]] {
+    ro t StaticRoutes[Db] = { f: timed }
+    t
+}
+
+fn hidden_result_receiver() -> int {
+    ro r = routes(3)
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the name keeps the declared constraint of `routes`, and its row is `Db` (D515, D530 §2)
+    r.dispatch(2)
+}

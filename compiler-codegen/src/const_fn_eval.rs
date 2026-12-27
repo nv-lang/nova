@@ -1696,9 +1696,42 @@ impl StaticEvaluator {
         Ok(())
     }
 
+    pub(crate) fn add_pack_variant(&mut self, at: Span, path: Vec<String>, owner: Span) {
+        self.ev.pack_variants.insert((at, path), owner);
+    }
+
+    pub(crate) fn eval_pack_key(&mut self, expr: &Expr, runtime_params: &[String]) -> Result<ConstValue, Diagnostic> {
+        let mut env = self.consts.clone();
+        for name in runtime_params {
+            env.remove(name);
+        }
+        self.ev.eval_expr(expr, &env, "@pack-key", 0)
+    }
+
     pub(crate) fn eval(&mut self, expr: &Expr) -> Result<ConstValue, Diagnostic> {
         self.ev.eval_expr(expr, &self.consts, "", 0)
     }
+}
+
+pub(crate) fn key_type(value: &ConstValue) -> Option<String> {
+    match value {
+        ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Char(_) | ConstValue::Str(_) => {
+            Some(value.type_name().into())
+        }
+        ConstValue::Variant(name, args) if args.is_empty() && name.starts_with('@') => {
+            Some(name.rsplit_once(':')?.0.to_owned())
+        }
+        ConstValue::Tuple(values) => Some(format!(
+            "({})", values.iter().map(key_type).collect::<Option<Vec<_>>>()?.join(","),
+        )),
+        _ => None,
+    }
+}
+
+pub(crate) fn pack_key_local(stmt: &Stmt) -> bool {
+    matches!(stmt, Stmt::Let(d) if !d.mutable && !d.consume && !d.is_ghost
+        && d.thread_storage.is_none()
+        && matches!(d.pattern, crate::ast::Pattern::Ident { is_mut: false, is_consume: false, .. }))
 }
 
 enum BlockFlow {
@@ -1717,6 +1750,7 @@ const MAX_LOOP_ITERATIONS: usize = 10_000;
 /// borrow-checker conflict of holding `&FnDecl` from `module.items`
 /// while mutating other AST nodes.
 struct OwnedEvaluator {
+    pack_variants: HashMap<(Span, Vec<String>), Span>,
     /// Fully-const fn registry — evaluator inlines + drops these.
     fns: HashMap<String, crate::ast::FnDecl>,
     memo: HashMap<(String, Vec<ConstValue>), ConstValue>,
@@ -1741,6 +1775,7 @@ impl OwnedEvaluator {
         }
         Self {
             fns,
+            pack_variants: HashMap::new(),
             memo: HashMap::new(),
             mixed_const_params: HashMap::new(),
             mixed_fns: HashMap::new(),
@@ -1864,6 +1899,9 @@ impl OwnedEvaluator {
         depth: usize,
     ) -> Result<BlockFlow, Diagnostic> {
         for st in &block.stmts {
+            if current_fn == "@pack-key" && !pack_key_local(st) {
+                return Err(Diagnostic::new("only immutable local key bindings are allowed", block.span));
+            }
             match st {
                 Stmt::Const(cd) => {
                     let v = self.eval_expr(&cd.value, env, current_fn, depth)?;
@@ -2137,6 +2175,21 @@ impl OwnedEvaluator {
                     ),
                     expr.span,
                 )),
+            ExprKind::Path(path) if current_fn == "@pack-key" => {
+                let file = Span::with_file(0, 0, expr.span.file_id);
+                let owner = self.pack_variants.get(&(expr.span, path.clone()))
+                    .or_else(|| self.pack_variants.get(&(file, path.clone())))
+                    .ok_or_else(|| Diagnostic::new("not a static value or unit variant", expr.span))?;
+                Ok(ConstValue::Variant(format!("@{:?}:{}", owner, path.last().unwrap()), Vec::new()))
+            }
+            ExprKind::Member { obj, name } => {
+                if let ConstValue::Record(fields) = self.eval_expr(obj, env, current_fn, depth)? {
+                    if let Some((_, value)) = fields.into_iter().find(|(field, _)| field == name) {
+                        return Ok(value);
+                    }
+                }
+                Err(Diagnostic::new("not a static record field", expr.span))
+            }
             ExprKind::Unary { op, operand } => {
                 let v = self.eval_expr(operand, env, current_fn, depth)?;
                 eval_unary(*op, &v, expr.span)

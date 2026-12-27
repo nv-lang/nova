@@ -334,7 +334,7 @@ fn generate_generic_trampoline_decl(
 /// Walk body, replace any sizeof/align_of TurboFish type_args c substituted
 /// TypeRef. Other body expressions only have TypeRef in `As`/`Is`/TurboFish
 /// — substitute those too.
-fn subst_type_refs_in_body(body: &mut FnBody, subst: &HashMap<String, TypeRef>) {
+pub(crate) fn subst_type_refs_in_body(body: &mut FnBody, subst: &HashMap<String, TypeRef>) {
     match body {
         FnBody::Expr(e) => subst_type_refs_in_expr(e, subst),
         FnBody::Block(b) => subst_type_refs_in_block(b, subst),

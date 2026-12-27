@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_VARIANT_DESCRIPTOR_SCOPE
+module neg.d532_unknown
+
+type Status enum Planned | Active
+
+fn main() Io -> () {
+    // nova:expect E_VARIANT_DESCRIPTOR_SCOPE -- No such descriptor property or declared attribute.
+    for v in Status.variants { println(v.unknown) }
+}

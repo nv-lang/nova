@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT 2
+//
+// Registry 221.1 №2657 (D497 item 5, conformance fixture, POSITIVE).
+// A record literal whose row variable is not written is not refused: the row
+// is read off the field and is never demanded before that. A pure function
+// and one that carries a row, both without a call.
+
+module standalone.pos_2657_box_literal_named
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+fn puref(x int) -> int => x
+
+type Holder[E effects] value {
+    h fn(int) E -> int
+}
+
+fn main() -> () {
+    ro a = Holder { h: puref }
+    ro b = Holder { h: timed }
+    println("2")
+}

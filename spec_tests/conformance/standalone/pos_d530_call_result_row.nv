@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT d530-result-ok
+module standalone.pos_d530_call_result_row
+
+type Db effect { fn load() -> int }
+type Clock effect { fn now() -> int }
+type Table[E effects] value { ro dispatch fn(int) E -> int }
+
+fn routes(funcs ...fn(int) E -> int) -> Table[funcs.effects] {
+    ro dispatch = fn(id int) funcs.effects -> int {
+        for (i, f) in funcs {
+            if i == id { return f(id) }
+        }
+        -1
+    }
+    { dispatch }
+}
+
+fn preserve[E effects](table Table[E]) -> Table[E] => { dispatch: table.dispatch }
+fn db(id int) Db -> int => Db.load() + id
+fn clock(id int) Clock -> int => Clock.now() + id
+
+fn main() Io {
+    with Db = effect Db { load() -> int => 40 },
+         Clock = effect Clock { now() -> int => 50 } {
+        assert(preserve(routes(db, clock)).dispatch(0) == 40)
+        ro table = preserve(preserve(routes(clock, db)))
+        assert(table.dispatch(0) == 50)
+        assert(table.dispatch(1) == 41)
+        assert(preserve[Db Clock](routes(db, clock)).dispatch(1) == 51)
+    }
+    assert(preserve(preserve(routes())).dispatch(0) == -1)
+    assert(preserve[()](routes()).dispatch(0) == -1)
+    println("d530-result-ok")
+}

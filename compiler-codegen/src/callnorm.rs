@@ -964,7 +964,7 @@ fn try_normalize_call(e: &Expr, sigs: &Sigs) -> Option<ExprKind> {
                 stmts.push(let_stmt_typed(&bn, def, Some(param.ty.clone()), sp));
                 call_args.push(CallArg::Item(ident_expr(&bn, sp)));
             }
-            ArgBinding::Variadic(indices) => {
+            ArgBinding::Variadic(indices) | ArgBinding::StaticPack(indices) => {
                 // Variadic-хвост: передаём исходные args[indices] напрямую
                 // (Item/Spread). Eval-order сохранён — это последние
                 // позиционные, идут после regular в source.

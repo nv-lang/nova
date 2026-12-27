@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7310
+module neg.neg_d448_fixed_alias_type_argument
+
+import std.net.{Net}
+import std.time.duration.{Time}
+
+type Db effect { fn load() -> int }
+type Short alias fn() Db Io E -> int
+type Explicit[E effects] alias fn() Db Io E -> int
+type Fixed alias fn() Db Io -> int
+
+fn invoke(f Fixed[Time]) Db Io Time -> int => f() // nova:expect E7310 -- a fixed row declares no parameter
+fn main() {}

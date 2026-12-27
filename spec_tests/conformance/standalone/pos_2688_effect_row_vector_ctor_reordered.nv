@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 0
+// EXPECT_STDOUT 0
+// EXPECT_STDOUT 17
+module standalone.pos_2688_effect_row_vector_ctor_reordered
+type Db effect { fn get() -> int }
+type Callback[E effects] fn() E -> int
+type Router[E effects] value { ro layers []Callback[E] }
+fn Router[E effects].with_effects() -> Router[E] => { layers: []Callback[E].new() }
+fn Router.new() -> Router[()] => Router[()].with_effects()
+type Counter value { ro value int }
+fn Counter.new() -> Counter => { value: 17 }
+fn size[E effects](router Router[E]) -> int => router.layers.len()
+fn main() Io {
+    println(size(Router[Db].with_effects()))
+    println(size(Router.new()))
+    println(Counter.new().value)
+}

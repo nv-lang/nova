@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module alias_carrier_2692.nominal
+
+import ../leaf.carriers.{Db, Clock, Carrier2692, invoke2692, table2692}
+
+type Nominal2692 Carrier2692[int, Db Clock]
+
+fn rejected() Db Clock -> int {
+    ro nominal Nominal2692 = Nominal2692(table2692())
+    invoke2692(nominal)
+}

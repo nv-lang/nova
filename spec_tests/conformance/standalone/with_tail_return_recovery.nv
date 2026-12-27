@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT with-return-ok
+module standalone.with_tail_return_recovery
+
+type Marker effect { fn read() -> int }
+
+fn returned() Marker -> str {
+    with Marker = effect Marker { read() -> int => 7 } {
+        assert(Marker.read() == 7)
+        return "returned"
+    }
+}
+
+fn recover_fail(choice Option[int], recover bool) -> int {
+    match choice {
+        Some(value) => with Fail[str] = effect Fail[str] {
+            fail(_error) -> never { interrupt 23 }
+        } {
+            if recover { throw "recovered" }
+            return value
+        }
+        None => 11
+    }
+}
+
+fn recover_interrupt(choice Option[int], recover bool) Marker -> int {
+    match choice {
+        Some(value) => with Marker = effect Marker {
+            read() -> int { interrupt 37 }
+        } {
+            if recover { Marker.read() }
+            return value
+        }
+        None => 13
+    }
+}
+
+fn main() Io {
+    with Marker = effect Marker { read() -> int => 5 } {
+        assert(returned() == "returned")
+        assert(Marker.read() == 5)
+        ro failed = recover_fail(Some(2), true)
+        ro interrupted = recover_interrupt(Some(3), true)
+        println("recovery fail=${failed} interrupt=${interrupted}")
+        assert(failed == 23)
+        assert(interrupted == 37)
+        assert(recover_fail(Some(2), false) == 2)
+        assert(recover_fail(None, true) == 11)
+        assert(Marker.read() == 5)
+        assert(recover_interrupt(Some(3), false) == 3)
+        assert(recover_interrupt(None, true) == 13)
+        println("with-return-ok")
+    }
+}

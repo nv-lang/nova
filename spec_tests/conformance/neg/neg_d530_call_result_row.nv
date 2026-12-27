@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR forbidden by enclosing
+module neg.neg_d530_call_result_row
+
+type Db effect { fn load() -> int }
+type Clock effect { fn now() -> int }
+type Table[E effects] value { ro dispatch fn(int) E -> int }
+
+fn routes(funcs ...fn(int) E -> int) -> Table[funcs.effects] {
+    ro dispatch = fn(id int) funcs.effects -> int {
+        for (i, f) in funcs {
+            if i == id { return f(id) }
+        }
+        -1
+    }
+    { dispatch }
+}
+
+fn preserve[E effects](table Table[E]) -> Table[E] => { dispatch: table.dispatch }
+fn db(id int) Db -> int => Db.load() + id
+fn clock(id int) Clock -> int => Clock.now() + id
+
+fn missing_db() -> int {
+    with Clock = effect Clock { now() -> int => 50 } {
+        forbid Db {
+            preserve(routes(db, clock)).dispatch(0) // nova:expect requires effect `Db`
+        }
+    }
+}
+
+fn missing_clock() -> int {
+    ro table = preserve(preserve(routes(clock, db)))
+    with Db = effect Db { load() -> int => 40 } {
+        forbid Clock {
+            table.dispatch(0) // nova:expect requires effect `Clock`
+        }
+    }
+}
+
+fn missing_explicit() -> int {
+    forbid Db {
+        preserve[Db](routes(db)).dispatch(0) // nova:expect requires effect `Db`
+    }
+}

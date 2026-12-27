@@ -1367,6 +1367,7 @@ fn make_param(name: &str, ty: TypeRef) -> Param {
         ty,
         span: span_dummy(),
         is_variadic: false,
+        is_static_pack: false,
         default: None,
         consume: false,
         is_mut: false,
@@ -2710,6 +2711,7 @@ fn make_serde_method(
             ty: type_ref_named(generic_name),
             span: fn_span,
             is_variadic: false,
+            is_static_pack: false,
             default: None,
             consume: false,
             is_mut: true,
@@ -4634,6 +4636,7 @@ mod tests {
         // `type Shape | Nought | Dot(int) | Ring { r int }`
         let variants = vec![
             SumVariant {
+                attr_uses: Vec::new(),
                 indirect: false,
                 name: "Nought".to_string(),
                 kind: SumVariantKind::Unit,
@@ -4643,6 +4646,7 @@ mod tests {
                 doc: None,
             },
             SumVariant {
+                attr_uses: Vec::new(),
                 indirect: false,
                 name: "Dot".to_string(),
                 kind: SumVariantKind::Tuple(vec![type_ref_named("int")]),
@@ -4652,6 +4656,7 @@ mod tests {
                 doc: None,
             },
             SumVariant {
+                attr_uses: Vec::new(),
                 indirect: false,
                 name: "Ring".to_string(),
                 kind: SumVariantKind::Record(vec![RecordField {
@@ -4777,6 +4782,7 @@ mod tests {
         let td = TypeDecl {
             name: "Holder".to_string(),
             kind: TypeDeclKind::Sum(vec![SumVariant {
+                attr_uses: Vec::new(),
                 indirect: false,
                 name: "Has".to_string(),
                 kind: SumVariantKind::Tuple(vec![type_ref_named("Widget")]),
@@ -4821,6 +4827,7 @@ mod tests {
             runtime_sync_file: None,
             stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
+            static_pack_params: Default::default(),
         }
     }
 

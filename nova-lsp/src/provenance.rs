@@ -272,6 +272,7 @@ fn empty_module() -> Module {
         runtime_sync_file: None,
         stdlib_files: Default::default(),
         import_alias_refs: Default::default(),
+        static_pack_params: Default::default(),
     }
 }
 

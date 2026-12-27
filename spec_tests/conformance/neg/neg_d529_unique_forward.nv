@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PACK_KEY_DUPLICATE
+module neg.neg_d529_unique_forward
+
+#attr(fn)
+type Tag { ro name str = "same" }
+
+#tag
+fn a() -> int => 1
+#tag(name: "same")
+fn b() -> int => 2
+
+fn inner(values ...fn() -> int) {
+    values.require_unique { |f| f.attrs.required[Tag].name }
+}
+
+fn outer(values ...fn() -> int) {
+    inner(values...)
+}
+
+fn main() {
+    outer(a, b) // nova:expect E_PACK_KEY_DUPLICATE -- both forwarded positions have the same defaulted key
+}

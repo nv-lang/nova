@@ -29,7 +29,7 @@ pub fn number_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::Resolv
     let mut n = Numberer {
         next: 1, lits: HashMap::new(), only_unset: false,
         visit_only: false, record_defaults: None, empty_record_lits: None, bare_calls: None,
-        header_payloads: None, aliases: collect_aliases(module),
+        interrupt_found: false, pack_callees: None, header_payloads: None, aliases: collect_aliases(module),
         own_methods: collect_own_methods(module),
     };
     for item in &mut module.items {
@@ -55,7 +55,7 @@ pub fn number_unset_exprs(module: &mut Module) -> HashMap<ExprId, crate::types::
     let mut n = Numberer {
         next: 1 << 30, lits: HashMap::new(), only_unset: true,
         visit_only: false, record_defaults: None, empty_record_lits: None, bare_calls: None,
-        header_payloads: None, aliases: Vec::new(), own_methods: Vec::new(),
+        interrupt_found: false, pack_callees: None, header_payloads: None, aliases: Vec::new(), own_methods: Vec::new(),
     };
     for item in &mut module.items { n.item(item); }
     for pf in &mut module.peer_files {
@@ -146,6 +146,8 @@ struct Numberer<'d> {
     /// wrote no argument was bound to by its block, by the `with` expression's
     /// id. Set by `write_header_payloads` only.
     header_payloads: Option<&'d HashMap<ExprId, TypeRef>>,
+    interrupt_found: bool,
+    pack_callees: Option<&'d HashMap<ExprId, String>>,
 }
 
 /// D521. The calls to a bare name inside an expression, with each call's
@@ -156,10 +158,23 @@ pub fn calls_to_bare_names(value: &Expr, out: &std::cell::RefCell<Vec<(ExprId, S
         next: 0, lits: HashMap::new(), only_unset: true,
         aliases: Vec::new(), own_methods: Vec::new(),
         visit_only: true, record_defaults: None,
-        empty_record_lits: None, bare_calls: Some(out), header_payloads: None,
+        empty_record_lits: None, bare_calls: Some(out), header_payloads: None, interrupt_found: false, pack_callees: None,
     };
     let mut copy = value.clone();
     n.expr(&mut copy);
+}
+
+/// Conservative search: an interrupt in any nested expression is enough
+/// to rule out using the handler as proof of divergence.
+pub(crate) fn contains_interrupt(value: &Expr) -> bool {
+    let mut n = Numberer {
+        next: 0, lits: HashMap::new(), only_unset: true,
+        aliases: Vec::new(), own_methods: Vec::new(),
+        visit_only: true, record_defaults: None, empty_record_lits: None,
+        bare_calls: None, header_payloads: None, pack_callees: None, interrupt_found: false,
+    };
+    n.expr(&mut value.clone());
+    n.interrupt_found
 }
 
 /// D521. Append to each record literal the declared defaults it omitted.
@@ -183,7 +198,7 @@ pub fn add_record_lit_defaults(
         next: 0, lits: HashMap::new(), only_unset: true,
         aliases: Vec::new(), own_methods: Vec::new(),
         visit_only: true, record_defaults: Some(defaults),
-        empty_record_lits: Some(empty_records), bare_calls: None, header_payloads: None,
+        empty_record_lits: Some(empty_records), bare_calls: None, header_payloads: None, interrupt_found: false, pack_callees: None,
     };
     for item in &mut module.items {
         n.item(item);
@@ -209,7 +224,7 @@ pub fn write_header_payloads(module: &mut Module, payloads: &HashMap<ExprId, Typ
         next: 0, lits: HashMap::new(), only_unset: true,
         aliases: Vec::new(), own_methods: Vec::new(),
         visit_only: true, record_defaults: None, empty_record_lits: None, bare_calls: None,
-        header_payloads: Some(payloads),
+        header_payloads: Some(payloads), interrupt_found: false, pack_callees: None,
     };
     for item in &mut module.items {
         n.item(item);
@@ -221,9 +236,33 @@ pub fn write_header_payloads(module: &mut Module, payloads: &HashMap<ExprId, Typ
     }
 }
 
+/// D529. Only call sites selected by the checker are renamed. Preserve the
+/// argument expressions, their evaluation order and the enclosing spans.
+pub(crate) fn write_static_pack_callees(module: &mut Module, callees: &HashMap<ExprId, String>) {
+    let mut n = Numberer {
+        next: 0, lits: HashMap::new(), only_unset: true,
+        aliases: Vec::new(), own_methods: Vec::new(),
+        visit_only: true, record_defaults: None, empty_record_lits: None,
+        bare_calls: None, header_payloads: None, interrupt_found: false, pack_callees: Some(callees),
+    };
+    for item in &mut module.items {
+        n.item(item);
+    }
+    for peer in &mut module.peer_files {
+        for item in &mut peer.items_here {
+            n.item(item);
+        }
+    }
+}
+
 impl Numberer<'_> {
     fn expr(&mut self, e: &mut Expr) {
         if self.visit_only {
+            if let Some(name) = self.pack_callees.and_then(|callees| callees.get(&e.id)) {
+                if let ExprKind::Call { func, .. } = &mut e.kind {
+                    **func = Expr::new(ExprKind::Ident(name.clone()), func.span);
+                }
+            }
             self.write_header_payload(e);
             self.children(e);
             return;
@@ -790,6 +829,7 @@ impl Numberer<'_> {
             }
             ExprKind::Throw(x) => self.expr(x),
             ExprKind::Interrupt(opt) => {
+                self.interrupt_found = true;
                 if let Some(x) = opt {
                     self.expr(x);
                 }

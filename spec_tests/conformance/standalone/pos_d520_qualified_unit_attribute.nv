@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.pos_d520_qualified_unit_attribute
+
+import spec_tests.conformance.d520_support.shade.{Shade as ImportedShade}
+
+type State enum Active | Idle
+
+#attr(fn)
+type LocalState { ro value State }
+
+#attr(fn)
+type Colour { ro value ImportedShade }
+
+#local_state(value: State.Active)
+#colour(value: ImportedShade.Amber)
+fn selected() -> int => 42
+
+fn main() Io -> () => println("${selected()}")

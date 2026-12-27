@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT LNLRNR
+module standalone.d531_nested
+
+type Pair { left str, right str }
+type Row { name str }
+fn main() Io -> () {
+    ro pair = Pair { left: "L", right: "R" }
+    ro row = Row { name: "N" }
+    mut out = ""
+    for f in pair.type.fields {
+        for g in Row.fields {
+            out = "${out}${pair[f]}${row[g]}"
+        }
+        out = "${out}${pair[f]}"
+    }
+    println(out)
+}

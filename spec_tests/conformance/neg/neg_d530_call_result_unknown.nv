@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR cannot determine a concrete static pack specialization (D529)
+module neg.neg_d530_call_result_unknown
+
+type Table[E effects] value { ro dispatch fn(int) E -> int }
+fn opaque[E effects]() -> Table[E] => { dispatch: fn(id int) -> int => id }
+fn preserve[E effects](table Table[E]) -> Table[E] => { dispatch: table.dispatch }
+fn invoke(funcs ...fn(int) E -> int) funcs.effects -> int => 0
+fn probe() -> int => invoke(preserve(opaque()).dispatch) // nova:expect cannot determine a concrete static pack specialization

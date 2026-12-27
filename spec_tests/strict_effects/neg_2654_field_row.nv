@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2654, case 4 (D530, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A record field whose type carries a concrete row: called off the record
+// or through a name bound from the field. The third function is a control
+// that already held: an annotated name.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2654_field_row
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Holder value {
+    h fn(int) Db -> int
+}
+
+fn direct(b Holder) -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the field's type declares `Db`, and the caller declares no `Db` (D530 §2)
+    b.h(1)
+}
+
+fn through_name(b Holder) -> int {
+    ro g = b.h
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the name keeps the row of the field it was read from
+    g(1)
+}
+
+fn control(b Holder) -> int {
+    ro g fn(int) Db -> int = b.h
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- an annotated name (held before this change)
+    g(1)
+}

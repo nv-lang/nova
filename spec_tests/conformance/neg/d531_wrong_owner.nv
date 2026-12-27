@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_DESCRIPTOR_SCOPE
+module neg.d531_wrong_owner
+
+type Task { title str }
+type Other { title str }
+fn main() Io -> () {
+    ro other = Other { title: "hidden" }
+    for f in Task.fields {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- The same name on Other is not the declaration on Task.
+        println(other[f])
+    }
+}

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT planned
+// EXPECT_STDOUT active
+// EXPECT_STDOUT done
+module standalone.d532_types_example
+
+type Status enum Planned = 30 | Active = -1 | Done = 4
+
+fn describe(s Status) -> str => match s {
+    Planned => "planned"
+    Active => "active"
+    Done => "done"
+}
+
+fn main() Io -> () {
+    for v in Status.variants { println(describe(v.value)) }
+}

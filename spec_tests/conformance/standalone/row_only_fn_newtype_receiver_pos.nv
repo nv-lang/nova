@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.row_only_fn_newtype_receiver_pos
+
+type RowCallback[E forbid Exclusive] fn(int) E -> int
+type RowLayer[E forbid Exclusive] fn(RowCallback[E]) -> RowCallback[E]
+
+fn RowLayer[E effects] @apply(next RowCallback[E]) -> RowCallback[E] => @(next)
+
+fn RowLayer[E effects] @then(inner RowLayer[E]) -> RowLayer[E] {
+    ro outer = @
+    ro combined RowLayer[E] = fn(next RowCallback[E]) -> RowCallback[E] => outer.apply(inner.apply(next))
+    combined
+}
+
+fn base(n int) -> int => n + 1
+
+fn add_ten(next RowCallback[()]) -> RowCallback[()] {
+    fn(n int) -> int => next(n) + 10
+}
+
+fn double(next RowCallback[()]) -> RowCallback[()] {
+    fn(n int) -> int => next(n) * 2
+}
+
+test "effect-only callable newtypes keep closure values across erased methods" {
+    ro first RowLayer[()] = add_ten
+    ro second RowLayer[()] = double
+    ro handler RowCallback[()] = base
+    ro combined = first.then(second)
+    ro wrapped = combined.apply(handler)
+    assert(wrapped(3) == 18)
+}

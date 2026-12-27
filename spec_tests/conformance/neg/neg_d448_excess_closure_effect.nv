@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+module neg.neg_d448_excess_closure_effect
+
+type Db effect { fn load() -> int }
+type Audit effect { fn read() -> int }
+
+fn use_cb(cb fn() Db -> int) -> int => 0
+fn main() -> int {
+    use_cb(fn() Audit -> int => Audit.read()) // nova:expect E_FN_EFFECT_ROW_MISSING
+}

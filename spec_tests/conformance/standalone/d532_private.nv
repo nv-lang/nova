@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT IdleReadyresult
+module standalone.d532_private
+
+type Event enum Idle | Ready { priv(type) secret int, result str }
+fn main() Io -> () {
+    mut out = ""
+    for v in Event.variants {
+        out += v.name
+        for f in v.fields { out += f.name }
+    }
+    println(out)
+}

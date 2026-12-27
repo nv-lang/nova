@@ -113,6 +113,9 @@ pub struct Module {
     /// even where the file's own module declares an `f` too. Tail field, as
     /// `prelude_missing` above explains.
     pub import_alias_refs: std::collections::HashMap<Span, ImportAliasRef>,
+    /// D529: original named callable for each proven static parameter of a
+    /// compiler-generated function. D493 reads the declaration's proof.
+    pub static_pack_params: HashMap<Span, HashMap<String, Span>>,
 }
 
 /// A module's ordered items and the lazily built first-declaration index.
@@ -988,6 +991,8 @@ pub struct Param {
     /// Caller'ы могут передать N args (которые collected'ятся в []T)
     /// или `...arr` (spread в variadic position).
     pub is_variadic: bool,
+    /// D529: a template for individually typed trailing arguments.
+    pub is_static_pack: bool,
     /// Plan 46 (D102): значение по умолчанию `fn f(x int = expr)`.
     /// Default-выражение вычисляется **на месте вызова** (не def-time),
     /// может ссылаться на предшествующие параметры и module-level const.
@@ -1918,6 +1923,7 @@ pub struct RecordField {
 
 #[derive(Debug, Clone)]
 pub struct SumVariant {
+    pub attr_uses: Vec<AttrUse>,
     pub name: String,
     pub indirect: bool,
     pub kind: SumVariantKind,
@@ -3592,6 +3598,7 @@ pub struct LambdaParam {
 pub struct ClosureLightParam {
     /// Opening pipe on the first parameter of a D527 trailing argument.
     pub trailing_pipe: Option<Span>,
+    pub method_block: bool,
     /// Имя параметра. `"_"` — wildcard.
     pub name: String,
     pub span: Span,

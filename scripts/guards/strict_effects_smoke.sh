@@ -127,6 +127,36 @@ for f in "$FIXTURES_DIR"/neg_2670_*.nv; do
 done
 check_warn_with_code "$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
 
+# No. 2689: dispatch through an optional handler preserves its effect row.
+check_pass "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "neg_2689_option_effect_handler.nv (no flag)"
+check_fail_with_code "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+
+# No. 2692: aliases preserve instantiated rows, while newtypes remain nominal.
+check_pass "$FIXTURES_DIR/alias_carrier_2692/positive/control.nv" "alias carrier with both effects handled" --strict-effects
+check_fail_with_code "$FIXTURES_DIR/alias_carrier_2692/negative/strict.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+check_fail_with_code "$FIXTURES_DIR/alias_carrier_2692/nominal/nominal.nv" "E7301"
+
+# No. 2693: the loop binding has the vector element's instantiated row.
+check_pass "$FIXTURES_DIR/neg_2693_vector_loop_row.nv" "vector loop row in warning mode"
+check_fail_with_code "$FIXTURES_DIR/neg_2693_vector_loop_row.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+
+# Registry 221.1 №2654, D530 step A: a row variable of the callee is the
+# caller's obligation once the argument or the receiver instantiates it.
+# The same block, D530: the row a function value is known to have — through
+# a record field, the result of a call, a name bound from either — is read at
+# the call. Both halves share the `neg_2654_` prefix.
+for f in "$FIXTURES_DIR"/neg_2654_*.nv; do
+    check_pass "$f" "$(basename "$f") (no flag)"
+    check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
+done
+
+# Registry 221.1 №2657: a record literal whose row variable is not written is
+# not refused at the literal (D497 item 5); the obligation is the call's.
+for f in "$FIXTURES_DIR"/neg_2657_*.nv; do
+    check_pass "$f" "$(basename "$f") (no flag)"
+    check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
+done
+
 echo
 echo "===== strict_effects_smoke: $pass_count passed, $fail_count failed ====="
 rm -f /tmp/strict_effects_smoke.out

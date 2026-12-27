@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.empty_effect_value_receiver_pos
+
+type EffectCounter[E effects] value { mut n int }
+
+fn EffectCounter.new() -> EffectCounter[()] => { n: 1 }
+
+fn EffectCounter[E effects] @number() -> int => @n
+
+fn EffectCounter mut @bump() -> Result[EffectCounter, str] {
+    @n = @number() + 1
+    Ok(@)
+}
+
+test "a bare effect-only value receiver returns the empty-row value" {
+    mut counter = EffectCounter.new()
+    match counter.bump() {
+        Ok(value) => assert(value.n == 2)
+        Err(_) => assert(false)
+    }
+    assert(counter.number() == 2)
+}

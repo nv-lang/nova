@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PACK_KEY_DUPLICATE
+module neg.d532_keys_triple
+
+type State enum
+    | Open
+    // nova:expect E_PACK_KEY_DUPLICATE -- Both later positions collide with Open.
+    | Closed
+    // nova:expect E_PACK_KEY_DUPLICATE -- The first source must still be Open.
+    | Archived
+fn main() {
+    State.variants.require_unique { |v| "same" }
+}

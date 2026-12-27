@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_NOT_STATIC
+module neg.neg_d520_runtime_member_attribute
+
+type State enum Active | Idle
+type Holder value { ro selected State }
+fn load() -> Holder => { selected: State.Active }
+ro runtime = load()
+
+#attr(fn)
+type LocalState { ro value State }
+
+#local_state(value: runtime.selected) // nova:expect E_ATTR_ARGUMENT_NOT_STATIC
+fn selected() -> int => 42
