@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR forbidden by enclosing
+module neg.p2677_factory_effect
+
+type Db effect { fn get() -> int }
+
+fn make() => fn() Db -> int { Db.get() }
+
+fn main() {
+    ro cb = make()
+    forbid Db {
+        // nova:expect function `cb` requires effect `Db` -- the callback retains the inferred result row
+        cb()
+        // nova:expect forbidden by enclosing -- the immediate invocation retains the same row
+        make()()
+    }
+}

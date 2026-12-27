@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FN_VALUE_CALL_ARITY
+module neg.p2677_factory_arity
+
+fn f() -> int => 1
+fn make() => fn(n int) -> int { n + 40 }
+fn chain() => fn() -> fn(int) -> int { make() }
+
+fn main() {
+    ro f = make()
+    ro cb = make()
+    // nova:expect E_FN_VALUE_CALL_ARITY -- the local f takes one argument
+    f()
+    // nova:expect E7301 -- the local cb takes an integer
+    cb(true)
+    // nova:expect E_FN_VALUE_CALL_ARITY -- the last step takes one argument
+    chain()()()
+}

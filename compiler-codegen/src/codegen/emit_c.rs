@@ -13720,6 +13720,31 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
+    /// The checked result is available before forward declarations and is
+    /// substituted in the current monomorphization, just like a written type.
+    fn inferred_callable_return_c(&self, expr: &Expr) -> Option<String> {
+        let rt @ crate::types::ResolvedType::Func { .. } = self.resolved_types.get(&expr.id)? else {
+            return None;
+        };
+        let (params, ret) = self.fn_value_sig_from_rt(rt)?;
+        Some(format!("{}*", Self::clos_struct_name(&params, &ret)))
+    }
+
+    fn mono_fn_return_c(&self, f: &FnDecl) -> Result<String, String> {
+        if let Some(ty) = &f.return_type {
+            return self.type_ref_to_c(ty);
+        }
+        let inferred = match &f.body {
+            FnBody::Expr(e) => self.inferred_callable_return_c(e),
+            // Field-cache lowering can wrap the expression without changing its id.
+            FnBody::Block(b) if b.stmts.is_empty() => {
+                b.trailing.as_deref().and_then(|e| self.inferred_callable_return_c(e))
+            }
+            _ => None,
+        };
+        Ok(inferred.unwrap_or_else(|| "nova_unit".into()))
+    }
+
     fn return_type_c(&self, f: &FnDecl) -> Result<String, String> {
         match &f.return_type {
             Some(ty) => self.type_ref_to_c(ty),
@@ -13750,6 +13775,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     _ => None,
                 };
                 if let Some(e) = expr_opt {
+                    if let Some(ret) = self.inferred_callable_return_c(e) {
+                        return Ok(ret);
+                    }
                     let t = self.infer_expr_c_type(e);
                     if t.is_empty() || t == "void*" {
                         Ok("nova_unit".into())
@@ -28623,17 +28651,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 ty_c
             })
             .collect();
-        // Plan 70 PhaseB2 (session 2): cascade-blocked site (register_mono_instance).
-        // Outer None = no return_type declared (void fn — legitimate unit).
-        // Inner type_ref_to_c failure = silent miscompilation → E7001 via
-        // record_strict_error. Placeholder "nova_unit" returned, finalization fails.
-        let ret_c = fn_decl.return_type.as_ref()
-            .map(|t| self.type_ref_to_c(t).unwrap_or_else(|e|
-                self.record_strict_error(
-                    &format!("register_mono_instance `{}` return type", fn_decl.name),
-                    &e,
-                )))
-            .unwrap_or_else(|| "nova_unit".into());
+        let ret_c = self.mono_fn_return_c(fn_decl).unwrap_or_else(|e|
+            self.record_strict_error(&format!("register_mono_instance `{}` return type", fn_decl.name), &e)
+        );
         self.current_type_subst = saved_subst;
         let params_str = if fn_decl.params.is_empty() {
             "void".to_string()
@@ -30494,14 +30514,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 &e,
             )))
             .collect::<Result<Vec<_>, String>>()?;
-        // Plan 70 PhaseB2 (session 2): strict — emit_monomorphized_fn ret_c.
-        let ret_c = match fn_decl.return_type.as_ref() {
-            Some(t) => self.type_ref_to_c(t).map_err(|e| self.err_no_int_fallback(
-                &format!("mono'd fn `{}` return type", fn_decl.name),
-                &e,
-            ))?,
-            None => "nova_unit".into(),
-        };
+        let ret_c = self.mono_fn_return_c(fn_decl).map_err(|e| self.err_no_int_fallback(
+            &format!("mono'd fn `{}` return type", fn_decl.name), &e,
+        ))?;
         let params_str = if fn_decl.params.is_empty() {
             "void".to_string()
         } else {

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT factory results: 42, calls: 1
+module standalone.p2677_factory_result
+
+type Db effect { fn get() -> int }
+type Box[T] { ro item T }
+
+fn f(n int) -> int => n - 1
+fn cb(n int) -> int => n - 1
+fn make(base int = 40) => fn(n int) -> int { base + n }
+fn declared(base int) -> fn(int) -> int => fn(n int) -> int { base + n }
+fn generic[T](value T) => fn() -> T { value }
+fn choose(base int) => if base == 40 {
+    fn(n int) -> int { base + n }
+} else {
+    fn(n int) -> int { n }
+}
+fn read() => fn() Db -> int { Db.get() }
+fn light() => || { || 42 }
+fn chain(base int) => fn() -> fn(int) -> int { fn(n int) -> int { base + n } }
+
+fn start(mut calls []int) -> fn() -> fn(int) -> int {
+    calls[0] = calls[0] + 1
+    return chain(40)
+}
+
+fn main() Io {
+    if f(2) != 1 || cb(2) != 1 { panic("incorrect free function result") }
+    ro f = make(base: 40)
+    ro cb = make()
+    ro saved_f = f(2)
+    ro saved_cb = cb(2)
+    if saved_f != 42 || saved_cb != 42 { panic("incorrect inferred factory result") }
+
+    ro explicit fn(int) -> int = make(base: 40)
+    ro from_declared = declared(40)
+    if explicit(2) != 42 || from_declared(2) != 42 { panic("incorrect explicit factory result") }
+
+    ro box = Box { item: make(base: 40) }
+    ro item = box.item
+    ro direct_item = Box { item: make() }.item
+    ro wrapped = Some(make(base: 40))
+    ro option_result = match wrapped {
+        Some(callback) => callback(2)
+        None => -1
+    }
+    if item(2) != 42 || direct_item(2) != 42 || option_result != 42 { panic("incorrect wrapped factory result") }
+
+    ro next = chain(40)
+    ro last = next()
+    ro chain_result = last(2)
+    mut calls = [0]
+    ro immediate_result = start(calls)()(2)
+    if chain_result != 42 || immediate_result != 42 || calls[0] != 1 {
+        panic("incorrect chained factory result or call count")
+    }
+
+    ro forwarded = forward()
+    if forwarded(2) != 42 || light()()() != 42 { panic("incorrect forwarded factory result") }
+
+    ro generic_int = generic(42)
+    ro generic_str = generic("42")
+    ro chosen = choose(40)
+    if generic_int() != 42 || generic_str() != "42" || chosen(2) != 42 {
+        panic("incorrect specialized or conditional factory result")
+    }
+
+    ro read_cb = read()
+    with Db = effect Db { get() -> int => 42 } {
+        if read_cb() != 42 || read()() != 42 { panic("incorrect effectful factory result") }
+    }
+    println("factory results: 42, calls: 1")
+}
+
+fn forward() => make()
