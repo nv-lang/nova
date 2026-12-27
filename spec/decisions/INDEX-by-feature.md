@@ -186,6 +186,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D382](02-types.md#current-d382) | [D520](03-syntax.md#current-d520), [D524](03-syntax.md#current-d524) | — |
 | [D421](09-tooling.md#current-d421) | — | [D24](09-tooling.md#current-d24) |
 | [D422](02-types.md#current-d422) | — | [D237](02-types.md#current-d237) |
+| [D438](02-types.md#current-d438) | — | — |
 | [D447](02-types.md#current-d447) | — | — |
 | [D450](02-types.md#current-d450) | [D511](03-syntax.md#current-d511) | [D108](03-syntax.md#current-d108) |
 | [D452](03-syntax.md#current-d452) | — | [D49](03-syntax.md#current-d49) |

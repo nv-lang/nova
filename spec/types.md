@@ -241,7 +241,7 @@ An alias counts as known, a skipped field's name as unknown. Use
 ### Structural reflection
 
 The `Reflect` protocol from `std.reflect` requires a static
-`.reflect() -> TypeShape` method ([D438](decisions/02-types.md#d438)). A matching method suffices.
+`.reflect() -> TypeShape` method ([D438](decisions/02-types.md#current-d438)). A matching method suffices.
 Use `#impl(Reflect)` to request synthesis. A generated record description
 uses the serialized field names and omits skipped fields. A sum description
 includes its tagging scheme. Recursive references use `Ref`.

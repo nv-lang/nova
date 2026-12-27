@@ -18462,6 +18462,7 @@ an explicit, opt-in escape hatch serde-style forward-compat APIs still need).
 ---
 
 ## D438 — `Reflect` protocol + `TypeShape` structural reflection (Plan 222.8 Ф.1, 2026-07-27) {#d438}
+<a name="current-d438"></a>
 <!-- feature: syntax; revised-by: -; revises: - -->
 
 **What.** A 9th built-in auto-derive protocol, `Reflect` (`std/src/reflect.nv`,
