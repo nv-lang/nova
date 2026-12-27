@@ -410,10 +410,16 @@ For qualified record variant construction, see [D54](decisions/03-syntax.md#curr
 An annotation `[]T` can supply the type of an empty array.
 Use `[]T.new(cap: …)` to reserve capacity. In
 `HashMap[str, int].new()`, brackets supply type arguments.
-In `rows[i].len()`, they index a value. For a method declared as
-`@fold[A](mut init A, f fn(A, T) -> A) -> A`, the brackets in
-`rows.fold[int](0, add)` specify the accumulator type `A`.
-The type of `rows` already determines the element type `T`.
+In `rows[i].len()`, they index a value. In `rows.fold[int](0, add)`,
+the brackets specify the accumulator type. The type of `rows` determines
+the element type. A fold starts with an independent value and replaces the
+accumulator with the callback result for each element. `sum(0)` uses the
+same rule with addition. Empty input returns the initial value.
+
+Use `rows.fold_into(acc, update)` to change the caller's accumulator.
+The callback has type `fn(mut A, T) -> ()`. It receives the same
+accumulator on each step. The call returns `()`. Empty input leaves
+the accumulator untouched. The usual mutability and in-out rules apply.
 [D38](decisions/03-syntax.md#current-d38) ·
 [D372](decisions/02-types.md#current-d372).
 
