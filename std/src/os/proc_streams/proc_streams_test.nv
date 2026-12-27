@@ -16,7 +16,7 @@
 
 module proc_streams.proc_streams_test
 
-import std.os.{Command, Child, ChildStdin, ChildStdout, ChildStderr, Stdio, Os, real_os, temp_dir}
+import std.os.{Command, Tree, Child, ChildStdin, ChildStdout, ChildStderr, Stdio, Os, real_os, temp_dir}
 import std.io.{IoError, ErrorKind, read_to_end, write_all}
 import std.fs.{Path}
 import std.runtime.sync.{AtomicInt, AtomicIntCell}
@@ -516,4 +516,22 @@ test "p294 C2: releasing the handle without wait() kills the child (no orphan ou
     assert(got.len() == 0)
     ro elapsed = Timestamp.now().unix_millis() - t0
     assert(elapsed < 8000)
+}
+
+#cfg(os.windows)
+test "D492 Windows group preserves all three pipes and a nonzero exit" {
+    mut cmd = ps("[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput());[Console]::Error.Write('err');exit 7")
+    ro request = cmd.tree(Tree.Group).stdin(Stdio.Piped).stdout(Stdio.Piped).stderr(Stdio.Piped)
+    consume child = must_child(request.start(), "start Windows group")
+    consume tx = must_stdin(child.take_stdin())
+    consume rx = must_stdout(child.take_stdout())
+    consume er = must_stderr(child.take_stderr())
+    ro payload = [65 as u8, 0 as u8, 255 as u8]
+    must_io(write_all(tx, payload), "write binary")
+    tx.close()
+    ro got = must_io(read_to_end(rx), "stdout")
+    ro errors = must_io(read_to_end(er), "stderr")
+    assert(got == payload)
+    assert(errors == "err".bytes())
+    assert(must_io(child.wait(), "reap group").code() == 7)
 }

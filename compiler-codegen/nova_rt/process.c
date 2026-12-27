@@ -716,7 +716,10 @@ typedef struct NovaProcChild {
     nova_atomic_int taken[3];
     int             group;         /* Tree.Group: every kill hits the whole tree */
 #ifdef _WIN32
-    HANDLE          job;           /* Job Object holding the tree (group only; may be NULL) */
+    HANDLE          job;           /* mandatory for a published group */
+    HANDLE          group_process;
+    HANDLE          group_wait;
+    uv_async_t      group_notify;
 #else
     int             pty;           /* this is a forked PTY child, reaped by sigchld */
     uv_signal_t     sigchld;
@@ -829,25 +832,211 @@ static void _pc_kill(NovaProcChild* c) {
 static int64_t _proc_now_ms(void) { return (int64_t)(uv_hrtime() / 1000000ULL); }
 
 #ifdef _WIN32
-/* Tree.Group on Windows: put the just-spawned child into its own Job Object.
- * Assigned right after uv_spawn, so there IS a race window: a grandchild started
- * before the Assign stays outside the job (probe (b) of plan 294: 0/30 escapes for an
- * immediate assignment, 30/30 with a 100 ms delay). D492 wants CreateProcess
- * (CREATE_SUSPENDED) + Assign + ResumeThread, which libuv cannot do — deliberate
- * simplification [M-294-win-job-suspended], docs/dev/simplifications.md.
- * KILL_ON_JOB_CLOSE: the tree dies with our handle even if the parent crashes. */
-static void _pc_assign_job(NovaProcChild* c) {
-    HANDLE j = CreateJobObjectW(NULL, NULL);
-    if (!j) return;
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
-    memset(&li, 0, sizeof li);
-    li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (!SetInformationJobObject(j, JobObjectExtendedLimitInformation, &li, sizeof li) ||
-        !AssignProcessToJobObject(j, c->proc.process_handle)) {
-        CloseHandle(j);
-        return;     /* degrades to a single-process kill (pre-Windows-8 nested-job refusal) */
+/* D492. libuv cannot enroll a suspended child before the first instruction.
+ * Keep its overlapped pipes and loop, and use the PTY quoting/env helpers.
+ * The callback only wakes the loop. The loop owns cleanup and publication. */
+static wchar_t* _pty_wide(const uint8_t*, nova_int);
+static wchar_t* _pty_cmdline(const uint8_t*, nova_int, const uint8_t*, nova_int, nova_int);
+static wchar_t* _pty_env_block(const uint8_t*, nova_int, nova_int);
+static int _pty_open_pipe(NovaProcPipe*, uv_file);
+
+static VOID CALLBACK _pc_group_ready(PVOID arg, BOOLEAN expired) {
+    (void)expired;
+    uv_async_send((uv_async_t*)arg);
+}
+
+static void _pc_group_exit(uv_async_t* notify) {
+    NovaProcChild* c = notify->data;
+    DWORD code = 1;
+    UnregisterWaitEx(c->group_wait, INVALID_HANDLE_VALUE);
+    GetExitCodeProcess(c->group_process, &code);
+    CloseHandle(c->group_process);
+    _pc_note_exit(c, code, 0);
+    uv_close((uv_handle_t*)notify, _pc_close_cb);
+}
+
+/* Only the parent's pipe end is overlapped. Duplicate the child's end, or
+ * an inherited descriptor, without changing the original inheritance flag. */
+static int _pc_group_stdio(NovaProcChild* c, int i, uv_stdio_container_t* io, HANDLE* out) {
+    HANDLE source = INVALID_HANDLE_VALUE;
+    int fd = -1;
+    if (c->pipes[i]) {
+        uv_file ends[2];
+        int rc = uv_pipe(ends, i ? UV_NONBLOCK_PIPE : 0, i ? 0 : UV_NONBLOCK_PIPE);
+        if (rc) return rc;
+        fd = ends[i ? 1 : 0];
+        rc = _pty_open_pipe(c->pipes[i], ends[i ? 0 : 1]);
+        if (rc) { _close(fd); return rc; }
+        source = (HANDLE)uv_get_osfhandle(fd);
+    } else if (io->flags == UV_INHERIT_FD) {
+        source = (HANDLE)uv_get_osfhandle(io->data.fd);
     }
-    c->job = j;
+    if (source == NULL || source == INVALID_HANDLE_VALUE) {
+        if (fd >= 0) { _close(fd); return UV_EBADF; }
+        SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
+        HANDLE h = CreateFileW(L"NUL", i ? GENERIC_WRITE : GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE) return uv_translate_sys_error(GetLastError());
+        *out = h;
+        return 0;
+    }
+    BOOL ok = DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(), out,
+                              0, TRUE, DUPLICATE_SAME_ACCESS);
+    DWORD error = ok ? 0 : GetLastError();
+    if (fd >= 0) _close(fd);
+    return ok ? 0 : uv_translate_sys_error(error);
+}
+
+/* CreateProcessW(NULL, ...) would search the observer's environment.
+ * Resolve the executable against the command's cwd and PATH, without
+ * changing the parent's process-wide current directory or environment. */
+static int _pc_has_root(const wchar_t* name) {
+    return name[0] == L'/' || name[0] == L'\\' || (name[0] && name[1] == L':');
+}
+
+static wchar_t* _pc_group_exe(const wchar_t* name, const wchar_t* cwd, const wchar_t* env) {
+    if (!name[0]) return NULL;
+    const wchar_t* path = NULL;
+    if (env) {
+        for (const wchar_t* e = env; *e; e += wcslen(e)+1)
+            if (!_wcsnicmp(e, L"PATH=", 5)) { path = e+5; break; }
+    }
+    wchar_t* inherited = NULL;
+    if (!path) {
+        DWORD n = GetEnvironmentVariableW(L"PATH", NULL, 0);
+        if (n) {
+            inherited = malloc((size_t)n * sizeof(wchar_t));
+            if (!inherited) return NULL;
+            DWORD got = GetEnvironmentVariableW(L"PATH", inherited, n);
+            if (got && got < n) path = inherited;
+        }
+    }
+    int explicit_name = wcspbrk(name, L"\\/:") != NULL;
+    const wchar_t* leaf = name;
+    for (const wchar_t* p = name; *p; ++p)
+        if (*p == L'/' || *p == L'\\' || *p == L':') leaf = p+1;
+    const wchar_t* ext[] = {L"", L".com", L".exe"};
+    size_t base = cwd ? wcslen(cwd) : 0;
+    size_t cap = base + (path ? wcslen(path) : 0) + wcslen(name) + 8;
+    wchar_t* file = malloc(cap * sizeof(wchar_t));
+    if (!file) { free(inherited); return NULL; }
+    for (int first = 1; first || (path && *path); first = 0) {
+        const wchar_t* dir = L"";
+        size_t len = 0;
+        if (first) {
+            if (!explicit_name && !NeedCurrentDirectoryForExePathW(name)) continue;
+        } else {
+            dir = path;
+            path += wcscspn(path, L";");
+            len = (size_t)(path-dir);
+            if (*path) ++path;
+            if (len >= 2 && dir[0] == L'"' && dir[len-1] == L'"') { ++dir; len -= 2; }
+            if (!len) continue;
+        }
+        size_t used = 0;
+        if (base && !_pc_has_root(name) && (!len || !_pc_has_root(dir))) {
+            memcpy(file, cwd, base * sizeof(wchar_t));
+            used = base;
+            if (file[used-1] != L'\\' && file[used-1] != L'/') file[used++] = L'\\';
+        }
+        if (len) {
+            memcpy(file + used, dir, len * sizeof(wchar_t));
+            used += len;
+            if (file[used-1] != L'\\' && file[used-1] != L'/') file[used++] = L'\\';
+        }
+        memcpy(file + used, name, wcslen(name) * sizeof(wchar_t));
+        used += wcslen(name);
+        for (int k = wcschr(leaf, L'.') ? 0 : 1; k < 3; ++k) {
+            memcpy(file + used, ext[k], (wcslen(ext[k])+1) * sizeof(wchar_t));
+            DWORD attr = GetFileAttributesW(file);
+            if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                free(inherited);
+                return file;
+            }
+        }
+        if (explicit_name) break;
+    }
+    free(inherited);
+    free(file);
+    return NULL;
+}
+
+static int _pc_group_start(NovaProcChild* c, uv_stdio_container_t* io,
+                           const uint8_t* program, nova_int program_len,
+                           const uint8_t* argv_blob, nova_int argv_blob_len, nova_int argc,
+                           const uint8_t* env_blob, nova_int env_blob_len, nova_int envc,
+                           nova_bool use_env, const uint8_t* cwd, nova_int cwd_len) {
+    STARTUPINFOEXW si = {0};
+    PROCESS_INFORMATION pi = {0};
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
+    HANDLE streams[3] = {NULL, NULL, NULL};
+    SIZE_T size = 0;
+    BOOL ready = FALSE, member = FALSE;
+    DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT;
+    wchar_t* line = _pty_cmdline(program, program_len, argv_blob, argv_blob_len, argc);
+    wchar_t* env = use_env ? _pty_env_block(env_blob, env_blob_len, envc) : NULL;
+    wchar_t* dir = cwd_len ? _pty_wide(cwd, cwd_len) : NULL;
+    wchar_t* programw = _pty_wide(program, program_len);
+    wchar_t* app = _pc_group_exe(programw, dir, env);
+    free(programw);
+    int rc = 0;
+    if (!app) { rc = UV_ENOENT; goto cleanup; }
+    c->job = CreateJobObjectW(NULL, NULL);
+    if (!c->job) goto fail;
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(c->job, JobObjectExtendedLimitInformation, &limits, sizeof limits))
+        goto fail;
+    if (io[0].flags != UV_INHERIT_FD && io[1].flags != UV_INHERIT_FD && io[2].flags != UV_INHERIT_FD)
+        flags |= CREATE_NO_WINDOW;
+    for (int i = 0; i < 3; ++i) {
+        rc = _pc_group_stdio(c, i, &io[i], &streams[i]);
+        if (rc) goto cleanup;
+    }
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.StartupInfo.wShowWindow = SW_HIDE;
+    si.StartupInfo.hStdInput = streams[0];
+    si.StartupInfo.hStdOutput = streams[1];
+    si.StartupInfo.hStdError = streams[2];
+    InitializeProcThreadAttributeList(NULL, 2, 0, &size);
+    si.lpAttributeList = malloc(size);
+    if (!si.lpAttributeList) { rc = UV_ENOMEM; goto cleanup; }
+    ready = InitializeProcThreadAttributeList(si.lpAttributeList, 2, 0, &size);
+    if (!ready ||
+        !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                   streams, sizeof streams, NULL, NULL) ||
+        !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                                   &c->job, sizeof c->job, NULL, NULL)) goto fail;
+    if (!CreateProcessW(app, line, NULL, NULL, TRUE, flags, env, dir, &si.StartupInfo, &pi)) goto fail;
+    if (!IsProcessInJob(pi.hProcess, c->job, &member)) goto fail;
+    if (!member) { rc = UV_EPERM; goto cleanup; }
+    c->pid = (int)pi.dwProcessId;
+    c->group_process = pi.hProcess;
+    if (!RegisterWaitForSingleObject(&c->group_wait, pi.hProcess, _pc_group_ready,
+                                     &c->group_notify, INFINITE, WT_EXECUTEONLYONCE)) goto fail;
+    if (ResumeThread(pi.hThread) == (DWORD)-1) {
+        rc = uv_translate_sys_error(GetLastError());
+        UnregisterWaitEx(c->group_wait, INVALID_HANDLE_VALUE);
+    }
+    goto cleanup;
+fail:
+    rc = uv_translate_sys_error(GetLastError());
+    if (!rc) rc = UV_EIO;
+cleanup:
+    if (pi.hThread) CloseHandle(pi.hThread);
+    if (rc) {
+        if (pi.hProcess) {
+            TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, INFINITE);
+            CloseHandle(pi.hProcess);
+        }
+        if (c->job) { CloseHandle(c->job); c->job = NULL; }
+    }
+    if (ready) DeleteProcThreadAttributeList(si.lpAttributeList);
+    free(si.lpAttributeList);
+    for (int i = 0; i < 3; ++i) if (streams[i]) CloseHandle(streams[i]);
+    free(app); free(line); free(env); free(dir);
+    return rc;
 }
 #endif
 
@@ -948,24 +1137,44 @@ void* proc_spawn(const uint8_t* program, nova_int program_len,
     opts.flags |= UV_PROCESS_WINDOWS_HIDE_CONSOLE | UV_PROCESS_WINDOWS_HIDE_GUI;
 #endif
 
-    PROC_SPAWN_SHARED_BEGIN();
-#ifndef _WIN32
-    /* №2163: glibc blocks all signals (including the GC suspend signal)
-     * across fork, and bdwgc's atfork prepare handler then waits on
-     * GC_lock, which a stop-the-world collection holds while waiting for
-     * THIS thread's ack — a deadlock the collector ends by aborting the
-     * process ("Signals delivery fails constantly"). Detach the calling
-     * thread from the collector across the spawn: it is never signaled,
-     * the collection completes without it, and the atfork handler proceeds
-     * once GC_lock is free. The window covers only uv_spawn — no GC
-     * allocation may happen inside it. */
-    int gc_detached = nova_gc_thread_detach();
+    int rc;
+    uv_handle_t* spawn_handle = (uv_handle_t*)&c->proc;
+#ifdef _WIN32
+    if (c->group) {
+        spawn_handle = NULL;
+        rc = uv_async_init(loop, &c->group_notify, _pc_group_exit);
+        if (!rc) {
+            spawn_handle = (uv_handle_t*)&c->group_notify;
+            spawn_handle->data = c;
+            /* No parallel uv_spawn may inherit our temporary stdio duplicates. */
+            AcquireSRWLockExclusive(&_proc_spawn_lock);
+            rc = _pc_group_start(c, io, program, program_len, argv_blob, argv_blob_len,
+                                 argc, env_blob, env_blob_len, envc, use_env, cwd, cwd_len);
+            ReleaseSRWLockExclusive(&_proc_spawn_lock);
+        }
+    } else
 #endif
-    int rc = uv_spawn(loop, &c->proc, &opts);
+    {
+        PROC_SPAWN_SHARED_BEGIN();
 #ifndef _WIN32
-    nova_gc_thread_reattach(gc_detached);
+        /* №2163: glibc blocks all signals (including the GC suspend signal)
+         * across fork, and bdwgc's atfork prepare handler then waits on
+         * GC_lock, which a stop-the-world collection holds while waiting for
+         * THIS thread's ack — a deadlock the collector ends by aborting the
+         * process ("Signals delivery fails constantly"). Detach the calling
+         * thread from the collector across the spawn: it is never signaled,
+         * the collection completes without it, and the atfork handler proceeds
+         * once GC_lock is free. The window covers only uv_spawn — no GC
+         * allocation may happen inside it. */
+        int gc_detached = nova_gc_thread_detach();
 #endif
-    PROC_SPAWN_SHARED_END();
+        rc = uv_spawn(loop, &c->proc, &opts);
+#ifndef _WIN32
+        nova_gc_thread_reattach(gc_detached);
+#endif
+        PROC_SPAWN_SHARED_END();
+        if (!rc) c->pid = c->proc.pid;
+    }
 
     free(progz); free(cwdz);
     _proc_free_str_elems(&args[1], argc);
@@ -985,15 +1194,12 @@ void* proc_spawn(const uint8_t* program, nova_int program_len,
             if (nova_aint_cas(&p->user_release_done, &zero, 1)) _pp_release(p);
         }
         nova_aint_store(&c->exited, 1);
-        uv_close((uv_handle_t*)&c->proc, _pc_close_cb);
+        if (spawn_handle) uv_close(spawn_handle, _pc_close_cb);
+        else _pc_release(c);
         _pc_release(c);   /* Nova unit */
         if (out_err) *out_err = _proc_neg_errno(rc);
         return NULL;
     }
-    c->pid = c->proc.pid;
-#ifdef _WIN32
-    if (c->group) _pc_assign_job(c);
-#endif
     /* Last cancellation check before publishing the owner. Reap before
      * unwinding through the scoped Ports cleanup in the adapter. */
     if (cancel && (nova_abool_load(&cancel->cancel_requested) ||

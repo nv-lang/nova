@@ -703,3 +703,32 @@ test "p294 K5: a child killed from outside while the parent waits is Ok(status),
     ro st = ctl_io(child.wait(), "wait")
     assert(died_of_kill(st))
 }
+
+// The first action is an immediate background launch. Only the grandchild
+// writes to stdout. Reading its first byte proves it holds the inherited pipe.
+// An artificial delay before a post-spawn assignment makes this fail reliably.
+#cfg(os.windows)
+test "D492 immediate Windows grandchild belongs to the job before user code" {
+    mut cmd = Command.new("cmd.exe").args(["/d", "/c", "start", "/b", "ping.exe", "-n", "12", "127.0.0.1", "&", "ping.exe", "-n", "12", "127.0.0.1", ">nul"])
+    consume child = ctl_child(cmd.tree(Tree.Group).stdout(Stdio.Piped).start(), "start group")
+    consume rx = ctl_stdout(child.take_stdout())
+    mut first = []u8.new()
+    first.resize(1, 0 as u8)
+    assert(ctl_io(rx.read(first), "first grandchild byte") == 1)
+    ctl_io(child.kill(Signal.Kill), "kill group")
+    assert(drained_within(rx, 3))
+    assert(died_of_kill(ctl_io(child.wait(), "reap group")))
+}
+
+#cfg(os.windows)
+test "D492 Windows group uses the command PATH and never falls back to the parent PATH" {
+    mut cmd = Command.new("cmd.exe").env("PATH", "").args(["/d","/c","exit","0"])
+    match cmd.tree(Tree.Group).start() {
+        Ok(consume proc) => {
+            consume child = proc
+            ro _ = child.wait()
+            panic("found cmd.exe outside the requested PATH")
+        }
+        Err(e) => assert(e.kind == ErrorKind.NotFound)
+    }
+}

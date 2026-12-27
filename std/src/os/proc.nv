@@ -61,6 +61,8 @@ export type Signal enum
 ///     The tree does not outlive its leader: when the leader exits (for any reason, even
 ///     by itself with code 0) the members left are killed at once. A grandchild the
 ///     leader left running as a "daemon" therefore does not keep the pipes open.
+///     On Windows, start fails if the OS cannot place the process in the job before
+///     its first instruction. No single-process fallback is attempted.
 ///     POSIX note: a `Group` child loses the parent's controlling terminal.
 #stable(since: "0.1")
 export type Tree enum
