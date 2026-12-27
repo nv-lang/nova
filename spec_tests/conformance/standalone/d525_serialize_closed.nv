@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT serialized closed
+module standalone.d525_serialize_closed
+import std.encoding.serde.{Serialize, json_encode}
+
+type Task { title str, done bool }
+
+#impl(Serialize)
+type Closed value {
+    for f in Task {
+        ro f str = f.name
+    }
+    fixed str = "fixed"
+}
+
+fn main() Io -> () {
+    ro a = Closed {}
+    ro json = json_encode(a)!!
+    assert(json == "{\"title\":\"title\",\"done\":\"done\",\"fixed\":\"fixed\"}")
+    println("serialized closed")
+}

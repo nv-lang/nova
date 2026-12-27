@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT serialized typed
+module standalone.d525_serialize_typed
+import std.encoding.serde.{Serialize, json_encode}
+
+type Task { count int, done bool, title str }
+
+#impl(Serialize)
+type Copy[T] {
+    for f in T {
+        ro f f.type
+    }
+}
+
+fn main() Io -> () {
+    ro a Copy[Task] = { count: 7, done: true, title: "edit" }
+    ro json = json_encode(a)!!
+    assert(json == "{\"count\":7,\"done\":true,\"title\":\"edit\"}")
+    println("serialized typed")
+}

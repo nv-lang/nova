@@ -28976,6 +28976,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Option/Result carrier's colliding "T"/"E" to the method's OWN
         // (deep) view for the param/return-type + body computed below.
         self.debt_rebind_nested_receiver_typevars(fn_decl, &recv_c);
+        let specialized = self.family_serializer(fn_decl, &recv_c)?;
+        let fn_decl = specialized.as_ref().unwrap_or(fn_decl);
         // Plan 70 PhaseA3: strict — emit_monomorphized_method param/return.
         // [M-generic-static-method-value-arg-addr-mismatch] fix (221.1 Ф.2
         // #26): this signature computation used to be a bare `type_ref_to_c`

@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT serialized generic
+module standalone.d525_serialize_generic
+import std.encoding.serde.{Serialize, json_encode}
+
+type Task { title str, done bool }
+type User { login str }
+
+#impl(Serialize)
+type Mixed[T] value {
+    #serde(rename: "kind")
+    fixed str = "fixed"
+    for f in T {
+        ro f str = f.name
+    }
+    #serde(skip)
+    hidden str = "hidden"
+}
+
+fn main() Io -> () {
+    ro a Mixed[Task] = { title: "edit" }
+    ro b Mixed[User] = Mixed {}
+    ro first = json_encode(b)!!
+    ro second = json_encode(a)!!
+    assert(first == "{\"kind\":\"fixed\",\"login\":\"login\"}")
+    assert(second == "{\"kind\":\"fixed\",\"title\":\"edit\",\"done\":\"done\"}")
+    println("serialized generic")
+}
