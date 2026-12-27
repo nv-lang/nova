@@ -23,46 +23,16 @@ more precise handling of typed errors.
   Carina 0.2.3 cannot parse the new `consume @` statements in the
   library directly. Compatibility can change between
   [0.2.x releases](https://github.com/nv-lang/nova/blob/carina-v0.2.4/docs/dev/engineering-conventions.md).
-- In a consuming method, either transfer the receiver to another
-  consuming method or dispose of its owned fields and finish with
-  [`consume @`](https://github.com/nv-lang/nova/blob/carina-v0.2.4/spec_tests/conformance/standalone/t672_terminal.nv) in the type's defining module.
-  Keep the actual resource disposal code. The statement ends ownership
-  without running cleanup.
-- If a call inside `spawn` now fails with `E_FIBER_UNSAFE_CALL`, check
-  the functions and callbacks it invokes. Keep thread-bound operations
-  on the original thread. Pass a callback that excludes `SameThread`
-  and `Exclusive` when work must cross a fiber boundary.
-- Rebuild generated C files together if several modules declare types
-  with the same name. The generated names can change.
-- If a JSON reader stores numbers as binary64, set
-  `json_encode(value, safe_integers: true)` to retain the previous
-  rejection of integers outside the safe range.
-
-Carina 0.2.4 checks resource ownership on every exit from a consuming
-method and tracks whether calls can safely cross fiber boundaries.
-This alpha also adds batch C generation, callable record fields and
-more precise handling of typed errors.
-
-### Upgrading
-
-- Use the 0.2.4 compiler and bundled standard library together.
-  Carina 0.2.3 cannot parse the new `consume @` statements in the
-  library directly. Compatibility can change between
-  [0.2.x releases](https://github.com/nv-lang/nova/blob/carina-v0.2.4/docs/dev/engineering-conventions.md).
 - In a consuming method, transfer the receiver, use an exhaustive
   `match consume @`, or dispose of its owned fields and finish with
   [`consume @`](https://github.com/nv-lang/nova/blob/carina-v0.2.4/spec_tests/conformance/standalone/t672_terminal.nv) in the type's defining module.
   Keep the actual resource disposal code. The statement ends ownership
   without running cleanup.
-- If a call inside `spawn` now fails with `E_FIBER_UNSAFE_CALL`, check
-  the functions and callbacks it invokes. Keep thread-bound operations
-  on the original thread. Pass a callback that excludes `SameThread`
-  and `Exclusive` when work must cross a fiber boundary.
+- If `novac check` reports `E_FIBER_UNSAFE_CALL` inside `spawn`, follow
+  the call chain. Keep operations requiring `SameThread` on their
+  original thread and move only independent work into the child fiber.
 - Rebuild generated C files together if several modules declare types
   with the same name. The generated names can change.
-- If a JSON reader stores numbers as binary64, set
-  `json_encode(value, safe_integers: true)` to retain the previous
-  rejection of integers outside the safe range.
 
 ### Changed
 
@@ -70,13 +40,12 @@ more precise handling of typed errors.
   must be discharged on every exit, including [early returns and branches](https://github.com/nv-lang/nova/blob/carina-v0.2.4/spec_tests/conformance/neg/t672_branch.nv).
   An empty consuming method can now fail to compile. Cleanup methods
   must still consume their owned fields.
-- **Breaking:** The [fiber safety check](https://github.com/nv-lang/nova/blob/carina-v0.2.4/novac/src/check/safety_rows.nv#L558-L588)
-  follows indirect calls. A [wrapper around a thread-bound function](https://github.com/nv-lang/nova/blob/carina-v0.2.4/spec_tests/conformance/neg/p279_rows/row_transitive.nv)
-  can now fail at the point where a child fiber calls it.
-- **Breaking:** The bundled [JSON serializer](https://github.com/nv-lang/nova/blob/carina-v0.2.4/std/src/encoding/serde/json.nv#L118-L132)
-  writes `int` and `u64` values as exact decimal numbers by default.
-  With `safe_integers: true`, magnitudes above 9,007,199,254,740,991
-  return `SerLossyInteger`.
+- **Breaking:** Carina now rejects a [call from a spawned fiber](https://github.com/nv-lang/nova/blob/carina-v0.2.4/spec_tests/conformance/neg/p279_rows/row_transitive.nv)
+  when an ordinary wrapper calls a function marked `SameThread`.
+  The [Carina checker](https://github.com/nv-lang/nova/blob/carina-v0.2.4/novac/src/check/safety_rows.nv#L245-L252)
+  propagates `SameThread` through sequential calls. It checks `Exclusive`
+  on the declared function or callback itself. An ordinary wrapper
+  does not inherit `Exclusive` through a sequential call.
 
 ### Fixed
 
@@ -124,15 +93,6 @@ more precise handling of typed errors.
   support bulk copying, zeroing elements, filling bytes and comparing
   bytes. `offset_from` measures pointer distance. Existing `dist`
   calls continue to work in Carina.
-- The bundled library adds [timed lock and semaphore operations](https://github.com/nv-lang/nova/blob/carina-v0.2.4/std/src/runtime/sync.nv),
-  [Unicode normalization](https://github.com/nv-lang/nova/blob/carina-v0.2.4/std/src/unicode/normalize.nv) and
-  [case folding](https://github.com/nv-lang/nova/blob/carina-v0.2.4/std/src/unicode/case.nv). [`json_canonical`](https://github.com/nv-lang/nova/blob/carina-v0.2.4/std/src/encoding/serde/json.nv#L444-L452)
-  sorts object keys, preserves array order and exact integers, and
-  rejects floating-point values.
-- [File options](https://github.com/nv-lang/nova/blob/carina-v0.2.4/std/src/fs/fs.nv#L148-L152) can require a regular
-  file or reject a symbolic link at the final path component.
-  [`Ports.stdin` and `Command.start_with`](https://github.com/nv-lang/nova/blob/carina-v0.2.4/std/src/os/proc.nv#L214-L250)
-  let a child process read from an open file.
 
 ### Known issues
 
