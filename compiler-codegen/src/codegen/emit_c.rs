@@ -51788,12 +51788,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     MatchArmBody::Block(b) => self.block_trailing_diverges(b),
                 })
             }
-            // A return leaves the enclosing function. A with around it may
-            // still produce a value through Fail recovery or an interrupt.
-            ExprKind::With { bindings, body }
-                if body.trailing.is_none()
-                    && matches!(body.stmts.last(), Some(Stmt::Return { .. })) =>
-            {
+            // A divergent body, including a nested with that returns from
+            // the function, can still produce a value through its handlers.
+            ExprKind::With { bindings, body } if self.block_trailing_diverges(body) => {
                 use crate::types::ResolvedType;
                 bindings.iter().all(|binding| {
                     let TypeRef::Named { path, .. } = &binding.effect else { return false };
