@@ -1,0 +1,50 @@
+{
+  "kind": "test",
+  "machine": "CarinaWorkload",
+  "name": "invalid-before-review",
+  "start_at": 1000,
+  "steps": [
+    {
+      "do": "feed",
+      "event": {
+        "kind": "start",
+        "input": {
+          "portfolio": [
+            "a"
+          ],
+          "included": [
+            "a"
+          ],
+          "queue": [
+            {
+              "$record": "Task",
+              "fields": {
+                "key": "P18",
+                "ready": true,
+                "compatible": true,
+                "needs_binary": false,
+                "flat": 0
+              }
+            }
+          ],
+          "reviewed": false,
+          "release": false,
+          "repair": false,
+          "elapsed_s": 446,
+          "prior_build_s": 189,
+          "prior_checks_s": 258
+        }
+      },
+      "expect": {
+        "state": "Hold",
+        "outcome": "answer:Hold",
+        "data": {
+          "result_code": 2,
+          "parallel": []
+        },
+        "open": [],
+        "sent": []
+      }
+    }
+  ]
+}

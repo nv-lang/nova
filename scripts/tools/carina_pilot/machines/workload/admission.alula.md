@@ -1,7 +1,7 @@
 # Machine: CarinaWorkload
 
 - machine: CarinaWorkload
-- revision: 4
+- revision: 5
 - alula_version: 0.35
 - language: en
 
@@ -51,6 +51,7 @@ batch_keys(keys []str) -> str => keys.fold("", |prior, k| if prior == "" { k } e
 | remaining_classes | int | 0 | — |
 | available_classes | int | 0 | — |
 | pending | []str | [] | — |
+| parallel | []str | [] | — |
 | notice | str | "" | — |
 | result_code | int | 2 | — |
 
@@ -68,15 +69,23 @@ batch_keys(keys []str) -> str => keys.fold("", |prior, k| if prior == "" { k } e
 
 | Condition | Actions | To |
 |---|---|---|
-| !reviewed | notice = "Завершите ревью и быстрые проверки общего дерева." | Hold |
 | elapsed_s < 0 \|\| prior_build_s < 0 \|\| prior_checks_s < 0 | notice = "Проверьте длительности." | Hold |
 | queue.any{\|t\| t.flat < 0 \|\| t.key == "" \|\| length(queue.filter{\|x\| x.key == t.key}) != 1} | notice = "Проверьте ключи задач и число попыток без продвижения." | Hold |
+| !reviewed | | ReviewQueue |
 | repair \|\| release | notice = "Проверка выпуска или восстановление. Сверяем комплект без добора задач."<br>result_code = 0 | Prepare |
 | length(included) == 0 | notice = "В дереве нет проверенных классов. Сначала соберите партию." | Hold |
 | !covered(portfolio, included + queue.map{\|t\| t.key}) | notice = "Сверьте все ключи портфеля с проверенными классами и остатком. Пропуски и повторы запрещены." | Hold |
 | length(pending) == 0 | notice = "Нет совместимых задач без зависимости от нового компилятора. Готовим один комплект."<br>result_code = 0 | Prepare |
 | length(included) >= 4 && elapsed_s - prior_build_s >= prior_checks_s | notice = "Истекло время накопления. Передаём общее дерево на проверку комплекта."<br>result_code = 0 | Prepare |
 | else | notice = "Добавить ${batch_keys(pending)}. Совместимых задач ${length(pending)}. Прошло ${elapsed_s} с, предыдущая сборка ${prior_build_s} с, проверки ${prior_checks_s} с."<br>result_code = 3 | Gather |
+
+### ReviewQueue — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| release \|\| repair \|\| length(included) == 0 \|\| !covered(portfolio, included + queue.map{\|t\| t.key}) | notice = "Проверьте состав партии и завершите ревью. Добор и сборка закрыты." | Hold |
+| length(pending) == 0 | notice = "Завершите ревью. Независимых задач для подготовки нет. Сборка закрыта." | Hold |
+| else | parallel = pending<br>notice = "Во время ревью готовьте на той же базе ${batch_keys(parallel)}. Дерево ревью неизменно. Сборка закрыта." | Hold |
 
 ### Hold — end
 

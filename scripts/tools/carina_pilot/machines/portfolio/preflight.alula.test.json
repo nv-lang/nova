@@ -1,0 +1,147 @@
+{
+  "kind": "test",
+  "machine": "CarinaPortfolio",
+  "name": "parallel-preflight",
+  "start_at": 1000,
+  "steps": [
+    {
+      "do": "feed",
+      "event": {
+        "kind": "start",
+        "input": {
+          "causes": [
+            {
+              "$record": "Cause",
+              "fields": {
+                "near": [],
+                "flat": 0,
+                "key": "same",
+                "examples": [],
+                "packages": [
+                  "P18"
+                ],
+                "older": 34,
+                "prior": 34,
+                "remaining": 34,
+                "external": false,
+                "evidence": "report",
+                "compatible": true
+              }
+            },
+            {
+              "$record": "Cause",
+              "fields": {
+                "near": [],
+                "flat": 0,
+                "key": "external",
+                "examples": [
+                  "L078"
+                ],
+                "packages": [],
+                "older": 1,
+                "prior": 1,
+                "remaining": 1,
+                "external": true,
+                "evidence": "report",
+                "compatible": true
+              }
+            },
+            {
+              "$record": "Cause",
+              "fields": {
+                "near": [],
+                "flat": 0,
+                "key": "calls",
+                "examples": [
+                  "L086",
+                  "L087"
+                ],
+                "packages": [],
+                "older": -1,
+                "prior": -1,
+                "remaining": 1,
+                "external": false,
+                "evidence": "report",
+                "compatible": true
+              }
+            },
+            {
+              "$record": "Cause",
+              "fields": {
+                "near": [],
+                "flat": 0,
+                "key": "derive",
+                "examples": [
+                  "L100"
+                ],
+                "packages": [
+                  "P04",
+                  "P05"
+                ],
+                "older": -1,
+                "prior": -1,
+                "remaining": 1,
+                "external": false,
+                "evidence": "report",
+                "compatible": true
+              }
+            },
+            {
+              "$record": "Cause",
+              "fields": {
+                "near": [],
+                "flat": 0,
+                "key": "mixed",
+                "examples": [
+                  "L099"
+                ],
+                "packages": [
+                  "P18"
+                ],
+                "older": 34,
+                "prior": 34,
+                "remaining": 34,
+                "external": false,
+                "evidence": "report",
+                "compatible": true
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "state": "Plan",
+        "outcome": "answer:Plan",
+        "data": {
+          "primary": "derive",
+          "portfolio": [
+            "same",
+            "external",
+            "calls",
+            "derive",
+            "mixed"
+          ],
+          "batch": [
+            "calls",
+            "derive"
+          ],
+          "secondary": "calls",
+          "held": 2,
+          "external": 1,
+          "reach": 3,
+          "dependencies": [
+            "external"
+          ],
+          "example_analysis": [
+            "mixed"
+          ],
+          "package_analysis": [
+            "same"
+          ]
+        },
+        "open": [],
+        "sent": []
+      }
+    }
+  ]
+}
