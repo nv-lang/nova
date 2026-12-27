@@ -33,3 +33,22 @@ export fn counter() -> Effect[Counter] {
 }
 
 export fn through_worker() Counter -> int => Counter.transit()
+
+export fn pure_counter() -> Effect[Counter] {
+    effect Counter {
+        direct() -> int => 11
+        transit() -> int => 12
+        quiet() -> int => 13
+        blocked() -> int => 14
+    }
+}
+
+export fn read_direct(handler Effect[Counter]) -> int {
+    with Counter = handler { Counter.direct() }
+}
+
+export fn read_quiet(handler Effect[Counter]) -> int {
+    with Counter = handler { Counter.quiet() }
+}
+
+export fn forward_direct(handler Effect[Counter]) -> int => read_direct(handler)

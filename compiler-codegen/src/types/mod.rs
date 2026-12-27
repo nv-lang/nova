@@ -44061,6 +44061,8 @@ struct CapState {
     /// Granted at a test root or by the current callable's declared row.
     detach_allowed: bool,
     detach_operations: detach_operation::Scope,
+    /// Assignments on a potentially skipped path cannot replace an origin.
+    detach_conditional: bool,
     /// Plan 173.3 (D415 §2): lexical scope stack for the spawn/parallel-for
     /// capture-check. Frames pushed on fn-param entry / block entry / for-loop
     /// var entry, popped on exit. `walk_block` is the single choke point for
@@ -44371,6 +44373,16 @@ impl<'a> CapabilityCtx<'a> {
     }
 
     fn walk_fn_body(&self, f: &FnDecl, state: &mut CapState, errors: &mut Vec<Diagnostic>) {
+        self.walk_fn_body_with_detach_arguments(f, state, errors, &[]);
+    }
+
+    fn walk_fn_body_with_detach_arguments(
+        &self,
+        f: &FnDecl,
+        state: &mut CapState,
+        errors: &mut Vec<Diagnostic>,
+        arguments: &[(String, detach_operation::HandlerValue)],
+    ) {
         // Plan 83.3 (D50): зафиксировать объявленные эффекты сигнатуры —
         // `blocking { }` в теле требует среди них `Blocking`. Имя эффекта —
         // последний segment Named-path (`std.io.Blocking` → `Blocking`).
@@ -44401,6 +44413,11 @@ impl<'a> CapabilityCtx<'a> {
         let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
         for p in &f.params {
             frame.insert(p.name.clone(), ScopeBinding { detach_handler: Default::default(), detach_relay: None, mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+        }
+        for (parameter, value) in arguments {
+            if let Some(binding) = frame.get_mut(parameter) {
+                binding.detach_handler = value.clone();
+            }
         }
         state.scopes.push(frame);
         match &f.body {
@@ -44511,9 +44528,9 @@ impl<'a> CapabilityCtx<'a> {
                     _ => None,
                 };
                 let (detach_handler, detach_relay) = match &d.pattern {
-                    Pattern::Ident { .. } if !d.mutable => (
+                    Pattern::Ident { .. } => (
                         self.detach_handler_value(&d.value, state),
-                        self.detach_relay_value(&d.value, state),
+                        (!d.mutable).then(|| self.detach_relay_value(&d.value, state)).flatten(),
                     ),
                     _ => (Default::default(), None),
                 };
@@ -44549,6 +44566,7 @@ impl<'a> CapabilityCtx<'a> {
             Stmt::Assign { target, value, .. } => {
                 self.walk_expr(target, state, errors);
                 self.walk_expr(value, state, errors);
+                self.record_detach_assignment(target, value, state);
             }
             Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                 if let Some(v) = value { self.walk_expr(v, state, errors); }
@@ -44559,7 +44577,9 @@ impl<'a> CapabilityCtx<'a> {
             // defer'а. Полные constraints (no Fail/suspend/exit-control)
             // — Ф.3.
             Stmt::Defer { body, .. } => {
+                let conditional = std::mem::replace(&mut state.detach_conditional, true);
                 self.walk_expr(body, state, errors);
+                state.detach_conditional = conditional;
             }
             // Plan 110 D188: walk init + body (scaffold).
             Stmt::ConsumeScope { init, body, .. } => {
@@ -44619,6 +44639,14 @@ impl<'a> CapabilityCtx<'a> {
                 ));
             }
         }
+        let detach_conditional = state.detach_conditional;
+        state.detach_conditional |= matches!(e.kind,
+            ExprKind::If { .. } | ExprKind::IfLet { .. } | ExprKind::Match { .. }
+            | ExprKind::While { .. } | ExprKind::WhileLet { .. } | ExprKind::Loop { .. }
+            | ExprKind::For { .. } | ExprKind::ParallelFor { .. } | ExprKind::Select { .. }
+            | ExprKind::Coalesce(..) | ExprKind::Binary { .. } | ExprKind::With { .. }
+            | ExprKind::Spawn(_) | ExprKind::Detach(_) | ExprKind::Supervised { .. }
+            | ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_));
         self.check_capabilities_at(e, state, errors);
         match &e.kind {
             ExprKind::Forbid { effects, body } => {
@@ -44791,6 +44819,7 @@ impl<'a> CapabilityCtx<'a> {
                 if let Some(t) = trailing.as_ref().filter(|_| !state.detach_operations.is_probing()) {
                     let cleanup = std::mem::take(&mut state.in_cleanup);
                     let detach = std::mem::take(&mut state.detach_allowed);
+                    let conditional = std::mem::replace(&mut state.detach_conditional, true);
                     match t {
                         crate::ast::Trailing::Block(b) => self.walk_block(b, state, errors),
                         crate::ast::Trailing::LegacyBlockWithParams(tb) => {
@@ -44798,6 +44827,7 @@ impl<'a> CapabilityCtx<'a> {
                         }
                         crate::ast::Trailing::Fn(sb) => self.walk_closure_full(sb, state, errors),
                     }
+                    state.detach_conditional = conditional;
                     state.detach_allowed = detach;
                     state.in_cleanup = cleanup;
                 }
@@ -45142,6 +45172,7 @@ impl<'a> CapabilityCtx<'a> {
             | ExprKind::HandlerLit { .. }
             | ExprKind::ProtocolLit { .. } => {}
         }
+        state.detach_conditional = detach_conditional;
     }
 
     /// Plan 16 Ф.2-Ф.4: проверка capability-rules на конкретном узле.

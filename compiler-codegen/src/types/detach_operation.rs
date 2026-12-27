@@ -16,25 +16,40 @@ struct Candidate {
     capture_scopes: Rc<Vec<HashMap<String, ScopeBinding>>>,
 }
 
-#[derive(Clone)]
+// An empty set leaves the operation unresolved. Its use is revisited in the
+// callee body once a call supplies a concrete handler, rather than assigning
+// a launch (or a proof of purity) to an unknown operation.
+#[derive(Clone, Default)]
 pub(super) struct HandlerValue {
     candidates: Vec<Candidate>,
-    opaque: bool,
-}
-
-impl Default for HandlerValue {
-    fn default() -> Self {
-        Self {
-            candidates: Vec::new(),
-            opaque: true,
-        }
-    }
+    fields: HashMap<String, HandlerValue>,
 }
 
 impl HandlerValue {
     fn merge(&mut self, other: Self) {
         self.candidates.extend(other.candidates);
-        self.opaque |= other.opaque;
+        for (name, value) in other.fields {
+            self.fields.entry(name).or_default().merge(value);
+        }
+    }
+
+    fn known(&self) -> bool {
+        !self.candidates.is_empty() || self.fields.values().any(Self::known)
+    }
+
+    fn origins(&self, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Span)>) {
+        out.extend(
+            self.candidates
+                .iter()
+                .map(|candidate| (path.clone(), candidate.expression.span)),
+        );
+        let mut fields: Vec<_> = self.fields.iter().collect();
+        fields.sort_by(|(left, _), (right, _)| left.cmp(right));
+        for (name, field) in fields {
+            path.push(name.clone());
+            field.origins(path, out);
+            path.pop();
+        }
     }
 }
 
@@ -48,6 +63,7 @@ struct Requirement {
 struct Invocation {
     origin: Span,
     handlers: Vec<(String, Vec<Span>)>,
+    arguments: Vec<(Vec<String>, Span)>,
 }
 
 #[derive(Clone, Default)]
@@ -93,7 +109,7 @@ impl Scope {
         false
     }
 
-    fn invocation(&self, origin: Span) -> Invocation {
+    fn invocation(&self, origin: Span, arguments: &[(String, HandlerValue)]) -> Invocation {
         // Only the innermost handler for each effect affects dispatch.
         let mut handlers = std::collections::BTreeMap::new();
         for (effect, value) in &self.handlers {
@@ -106,8 +122,15 @@ impl Scope {
                     .collect(),
             );
         }
+        let mut origins = Vec::new();
+        for (parameter, value) in arguments {
+            value.origins(&mut vec![parameter.clone()], &mut origins);
+        }
+        let mut seen = std::collections::HashSet::new();
+        origins.retain(|entry| seen.insert(entry.clone()));
         Invocation {
             origin,
+            arguments: origins,
             handlers: handlers.into_iter().collect(),
         }
     }
@@ -124,6 +147,41 @@ impl CapState {
 impl CapabilityCtx<'_> {
     pub(super) fn detach_handler_value(&self, expr: &Expr, state: &CapState) -> HandlerValue {
         self.find_handler_value(expr, state, &mut Vec::new())
+    }
+
+    pub(super) fn record_detach_assignment(
+        &self,
+        target: &Expr,
+        value: &Expr,
+        state: &mut CapState,
+    ) {
+        let mut place = target;
+        let mut fields = Vec::new();
+        while let ExprKind::Member { obj, name } = &place.kind {
+            fields.push(name);
+            place = obj;
+        }
+        let ExprKind::Ident(name) = &place.kind else {
+            return;
+        };
+        let value = self.detach_handler_value(value, state);
+        let Some(binding) = state
+            .scopes
+            .iter_mut()
+            .rev()
+            .find_map(|frame| frame.get_mut(name))
+        else {
+            return;
+        };
+        let mut destination = &mut binding.detach_handler;
+        for field in fields.into_iter().rev() {
+            destination = destination.fields.entry(field.clone()).or_default();
+        }
+        if state.detach_conditional {
+            destination.merge(value);
+        } else {
+            *destination = value;
+        }
     }
 
     pub(super) fn detach_relay_value(&self, value: &Expr, state: &CapState) -> Option<Span> {
@@ -169,11 +227,34 @@ impl CapabilityCtx<'_> {
                     expression: Rc::new(expr.clone()),
                     capture_scopes: Rc::new(state.scopes.clone()),
                 }],
-                opaque: false,
+                fields: HashMap::new(),
             },
             ExprKind::Ident(name) => self
                 .lookup_binding(name, state)
                 .map(|binding| binding.detach_handler.clone())
+                .unwrap_or_default(),
+            ExprKind::RecordLit { fields, .. } => {
+                let mut value = HandlerValue::default();
+                for field in fields {
+                    let field_value = match &field.value {
+                        Some(expr) => self.find_handler_value(expr, state, factories),
+                        None => self
+                            .lookup_binding(&field.name, state)
+                            .map(|binding| binding.detach_handler.clone())
+                            .unwrap_or_default(),
+                    };
+                    if field.is_spread {
+                        value.fields.extend(field_value.fields);
+                    } else {
+                        value.fields.insert(field.name.clone(), field_value);
+                    }
+                }
+                value
+            }
+            ExprKind::Member { obj, name } => self
+                .find_handler_value(obj, state, factories)
+                .fields
+                .remove(name)
                 .unwrap_or_default(),
             ExprKind::As(value, _) => self.find_handler_value(value, state, factories),
             ExprKind::Block(block) => self.find_handler_block(block, state, factories),
@@ -244,24 +325,31 @@ impl CapabilityCtx<'_> {
     }
 
     fn is_handler_type(&self, ty: &TypeRef) -> bool {
-        let mut current = ty;
-        let mut seen = std::collections::HashSet::new();
-        while let Some(name) = effect_name(current) {
+        fn contains(ctx: &CapabilityCtx<'_>, ty: &TypeRef, seen: &mut Vec<String>) -> bool {
+            let Some(name) = effect_name(ty) else {
+                return false;
+            };
             if name == "Effect" {
                 return true;
             }
-            if !seen.insert(name.clone()) {
-                break;
+            if seen.contains(&name) {
+                return false;
             }
-            let Some(decl) = self.type_decls.get(&name) else {
-                break;
+            let Some(decl) = ctx.type_decls.get(&name) else {
+                return false;
             };
-            let TypeDeclKind::Alias(target) = &decl.kind else {
-                break;
+            seen.push(name);
+            let found = match &decl.kind {
+                TypeDeclKind::Alias(target) => contains(ctx, target, seen),
+                TypeDeclKind::Record(fields) => {
+                    fields.iter().any(|field| contains(ctx, &field.ty, seen))
+                }
+                _ => false,
             };
-            current = target;
+            seen.pop();
+            found
         }
-        false
+        contains(self, ty, &mut Vec::new())
     }
 
     fn find_handler_factory(
@@ -367,21 +455,6 @@ impl CapabilityCtx<'_> {
         } else {
             return;
         };
-        if handler.opaque {
-            self.report_operation_launch(
-                &format!("{effect}.{operation}"),
-                span,
-                state,
-                Requirement {
-                    launch: true,
-                    forbidden: state.forbids_detach(),
-                },
-                errors,
-            );
-            if !state.detach_allowed || state.forbids_detach() {
-                return;
-            }
-        }
         for candidate in &handler.candidates {
             let (origin, body) = match &candidate.expression.kind {
                 ExprKind::HandlerLit { methods, .. } => {
@@ -410,7 +483,7 @@ impl CapabilityCtx<'_> {
                 }
                 _ => continue,
             };
-            let requirement = self.probe_detach(state, origin, |probe, discarded| {
+            let requirement = self.probe_detach(state, origin, &[], |probe, discarded| {
                 probe.scopes = (*candidate.capture_scopes).clone();
                 match body {
                     Body::Expr(expr) | Body::Function(FnBody::Expr(expr)) => {
@@ -441,29 +514,44 @@ impl CapabilityCtx<'_> {
         state: &CapState,
         errors: &mut Vec<Diagnostic>,
     ) {
-        if state.detach_operations.handlers.is_empty() {
-            return;
-        }
         let Some(callee) = self.detach_callee_decl(call, state) else {
             return;
         };
-        if callee
-            .effects
-            .iter()
-            .any(|effect| effect_named(effect, "Detach"))
-            || !callee.effects.iter().filter_map(effect_name).any(|effect| {
+        let ExprKind::Call { args, .. } = &call.kind else {
+            return;
+        };
+        let arguments: Vec<_> = crate::argbind::bind_call_args(&callee.params, args)
+            .ok()
+            .into_iter()
+            .flatten()
+            .zip(&callee.params)
+            .filter_map(|(binding, param)| {
+                let argument = binding.supplied(args)?;
+                let value = self.detach_handler_value(argument.expr(), state);
+                (value.known() && (!value.fields.is_empty() || self.is_handler_type(&param.ty)))
+                    .then(|| (param.name.clone(), value))
+            })
+            .collect();
+        let dispatches_installed_effect =
+            callee.effects.iter().filter_map(effect_name).any(|effect| {
                 state
                     .detach_operations
                     .handlers
                     .iter()
                     .any(|(name, _)| *name == effect)
-            })
+            });
+        if arguments.is_empty()
+            && (!dispatches_installed_effect
+                || callee
+                    .effects
+                    .iter()
+                    .any(|effect| effect_named(effect, "Detach")))
         {
             return;
         }
-        let requirement = self.probe_detach(state, callee.span, |probe, discarded| {
+        let requirement = self.probe_detach(state, callee.span, &arguments, |probe, discarded| {
             probe.scopes.clear();
-            self.walk_fn_body(callee, probe, discarded);
+            self.walk_fn_body_with_detach_arguments(callee, probe, discarded, &arguments);
         });
         self.report_operation_launch(&callee.name, call.span, state, requirement, errors);
     }
@@ -472,9 +560,10 @@ impl CapabilityCtx<'_> {
         &self,
         state: &CapState,
         origin: Span,
+        arguments: &[(String, HandlerValue)],
         walk: impl FnOnce(&mut CapState, &mut Vec<Diagnostic>),
     ) -> Requirement {
-        let invocation = state.detach_operations.invocation(origin);
+        let invocation = state.detach_operations.invocation(origin, arguments);
         if state.detach_operations.active.contains(&invocation) {
             return Requirement::default();
         }
@@ -482,6 +571,7 @@ impl CapabilityCtx<'_> {
         let requirement = Rc::new(Cell::new(Requirement::default()));
         probe.detach_operations.active.push(invocation);
         probe.detach_operations.requirement = Some(Rc::clone(&requirement));
+        probe.detach_conditional = false;
         probe.effect_root = false;
         probe.is_export = false;
         walk(&mut probe, &mut Vec::new());
