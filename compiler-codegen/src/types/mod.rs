@@ -2234,9 +2234,12 @@ fn check_module_impl(
     cap_ctx.bound_effect_rows = bound_effect_rows;
     let selected_callees = type_check_ctx.resolved_callees.borrow();
     cap_ctx.selected_callees = Some(&selected_callees);
+    let resolved_types = type_check_ctx.resolved_types_buf.borrow();
+    cap_ctx.resolved_types = Some(&resolved_types);
     cap_ctx.check_module(module, &mut errors);
     cap_ctx.check_inferred_calls(&mut errors);
     let operation_markers = cap_ctx.required_operation_markers.into_inner();
+    drop(resolved_types);
     drop(selected_callees);
 
     check_consume(
@@ -4941,6 +4944,7 @@ struct TypeCheckCtx<'a> {
     /// error type so a carrier-mismatched `?` gets a specific fix-it hint
     /// (`.ok_or(..)` / `.ok()` / `.map_err(..)`) instead of a generic error.
     current_fn_return_ty: std::cell::RefCell<Option<TypeRef>>,
+    callable_result_stack: std::cell::RefCell<HashSet<Span>>,
     /// #2507: explicit returns target a unit block function (D20/D45).
     unit_block_returns: std::cell::RefCell<Option<UnitBlockReturns>>,
     /// D485 records loop results during the body walk, possibly after the caller.
@@ -6339,6 +6343,7 @@ impl<'a> TypeCheckCtx<'a> {
             current_recv_type: std::cell::RefCell::new(None),
             current_recv_is_mut: std::cell::Cell::new(false),
             current_fn_return_ty: std::cell::RefCell::new(None),
+            callable_result_stack: std::cell::RefCell::new(HashSet::new()),
             unit_block_returns: std::cell::RefCell::new(None),
             pending_returns: Default::default(),
             current_fn_generics: std::cell::RefCell::new(Vec::new()),
@@ -11238,6 +11243,12 @@ impl<'a> TypeCheckCtx<'a> {
         match &fd.body {
             FnBody::Expr(e) => {
                 self.f1_expr(e, &gs, &mut scope, errors);
+                if fd.return_type.is_none() && e.id.is_set() {
+                    if let Some(ty @ TypeRef::Func { .. }) = self.infer_expr_type(e, &scope) {
+                        let rt = Self::mark_type_params(ResolvedType::from_type_ref(&ty), &gs);
+                        self.resolved_types_buf.borrow_mut().insert(e.id, rt);
+                    }
+                }
                 self.f4_check_value(e, &scope, errors);
                 // Plan 172.1 [literal-coercion channel] (§0/§1): the arrow-body `=> <expr>`
                 // value coerces to the DECLARED return type — DEFINITE site. Fixes the
@@ -11530,6 +11541,43 @@ impl<'a> TypeCheckCtx<'a> {
         s
     }
 
+    /// Infer the record's arguments after checking the field values, so a
+    /// factory call has already published the signature of its result.
+    fn record_generic_literal_type(
+        &self,
+        literal: &Expr,
+        path: &[String],
+        fields: &[RecordLitField],
+        scope: &HashMap<String, TypeRef>,
+    ) {
+        let [name] = path else { return };
+        if !literal.id.is_set() || crate::codegen::emit_c::RUNTIME_DEFINED_TYPES.contains(&name.as_str()) {
+            return;
+        }
+        let Some(decl) = self.types_get_here(name) else { return };
+        let TypeDeclKind::Record(field_decls) = &decl.kind else { return };
+        if decl.generics.is_empty() {
+            return;
+        }
+        let args: Option<Vec<_>> = decl.generics.iter().map(|generic| {
+            field_decls.iter().find_map(|field| {
+                let TypeRef::Named { path, generics, .. } = &field.ty else { return None };
+                if !generics.is_empty() || path.as_slice() != [generic.name.as_str()] {
+                    return None;
+                }
+                let value = fields.iter().find(|f| f.name == field.name)?.value.as_ref()?;
+                self.infer_expr_type(value, scope)
+            })
+        }).collect();
+        if let Some(args) = args {
+            self.resolved_types_buf.borrow_mut().insert(literal.id, ResolvedType::Named {
+                name: name.clone(),
+                module: vec![],
+                args: args.iter().map(ResolvedType::from_type_ref).collect(),
+            });
+        }
+    }
+
     /// #2505, #2509, #2523: both a local and a destructuring pattern
     /// need the instantiated type before projecting callable payloads.
     fn callable_container_type(&self, value: &Expr) -> Option<TypeRef> {
@@ -11610,30 +11658,24 @@ impl<'a> TypeCheckCtx<'a> {
                 span: value.span,
             }),
             ExprKind::ClosureLight { params: lp, body, .. } => {
-                let from_channel = value.id.is_set().then(|| {
-                    let rt = self.resolved_types_buf.borrow().get(&value.id).cloned()?;
-                    let ResolvedType::Func { params, ret, .. } = rt else { return None };
-                    let params = params.iter()
-                        .map(|p| Self::resolved_to_typeref_tp(p, value.span))
-                        .collect::<Option<Vec<_>>>()?;
-                    Some((params, Self::resolved_to_typeref_tp(&ret, value.span)?))
-                }).flatten();
-                // The channel entry for `|| body` is primitive-gated (it also types
-                // the closure VALUE); the local's scope type needs no such gate:
-                // zero params, so the body types in the very scope it is bound in.
-                let (params, ret) = from_channel.or_else(|| match body {
-                    ClosureBody::Block(b) if lp.is_empty() && b.stmts.is_empty() => {
-                        Some((Vec::new(), self.block_value_type(b, scope)?))
-                    }
-                    ClosureBody::Expr(be) if lp.is_empty() => {
-                        Some((Vec::new(), self.infer_expr_type(be, scope)?))
-                    }
-                    _ => None,
-                })?;
+                if let Some(ty) = self.resolved_callable_result(value) {
+                    return Some(ty);
+                }
+                if !lp.is_empty() {
+                    return None;
+                }
+                // A zero-argument light closure needs no contextual parameter
+                // types. Its result can itself be another closure.
+                let ret = match body {
+                    ClosureBody::Block(b) if b.stmts.is_empty() => b.trailing.as_deref()?,
+                    ClosureBody::Expr(expr) => expr,
+                    _ => return None,
+                };
+                let ret = self.infer_expr_type(ret, scope)?;
                 Some(TypeRef::Func {
                     param_isolation: Vec::new(),
                     return_isolated: false,
-                    params,
+                    params: Vec::new(),
                     effects: Vec::new(),
                     return_type: Some(Box::new(ret)),
                     extern_abi: None,
@@ -12150,7 +12192,6 @@ impl<'a> TypeCheckCtx<'a> {
                         })
                         // №2483: `ro c = Color.Blue` — см. `qualified_unit_variant_typeref`.
                         .or_else(|| self.qualified_unit_variant_typeref(&d.value, scope))
-                        .or_else(|| self.closure_literal_fn_typeref(&d.value, scope))
                         .or_else(|| self.tuple_literal_receiver(&d.value, scope))
                         .map(|t| self.bind_call_result_generics(t, &d.value, scope))
                     {
@@ -13584,7 +13625,7 @@ impl<'a> TypeCheckCtx<'a> {
         // codegen state (`value_record_names`) — the SAME source legacy uses (:36478) — so the
         // lowering is byte-identical. Sum types (kind=Sum) and sum-VARIANTS (not present in
         // `self.types` as records) and `Self`-lit (not in `self.types`) are excluded → legacy.
-        if let ExprKind::RecordLit { type_name: Some(name), fields, .. } = &e.kind {
+        if let ExprKind::RecordLit { type_name: Some(name), .. } = &e.kind {
             if e.id.is_set() {
                 if let Some(last) = name.last() {
                     // Exclude RUNTIME_DEFINED_TYPES (str / Option / guards / …): those are
@@ -13654,56 +13695,12 @@ impl<'a> TypeCheckCtx<'a> {
                                 );
                             }
                         }
-                        if name.len() == 1 {
-                        if let Some(td) = self.types_get_here(last) {
-                            if let TypeDeclKind::Record(field_decls) = &td.kind {
-                                // Generic args: для каждого generic-параметра тип-аргумент =
-                                // inferred-тип поля литерала, чей шаблонный тип — ровно этот
-                                // bare-параметр. 2026-07-02 (audit POISON 6630, аналог fd3207d6):
-                                // прежний `unwrap_or_else(int)` («byte-identical legacy nova_int»)
-                                // УДАЛЁН — §1-нарушение: несопоставленный/невыводимый параметр
-                                // (`type Wrap[T]{items Vec[T]}`, опущенное поле, method-call
-                                // значение) штамповал ЛОЖНЫЙ `Wrap[int]` в канал как факт.
-                                // Теперь all-or-nothing: ЛЮБОЙ невыведенный параметр → БЕЗ
-                                // аннотации → legacy-навигация (честное отсутствие).
-                                // Non-generic record → empty generics → `Named{name}` как раньше.
-                                // Sum-types / sum-variants / `Self`-lit are not `Record`
-                                // in `self.types` → not annotated → legacy.
-                                let gen_args: Option<Vec<TypeRef>> = td
-                                    .generics
-                                    .iter()
-                                    .map(|g| {
-                                        field_decls.iter().find_map(|fd| {
-                                            if let TypeRef::Named { path, generics: fg, .. } =
-                                                &fd.ty
-                                            {
-                                                if fg.is_empty() && path.join("_") == g.name {
-                                                    return fields
-                                                        .iter()
-                                                        .find(|f| f.name == fd.name)
-                                                        .and_then(|f| f.value.as_ref())
-                                                        .and_then(|v| {
-                                                            self.infer_expr_type(v, scope)
-                                                        });
-                                                }
-                                            }
-                                            None
-                                        })
-                                    })
-                                    .collect();
-                                if let Some(gen_args) = gen_args {
-                                    let rt = ResolvedType::from_type_ref(&TypeRef::Named {
-                                        path: name.clone(),
-                                        generics: gen_args,
-                                        span: e.span,
-                                    });
-                                    self.resolved_types_buf.borrow_mut().insert(e.id, rt);
-                                } else if std::env::var_os("NOVA_RL_TRACE").is_some() {
-                                    eprintln!("[RL-MISS] {} generics={} span={:?}",
-                                        last, td.generics.len(), e.span);
-                                }
-                            }
-                        }
+                        if name.len() == 1 && self.types_get_here(last).is_some_and(|td| {
+                            td.generics.is_empty() && matches!(td.kind, TypeDeclKind::Record(_))
+                        }) {
+                            self.resolved_types_buf.borrow_mut().insert(e.id, ResolvedType::Named {
+                                name: last.clone(), module: vec![], args: vec![],
+                            });
                         }
                     }
                 }
@@ -14961,9 +14958,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // so `type-of-x` is the sound payload). §1 «материализуй резолв».
                         if fname == "Some" && args.len() == 1 && !scope.contains_key(fname) {
                             let payload = args[0].expr();
-                            if let Some(payload_tr) = self.infer_expr_type(payload, scope)
-                                .or_else(|| self.closure_literal_fn_typeref(payload, scope))
-                            {
+                            if let Some(payload_tr) = self.infer_expr_type(payload, scope) {
                                 let opt = TypeRef::Named {
                                     path: vec!["Option".to_string()],
                                     generics: vec![payload_tr],
@@ -16730,6 +16725,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // #1448/#1096: every field against its declared type, and completeness where
                 // #1142's site does not reach -- AFTER the values are walked (#1692).
                 if let Some(path) = type_name {
+                    self.record_generic_literal_type(e, path, fields, scope);
                     self.check_named_record_lit(e, path, fields, gs, scope, errors);
                 }
             }
@@ -16909,7 +16905,7 @@ impl<'a> TypeCheckCtx<'a> {
                             return_isolated: sb.return_isolated,
                             params: params_rt,
                             ret: Box::new(ret_rt),
-                            effects: vec![],
+                            effects: sb.effects.iter().map(ResolvedType::from_type_ref).collect(),
                             forbid: vec![],
                         },
                     );
@@ -23209,7 +23205,7 @@ impl<'a> TypeCheckCtx<'a> {
             ExprKind::Ident(n) => {
                 // A local call has no free FnDecl. Attaching a namesake's
                 // span here also gives codegen its unrelated return type.
-                if scope.contains_key(n) {
+                if scope.contains_key(n) || scope.contains_key(&local_shadow_key(n)) {
                     self.check_fn_value_call(n, scope.get(n), args, base.span, gs, scope, call_id, errors);
                     return;
                 }
@@ -29370,14 +29366,8 @@ impl<'a> TypeCheckCtx<'a> {
     /// Do not change inference for unrelated expressions or overloads.
     fn fn_slot_value_type(&self, expr: &Expr, scope: &HashMap<String, TypeRef>) -> Option<TypeRef> {
         if let ExprKind::Call { func, .. } = &expr.kind {
-            if expr.id.is_set() {
-                if let Some(rt @ ResolvedType::Func { .. }) = self.resolved_types_buf.borrow().get(&expr.id) {
-                    if let Some(at) = self.call_return_decl_span.borrow().get(&expr.id) {
-                        if let Some(ty) = Self::callable_payload_type(rt, *at) {
-                            return Some(ty);
-                        }
-                    }
-                }
+            if let Some(ty) = self.resolved_callable_result(expr) {
+                return Some(ty);
             }
             if matches!(func.kind, ExprKind::Call { .. }) {
                 if let Some(inner) = self.fn_slot_value_type(func, scope) {
@@ -29388,6 +29378,14 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         self.infer_expr_type(expr, scope)
+    }
+
+    fn resolved_callable_result(&self, expr: &Expr) -> Option<TypeRef> {
+        let types = self.resolved_types_buf.borrow();
+        let rt @ ResolvedType::Func { .. } = types.get(&expr.id)? else { return None };
+        let span = self.call_return_decl_span.borrow().get(&expr.id)
+            .copied().unwrap_or(expr.span);
+        Self::callable_payload_type(rt, span)
     }
 
     fn typeref_is_func_compatible(&self, tr: &TypeRef) -> bool {
@@ -30401,10 +30399,9 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let Some(found_tr) = inferred else {
             // Registry 221.1 row 2659: a closure LITERAL at a position that is
-            // not a function type. `infer_expr_type` has no arm for it (№1409),
-            // so the value stopped here as `Unknown` and passed. A closure
-            // without an id is a stand-in (`trailing_closure`, D43): its slot
-            // has its own diagnostic, and one cause reads one way.
+            // not a function type. A closure whose signature is not yet known
+            // is still a callable value. A closure without an id is a stand-in
+            // (`trailing_closure`, D43), whose slot has its own diagnostic.
             if !self.typeref_is_func_compatible(expected) && expr.id.is_set() {
                 if let Some(ty) = self.closure_literal_fn_typeref(expr, scope) {
                     return Compat::Bad { found: typeref_display(&ty) };
@@ -31816,6 +31813,9 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         match &expr.kind {
+            ExprKind::ClosureFull(_) | ExprKind::ClosureLight { .. } => {
+                self.closure_literal_fn_typeref(expr, scope)
+            }
             ExprKind::Select { .. } => Some(TypeRef::Unit(expr.span)),
             ExprKind::Loop { .. } => {
                 let rt = self.resolved_types_buf.borrow().get(&expr.id).cloned()?;
@@ -32479,7 +32479,8 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                     }
                 }
-                let obj_tr = self.infer_expr_type(obj, scope)?;
+                let obj_tr = self.callable_container_type(obj)
+                    .or_else(|| self.infer_expr_type(obj, scope))?;
                 if let TypeRef::Named { path, generics, .. } = &obj_tr {
                     if path.as_slice() == ["<intrinsic-channel-pair>"] {
                         let endpoint = match name.as_str() {
@@ -32672,6 +32673,9 @@ impl<'a> TypeCheckCtx<'a> {
             // Plan 125.1 (Ф.2): never-returning builtins + user fns whose
             // return_type resolves to `Ty::Never` → propagate `never`.
             ExprKind::Call { func, args: outer_call_args, .. } => {
+                if let Some(ty) = self.resolved_callable_result(expr) {
+                    return Some(ty);
+                }
                 if let Some(pair) = self.intrinsic_channel_pair_type(expr, scope) {
                     return Some(pair);
                 }
@@ -33876,12 +33880,41 @@ impl<'a> TypeCheckCtx<'a> {
             locals.insert("@".to_string(), ty.clone());
         }
         let _decl = self.enter_file(f.span.file_id);
-        let result = self.infer_expr_type(body, &locals)?;
+        let result = self.infer_expr_type(body, &locals)
+            .or_else(|| self.forwarded_callable_result(body, &locals))?;
         let ty = subst_typeref(&result, &subst);
-        if is_unknown_type(&ty) || typeref_mentions_any(&ty, &fn_generic_scope(f)) {
+        // The free-call checker can instantiate a callable result using
+        // the same substitutions as a written return type.
+        let instantiable = f.receiver.is_none() && matches!(ty, TypeRef::Func { .. });
+        if is_unknown_type(&ty) || (!instantiable && typeref_mentions_any(&ty, &fn_generic_scope(f))) {
             return None;
         }
         Some(ty)
+    }
+
+    /// Follow a unique forwarding call before its body has been visited.
+    /// The normal call check handles overload selection and substitutions.
+    fn forwarded_callable_result(
+        &self,
+        body: &Expr,
+        locals: &HashMap<String, TypeRef>,
+    ) -> Option<TypeRef> {
+        let ExprKind::Call { func, args, trailing: None } = &body.kind else { return None };
+        let ExprKind::Ident(name) = &func.kind else { return None };
+        if locals.contains_key(name) {
+            return None;
+        }
+        let visible = self.visible_free_fns(func.span, name)?;
+        let [callee] = visible.as_slice() else { return None };
+        if !callee.generics.is_empty()
+            || crate::argbind::bind_call_args(&callee.params, args).is_err()
+            || !self.callable_result_stack.borrow_mut().insert(callee.span)
+        {
+            return None;
+        }
+        let result = callee.return_type.clone().or_else(|| self.expression_body_result(callee, None));
+        self.callable_result_stack.borrow_mut().remove(&callee.span);
+        result.filter(|ty| self.typeref_is_func_compatible(ty))
     }
 
     /// Plan 172.1.2 [M-172.1-U4-recv-infer]: resolve the DECLARED return type of an
@@ -44053,6 +44086,7 @@ struct InferredCalls {
 /// Plan 16: registry для capability enforcement.
 struct CapabilityCtx<'a> {
     inferred_calls: std::cell::RefCell<InferredCalls>,
+    resolved_types: Option<&'a HashMap<crate::ast::ExprId, ResolvedType>>,
     selected_callees: Option<&'a HashMap<crate::ast::ExprId, Span>>,
     declarations_by_span: HashMap<Span, &'a FnDecl>,
     bound_effect_rows: BoundEffectRows,
@@ -44391,6 +44425,7 @@ impl<'a> CapabilityCtx<'a> {
         }).collect();
         CapabilityCtx {
             inferred_calls: Default::default(),
+            resolved_types: None,
             sig, effect_decls, type_decls, operation_default_handlers,
             required_operation_markers: Default::default(),
             selected_callees: None,
@@ -46100,7 +46135,12 @@ impl<'a> CapabilityCtx<'a> {
     /// elements have the same statically known type.
     fn static_value_type(&self, expr: &Expr, state: &CapState) -> Option<TypeRef> {
         match &expr.kind {
-            ExprKind::Call { .. } => self.static_call_result_decl(expr, state),
+            ExprKind::Call { .. } => self.static_call_result_decl(expr, state).or_else(|| {
+                let rt @ ResolvedType::Func { .. } = self.resolved_types?.get(&expr.id)? else {
+                    return None;
+                };
+                TypeCheckCtx::callable_payload_type(rt, expr.span)
+            }),
             ExprKind::TurboFish { base, .. } => match &base.kind {
                 ExprKind::Call { .. } => self.static_call_result_decl(base, state),
                 _ => None,
