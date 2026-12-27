@@ -15,8 +15,8 @@ fn read_external_view(input []u8) -> Option[u8] {
 }
 
 fn read_shared(input []u8) -> () {
-    ro alias = read_alias(input)
-    ro view = read_external_view(input)
+    ro _byte = read_alias(input)
+    ro _external = read_external_view(input)
 }
 
 fn check_storage(input []u8) -> () {
