@@ -1,0 +1,35 @@
+module detach_operation_handler.worker
+
+export type Counter effect {
+    fn direct() -> int
+    fn transit() -> int
+    fn quiet() -> int
+    fn blocked() -> int
+}
+
+fn start_orphan() Detach -> () {
+    detach {}
+}
+
+export fn counter() -> Effect[Counter] {
+    ro implementation = effect Counter {
+        direct() -> int {
+            detach {}
+            1
+        }
+        transit() -> int {
+            start_orphan()
+            2
+        }
+        quiet() -> int => 3
+        blocked() -> int {
+            forbid Detach {
+                start_orphan()
+            }
+            4
+        }
+    }
+    return implementation
+}
+
+export fn through_worker() Counter -> int => Counter.transit()

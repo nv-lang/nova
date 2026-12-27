@@ -1,0 +1,23 @@
+module standalone.detach_operation_handler
+
+import ./worker.{Counter, counter, through_worker}
+
+fn install_without_call() -> () {
+    forbid Detach {
+        with Counter = counter() {}
+    }
+}
+
+test "one handler has distinct operation permissions across modules" {
+    install_without_call()
+    ro handler = counter()
+    with Counter = handler {
+        assert(Counter.direct() == 1)
+        assert(Counter.transit() == 2)
+        assert(through_worker() == 2)
+        forbid Detach {
+            assert(Counter.quiet() == 3)
+        }
+    }
+    runtime.drain_orphans()
+}

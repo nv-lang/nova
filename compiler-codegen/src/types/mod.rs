@@ -25,6 +25,7 @@ mod fiber_transfer;
 /// module doc for the full design/rationale.
 mod fail_reach;
 mod fail_handler;
+mod detach_operation;
 mod interrupt_handler; // №2357/№2358: `interrupt` type vs `with` type, code after an exit
 
 /// Registry 221.1 #895: a static type-set blanket called on a primitive — see
@@ -43907,6 +43908,7 @@ struct CapabilityCtx<'a> {
     /// merge-паттерн, что `TypeCheckCtx::build` (module.items + registry-only
     /// builtin-модули).
     type_decls: HashMap<String, &'a TypeDecl>,
+    detach_default_handlers: HashMap<String, &'a FnDecl>,
     /// D521: the literals whose omitted defaults are being walked, by id. A
     /// literal met again along the chain is a cycle (the type check reports
     /// it); a long finite chain is walked to its end.
@@ -43936,8 +43938,10 @@ impl<'a> crate::protocols::share_check::ShareQuery for CapShareQuery<'a> {
 /// name a mutable, non-`#share` binding" (fn params / block-scoped `let` /
 /// for-loop vars; see module-level capture-scan doc for the (documented,
 /// deliberate) V1 coverage limit — closures/match-arm binds are not tracked).
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct ScopeBinding {
+    detach_handler: detach_operation::HandlerValue,
+    detach_relay: Option<Span>,
     mutable: bool,
     ty: Option<TypeRef>,
     /// [M-detach-consume-escape-unchecked] (D415 §4 extension, Plan 173.3):
@@ -44051,13 +44055,12 @@ struct CapState {
     /// `realtime_active` — иначе вложенный `blocking` отвергался бы
     /// как «`blocking` внутри `realtime`».
     blocking_body_active: bool,
-    /// Plan 173 Ф.3 п.2 (D414 §2): True в effect-root контексте (тело
-    /// `test`-блока) — здесь эффект-требования сигнатуры не действуют
-    /// (у теста нет сигнатуры; он — корень, как `main` для скрипта).
-    /// `detach { }` в effect-root разрешён без объявления `Detach`
-    /// (дефолт-handler LogAndDrop — D50/D414 §2). Для обычной `fn`
-    /// остаётся `false` → `detach` требует `Detach` в сигнатуре.
+    /// A test body grants the static Detach permission (D414 §2).
+    /// Other unhandled effects still follow №2670.
     effect_root: bool,
+    /// Granted at a test root or by the current callable's declared row.
+    detach_allowed: bool,
+    detach_operations: detach_operation::Scope,
     /// Plan 173.3 (D415 §2): lexical scope stack for the spawn/parallel-for
     /// capture-check. Frames pushed on fn-param entry / block entry / for-loop
     /// var entry, popped on exit. `walk_block` is the single choke point for
@@ -44211,8 +44214,17 @@ impl<'a> CapabilityCtx<'a> {
                 }
             }
         }
+        let detach_default_handlers = module.items.iter().filter_map(|item| {
+            let Item::Fn(f) = item else { return None; };
+            let name = f.doc_attrs.iter().find_map(|attr| match attr {
+                DocAttr::DefaultHandler(name) => name.clone()
+                    .or_else(|| default_handler_infer_effect_name(&f.return_type)),
+                _ => None,
+            })?;
+            Some((name, f))
+        }).collect();
         CapabilityCtx {
-            sig, effect_decls, type_decls,
+            sig, effect_decls, type_decls, detach_default_handlers,
             selected_callees: None,
             declarations_by_span: sig.by_key.values().flatten()
                 .map(|entry| (entry.fn_decl.span, entry.fn_decl)).collect(),
@@ -44262,9 +44274,8 @@ impl<'a> CapabilityCtx<'a> {
                 }
                 Item::Test(t) => {
                     let mut state = CapState::default();
-                    // Plan 173 Ф.3 п.2: test-блок = effect-root (нет сигнатуры) —
-                    // `detach { }` разрешён без объявления `Detach` (дефолт LogAndDrop).
                     state.effect_root = true;
+                    state.detach_allowed = true;
                     if !file_forbidden.is_empty() {
                         state.forbidden_stack.push(file_forbidden.clone());
                     }
@@ -44336,7 +44347,9 @@ impl<'a> CapabilityCtx<'a> {
             TypeRef::Named { path, .. } => path.last().cloned(),
             _ => None,
         }));
+        let detach = std::mem::replace(&mut state.detach_allowed, state.declared_effects.contains("Detach"));
         walk(state);
+        state.detach_allowed = detach;
         state.effect_root = root;
         state.with_handler_stack = handlers;
         state.declared_effects = declared;
@@ -44346,7 +44359,7 @@ impl<'a> CapabilityCtx<'a> {
     fn walk_closure_full(&self, sb: &crate::ast::FnSigBody, state: &mut CapState, errors: &mut Vec<Diagnostic>) {
         let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
         for p in &sb.params {
-            frame.insert(p.name.clone(), ScopeBinding { mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+            frame.insert(p.name.clone(), ScopeBinding { detach_handler: Default::default(), detach_relay: None, mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
         }
         state.scopes.push(frame);
         self.with_closure_row(&sb.effects, state, |state| match &sb.body {
@@ -44368,6 +44381,7 @@ impl<'a> CapabilityCtx<'a> {
                 }
             }
         }
+        state.detach_allowed = state.declared_effects.contains("Detach");
         // Record this method's own receiver type name (`None` for a free
         // fn) — `value_receiver_types` reads it, `state.scopes` has no
         // entry for `self` (`SelfAccess` is its own AST node, not an
@@ -44386,7 +44400,7 @@ impl<'a> CapabilityCtx<'a> {
         // spawn/parallel-for capture-check can see a captured name bound in.
         let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
         for p in &f.params {
-            frame.insert(p.name.clone(), ScopeBinding { mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+            frame.insert(p.name.clone(), ScopeBinding { detach_handler: Default::default(), detach_relay: None, mutable: p.is_mut, ty: Some(p.ty.clone()), linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
         }
         state.scopes.push(frame);
         match &f.body {
@@ -44496,10 +44510,19 @@ impl<'a> CapabilityCtx<'a> {
                     Pattern::Ident { .. } => self.literal_field_rows(&d.value, state),
                     _ => None,
                 };
+                let (detach_handler, detach_relay) = match &d.pattern {
+                    Pattern::Ident { .. } if !d.mutable => (
+                        self.detach_handler_value(&d.value, state),
+                        self.detach_relay_value(&d.value, state),
+                    ),
+                    _ => (Default::default(), None),
+                };
                 if let Some(frame) = state.scopes.last_mut() {
                     for (i, (name, pat_mut, pat_consume)) in names.into_iter().enumerate() {
                         let elem_ty = elem_tys.as_ref().map(|v| v[i].clone()).or_else(|| ty.clone());
                         frame.insert(name, ScopeBinding {
+                            detach_handler: detach_handler.clone(),
+                            detach_relay,
                             mutable: d.mutable || pat_mut,
                             ty: elem_ty,
                             // №364: `consume lst = expr` (no static
@@ -44565,6 +44588,12 @@ impl<'a> CapabilityCtx<'a> {
     }
 
     fn walk_expr(&self, e: &Expr, state: &mut CapState, errors: &mut Vec<Diagnostic>) {
+        // A probe follows execution; a closure's definition does not run it.
+        if state.detach_operations.is_probing()
+            && matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_))
+        {
+            return;
+        }
         // D512 as amended by D521: an empty-brace candidate resolved to a
         // record omitted every default.
         if self.record_defaults.is_some()
@@ -44658,7 +44687,15 @@ impl<'a> CapabilityCtx<'a> {
                         self.check_handler_capture(&b.handler, state, errors);
                     }
                 }
+                let installed = state.detach_operations.handler_count();
+                for binding in bindings {
+                    if let Some(effect) = effect_name(&binding.effect) {
+                        let handler = self.detach_handler_value(&binding.handler, state);
+                        state.detach_operations.install(effect, handler);
+                    }
+                }
                 self.walk_block(body, state, errors);
+                state.detach_operations.uninstall_to(installed);
                 for _ in &pushed { state.with_handler_stack.pop(); }
             }
             ExprKind::Call { func, args, trailing } => {
@@ -44751,8 +44788,9 @@ impl<'a> CapabilityCtx<'a> {
                 }
                 self.walk_expr(func, state, errors);
                 for a in args { self.walk_expr(a.expr(), state, errors); }
-                if let Some(t) = trailing {
+                if let Some(t) = trailing.as_ref().filter(|_| !state.detach_operations.is_probing()) {
                     let cleanup = std::mem::take(&mut state.in_cleanup);
+                    let detach = std::mem::take(&mut state.detach_allowed);
                     match t {
                         crate::ast::Trailing::Block(b) => self.walk_block(b, state, errors),
                         crate::ast::Trailing::LegacyBlockWithParams(tb) => {
@@ -44760,6 +44798,7 @@ impl<'a> CapabilityCtx<'a> {
                         }
                         crate::ast::Trailing::Fn(sb) => self.walk_closure_full(sb, state, errors),
                     }
+                    state.detach_allowed = detach;
                     state.in_cleanup = cleanup;
                 }
             }
@@ -44804,7 +44843,7 @@ impl<'a> CapabilityCtx<'a> {
                 // invisible — no frame was ever pushed here).
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for (name, is_mut, is_consume) in pattern_capture_names(pattern) {
-                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+                    frame.insert(name, ScopeBinding { detach_handler: Default::default(), detach_relay: None, mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
                 }
                 state.scopes.push(frame);
                 if let Some(g) = guard { self.walk_expr(g, state, errors); }
@@ -44830,7 +44869,7 @@ impl<'a> CapabilityCtx<'a> {
                     // see them.
                     let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                     for (name, is_mut, is_consume) in pattern_capture_names(&arm.pattern) {
-                        frame.insert(name, ScopeBinding { mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+                        frame.insert(name, ScopeBinding { detach_handler: Default::default(), detach_relay: None, mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
                     }
                     state.scopes.push(frame);
                     if let Some(g) = &arm.guard { self.walk_expr(g, state, errors); }
@@ -44892,7 +44931,7 @@ impl<'a> CapabilityCtx<'a> {
                 // Registry 221.1 (129b): lambda params shadow same-named globals.
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for p in params {
-                    frame.insert(p.name.clone(), ScopeBinding { mutable: false, ty: p.ty.clone(), linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+                    frame.insert(p.name.clone(), ScopeBinding { detach_handler: Default::default(), detach_relay: None, mutable: false, ty: p.ty.clone(), linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
                 }
                 state.scopes.push(frame);
                 self.with_closure_row(effects, state, |state| self.walk_expr(body, state, errors));
@@ -44906,14 +44945,18 @@ impl<'a> CapabilityCtx<'a> {
             ExprKind::ClosureLight { params, body } => {
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for p in params {
-                    frame.insert(p.name.clone(), ScopeBinding { mutable: false, ty: None, linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+                    frame.insert(p.name.clone(), ScopeBinding { detach_handler: Default::default(), detach_relay: None, mutable: false, ty: None, linear_pattern: false, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
                 }
                 state.scopes.push(frame);
                 let cleanup = std::mem::take(&mut state.in_cleanup);
+                // An inferred closure has no Detach row and can escape
+                // the context in which it was created.
+                let detach = std::mem::take(&mut state.detach_allowed);
                 match body {
                     crate::ast::ClosureBody::Expr(e) => self.walk_expr(e, state, errors),
                     crate::ast::ClosureBody::Block(b) => self.walk_block(b, state, errors),
                 }
+                state.detach_allowed = detach;
                 state.in_cleanup = cleanup;
                 state.scopes.pop();
             }
@@ -44941,26 +44984,13 @@ impl<'a> CapabilityCtx<'a> {
                 if state.const_init {
                     self.const_init_concurrency_error("`detach`", e.span, errors);
                 }
-                // Plan 173 Ф.3 п.2 (D50 / D414 §2): `detach { }` требует эффект
-                // `Detach` в сигнатуре enclosing-`fn` (или замыкания с эффектами) —
-                // fire-and-forget задача переживает caller'а, это наблюдаемый
-                // capability. Разрешено без объявления когда: (a) effect-root
-                // (test-блок — нет сигнатуры), (b) ambient `with Detach = …`
-                // handler в scope (эффект уже погашен на месте). Тела
-                // handler-op-литералов (`effect X { op(){ detach … } }`) сюда не
-                // доходят — capability-walker их не обходит (эффект-полиморфны,
-                // погашаются на use-site handler'а; HOF-эффект-полиморфизм — вне
-                // периметра 173, см. хаб НЕ-цели).
-                if !state.effect_root
-                    && !state.declared_effects.contains("Detach")
-                    && !state.with_handler_stack.iter().any(|h| h == "Detach")
-                {
+                if !state.detach_operations.record_launch(state.forbids_detach()) {
+                    self.check_forbid_intersection("Detach", state, e.span, errors);
+                }
+                if !state.detach_operations.is_probing() && !state.detach_allowed {
                     errors.push(Diagnostic::new(
-                        "`detach { }` requires the `Detach` effect in the enclosing \
-                         function signature (D50): a detached task outlives its caller — \
-                         declare `Detach` (e.g. `fn f() Detach -> ()`), or install a \
-                         `with Detach = …` handler in scope. [E_DETACH_REQUIRES_EFFECT]"
-                            .to_string(),
+                        "[E_DETACH_REQUIRES_EFFECT] `detach { }` requires `Detach` in the \
+                         enclosing function's effect row (D50, D414 §2).".to_string(),
                         e.span,
                     ));
                 }
@@ -45024,7 +45054,7 @@ impl<'a> CapabilityCtx<'a> {
                 // local, not shared across siblings).
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for (name, is_mut, is_consume) in pattern_capture_names(pattern) {
-                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: elem_type.clone(), linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+                    frame.insert(name, ScopeBinding { detach_handler: Default::default(), detach_relay: None, mutable: is_mut, ty: elem_type.clone(), linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
                 }
                 state.scopes.push(frame);
                 self.check_capture_boundary(body, state, errors);
@@ -45041,7 +45071,7 @@ impl<'a> CapabilityCtx<'a> {
                 };
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for (name, is_mut, is_consume) in pattern_capture_names(pattern) {
-                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: elem_type.clone().or_else(|| inferred_elem.clone()), linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+                    frame.insert(name, ScopeBinding { detach_handler: Default::default(), detach_relay: None, mutable: is_mut, ty: elem_type.clone().or_else(|| inferred_elem.clone()), linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
                 }
                 state.scopes.push(frame);
                 for s in &body.stmts { self.walk_stmt(s, state, errors); }
@@ -45061,7 +45091,7 @@ impl<'a> CapabilityCtx<'a> {
                 // capturing it is checked.
                 let mut frame: HashMap<String, ScopeBinding> = HashMap::new();
                 for (name, is_mut, is_consume) in pattern_capture_names(pattern) {
-                    frame.insert(name, ScopeBinding { mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
+                    frame.insert(name, ScopeBinding { detach_handler: Default::default(), detach_relay: None, mutable: is_mut, ty: None, linear_pattern: is_consume, closure_free_vars: None, fn_value_effects: None, init_ty: None, init_field_rows: None });
                 }
                 state.scopes.push(frame);
                 if let Some(g) = guard { self.walk_expr(g, state, errors); }
@@ -45119,6 +45149,7 @@ impl<'a> CapabilityCtx<'a> {
     /// state'ом, не вызывая check'ов на собственном узле.
     fn check_capabilities_at(&self, e: &Expr, state: &CapState, errors: &mut Vec<Diagnostic>) {
         let ExprKind::Call { func, args, .. } = &e.kind else { return; };
+        self.check_detach_operation_relay(e, state, errors);
         // Registry 221.1 (plan 279 P31): an explicit METHOD-level turbofish
         // (`l.pick[int](3)`, `Lamp.make[int](3)`) parses as
         // `TurboFish{base: Member{obj, name}, type_args}` — the wrapper sits
@@ -45219,6 +45250,7 @@ impl<'a> CapabilityCtx<'a> {
         if path.len() == 2 {
             let head = &path[0];
             if self.effect_decls.contains_key(head) {
+                self.check_detach_operation(head, &path[1], e.span, state, errors);
                 self.check_forbid_intersection(head, state, e.span, errors);
                 if state.realtime_active && realtime_suspend_effect(head) {
                     errors.push(Diagnostic::new(
@@ -45620,24 +45652,29 @@ impl<'a> CapabilityCtx<'a> {
         None
     }
 
-    /// D530: the selected declaration's result, with statically bound rows.
-    /// A hidden result exposes its declared constraint, not its representation.
-    fn static_call_result_decl(&self, call: &Expr, state: &CapState) -> Option<TypeRef> {
+    fn static_callee_decl(&self, call: &Expr, state: &CapState) -> Option<&'a FnDecl> {
         let ExprKind::Call { func, args, .. } = &call.kind else { return None };
         let head = func.unwrap_turbofish();
         if matches!(&head.kind, ExprKind::Ident(name) if self.lookup_binding(name, state).is_some()) {
             return None;
         }
-        let fd = if let Some(span) = self.selected_callees.and_then(|selected| selected.get(&call.id)) {
-            *self.declarations_by_span.get(span)?
+        if let Some(span) = self.selected_callees.and_then(|selected| selected.get(&call.id)) {
+            self.declarations_by_span.get(span).copied()
         } else {
             let ExprKind::Ident(name) = &head.kind else { return None };
             let mut candidates = self.sig.bare_fn_decls(name, call.span)?.iter().copied()
                 .filter(|f| (!f.file_private || f.span.file_id == call.span.file_id)
                     && cap_call_arity_matches(f, args));
             let (Some(only), None) = (candidates.next(), candidates.next()) else { return None };
-            only
-        };
+            Some(only)
+        }
+    }
+
+    /// D530: the selected declaration's result, with statically bound rows.
+    /// A hidden result exposes its declared constraint, not its representation.
+    fn static_call_result_decl(&self, call: &Expr, state: &CapState) -> Option<TypeRef> {
+        let ExprKind::Call { func, args, .. } = &call.kind else { return None };
+        let fd = self.static_callee_decl(call, state)?;
         let result = self.sig.declared_method(fd).return_type.as_ref()?;
         let rows: HashSet<_> = fd.generics.iter().filter(|g| is_row_var(g))
             .map(|g| g.name.clone()).collect();
@@ -45992,19 +46029,31 @@ impl<'a> CapabilityCtx<'a> {
         span: Span,
         errors: &mut Vec<Diagnostic>,
     ) {
+        if state.detach_operations.is_probing() {
+            if effects.iter().any(|effect| effect_named(effect, "Detach")) {
+                state.detach_operations.record_launch(state.forbids_detach());
+            }
+            return;
+        }
         // Pure — всегда OK.
         if effects.is_empty() && state.forbidden_stack.is_empty() && !state.realtime_active {
             return;
         }
         let forbidden = state.union_forbidden();
+        fn checked_name(effect: &TypeRef) -> Option<&str> {
+            match effect {
+                TypeRef::Named { path, .. } => match path.last() {
+                    Some(name) if name == "Detach" => Some(name),
+                    _ => path.first().map(String::as_str),
+                },
+                _ => None,
+            }
+        }
         for (index, eff) in effects.iter().enumerate() {
-            let TypeRef::Named { path, .. } = eff else { continue; };
-            let Some(name) = path.first() else { continue; };
+            let Some(name) = checked_name(eff) else { continue; };
             // A function value can carry the same effect in its type and its
             // concrete implementation. These policy checks judge the name once.
-            if effects[..index].iter().any(|previous| {
-                matches!(previous, TypeRef::Named { path, .. } if path.first() == Some(name))
-            }) {
+            if effects[..index].iter().any(|previous| checked_name(previous) == Some(name)) {
                 continue;
             }
             // Forbid check.
@@ -46016,6 +46065,20 @@ impl<'a> CapabilityCtx<'a> {
                          to use `{}`, restructure to compute effect-free results inside \
                          and apply effects outside the sandbox.",
                         callee_label, name, name, name
+                    ),
+                    span,
+                ));
+            }
+            // Detach is a static permission in both modes. Keep walking
+            // the row so unrelated effects remain subject to №2670.
+            if name == "Detach"
+                && !forbidden.contains(name)
+                && !state.detach_allowed
+            {
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_DETACH_REQUIRES_EFFECT] call to `{callee_label}` requires `Detach` \
+                         in the enclosing function's effect row (D50, D414 §2)."
                     ),
                     span,
                 ));
@@ -46092,15 +46155,15 @@ impl<'a> CapabilityCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let strict = crate::strict_effects::strict_effects_enabled();
-        // №2670 (D414 §2, note of 2026-12-25): a test body is an effect root for
-        // `detach` only. A callee's effect with no handler around the call is
-        // noticed there too: a refusal under `--strict-effects`, a warning that
-        // `lints::lint_module` reports otherwise. The root exemption used to
-        // cover every transitive effect.
+        // Detach is checked independently in check_callee_effect_rows.
+        // In a test, other unhandled effects warn or fail under strict.
         let in_test = state.effect_root;
         for eff in callee_effects {
             let TypeRef::Named { path, .. } = eff else { continue; };
             let Some(name) = path.last() else { continue; };
+            if name == "Detach" {
+                continue;
+            }
             match crate::strict_effects::classify(name) {
                 crate::strict_effects::EffectClass::Control => continue,
                 crate::strict_effects::EffectClass::Marker => continue,

@@ -12,3 +12,28 @@ fn calls_leaf_directly_in_spawn() {
         }
     }
 }
+
+test "test root Detach still enforces the owner requirement" {
+    detach {
+        // nova:expect E_FIBER_UNSAFE_CALL -- an orphan can migrate to another OS thread
+        ro _r = abs(-1)
+    }
+}
+
+type OwnerProbe effect {
+    fn launch() -> ()
+}
+
+test "a handler operation cannot carry SameThread across detach" {
+    // nova:expect E_FIBER_UNSAFE_CALL -- the installed handler crosses the orphan boundary
+    with OwnerProbe = effect OwnerProbe {
+        launch() -> () {
+            detach {
+                // nova:expect E_FIBER_UNSAFE_CALL -- the handler's orphan can migrate
+                ro _r = abs(-1)
+            }
+        }
+    } {
+        OwnerProbe.launch()
+    }
+}

@@ -1,0 +1,47 @@
+module standalone.detach_permission_test
+
+import std.runtime.sync.{AtomicInt, CountDownLatch}
+import std.testing.handlers as th
+
+fn launch_detached(mut completed AtomicInt, gate CountDownLatch) Detach -> () {
+    detach {
+        gate.await()
+        ro _ = completed.fetch_add(1)
+    }
+}
+
+fn launch_empty() Detach -> () {
+    detach {}
+}
+
+fn wrap_launch() Detach -> () {
+    launch_empty()
+}
+
+test "test root permits direct and transitive Detach" {
+    mut completed = AtomicInt.new(0)
+    mut gate = CountDownLatch.new(1)
+    detach {
+        gate.await()
+        ro _ = completed.fetch_add(1)
+    }
+    launch_detached(completed, gate)
+    wrap_launch()
+    // Both orphan launches must return while their bodies wait for this signal.
+    assert(completed.load() == 0)
+    gate.count_down()
+    runtime.drain_orphans()
+    assert(completed.load() == 2)
+}
+
+
+fn launch_timed() Detach Time -> () {
+    detach {}
+}
+
+test "a handler supplies Time alongside the test root Detach permission" {
+    with Time = th.fixed_ms(0 as u64) {
+        launch_timed()
+    }
+    runtime.drain_orphans()
+}

@@ -438,6 +438,17 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
+        if matches!(&binding.effect, TypeRef::Named { path, .. }
+            if path.last().is_some_and(|name| name == "Detach"))
+        {
+            errors.push(Diagnostic::new(
+                "[E_DETACH_HANDLER_UNSUPPORTED] `with Detach` cannot install a handler: \
+                 `Detach` is a static permission (D50, D414 §2).".to_string(),
+                binding.handler.span,
+            ));
+            return;
+        }
+
         // A lambda and a literal keep their own D31/D87 diagnostics. The
         // typed `fn(p) body` written here is a lambda too: code generation
         // desugars a ClosureFull on this spot into a handler literal, as it
@@ -935,6 +946,14 @@ impl<'a> TypeCheckCtx<'a> {
         errors: &mut Vec<Diagnostic>,
     ) {
         let ExprKind::HandlerLit { effect_name, generics, methods } = &e.kind else { return };
+        if effect_name.last().is_some_and(|name| name == "Detach") {
+            errors.push(Diagnostic::new(
+                "[E_DETACH_HANDLER_UNSUPPORTED] `effect Detach` cannot construct a handler: \
+                 `Detach` is a static permission (D50, D414 §2).".to_string(),
+                e.span,
+            ));
+            return;
+        }
         if e.id.is_set() {
             self.handler_lit_effects.borrow_mut()
                 .insert(e.id, (effect_name.clone(), generics.clone()));
