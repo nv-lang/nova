@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.p2688_nested_static_receiver
+
+type Outer[T] value { ro value T }
+
+fn Outer[[]T].choose(value T) -> ro T => value
+fn Outer[[]T].choose(first str, second str) -> int => 43
+
+fn main() Io {
+    assert(Outer[Vec[int]].choose(7) == 7)
+    assert(Outer[[]str].choose("row") == "row")
+    println(Outer[[]int].choose(42))
+}

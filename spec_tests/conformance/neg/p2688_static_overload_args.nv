@@ -5,16 +5,16 @@ module neg.p2688_static_overload_args
 type Callback[E effects] fn() E -> int
 
 fn nested[E effects]() -> []Callback[E] {
-    // nova:expect E_NO_MATCHING_OVERLOAD
+    // nova:expect E_NO_MATCHING_OVERLOAD -- incompatible argument list, no callee selected
     []Callback[E].new(1, 2)
 }
 
 fn named() -> Vec[int] {
-    // nova:expect E_NO_MATCHING_OVERLOAD
+    // nova:expect E_NO_MATCHING_OVERLOAD -- incompatible argument list, no callee selected
     Vec[int].new(1, 2, 3, 4)
 }
 
 fn short() -> []int {
-    // nova:expect E_NO_MATCHING_OVERLOAD
+    // nova:expect E_NO_MATCHING_OVERLOAD -- incompatible argument list, no callee selected
     []int.new(1, 2)
 }

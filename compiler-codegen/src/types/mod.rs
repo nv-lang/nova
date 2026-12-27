@@ -2505,6 +2505,7 @@ fn check_module_impl(
     check_unsafe_context_in_module(
         module,
         &type_check_ctx.resolved_callees.borrow(),
+        type_check_ctx.generic_static_safety.take(),
         raw_ptr_ops::pointer_typed_exprs(&type_check_ctx.resolved_types_buf.borrow()),
         type_check_ctx.unsafe_gated_casts.borrow().clone(),
         &mut errors,
@@ -5285,6 +5286,7 @@ struct TypeCheckCtx<'a> {
     /// Registry 221.1 #1547: casts D54 allows only inside `unsafe { }` (`as_cast_rules.rs`),
     /// with their refusal -- judged by the unsafe pass, which knows the depth.
     unsafe_gated_casts: std::cell::RefCell<HashMap<crate::ast::ExprId, String>>,
+    generic_static_safety: std::cell::RefCell<HashMap<crate::ast::ExprId, GenericStaticSafety>>,
     /// Registry 221.1 #2055: callee spans of `E_GENERIC_CTOR_UNTYPED` calls. The unsafe
     /// pass runs after the statement walk and picks an overload of such a call by name
     /// and arg count alone; its `E_UNSAFE_CALL_REQUIRES_WRAP` on one of them is dropped.
@@ -6434,6 +6436,7 @@ impl<'a> TypeCheckCtx<'a> {
             coerce_sites_buf: std::cell::RefCell::new(HashMap::new()),
             coerce_probe_depth: std::cell::Cell::new(0),
             unsafe_gated_casts: std::cell::RefCell::new(HashMap::new()),
+            generic_static_safety: Default::default(),
             untyped_static_ctor_calls: std::cell::RefCell::new(HashSet::new()),
             module_values: const_names::collect_module_values(module),
             module_value_files: module.peer_files.iter().map(|p| (p.file_id, p.module_name.as_slice())).collect(),
@@ -24022,7 +24025,7 @@ impl<'a> TypeCheckCtx<'a> {
                             many if many.len() > 1 => {
                                 let mut applicable = many.iter().copied().filter(|f| {
                                     let Some(r) = &f.receiver else { return false };
-                                    let subst = build_recv_subst(r, &ty);
+                                    let subst = Self::generic_static_subst(r, &ty);
                                     self.overload_applicability_with_subst(
                                         f, args, gs, scope, Some(&subst), trailing.is_some(),
                                     ) == Some(true)
@@ -24034,6 +24037,10 @@ impl<'a> TypeCheckCtx<'a> {
                                             format!("[E_NO_MATCHING_OVERLOAD] no overload of `{receiver}.{name}` matches the given arguments"),
                                             func.span,
                                         ));
+                                        if call_id.is_set() {
+                                            self.generic_static_safety.borrow_mut()
+                                                .insert(call_id, GenericStaticSafety::Rejected);
+                                        }
                                         return;
                                     }
                                     _ => None,
@@ -24043,6 +24050,14 @@ impl<'a> TypeCheckCtx<'a> {
                         };
                         if let Some(callee) = chosen {
                             self.resolved_callees.borrow_mut().insert(call_id, callee.span);
+                            if call_id.is_set() {
+                                let safety = if callee.unsafe_attr {
+                                    GenericStaticSafety::Unsafe
+                                } else {
+                                    GenericStaticSafety::Safe
+                                };
+                                self.generic_static_safety.borrow_mut().insert(call_id, safety);
+                            }
                             if let Some((ret, _, _)) = Self::generic_static_result(
                                 callee, receiver, &type_args, obj.span,
                             ) {
@@ -34157,23 +34172,17 @@ impl<'a> TypeCheckCtx<'a> {
             generics: type_args.to_vec(),
             span,
         };
-        let mut subst: HashMap<String, TypeRef> = HashMap::new();
+        let mut subst = Self::generic_static_subst(recv, &recv_ty);
         subst.insert("Self".to_string(), recv_ty);
-        // Plan 196.5 Stage-B4: `carrier_names` — DECLARATION-order twin of the `subst`
-        // insertions below (the `HashMap` has no stable order; `node_substs` needs
-        // positional order for mono-manging, same rationale as `resolve_return_channel`'s
-        // `names`, 9684).
-        let mut carrier_names: Vec<String> = Vec::new();
-        for (i, g) in recv.generics.iter().enumerate() {
-            if let TypeRef::Named { path, generics, .. } = g {
-                if path.len() == 1 && generics.is_empty() {
-                    if let Some(ta) = type_args.get(i) {
-                        subst.insert(path[0].clone(), ta.clone());
-                        carrier_names.push(path[0].clone());
-                    }
-                }
+        // The channel needs the carrier names in declaration order.
+        let carrier_names = recv.generics.iter().filter_map(|generic| match generic {
+            TypeRef::Named { path, generics, .. }
+                if path.len() == 1 && generics.is_empty() && subst.contains_key(&path[0]) =>
+            {
+                Some(path[0].clone())
             }
-        }
+            _ => None,
+        }).collect();
         let out = crate::const_fn_trampoline::subst_type_ref_pub(ret, &subst);
         // Don't materialize a HALF-resolved type: a method-level generic (`[U]`) of `f`
         // left in the result after substitution would bind the local to an unresolved
@@ -34189,6 +34198,13 @@ impl<'a> TypeCheckCtx<'a> {
             return None;
         }
         Some((out, subst, carrier_names))
+    }
+
+    fn generic_static_subst(recv: &Receiver, ty: &TypeRef) -> HashMap<String, TypeRef> {
+        // The parser canonicalizes the declaration's named carrier slots.
+        // Match an explicit receiver using the same D239 spelling at every depth.
+        let ty = crate::const_fn_trampoline::canonicalize_array_to_vec(ty);
+        build_recv_subst(recv, &ty)
     }
 
     /// [реестр 221.1 №126, `[M-static-generic-method-path-call-p67-panic]`] Sibling of
@@ -70244,6 +70260,7 @@ fn fn_sig_has_raw_ptr(fd: &FnDecl) -> bool {
 pub(crate) fn check_unsafe_context_in_module(
     module: &crate::ast::Module,
     resolved_calls: &HashMap<crate::ast::ExprId, Span>,
+    generic_static_safety: HashMap<crate::ast::ExprId, GenericStaticSafety>,
     ptr_exprs: HashSet<crate::ast::ExprId>,
     unsafe_gated_casts: HashMap<crate::ast::ExprId, String>,
     errors: &mut Vec<Diagnostic>,
@@ -70436,6 +70453,7 @@ pub(crate) fn check_unsafe_context_in_module(
         unsafe_fns,
         unsafe_decl_spans,
         resolved_calls: resolved_calls.clone(),
+        generic_static_safety,
         safe_fn_names,
         unsafe_static_methods,
         fail_fns,
@@ -70509,7 +70527,17 @@ pub(crate) fn check_unsafe_context_in_module(
     }
 }
 
+/// D216 applies to the selected declaration. A rejected call has no callee,
+/// while a missing entry means this pass still needs its legacy fallback.
+#[derive(Clone, Copy)]
+pub(crate) enum GenericStaticSafety {
+    Safe,
+    Unsafe,
+    Rejected,
+}
+
 struct UnsafeCtx {
+    generic_static_safety: HashMap<crate::ast::ExprId, GenericStaticSafety>,
     depth: usize,
     /// Plan 118 A11 enforcement: names of #unsafe free-fns + #unsafe instance
     /// methods в текущем module. Call с этим именем outside unsafe context →
@@ -71027,7 +71055,12 @@ impl UnsafeCtx {
                 // outside the `depth == 0` gate — needed regardless of depth
                 // so the `depth > 0` (permitted) branch can mark the
                 // enclosing unsafe block used (E_UNSAFE_UNUSED, D216 §21).
-                let unsafe_callee_name: Option<String> = match &func.kind {
+                let checked_static = self.generic_static_safety.get(&e.id).copied();
+                let unsafe_callee_name = match &func.kind {
+                    _ if matches!(checked_static, Some(GenericStaticSafety::Unsafe)) => {
+                        call_callee_name(func.unwrap_turbofish())
+                    }
+                    _ if checked_static.is_some() => None,
                     // #1497: a free-fn call is judged by the unsafe FREE fns, channel-first (a resolved safe
                     // callee is safe whatever unsafe namesake exists); the name decides only on an empty channel.
                     ExprKind::Ident(fname) if self.unsafe_free_fns.contains(fname) => {
@@ -71125,41 +71158,9 @@ impl UnsafeCtx {
                         self.mark_unsafe_used();
                     }
                 }
-                // [M-d216-unsafe-map-single-file-gaps] fix (2026-07-17): precise
-                // per-overload resolution by ARG COUNT for generic-static/
-                // slice-sugar receivers — call shapes the syntactic
-                // `unsafe_callee_name` match above cannot reach. A generic-
-                // static receiver (`Vec[T].new(ptr, len)`) or the `[]T`
-                // slice-sugar spelling (`[]u8.new(ptr, len)`) parses to
-                // `Member{ obj: TurboFish{ base: Ident("Vec"), .. } |
-                // Path(["__array", elem]), name }` (`generic_static_receiver`'s
-                // doc / `callnorm.rs`'s `static_key` derivation), neither of
-                // which is a bare `Ident` receiver or a 2-segment `Path` — the
-                // two shapes the match above knows. Repro: `str @bytes()`'s
-                // `unsafe { []u8.new(@ptr, @byte_len()) }` (std/runtime/
-                // string/core.nv) resolves to `Vec[T].new(ptr *T, len int) ->
-                // ro Self`, an `unsafe fn` (std/collections/vec/core.nv) —
-                // nothing recognised the call, so the wrap was flagged
-                // E_UNSAFE_UNUSED even in a real whole-program compile.
-                //
-                // Deliberately NOT folded into the `unsafe_callee_name` match
-                // above by widening it to any `Member`/`Path` shape AND
-                // deliberately NOT using the checker's `resolved_callees`
-                // channel (tried first; empirically empty for THIS call shape
-                // — generic-static/slice-sugar ctor calls are arg-validated by
-                // a wholly separate, non-channel-writing path, `check_call_
-                // argbind`'s `Member{obj,..}` arm explicitly bails on a
-                // static/type receiver, see its own comment) — `Vec.new` has
-                // THREE arities sharing the same `(type, name)` key (0/1-arg
-                // ctor, the 2-arg unsafe VIEW ctor this repro calls, 3-arg
-                // owned ctor) occupying DISJOINT arg-count ranges ([0,1]/
-                // [2,2]/[3,3]), so resolving by this call's OWN positional arg
-                // count (`static_arities`) is unambiguous here — no re-
-                // guessing by name, no re-deriving argument TYPES (arity
-                // alone suffices to separate these three; a genuine same-arity
-                // ambiguity elsewhere just falls through to `None` below,
-                // same conservative behavior as an unresolvable call).
-                if unsafe_callee_name.is_none() {
+                // Keep the arity fallback for calls whose declaration the
+                // type checker could not decide, including older intrinsic paths.
+                if unsafe_callee_name.is_none() && checked_static.is_none() {
                     let resolved_unsafe = generic_static_receiver(func).and_then(|(tn, mn)| {
                         let candidates = self.static_arities.get(&(tn, mn))?;
                         let mut matches = candidates.iter().filter(|(req, max, _)| {
@@ -71245,7 +71246,7 @@ impl UnsafeCtx {
                 // gating for cross-module unsafe fns in general (that's a
                 // separate, larger fix to the collector, out of this
                 // session's scope).
-                if unsafe_callee_name.is_none() && self.depth > 0 {
+                if checked_static.is_none() && unsafe_callee_name.is_none() && self.depth > 0 {
                     // `RawMem.method(...)` — bare (`Path(["RawMem","method"])`,
                     // the common case per the Path-fix above) OR namespace-
                     // qualified via `import mod as ns` / D289 last-segment
@@ -71301,7 +71302,7 @@ impl UnsafeCtx {
                         errors.push(raw_ptr_ops::required(mname, e.span));
                     }
                 }
-                if unsafe_callee_name.is_none() && self.depth > 0 {
+                if checked_static.is_none() && unsafe_callee_name.is_none() && self.depth > 0 {
                     if let ExprKind::Member { name: mname, .. } = &func.kind {
                         if is_raw_pointer_intrinsic_method(mname) {
                             self.mark_unsafe_used();

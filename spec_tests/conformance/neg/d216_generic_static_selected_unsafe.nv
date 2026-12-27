@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_UNSAFE_CALL_REQUIRES_WRAP
+module neg.d216_generic_static_selected_unsafe
+
+type StaticChoice[T] value { ro value T }
+
+fn StaticChoice[T].choose(value T) -> int => 1
+unsafe fn StaticChoice[T].choose(value str) -> int => 2
+
+fn missing_wrap() -> int {
+    // nova:expect E_UNSAFE_CALL_REQUIRES_WRAP -- the string overload is unsafe
+    StaticChoice[int].choose("unsafe")
+}
+
+fn safe_call() -> int => StaticChoice[int].choose(42)
+
+fn rejected_with_unsafe_argument() -> int {
+    // nova:expect E_NO_MATCHING_OVERLOAD -- neither overload accepts two arguments
+    StaticChoice[int].choose(42,
+        // nova:expect E_UNSAFE_CALL_REQUIRES_WRAP -- the argument's call still needs a wrap
+        StaticChoice[int].choose("unsafe"))
+}

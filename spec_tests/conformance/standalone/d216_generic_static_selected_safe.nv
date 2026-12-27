@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.d216_generic_static_selected_safe
+
+type StaticChoice[T] value { ro value T }
+
+fn StaticChoice[T].choose(value T) -> int => 40
+unsafe fn StaticChoice[T].choose(value str) -> int => 2
+
+fn main() Io {
+    ro ordinary = StaticChoice[int].choose(42)
+    ro guarded = unsafe { StaticChoice[int].choose("unsafe") }
+    assert(ordinary == 40)
+    assert(guarded == 2)
+    println(ordinary + guarded)
+}
