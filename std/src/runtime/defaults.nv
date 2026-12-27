@@ -149,11 +149,31 @@ export fn i32 @compare(other Self) -> int =>
 export fn i64 @compare(other Self) -> int =>
     if @ < other { -1 } else if @ > other { 1 } else { 0 }
 
-// Floating point.
+/// IEEE 754 arithmetic equality, including equality of signed zeros.
+export fn f32 @equal(other Self) -> bool => @ == other
+export fn f64 @equal(other Self) -> bool => @ == other
+
+/// Hash the encoding with both signed zeros mapped to the same bits.
+export fn f32 @hash() -> u64 {
+    ro bits = @to_bits()
+    ro normalized = if (bits & 0x7FFFFFFF) == 0 { 0 as u32 } else { bits }
+    return normalized.hash()
+}
+
+// Unsigned keys place negative encodings first and reverse their bit order.
+fn float_order_key_32(bits u32) -> u32 =>
+    if (bits & 0x80000000) != 0 { ~bits } else { bits ^ 0x80000000 }
+
+fn float_order_key_64(bits u64) -> u64 =>
+    if (bits & 0x8000000000000000) != 0 { ~bits } else { bits ^ 0x8000000000000000 }
+
+/// IEEE 754 totalOrder over all f32 encodings.
 export fn f32 @compare(other Self) -> int =>
-    if @ < other { -1 } else if @ > other { 1 } else { 0 }
+    float_order_key_32(@to_bits()).compare(float_order_key_32(other.to_bits()))
+
+/// IEEE 754 totalOrder over all f64 encodings.
 export fn f64 @compare(other Self) -> int =>
-    if @ < other { -1 } else if @ > other { 1 } else { 0 }
+    float_order_key_64(@to_bits()).compare(float_order_key_64(other.to_bits()))
 
 // bool ordering — false < true (canonical Boolean order).
 export fn bool @compare(other Self) -> int => (@ as int) - (other as int)

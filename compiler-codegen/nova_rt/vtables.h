@@ -31,7 +31,6 @@
 
 #include <stdint.h>
 #include <stdbool.h>  /* bool — used by the standalone nova_bool fallback typedef below */
-#include <string.h>   /* memcpy — _vt_nova_f64_hash bit-pattern hash */
 
 #ifdef __cplusplus
 extern "C" {
@@ -184,11 +183,7 @@ static const NovaVtable_Comparable _vt_Comparable_nova_byte = {
 /* ---- nova_f64 ---- */
 /* IEEE 754: NaN != NaN, so eq возвращает false для NaN. */
 static inline uint64_t _vt_nova_f64_hash(const void* self) {
-    /* Bit-pattern hash (ignores NaN payload variation). */
-    uint64_t bits;
-    nova_f64 v = *(const nova_f64*)self;
-    memcpy(&bits, &v, sizeof(bits));
-    return bits;
+    return nova_f64_hash_bits(*(const nova_f64*)self);
 }
 static inline nova_bool _vt_nova_f64_eq(const void* self, const void* other) {
     return (*(const nova_f64*)self) == (*(const nova_f64*)other);
