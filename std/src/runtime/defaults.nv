@@ -8,6 +8,7 @@
 module runtime.defaults
 
 import std.internal.utf8.{utf8_encode_scalar}
+import std.runtime.numeric
 
 // ─── Numeric types ───
 
@@ -199,13 +200,81 @@ export fn i64 @min(other Self) -> Self => if @ < other { @ } else { other }
 
 export fn i64 @max(other Self) -> Self => if @ > other { @ } else { other }
 
-export fn f32 @min(other Self) -> Self => if @ < other { @ } else { other }
+/// Return the smaller operand with the signed-zero and NaN rules of D239.
+export fn f32 @min(other Self) -> Self {
+    ro left = @to_bits()
+    ro right = other.to_bits()
+    ro left_magnitude = left & 0x7FFFFFFF
+    ro right_magnitude = right & 0x7FFFFFFF
+    if left_magnitude > 0x7F800000 {
+        if right_magnitude > 0x7F800000 { @normalize_nan() } else { other }
+    } else if right_magnitude > 0x7F800000 {
+        @
+    } else if (left_magnitude | right_magnitude) == 0 {
+        f32.from_bits(left | right)
+    } else if @ < other {
+        @
+    } else {
+        other
+    }
+}
 
-export fn f32 @max(other Self) -> Self => if @ > other { @ } else { other }
+/// Return the larger operand with the signed-zero and NaN rules of D239.
+export fn f32 @max(other Self) -> Self {
+    ro left = @to_bits()
+    ro right = other.to_bits()
+    ro left_magnitude = left & 0x7FFFFFFF
+    ro right_magnitude = right & 0x7FFFFFFF
+    if left_magnitude > 0x7F800000 {
+        if right_magnitude > 0x7F800000 { @normalize_nan() } else { other }
+    } else if right_magnitude > 0x7F800000 {
+        @
+    } else if (left_magnitude | right_magnitude) == 0 {
+        f32.from_bits(left & right)
+    } else if @ > other {
+        @
+    } else {
+        other
+    }
+}
 
-export fn f64 @min(other Self) -> Self => if @ < other { @ } else { other }
+/// Return the smaller operand with the signed-zero and NaN rules of D239.
+export fn f64 @min(other Self) -> Self {
+    ro left = @to_bits()
+    ro right = other.to_bits()
+    ro left_magnitude = left & 0x7FFFFFFFFFFFFFFF
+    ro right_magnitude = right & 0x7FFFFFFFFFFFFFFF
+    if left_magnitude > 0x7FF0000000000000 {
+        if right_magnitude > 0x7FF0000000000000 { @normalize_nan() } else { other }
+    } else if right_magnitude > 0x7FF0000000000000 {
+        @
+    } else if (left_magnitude | right_magnitude) == 0 {
+        f64.from_bits(left | right)
+    } else if @ < other {
+        @
+    } else {
+        other
+    }
+}
 
-export fn f64 @max(other Self) -> Self => if @ > other { @ } else { other }
+/// Return the larger operand with the signed-zero and NaN rules of D239.
+export fn f64 @max(other Self) -> Self {
+    ro left = @to_bits()
+    ro right = other.to_bits()
+    ro left_magnitude = left & 0x7FFFFFFFFFFFFFFF
+    ro right_magnitude = right & 0x7FFFFFFFFFFFFFFF
+    if left_magnitude > 0x7FF0000000000000 {
+        if right_magnitude > 0x7FF0000000000000 { @normalize_nan() } else { other }
+    } else if right_magnitude > 0x7FF0000000000000 {
+        @
+    } else if (left_magnitude | right_magnitude) == 0 {
+        f64.from_bits(left & right)
+    } else if @ > other {
+        @
+    } else {
+        other
+    }
+}
 
 // clamp — restrict value to [lo, hi] range.
 // int @clamp is covered by the `fn[T Ints] T @clamp(lo T, hi T) -> T` blanket
