@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+module standalone.pos_d514_implicit_inputs
+
+fn identity(x T) -> ro T => x
+fn T @pass(other T) -> ro T => other
+fn main() Io -> () {
+    ro n = identity(42)
+    println("${n.pass(7)}")
+}

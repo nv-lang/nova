@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 1
+// EXPECT_STDOUT 0
+module standalone.pos_2689_option_effect_handler
+
+import std.runtime.sync.{AtomicInt}
+
+type Db effect { fn get() -> int }
+
+type Callback[E effects] fn() E -> int
+type Entry[E effects] value { ro key int; ro cb Callback[E] }
+type Methods[E effects] value { ro entries []Entry[E]; ro fallback Option[Callback[E]] }
+type Match[E effects] value { ro methods Methods[E] }
+type Router[E effects] value { ro result Option[Match[E]] }
+
+fn Methods[E effects] @find(key int) -> Option[Callback[E]] {
+    for entry in @entries {
+        if entry.key == key { return Some(entry.cb) }
+    }
+    None
+}
+
+fn Router[E effects] @dispatch(key int) E -> int {
+    match @result {
+        Some(found) => match found.methods.find(key) {
+            Some(cb) => cb()
+            None => 1
+        }
+        None => 0
+    }
+}
+
+fn main() Io {
+    mut calls = AtomicInt.new(0)
+    ro read Callback[Db] = fn() Db -> int {
+        ro _ = calls.fetch_add(1)
+        Db.get()
+    }
+    mut entries = []Entry[Db].new()
+    ro entry Entry[Db] = { key: 19, cb: read }
+    entries.push(entry)
+    ro methods Methods[Db] = { entries, fallback: None }
+    ro result Match[Db] = { methods }
+    ro router Router[Db] = { result: Some(result) }
+    ro empty Router[Db] = { result: None }
+    with Db = effect Db { get() -> int => 42 } {
+        ro hit = router.dispatch(19)
+        assert(hit == 42)
+        assert(calls.load() == 1)
+        ro wrong_key = router.dispatch(20)
+        assert(wrong_key == 1)
+        ro missing = empty.dispatch(19)
+        assert(missing == 0)
+        assert(calls.load() == 1)
+        println(hit)
+        println(wrong_key)
+        println(missing)
+    }
+}

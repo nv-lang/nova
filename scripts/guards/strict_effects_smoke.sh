@@ -65,6 +65,22 @@ check_fail_with_code() {
     fi
 }
 
+# №2670: the file must pass without the flag AND carry the code as a warning.
+check_warn_with_code() {
+    local file="$1"; local code="$2"
+    if ! "$NOVA_BIN" check "$file" >/tmp/strict_effects_smoke.out 2>&1; then
+        echo "FAIL  $file (no flag, expected PASS with $code as a warning, got FAIL)"
+        sed 's/^/      /' /tmp/strict_effects_smoke.out
+        fail_count=$((fail_count + 1))
+    elif grep -q "\[$code\]" /tmp/strict_effects_smoke.out; then
+        echo "PASS  $file (no flag, warning $code as expected)"
+        pass_count=$((pass_count + 1))
+    else
+        echo "FAIL  $file (no flag, expected the warning $code, got none)"
+        fail_count=$((fail_count + 1))
+    fi
+}
+
 for f in "$FIXTURES_DIR"/pos_*.nv; do
     check_pass "$f" "$f (no flag)"
     check_pass "$f" "$f (--strict-effects)" --strict-effects
@@ -101,6 +117,42 @@ check_fail_with_code "$FIXTURES_DIR/neg_effect_row_instantiation.nv" "E_UNDECLAR
 # in every literal form (D62). Controls: a pure default, an explicit value, a
 # declared effect.
 for f in "$FIXTURES_DIR"/neg_d521_*.nv; do
+    check_pass "$f" "$(basename "$f") (no flag)"
+    check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
+done
+# Registry 221.1 №2670: a test body notices the unhandled effect of a callee.
+for f in "$FIXTURES_DIR"/neg_2670_*.nv; do
+    check_pass "$f" "$(basename "$f") (no flag)"
+    check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
+done
+check_warn_with_code "$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+
+# No. 2689: dispatch through an optional handler preserves its effect row.
+check_pass "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "neg_2689_option_effect_handler.nv (no flag)"
+check_fail_with_code "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+
+# No. 2692: aliases preserve instantiated rows, while newtypes remain nominal.
+check_pass "$FIXTURES_DIR/alias_carrier_2692/positive/control.nv" "alias carrier with both effects handled" --strict-effects
+check_fail_with_code "$FIXTURES_DIR/alias_carrier_2692/negative/strict.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+check_fail_with_code "$FIXTURES_DIR/alias_carrier_2692/nominal/nominal.nv" "E7301"
+
+# No. 2693: the loop binding has the vector element's instantiated row.
+check_pass "$FIXTURES_DIR/neg_2693_vector_loop_row.nv" "vector loop row in warning mode"
+check_fail_with_code "$FIXTURES_DIR/neg_2693_vector_loop_row.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
+
+# Registry 221.1 №2654, D530 step A: a row variable of the callee is the
+# caller's obligation once the argument or the receiver instantiates it.
+# The same block, D530: the row a function value is known to have — through
+# a record field, the result of a call, a name bound from either — is read at
+# the call. Both halves share the `neg_2654_` prefix.
+for f in "$FIXTURES_DIR"/neg_2654_*.nv; do
+    check_pass "$f" "$(basename "$f") (no flag)"
+    check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
+done
+
+# Registry 221.1 №2657: a record literal whose row variable is not written is
+# not refused at the literal (D497 item 5); the obligation is the call's.
+for f in "$FIXTURES_DIR"/neg_2657_*.nv; do
     check_pass "$f" "$(basename "$f") (no flag)"
     check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
 done

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.pos_d530_protocol_inferred_row
+
+type Db effect { fn get() -> int }
+type Clock effect { fn tick() -> int }
+type Noise effect { fn sample() -> int }
+type Dispatch[E effects] protocol { @run() E -> int }
+type Task value { ro value int }
+
+#impl(Dispatch[Db Clock])
+fn Task @run() Db Clock -> int => @value + Db.get() + Clock.tick()
+
+fn Task @run(extra int) Noise -> int => extra
+
+fn call[E effects](task gen[Dispatch[E]]) E -> int => task.run()
+
+fn main() Io {
+    ro task = Task {value: 1}
+    with Db = effect Db { get() -> int => 40 }, Clock = effect Clock { tick() -> int => 1 } {
+        println(call(task))
+    }
+}

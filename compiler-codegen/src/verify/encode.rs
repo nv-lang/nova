@@ -166,6 +166,11 @@ pub fn encode_expr_with_ctx(e: &Expr, ctx: &EncodeCtx) -> Result<SmtTerm, Encodi
         ExprKind::HexBlobLit(_) => Err(EncodingError::Unsupported(
             "hex-blob literal `x\"…\"` / embed() is not encodable to SMT".into(),
         )),
+        // D483: the `p*.` deref postfix — pointer membership has no SMT
+        // sort; contracts over pointee members are out of scope.
+        ExprKind::PtrDeref { .. } => Err(EncodingError::Unsupported(
+            "the `p*.` deref postfix (D483) is not encodable to SMT".into(),
+        )),
         // Plan 33.3 Ф.11: float literals → FP sort.
         ExprKind::FloatLit(v) => Ok(SmtTerm::F64Lit(v.to_bits())),
         ExprKind::Ident(n) => Ok(SmtTerm::Var(n.clone())),

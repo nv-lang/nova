@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D483 §3: the deref postfix is ONE glued lexeme — `*.` with no whitespace
+// inside. `p* .field` (space between the star and the dot) is a syntax
+// error, not an alternative spelling.
+// EXPECT_COMPILE_ERROR E_POINTER_DEREF_SPELLING
+
+module neg.d483_spelling_space_before_dot_neg
+
+type Counter { n int }
+
+fn main() Io -> () {
+    mut c = Counter { n: 3 }
+    mut p = &c
+    // nova:expect E_POINTER_DEREF_SPELLING -- `p* .n` is not the deref postfix; glue the stars to the dot
+    p* .n = 1
+    println("n=${c.n}")
+}

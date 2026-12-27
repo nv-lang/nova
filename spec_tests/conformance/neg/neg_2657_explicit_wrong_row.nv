@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+//
+// Registry 221.1 №2657 (D497 item 5, conformance fixture, NEGATIVE).
+// The row variable is written and does not cover the value: the refusal
+// stays, with the written row in its text.
+module neg.neg_2657_explicit_wrong_row
+
+type Db effect {
+    fn load() -> int
+}
+
+type Time effect {
+    fn now() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Holder[E effects] value {
+    h fn(int) E -> int
+}
+
+fn build() -> int {
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- the annotation writes `Time`, and `timed` carries `Db`
+    ro b Holder[Time] = { h: timed }
+    0
+}

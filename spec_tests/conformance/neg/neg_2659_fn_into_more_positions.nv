@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+//
+// Registry 221.1 №2659 (conformance fixture, NEGATIVE).
+// The same value in the remaining positions: an element of a runtime pack,
+// a light closure, a method read as a value, the result of a factory, a
+// field of a record literal, and the result of a function declared `-> int`.
+module neg.neg_2659_fn_into_more_positions
+
+fn meta() -> int => 73
+fn take(x int) -> int => x
+fn sum(n int, ...rest []int) -> int {
+    mut t int = n
+    for v in rest {
+        t = t + v
+    }
+    t
+}
+type Counter value { n int }
+fn Counter @get() -> int => @n
+fn mkf() -> fn() -> int => meta
+type Rec value { n int }
+
+fn pack_element() -> int {
+    // nova:expect E7301 -- an element of the `...rest` pack of `int`
+    sum(1, meta)
+}
+
+fn light_closure() -> int {
+    // nova:expect E7301 -- a light closure is a function value
+    take(|| 73)
+}
+
+fn method_value() -> int {
+    ro c = Counter { n: 1 }
+    // nova:expect E7301 -- a method read off a value is a function value
+    take(c.get)
+}
+
+fn factory_result() -> int {
+    // nova:expect E7301 -- `mkf` declares a function as its result
+    take(mkf())
+}
+
+fn record_field() -> int {
+    // nova:expect E7301 -- a field declared `int`
+    ro r = Rec { n: meta }
+    r.n
+}
+
+// nova:expect E7301 -- the function declares `-> int` and returns a function value
+fn return_position() -> int => meta

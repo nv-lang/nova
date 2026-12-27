@@ -1,0 +1,40 @@
+// EXPECT_STDOUT local: 7 | 8 | 9
+// EXPECT_STDOUT callee: 7 | 8
+// EXPECT_STDOUT str: boom
+//
+// Registry 221.1 №2652: a handler literal of a generic effect did not see its
+// own type arguments. The parser read `effect Fail[int] { .. }` and dropped
+// `[int]`, so `fail(e)` typed `e` as the declaration's `E`: the checker
+// refused `interrupt e` against an `int` block (`E_INTERRUPT_WITH_TYPE`), and
+// a literal bound outside a `with` header got the erased `str` slot parameter
+// -- it printed 5 for 7, and `e + 1` did not compile in C. The arguments now
+// instantiate the operation parameters (D61 §11), in the checker and in the
+// code generator. A lambda written at the block was never affected: the
+// `with` header gives its parameter the type.
+module standalone.d61_handler_lit_generic_payload_pos
+
+fn run(h Effect[Fail[int]]) -> int {
+    with Fail[int] = h { throw 7; 0 }
+}
+
+fn main() Io {
+    // the literal is bound before the block: there is no `with` header to inherit from
+    ro local = effect Fail[int] { fail(e) -> never { interrupt e } }
+    ro a = with Fail[int] = local { throw 7; 0 }
+    // written at the block
+    ro b = with Fail[int] = effect Fail[int] { fail(e) -> never { interrupt e + 1 } } { throw 7; 0 }
+    // the parameter is an int in any expression of the operation
+    ro shifted = effect Fail[int] { fail(e) -> never { interrupt e * 2 - 5 } }
+    ro c = with Fail[int] = shifted { throw 7; 0 }
+    println("local: ${a} | ${b} | ${c}")
+
+    // the same two literals installed by a callee, over an `Effect[Fail[int]]` parameter
+    ro callee_e = effect Fail[int] { fail(e) -> never { interrupt e } }
+    ro callee_sum = effect Fail[int] { fail(e) -> never { interrupt e + 1 } }
+    println("callee: ${run(callee_e)} | ${run(callee_sum)}")
+
+    // a `str` argument: the parameter is a string, as before
+    ro text = effect Fail[str] { fail(e) -> never { interrupt e } }
+    ro d = with Fail[str] = text { throw "boom"; "" }
+    println("str: ${d}")
+}

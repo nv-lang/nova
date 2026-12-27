@@ -1367,6 +1367,7 @@ fn make_param(name: &str, ty: TypeRef) -> Param {
         ty,
         span: span_dummy(),
         is_variadic: false,
+        is_static_pack: false,
         default: None,
         consume: false,
         is_mut: false,
@@ -2710,6 +2711,7 @@ fn make_serde_method(
             ty: type_ref_named(generic_name),
             span: fn_span,
             is_variadic: false,
+            is_static_pack: false,
             default: None,
             consume: false,
             is_mut: true,
@@ -4820,6 +4822,7 @@ mod tests {
             runtime_sync_file: None,
             stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
+            static_pack_params: Default::default(),
         }
     }
 

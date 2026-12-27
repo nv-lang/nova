@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR forbidden by enclosing `forbid Db` block (D63)
+module neg.neg_d530_pack_dispatcher_missing_db
+
+type Db effect { fn load() -> int }
+type RouteTable[E effects] value { ro dispatch fn(int) E -> int }
+
+fn routes(funcs ...fn(int) E -> int) -> RouteTable[funcs.effects] {
+    ro dispatch = fn(id int) funcs.effects -> int {
+        for (i, f) in funcs {
+            if i == id { return f(id) }
+        }
+        -1
+    }
+    { dispatch }
+}
+
+fn users(id int) Db -> int => Db.load() + id
+fn serve[E effects](table RouteTable[E], id int) E -> int => table.dispatch(id)
+
+fn main() Io {
+    ro table = routes(users)
+    forbid Db {
+        println(serve(table, 0)) // nova:expect requires effect `Db`
+    }
+}

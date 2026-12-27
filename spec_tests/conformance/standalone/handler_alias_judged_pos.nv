@@ -1,0 +1,39 @@
+// EXPECT_STDOUT interrupt value type: 7 | block type: 7
+// EXPECT_STDOUT factory return: 8 | binding: 9
+//
+// Registry 221.1 №2666 (the four places a type alias is spelled beyond the
+// handler value): the type of an `interrupt` value, of the `with` block, of a
+// factory's return and of a `let` binding. For the first two the alias used
+// to be a false refusal (`E_INTERRUPT_WITH_TYPE`, `MyInt` against `int`); for
+// the last two the value reached the `with` refused as not `Effect[..]`, or
+// was not judged at all. Their negative twins:
+// `neg/handler_alias_judged_neg.nv`, `neg/handler_alias_interrupt_type_neg.nv`.
+
+module standalone.handler_alias_judged_pos
+
+type MyInt alias int
+type IntHandler alias Effect[Fail[int], int]
+
+fn make() -> IntHandler {
+    effect Fail[int] { fail(e) -> never { interrupt e + 1 } }
+}
+
+fn main() Io {
+    // 1. the type of an interrupt value: the literal's parameter is declared `MyInt`
+    ro lit = effect Fail[MyInt] { fail(e) -> never { interrupt e } }
+    ro a = with Fail[int] = lit { throw 7; 0 }
+    // 2. the type of the block: it yields a `MyInt`
+    ro b = with Fail[str] = |e| { interrupt 7 } {
+        throw "boom"
+        ro y MyInt = 7
+        y
+    }
+    println("interrupt value type: ${a} | block type: ${b}")
+
+    // 3. the factory's declared return type is the alias
+    ro c = with Fail[int] = make() { throw 7; 0 }
+    // 4. the binding's declared type is the alias
+    ro h IntHandler = effect Fail[int] { fail(e) -> never { interrupt e + 2 } }
+    ro d = with Fail[int] = h { throw 7; 0 }
+    println("factory return: ${c} | binding: ${d}")
+}

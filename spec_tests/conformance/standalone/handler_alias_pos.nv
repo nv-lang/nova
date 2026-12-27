@@ -1,0 +1,40 @@
+// EXPECT_STDOUT param: 7 | factory: 8
+// EXPECT_STDOUT binding: 9 | generic: 7
+// EXPECT_STDOUT payload alias: 7
+//
+// Registry 221.1 №2666 (D523 para 1): a handler value is judged through its
+// type alias -- `type IntHandler alias Effect[Fail[int], int]` is a handler of
+// `Fail[int]`, as a parameter, as a factory's result and behind a `let`. The
+// checker used to refuse the form as not `Effect[..]`. The payload type of a
+// literal is read through its alias too: `Fail[MyInt]`, `MyInt alias int`,
+// interrupts with an `int`.
+
+module standalone.handler_alias_pos
+
+type MyInt alias int
+type IntHandler alias Effect[Fail[int], int]
+type HandlerFor[T] alias Effect[Fail[T], T]
+
+fn take(h IntHandler) -> int {
+    with Fail[int] = h { throw 7; 0 }
+}
+
+fn make() -> IntHandler {
+    effect Fail[int] { fail(e) -> never { interrupt e + 1 } }
+}
+
+fn generic(h HandlerFor[int]) -> int {
+    with Fail[int] = h { throw 7; 0 }
+}
+
+fn main() Io {
+    ro plain = effect Fail[int] { fail(e) -> never { interrupt e } }
+    ro f = with Fail[int] = make() { throw 7; 0 }
+    println("param: ${take(plain)} | factory: ${f}")
+    ro bound IntHandler = effect Fail[int] { fail(e) -> never { interrupt e + 2 } }
+    ro b = with Fail[int] = bound { throw 7; 0 }
+    println("binding: ${b} | generic: ${generic(plain)}")
+    ro aliased = effect Fail[MyInt] { fail(e) -> never { interrupt e } }
+    ro p = with Fail[int] = aliased { throw 7; 0 }
+    println("payload alias: ${p}")
+}

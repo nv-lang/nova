@@ -8,6 +8,7 @@ pub mod ast;
 pub mod callnorm;
 pub mod chain_norm;
 pub mod check_pipeline;
+mod static_packs;
 pub mod codegen;
 pub mod const_fn_closure;
 pub mod const_fn_eval;

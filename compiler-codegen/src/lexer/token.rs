@@ -214,6 +214,14 @@ pub enum TokenKind {
     Plus,
     Minus,
     Star,
+    /// D483 §3: the deref-postfix lexeme — a series of N `*` immediately
+    /// followed by `.` (`*.`, `**.`, `***.`), no whitespace inside. The
+    /// lexer takes it WHOLE (owner clarification: «серия `*` длиной N, сразу
+    /// за ней `.`»; the lexeme is not "the token `*.`" — N varies), so
+    /// `p * .field` / `p* .field` stay parse errors instead of alternative
+    /// spellings. N stars = N pointer levels (§3a); the count is checked
+    /// against the receiver's type by the checker, not here.
+    StarDot(usize),
     Slash,
     Percent,
     Eq,
@@ -359,6 +367,7 @@ impl TokenKind {
             TokenKind::Plus => "`+`",
             TokenKind::Minus => "`-`",
             TokenKind::Star => "`*`",
+            TokenKind::StarDot(_) => "`*.`",
             TokenKind::Slash => "`/`",
             TokenKind::Percent => "`%`",
             TokenKind::Eq => "`=`",

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 39
+// EXPECT_STDOUT 10
+module standalone.pos_2690_mono_method_large_arg
+
+type Db effect { fn get() -> int }
+type Wide value { ro a int; ro b int; ro c int; ro d int }
+type Small value { ro a int }
+type Callback[E effects] fn() E -> int
+type Router[E effects] value { ro callback Callback[E] }
+
+fn Router[E effects] @dispatch(req Wide) E -> int =>
+    @callback() + req.a + req.b + req.c + req.d
+
+fn Router[E effects] @small(req Small) E -> int => @callback() + req.a
+fn plain(req Wide) -> int => req.a + req.b + req.c + req.d
+
+fn parse() -> Result[Wide, int] => Ok(Wide{a: 1, b: 2, c: 3, d: 4})
+
+fn route[E effects](router Router[E]) E -> int {
+    match parse() {
+        Ok(req) => router.dispatch(req)
+        Err(_) => 0
+    }
+}
+
+fn read() Db -> int => Db.get()
+
+fn main() Io {
+    ro router Router[Db] = { callback: read }
+    with Db = effect Db { get() -> int => 32 } {
+        println(route(router))
+        println(router.small(Small{a: 7}))
+    }
+    println(plain(Wide{a: 1, b: 2, c: 3, d: 4}))
+}

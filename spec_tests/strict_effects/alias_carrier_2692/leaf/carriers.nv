@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module leaf.carriers
+
+export type Db effect { fn get() -> int }
+export type Clock effect { fn tick() -> int }
+export type Hook2692[E effects] fn() E -> int
+export type Carrier2692[T, E effects] value { ro value T; ro handler Hook2692[E] }
+export type Alias2692[E effects, T] alias Carrier2692[T, E]
+export type Chain2692[T, E effects] alias Alias2692[E, T]
+
+export fn invoke2692[E effects](table Carrier2692[int, E]) E -> int => table.value + table.handler()
+fn load2692() Db Clock -> int => Db.get() + Clock.tick()
+fn pure2692() -> int => 40
+export fn table2692() -> Chain2692[int, Db Clock] {
+    ro carr Carrier2692[int, Db Clock] = {value: 2, handler: load2692}
+    carr
+}
+
+export fn empty2692() -> Chain2692[int, ()] {
+    ro carr Carrier2692[int, ()] = {value: 2, handler: pure2692}
+    carr
+}

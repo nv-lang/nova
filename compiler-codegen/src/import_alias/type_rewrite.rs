@@ -554,6 +554,8 @@ impl<'a> Rw<'a> {
             }
             ExprKind::TupleLit(xs) => self.exprs(xs),
             ExprKind::Member { obj, .. } => self.expr(obj),
+            // D483: the `p*.` deref place rewrites through its root.
+            ExprKind::PtrDeref { obj, .. } => self.expr(obj),
             ExprKind::Index { obj, index } => {
                 self.expr(obj);
                 self.expr(index);
@@ -715,8 +717,9 @@ impl<'a> Rw<'a> {
                 }
                 self.block(body);
             }
-            ExprKind::HandlerLit { effect_name, methods } => {
+            ExprKind::HandlerLit { effect_name, generics, methods } => {
                 self.type_path(effect_name, at);
+                self.tys(generics);
                 self.handler_methods(methods);
             }
             ExprKind::ProtocolLit { proto_name, methods } => {

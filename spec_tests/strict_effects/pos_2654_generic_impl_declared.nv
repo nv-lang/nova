@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_STDOUT 2
+//
+// Registry 221.1 №2654 (D530 step A, --strict-effects fixture, POSITIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// Must compile CLEAN both with and without --strict-effects, and run: a
+// caller that declares the instantiated row passes. Before D530 both functions
+// were refused by the name of the variable `E`, whatever the caller declared.
+// The second is checked only: a protocol value of this implementation is not
+// boxed at code generation, so it is not called.
+
+module strict_effects.pos_2654_generic_impl_declared
+
+type Routes[E effects] protocol {
+    @dispatch(id int) E -> int
+}
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type StaticRoutes[E effects] value {
+    ro f fn(int) E -> int
+}
+
+#impl(Routes[E])
+fn StaticRoutes @dispatch(id int) E -> int => @f(id)
+
+fn routes(n int) -> gen[Routes[Db]] {
+    ro t StaticRoutes[Db] = { f: timed }
+    t
+}
+
+fn via_impl() Db -> int {
+    routes(3).dispatch(2)
+}
+
+fn via_proto_param(r Routes[Db]) Db -> int {
+    r.dispatch(2)
+}
+
+fn main() Io -> () {
+    with Db = effect Db { load() -> int => 7 } {
+        println("${via_impl()}")
+    }
+}

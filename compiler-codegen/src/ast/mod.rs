@@ -113,6 +113,9 @@ pub struct Module {
     /// even where the file's own module declares an `f` too. Tail field, as
     /// `prelude_missing` above explains.
     pub import_alias_refs: std::collections::HashMap<Span, ImportAliasRef>,
+    /// D529: original named callable for each proven static parameter of a
+    /// compiler-generated function. D493 reads the declaration's proof.
+    pub static_pack_params: HashMap<Span, HashMap<String, Span>>,
 }
 
 /// A module's ordered items and the lazily built first-declaration index.
@@ -988,6 +991,8 @@ pub struct Param {
     /// Caller'ы могут передать N args (которые collected'ятся в []T)
     /// или `...arr` (spread в variadic position).
     pub is_variadic: bool,
+    /// D529: a template for individually typed trailing arguments.
+    pub is_static_pack: bool,
     /// Plan 46 (D102): значение по умолчанию `fn f(x int = expr)`.
     /// Default-выражение вычисляется **на месте вызова** (не def-time),
     /// может ссылаться на предшествующие параметры и module-level const.
@@ -3093,6 +3098,19 @@ pub enum ExprKind {
         obj: Box<Expr>,
         name: String,
     },
+    /// D483: the postfix deref place `p**.` — N stars peel N pointer levels
+    /// off `obj` (`*T` → T, `**T` → T). Produced ONLY by the parser's
+    /// `StarDot` postfix (the glued `*.`-lexeme), and only as the `obj` of
+    /// the `Member` node built on top of it: `p*.f` →
+    /// `Member { obj: PtrDeref { .. }, name: "f" }`, `p*.m()` →
+    /// `Call { func: Member { obj: PtrDeref { .. }, .. } }`. The star count
+    /// is checked against `obj`'s pointer depth at type-check
+    /// (`E_POINTER_DEREF_LEVEL_MISMATCH`); codegen emits the place as
+    /// `(*(*p))`, so the member access lowers to the ordinary C forms.
+    PtrDeref {
+        obj: Box<Expr>,
+        stars: usize,
+    },
     /// `arr[index]`
     Index {
         obj: Box<Expr>,
@@ -3286,6 +3304,10 @@ pub enum ExprKind {
     /// (Plan 97 Ф.3: keyword `handler` → `effect`).
     HandlerLit {
         effect_name: Vec<String>,
+        /// The type arguments written after the effect name: `effect Fail[int] { .. }`.
+        /// They instantiate the declaration for the operation parameters of
+        /// this literal (D61 §11). Empty when none are written.
+        generics: Vec<TypeRef>,
         methods: Vec<HandlerMethod>,
     },
     /// Plan 97 Ф.4 (D142): protocol-литерал в expression-position —
@@ -3564,6 +3586,7 @@ pub struct LambdaParam {
 /// требуется по арности, но не используется в теле».
 #[derive(Debug, Clone)]
 pub struct ClosureLightParam {
+    pub method_block: bool,
     /// Имя параметра. `"_"` — wildcard.
     pub name: String,
     pub span: Span,
@@ -3871,6 +3894,9 @@ pub fn addr_of_chain_root(mut k: &ExprKind) -> AddrChainRoot {
             }
             ExprKind::TurboFish { base, .. } => k = &base.kind,
             ExprKind::Unary { op: UnOp::Deref, operand } => k = &operand.kind,
+            // D483: the glued postfix deref is the same deref-link class as
+            // the explicit `(*p)` above — `&p*.field` roots in `p`.
+            ExprKind::PtrDeref { obj, .. } => k = &obj.kind,
             ExprKind::Index { .. } => return AddrChainRoot::IndexInChain,
             _ => return AddrChainRoot::Rvalue,
         }

@@ -127,6 +127,7 @@ pub struct Parser {
     /// чтобы `match foo() { Some(i) => ... }` не рассматривался как
     /// `foo()` с trailing-block'ом.
     no_trailing_block: bool,
+    static_pack_name: Option<String>,
     method_edits: Option<Vec<(usize, usize, &'static str)>>,
     /// Оригинальный текст для обратной выборки (используется в
     /// `.n.m`-positional-tuple-access, где Float-токен нужно
@@ -450,6 +451,7 @@ impl Parser {
             no_struct_lit_since: 0,
             iteration_vars: Vec::new(),
             no_trailing_block: false,
+            static_pack_name: None,
             attr_uses: Vec::new(),
             attr_equals: Vec::new(),
             attr_decl: None,
@@ -1011,6 +1013,7 @@ impl Parser {
             runtime_sync_file: None,
             stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
+            static_pack_params: Default::default(),
         })
     }
 
@@ -4544,6 +4547,9 @@ impl Parser {
         // Plan 14 Ф.6 (D69): variadic-параметр обязан быть последним.
         // Если variadic не на последней позиции — compile error.
         for (i, p) in params.iter().enumerate() {
+            if p.is_static_pack && i != params.len() - 1 {
+                return Err(Diagnostic::new("a static pack must be the last parameter (D529)", p.span));
+            }
             if p.is_variadic && i != params.len() - 1 {
                 return Err(Diagnostic::new(
                     format!("variadic-параметр `{}` должен быть последним в списке (D69)", p.name),
@@ -4557,7 +4563,7 @@ impl Parser {
         for p in &params {
             if p.default.is_some() {
                 seen_default = true;
-            } else if seen_default && !p.is_variadic {
+            } else if seen_default && !p.is_variadic && !p.is_static_pack {
                 return Err(Diagnostic::new(
                     format!(
                         "параметр `{}` без значения по умолчанию не может идти после \
@@ -4784,7 +4790,11 @@ impl Parser {
             let last_span = self.tokens[self.pos.saturating_sub(1)].span;
             (FnBody::External, last_span)
         } else {
-            let b = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_fn_body)?;
+            let pack = params.last().filter(|p| p.is_static_pack).map(|p| p.name.clone());
+            let saved = std::mem::replace(&mut self.static_pack_name, pack);
+            let body = self.with_value_params(params.iter().map(|p| p.name.as_str()), Self::parse_fn_body);
+            self.static_pack_name = saved;
+            let b = body?;
             let s = match &b {
                 FnBody::Expr(e) => e.span,
                 FnBody::Block(bk) => bk.span,
@@ -4853,6 +4863,64 @@ impl Parser {
             Some(ExclusiveContract { inputs, fresh })
         } else { None };
         self.finish_inputs(inputs, &mut fn_generics, receiver.as_ref())?;
+        // D514: an unbound D30 name in an input introduces a type parameter.
+        if let Some(recv) = &receiver {
+            let name = &recv.type_name;
+            if name.len() == 1
+                && name.as_bytes()[0].is_ascii_uppercase()
+                && !fn_generics.iter().any(|param| param.name == *name)
+            {
+                let mut param = GenericParam::unbounded(name.clone(), recv.span);
+                param.origin = crate::ast::GenericOrigin::Receiver;
+                fn_generics.push(param);
+            }
+        }
+        let mut input_names = Vec::new();
+        let mut input_effects = Vec::new();
+        for param in &params {
+            if param.is_static_pack {
+                let mut pack_names = Vec::new();
+                Self::collect_free_typevars(&param.ty, &mut pack_names);
+                if let Some((name, span)) = pack_names.into_iter().find(|(name, _)| {
+                    input_names.iter().any(|(input, _)| input == name)
+                        && !fn_generics.iter().any(|generic| &generic.name == name)
+                }) {
+                    return Err(Diagnostic::new(
+                        format!("static pack template cannot reuse implicit input parameter `{name}`; use `...{} []{name}` for a homogeneous tail (D529)", param.name),
+                        span,
+                    ));
+                }
+                continue;
+            }
+            Self::collect_free_typevars(&param.ty, &mut input_names);
+            if let TypeRef::Func { effects, .. } = &param.ty {
+                for effect in effects {
+                    Self::collect_free_typevars(effect, &mut input_effects);
+                }
+            }
+        }
+        if let Some(TypeRef::Func { effects, .. }) = return_type.as_ref() {
+            for effect in effects {
+                Self::collect_free_typevars(effect, &mut input_effects);
+                Self::collect_free_typevars(effect, &mut input_names);
+            }
+        }
+        for (name, span) in input_names {
+            let in_receiver = receiver.as_ref().is_some_and(|recv| {
+                recv.generics.iter().any(|arg| {
+                    matches!(arg, TypeRef::Named { path, .. } if path.as_slice() == [name.as_str()])
+                })
+            });
+            if name.len() == 1
+                && !in_receiver
+                && !fn_generics.iter().any(|param| param.name == name)
+            {
+                let mut param = GenericParam::unbounded(name, span);
+                param.origin = crate::ast::GenericOrigin::NamedInput;
+                param.effects_bound = input_effects.iter().any(|(name, _)| name == &param.name);
+                fn_generics.push(param);
+            }
+        }
         Ok(FnDecl {
             attr_uses: Vec::new(),
             return_isolated,
@@ -5149,6 +5217,13 @@ impl Parser {
                 has_readonly_prefix,
             ));
         }
+        let pack_span = self.eat(&TokenKind::DotDotDot).map(|token| token.span);
+        let is_static_pack = pack_span.is_some();
+        if let Some(span) = pack_span {
+            if is_variadic || inputs.is_none() {
+                return Err(Diagnostic::new("a static pack follows its parameter name in a function declaration (D529)", span));
+            }
+        }
         let ty = {
             let inner = match inputs {
                 Some(vars) if self.at_gen() => {
@@ -5200,7 +5275,7 @@ impl Parser {
         // пакет). Правило «default после required» проверяется в parse_fn
         // после сбора всех params (нужен весь список).
         let default = if matches!(self.peek().kind, TokenKind::Eq) {
-            if is_variadic {
+            if is_variadic || is_static_pack {
                 return Err(Diagnostic::new(
                     format!("variadic-параметр `{}` не может иметь значение по умолчанию (D102)", name),
                     self.peek().span,
@@ -5232,6 +5307,7 @@ impl Parser {
             ty: ty.clone(),
             span: name_span.merge(span_end),
             is_variadic,
+            is_static_pack,
             default,
             consume: is_consume,
             is_mut,
@@ -5553,7 +5629,7 @@ impl Parser {
 
         // Plan 15 (D72): generics в форме `[T]` или `[T Hashable]`.
         // Bound — protocol-тип, проверяется в type-checker'е на use-site.
-        let generics: Vec<GenericParam> = if matches!(self.peek().kind, TokenKind::LBracket) {
+        let mut generics: Vec<GenericParam> = if matches!(self.peek().kind, TokenKind::LBracket) {
             self.parse_generic_decl_params()?
         } else {
             Vec::new()
@@ -5944,6 +6020,37 @@ impl Parser {
             TokenKind::KwAlias => {
                 self.bump();
                 let ty = self.parse_type()?;
+                // D448: the effect row of a function alias can introduce
+                // its own effect parameters in source order.
+                if let TypeRef::Func { effects, .. } = &ty {
+                    for effect in effects {
+                        let TypeRef::Named { path, generics: args, span } = effect else {
+                            continue;
+                        };
+                        let [effect_name] = path.as_slice() else { continue; };
+                        if !args.is_empty()
+                            || effect_name.len() != 1
+                            || !effect_name.as_bytes()[0].is_ascii_uppercase()
+                            || generics.iter().any(|param| param.name == *effect_name)
+                        {
+                            continue;
+                        }
+                        generics.push(GenericParam {
+                            origin: crate::ast::GenericOrigin::List,
+                            name: effect_name.clone(),
+                            bounds: Vec::new(),
+                            default: None,
+                            consume_bound: false,
+                            span: *span,
+                            effects_bound: true,
+                            forbid: Vec::new(),
+                        });
+                    }
+                    if name == "gen" && !generics.is_empty() {
+                        return Err(Diagnostic::new(
+                            "[E_GEN_TYPE_NAME] `gen[...]` declares a generic parameter. Rename this type or alias and its uses to `Gen` (D30)", name_span));
+                    }
+                }
                 TypeDeclKind::Alias(ty)
             }
             // D406: `type Name enum A | B` — sum-type с явным enum маркером.
@@ -10690,6 +10797,26 @@ impl Parser {
             };
             self.bump();
             self.skip_newlines();
+            // D483 §3: `p * .field` / `p* .field` (lexed Star, Dot — the
+            // glued lexeme did not form) are NOT an alternative spelling of
+            // the deref postfix but a syntax error with its own diagnostic.
+            // A member name cannot begin a multiplication operand, and a
+            // leading-dot numeric literal does not exist in the language —
+            // only an Int/Float after the Dot keeps the old `unexpected '.'`
+            // shape (`x * .5`-style, D483 §3a's second safety net).
+            if matches!(self.peek().kind, TokenKind::Dot)
+                && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+            {
+                let op_span = self.tokens[self.pos - 1].span;
+                return Err(Diagnostic::new(
+                    "[E_POINTER_DEREF_SPELLING] the deref postfix is ONE glued lexeme \
+                     — a run of `*` immediately followed by `.` (`p*.field`, `p**.field`, \
+                     D483). `p * .field` / `p* .field` with whitespace inside are not \
+                     alternative spellings; glue the stars to the dot."
+                        .to_string(),
+                    op_span.merge(self.peek().span),
+                ));
+            }
             let right = self.parse_unary()?;
             let span = left.span.merge(right.span);
             left = Expr::new(
@@ -10983,6 +11110,17 @@ impl Parser {
                     span,
                 ))
             }
+            // D483 §3/§3a: the deref postfix `*.` is a POSTFIX form — it
+            // cannot start an expression (no receiver). Distinct from the
+            // retracted `*p` prefix above: the whole value is taken by
+            // `p.read()`, `p*.` only begins a member access.
+            TokenKind::StarDot(_) => Err(Diagnostic::new(
+                "[E_POINTER_DEREF_SPELLING] the deref postfix `*.` has no receiver \
+                 here (D483) — it follows the pointer expression it derefs: \
+                 `p*.member` (one star per pointer level)."
+                    .to_string(),
+                start,
+            )),
             _ => self.parse_postfix(),
         }
     }
@@ -11109,6 +11247,47 @@ impl Parser {
                         }, span);
                     }
                 }
+                TokenKind::StarDot(stars) => {
+                    // D483 §3/§3a: the whole-lexeme deref postfix — N glued
+                    // stars = N pointer levels off the receiver. The member
+                    // name follows immediately (Ident only; `p * .field` /
+                    // `p* .field` never reach here — those lexed Star, Dot
+                    // and die in the binary-operator path as a spelling
+                    // error). A method call is the ordinary `(`-continuation
+                    // of the Member (LParen arm below), so `p*.m(args)` and
+                    // `p*.field` share this path; the node built here is
+                    // `Member { obj: PtrDeref { .. } }`, and the checker
+                    // checks the star count against the receiver's depth.
+                    let tok = self.bump();
+                    if !matches!(self.peek().kind, TokenKind::Ident(_)) {
+                        return Err(Diagnostic::new(
+                            format!(
+                                "[E_POINTER_DEREF_SPELLING] expected a member name after the \
+                                 deref postfix `{}` (D483) — e.g. `p{}member`.",
+                                "*".repeat(stars) + ".",
+                                "*".repeat(stars)
+                            ),
+                            tok.span,
+                        ));
+                    }
+                    let (name, name_span) = self.parse_ident()?;
+                    let place_span = expr.span.merge(tok.span);
+                    let place = Expr::new(
+                        ExprKind::PtrDeref {
+                            obj: Box::new(expr),
+                            stars,
+                        },
+                        place_span,
+                    );
+                    let span = place.span.merge(name_span);
+                    expr = Expr::new(
+                        ExprKind::Member {
+                            obj: Box::new(place),
+                            name,
+                        },
+                        span,
+                    );
+                }
                 TokenKind::LBracket => {
                     // D38 turbofish: `Type[T1, T2].method(...)` или `func[T](args)`.
                     // Disambiguation: speculative parse `[...]` as type-args; если
@@ -11165,7 +11344,7 @@ impl Parser {
                 TokenKind::LParen => {
                     let direct = self.method_edits.is_some() && self.pos >= 2
                         && matches!(expr.kind, ExprKind::Member { .. })
-                        && matches!(self.tokens[self.pos - 2].kind, TokenKind::Dot)
+                        && matches!(self.tokens[self.pos - 2].kind, TokenKind::Dot | TokenKind::StarDot(_))
                         && matches!(self.tokens[self.pos - 1].kind, TokenKind::Ident(_));
                     let open = self.bump().span;
                     let mut args: Vec<CallArg> = Vec::new();
@@ -11196,7 +11375,14 @@ impl Parser {
                             let value = self.parse_call_arg_value()?;
                             args.push(CallArg::Named { name: arg_name, value });
                         } else {
-                            args.push(CallArg::Item(self.parse_call_arg_value()?));
+                            let value = self.parse_call_arg_value()?;
+                            if matches!(&value.kind, ExprKind::Ident(name) if Some(name) == self.static_pack_name.as_ref())
+                                && self.eat(&TokenKind::DotDotDot).is_some()
+                            {
+                                args.push(CallArg::Spread(value));
+                            } else {
+                                args.push(CallArg::Item(value));
+                            }
                         }
                         if self.eat(&TokenKind::Comma).is_some() {
                             self.skip_newlines();
@@ -12025,7 +12211,10 @@ impl Parser {
         use crate::ast::ClosureBody;
         let start = self.expect(&TokenKind::LBrace)?.span;
         self.skip_newlines();
-        let params = self.parse_closure_light_params()?;
+        let mut params = self.parse_closure_light_params()?;
+        for param in &mut params {
+            param.method_block = true;
+        }
         if params.is_empty() {
             return Err(Diagnostic::new("expected a method closure parameter", start));
         }
@@ -12125,7 +12314,7 @@ impl Parser {
                 self.peek().span,
             ));
         }
-        Ok(crate::ast::ClosureLightParam { name, span })
+        Ok(crate::ast::ClosureLightParam { name, span, method_block: false })
     }
 
     /// Эвристика «после имени параметра идёт тип»: первый токен,
@@ -13766,12 +13955,14 @@ impl Parser {
             self.bump();
             path.push(self.parse_ident()?.0);
         }
-        // Опциональные generic-параметры эффекта (Fail[Error], etc.)
-        // — парсим, но в bootstrap не используем (хранится в name path).
-        if matches!(self.peek().kind, TokenKind::LBracket) {
-            // Пропускаем generic-аргументы целиком
-            let _ = self.parse_type_args()?;
-        }
+        // Опциональные generic-параметры эффекта (Fail[Error], etc.).
+        // Хранятся в узле: они типизируют параметры операций литерала
+        // (`effect Fail[int] { fail(e) -> never { interrupt e } }` даёт `e: int`).
+        let generics = if matches!(self.peek().kind, TokenKind::LBracket) {
+            self.parse_type_args()?
+        } else {
+            Vec::new()
+        };
         self.expect(&TokenKind::LBrace)?;
         self.skip_newlines();
         let methods = self.parse_handler_methods()?;
@@ -13779,6 +13970,7 @@ impl Parser {
         Ok(Expr::new(
             ExprKind::HandlerLit {
                 effect_name: path,
+                generics,
                 methods,
             },
             start.merge(end),
@@ -15763,6 +15955,33 @@ mod tests {
             Ok(m) => m,
             Err(e) => panic!("parse error: {} (span {})", e.message, e.span),
         }
+    }
+
+    #[test]
+    fn d529_rejects_reuse_of_implicit_single_type_in_pack() {
+        let error = parse("fn example(first T, rest ...T) -> int => 0\n").unwrap_err();
+        assert!(error.message.contains("cannot reuse implicit input parameter `T`"));
+        let module = parse_or_panic("fn example(first T, ...rest []T) -> int => 0\n");
+        let Item::Fn(fun) = &module.items[0] else { panic!("expected function") };
+        assert_eq!(fun.generics.len(), 1);
+        assert!(fun.params[1].is_variadic);
+    }
+
+    #[test]
+    fn d529_preserves_explicit_effect_parameter_in_pack_template() {
+        let module = parse_or_panic(
+            "type Handler alias fn() E -> int\nfn shared[E effects](funcs ...Handler[E]) E -> int => 0\n",
+        );
+        let Item::Type(alias) = &module.items[0] else { panic!("expected alias") };
+        assert_eq!(alias.generics.len(), 1);
+        assert!(alias.generics[0].effects_bound);
+        let Item::Fn(fun) = &module.items[1] else { panic!("expected function") };
+        assert_eq!(fun.generics.len(), 1);
+        assert_eq!(fun.generics[0].name, "E");
+        assert!(fun.generics[0].effects_bound);
+        assert!(fun.params[0].is_static_pack);
+        assert!(!fun.params[0].is_variadic);
+        assert_eq!(crate::types::render_type_ref(&fun.params[0].ty), "Handler[E]");
     }
 
     #[test]

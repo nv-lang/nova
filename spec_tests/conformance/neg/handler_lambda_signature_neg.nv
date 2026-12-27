@@ -1,0 +1,32 @@
+// EXPECT_COMPILE_ERROR E_HANDLER_LAMBDA_SIGNATURE
+//
+// Registry 221.1 №2653 (D31): a lambda written as the handler is the effect's
+// one operation, and its parameters are that operation's. D31 names two
+// refusals that the checker did not hold: an effect with another number of
+// operations, and a parameter count of its own. The self-hosted compiler
+// refuses both (novac/fixtures/with_lambda/neg_4.nv); here `|a, b|` was
+// installed as `Fail`'s one-parameter `fail`, and `||` interrupted with a
+// value the operation never handed it. A typed lambda of another parameter
+// type is refused by the same rule. Each site is refused on its own line.
+
+module neg.handler_lambda_signature_neg
+
+type MyErr value { msg str, code int }
+type Db effect { fn query(q str) -> []str  fn exec(sql str) -> () }
+
+fn main() Io {
+    // nova:expect E_HANDLER_LAMBDA_SIGNATURE -- `fail(value E)` takes one parameter
+    ro a = with Fail[MyErr] = |e, extra| { interrupt 1 } { throw MyErr { msg: "m", code: 7 }; 0 }
+
+    // nova:expect E_HANDLER_LAMBDA_SIGNATURE -- ... and not zero
+    ro b = with Fail[MyErr] = || { interrupt 1 } { throw MyErr { msg: "m", code: 7 }; 0 }
+
+    // nova:expect E_HANDLER_LAMBDA_SIGNATURE -- the parameter is declared `int`, the operation says `str`
+    ro c = with Fail[str] = fn(e int) -> never { interrupt e } { throw "boom"; 0 }
+
+    // nova:expect E_HANDLER_LAMBDA_SIGNATURE -- `Db` has two operations: which one is the lambda?
+    ro d = with Db = |q| { interrupt 1 } {
+        ro rows = Db.query("select 1")
+        rows.len()
+    }
+}

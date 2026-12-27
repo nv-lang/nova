@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.neg_d530_pack_nonempty_to_empty_carrier
+
+type Carrier[E effects] value { ro callback fn() E -> int }
+type Alias[E effects] alias Carrier[E]
+
+fn build(funcs ...fn() E -> int) -> Alias[funcs.effects] {
+    ro callback = fn() funcs.effects -> int {
+        for f in funcs {
+            return f()
+        }
+        0
+    }
+    {callback}
+}
+
+fn direct(value Carrier[()]) -> int => value.callback()
+fn run(value Alias[()]) -> int => value.callback()
+type Db effect { fn get() -> int }
+fn timed() Db -> int => Db.get()
+
+fn main() Io {
+    with Db = effect Db { get() -> int => 42 } {
+        println(run(build(timed))) // nova:expect E7301 -- an alias cannot drop Db
+        println(direct(build(timed))) // nova:expect E7301 -- the underlying carrier cannot drop Db
+    }
+}

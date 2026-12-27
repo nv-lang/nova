@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D483 §2/§4.1: `p.method()` on a pointer is ALWAYS the pointer's own
+// method — a method of the pointee is reached only through `p*.method()`.
+// EXPECT_COMPILE_ERROR E_POINTER_AUTODEREF_REMOVED
+
+module neg.d483_autoderef_method_neg
+
+type Counter { n int }
+
+fn Counter mut @dec() -> int {
+    ro old = @n
+    @n = old - 1
+    old
+}
+
+fn main() Io -> () {
+    mut c = Counter { n: 3 }
+    ro p = &c
+    // nova:expect E_POINTER_AUTODEREF_REMOVED -- `p.dec()` is not a pointer primitive; write `p*.dec()`
+    ro before = p.dec()
+    println("before=${before}")
+}

@@ -5470,6 +5470,7 @@ struct JudgeCtx<'a> {
     targets: HashMap<ExprId, &'a FnDecl>,
     resolved: &'a HashMap<ExprId, Span>,
     by_span: HashMap<Span, &'a FnDecl>,
+    static_pack_params: &'a HashMap<Span, HashMap<String, Span>>,
     affine: HashSet<Span>,
     /// Calls whose resolved target requires `SameThread` with THESE actuals
     /// (D493 §3: «для вызываемого параметра требование зависит от
@@ -5893,6 +5894,16 @@ impl<'a> Judge<'a> {
             return d.ty.as_ref().and_then(|ty| {
                 slot_of_type(ty, self.cx.type_decls, &self.f.generics, "a reassigned binding")
             }).or_else(|| d.init.and_then(|e| self.resolved_fn_slot(e, "a reassigned binding")));
+        }
+        if d.is_param {
+            let frame = &self.cx.all[self.instance.frame];
+            if let Some(origin) = frame.fd
+                .and_then(|fd| self.cx.static_pack_params.get(&fd.span))
+                .and_then(|origins| origins.get(&d.name))
+                .and_then(|span| self.cx.by_span.get(span))
+            {
+                return Some(Row::Exact { marked: self.decl_marked(origin) });
+            }
         }
         if let Some(ty) = &d.ty {
             let what = if d.is_param {
@@ -7393,6 +7404,7 @@ pub fn check_exclusive(
         same_thread_decls: HashSet::new(),
         resolved,
         by_span,
+        static_pack_params: &module.static_pack_params,
         targets,
         affine,
         type_decls: &type_decls,

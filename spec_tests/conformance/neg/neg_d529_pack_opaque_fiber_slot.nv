@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module neg.neg_d529_pack_opaque_fiber_slot
+
+fn safe_call(f fn(int) forbid Exclusive SameThread MainThread -> int) -> int => f(40)
+
+fn through_pack(funcs ...fn(int) -> int) -> int {
+    for f in funcs {
+        return safe_call(f) // nova:expect E_FIBER_UNSAFE_ARG
+    }
+    0
+}
+
+fn opaque(f fn(int) -> int) -> int => through_pack(f)

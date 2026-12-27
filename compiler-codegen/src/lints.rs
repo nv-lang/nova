@@ -36,6 +36,14 @@ pub fn lint_module(m: &Module) -> Vec<LintWarning> {
     let effect_names = collect_effect_names(m);
     let protocol_names = collect_protocol_names(m);
 
+    // №2670 (D414 §2): a test body notices the unhandled effect of a callee.
+    // The type walk recorded these warnings for this module; lints run after it.
+    warnings.extend(
+        crate::strict_effects::take_test_root_warnings(&m.name)
+            .into_iter()
+            .map(|diag| LintWarning { rule: "test-unhandled-effect", diag }),
+    );
+
     // Plan 90.1 Ф.5: module-level suppress for W_VIEW_EXTEND_DETACH.
     let view_extend_suppressed = m.attrs.iter()
         .any(|a| matches!(a.kind, crate::ast::ModuleAttrKind::AllowViewExtendDetach));
@@ -1295,6 +1303,10 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
                 }
             }
         }
+        // D483: the `p*.` deref place collects through its root.
+        ExprKind::PtrDeref { obj, .. } => {
+            collect_expr(obj, out);
+        }
         ExprKind::Index { obj, index } => {
             collect_expr(obj, out);
             collect_expr(index, out);
@@ -1618,7 +1630,7 @@ fn collect_expr(e: &Expr, out: &mut HashSet<String>) {
         // Plan 97 Ф.4 (D142): protocol-литерал — collect-name walk
         // идентичен handler-литералу. Field name отличается (effect_name
         // / proto_name) — паттерн-биндинг через alias.
-        ExprKind::HandlerLit { effect_name, methods }
+        ExprKind::HandlerLit { effect_name, generics: _, methods }
         | ExprKind::ProtocolLit { proto_name: effect_name, methods } => {
             for seg in effect_name {
                 out.insert(seg.clone());
@@ -2746,6 +2758,8 @@ fn walk_expr_lints(e: &Expr, out: &mut Vec<LintWarning>) {
         }
         ExprKind::Unary { operand, .. } => walk_expr_lints(operand, out),
         ExprKind::Member { obj, .. } => walk_expr_lints(obj, out),
+        // D483: the `p*.` deref place walks through its root.
+        ExprKind::PtrDeref { obj, .. } => walk_expr_lints(obj, out),
         ExprKind::Index { obj, index } => {
             walk_expr_lints(obj, out); walk_expr_lints(index, out);
         }

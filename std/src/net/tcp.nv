@@ -342,7 +342,7 @@ export fn TcpStream mut @set_keepalive(on bool) Net { Net.set_keepalive(@, on) }
 /// deep copy; alias semantics — always `share()`.
 #stable(since: "0.1")
 export fn TcpStream @share() -> TcpStream {
-    @rc.fetch_add(1)
+    @rc*.fetch_add(1)
     share_copy(@handle, @rc)
 }
 
@@ -351,7 +351,7 @@ export fn TcpStream @share() -> TcpStream {
 /// release their share of ownership.
 #stable(since: "0.1")
 export fn TcpStream consume @close() Net {
-    if @rc.fetch_sub(1) == 1 {
+    if @rc*.fetch_sub(1) == 1 {
         Net.close_stream(@)
     }
     consume @
@@ -402,11 +402,11 @@ export fn TcpStream consume @cleanup(_outcome ScopeOutcome) Net -> () {
 /// not a race on the invariant we depend on.
 #stable(since: "0.1")
 export fn TcpStream consume @into_split() Net -> (TcpReadHalf, TcpWriteHalf) {
-    if @rc.load() != 1 {
+    if @rc*.load() != 1 {
         @close()
         panic("TcpStream.into_split(): stream has live share()-copies — split requires sole ownership (close the copies first)")
     }
-    @rc.fetch_sub(1)
+    @rc*.fetch_sub(1)
     ro h = @handle
     Net.mark_split(TcpStream.from_raw(h))
     consume @

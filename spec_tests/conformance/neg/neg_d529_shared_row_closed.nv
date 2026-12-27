@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+module neg.neg_d529_shared_row_closed
+type Db effect { fn get() -> int }
+type Clock effect { fn tick() -> int }
+type Handler alias fn() E -> int
+fn db() Db -> int => Db.get()
+fn clock() Clock -> int => Clock.tick()
+fn pure() -> int => 0
+fn shared[E effects](funcs ...Handler[E]) E -> int {
+    mut total = 0
+    for f in funcs { total += f() }
+    total
+}
+fn separate(funcs ...Handler[E]) funcs.effects -> int {
+    mut total = 0
+    for f in funcs { total += f() }
+    total
+}
+fn main() Io {
+    with Db = effect Db { get() -> int => 40 }, Clock = effect Clock { tick() -> int => 2 } {
+        println(shared[Db](pure, clock)) // nova:expect E_FN_EFFECT_ROW_MISSING -- explicit upper bound excludes Clock
+    }
+}

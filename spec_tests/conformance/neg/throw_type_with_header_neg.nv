@@ -1,0 +1,60 @@
+// EXPECT_COMPILE_ERROR E_THROW_TYPE_MISMATCH
+//
+// Registry 221.1 №2562 (D65 rule 2): a `throw` goes to the handler whose
+// payload it matches, and otherwise travels on as the function's own `Fail[E]`.
+// The checker read only a function's effect row, so in a function that names no
+// payload `with Fail[str] = h { throw 7; 0 }` passed in every handler form, and
+// the program died at run time with no handler for the `int`. A `throw` is
+// refused when it is for no header in force and not for the row; every handler
+// form is refused on the line of its `throw`. A value that is the row's, or an
+// outer header's, passes -- that is
+// `standalone/throw_type_with_header_pos.nv`.
+
+module neg.throw_type_with_header_neg
+
+type ThrownKind value { code int }
+type OtherKind value { at int }
+
+fn by_literal() -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH -- a handler literal on the spot
+    with Fail[str] = effect Fail[str] { fail(e) -> never { interrupt 0 } } { throw 7; 0 }
+}
+
+fn by_lambda() -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH -- a lambda on the spot
+    with Fail[str] = |e| { interrupt 0 } { throw 7; 0 }
+}
+
+fn by_typed_lambda() -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH -- a typed lambda on the spot
+    with Fail[str] = fn(e str) -> never { interrupt 0 } { throw 7; 0 }
+}
+
+fn for_neither(h Effect[Fail[str]]) Fail[int] -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH -- for neither the header's `str` nor the row's `int`: the row's refusal
+    with Fail[str] = h { throw true; 0 }
+}
+
+fn after_inner_block(h Effect[Fail[str]]) -> int {
+    with Fail[str] = h {
+        ro inner = with Fail[int] = |e| { interrupt e } { throw 5; 0 }
+        if inner > 0 {
+            // nova:expect E_THROW_TYPE_MISMATCH -- the inner block is closed: only the outer header's `str` is in force
+            throw 7
+        }
+        0
+    }
+}
+
+fn other_record(h Effect[Fail[ThrownKind]]) -> ThrownKind {
+    // nova:expect E_THROW_TYPE_MISMATCH -- the header names `ThrownKind`, an `OtherKind` is thrown
+    with Fail[ThrownKind] = h { throw OtherKind { at: 1 }; ThrownKind { code: 1 } }
+}
+
+fn main() Io {
+    // nova:expect E_THROW_TYPE_MISMATCH -- a value: the header names `str`, the block throws an `int`
+    ro a = with Fail[str] = effect Fail[str] { fail(e) -> never { interrupt 0 } } { throw 7; 0 }
+    ro h = effect Fail[str] { fail(e) -> never { interrupt 0 } }
+    println("unused ${a} ${by_lambda()} ${by_typed_lambda()} ${after_inner_block(h)}")
+    println("unused ${by_literal()} ${for_neither(h)} ${other_record(effect Fail[ThrownKind] { fail(e) -> never { interrupt e } })}")
+}

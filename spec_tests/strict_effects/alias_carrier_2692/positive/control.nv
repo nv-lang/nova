@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module positive.control
+
+import ../leaf.carriers.{Db, Clock, Chain2692 as Imported, invoke2692, table2692, empty2692}
+
+fn invoke_alias[E effects](table Imported[int, E]) E -> int => invoke2692(table)
+
+fn main() Io {
+    with Db = effect Db { get() -> int => 20 }, Clock = effect Clock { tick() -> int => 20 } {
+        ro inferred = table2692()
+        ro explicit Imported[int, Db Clock] = table2692()
+        println(invoke2692(table2692()))
+        println(invoke2692(inferred))
+        println(invoke_alias(explicit))
+    }
+    ro empty Imported[int, ()] = empty2692()
+    println(invoke2692(empty))
+}

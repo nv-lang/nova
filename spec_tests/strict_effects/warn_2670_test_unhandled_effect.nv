@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2670 (POSITIVE, warning): the same call as in
+// neg_2670_test_unhandled_effect.nv, without --strict-effects.
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT, as a warning.
+// EXPECT_COMPILE_WARNING E_UNDECLARED_TRANSITIVE_EFFECT
+module strict_effects.warn_2670_test_unhandled_effect
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+test "a callee's unhandled effect is a warning in a test body" {
+    assert(timed(1) == 1)
+}

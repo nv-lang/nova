@@ -1,0 +1,92 @@
+// EXPECT_STDOUT e = 7
+// EXPECT_STDOUT literal bound by the throw: 0 | lambda bound by the throw: 0
+// EXPECT_STDOUT typed lambda: 7 | value: 8
+// EXPECT_STDOUT idiom: caught
+// EXPECT_STDOUT nothing can fail: 1 | nothing can fail, the handler would read: 1
+// EXPECT_STDOUT record: record | named typed literal: 9
+// EXPECT_STDOUT interrupt e in a bare literal: 7
+// EXPECT_STDOUT row's own throw: 107 | inner typed header: 7
+// EXPECT_STDOUT callee's failure: parse failed | named literal that reads nothing: 0
+//
+// Registry 221.1 №2562 (D523 §2a, D65 rule 2), the other side of
+// `neg/bare_header_neg.nv`: a `with Fail` header that wrote no argument is
+// bound by the `throw`s that reach it in its block, and the parameter of its
+// handler takes their type. A handler that
+// reads nothing is lawful when nothing names the payload, and a failure that
+// comes from a called function is not read here (D25: the payload is
+// accessible under a bare header).
+
+module standalone.bare_header_pos
+
+type CleanupErr value { msg str }
+
+fn risky_cleanup() Fail[CleanupErr] -> () {
+    throw CleanupErr { msg: "cleanup failed" }
+}
+
+fn parse(s str) -> int {
+    // no written row: the callee's failure is not what binds a bare header
+    if s == "bad" {
+        throw "parse failed"
+    }
+    s.byte_len()
+}
+
+fn row_own_throw() Fail[int] -> int {
+    // a bare header takes the row's own throw too: it is bound by it
+    with Fail = effect Fail { fail(e) -> never { interrupt e + 100 } } { throw 7; 0 }
+}
+
+fn main() Io {
+    // 1. the block's `throw` binds the header: a literal written without an argument
+    ro a = with Fail = effect Fail { fail(e) -> never { println("e = ${e}"); interrupt 0 } } { throw 7; 0 }
+    // 2. an untyped lambda
+    ro b = with Fail = |e| { println("e = ${e}"); interrupt 0 } { throw 7; 0 }
+    println("literal bound by the throw: ${a} | lambda bound by the throw: ${b}")
+
+    // 3. a typed lambda of the bound type, and a value of it
+    ro h = effect Fail[int] { fail(e) -> never { interrupt e } }
+    ro c = with Fail = fn(e int) -> never { interrupt e } { throw 7; 0 }
+    ro d = with Fail = h { throw 8; 0 }
+    println("typed lambda: ${c} | value: ${d}")
+
+    // 4. nothing names the payload, and the handler reads nothing (the corpus idiom)
+    with Fail = effect Fail { fail(_msg) -> never { println("idiom: caught"); interrupt () } } {
+        risky_cleanup()
+    }
+    ro e = with Fail = effect Fail { fail(_msg) -> never { interrupt 1 } } { 1 }
+    // 5. nothing can reach the header: a handler that would read is lawful, the read is dead
+    ro s = with Fail = |e| { panic("escaped: ${e}") } { 1 }
+    println("nothing can fail: ${e} | nothing can fail, the handler would read: ${s}")
+
+    // 6. a record payload; a typed literal bound to a name
+    ro k = with Fail = effect Fail { fail(e) -> never { interrupt e } } { throw CleanupErr { msg: "record" }; CleanupErr { msg: "tail" } }
+    ro g = effect Fail[int] { fail(e) -> never { interrupt e } }
+    ro m = with Fail = g { throw 9; 0 }
+    println("record: ${k.msg} | named typed literal: ${m}")
+
+    // 7. a bare literal under a header that wrote its argument: `e` is that argument
+    ro n = with Fail[int] = effect Fail { fail(e) -> never { interrupt e } } { throw 7; 0 }
+    println("interrupt e in a bare literal: ${n}")
+
+    // 8. a nested typed header takes its own; the outer bare one is bound by what reaches it
+    ro o = with Fail = |e| { interrupt e } {
+        ro inner = with Fail[str] = |e| { interrupt 5 } { throw "own"; 0 }
+        if inner > 0 {
+            throw row_own_throw() - 100
+        }
+        0
+    }
+    println("row's own throw: ${row_own_throw()} | inner typed header: ${o}")
+
+
+    // 9. a failure that comes from a called function is not read: the D25 idiom stays
+    mut caught = ""
+    with Fail = effect Fail { fail(msg) -> never { caught = msg; interrupt () } } {
+        ro _ = parse("bad")
+    }
+    // 10. a literal bound to a name that reads nothing, under a header that wrote its argument
+    ro q = effect Fail { fail(_msg) -> never { interrupt 0 } }
+    ro t = with Fail[int] = q { throw 7; 0 }
+    println("callee's failure: ${caught} | named literal that reads nothing: ${t}")
+}

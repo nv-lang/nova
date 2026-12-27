@@ -92,6 +92,131 @@ pub fn alpha_rename(module: &mut Module) -> RebindTables {
     tables
 }
 
+pub(crate) enum PackMetadata {
+    Name,
+    Attribute(TypeRef, crate::types::StaticAttributeAccess),
+}
+
+pub(crate) enum PackMetadataError {
+    MissingDeclaration(crate::diag::Diagnostic),
+    MissingAttribute(Span, crate::diag::Diagnostic),
+    Other(crate::diag::Diagnostic),
+}
+
+impl PackMetadataError {
+    pub(crate) fn into_diagnostic(self) -> crate::diag::Diagnostic {
+        match self {
+            Self::MissingDeclaration(diag) | Self::MissingAttribute(_, diag) | Self::Other(diag) => diag,
+        }
+    }
+}
+
+impl From<crate::diag::Diagnostic> for PackMetadataError {
+    fn from(diag: crate::diag::Diagnostic) -> Self {
+        Self::Other(diag)
+    }
+}
+
+pub(crate) type PackMetadataResolver<'a> = dyn Fn(
+    &crate::types::StaticPackPosition,
+    PackMetadata,
+    Span,
+) -> Result<Expr, PackMetadataError> + 'a;
+
+type PackKeyEvaluator<'a> = dyn Fn(&Expr, &[String])
+    -> Result<crate::const_fn_eval::ConstValue, crate::diag::Diagnostic> + 'a;
+
+/// Prepare a concrete D529 body using the same lexical traversal as ordinary
+/// rebinding. A cloned iteration must not retain the template's expression IDs.
+pub(crate) fn specialize_pack_body(
+    template: &FnDecl,
+    signature: &mut crate::types::StaticPackSignature,
+    positions: &[crate::types::StaticPackPosition],
+    metadata: &PackMetadataResolver<'_>,
+    key: &PackKeyEvaluator<'_>,
+) -> Result<FnBody, Vec<crate::diag::Diagnostic>> {
+    let (pack, fixed) = template.params.split_last().expect("static pack parameter");
+    let mut body = template.body.clone();
+    let mut reserved = template.params.iter().map(|p| p.name.clone()).collect();
+    match &body {
+        FnBody::Expr(e) => collect_names_expr(e, &mut reserved),
+        FnBody::Block(b) => collect_names_block(b, &mut reserved),
+        FnBody::External => return Ok(body),
+    }
+    let mut tables = RebindTables::default();
+    let mut renamer = Renamer::new(&mut tables, reserved);
+    renamer.push_scope();
+    for p in &template.params {
+        renamer.declare_raw(&p.name);
+    }
+    let names = signature.params[fixed.len()..].iter_mut().map(|param| {
+        param.name = renamer.fresh(&param.name);
+        param.name.clone()
+    }).collect();
+    renamer.pack = Some(PackBody {
+        name: pack.name.clone(),
+        names,
+        runtime_params: fixed.iter().map(|param| param.name.clone()).collect(),
+        bindings: signature.bindings.clone(),
+        positions,
+        metadata,
+        loop_jumps: 0,
+        metadata_error_indices: HashMap::new(),
+        metadata_failures: 0,
+        errors: Vec::new(),
+    });
+    match &mut body {
+        FnBody::Expr(e) => renamer.expr(e),
+        FnBody::Block(b) => {
+            b.stmts.retain_mut(|stmt| {
+                if let Stmt::Expr(expr) = stmt {
+                    if renamer.check_pack_unique(expr, key) {
+                        return false;
+                    }
+                }
+                renamer.stmt(stmt);
+                true
+            });
+            if let Some(tail) = &mut b.trailing {
+                if renamer.check_pack_unique(tail, key) {
+                    tail.kind = ExprKind::UnitLit;
+                } else {
+                    renamer.expr(tail);
+                }
+            }
+        }
+
+        FnBody::External => unreachable!(),
+    }
+    let errors = renamer.pack.take().unwrap().errors;
+    if errors.is_empty() { Ok(body) } else { Err(errors) }
+}
+
+struct PackBody<'a> {
+    name: String,
+    names: Vec<String>,
+    runtime_params: Vec<String>,
+    bindings: HashMap<String, TypeRef>,
+    positions: &'a [crate::types::StaticPackPosition],
+    metadata: &'a PackMetadataResolver<'a>,
+    loop_jumps: usize,
+    metadata_error_indices: HashMap<(usize, Option<Span>), usize>,
+    metadata_failures: usize,
+    errors: Vec<crate::diag::Diagnostic>,
+}
+
+fn pack_block(stmts: Vec<Stmt>, span: Span) -> Block {
+    Block { placement: None, stmts, trailing: None, span, is_unsafe: false }
+}
+
+fn pack_binding(pattern: Pattern, ty: Option<TypeRef>, value: Expr) -> Stmt {
+    let span = pattern.span();
+    Stmt::Let(LetDecl {
+        thread_storage: None, mutable: false, pattern, ty, value, span,
+        is_ghost: false, consume: false,
+    })
+}
+
 fn rename_item(item: &mut Item, tables: &mut RebindTables) {
     match item {
         Item::Fn(f) => {
@@ -184,6 +309,7 @@ fn rename_item(item: &mut Item, tables: &mut RebindTables) {
 /// One lexical scope.
 #[derive(Default)]
 struct Scope {
+    pack_element: Option<(String, String, usize)>,
     /// original base name → current active unique name for declarations made in
     /// THIS scope (inherited outer bindings are found by searching enclosing
     /// scopes).
@@ -212,6 +338,7 @@ struct Renamer<'t> {
     /// unique name by [`Renamer::declare`] — see there.
     nested_self_read: bool,
     tables: &'t mut RebindTables,
+    pack: Option<PackBody<'t>>,
 }
 
 impl<'t> Renamer<'t> {
@@ -222,6 +349,7 @@ impl<'t> Renamer<'t> {
             reserved,
             nested_self_read: false,
             tables,
+            pack: None,
         }
     }
 
@@ -374,10 +502,16 @@ impl<'t> Renamer<'t> {
     }
 
     fn stmt(&mut self, s: &mut Stmt) {
+        if let Some(pack) = &mut self.pack {
+            if matches!(s, Stmt::Break { .. } | Stmt::Continue(_)) {
+                pack.loop_jumps += 1;
+            }
+        }
         match s {
             Stmt::Let(d) => {
                 // R3: the RHS sees the PREVIOUS binding — rename it first.
                 self.expr(&mut d.value);
+                self.pack_substitute(d.ty.as_mut());
                 // [M-consume-rebind-nested-block-shadow]: a `consume x = expr`
                 // simple-ident rebind gets the enclosing-scope-aware path
                 // (see `declare_consume`); every other pattern shape keeps the
@@ -404,6 +538,7 @@ impl<'t> Renamer<'t> {
             }
             Stmt::Const(d) => {
                 self.expr(&mut d.value);
+                self.pack_substitute(d.ty.as_mut());
                 self.declare_raw(&d.name.clone());
             }
             Stmt::Expr(e) => self.expr(e),
@@ -525,7 +660,389 @@ impl<'t> Renamer<'t> {
 
     // ── expressions ───────────────────────────────────────────────────────
 
+    fn pack_substitute(&self, ty: Option<&mut TypeRef>) {
+        if let (Some(pack), Some(ty)) = (&self.pack, ty) {
+            *ty = crate::types::subst_typeref(ty, &pack.bindings);
+        }
+    }
+
+    fn pack_substitute_row(&self, row: &mut Vec<TypeRef>) {
+        if let Some(pack) = &self.pack {
+            *row = crate::types::splice_row(row, &pack.bindings);
+        }
+    }
+
+    fn pack_substitute_fn_sig(&self, sig: &mut FnSigBody) {
+        if self.pack.is_none() {
+            return;
+        }
+        for param in &mut sig.params {
+            self.pack_substitute(Some(&mut param.ty));
+        }
+        self.pack_substitute(sig.return_type.as_mut());
+        self.pack_substitute_row(&mut sig.effects);
+    }
+
+    fn reads_pack(&self, expr: &Expr) -> bool {
+        let (Some(pack), ExprKind::Ident(name)) = (&self.pack, &expr.kind) else {
+            return false;
+        };
+        name == &pack.name
+            && self.scopes.iter().enumerate().rev().find_map(|(depth, scope)| {
+                scope.map.get(name).map(|bound| depth == 0 && bound == name)
+            }) == Some(true)
+    }
+
+    fn pack_error(&mut self, message: &str, span: Span) {
+        self.pack.as_mut().unwrap().errors.push(crate::diag::Diagnostic::new(message, span));
+    }
+
+    fn pack_position(&self, receiver: &Expr) -> Option<usize> {
+        let ExprKind::Ident(name) = &receiver.kind else { return None };
+        let scope = self.scopes.iter().rev().find(|scope| scope.map.contains_key(name))?;
+        let (source, bound, position) = scope.pack_element.as_ref()?;
+        (source == name && scope.map.get(name) == Some(bound)).then_some(*position)
+    }
+
+    fn lower_pack_metadata(&mut self, expr: &mut Expr) -> bool {
+        use crate::types::StaticAttributeAccess as Access;
+        fn member<'a>(expr: &'a Expr, expected: &str) -> Option<&'a Expr> {
+            let ExprKind::Member { obj, name } = &expr.kind else { return None };
+            (name == expected).then_some(obj)
+        }
+        fn key(expr: &Expr) -> Option<TypeRef> {
+            fn path(expr: &Expr) -> Option<Vec<String>> {
+                match &expr.kind {
+                    ExprKind::Ident(name) => Some(vec![name.clone()]),
+                    ExprKind::Path(path) => Some(path.clone()),
+                    ExprKind::Member { obj, name } => {
+                        let mut path = path(obj)?;
+                        path.push(name.clone());
+                        Some(path)
+                    }
+                    _ => None,
+                }
+            }
+            Some(TypeRef::Named { path: path(expr)?, generics: Vec::new(), span: expr.span })
+        }
+
+        let request = if let Some(receiver) = member(expr, "name") {
+            self.pack_position(receiver).map(|pos| (pos, PackMetadata::Name))
+        } else if let Some((key_expr, attrs)) = expr.membership_operands() {
+            member(attrs, "attrs").and_then(|receiver| {
+                Some((self.pack_position(receiver)?, PackMetadata::Attribute(key(key_expr)?, Access::Presence)))
+            })
+        } else {
+            match &expr.kind {
+                ExprKind::Index { obj, index } => {
+                    let (attrs, access) = match member(obj, "required") {
+                        Some(attrs) => (attrs, Access::Required),
+                        None => (obj.as_ref(), Access::Optional),
+                    };
+                    member(attrs, "attrs").and_then(|receiver| {
+                        Some((self.pack_position(receiver)?, PackMetadata::Attribute(key(index)?, access)))
+                    })
+                }
+                ExprKind::Call { func, args, trailing: None } if args.is_empty() => {
+                    match &func.kind {
+                        ExprKind::TurboFish { base, type_args } if type_args.len() == 1 => {
+                            member(base, "all").and_then(|attrs| member(attrs, "attrs")).and_then(|receiver| {
+                                Some((self.pack_position(receiver)?,
+                                    PackMetadata::Attribute(type_args[0].clone(), Access::All)))
+                            })
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        };
+        let Some((position, mut request)) = request else { return false };
+        if let PackMetadata::Attribute(ty, _) = &mut request {
+            self.pack_substitute(Some(ty));
+        }
+        let pack = self.pack.as_mut().unwrap();
+        match (pack.metadata)(&pack.positions[position], request, expr.span) {
+            Ok(value) => *expr = value,
+            Err(error) => {
+                pack.metadata_failures += 1;
+                let (attribute, diagnostic) = match error {
+                    PackMetadataError::MissingDeclaration(diag) => (None, diag),
+                    PackMetadataError::MissingAttribute(decl, diag) => (Some(decl), diag),
+                    PackMetadataError::Other(diag) => {
+                        pack.errors.push(diag);
+                        expr.kind = ExprKind::UnitLit;
+                        return true;
+                    }
+                };
+                let index = pack.metadata_error_indices.entry((position, attribute)).or_insert_with(|| {
+                    let index = pack.errors.len();
+                    pack.errors.push(diagnostic);
+                    index
+                });
+                let diag = &mut pack.errors[*index];
+                if !diag.notes.iter().any(|note| note.span == Some(expr.span)) {
+                    diag.notes.push(crate::diag::Note {
+                        message: "metadata read here".into(), span: Some(expr.span),
+                    });
+                }
+                expr.kind = ExprKind::UnitLit;
+            }
+        }
+        true
+    }
+
+    fn check_pack_unique(&mut self, expr: &Expr, eval: &PackKeyEvaluator<'_>) -> bool {
+        use crate::const_fn_eval::ConstValue;
+        use crate::diag::Diagnostic;
+
+        fn key_type(value: &ConstValue) -> Option<String> {
+            match value {
+                ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Char(_) | ConstValue::Str(_) => {
+                    Some(value.type_name().into())
+                }
+                ConstValue::Variant(name, args) if args.is_empty() && name.starts_with('@') => {
+                    Some(name.rsplit_once(':')?.0.to_owned())
+                }
+                ConstValue::Tuple(values) => Some(format!(
+                    "({})", values.iter().map(key_type).collect::<Option<Vec<_>>>()?.join(","),
+                )),
+                _ => None,
+            }
+        }
+
+        let ExprKind::Call { func, args, trailing } = &expr.kind else { return false };
+        let ExprKind::Member { obj, name } = &func.kind else { return false };
+        if name != "require_unique" || !self.reads_pack(obj) {
+            return false;
+        }
+        let [CallArg::Item(closure)] = args.as_slice() else {
+            self.pack_error("require_unique requires a single parameterized block without call parentheses (D529)", expr.span);
+            return true;
+        };
+        let ExprKind::ClosureLight { params, body } = &closure.kind else {
+            self.pack_error("require_unique requires a parameterized block (D529)", closure.span);
+            return true;
+        };
+        let [param] = params.as_slice() else {
+            self.pack_error("require_unique requires exactly one position binding (D529)", closure.span);
+            return true;
+        };
+        if !param.method_block || param.name == "_" || trailing.is_some() {
+            self.pack_error("require_unique requires a named position in a block without call parentheses (D529)", closure.span);
+            return true;
+        }
+        let projection = match body {
+            ClosureBody::Expr(value) => value.as_ref().clone(),
+            ClosureBody::Block(block) => {
+                if block.is_unsafe || block.placement.is_some() || !block.stmts.iter().all(crate::const_fn_eval::pack_key_local) {
+                    self.pack_error("require_unique permits only immutable local key bindings (D529)", block.span);
+                    return true;
+                }
+                Expr::new(ExprKind::Block(block.clone()), block.span)
+            }
+        };
+        let pack = self.pack.as_ref().unwrap();
+        let positions = pack.positions;
+        let names = pack.names.clone();
+        let shared = pack.bindings.clone();
+        let mut seen = std::collections::HashMap::new();
+        let mut expected = None;
+        for (i, (name, pos)) in names.into_iter().zip(positions).enumerate() {
+            self.pack.as_mut().unwrap().bindings.extend(pos.bindings.clone());
+            self.push_scope();
+            self.scopes.last_mut().unwrap().map.insert(param.name.clone(), name.clone());
+            self.scopes.last_mut().unwrap().pack_element = Some((param.name.clone(), name, i));
+            let mut projected = projection.clone();
+            let pack = self.pack.as_ref().unwrap();
+            let before = (pack.errors.len(), pack.metadata_failures);
+            self.expr(&mut projected);
+            self.pop_scope();
+            let pack = self.pack.as_mut().unwrap();
+            pack.bindings = shared.clone();
+            if before != (pack.errors.len(), pack.metadata_failures) {
+                continue;
+            }
+
+            let value = match eval(&projected, &pack.runtime_params) {
+                Ok(value) => value,
+                Err(error) => {
+                    pack.errors.push(Diagnostic::new("[E_PACK_KEY_NOT_STATIC] cannot compute static pack key (D529)", pos.argument_span)
+                        .with_note_at(error.message, error.span));
+                    continue;
+                }
+            };
+            let Some(ty) = key_type(&value) else {
+                pack.errors.push(Diagnostic::new("[E_PACK_KEY_NOT_STATIC] unsupported static pack key type (D529)", pos.argument_span)
+                    .with_note_at("key computed here", projection.span));
+                continue;
+            };
+            if expected.get_or_insert_with(|| ty.clone()) != &ty {
+                pack.errors.push(Diagnostic::new("[E_PACK_KEY_TYPE] static pack keys must have one type (D529)", pos.argument_span)
+                    .with_note_at("key computed here", projection.span));
+                continue;
+            }
+            if let Some(&first) = seen.get(&value) {
+                let first_pos: &crate::types::StaticPackPosition = &positions[first];
+                let mut diag = Diagnostic::new(format!(
+                    "[E_PACK_KEY_DUPLICATE] duplicate static pack key at positions {} and {} (D529)", first + 1, i + 1,
+                ), pos.argument_span).with_note_at("first position supplied here", first_pos.argument_span);
+                for position in [first_pos, pos] {
+                    if let Some(decl) = &position.declaration {
+                        diag = diag.with_note_at("static element declared here", decl.span);
+                    }
+                }
+                pack.errors.push(diag);
+            } else {
+                seen.insert(value, i);
+            }
+        }
+        true
+    }
+
+    fn lower_pack_iteration(&mut self, expr: &mut Expr) -> bool {
+        let ExprKind::For { pattern, iter, body, elem_type, invariants, decreases, iter_consume } = &expr.kind
+        else { return false };
+        if !self.reads_pack(iter) {
+            return false;
+        }
+        let (index, element) = match pattern {
+            Pattern::Tuple(parts, _) if parts.len() == 2 => (Some(&parts[0]), &parts[1]),
+            Pattern::Ident { .. } | Pattern::Wildcard(_) => (None, pattern),
+            _ => {
+                self.pack_error("a static pack loop expects an element or an index and element (D529)", pattern.span());
+                return true;
+            }
+        };
+        if !invariants.is_empty() || decreases.is_some() || *iter_consume {
+            self.pack_error("contracts and consume iteration on static packs are not implemented (D529)", expr.span);
+            return true;
+        }
+
+        let span = expr.span;
+        let pack = self.pack.as_ref().unwrap();
+        let size = pack.names.len();
+        let jumps_before = pack.loop_jumps;
+        let position_bindings = pack.positions.iter().map(|pos| pos.bindings.clone()).collect::<Vec<_>>();
+        let names = pack.names.clone();
+        let shared = pack.bindings.clone();
+        if size == 0 {
+            expr.kind = ExprKind::Block(pack_block(Vec::new(), span));
+            return true;
+        }
+
+        // Every position has a separate checked scope and a literal index.
+        let mut cases = Vec::with_capacity(size);
+        for (i, (name, bindings)) in names.into_iter().zip(position_bindings).enumerate() {
+            let mut case = body.clone();
+            let mut prefix = Vec::new();
+            if let Some(index) = index {
+                let value = Expr::new(ExprKind::IntLit(i as i64), index.span());
+                match index {
+                    Pattern::Ident { name, is_mut: false, is_consume: false, span } => {
+                        prefix.push(Stmt::Const(ConstDecl {
+                            doc: None, doc_attrs: Vec::new(), is_export: false,
+                            name: name.clone(), ty: None, value, span: *span,
+                            file_private: false, is_lazy_ro: false,
+                        }));
+                    }
+                    Pattern::Wildcard(_) => {}
+                    _ => {
+                        self.pack_error("the static pack index is an immutable binding (D529)", index.span());
+                        return true;
+                    }
+                }
+            }
+            prefix.push(pack_binding(element.clone(), elem_type.clone(),
+                Expr::new(ExprKind::Ident(name), element.span())));
+            self.pack.as_mut().unwrap().bindings.extend(bindings);
+            self.push_scope();
+            for statement in &mut prefix {
+                self.stmt(statement);
+            }
+            if let Pattern::Ident { name, is_mut: false, is_consume: false, .. } = element {
+                let bound = self.resolve(name).unwrap();
+                self.scopes.last_mut().unwrap().pack_element = Some((name.clone(), bound, i));
+            }
+            self.block_in_current_scope(&mut case);
+            self.pop_scope();
+            self.pack.as_mut().unwrap().bindings = shared.clone();
+
+            prefix.append(&mut case.stmts);
+            case.stmts = prefix;
+
+            if let Some(trailing) = case.trailing.take() {
+                case.stmts.push(Stmt::Expr(*trailing));
+            }
+            cases.push(case);
+        }
+
+        if self.pack.as_ref().unwrap().loop_jumps == jumps_before {
+            let stmts = cases.into_iter().map(|case| {
+                Stmt::Expr(Expr::new(ExprKind::Block(case), span))
+            }).collect();
+            expr.kind = ExprKind::Block(pack_block(stmts, span));
+            return true;
+        }
+
+        // If a body can jump, keep the original loop target around the
+        // expanded scopes. The control value is just the ordinal.
+        let ordinal = self.fresh("__pack_ordinal");
+        let cases = cases.into_iter().enumerate().map(|(i, case)| {
+            let cond = Expr::new(ExprKind::Binary {
+                op: BinOp::Eq,
+                left: Box::new(Expr::new(ExprKind::Ident(ordinal.clone()), span)),
+                right: Box::new(Expr::new(ExprKind::IntLit(i as i64), span)),
+            }, span);
+            Stmt::Expr(Expr::new(ExprKind::If {
+                cond: Box::new(cond), then: case, else_: None,
+            }, span))
+        }).collect();
+        let int = |i| Box::new(Expr::new(ExprKind::IntLit(i), span));
+        expr.kind = ExprKind::For {
+            pattern: Pattern::Ident { name: ordinal, span, is_mut: false, is_consume: false },
+            iter: Box::new(Expr::new(ExprKind::Range {
+                start: Some(int(0)), end: Some(int(size as i64)), inclusive: false,
+            }, span)),
+            body: pack_block(cases, span),
+            elem_type: None, invariants: Vec::new(), decreases: None, iter_consume: false,
+        };
+        true
+    }
+
     fn expr(&mut self, e: &mut Expr) {
+        if self.pack.is_some() {
+            e.id = ExprId::UNSET;
+            if self.lower_pack_iteration(e) || self.lower_pack_metadata(e) {
+                return;
+            }
+            if let ExprKind::Call { args, .. } = &mut e.kind {
+                if args.iter().any(|arg| matches!(arg, CallArg::Spread(value) if self.reads_pack(value))) {
+                    let pack = self.pack.as_ref().unwrap();
+                    *args = std::mem::take(args).into_iter().flat_map(|arg| {
+                        if matches!(&arg, CallArg::Spread(value) if self.reads_pack(value)) {
+                            pack.names.iter().zip(pack.positions).map(|(name, position)| {
+                                CallArg::Item(Expr::new(ExprKind::Ident(name.clone()), position.argument_span))
+                            }).collect::<Vec<_>>()
+                        } else {
+                            vec![arg]
+                        }
+                    }).collect();
+                }
+            }
+            if self.reads_pack(e) {
+                self.pack_error("a static pack can only be iterated, measured or forwarded (D529)", e.span);
+                return;
+            }
+            if let ExprKind::Call { func, args, trailing: None } = &e.kind {
+                if let ExprKind::Member { obj, name } = &func.kind {
+                    if name == "len" && args.is_empty() && self.reads_pack(obj) {
+                        e.kind = ExprKind::IntLit(self.pack.as_ref().unwrap().names.len() as i64);
+                        return;
+                    }
+                }
+            }
+        }
         match &mut e.kind {
             ExprKind::Ident(name) => {
                 if let Some(u) = self.resolve(name) {
@@ -588,11 +1105,18 @@ impl<'t> Renamer<'t> {
                 }
             }
             ExprKind::Member { obj, .. } => self.expr(obj),
+            // D483: the `p*.` deref place renames through its root.
+            ExprKind::PtrDeref { obj, .. } => self.expr(obj),
             ExprKind::Index { obj, index } => {
                 self.expr(obj);
                 self.expr(index);
             }
-            ExprKind::TurboFish { base, .. } => self.expr(base),
+            ExprKind::TurboFish { base, type_args } => {
+                self.expr(base);
+                for ty in type_args {
+                    self.pack_substitute(Some(ty));
+                }
+            }
             ExprKind::Call { func, args, trailing } => {
                 self.expr(func);
                 for a in args {
@@ -610,7 +1134,10 @@ impl<'t> Renamer<'t> {
                 self.expr(a);
                 self.expr(b);
             }
-            ExprKind::As(x, _) | ExprKind::Is(x, _) => self.expr(x),
+            ExprKind::As(x, ty) | ExprKind::Is(x, ty) => {
+                self.expr(x);
+                self.pack_substitute(Some(ty));
+            }
             ExprKind::Binary { left, right, .. } => {
                 self.expr(left);
                 self.expr(right);
@@ -755,9 +1282,12 @@ impl<'t> Renamer<'t> {
             }
 
             // ── closures / anonymous functions: fresh param scope ──────────
-            ExprKind::Lambda { params, body, .. } => {
+            ExprKind::Lambda { params, body, effects, return_type } => {
+                self.pack_substitute_row(effects);
+                self.pack_substitute(return_type.as_mut());
                 self.push_scope();
-                for p in params.iter() {
+                for p in params {
+                    self.pack_substitute(p.ty.as_mut());
                     self.declare_raw(&p.name);
                 }
                 self.expr(body);
@@ -775,6 +1305,7 @@ impl<'t> Renamer<'t> {
                 self.pop_scope();
             }
             ExprKind::ClosureFull(sb) => {
+                self.pack_substitute_fn_sig(sb);
                 self.push_scope();
                 for p in sb.params.iter() {
                     self.declare_raw(&p.name);
@@ -856,6 +1387,7 @@ impl<'t> Renamer<'t> {
                 self.pop_scope();
             }
             Trailing::Fn(sb) => {
+                self.pack_substitute_fn_sig(sb);
                 self.push_scope();
                 for p in sb.params.iter() {
                     self.declare_raw(&p.name);
@@ -1044,6 +1576,8 @@ pub(crate) fn collect_names_expr(e: &Expr, out: &mut HashSet<String>) {
             }
         }
         ExprKind::Member { obj, .. } => collect_names_expr(obj, out),
+        // D483: the `p*.` deref place collects through its root.
+        ExprKind::PtrDeref { obj, .. } => collect_names_expr(obj, out),
         ExprKind::Index { obj, index } => {
             collect_names_expr(obj, out);
             collect_names_expr(index, out);

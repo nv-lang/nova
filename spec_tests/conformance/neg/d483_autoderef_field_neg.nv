@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// D483 §4.1: auto-deref through `.` is removed — `p.field` on a pointer
+// no longer reaches the pointee; the spelling is `p*.field`.
+// EXPECT_COMPILE_ERROR E_POINTER_AUTODEREF_REMOVED
+
+module neg.d483_autoderef_field_neg
+
+type Counter { n int }
+
+fn main() Io -> () {
+    mut c = Counter { n: 3 }
+    ro p = &c
+    // nova:expect E_POINTER_AUTODEREF_REMOVED -- auto-deref removed (D483); write `p*.n`
+    ro v = p.n
+    println("v=${v}")
+}

@@ -390,6 +390,11 @@ impl<'a> Analyzer<'a> {
                 }
                 self.walk_expr(cur, recv, scope, obj);
             }
+            // D483: the `p*.` deref place is a plain load through the root —
+            // non-allocating; walk the receiver.
+            ExprKind::PtrDeref { obj, .. } => {
+                self.walk_expr(cur, recv, scope, obj);
+            }
             ExprKind::Index { obj, index } => {
                 // A scalar-index element READ is non-allocating; a RANGE index
                 // is a slice → allocates a new view/buffer (F0 survey).
@@ -1335,6 +1340,7 @@ mod tests {
             ty: ty_named(ty),
             span: sp(),
             is_variadic: false,
+            is_static_pack: false,
             default: None,
             consume: false,
             is_mut: false,
@@ -1590,7 +1596,7 @@ mod tests {
                 pattern: Pattern::Ident { name: "f".to_string(), span: sp(), is_mut: false, is_consume: false },
                 ty: None,
                 value: e(ExprKind::ClosureLight {
-                    params: vec![ClosureLightParam { name: "x".to_string(), span: sp() }],
+                    params: vec![ClosureLightParam { name: "x".to_string(), span: sp(), method_block: false }],
                     body: ClosureBody::Expr(Box::new(ident("x"))),
                 }),
                 span: sp(),

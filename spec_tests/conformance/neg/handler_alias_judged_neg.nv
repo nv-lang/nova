@@ -1,0 +1,24 @@
+// EXPECT_COMPILE_ERROR E_EFFECT_NEVER_INTERRUPTS
+//
+// Registry 221.1 №2666: a factory's return type and a `let` binding's
+// declared type are read through a type alias. `type NoIrt alias
+// Effect[Fail[int]]` is `Effect[Fail[int]]`: it declares `never`, and a
+// literal that interrupts is refused by it (D87). Before the checker spelled
+// aliases, neither site was judged: the program compiled, and a `with` that
+// installed the binding yielded the interrupt value. The other side is
+// `standalone/handler_alias_judged_pos.nv`.
+
+module neg.handler_alias_judged_neg
+
+type NoIrt alias Effect[Fail[int]]
+
+fn make() -> NoIrt {
+// nova:expect E_EFFECT_NEVER_INTERRUPTS -- the alias declares `never`
+    effect Fail[int] { fail(e) -> never { interrupt e } }
+}
+
+fn main() Io {
+// nova:expect E_EFFECT_NEVER_INTERRUPTS -- the same for a binding
+    ro h NoIrt = effect Fail[int] { fail(e) -> never { interrupt e } }
+    ro v = with Fail[int] = h { throw 7; 0 }
+}
