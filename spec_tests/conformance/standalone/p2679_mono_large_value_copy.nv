@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT large value copies checked
+module standalone.p2679_mono_large_value_copy
+
+type Large value {
+    a int
+    b int
+    c int
+    d int
+    e int
+    f int
+}
+
+fn read(value Large) -> int => value.a + value.f
+
+fn forward[T](value Large, tag T, sink fn(Large) -> int) -> int {
+    ro copy = value
+    mut edited Large = value
+    edited.a = 99
+    assert(value.a == 17)
+    assert(sink(edited) == 102)
+    sink(copy) + sink(value)
+}
+
+fn return_copy[T](value Large, tag T) -> Large {
+    return value
+}
+
+fn main() Io {
+    ro input = Large { a: 17, b: 0, c: 0, d: 0, e: 0, f: 3 }
+    assert(forward(input, 0, read) == 40)
+    assert(forward(input, true, read) == 40)
+    assert(read(return_copy(input, 0)) == 20)
+    println("large value copies checked")
+}

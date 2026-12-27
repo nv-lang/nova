@@ -30594,20 +30594,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // the KEEP-status of its SOURCE template (`fn_decl`), so a recursive
         // generic free fn keeps a safepoint in every instantiation.
         self.emit_prologue_preempt_check(fn_decl);
-        // Register params in var_types with concrete C types
+        // The C signature carries the ABI pointer. Identifier emission
+        // already dereferences it through ref_params, so body consumers
+        // must see the concrete value type of that expression.
         let saved_var_types: Vec<(String, Option<String>)> = fn_decl.params.iter()
             .zip(&param_c_tys)
-            .enumerate()
-            .map(|(index, (p, ty))| {
-                // In-out expressions read the value after dereferencing. Keep
-                // the existing ABI view for automatically borrowed ro values.
-                let body_type = if self.free_fn_byref_flag(fn_decl, index) {
-                    format!("{ty}*")
-                } else {
-                    ty.clone()
-                };
-                (p.name.clone(), self.var_types.insert(p.name.clone(), body_type))
-            })
+            .map(|(p, ty)| (p.name.clone(), self.var_types.insert(p.name.clone(), ty.clone())))
             .collect();
         // [M-property-testing-rot]: expose the declared Nova TypeRefs of this
         // mono body's params so a NESTED generic call forwarding one of them
