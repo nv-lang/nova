@@ -45,6 +45,16 @@ NaN preservation and signed unit results for `signum`, sign-bit predicates,
 and lossless BE, LE and NE byte conversions.
 [D498](decisions/02-types.md#current-d498)
 
+### Scalar minimum and maximum
+
+For integers, `min` and `max` return the receiver on a tie. For `f32` and
+`f64`, both operand orders yield the same bits. Of opposite signed zeros,
+`min` returns `-0` and `max` returns `+0`. Two zeros of the same sign keep
+that sign. With exactly one NaN, both methods return the other operand
+bit for bit. Two NaNs yield the positive quiet NaN defined by D498. These
+rules cover quiet and signaling NaNs in constant evaluation and execution.
+[D239](decisions/02-types.md#current-d239)
+
 ### Integer arithmetic
 
 For every member of `Ints`, overflow in `+`, `-` or `*` causes a panic

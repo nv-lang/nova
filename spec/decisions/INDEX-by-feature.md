@@ -43,6 +43,7 @@ This index covers decisions tagged for the consolidated specification.
 | [D73](08-runtime.md#current-d73) | — | — |
 | [D77](08-runtime.md#current-d77) | — | — |
 | [D84](10-overloading.md#current-d84) | — | — |
+| [D239](02-types.md#current-d239) | — | — |
 | [D280](08-runtime.md#current-d280) | [D477](02-types.md#current-d477) | — |
 | [D325](04-effects.md#current-d325) | — | — |
 | [D367](02-types.md#current-d367) | — | — |
