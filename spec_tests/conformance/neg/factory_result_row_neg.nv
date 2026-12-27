@@ -1,0 +1,36 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module neg.factory_result_row_neg
+
+import ../standalone.factory_result_row.worker.{open_result}
+
+fn leaf() -> int => 42
+fn local_factory() -> fn() -> int {
+    ro callback = leaf
+    return callback
+}
+fn forbid_exclusive() -> fn() forbid Exclusive -> int => leaf
+fn forbid_same() -> fn() forbid SameThread -> int => leaf
+fn forward_open() -> fn() -> int => open_result()
+fn forward_again() -> fn() -> int => forward_open()
+
+fn main() -> () {
+    ro local = local_factory()
+    ro imported = open_result()
+    ro exclusive = forbid_exclusive()
+    ro same = forbid_same()
+    ro forwarded = forward_again()
+    supervised {
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the local factory declares an open result
+            assert(local() == 42)
+            // nova:expect E_FIBER_UNSAFE_CALL -- an imported result has the same obligation
+            assert(imported() == 42)
+            // nova:expect E_FIBER_UNSAFE_CALL -- the result does not forbid SameThread
+            assert(exclusive() == 42)
+            // nova:expect E_FIBER_UNSAFE_CALL -- the result does not forbid Exclusive
+            assert(same() == 42)
+            // nova:expect E_FIBER_UNSAFE_CALL -- forwarding never strengthens the declared row
+            assert(forwarded() == 42)
+        }
+    }
+}

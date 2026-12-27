@@ -6,7 +6,7 @@ module p2500_transitive_return.clean_argument
 fn pinned() SameThread -> () {}
 fn clean() -> () {}
 fn relay(task fn() -> ()) -> () { task() }
-fn wrap() -> fn() -> () {
+fn wrap() -> fn() forbid Exclusive SameThread -> () {
     return || { relay(clean) }
 }
 fn take(f fn() forbid SameThread -> ()) -> () { f() }

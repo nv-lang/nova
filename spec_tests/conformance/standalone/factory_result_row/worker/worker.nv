@@ -1,0 +1,6 @@
+module factory_result_row.worker
+
+fn leaf() -> int => 42
+
+export fn open_result() -> fn() -> int => leaf
+export fn closed_result() -> fn() forbid Exclusive SameThread -> int => leaf

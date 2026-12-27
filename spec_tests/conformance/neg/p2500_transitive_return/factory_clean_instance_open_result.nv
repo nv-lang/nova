@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// D493 §4: an open factory result stays open even when its implementation is visible.
+module p2500_transitive_return.factory_clean_instance_open_result
+
+fn clean() -> () {}
+fn relay(task fn() -> ()) -> () { task() }
+fn through(task fn() -> ()) -> fn() -> () {
+    return || { relay(task) }
+}
+fn thru(task fn() -> ()) -> () { relay(task) }
+fn fwd(task fn() -> ()) -> () { thru(task) }
+fn fwd2(task fn() -> ()) -> () { fwd(task) }
+fn thru2(task fn() -> ()) -> fn() -> () { return || { fwd(task) } }
+fn fwd3(task fn() -> ()) -> () { thru2(task)() }
+fn runs() -> () {
+    ro g = through(clean)
+    g()
+}
+fn keep(f fn() -> ()) -> () { ro _x = f }
+fn main() Io -> () {
+    ro g = through(clean)
+    supervised {
+        // the clean instance, called at once and by a named fn
+        // nova:expect E_FIBER_UNSAFE_CALL -- immediate call of an open factory result
+        spawn { through(clean)() }
+        spawn { runs() }
+        // bound outside, read inside
+        // nova:expect E_FIBER_UNSAFE_CALL -- local binding preserves the open result contract
+        spawn { g() }
+        // handed to a callee that does not invoke it
+        // nova:expect E_FIBER_UNSAFE_CALL -- passing the open result to a parameter slot in a fiber
+        spawn { keep(g) }
+        // three forwarding levels and a factory over them
+        spawn { fwd2(clean) }
+        // nova:expect E_FIBER_UNSAFE_CALL -- open result after several forwarding calls
+        spawn { thru2(clean)() }
+        spawn { fwd3(clean) }
+    }
+    print("ok")
+}

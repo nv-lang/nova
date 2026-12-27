@@ -6135,20 +6135,23 @@ impl<'a> Judge<'a> {
             ExprKind::TurboFish { base, .. } => self.row_of_expr(base, depth + 1),
             ExprKind::Try(inner) | ExprKind::RefArg(inner) => self.row_of_expr(inner, depth + 1),
             ExprKind::Call { func, args, trailing } => {
+                let picked = self.callee_decl(func, None);
+                // A declared factory result is a slot (D493). Its contract
+                // governs reads even when the body returns a known function.
+                if let Some(row) = picked.and_then(|fd| {
+                    let ret = fd.return_type.as_ref()?;
+                    slot_of_type(ret, self.cx.type_decls, &fd.generics, "a factory result")
+                }) {
+                    return Some(row);
+                }
                 if let Some(fd) = self.cx.targets.get(&func.id) {
                     if let Some(verdict) = self.instantiated_return(fd, args, trailing.is_some(), depth) {
                         if let RetVerdict::Known(marked) = verdict {
                             return Some(Row::Exact { marked });
                         }
-                        return fd.return_type.as_ref().and_then(|ret| {
-                            slot_of_type(ret, self.cx.type_decls, &fd.generics, "a factory result")
-                        }).or_else(|| self.resolved_fn_slot(e, "an unknown factory result"));
+                        return self.resolved_fn_slot(e, "an unknown factory result");
                     }
                 }
-                // A closure that left its frame through a return of a named
-                // fn of this module: the row it was created with (plan 279
-                // P12, holders counted at creation).
-                let picked = self.callee_decl(func, None);
                 match self.verdict_of_call(func, picked) {
                     RetVerdict::Known(marked) => return Some(Row::Exact { marked }),
                     RetVerdict::Unknown => {}
@@ -6175,14 +6178,11 @@ impl<'a> Judge<'a> {
                         param: None,
                     });
                 }
-                // Any other return: the declared return row is a slot.
                 let Some(fd) = picked else {
                     return self.resolved_fn_slot(e, "an indirect call result");
                 };
-                let ret = fd.return_type.as_ref()?;
-                slot_of_type(ret, self.cx.type_decls, &fd.generics, &format!("the return of `{}`", fd.name))
-                    // No declared return row: the checker's type of the call.
-                    .or_else(|| self.resolved_fn_slot(e, "a fn value returned by a call"))
+                fd.return_type.as_ref()?;
+                self.resolved_fn_slot(e, "a fn value returned by a call")
             }
             // A value the checker typed as a function, read through a shape
             // this pass does not walk: an unproven slot.

@@ -6,7 +6,7 @@ module p2500_transitive_return.open_parameter
 fn pinned() SameThread -> () {}
 fn clean() -> () {}
 fn relay(task fn() -> ()) -> () { task() }
-fn through(task fn() -> ()) -> fn() -> () {
+fn through(task fn() forbid Exclusive SameThread -> ()) -> fn() forbid Exclusive SameThread -> () {
     return || { relay(task) }
 }
 fn main() Io -> () {

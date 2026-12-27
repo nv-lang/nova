@@ -10,17 +10,21 @@ fn relay(task fn() -> ()) -> () { task() }
 fn through(task fn() -> ()) -> fn() -> () {
     return || { relay(task) }
 }
+fn through_closed(task fn() forbid Exclusive SameThread -> ()) -> fn() forbid Exclusive SameThread -> () {
+    return || { relay(task) }
+}
 fn use_p() -> () {
+    ro local = through(clean)
+    local()
     ro g = through(pinned)
     g()
 }
 fn main() Io -> () {
-    // the affine instance at home
-    supervised { spawn { through(clean)() } }
+    // A closed result crosses the boundary before and after the affine call at home.
+    supervised { spawn { through_closed(clean)() } }
     use_p()
     supervised {
-        // the clean instance: must stay clean
-        spawn { through(clean)() }
+        spawn { through_closed(clean)() }
     }
     print("ok")
 }
