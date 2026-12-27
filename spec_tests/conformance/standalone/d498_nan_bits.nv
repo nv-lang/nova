@@ -1,4 +1,5 @@
-module spec_tests.conformance
+// EXPECT_STDOUT D498 bit checks passed
+module standalone.d498_nan_bits
 
 fn check_nan_32(bits u32) -> () {
     ro x = f32.from_bits(bits)
@@ -19,7 +20,7 @@ fn check_non_nan_32(bits u32) -> () {
     assert(x.abs().to_bits() == (bits & 0x7FFFFFFF))
 }
 
-test "D498 binary32 NaN payload and sign" {
+fn check_nan_32_patterns() -> () {
     check_nan_32(0x7FC00000)
     check_nan_32(0x7FC01234)
     check_nan_32(0x7FBFFFFF)
@@ -30,7 +31,7 @@ test "D498 binary32 NaN payload and sign" {
     check_nan_32(0xFF800001)
 }
 
-test "D498 binary32 identity outside NaN" {
+fn check_non_nan_32_patterns() -> () {
     check_non_nan_32(0x00000000)
     check_non_nan_32(0x00000001)
     check_non_nan_32(0x007FFFFF)
@@ -64,7 +65,7 @@ fn check_non_nan_64(bits u64) -> () {
     assert(x.abs().to_bits() == (bits & 0x7FFFFFFFFFFFFFFF))
 }
 
-test "D498 binary64 NaN payload and sign" {
+fn check_nan_64_patterns() -> () {
     check_nan_64(0x7FF8000000000000)
     check_nan_64(0x7FF8000000001234)
     check_nan_64(0x7FF7FFFFFFFFFFFF)
@@ -75,7 +76,7 @@ test "D498 binary64 NaN payload and sign" {
     check_nan_64(0xFFF0000000000001)
 }
 
-test "D498 binary64 identity outside NaN" {
+fn check_non_nan_64_patterns() -> () {
     check_non_nan_64(0x0000000000000000)
     check_non_nan_64(0x0000000000000001)
     check_non_nan_64(0x000FFFFFFFFFFFFF)
@@ -88,4 +89,25 @@ test "D498 binary64 identity outside NaN" {
     check_non_nan_64(0x8010000000000000)
     check_non_nan_64(0xFFEFFFFFFFFFFFFF)
     check_non_nan_64(0xFFF0000000000000)
+}
+
+// Exercise literal inputs as well as the parameterized paths above.
+fn check_literal_chains() -> () {
+    assert(f32.from_bits(0x7F800001).normalize_nan().to_bits() == 0x7FC00000)
+    assert(f32.from_bits(0xFF800001).normalize_nan().to_bits() == 0x7FC00000)
+    assert(f32.from_bits(0x80000000).normalize_nan().to_bits() == 0x80000000)
+    assert(f32.from_bits(0x00000001).normalize_nan().to_bits() == 0x00000001)
+    assert(f64.from_bits(0x7FF0000000000001).normalize_nan().to_bits() == 0x7FF8000000000000)
+    assert(f64.from_bits(0xFFF0000000000001).normalize_nan().to_bits() == 0x7FF8000000000000)
+    assert(f64.from_bits(0x8000000000000000).normalize_nan().to_bits() == 0x8000000000000000)
+    assert(f64.from_bits(0x0000000000000001).normalize_nan().to_bits() == 0x0000000000000001)
+}
+
+fn main() Io -> () {
+    check_nan_32_patterns()
+    check_non_nan_32_patterns()
+    check_nan_64_patterns()
+    check_non_nan_64_patterns()
+    check_literal_chains()
+    println("D498 bit checks passed")
 }
