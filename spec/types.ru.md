@@ -83,6 +83,8 @@ D445
 | `type Choice enum First(int) \| Second(str)` | Именованный суммарный тип |
 | `type Numeric set int \| f64` | Множество типов для ограничений |
 
+В записи, варианте суммы с полями и именованном кортеже каждое имя поля объявляют один раз. В разных вариантах имена могут совпадать.
+
 [D17](decisions/02-types.md#current-d17) · [D52](decisions/02-types.md#current-d52) ·
 [D215](decisions/02-types.md#current-d215) ·
 [D310](decisions/02-types.md#current-d310) · [D406](decisions/02-types.md#current-d406).

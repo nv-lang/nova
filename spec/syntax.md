@@ -600,6 +600,8 @@ When a field and its source variable share a name, write that name
 once. Shorthand can appear alongside explicit fields, as in
 `Entry { key, value, source: "example" }` (D52).
 
+Each field name in the declaration must be unique.
+
 In a pattern, `key: name` binds the field `key` to the name `name`.
 Use `..` when omitting fields, as required by D486 §3. The condition
 after `if` is checked after the pattern matches.

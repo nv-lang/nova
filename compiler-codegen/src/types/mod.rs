@@ -1691,6 +1691,7 @@ fn check_module_impl(
     // judged once, by `duplicate_decls`, whatever the imports merged in; the
     // loop below only classifies collisions with imported (merged) items.
     let refused_dups = duplicate_decls::check_duplicate_decls(module, &mut errors);
+    duplicate_decls::check_field_names(module, &mut errors);
 
     // #2094: compare inherent generic methods only within their receiver
     // declaration. An extension has no local declaration, so the existing
