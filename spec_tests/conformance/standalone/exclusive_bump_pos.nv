@@ -10,21 +10,20 @@
 // `return`, is bound to a name in `main`, is read inside a `spawn` body and
 // called there: one holder all along, and the fiber boundary passes it.
 //
-// BEFORE P12 a closure that had left its frame was `Undecided` wherever it
-// was read — the boundary refused this file with `E_FIBER_UNSAFE_CALL`
-// ("the value is read from the return of `excl_bump`").
+// The factory publishes the result guarantee. Its former open result is
+// checked independently in neg/exclusive_bump_open_result_neg.nv (No. 2719).
 // Negative sides: neg/exclusive_alias_frame_neg.nv (the frame keeps a second
 // holder), neg/exclusive_bump_two_closures_neg.nv (a second closure of the
 // creating frame).
 module standalone.exclusive_bump_pos
 
-fn excl_bump() -> fn() -> int {
+fn excl_bump() -> fn() forbid Exclusive SameThread -> int {
     mut excl_count = 0
     return || { excl_count += 1; excl_count }
 }
 
 // The same closure, bound to a name first and returned by that name.
-fn excl_bump_by_name() -> fn() -> int {
+fn excl_bump_by_name() -> fn() forbid Exclusive SameThread -> int {
     mut excl_count = 0
     ro excl_step = || { excl_count += 1; excl_count }
     return excl_step

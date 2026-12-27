@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+// The corresponding positive fixture declares the factory result contract.
+module neg.exclusive_returned_branch_open_result_neg
+
+type Counter effect {
+    fn read() -> int
+}
+
+fn read_counter() Counter -> int => Counter.read()
+
+fn excl_use(f fn() forbid Exclusive SameThread -> int) {
+    supervised {
+        spawn { print(" ${f()}") }
+    }
+}
+
+fn excl_if(base int, c bool) -> fn() -> int {
+    if c {
+        || { base + 1 }
+    } else {
+        || { base + 2 }
+    }
+}
+
+fn excl_else_if(base int, c int) -> fn() -> int {
+    if c == 0 {
+        || { base }
+    } else if c == 1 {
+        || { base * 3 }
+    } else {
+        || { 0 }
+    }
+}
+
+fn excl_match(base int, c bool) -> fn() -> int => match c {
+    true => || { base }
+    false => || { base * 2 }
+}
+
+fn excl_counter(base int, c bool) -> Effect[Counter] {
+    mut excl_state = base
+    return if c {
+        effect Counter {
+            read() -> int => { excl_state += 1; excl_state }
+        }
+    } else {
+        effect Counter {
+            read() -> int => 0
+        }
+    }
+}
+
+fn main() Io -> () {
+    print("if:")
+    // nova:expect E_FIBER_UNSAFE_ARG -- the factory result has no marker prohibition
+    excl_use(excl_if(1, true))
+    // nova:expect E_FIBER_UNSAFE_ARG -- the factory result has no marker prohibition
+    excl_use(excl_else_if(1, 1))
+    print(" match:")
+    // nova:expect E_FIBER_UNSAFE_ARG -- the factory result has no marker prohibition
+    excl_use(excl_match(1, true))
+    ro excl_h = excl_counter(4, true)
+    supervised {
+        with Counter = excl_h {
+            spawn { print(" handler:${read_counter()}") }
+        }
+    }
+    println("")
+}

@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_factory_context.opaque
+
+fn take(task fn() forbid Exclusive -> ()) { task() }
+
+fn reject(make fn() -> fn() -> ()) {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the body behind the factory parameter is opaque
+    take(make())
+}

@@ -9,11 +9,9 @@
 // against one parameter (E7310). The same row in an explicit turbofish:
 // `call_via[Job Time](f)`.
 //
-// The row is judged by inclusion, like the row of any fn type (D448): a
-// value carrying MORE effects passes (`fn() Job Time Io -> ()` in a
-// `Handler[Job Time]` slot); a value carrying FEWER is refused —
-// neg/effect_row_type_arg_multi_neg.nv.
-//
+// D448: an explicit type argument is an upper bound. A value carrying
+// fewer effects fits into Handler[Job Time]; a value that adds Io is rejected
+// by neg/effect_row_type_arg_multi_neg.nv.
 //     nova test spec_tests std --filter effect_row --full
 
 module standalone.effect_row_type_arg_multi_pos
@@ -30,7 +28,7 @@ fn call_via[E effects](f fn() E -> ()) E -> () {
 
 fn both() Job Time -> () {}
 
-fn more() Job Time Io -> () {}
+fn only_job() Job -> () {}
 
 fn main() Job Time Io -> () {
     ro h Handler[Job Time] = both
@@ -38,8 +36,7 @@ fn main() Job Time Io -> () {
     ro local = 1
     call_via[Job Time](both)
     ro turbofish = 1
-    // Inclusion: the slot's row is a lower bound.
-    ro x Handler[Job Time] = more
+    ro x Handler[Job Time] = only_job
     x()
     ro extra = 1
     println("multi:local=${local} multi:turbofish=${turbofish} multi:extra=${extra}")

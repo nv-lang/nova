@@ -18,10 +18,9 @@ type CovFound protocol { @one() -> int }
 fn cov_takes(f fn(CovSlot) -> int) -> () {}
 fn cov_callee(x CovFound) -> int => 0
 
-// item 6: the slot method carries MORE effects (Io) than the callee requires
-// (none) — required.effects(FOUND) subset-of provided.effects(SLOT) holds.
-type EffSlot protocol { @one() Io -> int }
-type EffFound protocol { @one() -> int }
+// item 6: the slot provides a pure method where the callee permits Io.
+type EffSlot protocol { @one() -> int }
+type EffFound protocol { @one() Io -> int }
 fn eff_takes(f fn(EffSlot) -> int) -> () {}
 fn eff_callee(x EffFound) -> int => 0
 
@@ -31,10 +30,9 @@ type MutFound protocol { mut @one() -> int }
 fn mut_takes(f fn(MutSlot) -> int) -> () {}
 fn mut_callee(x MutFound) -> int => 0
 
-// item 5: an empty slot effect-row demands nothing — accepts an effectful value
-// (D448: expected.effects {} subset-of found.effects {Io}).
-fn fn_eff_takes(f fn() -> int) -> () {}
-fn fn_eff_callee() Io -> int => 0
+// item 5: a pure function fits into a slot that permits Io (D448).
+fn fn_eff_takes(f fn() Io -> int) -> () {}
+fn fn_eff_callee() -> int => 0
 
 // item 7: fn(int) in a fn(any) slot stays permissive (Any-collapse untouched).
 fn any_takes(f fn(any) -> int) -> () {}

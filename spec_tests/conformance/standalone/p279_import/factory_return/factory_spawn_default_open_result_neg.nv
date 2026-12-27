@@ -1,0 +1,27 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// Imported factories publish open result rows, including those with defaults.
+module factory_return.factory_spawn_default_open_result_neg
+
+import ./leaf
+
+fn main() Io -> () {
+    supervised {
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+            leaf.named(task: leaf.noop)()
+            // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+            leaf.once()()
+            // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+            ro seven = leaf.seven()()
+            // nova:expect E_FIBER_UNSAFE_CALL -- the outer factory result has an open row
+            ro wrapped = leaf.make(
+                // nova:expect E_FIBER_UNSAFE_CALL -- the factory argument also crosses the boundary
+                task: leaf.seven())()
+            // nova:expect E_FIBER_UNSAFE_CALL -- the parameterized factory result has an open row
+            ro added = leaf.add(2)(5)
+            // nova:expect E_FIBER_UNSAFE_CALL -- the result contract is open even with a clean callback
+            ro zero = leaf.make()()
+            print("${seven} ${wrapped} ${added} ${zero}")
+        }
+    }
+}

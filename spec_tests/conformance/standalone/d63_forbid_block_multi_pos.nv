@@ -10,10 +10,8 @@
 // (a call that needs the second or the third effect) is
 // neg/d63_forbid_block_second_neg.nv, neg/d63_forbid_block_third_neg.nv.
 //
-// The `panics` tests below pin the runtime half of D63 for the second and the
-// third effect of the list: an effect reached through a value whose type
-// states no effect is invisible to the compile-time check, only the barrier
-// stands in its way. Per test (D348), no file-level EXPECT_* marker for them.
+// The runtime checks reach the second and third effects through a permitted
+// relay operation. The active handler calls the forbidden operation (D63).
 module standalone.d63_forbid_block_multi_pos
 
 type D63Net effect {
@@ -39,8 +37,12 @@ fn d63_query() D63Db -> int =>
 
 fn d63_pure(a int) -> int => a * 2 + 1
 
-// Effect-free fn type: the compile-time check cannot see what the value does.
-fn d63_run(f fn() -> int) -> int => f()
+type D63Relay effect {
+    fn run() -> int
+}
+
+fn d63_run(f fn() D63Relay -> int) D63Relay -> int => f()
+fn d63_relay() D63Relay -> int => D63Relay.run()
 
 fn d63_clean() -> int =>
     forbid D63Net D63Fs D63Db {
@@ -48,17 +50,19 @@ fn d63_clean() -> int =>
     }
 
 test "D63 multi-effect block: the barrier refuses the SECOND effect" panics "effect D63Fs is forbidden in current scope" {
-    with D63Fs = effect D63Fs { read() -> int => 2 } {
+    with D63Fs = effect D63Fs { read() -> int => 2 },
+         D63Relay = effect D63Relay { run() -> int => d63_read() } {
         forbid D63Net D63Fs D63Db {
-            ro _ = d63_run(d63_read)
+            ro _ = d63_run(d63_relay)
         }
     }
 }
 
 test "D63 multi-effect block: the barrier refuses the THIRD effect" panics "effect D63Db is forbidden in current scope" {
-    with D63Db = effect D63Db { query() -> int => 3 } {
+    with D63Db = effect D63Db { query() -> int => 3 },
+         D63Relay = effect D63Relay { run() -> int => d63_query() } {
         forbid D63Net D63Fs D63Db {
-            ro _ = d63_run(d63_query)
+            ro _ = d63_run(d63_relay)
         }
     }
 }

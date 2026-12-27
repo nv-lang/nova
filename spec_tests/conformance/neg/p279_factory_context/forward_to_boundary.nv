@@ -1,0 +1,27 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
+module p279_factory_context.forward_to_boundary
+
+import ./leaf.{clean, relay}
+
+fn launch(task fn() forbid Exclusive SameThread -> ()) {
+    supervised { spawn { task() } }
+}
+
+fn forward(task fn() forbid Exclusive SameThread -> ()) {
+    launch(task)
+}
+
+fn forward_after_shadow(task fn() forbid Exclusive SameThread -> ()) {
+    if true {
+        ro task = clean
+        task()
+    }
+    launch(task)
+}
+
+fn main() {
+    // nova:expect E_FIBER_UNSAFE_ARG -- this receiver forwards the result to a migrating fiber
+    forward(relay(clean, false))
+    // nova:expect E_FIBER_UNSAFE_ARG -- the inner binding cannot hide the forwarding of the parameter
+    forward_after_shadow(relay(clean, false))
+}

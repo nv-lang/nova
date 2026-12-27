@@ -1,14 +1,14 @@
 // EXPECT_STDOUT 7 7 7 0
-// The omitted callbacks of both factories are known to be safe.
+// The factories publish closed marker contracts even with an omitted callback.
 module factory_return.factory_spawn_default
 import ./leaf
 
 fn main() Io -> () {
     supervised {
         spawn {
-            leaf.named(task: leaf.noop)()
-            leaf.once()()
-            print("${leaf.seven()()} ${leaf.make(task: leaf.seven())()} ${leaf.add(2)(5)} ${leaf.make()()}")
+            leaf.safe_named(task: leaf.noop)()
+            leaf.safe_once()()
+            print("${leaf.safe_seven()()} ${leaf.safe_make(task: leaf.safe_seven())()} ${leaf.safe_add(2)(5)} ${leaf.safe_make()()}")
         }
     }
 }

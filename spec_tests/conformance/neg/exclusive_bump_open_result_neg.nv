@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// The corresponding positive fixture declares the factory result contract.
+module neg.exclusive_bump_open_result_neg
+
+fn excl_bump() -> fn() -> int {
+    mut excl_count = 0
+    return || { excl_count += 1; excl_count }
+}
+
+// The same closure, bound to a name first and returned by that name.
+fn excl_bump_by_name() -> fn() -> int {
+    mut excl_count = 0
+    ro excl_step = || { excl_count += 1; excl_count }
+    return excl_step
+}
+
+fn main() {
+    // Called in the frame that received it.
+    ro excl_inc = excl_bump()
+    ro excl_a = excl_inc()
+
+    // Read and called inside a fiber body: the fiber increments the box.
+    supervised {
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+            ro _ = excl_inc()
+        }
+    }
+    ro excl_c = excl_inc()
+
+    // The closure returned by a name, called in a fiber.
+    ro excl_step = excl_bump_by_name()
+    supervised {
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+            ro _ = excl_step()
+        }
+    }
+    ro excl_e = excl_step()
+    println("bump:${excl_a} ${excl_c} ${excl_e}")
+}

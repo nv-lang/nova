@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
 // Plan 279, wave 3, point 2: `Handler[Job Time]` is a row like any fn
-// type's — judged by inclusion (D448). A value whose row carries only ONE of
-// the two demanded effects is refused. Before: a parse error (`expected ']',
-// got identifier`), so the row could not be judged at all. Positive side:
-// standalone/effect_row_type_arg_multi_pos.nv.
+// type's. D448 rejects a value whose row adds Io to the explicit Job Time
+// upper bound. Positive side: standalone/effect_row_type_arg_multi_pos.nv.
 //
 //     nova test spec_tests std --filter effect_row --full
 
@@ -18,10 +16,10 @@ type Job effect {
 
 type Handler[E effects] fn() E -> ()
 
-fn only_job() Job -> () {}
+fn more() Job Time Io -> () {}
 
-fn main() Job -> () {
-    // nova:expect E_FN_EFFECT_ROW_MISSING -- `only_job` carries `Job` but not `Time`, which `Handler[Job Time]` demands (D448)
-    ro h Handler[Job Time] = only_job
+fn main() Job Time Io -> () {
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- `more` adds Io beyond the explicit Job Time bound (D448)
+    ro h Handler[Job Time] = more
     ro _ = h
 }

@@ -1,0 +1,28 @@
+// EXPECT_STDOUT ok
+module p279_factory_context.synchronous
+
+import ./leaf.{clean, relay}
+
+fn take(task fn() forbid Exclusive SameThread -> ()) { task() }
+
+fn main() Io {
+    ro task = relay(clean, false)
+    take(task)
+    partial_owner(owner_task)
+    partial_exclusive(exclusive_task)
+    print("ok")
+}
+
+fn identity(task fn() -> (), fallback bool) -> ro fn() -> () {
+    if fallback { return clean }
+    return task
+}
+
+fn take_owner(task fn() forbid Exclusive -> ()) { task() }
+fn take_exclusive(task fn() forbid SameThread -> ()) { task() }
+
+fn partial_owner(task fn() forbid Exclusive -> ()) { take_owner(identity(task, false)) }
+fn partial_exclusive(task fn() forbid SameThread -> ()) { take_exclusive(identity(task, false)) }
+
+fn owner_task() SameThread -> () {}
+fn exclusive_task() Exclusive -> () {}

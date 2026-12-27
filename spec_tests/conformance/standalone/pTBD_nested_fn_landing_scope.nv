@@ -272,7 +272,7 @@ fn use_parfor() -> int {
     total
 }
 
-fn main() {
+fn main() Detach {
     // A, B, C.
     ro a = with ZzStore = zz_store(2) {
         ZzStore.save("a", 5)

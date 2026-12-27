@@ -1,0 +1,9 @@
+// no-marker: The synchronous and migrating callers share this visible factory.
+module p279_factory_context.leaf
+
+export fn clean() -> () {}
+
+export fn relay(task fn() -> (), choose bool) -> fn() -> () {
+    if choose { return clean }
+    return || { task() }
+}
