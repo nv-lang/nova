@@ -191,6 +191,7 @@ fn review_input(mut host Host, path str) Fs Os Io -> () {
 
 fn main() Os Fs Io -> () {
     ro a = args()
+    if a.len() == 6 && a[1] == "deliver" { exit_process(handoff_cli(a)) }
     if a.len() > 1 && a[1] == "--examples" { exit_process(pilot_examples(a)) }
     if a.len() == 3 && a[1] == "--stamp" { println(pilot_log_line(a[2])); return }
     if a.len() >= 4 && a[1] == "--read" { print(pilot_bb(a[0],a[2],a[3],a[4..])); return }
