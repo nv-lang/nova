@@ -2153,7 +2153,8 @@ a result after a child has finished, start the child in a nested scope
 and read the result after that scope exits.
 
 Use `detach { … }` to start a fiber that the scope does not join. This
-requires the `Detach` effect unless a handler discharges it. In
+requires the static `Detach` permission. A test root grants it, while
+`forbid Detach` prohibits the launch. In
 `parallel for x in xs { … }`, a body of type `T` other than `()` yields
 a slice `[]T` in completion order. A body of type `()` yields `()`.
 Capture restrictions apply to all three forms of launch.

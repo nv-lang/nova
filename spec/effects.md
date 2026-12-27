@@ -160,8 +160,10 @@ Constructing a timestamp from a number of nanoseconds uses
 requires no `Time` or `Fail` handler.
 
 Process operations are described in [D453](decisions/04-effects.md#current-d453)
-and [D492](decisions/04-effects.md#current-d492). For detached fibers, the
-signature uses the reserved effect name `Detach`.
+and [D492](decisions/04-effects.md#current-d492).
+`Detach` is a static permission for direct and transitive orphan launches.
+Ordinary functions declare it in their effect row, and a test root grants it.
+`forbid Detach` overrides that permission. The scheduler determines execution.
 [D50](decisions/06-concurrency.md#current-d50)
 
 Use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)` for a protected File.

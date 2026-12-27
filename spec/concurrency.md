@@ -25,11 +25,10 @@ defaults of the record, or the call `Name() {}`
 > **Nova Oracle limitation.** Assigning the result of `spawn` can pass checking but
 > fail during C compilation.
 
-A function that uses `detach` requires `Detach` in its effect row unless
-a surrounding handler discharges it. A test body has a default handler.
-In an effect operation literal the obligation belongs to the handler use site.
-A failure in a detached fiber is reported on stderr and stays local to
-that fiber.
+Ordinary functions declare `Detach` in their effect row for direct launches
+and calls that require it. `forbid Detach` rejects both. `with Detach` and
+`effect Detach` are rejected before C generation. The scheduler launches orphan
+fibers and reports their failures on stderr under LogAndDrop.
 [D414](decisions/06-concurrency.md#current-d414).
 
 Use `supervised(cancel: tok) { … }` to make the scope externally cancellable.
@@ -195,12 +194,11 @@ Join does not restore moved values. Unknown origins, unproven isolation
 and opaque `Exclusive` calls without a contract prevent transfer.
 Capture checks, slot prohibitions, D503 and `SameThread` still apply.
 
-The body of a `test` block is an effect root: a handler may be installed in it
-and `detach` needs no `Detach` row (D414 §2). The root does not waive the effects
-of the callees. A call of a function that carries an effect, or an effect operation,
-without a handler inside the test is reported as an undeclared transitive effect
-([D62](decisions/04-effects.md#current-d62), rule 1): a warning, a refusal under
-`--strict-effects` (D414 §2, the note of 2026-12-25).
+A `test` body grants the static permission for direct and transitive Detach,
+including calls through wrappers (D414 §2). Unhandled effects other than
+`Detach` still produce a warning, elevated to an error under `--strict-effects`
+(№2670, [D62](decisions/04-effects.md#current-d62)). In a `Detach Time` row,
+this rule still applies to `Time`. D493 and `SameThread` apply independently.
 
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
@@ -684,5 +682,3 @@ D93 ·
 [D447](decisions/02-types.md#current-d447)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
-
-[D493](decisions/04-effects.md#current-d493). A pure ordinary row alone does not establish that a value can cross a fiber boundary. The marker, transfer, capture and handler checks still apply after pack specialization or type erasure.

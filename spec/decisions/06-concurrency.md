@@ -269,7 +269,7 @@ inverse-маркером.
 > (fire-and-forget семантика и блокировка ОС-потока соответственно),
 > что делает их кандидатами на type-level декларацию.
 >
-> ⚠️ **Detach-эффект — ЧАСТИЧНО (обновлено Plan 173 Ф.3 п.2, 2026-07-09):** «Detach» — зарезервированное builtin-имя (types/mod.rs); **требование эффекта в сигнатуре ТЕПЕРЬ enforced** в checker'е (`[E_DETACH_REQUIRES_EFFECT]`, [D414 §2](#d414-structured-error-propagation--primary-selection-precedence-detach-policy-channel-closed-vs-value-plan-173-ф3)); самостоятельного effect-type-декла в std всё ещё нет. Поведение сирот при ошибке/панике — LogAndDrop, зашито в runtime.c (не handler); escalate-to-scope — opt-in design (`[M-173-detach-escalate-to-scope]`).
+> **Уточнение для 0.1.20.** `Detach` — встроенное статическое разрешение на запуск сироты. Правила объявления, корня теста и запрета определяет [D414 §2](#current-d414). Политика исполнения задаётся планировщиком и LogAndDrop.
 >
 > 📋 **PARTIALLY IMPLEMENTED IN [D71](#d71-bootstrap-concurrency-runtime).**
 > Bootstrap'ом реализованы: `supervised`, `parallel for`, `detach`
@@ -415,20 +415,10 @@ fn handle_request(req Request) Net Db Detach -> Response {
 }
 ```
 
-`Detach` — **обычный эффект** в системе (D2): handler в скоупе можно
-подменить (для тестов), capability запретить (sandbox), линтер
-проверяет на лишние detach'и.
-
-```nova
-// тесты — detach исполняется синхронно, никаких background-задач
-with Detach = SyncDetach {
-    handle_request(req)
-}
-```
-
-Глобальный default-handler `Detach` — `LogAndDrop`: throw из detached-
-fiber'а логируется как warning, panic — как critical (с D13 семантикой
-«fiber мёртв»).
+`Detach` — статическое разрешение. Корень `test` предоставляет его для
+прямых и транзитивных запусков. В обычной функции разрешение объявляется в
+строке эффектов. `forbid Detach` запрещает оба вида запуска. Установка через
+`with Detach` и литерал `effect Detach` отклоняются до генерации C.
 
 #### 3.1. Default detach semantic — AsyncDetach (Plan 83.4.5.2 Ф.4, 2026-05-23)
 
@@ -466,10 +456,6 @@ LogAndDrop errors (как и до 83.4.5.2): orphan body throw →
 Handler inheritance: orphan fiber видит outer `with X = h` биндинги
 captured на spawn-time (Plan 83.4.5.4 spawn-time TLS snapshot — паритет
 Node `AsyncLocalStorage`, Kotlin `CoroutineContext.Element`).
-
-Bootstrap `SyncDetach` (inline в caller'е) — legacy semantic; всё ещё
-работает через `with Detach = SyncDetach { … }` для test-mocking
-patterns. AsyncDetach — production default.
 
 #### 4. `blocking { ... }` для синхронных C-вызовов
 
@@ -561,9 +547,8 @@ wake с driver-потока, прилетевший до `register_pending`, н�
 > `NOVA_MAXPROCS=1`/`NOVA_AUTOARM=0`). Трекер `[M-83.11-grow-vs-wake-race]` —
 > CLOSED (simplifications.md); driver-routing blocking-offload корректен.
 
-**`blocking { }` — примитив, не handler-эффект.** В отличие от `detach`
-(`with Detach = SyncDetach`), `blocking { }` не диспетчеризуется через
-handler: контекст-чувствительный codegen всегда либо offload'ит (в
+**`blocking { }` — примитив.** Как и `detach`, он маршрутизируется без
+диспетчеризации через обработчик: контекст-чувствительный codegen всегда либо offload'ит (в
 fiber-контексте), либо выполняет тело inline (на main-потоке — нет
 worker'а пинить). `Blocking` в сигнатуре — требование декларации, не
 точка подмены.
@@ -764,6 +749,8 @@ D50 **active**. До его принятия D14 оставлял несколь
 > достаточно для тестов с реальным переключением корутин и pre-production-кода.
 > Production-runtime будет надстройкой (preemption, timer-wheel, multi-thread,
 > cancellation, error-propagation).
+> Описания inline-запуска и SyncDetach ниже относятся к раннему bootstrap.
+> Для 0.1.20 применяются [D50](#current-d50) и [D414 §2](#current-d414).
 
 ### Что
 
@@ -7408,36 +7395,20 @@ PANIC на уже-записанном USER). Тест: `nova_tests/expected_run
 
 ### §2. `detach` error-policy + enforcement эффекта `Detach`
 
-**Enforcement (checker, `CapabilityCtx`).** `detach { … }` — fire-and-forget
-задача, переживающая caller'а (orphan fiber, глобальный supervisor, не локальный
-scope) — это **наблюдаемый capability** и **требует эффект `Detach`** в effect-row
-enclosing-`fn` (норма [D50](#d50), ранее не проверялась — bootstrap-gap). Checker
-отвергает `detach` без `Detach` чистым **`[E_DETACH_REQUIRES_EFFECT]`**. Разрешено
-без объявления когда:
-- **effect-root** — тело `test`-блока (нет сигнатуры; корень, как `main` для
-  скрипта) → bare `detach` легален (гасится дефолт-handler'ом);
-- **ambient handler** — `with Detach = …` в лексическом scope (эффект погашен на
-  месте; `with_handler_stack`-проверка);
-- **handler-op-литерал** — тело операции `effect X { op(){ detach … } }`
-  эффект-полиморфно (эффект — обязанность use-site handler'а, не definition-site);
-  capability-walker такие тела не обходит. Полная HOF-эффект-полиморфная
-  проверка (Swift `rethrows`-аналог) — **вне периметра 173** (см. хаб НЕ-цели).
+**Статическое разрешение (0.1.20).** `detach { … }` запускает сироту,
+которая может пережить вызывающего. Обычная функция объявляет `Detach` в
+строке эффектов при прямом запуске или при вызове, который требует `Detach`.
+Явные обёртки сохраняют требование в своей строке. Корень `test` предоставляет
+это разрешение и прямому запуску, и вызовам, включая обёртки.
+`forbid Detach` запрещает прямые и транзитивные запуски даже в корне теста.
+Чекер отклоняет `with Detach` и литерал `effect Detach` до C.
 
-Тесты: neg `nova_tests/err173/neg/f3_detach_requires_effect` (fn без `Detach` →
-`[E_DETACH_REQUIRES_EFFECT]`); pos `nova_tests/err173_2/detach_effect_ok_test`
-(fn с `Detach` + test-root).
-
-> **Уточнение 2026-12-25 (реестр 221.1 №2670, решение владельца).** Тело
-> `test`-блока остаётся корнем: обработчик в нём ставится, `detach` без
-> объявления остаётся. Но вызов функции с эффектом без обработчика `test`
-> обязан замечать: предупреждение о необъявленном транзитивном эффекте
-> ([D62](04-effects.md#current-d62), Правило 1) в обычном режиме, отказ под
-> `--strict-effects`. Освобождение корня относится к праву
-> писать `detach`, а не к чужим эффектам вызываемых. То же — для операции
-> эффекта, вызванной в теле теста без обработчика. Фикстуры:
-> `spec_tests/strict_effects/neg_2670_test_unhandled_effect.nv`,
-> `warn_2670_test_unhandled_effect.nv`, `pos_2670_test_handled_effect.nv`,
-> `pos_2670_test_pure_call.nv`.
+**№2670.** Для остальных эффектов вызова и операций эффекта в тесте действует
+[D62](04-effects.md#current-d62), правило 1: без обработчика выдаётся
+предупреждение в обычном режиме и отказ под `--strict-effects`. При строке
+`Detach Time` корень предоставляет только `Detach`. Правила захвата и
+границ файбера по D493, включая `SameThread`, действуют независимо.
+Планировщик и политика ошибок сирот определяются отдельно.
 
 **Error-policy словарь (runtime).** Что происходит с ошибкой/паникой в detached-
 fiber'е (у сироты нет call-site, некому вернуть `Result`):
