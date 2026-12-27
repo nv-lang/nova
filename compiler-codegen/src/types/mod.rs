@@ -38800,6 +38800,26 @@ mod signature_diagnostic_tests {
     }
 
     #[test]
+    fn full_forbid_reports_both_errors_at_the_argument() {
+        let source = include_str!(
+            "../../../spec_tests/conformance/neg/exclusive_full_forbid_neg.nv"
+        );
+        let mut module = crate::parser::parse(source).expect("valid fixture syntax");
+        crate::number_exprs::number_exprs(&mut module);
+        let diagnostics = super::check_module(&module).err().expect("invalid argument");
+        let mut actual: Vec<_> = diagnostics.iter().map(|diag| {
+            let code = diag.message.split_whitespace().next().unwrap_or_default();
+            let position = crate::diag::byte_to_line_col(source, diag.span.start);
+            (code, position)
+        }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, [
+            ("[E_FIBER_UNSAFE_ARG]", (18, 19)),
+            ("[E_FN_EFFECT_ROW_MISSING]", (18, 19)),
+        ]);
+    }
+
+    #[test]
     fn keep_unknown_arguments_of_a_missing_embedded_protocol() {
         let got = errors("type Derived protocol { use UnknownParent[Missing] }\n");
         assert_eq!(got.len(), 2, "{got:?}");
