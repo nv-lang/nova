@@ -265,6 +265,9 @@ impl super::CEmitter {
     fn ordered_call_inout_flags(
         &mut self, func: &Expr, args: &[CallArg], call_id: crate::ast::ExprId,
     ) -> Option<Vec<bool>> {
+        if let Some(flags) = self.method_call_inout_flags(args, call_id) {
+            return Some(flags);
+        }
         if let Some((name, type_args)) = self.mono_free_call(func) {
             if let Some(callee) = self.mono_fn_decl_for_call(func.span.file_id, name, Some(call_id)) {
                 if !callee.params.iter().any(|p| p.is_mut && !p.consume) {
@@ -283,6 +286,9 @@ impl super::CEmitter {
             }
         }
         let ExprKind::Ident(name) = &func.unwrap_turbofish().kind else { return None };
+        if self.shadows_free_function(name) {
+            return None;
+        }
         self.callee_inout_flags(name, call_id)
     }
 

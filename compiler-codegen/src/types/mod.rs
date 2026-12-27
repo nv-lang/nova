@@ -23299,8 +23299,23 @@ impl<'a> TypeCheckCtx<'a> {
         for (param, binding) in callee.params.iter().zip(&bindings) {
             if let Some(arg) = binding.supplied(args) {
                 let concrete = subst_typeref(&param.ty, &subst);
-                if !typeref_mentions_any(&concrete, &callee_gs) {
-                    self.check_specialized_mut_arg(param, &concrete, arg.expr(), &callee_gs, gs, errors);
+                if typeref_mentions_any(&concrete, &callee_gs) {
+                    continue;
+                }
+                self.check_specialized_mut_arg(param, &concrete, arg.expr(), &callee_gs, gs, errors);
+                // The selected declaration also covers extension receivers whose
+                // surface names differ from the receiver's concrete type.
+                if param.is_mut && !param.consume
+                    && typeref_mentions_any(&param.ty, &callee_gs)
+                    && !self.specialized_mut_inout_type(&concrete)
+                    && self.is_through_ro_binding(arg.expr())
+                    && !Self::assign_root_ident(arg.expr()).is_some_and(|name|
+                        self.consume_binding_names.borrow().contains(name))
+                {
+                    errors.push(Diagnostic::new(
+                        "[E_READONLY_COERCE] cannot pass a readonly place to a mutable parameter",
+                        arg.expr().span,
+                    ));
                 }
             }
         }

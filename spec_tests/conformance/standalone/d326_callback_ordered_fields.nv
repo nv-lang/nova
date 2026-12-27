@@ -1,0 +1,26 @@
+module standalone.d326_callback_ordered_fields
+
+type Counter { mut value int }
+type Handler { write fn(mut int, int) -> () }
+
+fn write[T](value T, add int) -> () { assert(add == 0) }
+
+fn increment(mut value int, add int) { value += add }
+
+fn main() Io -> () {
+    mut counter = Counter { value: 1 }
+    mut calls = 0
+    ro amount = || {
+        calls += 1
+        7
+    }
+    ro write fn(mut int, int) -> () = increment
+    write(counter.value, amount())
+    assert(counter.value == 8)
+    assert(calls == 1)
+    ro handler = Handler { write: increment }
+    handler.write(counter.value, amount())
+    assert(counter.value == 15)
+    assert(calls == 2)
+    println(counter.value)
+}

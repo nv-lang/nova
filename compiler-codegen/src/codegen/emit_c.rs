@@ -28727,6 +28727,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if paired { "consume" } else { "method" }
     }
 
+    fn mono_method_param_is_inout(decl: &FnDecl, param: &Param, ty: &str) -> bool {
+        Self::param_is_inout_ptr(param, ty)
+            && matches!(&param.ty, TypeRef::Named { path, generics, .. }
+                if path.len() == 1 && generics.is_empty()
+                && decl.explicit_generics().iter().any(|g| g.name == path[0]))
+    }
+
     fn register_mono_method_instance(
         &mut self,
         fn_decl: &crate::ast::FnDecl,
@@ -28793,10 +28800,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         &format!("register_mono_method_instance `{}.{}` param `{}`", recv_type, fn_decl.name, p.name),
                         &e,
                     ));
-                if let Some(recv) = &fn_decl.receiver {
-                    if self.method_byref_flag(&recv.type_name, &fn_decl.name, p_idx) {
-                        ty_c.push('*');
-                    }
+                if Self::mono_method_param_is_inout(fn_decl, p, &ty_c) || fn_decl.receiver.as_ref().is_some_and(|recv|
+                    self.method_byref_flag(&recv.type_name, &fn_decl.name, p_idx))
+                {
+                    ty_c.push('*');
                 }
                 ty_c
             })
@@ -28925,8 +28932,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // [race-198 class-closure]: см. override_maps_scope_enter doc. Mono-
         // эмиссия дренится ЛЕНИВО из середины чужих тел — scoping обязателен.
         let ovr_saved = self.override_maps_scope_enter();
+        let saved_ref_params = std::mem::take(&mut self.ref_params);
         let r = self.emit_monomorphized_method_scoped_inner(
             fn_decl, type_subst, mono_name, recv_type);
+        self.ref_params = saved_ref_params;
         self.override_maps_scope_exit(ovr_saved, r.is_ok());
         r
     }
@@ -29011,20 +29020,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (`ServerRequest` is an 8-field value record, past the 16B
         // threshold) called as `Path[Concrete].from_request(req)` — reported
         // by a downstream package worktree, blocking Plan 222.3 Ф.3
-        // extractors end-to-end. `mut`/in-out params intentionally NOT
-        // touched here (`param_is_inout_ptr`) — out of this marker's narrow
-        // scope, no live repro exercises it, and it would be a separate,
-        // unverified behavior change for generic-method mono instances.
+        // extractors end-to-end.
         let param_c_tys: Vec<String> = fn_decl.params.iter().enumerate()
             .map(|(p_idx, p)| {
                 let mut ty_c = self.type_ref_to_c(&p.ty).map_err(|e| self.err_no_int_fallback(
                     &format!("mono'd method `{}.{}` param `{}`", recv_type, fn_decl.name, p.name),
                     &e,
                 ))?;
-                if let Some(recv) = &fn_decl.receiver {
-                    if self.method_byref_flag(&recv.type_name, &fn_decl.name, p_idx) {
-                        ty_c.push('*');
-                    }
+                let inout = Self::mono_method_param_is_inout(fn_decl, p, &ty_c);
+                if inout {
+                    self.ref_params.insert(p.name.clone(), ());
+                }
+                if inout || fn_decl.receiver.as_ref().is_some_and(|recv|
+                    self.method_byref_flag(&recv.type_name, &fn_decl.name, p_idx))
+                {
+                    ty_c.push('*');
                 }
                 Ok(ty_c)
             })
@@ -43238,6 +43248,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             _ => (func, &[][..]),
         };
         let ExprKind::Ident(name) = &base.kind else { return None };
+        if self.shadows_free_function(name) { return None; }
         Some((name, type_args))
     }
 
@@ -43254,12 +43265,42 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         flags
     }
 
-    /// Plan 184 Р10: build a `RefArg`-wrapped copy of `args` for the positional
-    /// arguments that bind to a value/primitive `mut x T` param of the resolved
-    /// FREE-fn callee (by-pointer in-out ABI). Returns `None` when nothing needs
-    /// wrapping (the common case — no allocation). Value-typed `mut` params on
-    /// METHODS were migrated to local-copy Category-A (Plan 184), so only the
-    /// free-fn callee path is resolved here.
+    /// The checked generic method's concrete mutable slots use the same
+    /// in-out ABI during operand staging and final call emission.
+    fn method_call_inout_flags(&self, args: &[CallArg], id: ExprId) -> Option<Vec<bool>> {
+        let span = self.resolved_callees.get(&id)?;
+        let decl = self.mono_method_decls_by_span.get(span).or_else(||
+            self.generic_type_methods.values().flatten().find(|f| f.span == *span))?;
+        if !decl.params.iter().any(|p| p.is_mut && !p.consume) {
+            return None;
+        }
+        let bindings = crate::argbind::bind_call_args(&decl.params, args).ok()?;
+        let mut flags = vec![false; args.len()];
+        for (param, binding) in decl.params.iter().zip(bindings) {
+            if !param.is_mut || param.consume {
+                continue;
+            }
+            use crate::argbind::ArgBinding;
+            let index = match binding {
+                ArgBinding::Positional(i) | ArgBinding::Named(i) => i,
+                _ => continue,
+            };
+            let argument = Self::mono_arg_value(args.get(index)?);
+            let slot = match &param.ty {
+                TypeRef::Named { path, generics, .. } if path.len() == 1 && generics.is_empty() => &path[0],
+                _ => continue,
+            };
+            let ty = self.node_substs.get(&id)
+                .and_then(|subst| subst.iter().find(|(name, _)| name == slot))
+                .and_then(|(_, ty)| self.resolved_type_to_c(ty).ok())
+                .unwrap_or_else(|| self.infer_expr_c_type(argument));
+            flags[index] = Self::mono_method_param_is_inout(decl, param, &ty);
+        }
+        flags.iter().any(|flag| *flag).then_some(flags)
+    }
+
+    /// Wrap in-out and hidden by-reference arguments before C call dispatch.
+    /// A specialized method slot is indexed by the supplied operand.
     fn synthesize_inout_refargs(
         &self,
         func: &Expr,
@@ -43271,25 +43312,28 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             _ => func,
         };
         let name: &str = match &base.kind {
-            ExprKind::Ident(name) => name.as_str(),
+            ExprKind::Ident(name) if !self.shadows_free_function(name) => name.as_str(),
+            ExprKind::Ident(_) => "",
             ExprKind::Member { .. } | ExprKind::Path(_) => "",
             _ => return None,
         };
         // #1616: the conventions of the declaration this call resolved to.
-        let inout_owned: Option<Vec<bool>> = self.callee_inout_flags(name, call_id);
+        let method_inout = self.method_call_inout_flags(args, call_id);
+        let inout_owned = self.callee_inout_flags(name, call_id);
         let inout_flags: Option<&Vec<bool>> = inout_owned.as_ref();
         // Plan 172.14 Ф.1: большие ro value-struct параметры — тоже by-pointer
         // (call-site RefArg; rvalue материализуется в temp при эмиссии RefArg).
         let byref_owned = self.callee_byref_flags(name, call_id);
         let byref_flags = byref_owned.as_ref();
-        if inout_flags.is_none() && byref_flags.is_none() {
+        if inout_flags.is_none() && byref_flags.is_none() && method_inout.is_none() {
             return None;
         }
         let mut any = false;
         let mut out: Vec<CallArg> = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
-            let by_inout = matches!(a, CallArg::Item(_))
-                && inout_flags.and_then(|f| f.get(i)).copied().unwrap_or(false);
+            let by_inout = method_inout.as_ref().is_some_and(|flags| flags[i])
+                || (matches!(a, CallArg::Item(_))
+                    && inout_flags.and_then(|f| f.get(i)).copied().unwrap_or(false));
             let by_ro_ref = match a {
                 CallArg::Item(_) => byref_flags
                     .and_then(|f| f.get(i))
@@ -67028,6 +67072,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     pub(crate) fn infer_expr_c_type(&self, expr: &Expr) -> String {
+        if let ExprKind::RefArg(place) = &expr.kind {
+            return self.infer_expr_c_type(place);
+        }
         if let ExprKind::Call { func, args, .. } = &expr.kind {
             if let Some((_, _, ret)) = self.contract_view(func, args) {
                 return ret.to_owned();
