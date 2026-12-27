@@ -13581,9 +13581,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 generics: Vec::new(),
                 span,
             }),
-            R::Func { params, ret, param_isolation, return_isolated, .. } => {
-                let ps: Option<Vec<TypeRef>> = params.iter()
-                    .map(|p| self.resolved_type_to_typeref_named(p, span))
+            R::Func { params, ret, param_mut, param_isolation, return_isolated, .. } => {
+                let ps: Option<Vec<TypeRef>> = params.iter().enumerate()
+                    .map(|(i, p)| {
+                        let ty = self.resolved_type_to_typeref_named(p, span)?;
+                        Some(R::restore_param_mut(ty, param_mut, i, span))
+                    })
                     .collect();
                 let r = self.resolved_type_to_typeref_named(ret, span)?;
                 Some(TypeRef::Func {
@@ -13694,7 +13697,23 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     ) -> Result<String, String> {
         let mut arg_strs = Vec::new();
         let shape = callee.and_then(|expr| self.callback_expr_type(expr));
+        let abi_types: Vec<_> = param_tys.iter().enumerate().map(|(i, ty)| {
+            let inout = matches!(&shape, Some(TypeRef::Func { params, .. })
+                if matches!(params.get(i), Some(TypeRef::Mut(..))))
+                && Self::c_type_is_inout_ptr(ty);
+            if inout { format!("{ty}*") } else { ty.clone() }
+        }).collect();
         for (i, a) in args.iter().enumerate() {
+            if abi_types.get(i) != param_tys.get(i) {
+                let arg = a.expr();
+                if matches!(arg.kind, ExprKind::RefArg(_)) {
+                    arg_strs.push(self.emit_expr(arg)?);
+                } else {
+                    let address = Expr::new(ExprKind::RefArg(Box::new(arg.clone())), arg.span);
+                    arg_strs.push(self.emit_expr(&address)?);
+                }
+                continue;
+            }
             let value = self.emit_sum_closure_argument(a, param_tys.get(i))?;
             let slot = match &shape {
                 Some(TypeRef::Func { params, .. }) => params.get(i).and_then(|t| self.resolve_fn_typeref(t)),
@@ -13705,7 +13724,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 None => value,
             });
         }
-        let macro_name = Self::clos_call_macro(param_tys, ret_ty);
+        let macro_name = Self::clos_call_macro(&abi_types, ret_ty);
         match macro_name {
             Some(m) => {
                 if arg_strs.is_empty() {
@@ -13716,7 +13735,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             None => {
                 let mut cast_params = vec!["void*".to_string()];
-                cast_params.extend(param_tys.iter().map(|ty| self.sum_closure_param_c(ty)));
+                cast_params.extend(abi_types.iter().map(|ty| self.sum_closure_param_c(ty)));
                 let cast_params_str = cast_params.join(", ");
                 let mut all_args = vec![format!("((NovaClosBase*)({}))->env", callee_str)];
                 all_args.extend(arg_strs.iter().cloned());
@@ -16984,7 +17003,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 ExprKind::ClosureFull(sb) => {
                     let legacy_params: Vec<LambdaParam> = sb.params
                         .iter()
-                        .map(|p| LambdaParam { name: p.name.clone(), ty: Some(p.ty.clone()), span: p.span })
+                        .map(|p| LambdaParam { name: p.name.clone(), ty: Some(p.callable_type()), span: p.span })
                         .collect();
                     let body_expr: Expr = match &sb.body {
                         FnBody::Expr(e) => e.clone(),
@@ -41947,7 +41966,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     .iter()
                     .map(|p| LambdaParam {
                         name: p.name.clone(),
-                        ty: Some(p.ty.clone()),
+                        ty: Some(p.callable_type()),
                         span: p.span,
                     })
                     .collect();
@@ -59520,6 +59539,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }).collect::<Result<Vec<_>, _>>()?;
 
+        let abi_types: Vec<_> = params.iter().zip(&param_c_tys).map(|(param, ty)| {
+            if matches!(param.ty, Some(TypeRef::Mut(..))) && Self::c_type_is_inout_ptr(ty) {
+                format!("{ty}*")
+            } else {
+                ty.clone()
+            }
+        }).collect();
+
         // Determine return type.
         // Приоритет: явная annotation `-> T` > context > inference из body > nova_int.
         //
@@ -59637,7 +59664,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         free_vars.sort_by(|a, b| a.0.cmp(&b.0));
 
         // Determine the NovaClos_XX struct type name for this closure signature
-        let clos_struct = Self::clos_struct_name(&param_c_tys, &ret_c_ty);
+        let clos_struct = Self::clos_struct_name(&abi_types, &ret_c_ty);
         let env_name = format!("nova_lambda_{}_env", id);
         let body_name = format!("nova_lambda_{}_body", id);
 
@@ -59772,7 +59799,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Body function signature: takes void* env + params
         let body_params_str = {
             let mut parts = vec!["void* _env_ptr".to_string()];
-            for (i, (p, ty)) in params.iter().zip(&param_c_tys).enumerate() {
+            for (i, (p, ty)) in params.iter().zip(&abi_types).enumerate() {
                 parts.push(self.sum_closure_param_decl(i, &p.name, ty));
             }
             parts.join(", ")
@@ -59862,11 +59889,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // shape (or, once `var_boxed` is populated, never even reached —
         // `ref_params` is checked earlier in the match arm and pre-empted
         // it). Scoped exactly like `var_boxed` above: the lambda body
-        // establishes its OWN by-pointer-param set (empty — a closure
-        // literal has no `mut`/`ref`-annotated params of its own in this
-        // codebase; its captures are unpacked via `var_boxed`/plain locals
-        // instead), restored on exit.
+        // establishes its own by-pointer parameters and restores the outer set.
         let saved_ref_params = std::mem::take(&mut self.ref_params);
+        for ((param, abi), value) in params.iter().zip(&abi_types).zip(&param_c_tys) {
+            if abi != value {
+                self.ref_params.insert(param.name.clone(), ());
+            }
+        }
         let saved_exits = self.swap_exit_scopes(Default::default());
         self.indent = 0;
 
@@ -59875,7 +59904,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Body function implementation
         self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret_c_ty, body_name, body_params_str));
         self.indent = 1;
-        self.emit_sum_closure_bindings(params.iter().map(|p| p.name.as_str()), &param_c_tys);
+        self.emit_sum_closure_bindings(params.iter().map(|p| p.name.as_str()), &abi_types);
         // Plan 143.2: prologue safepoint — unconditional. A closure body is its
         // own C function reachable only via an indirect call; no source FnDecl
         // key, so KEEP conservatively (a re-invoked closure could cycle).
@@ -59972,7 +60001,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let capture_free_singleton: Option<String> = if free_vars.is_empty() {
             let env_singleton = format!("nova_lambda_{}_env_singleton", id);
             let clos_singleton = format!("nova_lambda_{}_clos_singleton", id);
-            let fn_ty = Self::clos_fn_ty(&param_c_tys, &ret_c_ty);
+            let fn_ty = Self::clos_fn_ty(&abi_types, &ret_c_ty);
             // Emit the two file-scope statics into the lambda-impls buffer,
             // AFTER the body fn (which `impl_str` already holds) so the
             // initializer `&<env>` / `{<body>, &<env>}` is well-defined.
@@ -60054,7 +60083,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         self.line(&format!("{}* {} = ({}*)nova_alloc(sizeof({}));", clos_struct, clos_tmp, clos_struct, clos_struct));
-        self.line(&format!("{}->{} = ({})({});", clos_tmp, "fn", Self::clos_fn_ty(&param_c_tys, &ret_c_ty), body_name));
+        self.line(&format!("{}->{} = ({})({});", clos_tmp, "fn", Self::clos_fn_ty(&abi_types, &ret_c_ty), body_name));
         self.line(&format!("{}->{} = (void*)({});", clos_tmp, "env", env_tmp));
 
         Ok(format!("(void*)({})", clos_tmp))
@@ -63878,9 +63907,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// no address-of at the call site). `ty_c` is the param's already-lowered C
     /// type. `consume`-params (ownership move) are excluded.
     fn param_is_inout_ptr(p: &crate::ast::Param, ty_c: &str) -> bool {
-        p.is_mut
-            && !p.consume
-            && ty_c != "nova_unit"
+        p.is_mut && !p.consume && Self::c_type_is_inout_ptr(ty_c)
+    }
+
+    fn c_type_is_inout_ptr(ty_c: &str) -> bool {
+        ty_c != "nova_unit"
             && !ty_c.ends_with('*')
             && Self::is_value_type(ty_c)
     }

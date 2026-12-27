@@ -274,6 +274,14 @@ impl super::CEmitter {
                 return Some(self.mono_inout_flags(&callee, &subst));
             }
         }
+        if let Some(crate::ast::TypeRef::Func { params, .. }) = self.callback_expr_type(func) {
+            if params.iter().any(|ty| matches!(ty, crate::ast::TypeRef::Mut(..))) {
+                return Some(params.iter().map(|ty| {
+                    matches!(ty, crate::ast::TypeRef::Mut(..))
+                        && self.type_ref_to_c(ty).is_ok_and(|c| Self::c_type_is_inout_ptr(&c))
+                }).collect());
+            }
+        }
         let ExprKind::Ident(name) = &func.unwrap_turbofish().kind else { return None };
         self.callee_inout_flags(name, call_id)
     }

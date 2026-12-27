@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.d326_mut_callback_rvalue_neg
+
+fn invoke(update fn(mut int) -> ()) {
+    update(0) // nova:expect E_MUT_ARG_NOT_MUTABLE
+}

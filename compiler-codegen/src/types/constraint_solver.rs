@@ -454,6 +454,7 @@ impl Solver {
                     params.iter().map(|t| self.as_concrete_leaf(t)).collect();
                 let ret = self.as_concrete_leaf(ret)?;
                 params.map(|params| ResolvedType::Func {
+                    param_mut: vec![],
                     param_isolation: Vec::new(),
                     return_isolated: false,
                     params,

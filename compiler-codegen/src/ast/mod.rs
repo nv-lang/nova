@@ -1040,6 +1040,17 @@ pub struct Param {
     pub fiber_safe_attr: bool,
 }
 
+impl Param {
+    /// Preserve the binding mode when this declaration becomes a callable type.
+    pub fn callable_type(&self) -> TypeRef {
+        if self.is_mut && !self.consume {
+            TypeRef::Mut(Box::new(self.ty.clone()), self.span)
+        } else {
+            self.ty.clone()
+        }
+    }
+}
+
 /// D446 call-site treatment of the reachable mutable graph.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ParamIsolation {

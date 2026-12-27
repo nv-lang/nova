@@ -151,13 +151,20 @@ impl CEmitter {
     /// symbol, not the bare name — by name, `beta`'s `ro f = tag` reused
     /// `alpha`'s thunk and took another module's signature from `user_fn_sigs`.
     pub(super) fn emit_free_fn_value(&mut self, fn_name: &str, ident: ExprId) -> Option<String> {
-        let (param_c_tys, ret_c_ty, target) = match self.fn_value_sig(fn_name, ident) {
+        let (mut param_c_tys, ret_c_ty, target) = match self.fn_value_sig(fn_name, ident) {
             Some(sig) => (sig.param_c_types, sig.return_c_type, sig.c_name),
             None => {
                 let (p, r) = self.user_fn_sigs.get(fn_name).cloned()?;
                 (p, r, self.fn_value_c_name(fn_name, ident))
             }
         };
+        if let Some(inout) = self.callee_inout_flags(fn_name, ident) {
+            for (ty, by_pointer) in param_c_tys.iter_mut().zip(inout) {
+                if by_pointer && Self::c_type_is_inout_ptr(ty) {
+                    ty.push('*');
+                }
+            }
+        }
         let thunk_name = format!("{}_thunk", target);
         if self.emitted_fn_thunks.insert(thunk_name.clone()) {
             let mut params = vec!["void* _env".to_string()];

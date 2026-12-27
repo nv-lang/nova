@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 8 15 20
+module standalone.d326_mut_callback_writeback
+
+fn increment(mut acc int, x int) { acc += x }
+fn amount() -> int => 7
+
+fn update_acc[T](mut acc T, update fn(mut T, int) -> ()) {
+    update(acc, amount())
+}
+
+fn main() Io -> () {
+    mut n = 1
+    update_acc(n, fn(mut acc int, x int) -> () { acc += x })
+    assert(n == 8)
+    update_acc(n, increment)
+    assert(n == 15)
+    ro callback = fn(mut acc int, x int) -> () { acc += x }
+    callback(n, 5)
+    assert(n == 20)
+    println("8 15 ${n}")
+}

@@ -205,6 +205,7 @@ pub enum ResolvedType {
     /// `distinct_mono` (they never recurse into `effects`); only `from_type_ref` writes it
     /// and NO consumer reads it yet → byte-identical by construction (parity with U.5.5(a)).
     Func {
+        param_mut: Vec<bool>,
         param_isolation: Vec<crate::ast::ParamIsolation>,
         return_isolated: bool,
         params: Vec<ResolvedType>,
@@ -233,6 +234,14 @@ pub enum ResolvedType {
 }
 
 impl ResolvedType {
+    pub(crate) fn restore_param_mut(ty: TypeRef, modes: &[bool], index: usize, span: Span) -> TypeRef {
+        if modes.get(index) == Some(&true) {
+            TypeRef::Mut(Box::new(ty), span)
+        } else {
+            ty
+        }
+    }
+
     /// `(width, signed, wide_default)` `Scalar` for a bare int-family primitive NAME
     /// (`i8`..`i64` / `u8`..`u64` / `int` / `uint`), else `None`. THE single primitive
     /// width/sign table (`[M-172.1-U5-structured-type]` §2 exception) — shared by
@@ -332,6 +341,7 @@ impl ResolvedType {
             TypeRef::Func {
                 params, return_type, effects, forbid, param_isolation, return_isolated, ..
             } => R::Func {
+                param_mut: params.iter().map(|p| matches!(p, TypeRef::Mut(..))).collect(),
                 param_isolation: param_isolation.clone(),
                 return_isolated: *return_isolated,
                 params: params.iter().map(resolve).collect(),
@@ -11622,10 +11632,13 @@ impl<'a> TypeCheckCtx<'a> {
     fn callable_payload_type(rt: &ResolvedType, span: Span) -> Option<TypeRef> {
         use ResolvedType as R;
         match rt {
-            R::Func { params, ret, effects, forbid, param_isolation, return_isolated } => {
+            R::Func { params, ret, effects, forbid, param_mut, param_isolation, return_isolated } => {
                 let convert = |t: &R| Self::callable_payload_type(t, span);
                 Some(TypeRef::Func {
-                    params: params.iter().map(convert).collect::<Option<_>>()?,
+                    params: params.iter().enumerate().map(|(i, p)| {
+                        let ty = convert(p)?;
+                        Some(R::restore_param_mut(ty, param_mut, i, span))
+                    }).collect::<Option<_>>()?,
                     return_type: Some(Box::new(convert(ret)?)),
                     effects: effects.iter().map(convert).collect::<Option<_>>()?,
                     forbid: forbid.iter().map(convert).collect::<Option<_>>()?,
@@ -11674,7 +11687,7 @@ impl<'a> TypeCheckCtx<'a> {
             ExprKind::ClosureFull(sb) => Some(TypeRef::Func {
                 param_isolation: crate::ast::ParamIsolation::for_signature(&sb.params),
                 return_isolated: sb.return_isolated,
-                params: sb.params.iter().map(|p| p.ty.clone()).collect(),
+                params: sb.params.iter().map(Param::callable_type).collect(),
                 effects: sb.effects.clone(),
                 return_type: Some(Box::new(
                     sb.return_type.clone().unwrap_or(TypeRef::Unit(value.span)),
@@ -14294,6 +14307,7 @@ impl<'a> TypeCheckCtx<'a> {
                                     self.resolved_types_buf.borrow_mut().insert(
                                         ae.id,
                                         ResolvedType::Func {
+                                            param_mut: vec![],
                                             param_isolation: Vec::new(),
                                             return_isolated: false,
                                             params: ps,
@@ -16877,6 +16891,7 @@ impl<'a> TypeCheckCtx<'a> {
                         self.resolved_types_buf.borrow_mut().insert(
                             e.id,
                             ResolvedType::Func {
+                                param_mut: vec![],
                                 param_isolation: Vec::new(),
                                 return_isolated: false,
                                 params: param_types,
@@ -16927,6 +16942,7 @@ impl<'a> TypeCheckCtx<'a> {
                     self.resolved_types_buf.borrow_mut().insert(
                         e.id,
                         ResolvedType::Func {
+                            param_mut: sb.params.iter().map(|p| p.is_mut).collect(),
                             param_isolation: crate::ast::ParamIsolation::for_signature(&sb.params),
                             return_isolated: sb.return_isolated,
                             params: params_rt,
@@ -22899,6 +22915,21 @@ impl<'a> TypeCheckCtx<'a> {
         }
         for (arg, param_ty) in args.iter().zip(params.iter()) {
             let arg_expr = arg.expr();
+            if let TypeRef::Mut(inner, _) = param_ty {
+                let inout = self.specialized_mut_inout_type(inner);
+                let addressable = !inout || BoundCtx::check_mut_inout_arg(arg_expr, errors);
+                if addressable && self.is_through_ro_binding(arg_expr)
+                    && !Self::assign_root_ident(arg_expr).is_some_and(|name|
+                        self.consume_binding_names.borrow().contains(name))
+                {
+                    let msg = if inout {
+                        "[E_MUT_ARG_NOT_MUTABLE] an in-out argument must be a mutable place"
+                    } else {
+                        "[E_READONLY_COERCE] cannot pass a readonly place to a mutable parameter"
+                    };
+                    errors.push(Diagnostic::new(msg.to_string(), arg_expr.span));
+                }
+            }
             self.check_braced_argument(arg_expr, param_ty, gs, gs, scope, errors);
             // №375 (window p375-ptr2): same source-check, fn-value call path.
             self.check_addrof_mut_from_ro_source(arg_expr, param_ty, scope, errors);
@@ -27283,6 +27314,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 self.resolved_types_buf.borrow_mut().insert(
                                     value.id,
                                     ResolvedType::Func {
+                                        param_mut: vec![],
                                         param_isolation: Vec::new(),
                                         return_isolated: false,
                                         params: ps,
@@ -29838,7 +29870,7 @@ impl<'a> TypeCheckCtx<'a> {
             let arg_func = TypeRef::Func {
                 param_isolation: crate::ast::ParamIsolation::for_signature(&sb.params),
                 return_isolated: sb.return_isolated,
-                params: sb.params.iter().map(|p| p.ty.clone()).collect(),
+                params: sb.params.iter().map(Param::callable_type).collect(),
                 effects: Vec::new(),
                 return_type: sb.return_type.clone().map(Box::new),
                 extern_abi: None,
@@ -31391,6 +31423,19 @@ impl<'a> TypeCheckCtx<'a> {
                     });
                 }
             }
+            let declared = match &expr.kind {
+                ExprKind::ClosureFull(body) => body.params.as_slice(),
+                _ => &[],
+            };
+            if exp_params.iter().enumerate().any(|(i, expected)| {
+                let actual = declared.get(i);
+                let expected_mut = matches!(expected, TypeRef::Mut(..));
+                let actual_mut = actual.is_some_and(|p| p.is_mut);
+                expected_mut != actual_mut && (expected_mut
+                    || actual.is_some_and(|p| self.specialized_mut_inout_type(&p.ty)))
+            }) {
+                return Some(Compat::Bad { found: "closure with incompatible mutable parameter modes".into() });
+            }
             if let ExprKind::ClosureFull(body) = &expr.kind {
                 return Self::closed_function_row_mismatch(exp_effects, &body.effects, exp_gs);
             }
@@ -31477,6 +31522,11 @@ impl<'a> TypeCheckCtx<'a> {
             // D497 п.1/2/3/4/6: protocol identity, full method signature,
             // receiver-mut/consume, concrete-nominal-in-protocol-slot.
             let fp_decl_mut = decl_param_mut.as_ref().is_some_and(|v| v[i]);
+            if (matches!(ep, TypeRef::Mut(..)) != (fp_decl_mut || matches!(fp, TypeRef::Mut(..))))
+                && (self.specialized_mut_inout_type(ep) || self.specialized_mut_inout_type(fp))
+            {
+                return Some(Compat::Bad { found: found_display });
+            }
             if let Some(c) = self.fn_param_protocol_door(ep, fp, &found_display, fp_decl_mut) {
                 return Some(c);
             }
@@ -31661,7 +31711,8 @@ impl<'a> TypeCheckCtx<'a> {
             }
             R::TypedPtr(m, inner) => R::TypedPtr(m, Box::new(Self::mark_type_params(*inner, params))),
             R::Readonly(inner) => R::Readonly(Box::new(Self::mark_type_params(*inner, params))),
-            R::Func { params: ps, ret, effects, forbid, param_isolation, return_isolated } => R::Func {
+            R::Func { params: ps, ret, effects, forbid, param_mut, param_isolation, return_isolated } => R::Func {
+                param_mut,
                 param_isolation,
                 return_isolated,
                 params: ps.into_iter().map(|p| Self::mark_type_params(p, params)).collect(),
@@ -31995,7 +32046,7 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     fn free_value_type(f: &FnDecl, span: Span) -> TypeRef {
-        let params: Vec<TypeRef> = f.params.iter().map(|p| p.ty.clone()).collect();
+        let params: Vec<TypeRef> = f.params.iter().map(Param::callable_type).collect();
         TypeRef::Func {
             param_isolation: crate::ast::ParamIsolation::for_signature(&f.params),
             return_isolated: f.return_isolated,
