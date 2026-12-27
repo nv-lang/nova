@@ -18,9 +18,11 @@ fn box_it[T](mut x T) -> T => x
 
 // Monomorphic free fn reachable from main; it is the ONLY caller of box_it.
 // box_it is therefore reachable only transitively (main → wrap → box_it[int]).
-fn wrap(a int, b int) -> int => box_it[int](a) + box_it[int](b)
+fn wrap(mut a int, mut b int) -> int => box_it[int](a) + box_it[int](b)
 
 fn main() {
-    ro r = wrap(10, 20)
+    mut a = 10
+    mut b = 20
+    ro r = wrap(a, b)
     println("${r}")
 }

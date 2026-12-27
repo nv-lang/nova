@@ -17,7 +17,9 @@ fn box_it[T](mut x T) -> T => x
 
 fn main() {
     // Only the [int] instantiation is reached; [str] is never named anywhere.
-    ro a = box_it[int](5)
-    ro b = box_it[int](7)
+    mut first = 5
+    mut second = 7
+    ro a = box_it[int](first)
+    ro b = box_it[int](second)
     println("${a + b}")
 }

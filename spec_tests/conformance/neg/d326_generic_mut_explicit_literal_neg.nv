@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.d326_generic_mut_explicit_literal_neg
+
+fn d16_identity[T](mut x T) -> T => x
+
+test "generic function identity: int (D16)" {
+    // nova:expect E_MUT_ARG_NOT_MUTABLE
+    ro r = d16_identity[int](42)
+    assert(r == 42)
+}

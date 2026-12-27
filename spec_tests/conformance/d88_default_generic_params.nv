@@ -23,12 +23,14 @@ test "generic type default: omit T → inferred from args (D88)" {
 }
 
 test "generic fn default: explicit T (D88)" {
-    ro v = d88_wrap[int](42)
+    mut n = 42
+    ro v = d88_wrap[int](n)
     assert(v == 42)
 }
 
 test "generic fn default: inferred from arg (D88)" {
-    ro v = d88_wrap("text")
+    mut word = "text"
+    ro v = d88_wrap(word)
     assert(v == "text")
 }
 

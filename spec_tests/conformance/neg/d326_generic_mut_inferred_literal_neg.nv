@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.d326_generic_mut_inferred_literal_neg
+
+fn[T SignedInts + Hash] both(mut x T) -> T => x
+
+test "composition smoke" {
+    // nova:expect E_MUT_ARG_NOT_MUTABLE
+    ro _ = both(5)
+}

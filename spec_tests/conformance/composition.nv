@@ -1,7 +1,9 @@
 module spec_tests.conformance
-// Plan 172.3 Ф.2 Q4 — composition: type-set ∧ protocol via D145 `+`.
-// D246-амендмент ([M-ro-launder-via-mut-binding], Ф.2 миграция, 2026-07-23):
-// `mut x` — generic `T` не статически доказан scalar-safe (даже с этим
-// bound'ом) — in-out, вызывающий передаёт rvalue/mut-источник.
+// Plan 172.3 Q4: compose a type set and a protocol via D145.
 fn[T SignedInts + Hash] both(mut x T) -> T => x
-test "composition smoke" { ro _ = both(5) }
+
+test "composition smoke" {
+    mut n = 5
+    ro _ = both(n)
+    assert(n == 5)
+}

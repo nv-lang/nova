@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.d326_generic_mut_method_temporary_neg
+
+type Holder[T] { item T }
+fn Holder[T].pick(mut x T) -> T => x
+fn Holder[T] @take(mut x T) -> T => x
+fn Holder[T] @pick_own[U](mut x U) -> U => x
+
+test "receiver and method type arguments determine the in-out ABI" {
+    ro h Holder[int] = { item: 1 }
+    // nova:expect E_MUT_ARG_NOT_MUTABLE
+    ro _ = Holder[int].pick(42)
+    // nova:expect E_MUT_ARG_NOT_MUTABLE
+    ro _ = h.take(42)
+    // nova:expect E_MUT_ARG_NOT_MUTABLE
+    ro _ = h.pick_own(42)
+    // nova:expect E_MUT_ARG_NOT_MUTABLE
+    ro _ = h.pick_own[int](42)
+}

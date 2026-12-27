@@ -58,15 +58,19 @@ fn M196PickBox[T].touch(a T) {
 }
 
 test "generic-static method, block-body, bare explicit return, non-unit (M-196)" {
-    ro b = M196PickBox[int].pick(42)
+    mut n = 42
+    ro b = M196PickBox[int].pick(n)
     assert(b == 42)
-    ro s = M196PickBox[str].pick("hi")
+    mut greeting = "hi"
+    ro s = M196PickBox[str].pick(greeting)
     assert(s == "hi")
 }
 
 test "generic-static method, block-body, conditional explicit return, non-unit (M-196)" {
-    assert(M196PickBox[int].pick_cond(1, 2, true) == 1)
-    assert(M196PickBox[int].pick_cond(1, 2, false) == 2)
+    mut a = 1
+    mut b = 2
+    assert(M196PickBox[int].pick_cond(a, b, true) == 1)
+    assert(M196PickBox[int].pick_cond(a, b, false) == 2)
 }
 
 test "generic INSTANCE method, block-body, bare explicit return, non-unit (M-196)" {

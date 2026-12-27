@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d326_generic_mut_heap_temporary
+
+type Node { mut value int }
+
+fn change[T](mut node T) -> T => node
+
+test "heap temporary is admitted after normalizing ref Node" {
+    ro inferred = change(Node { value: 7 })
+    assert(inferred.value == 7)
+    ro explicit = change[ref Node](Node { value: 42 })
+    assert(explicit.value == 42)
+}

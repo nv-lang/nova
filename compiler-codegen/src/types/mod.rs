@@ -22418,6 +22418,9 @@ impl<'a> TypeCheckCtx<'a> {
         };
         if let Some(sp) = chosen_span {
             self.resolved_callees.borrow_mut().insert(call_id, sp);
+            if let Some(callee) = overloads.iter().find(|f| f.span == sp) {
+                self.check_method_specialized_mut_args(callee, rt, args, explicit, gs, scope, errors);
+            }
             if let Some(subst) = tuple_substs.get(&sp) {
                 if let Some(f) = overloads.iter().find(|o| o.span == sp) {
                     if let Some(error) = tuple_receiver::argument_error(f, subst, explicit) {
@@ -23137,6 +23140,100 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// D326 P3: classify the storage of a concrete parameter, following
+    /// aliases and newtypes to the representation of their carrier.
+    fn specialized_mut_inout_type<'t>(&'t self, mut ty: &'t TypeRef) -> bool {
+        for _ in 0..32 {
+            match ty.strip_modifiers() {
+                TypeRef::Named { path, span, .. } => {
+                    if let [name] = path.as_slice() {
+                        if is_bare_scalar_primitive_name(name) || name == "str" {
+                            return true;
+                        }
+                    }
+                    let Some(decl) = self.select_type_decl_at(path, *span) else { return false };
+                    match &decl.kind {
+                        TypeDeclKind::Alias(carrier) | TypeDeclKind::Newtype(carrier) => ty = carrier,
+                        TypeDeclKind::NamedTuple(_) => return true,
+                        _ => return decl.allocation.is_stack_value(),
+                    }
+                }
+                TypeRef::Tuple(..) | TypeRef::FixedArray(..) => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    fn check_specialized_mut_arg(
+        &self,
+        param: &Param,
+        checked_ty: &TypeRef,
+        arg: &Expr,
+        callee_gs: &GenericScope,
+        gs: &GenericScope,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        if !param.is_mut || param.consume
+            || !typeref_mentions_any(&param.ty, callee_gs)
+            || typeref_mentions_any(checked_ty, gs)
+            || !self.specialized_mut_inout_type(checked_ty)
+        {
+            return;
+        }
+        if BoundCtx::check_mut_inout_arg(arg, errors) && self.is_through_ro_binding(arg)
+            && !Self::assign_root_ident(arg).is_some_and(|name|
+                self.consume_binding_names.borrow().contains(name))
+        {
+            errors.push(Diagnostic::new(
+                "[E_MUT_ARG_NOT_MUTABLE] an in-out argument must be a mutable place".to_string(),
+                arg.span,
+            ));
+        }
+    }
+
+    fn check_method_specialized_mut_args(
+        &self,
+        callee: &FnDecl,
+        receiver_ty: &TypeRef,
+        args: &[CallArg],
+        explicit: Option<&[TypeRef]>,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        if !callee.params.iter().any(|p| p.is_mut && !p.consume) {
+            return;
+        }
+        let Some(receiver) = &callee.receiver else { return };
+        let callee_gs = fn_generic_scope(callee);
+        if callee_gs.is_empty() {
+            return;
+        }
+        let Ok(bindings) = crate::argbind::bind_call_args(&callee.params, args) else { return };
+        let mut subst = build_recv_subst(receiver, receiver_ty);
+        if !callee.generics.is_empty() {
+            let names: Vec<_> = callee.explicit_generics().iter().map(|g| g.name.clone()).collect();
+            let method_names = names.iter().cloned().collect();
+            if let Some((_, ordered)) = self.resolve_return_channel(
+                receiver, receiver_ty, &TypeRef::Unit(callee.span), &method_names,
+                &names, &callee.params, Some((args, scope)), explicit,
+            ) {
+                subst.extend(ordered.into_iter().filter_map(|(name, ty)| {
+                    Some((name, Self::resolved_to_typeref_tp(&ty, callee.span)?))
+                }));
+            }
+        }
+        for (param, binding) in callee.params.iter().zip(&bindings) {
+            if let Some(arg) = binding.supplied(args) {
+                let concrete = subst_typeref(&param.ty, &subst);
+                if !typeref_mentions_any(&concrete, &callee_gs) {
+                    self.check_specialized_mut_arg(param, &concrete, arg.expr(), &callee_gs, gs, errors);
+                }
+            }
+        }
+    }
+
     fn f1_check_call(
         &self,
         func: &Expr,
@@ -23715,6 +23812,28 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                     }
                 }
+                if let ExprKind::TurboFish { base, type_args } = &obj.kind {
+                    if let ExprKind::Ident(receiver) = &base.kind {
+                        if !scope.contains_key(receiver) {
+                            if let Some(methods) = self.method_overloads(receiver, name) {
+                                let visible = self.visible_call_methods(methods, func.span);
+                                let mut static_methods = visible.iter().filter(|f| f.receiver.as_ref()
+                                    .is_some_and(|r| r.kind == ReceiverKind::Static));
+                                if let (Some(callee), None) = (static_methods.next(), static_methods.next()) {
+                                    let ty = TypeRef::Named {
+                                        path: vec![receiver.clone()],
+                                        generics: type_args.clone(),
+                                        span: obj.span,
+                                    };
+                                    self.check_method_specialized_mut_args(
+                                        callee, &ty, args, explicit_type_args.map(Vec::as_slice),
+                                        gs, scope, errors,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 // Plan 172.1 U.3.3-instance (§6 «каждая ошибка понятна» / §1 «C — не
                 // первичный чекер»): resolve `obj.method(args)` overloads in the checker
                 // so a category mismatch (str↔int) is a clean `[E_NO_MATCHING_OVERLOAD]`,
@@ -23940,11 +24059,16 @@ impl<'a> TypeCheckCtx<'a> {
             } else {
                 result
             };
-            // Inference comes first (#2614). D514 still ties repeated
-            // input types when the unit result is implicit.
+            // D514 and D326 both need input substitution even when the
+            // result is implicit unit.
+            let callee_gs_inner = fn_generic_scope(callee);
             let unit = TypeRef::Unit(callee.span);
-            if let Some(ret_ty) = result.or_else(|| callee.has_gen_inputs().then_some(&unit)) {
-                let callee_gs_inner = fn_generic_scope(callee);
+            if let Some(ret_ty) = result.or_else(|| {
+                (callee.has_gen_inputs()
+                    || callee.params.iter().any(|p| p.is_mut && !p.consume
+                        && typeref_mentions_any(&p.ty, &callee_gs_inner)))
+                    .then_some(&unit)
+            }) {
                 // Plan 196.5 producers-widen (Class-2): split out as a named bool —
                 // reused below so the generic-subst arm (formerly `else if`, now an
                 // unconditional sibling `if`) knows whether THIS branch already
@@ -24580,6 +24704,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 None => checked_ty,
             };
+            self.check_specialized_mut_arg(param, checked_ty, arg.expr(), &callee_gs, gs, errors);
             self.check_braced_argument(arg.expr(), checked_ty, gs, &callee_gs, scope, errors);
             // D500: only after overload selection. A returned array has fresh
             // caller storage, so no sibling argument can invalidate its place;
@@ -42548,7 +42673,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 // Plan 172.5 (D326): validate `ref` passing-mode — call-site
                 // marker ⟺ `mut ref` param, arg addressability + mutability,
                 // and same-call alias exclusivity (E_REF_ALIAS_OVERLAP).
-                self.check_ref_arg_modes(effective_params, args, &bindings, scope, errors);
+                self.check_ref_arg_modes(effective_params, args, &bindings, errors);
             }
         }
     }
@@ -42571,7 +42696,6 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         params: &[Param],
         args: &[CallArg],
         bindings: &[crate::argbind::ArgBinding],
-        scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
         use crate::argbind::ArgBinding;
@@ -42599,7 +42723,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 && !param.consume
                 && self.param_ty_is_inout_value(&param.ty)
             {
-                if self.check_mut_inout_arg(arg_expr, scope, errors) {
+                if Self::check_mut_inout_arg(arg_expr, errors) {
                     if let Some(place) = RefPlace::of(arg_expr) {
                         mut_ref_places.push((place, arg_expr.span));
                     }
@@ -42702,9 +42826,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     ///   - `ro`-bound locals — immutable place.
     /// Returns `true` if the argument is a valid mutable in-out place.
     fn check_mut_inout_arg(
-        &self,
         arg: &Expr,
-        _scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) -> bool {
         match crate::ast::addr_of_chain_root(&arg.kind) {
