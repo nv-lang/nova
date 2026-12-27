@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d448_nested_carrier_rows
+
+type Db effect { fn get() -> int }
+type Clock effect { fn tick() -> int }
+type Callback[E effects] fn() E -> int
+type Leaf[E effects] value { ro callback Callback[E] }
+type LeafAlias[E effects] alias Leaf[E]
+type CarrierAlias[E effects] alias Option[LeafAlias[E]]
+
+fn fixed(value Option[Leaf[()]]) -> int => 0
+fn fixed_alias(value CarrierAlias[()]) -> int => 0
+fn run[E effects](value Option[Leaf[E]]) E -> int => 0
+fn tuple_slot(value (int, Option[Leaf[()]])) -> int => 0
+fn array_slot(value []Option[Leaf[()]]) -> int => 0
+
+fn fixed_call(value Option[Leaf[Db]]) -> int {
+    // nova:expect E7301
+    fixed(value)
+}
+
+fn explicit_empty(value Option[Leaf[Db]]) -> int {
+    // nova:expect E7301
+    run[()](value)
+}
+
+fn explicit_wrong(value Option[Leaf[Db]]) Clock -> int {
+    // nova:expect E7301
+    run[Clock](value)
+}
+
+fn alias_call(value CarrierAlias[Db]) -> int {
+    // nova:expect E7301
+    fixed_alias(value)
+}
+
+fn tuple_call(value (int, Option[Leaf[Db]])) -> int {
+    // nova:expect E7301
+    tuple_slot(value)
+}
+
+fn array_call(value []Option[Leaf[Db]]) -> int {
+    // nova:expect E7301
+    array_slot(value)
+}
+
+type Router value { tag int }
+
+fn Router @accept(value Option[Leaf[()]]) -> int => @tag
+fn Router.accept_static(value Option[Leaf[()]]) -> int => 0
+
+fn method_calls(router Router, value Option[Leaf[Db]]) -> () {
+    // nova:expect E7301
+    ro _ = router.accept(value)
+    // nova:expect E7301
+    ro _ = Router.accept_static(value)
+}
+
+fn make_callback() -> fn() Db -> int => fn() Db -> int { Db.get() }
+fn pure_factory(factory fn() -> fn() -> int) -> () {}
+
+fn callback_return() -> () {
+    // nova:expect E7301
+    pure_factory(make_callback)
+}

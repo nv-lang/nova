@@ -1,0 +1,45 @@
+// EXPECT_STDOUT carrier boundary ok
+module standalone.d448_nested_carrier_rows
+type Db effect { fn get() -> int }
+type Clock effect { fn tick() -> int }
+type Callback[E effects] fn() E -> int
+type Leaf[E effects] value { ro callback Callback[E] }
+type LeafAlias[E effects] alias Leaf[E]
+type Carrier[E effects] value { ro inner Option[LeafAlias[E]] }
+
+fn run[E effects](leaf Option[Leaf[E]]) E -> int {
+    match leaf {
+        Some(value) => value.callback()
+        None => 0
+    }
+}
+
+fn relay[E effects](leaf Option[LeafAlias[E]]) E -> int => run(leaf)
+fn nested[E effects](carrier Carrier[E]) E -> int => relay(carrier.inner)
+fn pair[E effects, F effects](first Carrier[E], second Carrier[F]) E F -> int {
+    nested(first) * 10 + nested(second)
+}
+
+fn read() Db -> int => Db.get()
+fn tick() Clock -> int => Clock.tick()
+fn pure() -> int => 3
+
+fn main() Io -> () {
+    ro leaf LeafAlias[Db] = { callback: read }
+    ro clock LeafAlias[Clock] = { callback: tick }
+    ro clean LeafAlias[()] = { callback: pure }
+    ro a Carrier[Db] = { inner: Some(leaf) }
+    ro b Carrier[Clock] = { inner: Some(clock) }
+    ro c Carrier[()] = { inner: Some(clean) }
+    ro empty Carrier[Db] = { inner: None }
+    assert(nested[()](c) == 3)
+    with Db = effect Db { get() -> int => 4 },
+         Clock = effect Clock { tick() -> int => 2 } {
+        assert(relay(a.inner) == 4)
+        assert(pair(a, b) == 42)
+        assert(pair(b, a) == 24)
+        assert(pair[Db, ()](a, c) == 43)
+        assert(nested(empty) == 0)
+    }
+    print("carrier boundary ok")
+}
