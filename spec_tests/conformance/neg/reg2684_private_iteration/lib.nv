@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module reg2684_private_iteration.lib
+
+export type PrivateNext { value int }
+fn PrivateNext mut @next() -> Option[int] => None
+
+export type PrivateIter { value int }
+fn PrivateIter @iter() -> Range => 0..@value
+
+export type PublicIter { value int }
+export fn PublicIter @iter() -> PrivateNext => { @value }

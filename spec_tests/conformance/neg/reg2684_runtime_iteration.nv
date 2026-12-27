@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FOR_SOURCE_NOT_ITERABLE
+module neg.reg2684_runtime_iteration
+
+type Details { count int }
+type Task { fields int, details Details }
+
+fn main() Io -> () {
+    ro task = Task { fields: 7, details: Details { count: 8 } }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- An instance field is an ordinary int.
+    for item in task.fields { println(item) }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- A record value needs an iteration protocol.
+    for item in task.details { println(item) }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- Parallel iteration needs a valid source too.
+    parallel for _item in task.details { () }
+}
