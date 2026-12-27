@@ -51797,14 +51797,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 use crate::types::ResolvedType;
                 bindings.iter().all(|binding| {
                     let TypeRef::Named { path, .. } = &binding.effect else { return false };
-                    path.last().is_some_and(|name| name != "Fail")
-                        && match self.resolved_types.get(&binding.handler.id) {
-                            Some(ResolvedType::Named { name, args, .. }) if name == "Effect" => {
-                                matches!(args.as_slice(), [_] | [_, ResolvedType::Never])
-                            }
-                            _ => matches!(&binding.handler.kind, ExprKind::HandlerLit { .. })
-                                && infer_handler_interrupt_ty(self, &binding.handler).is_none(),
-                        }
+                    if !path.last().is_some_and(|name| name != "Fail") {
+                        return false;
+                    }
+                    // A literal's resolved Effect[E] records the handled
+                    // effect even when the literal itself can interrupt.
+                    if matches!(&binding.handler.kind, ExprKind::HandlerLit { .. }) {
+                        return !crate::number_exprs::contains_interrupt(&binding.handler);
+                    }
+                    let Some(ResolvedType::Named { name, args, .. }) =
+                        self.resolved_types.get(&binding.handler.id)
+                    else { return false };
+                    name == "Effect" && (matches!(args.as_slice(), [_, ResolvedType::Never])
+                        || matches!(args.as_slice(), [_])
+                            && self.resolved_callees.contains_key(&binding.handler.id))
                 })
             }
             ExprKind::Block(b) => self.block_trailing_diverges(b),
