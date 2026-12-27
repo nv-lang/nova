@@ -6228,31 +6228,43 @@ impl<'a> Judge<'a> {
         // A closure created earlier cannot capture one created later, so a
         // closure never waits on its own verdict here.
         self.marking.borrow_mut().push(span);
-        let m = self.infer_closure(idx, false);
+        let m = self.infer_closure(idx, None);
         self.marking.borrow_mut().pop();
         self.marked.borrow_mut().insert(span, m);
         m
     }
 
-    fn infer_closure(&self, idx: usize, internal_boundary: bool) -> Marks {
+    fn infer_closure(&self, idx: usize, internal_boundary: Option<Span>) -> Marks {
         let c = &self.f.closures[idx];
         let mut marks = Marks::default();
         // A handler value carries its captures. Calls in an operation body
-        // travel with that operation, unless judging a boundary inside it.
-        if !c.handler_operation || internal_boundary {
-            marks.main_thread = self.cx.all[self.instance.frame].sites.iter().any(|site| {
-                let Site::Call { func, .. } = site else { return false };
-                c.span.start <= func.span.start && func.span.end <= c.span.end
-                    && self.cx.targets.get(&func.id).is_some_and(|fd| owner::main_thread(fd))
-            });
-            marks.same_thread = !self.cx.affine.is_empty()
-                && self.cx.all[self.instance.frame].sites.iter().any(|site| {
-                    let Site::Call { id, func, .. } = site else { return false };
-                    c.span.start <= func.span.start && func.span.end <= c.span.end
-                        && (self.cx.targets.get(&func.id).is_some_and(|fd| self.cx.affine.contains(&fd.span))
-                            // D493 §3: the call hands `SameThread` to an invoked parameter
-                            || self.cx.same_thread_calls.requires_owner(id, &self.instance))
-                });
+        // travel with that operation. For a boundary inside the handler,
+        // retain the definition-site check for calls in that boundary.
+        if !c.handler_operation || internal_boundary.is_some() {
+            for site in &self.cx.all[self.instance.frame].sites {
+                let Site::Call { id, func, bd, .. } = site else { continue };
+                if !(c.span.start <= func.span.start && func.span.end <= c.span.end) {
+                    continue;
+                }
+                if let Some(boundary) = internal_boundary {
+                    if bd.is_none() || !(boundary.start <= func.span.start && func.span.end <= boundary.end) {
+                        continue;
+                    }
+                }
+                let main = self.cx.targets.get(&func.id).is_some_and(|fd| owner::main_thread(fd));
+                let same = !self.cx.affine.is_empty()
+                    && (self.cx.targets.get(&func.id).is_some_and(|fd| self.cx.affine.contains(&fd.span))
+                        || self.cx.same_thread_calls.requires_owner(id, &self.instance));
+                if internal_boundary.is_some() {
+                    let main_placed = *bd == Some("#thread(main)");
+                    marks.main_thread |= main && !main_placed;
+                    marks.same_thread |= (main && !main_placed)
+                        || (same && !matches!(*bd, Some("#thread(main)" | "#thread(same)" | "#thread(new)")));
+                } else {
+                    marks.main_thread |= main;
+                    marks.same_thread |= same;
+                }
+            }
         }
         for name in &c.free {
             let Some(di) = self.decl_at(name, c.span.start) else { continue };
@@ -6838,11 +6850,11 @@ fn returned_row(&self) -> RetVerdict {
             return;
         }
         let mut row = self.row_of_expr(handler, 0);
-        if boundary.is_some_and(|span| handler.span.file_id == span.file_id
+        if let Some(boundary) = boundary.filter(|span| handler.span.file_id == span.file_id
             && handler.span.start <= span.start && span.end <= handler.span.end)
         {
             if let Some(index) = self.f.closures.iter().position(|c| c.span == handler.span) {
-                row = Some(Row::Exact { marked: self.infer_closure(index, true) });
+                row = Some(Row::Exact { marked: self.infer_closure(index, Some(boundary)) });
             }
         }
         if let Some(row) = row {
