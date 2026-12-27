@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d448_nested_row_readonly
+
+type Db effect { fn get() -> int }
+type Leaf[E effects] value { n int }
+type RowView[T] alias ro T
+
+fn read_leaf(value RowView[Leaf[()]]) -> int => value.n
+
+fn reject(value RowView[Leaf[Db]]) -> int {
+    // nova:expect E7301
+    read_leaf(value)
+}

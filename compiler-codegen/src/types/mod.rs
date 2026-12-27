@@ -54,6 +54,7 @@ mod const_names; // #1488: the type of a module-level `const`/`ro` read by its b
 mod variant_ctor; // #1517: a variant constructor against the sum instance it builds
 mod static_ctor; // #2055: a generic type's bracket-less static constructor with nothing to type it
 mod numeric_change; // #1611: a value does not change numeric kind implicitly (D491)
+mod nested_rows;
 mod light_first_use;
 mod light_returns; // #2612: return sites of the current light closure
 mod assign_value; // #1611: `target = value` judged by `assignable`, as a declaration
@@ -22689,7 +22690,7 @@ impl<'a> TypeCheckCtx<'a> {
                         match compat {
                             Compat::Bad { found } if generic_param
                                 || self.infer_expr_type(arg.expr(), scope).is_some_and(|actual| {
-                                    self.nested_row_mismatch(&exp_ty, &actual, &callee_gs, gs, 0)
+                                    nested_rows::mismatch(self, &exp_ty, &actual, &callee_gs, gs)
                                 }) =>
                             {
                                 // An unbound method value (`T.@method`) gets the precise
@@ -29125,7 +29126,7 @@ impl<'a> TypeCheckCtx<'a> {
         // A category can erase effect arguments even inside a concrete value.
         // Judge the selected conversion without changing overload applicability.
         if self.coerce_probe_depth.get() == 0
-            && self.nested_row_mismatch(expected, &found_tr, exp_gs, expr_gs, 0)
+            && nested_rows::mismatch(self, expected, &found_tr, exp_gs, expr_gs)
         {
             return Some(typeref_display(&found_tr));
         }
@@ -29167,90 +29168,6 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         None
-    }
-
-    /// Compare rows before conversion to categories erases effect types.
-    /// Named carriers retain their concrete instantiation. In callable types
-    /// the row is an upper bound and parameter positions reverse direction.
-    fn nested_row_mismatch(
-        &self,
-        expected: &TypeRef,
-        actual: &TypeRef,
-        exp_gs: &GenericScope,
-        act_gs: &GenericScope,
-        depth: usize,
-    ) -> bool {
-        if depth >= 64 {
-            return false;
-        }
-        let expand = |ty: &TypeRef| {
-            let ty = self.spell_through_aliases_in(ty, Some(ty.span().file_id));
-            if let TypeRef::Named { .. } = &ty {
-                if let Some(callable) = self.fn_alias_expand(&ty, 0) {
-                    return callable;
-                }
-            }
-            ty
-        };
-        let expected = expand(expected);
-        let actual = expand(actual);
-        let descend = |expected: &TypeRef, actual: &TypeRef| {
-            self.nested_row_mismatch(expected, actual, exp_gs, act_gs, depth + 1)
-        };
-        match (&expected, &actual) {
-            (TypeRef::Func { params: ep, return_type: er, effects: ee, .. },
-             TypeRef::Func { params: ap, return_type: ar, effects: ae, .. })
-                if ep.len() == ap.len() =>
-            {
-                (depth > 0 && Self::closed_function_row_mismatch(ee, ae, exp_gs).is_some())
-                    || ep.iter().zip(ap).any(|(e, a)| {
-                        self.nested_row_mismatch(a, e, act_gs, exp_gs, depth + 1)
-                    })
-                    || er.as_ref().zip(ar.as_ref()).is_some_and(|(e, a)| descend(e, a))
-            }
-            (TypeRef::Tuple(e, _), TypeRef::Tuple(a, _)) if e.len() == a.len() => {
-                e.iter().zip(a).any(|(e, a)| descend(e, a))
-            }
-            (TypeRef::FixedArray(en, e, _), TypeRef::FixedArray(an, a, _)) if en == an => {
-                descend(e, a)
-            }
-            (TypeRef::Named { path: ep, generics: ea, span: es },
-             TypeRef::Named { path: ap, generics: aa, span: aspan }) if ea.len() == aa.len() =>
-            {
-                let expected_decl = self.select_type_decl_at(ep, *es);
-                let actual_decl = self.select_type_decl_at(ap, *aspan);
-                let params = match (expected_decl, actual_decl) {
-                    (Some(e), Some(a)) if e.span == a.span => e.generics.as_slice(),
-                    (None, None) if ep == ap => &[],
-                    _ => return false,
-                };
-                ea.iter().zip(aa).enumerate().any(|(i, (e, a))| {
-                    if params.get(i).is_some_and(is_row_var) {
-                        let rows = self.concrete_carrier_row(e, exp_gs)
-                            .zip(self.concrete_carrier_row(a, act_gs));
-                        return rows.is_some_and(|(e, a)| {
-                            Self::closed_function_row_mismatch(&e, &a, exp_gs).is_some()
-                                || Self::closed_function_row_mismatch(&a, &e, act_gs).is_some()
-                        });
-                    }
-                    descend(e, a)
-                })
-            }
-            _ => array_elem_type(&expected).zip(array_elem_type(&actual))
-                .is_some_and(|(e, a)| descend(e, a)),
-        }
-    }
-
-    fn concrete_carrier_row(&self, ty: &TypeRef, gs: &GenericScope) -> Option<Vec<TypeRef>> {
-        let row = row_of_type_arg(ty)?;
-        row.iter().all(|effect| {
-            let TypeRef::Named { path, span, .. } = effect else { return false; };
-            let Some(name) = path.last() else { return false; };
-            !gs.contains_key(name)
-                && (self.select_type_decl_at(path, *span)
-                    .is_some_and(|decl| matches!(decl.kind, TypeDeclKind::Effect(_)))
-                    || crate::strict_effects::classify(name) == crate::strict_effects::EffectClass::Marker)
-        }).then_some(row)
     }
 
     // D489/D108: select a container payload before inferring its children.

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nested rows ok
+module standalone.d448_nested_row_views
+
+type Db effect { fn get() -> int }
+type Clock effect { fn now() -> int }
+type Leaf[E effects] value { n int }
+type Id[T] alias T
+type RowView[T] alias ro T
+
+fn read_leaf(value RowView[Leaf[Db Clock]]) -> int => value.n
+fn read_int(value Id[Id[int]]) -> int => value
+fn sees_db(callback fn() Db -> int) -> int => 7
+fn accepts_pure(callback fn(fn() -> int) -> int) -> int {
+    callback(fn() -> int { 2 })
+}
+
+fn main() Io -> () {
+    ro leaf Leaf[Clock Db] = { n: 42 }
+    assert(read_leaf(leaf) == 42)
+    assert(read_int(3) == 3)
+    assert(accepts_pure(sees_db) == 7)
+    print("nested rows ok")
+}

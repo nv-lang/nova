@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d448_nested_row_alias_cycle
+
+type Db effect { fn get() -> int }
+type Clock effect { fn now() -> int }
+type Leaf[E effects] value { n int }
+type Wrap[T] value { value T }
+type Spiral[T] alias Wrap[Spiral[T]]
+fn sink(value Spiral[Leaf[()]]) -> int => 0
+fn reject(value Spiral[Leaf[Db]]) -> int {
+    // nova:expect E7301
+    sink(value)
+}
