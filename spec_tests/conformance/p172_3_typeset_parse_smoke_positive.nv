@@ -25,5 +25,6 @@ priv(file) fn[T SignedInts] pick(mut x T) -> T => x
 
 test "p172_3_typeset_parse_smoke_positive smoke" {
     // exercise the sum so it is not DCE'd; type-sets are bound-only (no value).
-    ro _ = pick(paint(Color1.Red))
+    mut n = paint(Color1.Red)
+    ro _ = pick(n)
 }

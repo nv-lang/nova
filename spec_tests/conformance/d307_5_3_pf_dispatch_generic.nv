@@ -17,6 +17,8 @@ module spec_tests.conformance
 priv(file) fn[T SignedInts] pf_dispatch(mut x T) -> T => x
 
 test "D307 §5.3 co-exist: own-file generic priv(file) pf_dispatch mono's correctly" {
-    assert(pf_dispatch(41) == 41)
-    assert(pf_dispatch(-5) == -5)
+    mut positive = 41
+    mut negative = -5
+    assert(pf_dispatch(positive) == 41)
+    assert(pf_dispatch(negative) == -5)
 }

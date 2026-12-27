@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.p301_generic_fluent_temporary_neg
+
+fn gen[T] mut @assign(mut value T) -> @ { @ = value }
+
+fn change[T](mut n T, mut a T, mut b T) -> T {
+    n.assign(a).assign(b)
+    n
+}
+
+test "generic in-out parameters require mutable storage after specialization" {
+    ro _ = change(
+        // nova:expect E_MUT_ARG_NOT_MUTABLE -- the target is an int literal
+        1,
+        // nova:expect E_MUT_ARG_NOT_MUTABLE -- the first value is an int literal
+        21,
+        // nova:expect E_MUT_ARG_NOT_MUTABLE -- the second value is an int literal
+        42,
+    )
+}

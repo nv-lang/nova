@@ -23,6 +23,10 @@ fn main() Io -> () {
     cell.advance()
     mut text = "start"
     text.assign("middle").assign("done")
-    ro generic = change(1, 21, 42)
+    mut generic_target = 1
+    mut a = 21
+    mut b = 42
+    ro generic = change(generic_target, a, b)
+    assert(generic_target == 42)
     println("${n} ${result} ${before} ${field} ${cell.n} ${text} ${generic}")
 }

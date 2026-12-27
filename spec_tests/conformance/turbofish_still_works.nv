@@ -21,10 +21,12 @@ fn first_or[T](items []T, mut default_v T) -> T {
 
 test "[]int — inference работает (примитив)" {
     ro xs []int = [10, 20, 30]
-    assert(first_or(xs, 0) == 10)
+    mut fallback = 0
+    assert(first_or(xs, fallback) == 10)
 }
 
 test "[]int — turbofish тоже работает (back-compat)" {
     ro xs []int = [10, 20, 30]
-    assert(first_or[int](xs, 0) == 10)
+    mut fallback = 0
+    assert(first_or[int](xs, fallback) == 10)
 }

@@ -37,8 +37,12 @@ fn main() Io -> () {
     ro y = Chan[str].new(2)
     x.tx.send(41)
     y.tx.send("s")
-    ro xi = pick(x.rx, x.rx, 0)
-    ro ys = pick(y.rx, y.rx, "none")
+    mut int_seed = 0
+    mut str_seed = "none"
+    ro xi = pick(x.rx, x.rx, int_seed)
+    ro ys = pick(y.rx, y.rx, str_seed)
+    assert(int_seed == 41)
+    assert(str_seed == "s")
     if xi != 41 || ys != "s" {
         panic("nvchan select generic: wrong values ${xi.to_str()} ${ys}")
     }
@@ -67,8 +71,12 @@ fn main() Io -> () {
     // Closed and empty: the `None` arms fire, `got` comes back untouched.
     x.tx.close()
     y.tx.close()
-    ro none = pick(x.rx, x.rx, -1)
-    ro nones = pick(y.rx, y.rx, "kept")
+    int_seed = -1
+    str_seed = "kept"
+    ro none = pick(x.rx, x.rx, int_seed)
+    ro nones = pick(y.rx, y.rx, str_seed)
+    assert(int_seed == -1)
+    assert(str_seed == "kept")
     if none != -1 || nones != "kept" {
         panic("nvchan select generic: a closed channel changed the value")
     }

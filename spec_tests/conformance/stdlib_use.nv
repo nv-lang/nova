@@ -2,4 +2,7 @@ module spec_tests.conformance
 // Plan 172.3 Ф.4 — use stdlib SignedInts (from prelude) WITHOUT local declaration.
 // D246-амендмент ([M-ro-launder-via-mut-binding], Ф.2 миграция, 2026-07-23).
 priv(file) fn[T SignedInts] pick(mut x T) -> T => x
-test "stdlib_use smoke" { ro _ = pick(5) }
+test "stdlib_use smoke" {
+    mut n = 5
+    ro _ = pick(n)
+}

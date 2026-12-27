@@ -11,6 +11,8 @@ priv(file) fn[T] identity(mut x T) -> T {
 }
 
 test "single-letter generic param — OK" {
-    assert(identity(10) == 10)
-    assert(identity(true) == true)
+    mut n = 10
+    mut flag = true
+    assert(identity(n) == 10)
+    assert(identity(flag) == true)
 }
