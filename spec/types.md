@@ -419,6 +419,14 @@ accumulator type must statically exclude shared mutable state. A D131
 binding transfer alone gives no such guarantee. Use `fold_into` for
 accumulators with mutable heap state.
 
+Write `[A Independent]` to carry this proof through generic code. The
+compiler checks scalar values, immutable strings, and the components of
+tuples, fixed arrays and value records, including after generic
+substitution. Aliases and newtypes inherit the proof from their underlying
+type. A shared mutable component at any depth prevents the proof.
+`Independent` is a built-in bound without user implementations.
+Read-only access and in-out calls still follow D246 and D326.
+
 Use `rows.fold_into(acc, update)` to change the caller's accumulator.
 The callback has type `fn(mut A, T) -> ()`. It receives the same
 accumulator on each step. The call returns `()`. Empty input leaves
