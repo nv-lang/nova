@@ -5,7 +5,7 @@ Run on the draft Markdown before publication or on a GitHub release event.
 Editorial review still decides which references belong in the notes.
 
 The checker reports line numbers for plain references and a missing
-comparison link (tag link for the first Oracle release). Unreadable input yields no verdict.
+comparison link (tag link for the first release of each compiler). Unreadable input yields no verdict.
 
 Guard self-test integration: docs/plans/231-bug-cycle-exit.md.
 """
@@ -77,7 +77,7 @@ def violations(body, repo, tag):
     comparison = f"https://github.com/{repo}/compare/"
     product = re.sub(r"v\d.*$", "", tag)
     previous_tag = re.compile(re.escape(product) + r"v\d+\.\d+\.\d+(?:-[\w.-]+)?")
-    initial = tag == "oracle-v0.1.0"
+    initial = tag in {"oracle-v0.1.0", "carina-v0.2.0"}
     has_history = False
     for number, line in enumerate(body.splitlines(), 1):
         for label, url in LINK.findall(line):
@@ -108,12 +108,14 @@ def self_test():
     tag = "oracle-v0.1.14"
     compare = "[Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.13...oracle-v0.1.14)"
     linked = "[Canopus](https://github.com/nv-lang/canopus) [No.691](https://example.com/bug)"
-    initial = "oracle-v0.1.0"
-    tree = f"[Full changelog](https://github.com/{repo}/tree/{initial})"
-    assert not violations(tree, repo, initial)
-    assert violations(tree.replace(initial, tag), repo, initial)
-    assert violations(tree, repo, tag)
-    assert violations(compare.replace("0.1.14", "0.1.0"), repo, initial)
+    for initial, later in (("oracle-v0.1.0", "oracle-v0.1.1"),
+                           ("carina-v0.2.0", "carina-v0.2.1")):
+        tree = f"[Full changelog](https://github.com/{repo}/tree/{initial})"
+        assert not violations(tree, repo, initial)
+        assert violations(tree.replace(initial, later), repo, initial)
+        assert violations(tree, repo, later)
+        wrong = f"[Full changelog](https://github.com/{repo}/compare/{later}...{initial})"
+        assert violations(wrong, repo, initial)
     assert not violations(f"{linked}\n{compare}", repo, tag)
     assert len(violations(f"Canopus No.691 D442 plan 279\n{compare}", repo, tag)) == 4
     assert len(violations(f"[D442](spec.md)\n{compare}", repo, tag)) == 1
