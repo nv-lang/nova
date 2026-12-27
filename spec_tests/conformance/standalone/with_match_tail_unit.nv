@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT with-match-tail-ok
+module standalone.with_match_tail_unit
+
+type Marker effect {
+    fn read() -> int
+}
+
+fn handler(value int) -> Effect[Marker] => effect Marker {
+    read() -> int { value }
+}
+
+fn mark(expected int) Marker -> () {
+    assert(Marker.read() == expected)
+}
+
+fn record(mut trace int) Marker -> () {
+    trace = trace * 100 + Marker.read()
+}
+
+fn unit_tail(choice Option[int], mut trace int) Marker -> () {
+    match choice {
+        Some(_) => {
+            record(trace)
+            with Marker = handler(20) { record(trace) }
+        }
+        None => with Marker = handler(30) { record(trace) }
+    }
+}
+
+fn value_tail(choice Option[int]) Marker -> int {
+    match choice {
+        Some(value) => {
+            mark(10)
+            with Marker = handler(value) { Marker.read() }
+        }
+        None => Marker.read()
+    }
+}
+
+fn main() Io -> () {
+    with Marker = handler(10) {
+        mut trace = 0
+        unit_tail(Some(1), trace)
+        assert(trace == 1020)
+        mark(10)
+        unit_tail(None, trace)
+        assert(trace == 102030)
+        mark(10)
+
+        with Marker = handler(30) {
+            match Some(1) {
+                Some(_) => mark(30)
+                None => assert(false)
+            }
+        }
+        mark(10)
+
+        assert(value_tail(Some(42)) == 42)
+        mark(10)
+        assert(value_tail(None) == 10)
+        ro enclosed = with Marker = handler(50) {
+            match Some(1) {
+                Some(_) => Marker.read()
+                None => 0
+            }
+        }
+        assert(enclosed == 50)
+        mark(10)
+        print("with-match-tail-ok")
+    }
+}

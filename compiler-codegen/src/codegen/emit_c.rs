@@ -14175,7 +14175,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
         // Plan 39 Issue A: infer T_body to pick correct result slot.
         // Category of trail type decides storage:
-        //   - int/bool/unit → use NovaInterruptFrame.value (nova_int slot)
+        //   - int/bool → use NovaInterruptFrame.value (nova_int slot)
+        //   - unit → no value to read from the interrupt frame
         //   - pointer type (contains '*') → use NovaInterruptFrame.value_ptr (void* slot)
         //   - value struct (NovaOpt_X, NovaResult_X_E, etc.) → heap-allocate,
         //     pointer goes through value_ptr; reader dereferences.
@@ -14249,14 +14250,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let iframe = self.fresh_tmp();
         let result_tmp = self.fresh_tmp();
         self.line(&format!("NovaInterruptFrame {};", iframe));
-        // Declare result_tmp with the actual trail type (not always nova_int).
+        // Unit has no result slot. Its C value is materialized after cleanup.
         let result_decl_ty = match category {
             WithResultCategory::IntLike => "nova_int".to_string(),
             WithResultCategory::Pointer => trail_ty.clone(),
             WithResultCategory::ValueStruct => trail_ty.clone(),
-            WithResultCategory::UnitVoid => "nova_int".to_string(),
+            WithResultCategory::UnitVoid => "nova_unit".to_string(),
         };
-        self.line(&format!("{} {};", result_decl_ty, result_tmp));
+        if category != WithResultCategory::UnitVoid {
+            self.line(&format!("{} {};", result_decl_ty, result_tmp));
+        }
         // #1402: the frame carries how to take this block's handlers back out
         // (a generated restore over the saved values) -- `nova_interrupt_leave`
         // runs it on EVERY exit path, see `emit_with_leave`.
@@ -14349,12 +14352,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 WithResultCategory::UnitVoid => {
                     self.line(&format!("(void)({});", tv));
-                    self.line(&format!("{} = ((nova_int)0LL);", result_tmp));
                 }
             }
         } else {
             match category {
-                WithResultCategory::IntLike | WithResultCategory::UnitVoid => {
+                WithResultCategory::IntLike => {
                     self.line(&format!("{} = ((nova_int)0LL);", result_tmp));
                 }
                 WithResultCategory::Pointer => {
@@ -14363,6 +14365,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 WithResultCategory::ValueStruct => {
                     self.line(&format!("{} = ({}){{0}};", result_tmp, result_decl_ty));
                 }
+                WithResultCategory::UnitVoid => {}
             }
         }
         self.leave_defer_scope(with_block_id);
@@ -14375,10 +14378,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("} else {");
         self.indent += 1;
         // Interrupt path: read from the slot matching the category.
-        // Interrupt path: read from the slot matching the category.
         self.emit_landing_refresh();
         match category {
-            WithResultCategory::IntLike | WithResultCategory::UnitVoid => {
+            WithResultCategory::IntLike => {
                 self.line(&format!("{} = {iframe}.value;", result_tmp, iframe = iframe));
             }
             WithResultCategory::Pointer => {
@@ -14390,6 +14392,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     "{} = *(({}*){iframe}.value_ptr);",
                     result_tmp, result_decl_ty, iframe = iframe));
             }
+            WithResultCategory::UnitVoid => {}
         }
         self.indent -= 1;
         self.line("}");
@@ -14401,14 +14404,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{caught_var} = 1;"));
         // A recovering Fail handler leaves the default value. Transparent
         // exits rethrow after restoration and never read the result.
-        if has_fail {
+        if has_fail && category != WithResultCategory::UnitVoid {
             self.line(&format!("{result_tmp} = ({result_decl_ty}){{0}};"));
         }
         self.indent -= 1;
         self.line("}");
 
         self.emit_with_leave(&leave);
-        Ok(result_tmp)
+        if category == WithResultCategory::UnitVoid {
+            Ok("NOVA_UNIT".to_string())
+        } else {
+            Ok(result_tmp)
+        }
     }
 
     /// #1402: THE way out of a `with` block -- emitted at its fall-through /
@@ -38197,7 +38204,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let diverges = self.expr_diverges_125(expr);
         let bare_int_dummy_already_correct =
             target_ty_c == "nova_int" && !matches!(&expr.kind,
-                ExprKind::Match { .. } | ExprKind::Loop { .. } | ExprKind::While { .. } | ExprKind::Block(_));
+                ExprKind::Match { .. } | ExprKind::Loop { .. } | ExprKind::While { .. }
+                    | ExprKind::Block(_) | ExprKind::With { .. });
         if diverges && !bare_int_dummy_already_correct {
             return self.emit_divergent_with_target_125(expr, target_ty_c);
         }
@@ -51778,6 +51786,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 !arms.is_empty() && arms.iter().all(|a| match &a.body {
                     MatchArmBody::Expr(e) => self.expr_diverges_125(e),
                     MatchArmBody::Block(b) => self.block_trailing_diverges(b),
+                })
+            }
+            // A return leaves the enclosing function. A with around it may
+            // still produce a value through Fail recovery or an interrupt.
+            ExprKind::With { bindings, body }
+                if body.trailing.is_none()
+                    && matches!(body.stmts.last(), Some(Stmt::Return { .. })) =>
+            {
+                use crate::types::ResolvedType;
+                bindings.iter().all(|binding| {
+                    let TypeRef::Named { path, .. } = &binding.effect else { return false };
+                    path.last().is_some_and(|name| name != "Fail")
+                        && match self.resolved_types.get(&binding.handler.id) {
+                            Some(ResolvedType::Named { name, args, .. }) if name == "Effect" => {
+                                matches!(args.as_slice(), [_] | [_, ResolvedType::Never])
+                            }
+                            _ => matches!(&binding.handler.kind, ExprKind::HandlerLit { .. })
+                                && infer_handler_interrupt_ty(self, &binding.handler).is_none(),
+                        }
                 })
             }
             ExprKind::Block(b) => self.block_trailing_diverges(b),
