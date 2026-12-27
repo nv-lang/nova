@@ -13,6 +13,9 @@
 // worker resumes it on a DIFFERENT worker, so the disarm runs on a thread
 // that does not own the timer's loop. String churn keeps the collector
 // busy while handles are armed.
+// Drain up to one request per asker on each polling tick. A single
+// request per tick makes queueing latency grow with the number of
+// askers and the platform's sleep granularity.
 //
 // DEFECT (fixed): nova_scope_disarm_early_deadline issued
 // uv_timer_stop + uv_close on the disarming thread. Those are libuv UB
@@ -43,18 +46,20 @@ type Req value {
     ro reply ChanTx[int]
 }
 
-fn servant(reqs ChanRx[Req], stop ChanRx[int]) Time -> () {
+fn servant(reqs ChanRx[Req], stop ChanRx[int], batch_size int) Time -> () {
     mut going = true
     while going {
         match stop.try_recv() {
             Some(_) => { going = false }
             None => ()
         }
-        match reqs.try_recv() {
-            None => ()
-            Some(r) => {
-                ro sent = r.reply.try_send(r.n)
-                ()
+        for i in 0..batch_size {
+            match reqs.try_recv() {
+                None => { break }
+                Some(r) => {
+                    ro sent = r.reply.try_send(r.n)
+                    ()
+                }
             }
         }
         1.to_millis().sleep()
@@ -91,7 +96,7 @@ fn main() Time Detach {
     ro reqs = Chan[Req].new(askers * 2)
     ro stop = Chan[int].new(1)
     ro results = Chan[int].new(askers)
-    detach { servant(reqs.rx, stop.rx) }
+    detach { servant(reqs.rx, stop.rx, askers) }
     ro total = supervised {
         for a in 0..askers {
             spawn {
