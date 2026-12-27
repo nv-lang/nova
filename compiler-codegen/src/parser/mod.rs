@@ -11111,7 +11111,7 @@ impl Parser {
                             .map(|t| &t.kind), Some(TokenKind::Pipe))
                     {
                         self.depth_enter(self.peek().span)?;
-                        let parsed = self.parse_method_closure();
+                        let parsed = self.parse_braced_closure(false);
                         self.depth_leave();
                         let closure = parsed?;
                         let span = expr.span.merge(closure.span);
@@ -11263,6 +11263,26 @@ impl Parser {
                             .find(|t| !matches!(t.kind, TokenKind::Newline))
                             .map(|t| &t.kind), Some(TokenKind::Comma));
                     let end = self.expect(&TokenKind::RParen)?.span;
+                    // D527: append a normal positional closure. Empty calls keep
+                    // their zero-argument block returning a closure.
+                    if !self.no_trailing_block && !args.is_empty()
+                        && args.iter().all(|arg| matches!(arg, CallArg::Item(_)))
+                        && matches!(self.peek().kind, TokenKind::LBrace)
+                        && matches!(self.tokens[self.pos + 1..].iter()
+                            .find(|t| !matches!(t.kind, TokenKind::Newline))
+                            .map(|t| &t.kind), Some(TokenKind::Pipe))
+                    {
+                        self.depth_enter(self.peek().span)?;
+                        let parsed = self.parse_braced_closure(true);
+                        self.depth_leave();
+                        let closure = parsed?;
+                        let span = expr.span.merge(closure.span);
+                        args.push(CallArg::Item(closure));
+                        expr = Expr::new(ExprKind::Call {
+                            func: Box::new(expr), args, trailing: None,
+                        }, span);
+                        continue;
+                    }
                     // Trailing-конструкция после `)`. Plan 19 D43-rev:
                     // - `{` → trailing-block (без params), либо legacy
                     //   `{ x => body }` (с params, до миграции).
@@ -12088,13 +12108,22 @@ impl Parser {
     }
 
     // D43: normalize to a single positional closure, never a zero-arity trailing block.
-    fn parse_method_closure(&mut self) -> Result<Expr, Diagnostic> {
+    fn parse_braced_closure(&mut self, after_positional: bool) -> Result<Expr, Diagnostic> {
         use crate::ast::ClosureBody;
         let start = self.expect(&TokenKind::LBrace)?.span;
         self.skip_newlines();
-        let params = self.parse_closure_light_params()?;
-        if params.is_empty() {
-            return Err(Diagnostic::new("expected a method closure parameter", start));
+        let pipe = self.peek().span;
+        let mut params = self.parse_closure_light_params()?;
+        let Some(first) = params.first_mut() else {
+            let message = if after_positional {
+                "expected a closure parameter"
+            } else {
+                "expected a method closure parameter"
+            };
+            return Err(Diagnostic::new(message, start));
+        };
+        if after_positional {
+            first.trailing_pipe = Some(pipe);
         }
         if matches!(self.peek().kind, TokenKind::LBrace) {
             let mut closure = self.parse_closure_light_body(start, params)?;
@@ -12192,7 +12221,7 @@ impl Parser {
                 self.peek().span,
             ));
         }
-        Ok(crate::ast::ClosureLightParam { name, span })
+        Ok(crate::ast::ClosureLightParam { name, span, trailing_pipe: None })
     }
 
     /// Эвристика «после имени параметра идёт тип»: первый токен,

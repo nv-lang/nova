@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D527: an explicit `return` in a method's trailing closure matches the result of
+// its slot.
+module neg.d527_body_method_return
+
+type Obj { n int }
+fn Obj @run(seed int, body fn(int) -> int) -> int => body(seed)
+
+fn main() -> () {
+    ro obj Obj = { n: 1 }
+    // nova:expect E7301 -- the slot results in `int`; the branch returns `str`
+    ro result = obj.run(2) { |x| if x == 0 { return "bad" }; x }
+}

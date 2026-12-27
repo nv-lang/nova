@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d527_body_unit_return
+
+fn apply_int(seed int, f fn(int) -> ()) -> () => f(seed)
+
+fn main() -> () {
+    apply_int(1) { |x| {
+        // nova:expect E7301 -- The selected closure returns unit.
+        return x
+    } }
+}

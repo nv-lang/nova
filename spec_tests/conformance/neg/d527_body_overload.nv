@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D527: the overload the call reaches owns the slot the closure is typed by.
+module neg.d527_body_overload
+
+fn use_str(s str) -> int => 1
+fn run(seed int, body fn(int) -> int) -> int => body(seed)
+fn run(seed str, body fn(str) -> str) -> str => body(seed)
+
+fn main() -> () {
+    // nova:expect E7301 -- `2` reaches the integer overload; `x` is `int`, not `str`
+    ro result = run(2) { |x| use_str(x) }
+}

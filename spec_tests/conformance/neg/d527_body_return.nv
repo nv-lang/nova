@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D527: an explicit `return` from a branch of the trailing closure must match
+// the result of its slot.
+module neg.d527_body_return
+
+fn use_int(seed int, body fn(int) -> int) -> int => body(seed)
+
+fn main() -> () {
+    // nova:expect E7301 -- the slot results in `int`; the branch returns `str`
+    ro result = use_int(2) { |x| if x == 0 { return "bad" }; x }
+}

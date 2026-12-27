@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_TRAILING_CLOSURE_SIGNATURE
+module neg.d527_signature
+
+fn make(seed int, body fn() -> fn(int) -> int) -> int => body()(seed)
+fn main() -> () {
+    // nova:expect E_TRAILING_CLOSURE_SIGNATURE -- A one-argument closure cannot fill a zero-argument factory slot.
+    assert(make(2) { |x| x + 1 } == 3)
+}

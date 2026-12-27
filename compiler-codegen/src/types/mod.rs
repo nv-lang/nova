@@ -5070,6 +5070,8 @@ struct TypeCheckCtx<'a> {
     select_endpoints_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, CheckedSelectEndpoint>>,
     /// Return values of the current light closure, scoped by f1_expr_expected.
     light_returns: std::cell::RefCell<Option<light_returns::LightReturns>>,
+    /// The D527 argument of the current call and whether its body was rechecked.
+    braced_walk: std::cell::Cell<Option<(Span, bool)>>,
     /// D22: only unresolved immutable bindings in active lexical blocks.
     light_bindings: std::cell::RefCell<Vec<light_first_use::LightBinding>>,
     first_light: std::cell::Cell<Option<ExprId>>,
@@ -6249,6 +6251,7 @@ impl<'a> TypeCheckCtx<'a> {
             handler_lit_reads: std::cell::RefCell::new(HashMap::new()),
             select_endpoints_buf: std::cell::RefCell::new(HashMap::new()),
             light_returns: Default::default(),
+            braced_walk: Default::default(),
             light_bindings: Default::default(),
             first_light: Default::default(),
             f1_loop_breaks: std::cell::RefCell::new(Vec::new()),
@@ -14052,7 +14055,9 @@ impl<'a> TypeCheckCtx<'a> {
                 // ДО рекурсии в args — тела замыканий (`x*2`) f1-обходятся с
                 // типизированными параметрами → дети аннотируются каналом.
                 let seeds = self.closure_arg_param_seeds(e, scope);
+                let mut braced_diagnostics = None;
                 for (i, a) in args.iter().enumerate() {
+                    let before = errors.len();
                     if let Some((_, binds)) =
                         seeds.iter().find(|(ix, _)| *ix == i)
                     {
@@ -14129,6 +14134,11 @@ impl<'a> TypeCheckCtx<'a> {
                             }
                         }
                     }
+                    if let ExprKind::ClosureLight { params, .. } = &a.expr().kind {
+                        if let Some(pipe) = params.first().and_then(|p| p.trailing_pipe) {
+                            braced_diagnostics = Some((pipe, errors.split_off(before)));
+                        }
+                    }
                     self.f4_check_value(a.expr(), scope, errors);
                 }
                 if let Some(t) = trailing {
@@ -14146,9 +14156,18 @@ impl<'a> TypeCheckCtx<'a> {
                 if trailing.is_none() {
                     self.bind_first_light_call(func, args, gs, scope, errors);
                 }
+                let outer_walk = self.braced_walk.replace(
+                    braced_diagnostics.as_ref().map(|(pipe, _)| (*pipe, false)),
+                );
                 self.f1_check_call(
                     func, args, trailing.as_ref(), gs, scope, errors, e.id, expected,
                 );
+                let checked_walk = self.braced_walk.replace(outer_walk);
+                if let Some((pipe, diagnostics)) = braced_diagnostics {
+                    if checked_walk != Some((pipe, true)) {
+                        errors.extend(diagnostics);
+                    }
+                }
                 if let Some(trailing) = trailing {
                     self.resolve_lock_trailing_callback(e, func, args, trailing, gs, scope);
                 }
@@ -16620,6 +16639,13 @@ impl<'a> TypeCheckCtx<'a> {
                 if infer_result && matches!(body, ClosureBody::Block(_)) {
                     self.light_returns.replace(Some(Default::default()));
                 }
+                let check_unit_return = params.first().and_then(|p| p.trailing_pipe)
+                    .is_some_and(|pipe| self.braced_walk.get() == Some((pipe, true)))
+                    && self.current_fn_return_ty.borrow().as_ref()
+                        .is_some_and(|ret| matches!(ret.strip_modifiers(), TypeRef::Unit(_)));
+                if check_unit_return {
+                    self.unit_block_returns.replace(Some(UnitBlockReturns::default()));
+                }
                 match body {
                     ClosureBody::Expr(be) => {
                         self.check_ref_escape_capture(be, errors);
@@ -16628,6 +16654,11 @@ impl<'a> TypeCheckCtx<'a> {
                     ClosureBody::Block(b) => {
                         self.check_ref_escape_capture_block(b, errors);
                         self.f1_block(b, gs, scope, errors)
+                    }
+                }
+                if check_unit_return {
+                    if let Some(pending) = self.unit_block_returns.take() {
+                        errors.extend(pending.diagnostics);
                     }
                 }
                 restore_scope_entries(scope, saved);
@@ -22295,6 +22326,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // `Compat::CoerceConflict` surfacing below is gated to
                         // `generic_param`-only — the source-check must NOT
                         // depend on that gate).
+                        self.check_braced_argument(arg.expr(), &exp_ty, gs, &callee_gs, scope, errors);
                         self.check_addrof_mut_from_ro_source(arg.expr(), &exp_ty, scope, errors);
                         let compat = self.assignable(arg.expr(), &exp_ty, gs, &callee_gs, scope);
                         // #1452: see `f1_check_call`.
@@ -22391,6 +22423,87 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// D527. The parser chooses the form. Only the resolved slot judges it.
+    fn check_braced_argument(
+        &self, value: &Expr, slot: &TypeRef, gs: &GenericScope, callee: &GenericScope,
+        scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
+    ) {
+        let ExprKind::ClosureLight { params, body } = &value.kind else { return };
+        let Some(pipe) = params.first().and_then(|p| p.trailing_pipe) else { return };
+        let reject = |why: String| Diagnostic::new(format!(
+            "[E_TRAILING_CLOSURE_SIGNATURE] {why}. Pass an explicit final argument, or use {{ (|x| x + 1) }} for a block returning a function."
+        ), pipe);
+        let Some(TypeRef::Func { params: inputs, return_type, .. }) = self.peel_func_shape_depth(slot, 0) else {
+            if !typeref_mentions_any(slot, callee) {
+                errors.push(reject(format!("expected a function slot, found {}", typeref_display(slot))));
+            }
+            return;
+        };
+        if params.len() != inputs.len() {
+            errors.push(reject(format!("expected {} closure parameters, found {}", inputs.len(), params.len())));
+            return;
+        }
+        // D527: the body goes through ordinary typing with the slot's
+        // signature -- every call inside it is judged, an explicit `return`
+        // must match the slot's result, a nested closure keeps its own bounds.
+        // The first walk (no slot yet) is withdrawn; without a slot it stands.
+        if self.braced_walk.get() == Some((pipe, true)) {
+            return;
+        }
+        if self.braced_walk.get() == Some((pipe, false)) {
+            self.braced_walk.set(Some((pipe, true)));
+        }
+        let mut local = scope.clone();
+        for (p, ty) in params.iter().zip(inputs) {
+            if p.name == "_" { continue; }
+            local.insert(p.name.clone(), ty.clone());
+            // #1657: the seed ends at this closure, like the explicit twin's.
+            local.insert(closure_seed_key(&p.name), TypeRef::Unit(p.span));
+        }
+        let unit = TypeRef::Unit(pipe);
+        let ret = return_type.as_deref().unwrap_or(&unit);
+        let outer_ret = self.current_fn_return_ty.replace(Some(ret.clone()));
+        self.f1_expr(value, callee, &mut local, errors);
+        if let ClosureBody::Block(block) = body {
+            if !matches!(ret.strip_modifiers(), TypeRef::Unit(_)) {
+                let with_lets = self.scope_with_block_lets(block, &local);
+                self.check_return_compat_in_block(block, ret, callee, &with_lets, errors);
+            }
+        }
+        self.current_fn_return_ty.replace(outer_ret);
+        if let ClosureBody::Block(block) = body {
+            let Some(tail) = block.trailing.as_deref() else { return };
+            let with_lets = self.scope_with_block_lets(block, &local);
+            self.judge_braced_tail(tail, pipe, ret, gs, callee, &with_lets, errors);
+        } else if let ClosureBody::Expr(expr) = body {
+            self.judge_braced_tail(expr, pipe, ret, gs, callee, &local, errors);
+        }
+    }
+
+    /// The tail of a braced closure against the slot's result. The message of
+    /// `E_TRAILING_CLOSURE_SIGNATURE` is the one the corpus pins.
+    fn judge_braced_tail(
+        &self, tail: &Expr, pipe: Span, ret: &TypeRef, gs: &GenericScope, callee: &GenericScope,
+        local: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let reject = |why: String| Diagnostic::new(format!(
+            "[E_TRAILING_CLOSURE_SIGNATURE] {why}. Pass an explicit final argument, or use {{ (|x| x + 1) }} for a block returning a function."
+        ), pipe);
+        match self.assignable(tail, ret, gs, callee, local) {
+            Compat::Ok | Compat::Unknown => {}
+            Compat::Bad { found } => errors.push(reject(format!(
+                "expected closure result {}, found {found}", typeref_display(ret)))),
+            Compat::Narrowing { from, to } => {
+                errors.push(reject(format!("closure result narrows {from} to {to}")))
+            }
+            Compat::OutOfRange { msg } | Compat::CoerceConflict { msg } | Compat::FnDoor { msg } => {
+                errors.push(reject(msg))
+            }
+            Compat::RecordLit { faults } => errors.extend(faults),
+        }
+    }
+
     /// [M-fn-value-binding-untyped-silent] (реестр 221.1 №101 b): `f1_check_call`'s
     /// Ident-callee arm only resolves a callee through `sig.fn_decls` (global fn
     /// declarations) — a call through a LOCAL bound to a first-class `TypeRef::Func`
@@ -22460,6 +22573,7 @@ impl<'a> TypeCheckCtx<'a> {
         }
         for (arg, param_ty) in args.iter().zip(params.iter()) {
             let arg_expr = arg.expr();
+            self.check_braced_argument(arg_expr, param_ty, gs, gs, scope, errors);
             // №375 (window p375-ptr2): same source-check, fn-value call path.
             self.check_addrof_mut_from_ro_source(arg_expr, param_ty, scope, errors);
             match self.assignable(arg_expr, param_ty, gs, gs, scope) {
@@ -22967,6 +23081,20 @@ impl<'a> TypeCheckCtx<'a> {
                         if let Some(chosen) = chosen_opt {
                             if trailing.is_some() {
                                 Self::check_trailing_labels(chosen, args, errors);
+                            }
+                            // D527: this overload path returns before the ordinary
+                            // argument loop. Judge the final positional slot here too.
+                            if let Some(arg) = args.last() {
+                                if let Some(slot) = chosen.params.get(args.len() - 1) {
+                                    let generics = fn_generic_scope(chosen);
+                                    self.check_braced_argument(arg.expr(), &slot.ty, gs, &generics, scope, errors);
+                                    if matches!(&arg.expr().kind, ExprKind::ClosureLight { params, .. }
+                                        if params.first().is_some_and(|p| p.trailing_pipe.is_some()))
+                                        && !typeref_mentions_any(&slot.ty, &generics)
+                                    {
+                                        self.materialize_literal_coercion(arg.expr(), &slot.ty);
+                                    }
+                                }
                             }
                             self.resolved_callees.borrow_mut().insert(call_id, chosen.span);
                             if call_id.is_set() {
@@ -24024,6 +24152,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 None => checked_ty,
             };
+            self.check_braced_argument(arg.expr(), checked_ty, gs, &callee_gs, scope, errors);
             // D500: only after overload selection. A returned array has fresh
             // caller storage, so no sibling argument can invalidate its place;
             // a NAMED array (owner decision 2026-12-23) is valid in the enclosing

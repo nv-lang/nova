@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D527: a method judges the body of its trailing closure by the same rule.
+module neg.d527_body_method
+
+fn use_str(s str) -> int => 1
+type Obj { n int }
+fn Obj @run(seed int, body fn(int) -> int) -> int => body(seed)
+
+fn main() -> () {
+    ro obj Obj = { n: 1 }
+    // nova:expect E7301 -- the method's slot gives `x` the type `int`
+    ro result = obj.run(2) { |x| use_str(x) }
+}
