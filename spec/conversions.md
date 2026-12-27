@@ -30,6 +30,21 @@ between constant evaluation and execution on IEEE 754 targets. D498 names
 > **Nova Oracle limitation.** In `std.math.fma`, use `fma` for `f64` and `fma32` for
 > `f32`.
 
+### Floating-point bit operations
+
+For `f32` and `f64`, `to_bits` and `from_bits` preserve every bit. Unary
+minus flips the sign bit and `abs` clears it. Both preserve the NaN payload
+and quiet/signaling bit. The pure method `x.normalize_nan()` maps any NaN to
+the positive quiet NaN `0x7FC00000` (binary32) or `0x7FF8000000000000`
+(binary64). It preserves all other bit patterns, including signed zeros,
+infinities and subnormals. It leaves the receiver intact, is idempotent and
+does not signal for signaling NaNs. Constant evaluation and execution agree.
+
+The library extension specifies sign-bit copying for `copysign`, exact
+NaN preservation and signed unit results for `signum`, sign-bit predicates,
+and lossless BE, LE and NE byte conversions.
+[D498](decisions/02-types.md#current-d498)
+
 ### Integer arithmetic
 
 For every member of `Ints`, overflow in `+`, `-` or `*` causes a panic
