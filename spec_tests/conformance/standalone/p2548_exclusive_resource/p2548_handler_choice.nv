@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT ok
-module standalone.p2548_handler_choice
+module p2548_exclusive_resource.p2548_handler_choice
 
 #exclusive_fresh()
-extern "C" fn acquire() Exclusive -> int
+extern "C" fn p2548_acquire() Exclusive -> int
 #exclusive_use(h)
-extern "C" fn touch(h int) Exclusive -> int
+extern "C" fn p2548_touch(h int) Exclusive -> int
 type Ref value { ro h int }
 fn Ref.new(h int) -> Ref => { h }
-fn read(r Ref) -> int => touch(r.h)
+fn read(r Ref) -> int => p2548_touch(r.h)
 type Store effect {
     op(h int) -> int
 }
@@ -21,7 +21,7 @@ fn install(body fn() Store forbid Exclusive SameThread -> ()) {
 }
 fn unrelated(h int) -> int {
     with Store = effect Store {
-        op(x) -> int { touch(x) }
+        op(x) -> int { p2548_touch(x) }
     } {
         Store.op(h)
     }
