@@ -723,6 +723,7 @@ impl CapabilityCtx<'_> {
         let Some(callee) = self.operation_callee_decl(call, state) else {
             return;
         };
+        self.record_inferred_call(callee, call.span, state);
         let ExprKind::Call { args, .. } = &call.kind else {
             return;
         };

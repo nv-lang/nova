@@ -153,7 +153,7 @@ pub fn strict_effects_enabled() -> bool {
 // are errors in strict mode and warnings otherwise. The type walk records
 // warnings for lints::lint_module under the current module's name.
 thread_local! {
-    static TRANSITIVE_EFFECT_WARNINGS: std::cell::RefCell<Option<(Vec<String>, Vec<crate::diag::Diagnostic>)>> =
+    static TRANSITIVE_EFFECT_WARNINGS: std::cell::RefCell<Option<(Vec<String>, Vec<crate::lints::LintWarning>)>> =
         std::cell::RefCell::new(None);
 }
 
@@ -164,17 +164,17 @@ pub(crate) fn begin_transitive_effect_warnings(module_name: &[String]) {
     });
 }
 
-pub(crate) fn record_transitive_effect_warning(diag: crate::diag::Diagnostic) {
+pub(crate) fn record_transitive_effect_warning(rule: &'static str, diag: crate::diag::Diagnostic) {
     TRANSITIVE_EFFECT_WARNINGS.with(|w| {
         if let Some((_, diags)) = w.borrow_mut().as_mut() {
-            diags.push(diag);
+            diags.push(crate::lints::LintWarning { rule, diag });
         }
     });
 }
 
 /// Takes the warnings recorded for `module_name`. A record of another module
 /// stays where it is for that module's own lint pass.
-pub(crate) fn take_transitive_effect_warnings(module_name: &[String]) -> Vec<crate::diag::Diagnostic> {
+pub(crate) fn take_transitive_effect_warnings(module_name: &[String]) -> Vec<crate::lints::LintWarning> {
     let taken = TRANSITIVE_EFFECT_WARNINGS.with(|w| w.borrow_mut().take());
     match taken {
         Some((name, diags)) if name == module_name => diags,

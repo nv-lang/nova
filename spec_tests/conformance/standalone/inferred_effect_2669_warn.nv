@@ -16,3 +16,10 @@ fn main() -> int {
     }
     0
 }
+
+test "the test root does not supply Db" {
+    if false {
+        // nova:expect W_UNDECLARED_INFERRED_EFFECT -- test roots warn for an unhandled inferred Db
+        ro _ = source()
+    }
+}

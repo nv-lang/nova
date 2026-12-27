@@ -37,18 +37,7 @@ pub fn lint_module(m: &Module) -> Vec<LintWarning> {
     let protocol_names = collect_protocol_names(m);
 
     // The type walk records transitive effect warnings for this module.
-    warnings.extend(
-        crate::strict_effects::take_transitive_effect_warnings(&m.name)
-            .into_iter()
-            .map(|diag| {
-                let rule = if diag.message.starts_with("[W_UNDECLARED_INFERRED_EFFECT]") {
-                    "inferred-transitive-effect"
-                } else {
-                    "test-unhandled-effect"
-                };
-                LintWarning { rule, diag }
-            }),
-    );
+    warnings.extend(crate::strict_effects::take_transitive_effect_warnings(&m.name));
 
     // Plan 90.1 Ф.5: module-level suppress for W_VIEW_EXTEND_DETACH.
     let view_extend_suppressed = m.attrs.iter()

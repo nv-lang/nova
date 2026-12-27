@@ -44386,8 +44386,28 @@ impl<'a> CapabilityCtx<'a> {
         ));
     }
 
+    fn record_inferred_call(&self, callee: &FnDecl, span: Span, state: &CapState) {
+        if callee.is_export || matches!(callee.body, FnBody::External)
+            || state.operation_scope.is_probing() || self.defaults_only.get()
+        {
+            return;
+        }
+        let mut covered = state.declared_effects.clone();
+        covered.extend(state.with_handler_stack.iter().cloned());
+        self.inferred_calls.borrow_mut().sites.push(InferredCall {
+            caller: state.inferred_caller,
+            callee: callee.span,
+            span,
+            covered,
+            is_export: state.is_export && state.inferred_caller.is_some(),
+        });
+    }
+
     fn check_inferred_calls(&self, errors: &mut Vec<Diagnostic>) {
         let InferredCalls { direct, sites } = self.inferred_calls.take();
+        if direct.is_empty() {
+            return;
+        }
         let mut inferred = direct.clone();
         // Follow reverse edges from each direct effect. A fact is queued only
         // on insertion, so mutually recursive wrappers converge too.
@@ -44437,7 +44457,7 @@ impl<'a> CapabilityCtx<'a> {
                 if strict || site.is_export {
                     errors.push(diag);
                 } else {
-                    crate::strict_effects::record_transitive_effect_warning(diag);
+                    crate::strict_effects::record_transitive_effect_warning("inferred-transitive-effect", diag);
                 }
             }
         }
@@ -45300,20 +45320,6 @@ impl<'a> CapabilityCtx<'a> {
     fn check_capabilities_at(&self, e: &Expr, state: &CapState, errors: &mut Vec<Diagnostic>) {
         let ExprKind::Call { func, args, .. } = &e.kind else { return; };
         self.check_operation_relay(e, state, errors);
-        if !state.operation_scope.is_probing() && !self.defaults_only.get() {
-            if let Some(callee) = self.static_callee_decl(e, state).filter(|f| !f.is_export && !matches!(f.body, FnBody::External)) {
-                let mut covered = state.declared_effects.clone();
-                covered.extend(state.with_handler_stack.iter().cloned());
-                self.inferred_calls.borrow_mut().sites.push(InferredCall {
-                    caller: state.inferred_caller,
-                    callee: callee.span,
-                    span: e.span,
-                    covered,
-                    is_export: state.is_export && state.inferred_caller.is_some(),
-                });
-            }
-        }
-
         // Registry 221.1 (plan 279 P31): an explicit METHOD-level turbofish
         // (`l.pick[int](3)`, `Lamp.make[int](3)`) parses as
         // `TurboFish{base: Member{obj, name}, type_args}` — the wrapper sits
@@ -46382,7 +46388,7 @@ impl<'a> CapabilityCtx<'a> {
                 if strict {
                     errors.push(diag);
                 } else {
-                    crate::strict_effects::record_transitive_effect_warning(diag);
+                    crate::strict_effects::record_transitive_effect_warning("test-unhandled-effect", diag);
                 }
                 continue;
             }
@@ -46458,7 +46464,7 @@ impl<'a> CapabilityCtx<'a> {
             if crate::strict_effects::strict_effects_enabled() {
                 errors.push(diag);
             } else {
-                crate::strict_effects::record_transitive_effect_warning(diag);
+                crate::strict_effects::record_transitive_effect_warning("test-unhandled-effect", diag);
             }
             return;
         }
@@ -50073,7 +50079,7 @@ test "pack effects" {
         crate::strict_effects::begin_transitive_effect_warnings(&module.name);
         CapabilityCtx::build(&module, &sig).check_module(&module, &mut errors);
         let warnings = crate::strict_effects::take_transitive_effect_warnings(&module.name);
-        let db_diagnostics: Vec<_> = errors.iter().chain(&warnings).filter(|diag| {
+        let db_diagnostics: Vec<_> = errors.iter().chain(warnings.iter().map(|warning| &warning.diag)).filter(|diag| {
             diag.message.contains("requires effect `Db`")
         }).collect();
         let db_calls: Vec<_> = db_diagnostics.iter().map(|diag| {
@@ -50177,7 +50183,7 @@ test "dispatch effects" {
         crate::strict_effects::begin_transitive_effect_warnings(&module.name);
         CapabilityCtx::build(&module, &sig).check_module(&module, &mut errors);
         let warnings = crate::strict_effects::take_transitive_effect_warnings(&module.name);
-        let calls: Vec<_> = errors.iter().chain(&warnings).filter(|diag| {
+        let calls: Vec<_> = errors.iter().chain(warnings.iter().map(|warning| &warning.diag)).filter(|diag| {
             diag.message.contains("requires effect `Db`")
         }).map(|diag| &source[diag.span.start..diag.span.end]).collect();
         assert_eq!(calls, [

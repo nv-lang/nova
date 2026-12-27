@@ -16,3 +16,16 @@ export fn wrapped() -> int {
     // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- two inferred wrappers retain Db
     second()
 }
+
+export fn through_binding() -> int {
+    ro callback = source
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the immutable binding names source
+    callback()
+}
+
+fn generic[T](value T) -> int => Db.load()
+
+export fn explicit_type() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the instantiated callee infers Db
+    generic[int](1)
+}
