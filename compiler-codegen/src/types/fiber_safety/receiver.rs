@@ -7,7 +7,7 @@ use super::{
     field_type_of, typeref_named_base, Collector, FnFacts, FnSafety, PassBCtx, Role, SeedCall, Site, Tag,
 };
 use crate::ast::{
-    ArrayElem, AssignOp, CallArg, Expr, ExprId, ExprKind, FnBody, FnDecl, Item, Module, ReceiverKind, Stmt, TypeRef,
+    ArrayElem, AssignOp, CallArg, Expr, ExprId, ExprKind, FnBody, FnDecl, Item, Module, Pattern, ReceiverKind, Stmt, TypeRef,
 };
 use crate::diag::Span;
 use crate::types::lock_isolation::contracts::{std_allocation, std_copy};
@@ -301,6 +301,62 @@ pub(super) fn proven_uses(
         }
     }
     proven
+}
+
+// A consume method can read its own slots even through mutable accessor
+// signatures. Require that every projected value flows only into assembly
+// of the result. A pointer read from an owned slot may point to shared data.
+pub(super) fn forwards_owned_slots(
+    fd: &FnDecl,
+    resolved: &HashMap<ExprId, Span>,
+    functions: &HashMap<Span, &FnDecl>,
+) -> bool {
+    if !fd.receiver.as_ref().is_some_and(|r| r.consume) {
+        return false;
+    }
+    let FnBody::Block(body) = &fd.body else { return false };
+    let mut slots = HashSet::new();
+    for stmt in &body.stmts {
+        let Stmt::Let(d) = stmt else { return false };
+        let Pattern::Ident { name, .. } = &d.pattern else { return false };
+        let ExprKind::Call { func, args, trailing: None } = &d.value.kind else { return false };
+        if d.mutable || d.ty.is_some() || !args.is_empty()
+            || !matches!(&func.kind, ExprKind::Member { obj, .. } if matches!(obj.kind, ExprKind::SelfAccess))
+            || !resolved.get(&d.value.id).and_then(|span| functions.get(span)).is_some_and(|fd| slot_projection(fd))
+            || !slots.insert(name.as_str())
+        {
+            return false;
+        }
+    }
+
+    let Some(result) = &body.trailing else { return false };
+    let ExprKind::Call { args, trailing: None, .. } = &result.kind else { return false };
+    let Some(pack) = resolved.get(&result.id).and_then(|span| functions.get(span)) else { return false };
+    if pack.receiver.as_ref().is_some_and(|r| r.kind != ReceiverKind::Static)
+        || args.len() != pack.params.len()
+        || !args.iter().all(|arg| !arg.is_spread()
+            && matches!(&arg.expr().kind, ExprKind::Ident(name) if slots.contains(name.as_str())))
+    {
+        return false;
+    }
+
+    let assembled = match &pack.body {
+        FnBody::Expr(expr) => expr,
+        FnBody::Block(block) if block.stmts.is_empty() => {
+            let Some(expr) = &block.trailing else { return false };
+            expr
+        }
+        _ => return false,
+    };
+    let ExprKind::RecordLit { fields, .. } = &assembled.kind else { return false };
+    fields.iter().all(|field| {
+        let source = match &field.value {
+            None => field.name.as_str(),
+            Some(Expr { kind: ExprKind::Ident(name), .. }) => name.as_str(),
+            _ => return false,
+        };
+        !field.is_spread && pack.params.iter().any(|p| p.name == source)
+    })
 }
 
 // A direct projection only accesses a receiver slot, even if the

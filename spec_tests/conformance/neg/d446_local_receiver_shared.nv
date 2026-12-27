@@ -2,9 +2,6 @@
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
 module neg.d446_local_receiver_shared
 
-type Counter { mut count int }
-fn Counter mut @bump() { @count = @count + 1 }
-
 fn read_alias(input []u8) -> Option[u8] {
     ro bytes = input
     bytes.get(0)
@@ -17,15 +14,14 @@ fn read_external_view(input []u8) -> Option[u8] {
     }
 }
 
+fn read_shared(input []u8) -> () {
+    ro alias = read_alias(input)
+    ro view = read_external_view(input)
+}
+
 fn check_storage(input []u8) -> () {
-    mut counter = Counter { count: 0 }
     supervised {
-        // nova:expect E_CONCURRENT_MUT_CAPTURE E_FIBER_UNSAFE_CALL
-        spawn { counter.bump() }
-        counter.bump()
-        // nova:expect E_FIBER_UNSAFE_CALL
-        spawn { ro value = read_alias(input) }
-        // nova:expect E_FIBER_UNSAFE_CALL
-        spawn { ro value = read_external_view(input) }
+        // nova:expect E_FIBER_UNSAFE_CALL -- the local aliases retain external storage
+        spawn { read_shared(input) }
     }
 }

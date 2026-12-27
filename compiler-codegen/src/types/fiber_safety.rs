@@ -632,11 +632,10 @@ fn integer_receiver(fd: &FnDecl, checker: &super::TypeCheckCtx) -> bool {
     super::ResolvedType::scalar_from_int_name(&r.type_name).is_some() || r.type_name == "byte"
 }
 
-#[derive(Clone, Copy)]
 struct PassBCtx<'a> {
     library: &'a receiver::Library<'a>,
     vector_reader: bool,
-    owns_receiver: bool,
+    forwards_owned_slots: bool,
     integer_receiver: bool,
     resolved_callees: &'a HashMap<ExprId, Span>,
     fn_index: &'a HashMap<Span, &'a FnDecl>,
@@ -645,12 +644,6 @@ struct PassBCtx<'a> {
     receiver_type: Option<&'a str>,
     mut_params: &'a HashSet<String>,
     param_types: &'a HashMap<String, TypeRef>,
-}
-
-impl PassBCtx<'_> {
-    fn nested_body(self) -> Self {
-        Self { owns_receiver: false, ..self }
-    }
 }
 
 fn touch_share_ok(root: &PlaceRoot, ctx: &PassBCtx) -> bool {
@@ -911,8 +904,6 @@ fn pb_walk_stmt(s: &Stmt, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
 /// [`compute_guarded_params`] position (see `pb_walk_call_args`).
 fn pb_walk_closure_body(body_expr: &Expr, ctx: &PassBCtx, initial: Vec<String>, facts: &mut FnFacts) {
     let mut guards = initial;
-    let nested = ctx.nested_body();
-    let ctx = &nested;
     match &body_expr.kind {
         ExprKind::Lambda { body, .. } => pb_walk_expr(body, ctx, &mut guards, facts),
         ExprKind::ClosureLight { body, .. } => match body {
@@ -925,8 +916,6 @@ fn pb_walk_closure_body(body_expr: &Expr, ctx: &PassBCtx, initial: Vec<String>, 
 }
 
 fn pb_walk_fn_sig_body(sb: &FnSigBody, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut FnFacts) {
-    let nested = ctx.nested_body();
-    let ctx = &nested;
     match &sb.body {
         FnBody::Block(b) => pb_walk_block(b, ctx, guards, facts),
         FnBody::Expr(e) => pb_walk_expr(e, ctx, guards, facts),
@@ -974,8 +963,8 @@ fn pb_walk_call_args(
     }
     if let Some(t) = trailing {
         match t {
-            Trailing::Block(b) => pb_walk_block(b, &ctx.nested_body(), guards, facts),
-            Trailing::LegacyBlockWithParams(tb) => pb_walk_block(&tb.body, &ctx.nested_body(), guards, facts),
+            Trailing::Block(b) => pb_walk_block(b, ctx, guards, facts),
+            Trailing::LegacyBlockWithParams(tb) => pb_walk_block(&tb.body, ctx, guards, facts),
             Trailing::Fn(sb) => {
                 // Trailing closure binds to the LAST positional param —
                 // Nova's trailing-closure convention.
@@ -1062,7 +1051,7 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                     };
                     // A consume receiver owns its outer slots. Projecting one
                     // slot does not touch the storage reachable through it.
-                    let owned_slot_read = ctx.owns_receiver
+                    let owned_slot_read = ctx.forwards_owned_slots
                         && matches!(root, PlaceRoot::SelfBare)
                         && resolved.and_then(|span| ctx.fn_index.get(&span))
                             .is_some_and(|fd| receiver::slot_projection(fd));
@@ -1195,13 +1184,11 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
             // module doc).
             pb_walk_closure_body(e, ctx, Vec::new(), facts);
         }
-        ExprKind::Spawn(inner) => pb_walk_expr(inner, &ctx.nested_body(), guards, facts),
-        ExprKind::Detach(b) | ExprKind::Blocking(b) => {
-            pb_walk_block(b, &ctx.nested_body(), guards, facts)
-        }
+        ExprKind::Spawn(inner) => pb_walk_expr(inner, ctx, guards, facts),
+        ExprKind::Detach(b) | ExprKind::Blocking(b) => pb_walk_block(b, ctx, guards, facts),
         ExprKind::ParallelFor { iter, body, .. } => {
             pb_walk_expr(iter, ctx, guards, facts);
-            pb_walk_block(body, &ctx.nested_body(), guards, facts);
+            pb_walk_block(body, ctx, guards, facts);
         }
         ExprKind::Block(b) => pb_walk_block(b, ctx, guards, facts),
         ExprKind::If { cond, then, else_ } => {
@@ -1384,7 +1371,7 @@ pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> HashMap<Spa
         let ctx = PassBCtx {
             library: &library,
             vector_reader: receiver::vector_reader(fd, module),
-            owns_receiver: fd.receiver.as_ref().is_some_and(|r| r.consume),
+            forwards_owned_slots: receiver::forwards_owned_slots(fd, resolved_callees, &fn_index),
             integer_receiver: integer_receiver(fd, checker),
             resolved_callees,
             fn_index: &fn_index,
@@ -3567,7 +3554,9 @@ pub(super) fn check_param_passing(
         let ctx = PassBCtx {
             library: &library,
             vector_reader: receiver::vector_reader(fd, module),
-            owns_receiver: fd.receiver.as_ref().is_some_and(|r| r.consume),
+            // The body under examination here is a callback, not the method's
+            // own forwarding body.
+            forwards_owned_slots: false,
             integer_receiver: integer_receiver(fd, checker),
             resolved_callees,
             fn_index: &fn_index,
@@ -3601,7 +3590,7 @@ pub(super) fn check_param_passing(
                 let ctx = PassBCtx {
                     library: &library,
                     vector_reader: false,
-                    owns_receiver: false,
+                    forwards_owned_slots: false,
                     integer_receiver: false,
                     resolved_callees,
                     fn_index: &fn_index,

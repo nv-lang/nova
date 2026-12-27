@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module neg.d446_local_receiver_pointer_write
+
+unsafe fn []u8 consume @overwrite() -> () {
+    ro pointer = @ptr()
+    pointer.write_at(0, 42 as u8)
+}
+
+fn overwrite_shared(input []u8) -> () {
+    unsafe { input.overwrite() }
+}
+
+fn check_storage(input []u8) -> () {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- consuming the descriptor does not own its backing storage
+        spawn { overwrite_shared(input) }
+    }
+}
