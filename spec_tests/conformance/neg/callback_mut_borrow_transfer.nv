@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR D157-consume-via-view
+module neg.callback_mut_borrow_transfer
+
+fn callback_take[A consume](consume acc A) -> A => acc
+
+fn callback_transfer[A consume](mut acc A) -> () {
+    // nova:expect D157-consume-via-view
+    consume taken = callback_take(acc)
+    consume taken { }
+}

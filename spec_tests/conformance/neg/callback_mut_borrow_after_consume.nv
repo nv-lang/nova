@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR D131
+module neg.callback_mut_borrow_after_consume
+
+type CallbackClosedAcc consume {
+    total int,
+}
+
+fn CallbackClosedAcc consume @finish() -> () { consume @ }
+
+fn callback_after_consume(consume acc CallbackClosedAcc, step fn(mut CallbackClosedAcc, int) -> ()) -> () {
+    acc.finish()
+    // nova:expect D131
+    step(acc, 1)
+}

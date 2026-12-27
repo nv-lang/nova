@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_READONLY_COERCE
+module neg.callback_mut_borrow_readonly
+
+type CallbackReadOnlyAcc {
+    total int,
+}
+
+fn callback_readonly(acc CallbackReadOnlyAcc, step fn(mut CallbackReadOnlyAcc, int) -> ()) -> () {
+    // nova:expect E_READONLY_COERCE
+    step(acc, 1)
+}
