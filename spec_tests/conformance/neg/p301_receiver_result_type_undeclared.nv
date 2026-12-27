@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+module neg.p301_receiver_result_type_undeclared
+
+// nova:expect E_UNKNOWN_TYPE -- a result annotation cannot introduce T under D514
+fn int @answer() -> T => @

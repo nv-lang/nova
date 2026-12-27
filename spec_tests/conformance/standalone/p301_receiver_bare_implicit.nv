@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42 42
+module standalone.p301_receiver_bare_implicit
+
+// D514 introduces T at its first occurrence in the receiver.
+fn T @answer() -> int => 42
+
+fn main() Io -> () {
+    ro integer = 7
+    ro text = "text"
+    println("${integer.answer()} ${text.answer()}")
+}
