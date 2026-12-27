@@ -31,6 +31,14 @@ export fn f64 @to_bits() -> u64 => unsafe { (&@ as *u64).read_unaligned() }
 // Восстановить f64 из IEEE 754 bit-pattern (reinterpret-cast).
 export fn f64.from_bits(bits u64) -> f64 => unsafe { (&bits as *f64).read_unaligned() }
 
+/// Replace any NaN with the canonical positive quiet NaN, preserving every
+/// other bit pattern. Compare the unsigned magnitude encoding so signaling
+/// NaNs never enter a floating-point comparison.
+export fn f64 @normalize_nan() -> f64 {
+    ro magnitude = @to_bits() & 0x7FFFFFFFFFFFFFFF
+    if magnitude > 0x7FF0000000000000 { f64.from_bits(0x7FF8000000000000) } else { @ }
+}
+
 // ─── f32 ───
 
 // IEEE 754 bit-pattern float как u32 (reinterpret-cast).
@@ -38,6 +46,14 @@ export fn f32 @to_bits() -> u32 => unsafe { (&@ as *u32).read_unaligned() }
 
 // Восстановить f32 из IEEE 754 bit-pattern (reinterpret-cast).
 export fn f32.from_bits(bits u32) -> f32 => unsafe { (&bits as *f32).read_unaligned() }
+
+/// Replace any NaN with the canonical positive quiet NaN, preserving every
+/// other bit pattern. Compare the unsigned magnitude encoding so signaling
+/// NaNs never enter a floating-point comparison.
+export fn f32 @normalize_nan() -> f32 {
+    ro magnitude = @to_bits() & 0x7FFFFFFF
+    if magnitude > 0x7F800000 { f32.from_bits(0x7FC00000) } else { @ }
+}
 
 // ─── u64 bit-level helpers ───
 //

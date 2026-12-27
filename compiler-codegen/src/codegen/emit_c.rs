@@ -47109,7 +47109,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // resolved через обычный Nova-body method dispatch (как
                     // char.from/u8.try_from). `Nova_f64_to_bits`/`Nova_f32_to_bits`
                     // C-хелперы в numeric.h — сняты вместе с этим intercept'ом.
-                    if let Some(c_fn) = Self::f64_method_to_c(method) {
+                    if let Some(c_fn) = Self::float_method_to_c(method, obj_ty == "nova_f32") {
                         let obj_c = self.emit_expr(obj)?;
                         let mut arg_strs = vec![obj_c];
                         for a in args { arg_strs.push(self.emit_expr(a.expr())?); }
@@ -60290,10 +60290,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// D74: Map a Nova f64/f32 method to a C math.h function.
     /// Все эти функции — стандартные libm; <math.h> подключён через
     /// nova_rt.h (косвенно, через alloc.h/effects.h fall-through).
-    fn f64_method_to_c(method: &str) -> Option<&'static str> {
+    fn float_method_to_c(method: &str, single_precision: bool) -> Option<&'static str> {
         match method {
             "sqrt"      => Some("sqrt"),
             "cbrt"      => Some("cbrt"),
+            // D498: a conversion to double would quiet a binary32 signaling NaN.
+            "abs" if single_precision => Some("fabsf"),
             "abs"       => Some("fabs"),
             "ceil"      => Some("ceil"),
             "floor"     => Some("floor"),

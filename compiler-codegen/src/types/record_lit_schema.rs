@@ -537,7 +537,7 @@ impl<'a> TypeCheckCtx<'a> {
             if !self.priv_field_access_allowed(&schema.display, &decl.visible_to)
                 && !self.module_priv_access_allowed(&schema.display, field.span)
             {
-                faults.push((format!(
+                faults.push(Diagnostic::new(format!(
                     "[E_FIELD_MODULE_PRIVATE] cannot initialize module-private field `{}.{}` from outside its module",
                     schema.display, decl.name), field.span));
             }
