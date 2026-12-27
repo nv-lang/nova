@@ -8745,8 +8745,9 @@ impl CEmitter {
             {
                 continue;
             }
+            let type_params = t.generics.iter().map(|param| param.name.clone()).collect();
             let layout = fields.iter().map(|field| {
-                self.type_ref_to_c(&field.ty)
+                self.erased_record_field_c(&field.ty, &type_params)
                     .map(|ty| (Self::mangle_field_name(&field.name), ty))
             }).collect::<Result<Vec<_>, _>>();
             if let Ok(mut layout) = layout {
@@ -19773,6 +19774,30 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("typedef struct {0} {0};", mono_name));
     }
 
+    /// Lower fields of the erased record before any type arguments are bound.
+    /// Both the owning declaration and synthesized value layouts use this ABI.
+    fn erased_record_field_c(
+        &self,
+        ty: &TypeRef,
+        type_params: &HashSet<String>,
+    ) -> Result<String, String> {
+        match ty {
+            TypeRef::Named { path, generics, .. }
+                if (path.len() == 1 && type_params.contains(&path[0]))
+                    || generics.iter().any(|arg| arg.uses_any_type_param(type_params)) =>
+            {
+                Ok("void*".into())
+            }
+            TypeRef::Array(inner, _)
+                if matches!(inner.as_ref(), TypeRef::Named { path, .. }
+                    if path.len() == 1 && type_params.contains(&path[0])) =>
+            {
+                Ok("NovaArray_nova_int*".into())
+            }
+            _ => self.type_ref_to_c(ty),
+        }
+    }
+
     fn emit_type_decl(&mut self, t: &TypeDecl) -> Result<(), String> {
         // D525: a record family without type parameters is emitted as its composition.
         let resolved = self.family_decl(t)?;
@@ -20059,41 +20084,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.line(&format!("struct Nova_{} {{", t.name));
                 self.indent += 1;
                 for f in fields {
-                    let c_ty = match &f.ty {
-                        TypeRef::Named { path, .. }
-                            if path.len() == 1 && type_params.contains(&path[0]) =>
-                            "void*".to_string(),
-                        TypeRef::Array(inner, _)
-                            if matches!(inner.as_ref(),
-                                TypeRef::Named { path, .. }
-                                if path.len() == 1 && type_params.contains(&path[0])) =>
-                            "NovaArray_nova_int*".to_string(),
-                        // Named generic type with type-param args (e.g. HashMap[K, V]) → void*
-                        // in erased form. Array fields ([]Slot[K,V]) fall through and get
-                        // NovaArray_nova_int* from type_ref_to_c's Array arm.
-                        TypeRef::Named { path, generics, .. }
-                            if path.len() >= 1
-                            && !generics.is_empty()
-                            && generics.iter().any(|g| Self::type_ref_uses_any_type_param(g, &type_params)) =>
-                            "void*".to_string(),
-                        // Plan 70 PhaseA1: strict mode — concrete field types must
-                        // translate successfully. Earlier arms catch generic-param erasure
-                        // patterns (void* / NovaArray_nova_int*); this fall-through is for
-                        // non-generic-param types where translation fail = compiler bug.
-                        // **Plan 147 Ф.3 (D246, 3-axis L3):** the D33 §2
-                        // binding-mut promotion is REMOVED — pointee-mutability
-                        // comes from the TYPE (`*mut T`), never inherited from
-                        // the field's `mut` binding (L1). A `mut`-bound bare
-                        // `*T` field is now a `mut`-reassignable handle to a
-                        // *ro* pointee (`const T*`); a writable buffer must be
-                        // declared `*mut T` explicitly (as `Vec.data` is). The
-                        // field type is emitted verbatim.
-                        _ => self.type_ref_to_c(&f.ty).map_err(|e|
-                                self.err_no_int_fallback(
-                                    &format!("field `{}` в type `{}`", f.name, t.name),
-                                    &e,
-                                ))?,
-                    };
+                    let c_ty = self.erased_record_field_c(&f.ty, &type_params).map_err(|e|
+                        self.err_no_int_fallback(
+                            &format!("field `{}` в type `{}`", f.name, t.name), &e,
+                        ))?;
                     let mangled = Self::mangle_field_name(&f.name);
                     self.line(&format!("{} {};", c_ty, mangled));
                     schema.insert(f.name.clone(), c_ty);

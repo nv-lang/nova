@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.chan_erased_value_layout
+
+import std.concurrency.nvchan.{Chan}
+
+fn main() Io -> () {
+    ro pair = Chan[int].new(1)
+    if !pair.tx.send(42) { panic("send failed") }
+    println("${pair.rx.recv() ?? 0}")
+}
