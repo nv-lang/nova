@@ -46,6 +46,48 @@ impl CEmitter {
         Ok(self.family_record(t, &found))
     }
 
+    /// Reuse the layout specialization, including its order and serde options.
+    /// A missing concrete receiver must never serialize as an empty record.
+    pub(super) fn family_serializer(
+        &mut self, method: &FnDecl, recv_c: &str,
+    ) -> Result<Option<FnDecl>, String> {
+        if !method.compiler_generated || method.name != "serialize" {
+            return Ok(None);
+        }
+        let Some(module) = self.family_module.clone() else { return Ok(None) };
+        let Some(receiver) = &method.receiver else { return Ok(None) };
+        let Some(td) = module.items.iter()
+            .chain(module.peer_files.iter().flat_map(|p| p.items_here.iter()))
+            .find_map(|item| match item {
+                crate::ast::Item::Type(td) if td.name == receiver.type_name
+                    && td.span.file_id == method.span.file_id && !td.iterations.is_empty() => Some(td),
+                _ => None,
+            }) else { return Ok(None) };
+        let record = if td.generics.is_empty() {
+            self.family_decl(td)?
+        } else {
+            // The instance table is keyed before value-layout lowering.
+            // Undo only the ABI prefix change made by generic_type_instance.
+            let key = strip_pointer(recv_c);
+            let key = match key.strip_prefix("NovaValue_") {
+                Some(short) => format!("Nova_{short}"),
+                None => key,
+            };
+            let info = self.generic_type_instance_info.borrow().get(&key).cloned();
+            let Some((base, args)) = info else {
+                return Err(format!("missing specialization of {} for Serialize ({key})", td.name));
+            };
+            if base != td.name || args.len() != td.generics.len() {
+                return Err(format!("invalid Serialize receiver {key} for {}", td.name));
+            }
+            let subst = td.generics.iter().zip(&args)
+                .map(|(g, arg)| (g.name.clone(), self.arg_c(arg))).collect::<Vec<_>>();
+            self.family_instance(td, &subst, &key)?.0
+        };
+        crate::protocols::auto_derive::serialize_record_or_sum(&record)
+            .map(Some).map_err(|e| format!("Serialize for {}: {e:?}", td.name))
+    }
+
     /// A family with its composition in place of its members: an ordinary
     /// record, with no type parameters and no iteration left.
     fn family_record(&self, t: &TypeDecl, fields: &[RecordField]) -> Rc<TypeDecl> {

@@ -2967,6 +2967,25 @@ pub fn synthesize_serialize<Q: DeriveQuery>(
     _ctx: &mut AutoDeriveCtx<'_, Q>,
     type_decl: &TypeDecl,
 ) -> Result<FnDecl, DeriveError> {
+    // A family has no receiver schema until specialization. Keep the
+    // protocol signature available to method resolution, but never lower
+    // accesses to the open receiver. The emitter supplies the actual body.
+    if !type_decl.iterations.is_empty() {
+        // Keep rejecting invalid serde options on declared fields even when
+        // no concrete instance of the family reaches code generation.
+        serde_tagging_mode(type_decl)?;
+        if let Some(fields) = iter_fields(type_decl) {
+            resolve_fields(type_decl, &fields)?;
+        }
+        let mut signature = type_decl.clone();
+        signature.kind = TypeDeclKind::Record(Vec::new());
+        signature.iterations.clear();
+        return serialize_record_or_sum(&signature);
+    }
+    serialize_record_or_sum(type_decl)
+}
+
+pub(crate) fn serialize_record_or_sum(type_decl: &TypeDecl) -> Result<FnDecl, DeriveError> {
     // Plan 180 Ф.6: validate/compute serde tagging mode (also rejects tagging
     // attrs on a non-sum type: E_SERDE_TAGGING_ON_NON_SUM).
     let mode = serde_tagging_mode(type_decl)?;
