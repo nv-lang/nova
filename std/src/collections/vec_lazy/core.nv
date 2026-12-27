@@ -515,8 +515,7 @@ export fn BoxIter[T Hash] mut @collect_set() -> Set[T] {
 }
 
 /// Left fold: thread `init` through `f(acc, x)` over every element.
-// `init` — `mut` (in-out) — генерик `A` не статически value-safe.
-export fn BoxIter[T] mut @fold[A](mut init A, f fn(A, T) -> A) -> A {
+export fn BoxIter[T] mut @fold[A Independent](init A, f fn(A, T) -> A) -> A {
     mut acc = init
     while true {
         match @next() {
@@ -565,8 +564,7 @@ export fn BoxIter[T] mut @count() -> int {
 /// Sum the remaining elements starting from `zero` (the additive identity for
 /// `T`, e.g. `0` / `0.0`). Allocation-free; `zero` makes the element type and
 /// the empty-iterator result explicit without a numeric protocol.
-// `zero` — `mut` (in-out) — `T` не статически value-safe.
-export fn BoxIter[T] mut @sum(mut zero T) -> T {
+export fn BoxIter[T Independent] mut @sum(zero T) -> T {
     mut acc = zero
     while true {
         match @next() {

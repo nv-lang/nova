@@ -641,10 +641,7 @@ export fn AsciiWhitespaceIter @step_by(n int) -> StepByIter[AsciiWhitespaceIter,
 
 // ── blanket terminators ───────────────────────────────────────────────────
 
-// `init` — `mut` (in-out): генерик `A` не может быть статически доказан
-// value-safe (случай G: генерик может нести кучевое поле), а внутренний
-// `mut acc = init` требует mut-content-view источника.
-export fn gen[Next[T]] mut @fold[A](mut init A, f fn(A, T) -> A) -> A {
+export fn gen[Next[T]] mut @fold[A Independent](init A, f fn(A, T) -> A) -> A {
     mut acc = init
     while true {
         match @next() {
@@ -735,8 +732,7 @@ export fn gen[Next[T]] mut @collect_into(mut out Vec[T]) -> () {
 }
 
 /// Sum all elements starting from `zero`. Requires `T` to support `+`.
-// `zero` — `mut` (in-out): `T` не статически value-safe.
-export fn gen[Next[T]] mut @sum(mut zero T) -> T {
+export fn[T Independent] gen[Next[T]] mut @sum(zero T) -> T {
     mut acc = zero
     while true {
         match @next() {

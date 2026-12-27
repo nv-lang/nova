@@ -4135,110 +4135,71 @@ fn is_bare_scalar_primitive_name(name: &str) -> bool {
 ///    bit-copy of the record still shares the heap field's buffer with the
 ///    original, so write-through aliasing survives the "stack" wrapper.
 ///
-/// Explicitly false (same boundary as ever, just reached recursively now):
-/// heap records (`AllocKind::Heap`/default — includes `AllocKind::
-/// ValueHeapPromoted`, which never appears on a `TypeDecl.allocation`
-/// anyway, see that enum's invariant doc), `Array`/`[]T` (Vec, D239),
-/// `Pointer`, `Func`, `Protocol`, `Ref` (an aliasing VIEW — copying it does
-/// NOT yield an independent value, so it can never be "fully stack"
-/// regardless of what it targets), any generic-instantiated `Named`
-/// (non-empty `generics` — e.g. `Option[int]`, a user generic value-record
-/// — substitution wiring this predicate doesn't have), any module-external
-/// `Named` (path len > 1), and any type shape this checker cannot resolve
-/// structurally (`Option[T]`/enum sums generally — neither `Record` nor
-/// `NamedTuple` here, fall through to `false`). These gaps are KNOWN
-/// conservative false NEGATIVES (reject some sound cases, e.g. `Option
-/// [int]` could soundly be exempt) — never a false POSITIVE (never admits
-/// an unsound coercion). Left as a documented follow-up, not fixed in this
-/// wave (targeted delta, §72).
-fn is_fully_stack_value(ty: &TypeRef, types: &HashMap<String, &TypeDecl>) -> bool {
-    // Cycle-guard wrapper: only Named→TypeDecl name-indirection can form a
-    // recursion cycle (`value A { b B }` + `value B { a A }`, or a self-
-    // referential `value A { a A }`). Structural nesting (Tuple/FixedArray/
-    // Unit) is a finite TypeRef tree and cannot loop on its own. Without the
-    // guard a (mutually-)recursive value type overflows the stack — this bit
-    // the mega-CU compile (a single conformance CU carries such a type). A
-    // cycle means the value type is transitively self-containing, i.e.
-    // INFINITE size — never a real fully-stack value — so treating it as
-    // `false` (conservative, never a false positive) is also the correct
-    // answer, not merely a termination hack.
-    let mut on_path: HashSet<String> = HashSet::new();
-    is_fully_stack_value_guarded(ty, types, &mut on_path)
+/// Heap records, references, pointers and callable values do not prove
+/// independence. Declared aliases and value aggregates are followed
+/// recursively. The current generic scope supplies already proved leaves.
+fn is_independent_bound(ty: &TypeRef) -> bool {
+    matches!(ty, TypeRef::Named { path, generics, .. }
+        if path.as_slice() == ["Independent"] && generics.is_empty())
 }
 
-fn is_fully_stack_value_guarded(
+fn is_fully_stack_value(ty: &TypeRef, types: &HashMap<String, &TypeDecl>) -> bool {
+    proves_independent(ty, &|path, _| {
+        if path.len() == 1 { types.get(&path[0]).copied() } else { None }
+    }, &[])
+}
+
+fn proves_independent<'a>(
     ty: &TypeRef,
-    types: &HashMap<String, &TypeDecl>,
-    on_path: &mut HashSet<String>,
+    lookup: &impl Fn(&[String], Span) -> Option<&'a TypeDecl>,
+    generics: &[&GenericParam],
 ) -> bool {
-    use TypeRef::*;
-    match ty.strip_modifiers() {
-        Named { path, generics, .. } if path.len() == 1 && generics.is_empty() => {
-            let name = path[0].as_str();
-            if is_bare_scalar_primitive_name(name) || name == "str" {
-                return true;
-            }
-            match types.get(name) {
-                Some(td) => match &td.kind {
-                    crate::ast::TypeDeclKind::Record(fields)
-                        if td.allocation == crate::ast::AllocKind::Value =>
-                    {
-                        // Cycle back to a type already on the current recursion
-                        // path ⟹ transitively self-containing ⟹ not fully-stack.
-                        if !on_path.insert(name.to_string()) {
-                            return false;
-                        }
-                        let ok = fields.iter().all(|f| is_fully_stack_value_guarded(&f.ty, types, on_path));
-                        on_path.remove(name);
-                        ok
+    fn prove<'a>(
+        ty: &TypeRef,
+        lookup: &impl Fn(&[String], Span) -> Option<&'a TypeDecl>,
+        scope: &HashMap<String, bool>,
+        on_path: &mut HashSet<Span>,
+    ) -> bool {
+        match ty.strip_modifiers() {
+            TypeRef::Named { path, generics, span } => {
+                if let [name] = path.as_slice() {
+                    if let Some(proved) = scope.get(name) {
+                        return generics.is_empty() && *proved;
                     }
-                    crate::ast::TypeDeclKind::NamedTuple(elems) => {
-                        if !on_path.insert(name.to_string()) {
-                            return false;
-                        }
-                        let ok = elems.iter().all(|e| is_fully_stack_value_guarded(&e.ty, types, on_path));
-                        on_path.remove(name);
-                        ok
+                    if generics.is_empty() && (is_bare_scalar_primitive_name(name) || name == "str") {
+                        return true;
                     }
-                    // Реестр 221.1 №760, план 274.10 пункт 1 (2026-09-17).
-                    // NEWTYPE над стековым носителем САМ стековый: он несёт
-                    // ровно один носитель и не добавляет ни одного поля,
-                    // значит поверхностная побитовая копия для него —
-                    // настоящая копия, ровно как для базового случая
-                    // `is_bare_scalar_primitive_name`.
-                    //
-                    // ЧТО БЫЛО: `type TyId int` попадал в `_ => false` ниже, и
-                    // `fn same(t TyId) -> TyId => t` отвергалось
-                    // `E_READONLY_COERCE` — с доводом «запись у caller'а была
-                    // бы видна источнику», который для копируемого int не
-                    // может быть верен по построению. Карина платила за это
-                    // ДЕСЯТЬЮ обходами в шести файлах (маркер
-                    // `LEGACY-#760-newtype-ro-launder`), включая дверь
-                    // `types/types.nv:same_ty`, где тот же id пересобирался
-                    // ЗАНОВО только чтобы отказ не сработал.
-                    //
-                    // РЕКУРСИЯ, А НЕ `true`: newtype бывает и над heap-типом
-                    // (`type Name str_buf` и подобное), и тогда изъятие
-                    // неверно. Спрашиваем носителя тем же предикатом, и
-                    // защита от цикла — та же, что у соседей.
-                    crate::ast::TypeDeclKind::Newtype(carrier) => {
-                        if !on_path.insert(name.to_string()) {
-                            return false;
-                        }
-                        let ok = is_fully_stack_value_guarded(carrier, types, on_path);
-                        on_path.remove(name);
-                        ok
-                    }
+                }
+                let Some(decl) = lookup(path, *span) else { return false };
+                if decl.generics.len() != generics.len() || on_path.contains(&decl.span) {
+                    return false;
+                }
+                // Evaluate the argument in the caller's scope. Only the
+                // declaration's own type parameters are in scope in its fields.
+                let bindings = decl.generics.iter().zip(generics).map(|(param, arg)|
+                    (param.name.clone(), prove(arg, lookup, scope, on_path))).collect();
+                on_path.insert(decl.span);
+                let mut component = |inner: &TypeRef| prove(inner, lookup, &bindings, on_path);
+                let result = match &decl.kind {
+                    TypeDeclKind::Alias(inner) | TypeDeclKind::Newtype(inner) => component(inner),
+                    TypeDeclKind::Record(fields) if decl.allocation == AllocKind::Value =>
+                        fields.iter().all(|field| component(&field.ty)),
+                    TypeDeclKind::NamedTuple(fields) =>
+                        fields.iter().all(|field| component(&field.ty)),
                     _ => false,
-                },
-                None => false,
+                };
+                on_path.remove(&decl.span);
+                result
             }
+            TypeRef::Unit(..) => true,
+            TypeRef::Tuple(items, ..) => items.iter().all(|t| prove(t, lookup, scope, on_path)),
+            TypeRef::FixedArray(_, item, ..) => prove(item, lookup, scope, on_path),
+            _ => false,
         }
-        Unit(..) => true,
-        Tuple(elems, ..) => elems.iter().all(|e| is_fully_stack_value_guarded(e, types, on_path)),
-        FixedArray(_, inner, ..) => is_fully_stack_value_guarded(inner, types, on_path),
-        _ => false,
     }
+
+    let scope = generics.iter().map(|p| (p.name.clone(), p.bounds.iter().any(is_independent_bound))).collect();
+    prove(ty, lookup, &scope, &mut HashSet::new())
 }
 
 /// String-name sibling of `is_fully_stack_value`, for call-sites that only
@@ -10037,6 +9998,9 @@ impl<'a> TypeCheckCtx<'a> {
         gs: &GenericScope,
         errors: &mut Vec<Diagnostic>,
     ) {
+        if self.bound_walk_depth.get() > 0 && is_independent_bound(tr) {
+            return;
+        }
         match tr {
             TypeRef::Named { path, generics, span } => {
                 // Plan 279 Э1.г (D493 §2): the argument of a row VARIABLE of
@@ -11115,7 +11079,10 @@ impl<'a> TypeCheckCtx<'a> {
         // params (name + bounds) — see `current_fn_generics` field doc.
         // Restored on exit via `FnGenericsGuard` (RAII — covers early returns).
         let prev_fn_generics = std::mem::take(&mut *self.current_fn_generics.borrow_mut());
-        *self.current_fn_generics.borrow_mut() = fd.generics.clone();
+        *self.current_fn_generics.borrow_mut() = fd.generics.iter().chain(
+            fd.receiver.iter().flat_map(|r| r.carrier_bounds.iter())
+                .filter(|g| g.bounds.iter().any(is_independent_bound))
+        ).cloned().collect();
         let _fn_generics_guard = FnGenericsGuard { ctx: self, prev: prev_fn_generics };
         // Plan 124.6 (D225): set current_fn_test_access — fn body gets priv
         // access к listed types.
@@ -17536,6 +17503,12 @@ impl<'a> TypeCheckCtx<'a> {
     /// WITHOUT heap fields is still ❌, probe G/E remain neg — recursive
     /// field-fragility does not apply to a scalar because it has no fields
     /// AT ALL, whereas a record might recursively embed a heap field).
+    fn independently_copyable(&self, ty: &TypeRef) -> bool {
+        let generics = self.current_fn_generics.borrow();
+        proves_independent(ty, &|path, span| self.select_type_decl_at(path, span),
+            &generics.iter().collect::<Vec<_>>())
+    }
+
     fn check_readonly_source_coerce(
         &self,
         value: &Expr,
@@ -17572,7 +17545,7 @@ impl<'a> TypeCheckCtx<'a> {
         // even without heap fields) stays covered.
         if let ExprKind::Ident(name) = &value.kind {
             let is_scalar = self.infer_expr_type(value, scope)
-                .map_or(false, |t| is_fully_stack_value(&t, &self.types));
+                .map_or(false, |t| self.independently_copyable(&t));
             if !is_scalar && self.ro_binding_names.borrow().contains(name) {
                 errors.push(Diagnostic::new(
                     format!(
@@ -17609,7 +17582,7 @@ impl<'a> TypeCheckCtx<'a> {
         if let ExprKind::Member { obj, .. } = &value.kind {
             let field_ty = self.infer_expr_type(value, scope);
             let field_is_stack = field_ty.as_ref()
-                .map_or(false, |t| is_fully_stack_value(t, &self.types));
+                .map_or(false, |t| self.independently_copyable(t));
             // #share exemption (D415): a copy of a `#share` type (AtomicInt &
             // co) is the SANCTIONED sharing form — mutation through the copy
             // is the whole point (fetch_add on the shared cell), not a
@@ -21717,7 +21690,21 @@ impl<'a> TypeCheckCtx<'a> {
                 // including a consuming overload chosen for a call result.
                 self.infer_expr_type(obj, scope)
                     .or_else(|| self.generic_sum_ctor_owner(obj, scope))
-                    .or_else(|| explicit.and_then(|_| self.infer_method_call_channel_type(obj, scope, gs)))
+                    .or_else(|| {
+                        let needs_proof = self.sig.method_table.values().any(|methods| {
+                            methods.get(method_name).is_some_and(|group| group.iter().any(|f| {
+                                f.generics.iter().chain(f.receiver.iter().flat_map(|r| &r.carrier_bounds))
+                                    .any(|param| param.bounds.iter().any(is_independent_bound))
+                            }))
+                        });
+                        if explicit.is_some() || needs_proof {
+                            self.resolved_types_buf.borrow().get(&obj.id).cloned()
+                                .and_then(|ty| Self::resolved_to_typeref_tp(&ty, obj.span))
+                                .or_else(|| self.infer_method_call_channel_type(obj, scope, gs))
+                        } else {
+                            None
+                        }
+                    })
                     .or_else(|| self.chain_call_result(obj, scope, gs))
                     .filter(|t| {
                         // D84/D515: validate a method on a call result just
@@ -23274,10 +23261,12 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        if !callee.params.iter().any(|p| p.is_mut && !p.consume) {
+        let Some(receiver) = &callee.receiver else { return };
+        let independent = callee.generics.iter().chain(&receiver.carrier_bounds)
+            .any(|param| param.bounds.iter().any(is_independent_bound));
+        if !independent && !callee.params.iter().any(|p| p.is_mut && !p.consume) {
             return;
         }
-        let Some(receiver) = &callee.receiver else { return };
         let callee_gs = fn_generic_scope(callee);
         if callee_gs.is_empty() {
             return;
@@ -23294,6 +23283,51 @@ impl<'a> TypeCheckCtx<'a> {
                 subst.extend(ordered.into_iter().filter_map(|(name, ty)| {
                     Some((name, Self::resolved_to_typeref_tp(&ty, callee.span)?))
                 }));
+            }
+        }
+        if independent {
+            if let Some((param, element)) = callee.slice_binding(receiver_ty) {
+                subst.insert(param.name.clone(), element.clone());
+            }
+            if let Some(explicit) = explicit {
+                for (param, actual) in callee.explicit_generics().iter().zip(explicit) {
+                    subst.insert(param.name.clone(), actual.clone());
+                }
+            }
+            for (param, binding) in callee.params.iter().zip(&bindings) {
+                if let Some(actual) = binding.supplied(args).and_then(|arg|
+                    self.infer_expr_type(arg.expr(), scope).or_else(||
+                        BoundCtx::infer_arg_ty(arg.expr(), scope)))
+                {
+                    BoundCtx::bind_bound_operand(&param.ty, &callee.generics, actual, &mut subst);
+                }
+            }
+            // Validate the selected declaration even when the early bound
+            // walk could not infer a chained receiver or a callback shape.
+            let proof_scope: Vec<_> = gs.values().collect();
+            for param in callee.generics.iter().chain(&receiver.carrier_bounds) {
+                if !param.bounds.iter().any(is_independent_bound) {
+                    continue;
+                }
+                let actual = subst.get(&param.name);
+                let proved = actual.is_some_and(|ty| proves_independent(
+                    ty, &|path, at| self.select_type_decl_at(path, at), &proof_scope));
+                if !proved {
+                    let span = bindings.iter().zip(&callee.params)
+                        .find(|(_, arg)| BoundCtx::param_generic_name(
+                            &arg.ty, &callee.generics).as_deref() == Some(param.name.as_str()))
+                        .and_then(|(binding, _)| binding.supplied(args))
+                        .map_or(receiver_ty.span(), |arg| arg.expr().span);
+                    if !errors.iter().any(|error| error.span.file_id == span.file_id
+                        && error.span.start <= span.start && error.span.end >= span.end
+                        && error.message.contains("Independent"))
+                    {
+                        let found = actual.map(render_type_ref).unwrap_or_else(|| param.name.clone());
+                        errors.push(Diagnostic::new(format!(
+                            "[E_BOUND_NOT_SATISFIED] type `{found}` does not satisfy Independent (in call to {}).",
+                            callee.name), span));
+                    }
+                }
             }
         }
         for (param, binding) in callee.params.iter().zip(&bindings) {
@@ -26176,6 +26210,13 @@ impl<'a> TypeCheckCtx<'a> {
                 ));
                 continue;
             }
+            if proto_base == "Independent" {
+                errors.push(Diagnostic::new(
+                    "[E_IMPL_NOT_PROTOCOL] Independent is compiler-proved and cannot be implemented with #impl",
+                    td.span,
+                ));
+                continue;
+            }
             let proto_decl = match self.types_get_here(proto_base) {
                 Some(td) => td,
                 None => {
@@ -28338,7 +28379,7 @@ impl<'a> TypeCheckCtx<'a> {
                 if args.is_empty() && matches!(&func.kind, ExprKind::Ident(name) if name == "caller_loc"))
                 && typeref_flat_name(ret).as_deref() == Some("CallerLoc");
             if readonly_view
-                && !is_fully_stack_value(ret, &self.types)
+                && !self.independently_copyable(ret)
                 && !self.typeref_is_func_compatible(ret)
                 && !caller_location
             {
@@ -28353,7 +28394,7 @@ impl<'a> TypeCheckCtx<'a> {
         }
         if let ExprKind::Ident(name) = &value.kind {
             let is_scalar = self.infer_expr_type(value, scope)
-                .map_or(false, |t| is_fully_stack_value(&t, &self.types));
+                .map_or(false, |t| self.independently_copyable(&t));
             let is_ro_source = if alias_only {
                 !provenance_disabled() && self.ro_alias_names.borrow().contains(name)
             } else {
@@ -39395,6 +39436,16 @@ fn check_generic_bound_declarations(
     // the annotation check too. `any`/`never` are not primitives (they are the
     // top/bottom types, `arity_exempt`) -- as bound names they stay legal here,
     // named explicitly instead of hiding in a list called "primitives".
+    for item in &module.items {
+        if let Item::Type(t) = item {
+            if t.name == "Independent" {
+                errors.push(Diagnostic::new(
+                    "[E_BOUND_NOT_PROTOCOL] Independent is reserved for the compiler-proved structural bound",
+                    t.span,
+                ));
+            }
+        }
+    }
     let stdlib_aliases: &[&str] = STDLIB_PROTOCOL_ALIASES;
     // Plan 172.3 (D310), amended by Plan p424: validate type-set DECLARATIONS —
     // members must be concrete types (not protocol/effect), OR another
@@ -39470,6 +39521,7 @@ fn check_generic_bound_declarations(
     let check_bound = |b: &TypeRef, errors: &mut Vec<Diagnostic>| {
         let TypeRef::Named { path, span, .. } = b else { return; };
         let Some(name) = path.last() else { return; };
+        if is_independent_bound(b) { return; }
         // Если у имени префикс (`std.collections.Iter`), берём последний.
         // Allowed: protocol, alias, primitive.
         if stdlib_aliases.contains(&name.as_str()) { return; }
@@ -41537,7 +41589,16 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         &self, gp: &GenericParam, bindings: &HashMap<String, TypeRef>,
         owner: &str, span: Span, errors: &mut Vec<Diagnostic>,
     ) {
-        let Some(concrete) = bindings.get(&gp.name) else { return };
+        let Some(concrete) = bindings.get(&gp.name) else {
+            if gp.bounds.iter().any(is_independent_bound) {
+                errors.push(Diagnostic::new(
+                    format!("[E_BOUND_NOT_SATISFIED] cannot prove Independent for `{}` (in call to {}).",
+                        gp.name, owner),
+                    span,
+                ));
+            }
+            return;
+        };
         for bound in &gp.bounds {
             self.check_satisfaction(
                 concrete, &subst_typeref(bound, bindings), &gp.name, owner, span, errors,
@@ -41798,7 +41859,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         errors: &mut Vec<Diagnostic>,
     ) {
         // Bounds присутствуют?
-        if !callee.generics.iter().any(|g| !g.bounds.is_empty()) { return; }
+        let carrier_independent = callee.receiver.iter().flat_map(|r| r.carrier_bounds.iter())
+            .any(|g| g.bounds.iter().any(is_independent_bound));
+        if !carrier_independent && !callee.generics.iter().any(|g| !g.bounds.is_empty()) {
+            return;
+        }
         if !type_args.is_empty() {
             for (i, gp) in callee.explicit_generics().iter().enumerate() {
                 if let Some(t) = type_args.get(i) {
@@ -41810,6 +41875,13 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         for (param, binding) in callee.params.iter().zip(supplied) {
             let Some(call_arg) = binding.supplied(args) else { continue };
             let arg_expr = call_arg.expr();
+            if callee.generics.iter().any(|g| g.bounds.iter().any(is_independent_bound))
+                && Self::param_generic_name(&param.ty, &callee.generics).is_none()
+            {
+                if let Some(actual) = self.bound_operand_type(arg_expr, scope) {
+                    Self::bind_bound_operand(&param.ty, &callee.generics, actual, &mut bindings);
+                }
+            }
             if let Some(t_name) = Self::param_generic_name(&param.ty, &callee.generics) {
                 if !bindings.contains_key(&t_name) {
                     // №381: `infer_arg_ty` — ЛЁГКАЯ проба (литералы, имена в scope,
@@ -41912,6 +41984,13 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         self.check_gen_specialization(callee, &bindings, id, span, errors);
         for gp in &callee.generics {
             self.check_parameter_bounds(gp, &bindings, callee_name, span, errors);
+        }
+        for carrier in callee.receiver.iter().flat_map(|r| r.carrier_bounds.iter()) {
+            if carrier.bounds.iter().any(is_independent_bound) {
+                let mut check = carrier.clone();
+                check.bounds.retain(is_independent_bound);
+                self.check_parameter_bounds(&check, &bindings, callee_name, span, errors);
+            }
         }
         if errors.len() == before && id.is_set() {
             let mut witnesses = self.bound_effect_rows.borrow_mut();
@@ -42367,7 +42446,13 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             any_shape_matched = true;
             let mut cand_errors: Vec<Diagnostic> = Vec::new();
             for cb in &recv.carrier_bounds {
-                self.check_parameter_bounds(cb, &subst, method_name, span, &mut cand_errors);
+                if cb.bounds.iter().any(is_independent_bound) {
+                    let mut other = cb.clone();
+                    other.bounds.retain(|bound| !is_independent_bound(bound));
+                    self.check_parameter_bounds(&other, &subst, method_name, span, &mut cand_errors);
+                } else {
+                    self.check_parameter_bounds(cb, &subst, method_name, span, &mut cand_errors);
+                }
             }
             if cand_errors.is_empty() {
                 satisfied_any = true;
@@ -43800,6 +43885,33 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     /// (`[T protocol { method-sig* }]`) — методы проверяются «по месту»
     /// без регистрации в `protocol_specs`. Закрывает Plan 15
     /// `[P-15-anon-protocol-bound]`.
+    fn independent_type_decl(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
+        let (name, qualifier) = path.split_last()?;
+        let declarations = self.module.items.iter().chain(
+            self.module.peer_files.iter().flat_map(|peer| peer.items_here.iter())
+        ).filter_map(|item| match item {
+            Item::Type(decl) if decl.name == *name => Some(decl),
+            _ => None,
+        });
+        if qualifier.is_empty() {
+            if let Some(local) = declarations.clone().find(|decl| decl.span.file_id == at.file_id) {
+                return Some(local);
+            }
+        }
+        let qualifier = if qualifier.first().is_some_and(|s| s == "std") {
+            &qualifier[1..]
+        } else {
+            qualifier
+        };
+        let mut candidates = declarations.filter(|decl| {
+            qualifier.is_empty() || self.module.peer_files.iter().find(|peer|
+                peer.file_id == decl.span.file_id).map_or(self.module.name.as_slice(),
+                |peer| peer.module_name.as_slice()) == qualifier
+        });
+        let first = candidates.next()?;
+        candidates.all(|decl| decl.span == first.span).then_some(first)
+    }
+
     fn check_satisfaction(
         &self,
         concrete: &TypeRef,
@@ -43809,6 +43921,18 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         span: Span,
         errors: &mut Vec<Diagnostic>,
     ) {
+        if is_independent_bound(bound) {
+            let scope = self.current_fn_gs.borrow();
+            let lookup = |path: &[String], at: Span| self.independent_type_decl(path, at);
+            if !proves_independent(concrete, &lookup, &scope.values().collect::<Vec<_>>()) {
+                errors.push(Diagnostic::new(
+                    format!("[E_BOUND_NOT_SATISFIED] type `{}` does not satisfy Independent (in call to {}).",
+                        render_type_ref(concrete), fn_name),
+                    span,
+                ));
+            }
+            return;
+        }
         // Plan 97 Ф.2: inline-protocol bound — методы прямо в TypeRef.
         if let TypeRef::Protocol { methods, .. } = bound {
             self.check_satisfaction_against_methods(

@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_IMPL_NOT_PROTOCOL
+module neg.d38_independent_manual_impl_neg
+
+#impl(Independent)
+// nova:expect E_IMPL_NOT_PROTOCOL -- Independent is a compiler proof, not an implementable protocol
+type Shared { items []int }

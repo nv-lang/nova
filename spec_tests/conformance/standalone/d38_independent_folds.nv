@@ -1,0 +1,56 @@
+module standalone.d38_independent_folds
+import std.collections.vec_seq
+import std.collections.vec_lazy
+import std.collections.vec_iter
+
+type Seed[T] value { total T }
+
+fn append_digit(acc int, value int) -> int => acc * 10 + value
+
+fn copy_value[A Independent](value A) -> A => value
+
+fn fold_seed[A Independent](seed A, update fn(A, int) -> A) -> A {
+    ro values = []int.of(1, 2, 3)
+    values.fold(seed, update)
+}
+
+fn sum_lazy[A Independent](items []A, seed A) -> A => items.lazy().sum(seed)
+
+fn sum_iter[A Independent](items []A, seed A) -> A => items.iter().sum(seed)
+
+test "fold and sum take independent seeds across all receiver forms" {
+    ro values = []int.of(1, 2, 3)
+    ro empty []int = []
+    mut seed = 4
+    assert(values.fold(0, append_digit) == 123)
+    assert(values.lazy().fold(0, append_digit) == 123)
+    assert(values.iter().fold(0, append_digit) == 123)
+    assert(values.fold(seed, append_digit) == 4123)
+    assert(values.lazy().fold(seed, append_digit) == 4123)
+    assert(values.iter().fold(seed, append_digit) == 4123)
+    assert(values.sum(0) == 6)
+    assert(values.lazy().sum(0) == 6)
+    assert(values.iter().sum(0) == 6)
+    assert(values.sum(seed) == 10)
+    assert(values.lazy().sum(seed) == 10)
+    assert(values.iter().sum(seed) == 10)
+    assert(seed == 4)
+
+    assert(empty.fold(seed, append_digit) == 4)
+    assert(empty.lazy().fold(seed, append_digit) == 4)
+    assert(empty.iter().fold(seed, append_digit) == 4)
+    assert(empty.sum(seed) == 4)
+    assert(empty.lazy().sum(seed) == 4)
+    assert(empty.iter().sum(seed) == 4)
+}
+
+test "forwarding preserves proofs through nested generic value records" {
+    ro input Seed[Seed[int]] = { total: { total: 4 } }
+    ro result Seed[Seed[int]] = copy_value(input)
+    assert(input.total.total == 4)
+    assert(result.total.total == 4)
+    assert(fold_seed(4, append_digit) == 4123)
+    ro values = []int.of(1, 2, 3)
+    assert(sum_lazy(values, 4) == 10)
+    assert(sum_iter(values, 4) == 10)
+}

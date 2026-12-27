@@ -1,0 +1,21 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d38_independent_forward_neg
+import std.collections.vec_lazy
+import std.collections.vec_iter
+
+fn independent[A Independent](value A) -> A => value
+
+fn forward[A](value A) -> ro A {
+    // nova:expect E_BOUND_NOT_SATISFIED -- forwarding needs evidence for the caller's type parameter
+    independent[A](value)
+}
+
+fn forward_lazy[A](items []A, seed A) -> A {
+    // nova:expect E_BOUND_NOT_SATISFIED -- a lazy iterator does not prove independence of its element
+    items.lazy().sum(seed)
+}
+
+fn forward_iter[A](items []A, seed A) -> A {
+    // nova:expect E_BOUND_NOT_SATISFIED -- an iterator does not prove independence of its element
+    items.iter().sum(seed)
+}

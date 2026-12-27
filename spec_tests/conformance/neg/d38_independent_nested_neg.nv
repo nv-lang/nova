@@ -1,0 +1,33 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d38_independent_nested_neg
+import std.collections.vec_seq
+import std.collections.vec_lazy
+import std.collections.vec_iter
+
+type Wrapper[T] value { data T }
+
+fn keep(acc Wrapper[Wrapper[[]int]], value int) -> Wrapper[Wrapper[[]int]] {
+    { data: { data: []int.of(value) } }
+}
+
+test "fold rejects shared state nested inside value records" {
+    ro values = []int.of(1)
+    ro nested Wrapper[Wrapper[[]int]] = { data: { data: []int.of(9) } }
+    // nova:expect E_BOUND_NOT_SATISFIED -- the inner vector has shared mutable state
+    values.fold(nested, keep)
+    // nova:expect E_BOUND_NOT_SATISFIED -- the inner vector has shared mutable state
+    values.lazy().fold(nested, keep)
+    // nova:expect E_BOUND_NOT_SATISFIED -- the inner vector has shared mutable state
+    values.iter().fold(nested, keep)
+}
+
+test "sum rejects shared state nested inside value records" {
+    ro nested Wrapper[Wrapper[[]int]] = { data: { data: []int.of(9) } }
+    ro values []Wrapper[Wrapper[[]int]] = [nested]
+    // nova:expect E_BOUND_NOT_SATISFIED -- sum's element and seed type must be independent
+    values.sum(nested)
+    // nova:expect E_BOUND_NOT_SATISFIED -- sum's element and seed type must be independent
+    values.lazy().sum(nested)
+    // nova:expect E_BOUND_NOT_SATISFIED -- sum's element and seed type must be independent
+    values.iter().sum(nested)
+}
