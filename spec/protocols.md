@@ -104,6 +104,7 @@ be compared, for example because of erasure, this check alone does
 not reject the substitution.
 
 [D497](decisions/02-types.md#current-d497) · [D448](decisions/04-effects.md#current-d448)
+See also [safety at fiber boundaries](effects.md#safety-at-fiber-boundaries).
 
 > **Nova Oracle limitation.** For nested functions the compiler can accept both
 > directions for `Measured` and `Detailed` and overlook mismatched method parameters

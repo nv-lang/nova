@@ -412,7 +412,8 @@ spread: src Z X = 10 2 30
 
 Если ожидаемого типа нет, укажите сумму явно, например `Color.Red`.
 Диагностика неоднозначного имени должна назвать обе суммы и потребовать
-`Type.Variant`. Например, `ro c = Red` неоднозначно, если видны и `Color.Red`, и `Signal.Red` (`E_AMBIGUOUS_VARIANT`). [D54](decisions/03-syntax.md#current-d54) · [D478](decisions/02-types.md#current-d478)
+`Type.Variant`. Например, `ro c = Red` неоднозначно, если видны и `Color.Red`, и `Signal.Red` (`E_AMBIGUOUS_VARIANT`). [D478](decisions/02-types.md#current-d478)
+Квалифицированное построение варианта-записи описано в [D54](decisions/03-syntax.md#current-d54).
 
 Пустому массиву можно задать тип аннотацией `[]T`. Для создания
 с резервом используйте `[]T.new(cap: …)`. В `HashMap[str, int].new()`

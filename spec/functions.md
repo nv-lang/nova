@@ -815,7 +815,7 @@ For function values and the [operators `?`, `!!` and `??`](effects.md#returning-
 [Effects](effects.md).
 
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
-[D448](decisions/04-effects.md#current-d448)
+[D448](decisions/04-effects.md#current-d448) · [D493](decisions/04-effects.md#current-d493)
 
 ## Effect handlers
 

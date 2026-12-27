@@ -1805,7 +1805,7 @@ and `"x" !in "title"` both yield true.
   import collisions, ambiguity for AI.
 
 - Use `@is_X()` for a boolean predicate. Use `is` for a type test
-  (D54). Both `shape is Circle` and `shape is Shape.Circle` test a variant.
+  ([D54](decisions/03-syntax.md#current-d54)). Both `shape is Circle` and `shape is Shape.Circle` test a variant.
   The qualifier must name the value's sum type. For `arg any`, use
   `arg is int`. Extract the variant value with `if X(n) = v` (D34).
 - Use `as` for an explicit cast (D54) and `X.from` for a conversion

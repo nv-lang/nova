@@ -436,7 +436,7 @@ the explicit constructor `Row(n)` or the cast `n as Row`. The
 constructor accepts an underlying value. The cast `r as int`
 extracts the representation. An alias `type Row alias int`
 retains the identity of the underlying type.
-[D52](decisions/02-types.md#current-d52) · [D54](decisions/03-syntax.md#current-d54)
+[D52](decisions/02-types.md#current-d52) · [D54](decisions/03-syntax.md#current-d54) (`as` and `is`)
 
 With an expected type of `Row`, an untyped constant expression
 follows the rules of the underlying type. Arithmetic on two
