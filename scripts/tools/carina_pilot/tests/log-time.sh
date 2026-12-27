@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 set -euo pipefail
-source "$(dirname "$0")/../read-bb.sh"
+pilot=$(realpath "${1:-$(dirname "$0")/../target/pilot}")
+pilot_log() { local line; while IFS= read -r line || [[ -n $line ]]; do "$pilot" --stamp "$line"; done; }
 line='[06:37:08] [plan] Контекст партии'
 [[ $(printf '%s\n' "$line" | pilot_log | pilot_log) == "$line" ]]
 [[ $(printf '%s' '[06:37:09] [06:37:08]   | plan' | pilot_log) == '[06:37:08]   | plan' ]]

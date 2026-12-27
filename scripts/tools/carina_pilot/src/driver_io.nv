@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, File, Path, remove_file}
+import std.os.{env, Command, exit_process, real_proc, Stdio}
+import std.encoding.json.{Json, JsonValue}
+
+fn pilot_env(k str, v str) Os Io -> () => validate(env(k, v).is_ok(), k)
+
+fn pilot_stamp(line str) -> bool {
+    if line.byte_len() < 11 { return false }
+    ro b = line.bytes()
+    for i in [1,2,4,5,7,8] {
+        if b[i] < 48 || b[i] > 57 { return false }
+    }
+    b[0] == 91 && b[3] == 58 && b[6] == 58 && b[9] == 93 && b[10] == 32 &&
+        (b[1] < 50 || (b[1] == 50 && b[2] <= 51)) && b[4] <= 53 && b[7] <= 53
+}
+
+fn pilot_log_line(line str) Os Io -> str {
+    mut clean = line
+    if pilot_stamp(clean) {
+        while pilot_stamp(clean[11..]) { clean = clean[11..] }
+        return clean
+    }
+    ro stamp = pilot_require("/usr/bin/date", ["+[%H:%M:%S]"])
+    "${stamp} ${clean}"
+}
+
+fn pilot_log_file(path str, msg str) Fs Os Io -> () {
+    pilot_env("TZ", "Europe/Moscow")
+    mut data = ""
+    for line in (msg.strip_suffix("\n") ?? msg).split("\n") {
+        data = "${data}${pilot_log_line(line)}\n"
+    }
+    match File.append(Path.from_bytes(path.bytes())) {
+        Err(_) => validate(false, path)
+        Ok(consume f) => {
+            ro written = f.write(data.bytes())
+            ro closed = f.close()
+            validate((written ?? -1) == data.byte_len() && closed.is_ok(), path)
+        }
+    }
+}
+
+fn pilot_json(raw str) -> JsonValue {
+    match Json.parse(raw) {
+        Ok(v) => v
+        Err(_) => JsonValue.null()
+    }
+}
+
+fn pilot_get(obj JsonValue, k str) -> JsonValue {
+    if Some(o) = obj.object() { return o.get(k) ?? JsonValue.null() }
+    JsonValue.null()
+}
+
+fn pilot_run(mut child_cmd Command) -> int {
+    child_cmd.stdout(Stdio.Inherit).stderr(Stdio.Inherit)
+    with Proc = real_proc() { pilot_wait(child_cmd) }
+}
+
+fn pilot_wait(child_cmd Command) Proc -> int {
+    consume child = match child_cmd.start() {
+        Ok(consume started) => started
+        Err(_) => return 257
+    }
+    match child.wait() {
+        Ok(st) => if st.sig == 0 { st.code } else { 257 }
+        Err(_) => 257
+    }
+}
+
+fn pilot_bb(binary str, session str, operation str, params []str) Fs Os Io -> str {
+    validate(["show","output","list","wait"].contains(operation), operation)
+    mut argv = []str.of("thread", operation)
+    for param in params { argv.push(param) }
+    mut retries = 0
+    loop {
+        ro reply = pilot_capture("bb", argv)
+        if reply.code == 0 { return reply.body }
+        ro err = reply.errors
+        ro json = pilot_json(reply.body)
+        ro code = pilot_get(pilot_get(json, "error"), "code").str() ?? ""
+        ro transient = err.contains("HTTP 502") || err.contains("HTTP 503") || err.contains("HTTP 504") ||
+            err.contains("ECONNRESET") || err.contains("ETIMEDOUT") || err.contains("tunnel reconnected mid-request") ||
+            (["http_502","http_503","http_504"].contains(code) && !(pilot_get(json, "ok").bool() ?? true))
+        ro file = "${session}/read.facts"
+        pilot_save(file, "transient\t${pilot_bit(transient)}\nretries\t${retries}\n")
+        ro decision = pilot_control(binary, "read", file)
+        validate(remove_file(Path.from_bytes(file.bytes())).is_ok(),file)
+        if pilot_field(decision,"next") != "Retry" {
+            delivery_error(err)
+            if reply.body != "" { print(reply.body) }
+            exit_process(reply.code)
+        }
+        ro delay = pilot_field(decision, "delay").to_int() ?? 0
+        validate(delay > 0 && delay < 100, "retry delay")
+        retries += 1
+        delivery_error(pilot_log_line("BB временно недоступен. Повтор ${operation} через ${delay} с. Попытка ${retries}."))
+        pilot_require("sleep", ["${delay}"])
+    }
+}

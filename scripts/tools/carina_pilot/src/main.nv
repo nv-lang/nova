@@ -2,9 +2,10 @@
 module carina_pilot.main
 
 import std.text
+import std.io.{real_io}
 import std.encoding.json.{Json, JsonValue}
 import std.fs.{Fs, Path, read}
-import std.os.{args, exit_process, Command, real_os}
+import std.os.{args, exit_process, Command, real_os, real_proc}
 import alula.machine.{Value, Int, Null, List, RecordField, make_record, load_host}
 import alula.machine_text.{translate_report}
 import alula.machine_run.{alula_step, load_alula_machine}
@@ -39,13 +40,26 @@ fn measure(env ReadEnv, argv []Value) -> Value {
 
 fn invoke(mut env ActEnv, argv []Value) -> Value {
     if Text(path) = env.read("runner") {
-        mut cmd = Command.new(path)
+        mut cmd = Command.new(if path == "native:delivery" || path == "native:worker" { args()[0] } else { path })
+        if path == "native:delivery" { cmd.arg("--delivery") }
+        if path == "native:worker" { cmd.arg("--worker") }
         for v in argv {
             match v {
                 Text(t) => { cmd.arg(t) }
                 Int(n) => { cmd.arg("${n}") }
                 _ => return Int(255)
             }
+        }
+        if path == "native:worker" || path == "native:delivery" {
+            ro result = with Proc = real_proc() { cmd.output() }
+            if Ok(out) = result {
+                with Io = real_io() {
+                    if out.stdout.len() > 0 { delivery_error(out.stdout.to_str_lossy()) }
+                    if out.stderr.len() > 0 { delivery_error(out.stderr.to_str_lossy()) }
+                }
+                if out.status.sig == 0 { return Int(out.status.code) }
+            }
+            return Int(255)
         }
         with Os = real_os() {
             if Ok(status) = cmd.run() {
@@ -177,6 +191,24 @@ fn review_input(mut host Host, path str) Fs Os Io -> () {
 
 fn main() Os Fs Io -> () {
     ro a = args()
+    if a.len() > 1 && a[1] == "--examples" { exit_process(pilot_examples(a)) }
+    if a.len() == 3 && a[1] == "--stamp" { println(pilot_log_line(a[2])); return }
+    if a.len() >= 4 && a[1] == "--read" { print(pilot_bb(a[0],a[2],a[3],a[4..])); return }
+    if a.len() == 1 && (a[0] == "go" || a[0].ends_with("/go")) { exit_process(pilot_start(a)) }
+    if a.len() == 4 && a[1] == "--cycle" { exit_process(pilot_cycle(a)) }
+    if a.len() > 1 {
+        if a[1] == "--architecture" { exit_process(pilot_architecture(a)) }
+        if a[1] == "--worker" { exit_process(worker_cli(a)) }
+        if a[1] == "--delivery" || a[1] == "--focus" { exit_process(delivery_cli(a)) }
+        if a[1] == "--metrics" || a[1] == "--summary" { exit_process(report_cli(a)) }
+    }
+    if a.len() > 1 && a[1] == "--bootstrap" { exit_process(bootstrap_cli(a)) }
+    if a.len() > 1 && a[1] == "--observe" { exit_process(pilot_observe(a)) }
+    if a.len() > 1 && a[1] == "--go" { exit_process(pilot_start(a)) }
+    if a.len() == 4 && a[1] == "--log" { pilot_log_file("${a[2]}/operator.log", a[3])
+        return }
+    if a.len() > 1 && a[1] == "--reserve-repair" { pilot_repair(a)
+        return }
     ro packages = a.len() > 1 && a[1] == "--packages"
     if packages { validate(a.len() == 7, "expected MACHINE REGISTRY MANIFEST PREVIOUS CURRENT") }
     ro build_run = a.len() > 1 && a[1] == "--selfhost"
@@ -240,7 +272,7 @@ fn main() Os Fs Io -> () {
                 host.bind_volatile("package_snapshot", read_rows)
                 host.bind_volatile("previous_snapshot", read_prior)
             } else if build_run {
-                selfhost_input(host, a[4])
+                selfhost_input(host, a[4], a[0])
                 host.bind_acting("build_step", selfhost_step)
                 host.bind_volatile("measure", measure)
             } else if prepare {

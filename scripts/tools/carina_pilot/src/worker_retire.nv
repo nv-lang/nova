@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, Path, symlink_metadata}
+
+fn worker_exists(path str) Fs -> bool => symlink_metadata(Path.from_bytes(path.bytes())).is_ok()
+
+fn worker_checked_retire(w PilotWorker, mode str) Fs Os Io -> []str {
+    validate(w.slot > 0 && w.attempt > 0 && pilot_require("/usr/bin/realpath", ["-e", "--", w.dir]) == w.dir,
+        "retirement attempt directory")
+    validate(one_line("${w.root}/base") == w.base, "retirement base")
+    worker_verify_receipt(w)
+    if mode == "analyst" {
+        validate(worker_nonempty("${w.dir}/analysis.json"), "analyst verdict")
+        return ["analyst"]
+    }
+    if mode == "scope" && !worker_exists("${w.dir}/reviewer.id") {
+        validate(worker_needs(source("${w.dir}/author.report")), "scope request")
+        return ["author"]
+    }
+    if worker_exists("${w.dir}/failed") {
+        pilot_require("/usr/bin/cmp", ["--", "${w.dir}/failed", "${w.dir}/author.receipt"])
+        validate(worker_nonempty("${w.dir}/feedback") && !worker_exists("${w.dir}/reviewer.id") &&
+            !worker_exists("${w.dir}/passed"), "failed check evidence")
+        return ["author"]
+    }
+    ro verdict = pilot_field(worker_review(w, pilot_digest("${w.dir}/change.patch")), "next")
+    validate(verdict == "Approve" || verdict == "Revise", "review verdict for retirement")
+    ["author", "reviewer"]
+}
+
+/// Isolate cleanup failures from the enclosing verdict and keep unsafe trees intact.
+fn worker_retire(w PilotWorker, mode str) Fs Os Io -> bool {
+    ro result = pilot_capture(w.binary, ["--worker", "retire-one", "${w.slot}", "${w.attempt}",
+        "${w.wave}", "", "", mode])
+    if result.code != 0 {
+        worker_append("${w.dir}/retire.log", "${result.body}${result.errors}")
+        worker_progress(w, "Не удалось завершить уборку, проверьте ${w.dir}/retire.log")
+        return false
+    }
+    for line in result.body.trim_end().split("\n") {
+        if line != "" { worker_logging(w, line) }
+    }
+    true
+}
+
+fn worker_index(index str, tree str, args []str) Os Io -> str {
+    mut argv = []str.of("GIT_INDEX_FILE=${index}", "git", "-C", tree)
+    for arg in args { argv.push(arg) }
+    ro result = pilot_capture("/usr/bin/env", argv)
+    validate(result.code == 0, "retirement git ${args[0]}: ${result.errors}")
+    result.body
+}
+
+fn worker_cache_extra(file str) -> bool {
+    (file.starts_with("scripts/guards/__pycache__/") && file.ends_with(".pyc")) ||
+        file.starts_with("target/libuv-cache/") || file.starts_with("target/rt-archive-cache/") ||
+        file == "target/last-test-results.json"
+}
+
+fn worker_retire_tree(w PilotWorker, role str, tree str, scratch str) Fs Os Io -> () {
+    validate(present(tree, directory: true) && present("${tree}/.git", directory: true), "retirement clone")
+    validate(worker_nonempty("${w.dir}/${role}.report") && one_line("${w.dir}/${role}.verified") == "true",
+        "verified report")
+    ro id = one_line("${w.dir}/${role}.id")
+    ro parent = worker_env("BB_THREAD_ID")
+    validate(pilot_valid_id(id, "thr_") && id != parent && pilot_valid_id(parent, "thr_"), "retirement thread id")
+    validate(pilot_get(pilot_json(source("${w.dir}/${role}.json")), "id").str() == Some(id), "spawn receipt")
+    validate(worker_git_ok(tree, ["rev-parse", "HEAD"]).trim() == w.base, "retirement clone base")
+    ro objects = worker_git_ok(w.repo, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]).trim()
+    validate(one_line("${tree}/.git/objects/info/alternates") == objects, "clone object store")
+    worker_git_ok(tree, ["diff", "--cached", "--quiet", "HEAD"])
+    ro index = "${scratch}/index"
+    worker_index(index, tree, ["read-tree", w.base])
+    worker_index(index, tree, ["apply", "--cached", "--", "${w.dir}/change.patch"])
+    worker_index(index, tree, ["update-index", "--refresh"])
+    worker_index(index, tree, ["diff-files", "--quiet"])
+    ro extra = worker_index(index, tree, ["ls-files", "--others", "-z"])
+    ro bytes = extra.bytes()
+    mut start = 0
+    for i in 0..bytes.len() {
+        if bytes[i] == 0 {
+            ro path = extra[start..i]
+            validate(worker_cache_extra(path) && !path.contains("�"), "unexpected extra file")
+            start = i + 1
+        }
+    }
+    validate(start == bytes.len(), "malformed extra-file list")
+    pilot_save("${w.dir}/${role}.extra", extra)
+    if extra != "" {
+        ro tar = "${w.dir}/${role}.extra.tgz"
+        pilot_require("/usr/bin/tar", ["-C", tree, "-czf", tar, "--null", "-T", "${w.dir}/${role}.extra"])
+        pilot_require("/usr/bin/tar", ["-C", tree, "-dzf", tar])
+    }
+    ro children = pilot_json(pilot_bb(w.binary, scratch, "list", ["--parent-thread", id, "--json"])).array()
+    validate(if Some(items) = children { items.len() == 0 } else { false }, "child threads")
+    ro show = pilot_json(pilot_bb(w.binary, scratch, "show", [id, "--json"]))
+    ro thread = pilot_get(show, "thread")
+    validate(pilot_get(pilot_get(show, "environment"), "path").str() == Some(tree) &&
+        pilot_get(thread, "id").str() == Some(id) && pilot_get(thread, "parentThreadId").str() == Some(parent) &&
+        pilot_get(thread, "status").str() == Some("idle") && pilot_get(thread, "queuedMessageCount").int() == Some(0) &&
+        pilot_get(thread, "activeBackgroundAgentCount").int() == Some(0) && pilot_get(thread, "pinnedAt").is_null() &&
+        pilot_get(thread, "archivedAt").is_null() && pilot_get(pilot_get(thread, "runtime"), "failure").is_null(),
+        "archive thread state")
+    ro archive = pilot_capture("bb", ["thread", "archive", id, "--json"])
+    pilot_save("${w.dir}/${role}.archive.json", archive.body)
+    validate(archive.code == 0, "archive command")
+    ro receipt = pilot_json(archive.body)
+    ro archived = pilot_get(receipt, "archivedThreadIds").array()
+    validate((pilot_get(receipt, "ok").bool() ?? false) && pilot_get(receipt, "threadId").str() == Some(id) &&
+        if Some(items) = archived { items.len() == 1 && items[0].str() == Some(id) } else { false }, "archive receipt")
+    ro size = pilot_require("/usr/bin/du", ["-sk", "--", tree])
+    put_line("${w.dir}/${role}.space", size)
+    pilot_require("/usr/bin/rm", ["-r", "--", tree])
+    println("Архивирован ${id}, освобождено ${size.split("\t").collect()[0]} КиБ")
+}
+
+fn worker_retire_one(w PilotWorker, mode str) Fs Os Io -> int {
+    ro roles = worker_checked_retire(w, mode)
+    for role in roles {
+        ro tree = worker_tree(w, role)
+        if !worker_exists(tree) { continue }
+        ro result = worker_in_scratch(w, "retire", mode: mode, role: role)
+        if result.code == 0 {
+            print(result.body)
+        } else {
+            worker_append("${w.dir}/retire.log", "${result.body}${result.errors}")
+            println("Копия сохранена для проверки — ${tree}")
+        }
+    }
+    0
+}

@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 mkdir "${1:?new absolute test directory}"
 cd "$1"
 mkdir copy
-cp -r "$here"/{nova.toml,nova.lock.toml,src,machines,registry,build.sh} copy/
+cp -r "$here"/{nova.toml,nova.lock.toml,src,machines,registry} copy/
 cat > blocker.c <<'C'
 #include <stdio.h>
 #include <unistd.h>
@@ -24,7 +24,7 @@ cc blocker.c -o blocker
 [[ $PWD =~ ^/[a-zA-Z0-9._/-]+$ ]]
 sed -i "s|/usr/bin/git|$PWD/blocker|" copy/src/process.nv
 mv copy carina_pilot
-(cd carina_pilot && bash build.sh)
+(cd carina_pilot && mkdir -p target && "${NOVA:-nova}" build src/main.nv -o target/pilot)
 printf '#!/bin/sh\necho "$1" >> delivered\n' > runner
 chmod +x runner
 printf 'initial\t0\nidle\t1\nfailed\t0\nstop\t0\nonce\t0\nobserved\t1\nready\t1\ncovered\t1\n' > facts

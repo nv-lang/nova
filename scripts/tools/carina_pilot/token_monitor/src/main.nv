@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module token_monitor.main
+
+import std.text
+import std.unicode
+import std.encoding.json.{JsonValue}
+import std.fs.{Fs, Path, create_dir_all, metadata, read_dir, read_text, write_atomic}
+import std.io.{stderr, write_str, read_to_end}
+import std.os.{args, home_dir, exit_process, Command, Signal, Stdio, Tree}
+import std.time.duration.{Timestamp}
+import std.time.civil.{load_timezone}
+
+extern "C" fn umask(mask u32) -> u32
+
+fn token_thread_id(thread str) -> bool {
+    ro suffix = thread.strip_prefix("thr_") ?? ""
+    if suffix == "" { return false }
+    for c in suffix {
+        if !c.is_ascii_digit() && !("abcdefghijklmnopqrstuvwxyz".contains("${c}")) { return false }
+    }
+    true
+}
+
+fn token_provider_id(provider str) -> bool {
+    if provider.byte_len() != 36 { return false }
+    for c in provider {
+        if !c.is_ascii_digit() && !("abcdef-".contains("${c}")) { return false }
+    }
+    true
+}
+
+fn token_bb_output(mut cmd Command) Proc -> Result[[]u8, str] {
+    cmd.stdout(Stdio.Piped).tree(Tree.Group)
+    consume child = match cmd.start() {
+        Ok(consume started) => started
+        Err(_) => return Err("SubprocessError")
+    }
+    consume output = match child.take_stdout() {
+        Some(consume pipe) => pipe
+        None => return Err("SubprocessError")
+    }
+    ro channel = Chan[Option[[]u8]].new(1)
+    ro sender = channel.tx
+    mut good = false
+    supervised {
+        spawn consume pipe = output { sender.send(read_to_end(pipe).ok()) }
+        match child.wait_timeout(20.to_seconds()) {
+            Ok(Some(status)) => { good = status.code == 0 && status.sig == 0 }
+            _ => {
+                ro _ = child.kill(Signal.Kill)
+                ro _ = child.wait()
+            }
+        }
+    }
+    if !good { return Err("SubprocessError") }
+    (channel.rx.recv() ?? None).ok_or("SubprocessError")
+}
+
+fn token_provider(thread str) Proc -> Result[str, str] {
+    mut cmd = Command.new("bb")
+    cmd.args(["thread", "log", thread, "--limit", "30", "--json"])
+    ro output = token_bb_output(cmd)?
+    ro events = token_json(output.to_str_lossy())?.array().ok_or("ValueError")?
+    for event in events {
+        ro obj = event.object().ok_or("ValueError")?
+        if Some(data) = token_object(obj, "data") {
+            ro id = (data.get("providerThreadId") ?? JsonValue.null()).str() ?? ""
+            if id != "" { return Ok(id) }
+        }
+    }
+    Err("StopIteration")
+}
+
+fn token_session_files(folder Path, suffix str, depth int, mut found []Path) Fs -> () {
+    if Ok(entries) = read_dir(folder) {
+        for entry in entries {
+            ro name = entry.name_str() ?? ""
+            if name == "" || name.starts_with(".") { continue }
+            ro path = folder.join(name)
+            if depth == 0 {
+                if name.ends_with(suffix) { found.push(path) }
+            } else if entry.is_dir() || entry.is_symlink() {
+                token_session_files(path, suffix, depth - 1, found)
+            }
+        }
+    }
+}
+
+fn token_resolve_session(home Path, folder Path, thread str) Fs Proc -> Result[Path, str] {
+    ro pointer = folder.join("operator.id")
+    ro recorded = metadata(pointer).is_ok()
+    ro provider = if recorded { read_text(pointer).ok().ok_or("OSError")?.trim() } else { token_provider(thread)? }
+    if !token_provider_id(provider) { return Err("ValueError") }
+    mut found = []Path.new()
+    token_session_files(home.join(".codex/sessions"), "-${provider}.jsonl", 3, found)
+    if found.len() != 1 { return Err("ValueError") }
+    if !recorded {
+        write_atomic(pointer, provider.bytes()).ok().ok_or("OSError")?
+    }
+    Ok(found[0])
+}
+
+fn token_monitor(thread str, watch bool) Fs Os Proc Io -> Result[(), str] {
+    ro _ = umask(0o077 as u32)
+    ro home = home_dir().ok_or("cannot resolve home directory")?
+    ro root = home.join(".bb-scratch/${thread}/reclaim/pilot")
+    ro folder = root.join("tokens")
+    create_dir_all(folder).ok().ok_or("cannot create token report directory")?
+    ro db = sqlite_open(folder.join("usage.sqlite").display(), false)?
+    defer { sqlite_close(db) }
+    token_schema(db)?
+    ro zone = load_timezone("Europe/Moscow").ok().ok_or("cannot load Europe/Moscow timezone")?
+    mut session Option[Path] = None
+    loop {
+        if watch { print("\u{001b}[2J\u{001b}[H") }
+        mut errors = []str.new()
+        ro resolved = if Some(path) = session { Ok(path) } else { token_resolve_session(home, folder, thread) }
+        match resolved {
+            Ok(path) => {
+                match token_codex(db, path) {
+                    Ok(()) => { session = Some(path) }
+                    Err(message) => {
+                        errors.push("Codex · нет обновления (${message})")
+                        session = None
+                    }
+                }
+            }
+            Err(message) => errors.push("Codex · нет обновления (${message})")
+        }
+        match token_zcode(db, home.join(".zcode/cli/db/db.sqlite"), root) {
+            Ok(missing) => {
+                if missing > 0 { errors.push("ZCode · без счётчика или с нулём за всю историю: ${missing}") }
+            }
+            Err(message) => errors.push("ZCode · нет обновления (${message})")
+        }
+        token_report(db, folder, zone, Timestamp.now())?
+        for message in errors { println(message) }
+        if !watch { break }
+        println("Обновление раз в минуту · Ctrl+C остановит монитор")
+        60.to_seconds().sleep()
+    }
+    Ok(())
+}
+
+fn token_cli(a []str) Fs Os Proc Io -> Result[(), str] {
+    mut thread = ""
+    mut watch = false
+    for i in 1..a.len() {
+        ro arg = a[i]
+        if arg == "--watch" { watch = true }
+        else if arg == "--help" || arg == "-h" {
+            println("Usage: tokens THREAD [--watch]")
+            return Ok(())
+        } else if !arg.starts_with("-") && thread == "" { thread = arg }
+        else { return Err("Usage: tokens THREAD [--watch]") }
+    }
+    if !token_thread_id(thread) { return Err("invalid bb thread") }
+    token_monitor(thread, watch)
+}
+
+fn main() Fs Os Proc Io -> () {
+    if Err(error) = token_cli(args()) {
+        mut err = stderr()
+        ro _ = write_str(err, "${error}\n")
+        exit_process(2)
+    }
+}

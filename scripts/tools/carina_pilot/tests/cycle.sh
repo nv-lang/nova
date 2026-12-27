@@ -7,7 +7,7 @@ pilot=$(realpath "${1:?pilot}")
 mkdir "${2:?new session scratch directory}"
 cd "$2"
 sandbox=$PWD
-# The verdict machine runs in the isolated binary, as run-cycle.sh hands it to the worker.
+# The verdict machine runs in the isolated binary, as the Nova cycle hands it to the worker.
 export PILOT_BIN=$pilot
 export PILOT_PROJECT=local-test PATH="$sandbox:$PATH" LC_ALL=C.UTF-8 BB_THREAD_ID=thr_testparent
 mkdir plan repo
@@ -35,7 +35,7 @@ printf 'x\033[31m\t[9/9 ·9] author thr_control\n' >> ../plan/overview
 printf 'я%.0s' {1..250} >> ../plan/overview
 printf '\n' >> ../plan/overview
 sed -i "s|OVERVIEW_EXECUTED|$sandbox/overview-executed|" ../plan/overview
-cat > ../plan/accept <<'GATE'
+cat > ../accept-double <<'GATE'
 #!/usr/bin/env bash
 set -eu
 grep -qx changed a
@@ -46,8 +46,11 @@ case "$CASE:$PWD" in
     dirty:*) echo dirty >> a ;;
 esac
 GATE
-chmod +x ../plan/accept
-cat > ../plan/1.check <<'CHECK'
+chmod +x ../accept-double
+printf "%s\n" "$sandbox/accept-double" > ../plan/accept
+cat > ../check-double <<'CHECK'
+#!/usr/bin/env bash
+set -euo pipefail
 grep -qx changed a
 case $CASE:$PWD in
     recurring:*/try-[12]/*) echo 'check feedback'; echo "  FAIL: D38 substitution — location $PWD"; exit 1 ;;
@@ -56,7 +59,9 @@ case $CASE:$PWD in
     check-dirty:*) echo tamper >> a ;;
 esac
 CHECK
-echo 'grep -qx changed b' > ../plan/2.check
+chmod +x ../check-double
+printf "%s\n" "$sandbox/check-double" > ../plan/1.check
+printf "grep\t-qx\tchanged\tb\n" > ../plan/2.check
 cat > ../bb <<'DOUBLE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -223,7 +228,7 @@ chmod +x ../bb
 run_case() {
     export CASE=$1
     local expected=$2 rc=0 root=$sandbox/$1
-    bash "$here/run-cycle.sh" "$pilot" "${plansrc:-$sandbox/plan}" "$root" > "$sandbox/$1.log" || rc=$?
+    "$pilot" --cycle "${plansrc:-$sandbox/plan}" "$root" > "$sandbox/$1.log" || rc=$?
     [[ $rc == "$3" ]] && grep -Fxq $'next\t'"$expected" "$root/decision" ||
         { cat "$sandbox/$1.log"; exit 1; }
     git diff --quiet HEAD
@@ -235,7 +240,7 @@ grep -Fxq verified ../reserve/wave-1/candidate/novac/src/check/typing.nv
 grep -Fq $'grant\t1\t1\t1' ../reserve/events
 test ! -e ../reserve/wave-1/task-1/deferred.tsv
 cp ../plan/1.reserve ../plan/2.reserve
-if CASE=reserve bash "$here/run-cycle.sh" "$pilot" "$sandbox/plan" "$sandbox/overlap"; then exit 1; fi
+if CASE=reserve "$pilot" --cycle "$sandbox/plan" "$sandbox/overlap"; then exit 1; fi
 test ! -e ../overlap/events
 rm ../plan/1.reserve ../plan/2.reserve
 echo 'PASS conflicting reserves rejected before dispatch'
@@ -349,6 +354,7 @@ test ! -e ../check-fail/wave-1/task-1/try-1/reviewer.id
 test -s ../check-fail/wave-1/task-1/try-1/author.archive.json
 run_case check-dirty TransportFailure 2
 test ! -e ../check-dirty/wave-1/task-1/try-1/reviewer.id
+test -z "$(find ../check-dirty -type d -name 'check.*' -print -quit)"
 run_case check-infra TransportFailure 2
 test ! -e ../check-infra/wave-1/task-1/try-2
 run_case check-repeat ReadyForIntegrator 0
@@ -524,7 +530,7 @@ echo L001 > "$sandbox/plan/focus"
 echo L002 > "$sandbox/thr_testparent.focus"
 git rev-parse HEAD > "$sandbox/managed/base"
 run_managed() {
-    CASE=happy bash "$here/run-cycle.sh" "$pilot" "$sandbox/plan" "$sandbox/managed/$1" > "$sandbox/$1.log" 2>&1
+    CASE=happy "$pilot" --cycle "$sandbox/plan" "$sandbox/managed/$1" > "$sandbox/$1.log" 2>&1
 }
 echo 'stale-revision' > "$sandbox/managed/base"
 rc=0
@@ -584,16 +590,17 @@ echo 'PASS conflict recovery and interrupted application'
 mkdir "$sandbox/verify"
 printf 'L001\n' > "$sandbox/verify/focus"
 touch "$sandbox/verify/verify-only"
-cat > "$sandbox/verify/accept" <<'CHECK'
+cat > "$sandbox/verify-double" <<'CHECK'
 #!/bin/sh
 echo "$1 $2 $3 $4" >> "$PILOT_ROOT/checks"
 exit "${VERIFY_RC:-0}"
 CHECK
-chmod +x "$sandbox/verify/accept"
+chmod +x "$sandbox/verify-double"
+printf "%s\tverify\t0\t0\t1\n" "$sandbox/verify-double" > "$sandbox/verify/accept"
 git rev-parse HEAD > "$sandbox/managed/base"
 verify_plan() {
     local rc=0 dir=$sandbox/managed/$1
-    VERIFY_RC=$2 bash "$here/run-cycle.sh" "$pilot" "$sandbox/verify" "$dir" > "$dir.log" 2>&1 || rc=$?
+    VERIFY_RC=$2 "$pilot" --cycle "$sandbox/verify" "$dir" > "$dir.log" 2>&1 || rc=$?
     [[ $rc == "$3" && ! -e $dir/events ]]
     grep -Fxq $'next\t'"$4" "$dir/decision"
     if [[ $5 == yes ]]; then
@@ -634,12 +641,11 @@ source "$here/tests/architecture.sh"
     mkdir -p "$sub/plan" "$sub/prior"
     cp -a "$sandbox/limit" "$sub/prior/run"
     cp "$sandbox/plan/"1.{task,paths,check} "$sub/plan/"
-    printf '#!/bin/bash\ngrep -qx changed a\n' > "$sub/plan/accept"
-    chmod +x "$sub/plan/accept"
+    printf "grep\t-qx\tchanged\ta\n" > "$sub/plan/accept"
     printf '%s\n' "$sub/prior/run/wave-1/task-1/try-"{1..4} > "$sub/plan/history"
     git rev-parse HEAD > "$sandbox/base"
     touch "$sandbox/focus.owner" "$sandbox/operator.log"
-    bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/run" > "$sub/result"
+    "$pilot" --cycle "$sub/plan" "$sub/run" > "$sub/result"
     grep -Fxq $'next\tReadyForIntegrator' "$sub/run/decision"
     grep -Fxq $'analyze\t1\t5\t1' "$sub/run/events"
     test "$(grep -c '^revise' "$sub/run/events")" = 1
@@ -653,15 +659,15 @@ source "$here/tests/architecture.sh"
     cp -a "$sub/run/wave-1/task-1/try-4" "$archived/wave-1/task-1/"
     printf 'attempt\t5\nnext\tTransportFailure\n' > "$archived/decision"
     echo "$archived" > "$sub/plan/analysis-from"
-    bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/recovery" > "$sub/recovered"
+    "$pilot" --cycle "$sub/plan" "$sub/recovery" > "$sub/recovered"
     grep -Fxq $'next\tReadyForIntegrator' "$sub/recovery/decision"
     test ! -f "$sub/recovery/wave-1/task-1/try-4/analyst.id"
-    if bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/duplicate" 2>/dev/null; then exit 1; fi
+    if "$pilot" --cycle "$sub/plan" "$sub/duplicate" 2>/dev/null; then exit 1; fi
     test ! -f "$sub/duplicate/events"
     rm "$sub/plan/analysis-from"
     echo 'PASS archived analysis consumed once'
     echo corrupt >> "$sub/prior/run/wave-1/task-1/try-1/change.patch"
-    if bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/bad"; then exit 1; fi
+    if "$pilot" --cycle "$sub/plan" "$sub/bad"; then exit 1; fi
     test ! -f "$sub/bad/events"
     echo 'PASS verified continuation and nested progress'
 )

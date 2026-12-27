@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.encoding.json.{JsonValue}
+import std.fs.{Fs, Path, write_atomic}
+import std.os.{Command, real_proc}
+
+fn example_module(row []str, file str, diag JsonValue) Fs Os Io -> bool {
+    ro pos = pilot_get(diag,"primary")
+    ro name = pilot_get(pos,"file").str() ?? ""
+    ro expected = row[5]
+    ro tick = (96).to_char() ?? ' '
+    ro message = pilot_get(diag,"message").str() ?? ""
+    if name == "" || !message.contains("${tick}module ${expected}${tick}") { return false }
+    if pilot_capture("/usr/bin/realpath",["-e","--",name]).body.trim() != file { return false }
+    mut offset = 0
+    for line in source(file).split("\n") {
+        if line.starts_with("module ") || line.starts_with("module\t") {
+            mut start = 6
+            ro bytes = line.bytes()
+            while start < bytes.len() && (bytes[start] == 32 || bytes[start] == 9) { start += 1 }
+            mut end = start
+            while end < bytes.len() {
+                ro b = bytes[end]
+                if !(b == 46 || b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { break }
+                end += 1
+            }
+            return end > start && line[start..end] == row[4] &&
+                (pilot_get(pos,"start").int() ?? -1) == offset + start &&
+                (pilot_get(pos,"end").int() ?? -1) == offset + end
+        }
+        offset += line.byte_len()+1
+    }
+    false
+}
+
+fn example_status(code int, stdout str, row []str, file str) Fs Os Io -> str {
+    if code == 0 && stdout.starts_with("/* nova-effect-count:") { return "C" }
+    if code != 1 || stdout == "" { return "error" }
+    ro lines = (stdout.strip_suffix("\n") ?? stdout).split("\n").collect()
+    mut mismatch = false
+    for line in lines {
+        ro diag = pilot_json(line)
+        if (pilot_get(diag,"severity").str() ?? "") != "error" || !pilot_get(diag,"code").is_str() { return "error" }
+        if pilot_get(diag,"code").str() == Some("E_D78_MODULE_PATH_MISMATCH") { mismatch = true }
+    }
+    if !mismatch { return "reject" }
+    if lines.len() == 1 && example_module(row,file,pilot_json(lines[0])) { return "D78" }
+    "unexpected-D78"
+}
+
+fn example_emit(compiler str, dir str, row []str, prefix str) Fs Os Io -> str {
+    ro file = "${dir}/${row[1]}"
+    mut cmd = Command.new("/usr/bin/env")
+    cmd.args(["-u","NOVAC_SELF_PATH","/usr/bin/timeout","90",compiler,"emit",file]).dir(Path.from_bytes(dir.bytes()))
+    ro result = with Proc = real_proc() { cmd.output() }
+    match result {
+        Err(_) => "error"
+        Ok(out) => {
+            if out.status.code == 124 { return "timeout" }
+            ro status = if out.status.sig == 0 && out.stderr.len() == 0 {
+                example_status(out.status.code,out.stdout.to_str_lossy(),row,file)
+            } else { "error" }
+            ro suffix = if status == "C" { "c" } else { "log" }
+            mut data = []u8.new()
+            data.append(out.stdout)
+            data.append(out.stderr)
+            validate(write_atomic(Path.from_bytes("${prefix}.${suffix}".bytes()),data).is_ok(),prefix)
+            "${status}"
+        }
+    }
+}
+
+fn pilot_examples(a []str) Fs Os Io -> int {
+    validate(a.len() == 4 && a[3].starts_with("/"),"expected --examples COMPILER OUT")
+    ro here = pilot_home(a[0])
+    ro repo = pilot_git(["rev-parse","--show-toplevel"])
+    ro compiler = pilot_require("/usr/bin/realpath",["-e","--",a[2]])
+    ro out = a[3]
+    pilot_mkdir(out)
+    ro old = "${out}/original"
+    pilot_mkdir(old)
+    pilot_git(["archive","--output=${out}/examples.tar","fee63886542d13c612a16716538d876f206766d4","examples","nova.toml"])
+    pilot_require("/usr/bin/tar",["-xf","${out}/examples.tar","-C",old])
+    ro rows = table("${here}/../carina-examples-118.tsv")
+    validate(rows.len() == 119,"corpus length")
+    mut paths = []str.new()
+    for i in 1..119 {
+        ro row = rows[i].split("\t").collect()
+        ro key = if i < 10 { "L00${i}" } else if i < 100 { "L0${i}" } else { "L${i}" }
+        validate(row.len() == 7 && row[0] == key && pilot_valid_path(row[1]) && row[1].starts_with("examples/") &&
+            !paths.contains(row[1]),key)
+        paths.push(row[1])
+        validate(pilot_digest("${old}/${row[1]}") == row[2],key)
+    }
+    pilot_env("NOVA_STD_PATH","${repo}/std/src")
+    pilot_env("NOVA_MAXPROCS","1")
+    println("compiler ${pilot_digest(compiler)}")
+    mut report = "key\tpath\toriginal_sha\tcurrent_sha\toriginal\tcurrent\tregression\n"
+    mut failures = 0
+    mut issued = 0
+    for i in 1..119 {
+        ro row = rows[i].split("\t").collect()
+        ro key = row[0]
+        ro original = example_emit(compiler,old,row,"${out}/${key}-original")
+        ro current = example_emit(compiler,repo,row,"${out}/${key}-current")
+        ro facts = "${out}/${key}.facts"
+        pilot_save(facts,"input/baseline\t${row[3]}\ninput/modern\t${row[6]}\ninput/original\t${original}\ninput/current\t${current}\n")
+        ro verdict = pilot_field(pilot_control(a[0],"example",facts),"next")
+        validate(["Preserved","Regression"].contains(verdict),key)
+        ro bad = pilot_bit(verdict == "Regression")
+        failures += bad
+        issued += pilot_bit(current == "C")
+        ro digest = pilot_digest("${repo}/${row[1]}")
+        report = "${report}${key}\t${row[1]}\t${row[2]}\t${digest}\t${original}\t${current}\t${bad}\n"
+        pilot_save("${out}/results.tsv",report)
+        println("${key} ${original} -> ${current} ${verdict}")
+    }
+    println("C ${issued}/118, regressions ${failures}")
+    pilot_bit(failures > 0)
+}

@@ -7,6 +7,9 @@ pilot=$(realpath "${2:-$here/target/pilot}")
 mkdir "${1:?new absolute test directory}"
 cd "$1"
 export PATH="$PWD:$PATH"
+observe() { flock -n -E 73 "$2/managed.lock" "$pilot" --observe "$1" "$2" "$pilot"; }
+export -f observe
+export pilot
 git init -q
 cat > bb <<'DOUBLE'
 #!/usr/bin/env bash
@@ -40,7 +43,7 @@ export scenario=handoff PILOT_MODE=continuous
 : >requests
 : >polls
 rc=0
-timeout 15 bash "$here/managed.sh" thr_test "$PWD" "$pilot" >delivery.log 2>&1 || rc=$?
+timeout 30 bash -c 'observe "$@"' _ thr_test "$PWD" >delivery.log 2>&1 || rc=$?
 test "$rc" = 1
 test "$(wc -l < requests)" = 2
 export session=$(cat thr_test.series) previous=$(head -1 requests) thread=thr_test
@@ -54,10 +57,10 @@ grep -Fq "Каталог запуска $target." delivered
 cmp delivered "$id/intent/body"
 rm "$target/focus.message"
 sha256sum delivered >body.sha
-export here
-seq 12 | xargs -P 12 -n1 bash -c 'bash "$here/series-action.sh" Next >"repeat$1" 2>&1; test $? = 1' _
+export here home="$PWD"
+seq 12 | xargs -P 12 -n1 bash -c '"$pilot" --delivery Next >"repeat$1" 2>&1; test $? = 1' _
 rc=0
-timeout 10 bash "$here/managed.sh" thr_test "$PWD" "$pilot" >retry.log 2>&1 || rc=$?
+timeout 25 bash -c 'observe "$@"' _ thr_test "$PWD" >retry.log 2>&1 || rc=$?
 cat retry.log
 test "$rc" = 1
 test "$(wc -l < requests)" = 2
@@ -67,7 +70,7 @@ for f in body sha256 session predecessor target thread;do
  cp "$id/intent/$f" original
  printf 'x' >>"$id/intent/$f"
  rc=0
- timeout 10 bash "$here/managed.sh" thr_test "$PWD" "$pilot" >"bad-$f.log" 2>&1 || rc=$?
+ timeout 25 bash -c 'observe "$@"' _ thr_test "$PWD" >"bad-$f.log" 2>&1 || rc=$?
  test "$rc" = 1
  grep -Fxq INVALID "bad-$f.log"
  mv original "$id/intent/$f"

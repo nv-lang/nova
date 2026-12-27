@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, Path, OpenOptions}
+import std.os.{env, Command, real_proc, Ports, Stdio}
+import std.io.{read_to_end}
+
+fn pilot_copy(src str, dest str) Fs Os Io -> () {
+    validate(present(src),src)
+    pilot_require("/usr/bin/cp",["--",src,dest])
+}
+
+fn pilot_mkdir(path str) Os Io -> () {
+    pilot_require("/usr/bin/mkdir",["-m","700","--",path])
+}
+
+fn pilot_digest(path str) Os Io -> str {
+    ro digest = pilot_require("/usr/bin/sha256sum",["--",path]).split(" ").collect()[0]
+    validate(digest.byte_len() == 64 && full_oid(digest),path)
+    "${digest}"
+}
+
+fn pilot_arch_files() -> []str =>
+    ["1.task","1.paths","1.check","1.patch","accept","overview","focus","rationale","base"]
+
+fn pilot_manifest(dir str) Fs Os Io -> str {
+    mut data = ""
+    for f in pilot_arch_files() {
+        ro path = "${dir}/${f}"
+        validate(present(path) && source(path) != "",path)
+        data = "${data}${pilot_digest(path)}  ${f}\n"
+    }
+    data
+}
+
+fn pilot_architecture(a []str) Fs Os Io -> int {
+    validate(a.len() >= 4 && a[3].starts_with("/"),"architecture batch")
+    ro root = a[3]
+    ro ready = "${root}/architecture.ready"
+    ro before = "${root}/run-before-review"
+    ro saved = present(before,directory: true)
+    ro old = if saved { before } else { "${root}/run" }
+    ro base = pilot_git(["rev-parse","HEAD"])
+    validate(!present("${root}/stop") && !present("${root}/accepted") &&
+        base == one_line("${root}/base") && base == one_line("${old}/base"), "architecture revision")
+    ro previous = pilot_field(source("${old}/decision"),"next")
+    validate(["Replan","ReviewExhausted"].contains(previous), "architecture decision")
+    if a[2] == "publish" {
+        validate(a.len() == 5 && !saved && !present(ready,directory: true),"closed plan")
+        ro dir = pilot_require("/usr/bin/mktemp",["-d","${root}/architecture.XXXXXXXX"])
+        for f in pilot_arch_files() { pilot_copy("${a[4]}/${f}","${dir}/${f}") }
+        validate(one_line("${dir}/base") == base && one_line("${dir}/focus") == one_line("${root}/plan/focus"),"plan base")
+        ro patches = pilot_require("/usr/bin/find",[old,"-type","f","-path","*/wave-*/task-*/try-*/change.patch"])
+        ro current = pilot_patch_identity("${dir}/1.patch")
+        validate(full_oid(current),"patch identity")
+        mut found = false
+        for file in patches.split("\n") {
+            if file == "" || source(file) == "" { continue }
+            ro previous_id = pilot_patch_identity(file)
+            validate(full_oid(previous_id) && previous_id != current,"unchanged architecture patch")
+            found = true
+        }
+        validate(found,"previous implementation")
+        pilot_save("${dir}/manifest",pilot_manifest(dir))
+        pilot_require("/usr/bin/mv",["-T","--",dir,ready])
+        return 0
+    }
+    if a[2] == "resume" {
+        mut cmd = Command.new("/usr/bin/flock")
+        cmd.args(["-n","${root}/architecture.lock",a[0],"--architecture","locked",root])
+        return pilot_run(cmd)
+    }
+    validate(a[2] == "locked" && present(ready,directory: true),"architecture lock")
+    validate(pilot_manifest(ready) == source("${ready}/manifest") && one_line("${ready}/base") == base &&
+        one_line("${root}/plan/focus") == one_line("${ready}/focus"),"architecture manifest")
+    ro run = "${root}/run"
+    if !saved { pilot_require("/usr/bin/mv",["-T","--",run,before]) }
+    if present(run,directory: true) {
+        validate(pilot_optional("${run}/decision") == "" && !worker_exists("${run}/wave-1/review-1-1.lock"),"review already issued")
+        ro archive = pilot_require("/usr/bin/mktemp",["-d","${root}/interrupted.XXXXXXXX"])
+        pilot_require("/usr/bin/mv",["-T","--",run,"${archive}/run"])
+    }
+    pilot_env("PILOT_ARCHITECTURE",ready)
+    pilot_env("PILOT_PROJECT",env("project") ?? "")
+    pilot_env("BB_THREAD_ID",env("thread") ?? "")
+    pilot_log_file("${root}/operator.log","Передаю решение координатора на независимое ревью без повторной выдачи автору.")
+    ro rc = pilot_cycle([a[0],"--cycle",ready,run])
+    if rc != 0 && ["ReviewBlocked","Refused"].contains(pilot_field(source("${run}/decision"),"next")) {
+        pilot_log_file("${root}/operator.log","Решение отклонено. Повтор и самосборка закрыты.")
+        return 0
+    }
+    rc
+}
+
+fn pilot_patch_identity(file str) Fs -> str {
+    consume input = match OpenOptions.new().read(true).regular(true).no_follow_final(true).open(Path.from_bytes(file.bytes())) {
+        Ok(consume f) => f
+        Err(_) => return ""
+    }
+    consume ports = Ports.new()
+    match ports.stdin(input) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            consume f = rejected.into_file()
+            ro _ = f.close()
+            return ""
+        }
+    }
+    ro cmd = Command.new("/usr/bin/git").args(["patch-id","--stable"]).stdout(Stdio.Piped)
+    with Proc = real_proc() { pilot_patch_wait(cmd,ports) }
+}
+
+fn pilot_patch_wait(cmd Command, consume ports Ports) Proc -> str {
+    consume child = match cmd.start_with(ports) {
+        Ok(consume started) => started
+        Err(_) => return ""
+    }
+    consume rx = match child.take_stdout() {
+        Some(consume s) => s
+        None => return ""
+    }
+    ro data = read_to_end(rx) ?? []
+    rx.close()
+    if Ok(status) = child.wait() {
+        if status.sig == 0 && status.code == 0 {
+            ro digest = data.to_str_lossy().trim().split(" ").collect()[0]
+            if full_oid(digest) { return "${digest}" }
+        }
+    }
+    ""
+}
+
+fn pilot_commands(file str) Fs Os Io -> []str {
+    ro lines = table(file)
+    for line in lines {
+        ro name = line.split("\t").collect()[0]
+        validate(name != "" && !name.starts_with("-") && !name.contains(" "),file)
+        ro leaf = pilot_require("/usr/bin/basename",["--",name])
+        validate(!["sh","bash","dash","env","python","python3"].contains(leaf) &&
+            !leaf.ends_with(".py") && !leaf.ends_with(".sh"),"direct check command required")
+    }
+    lines
+}
+
+fn pilot_checks(file str, cwd str, log str) Fs Os Io -> int {
+    mut data = ""
+    for line in pilot_commands(file) {
+        ro fields = line.split("\t").collect()
+        mut cmd = Command.new("/usr/bin/timeout")
+        cmd.arg("1200").args(fields).dir(Path.from_bytes(cwd.bytes()))
+        ro result = with Proc = real_proc() { cmd.output() }
+        match result {
+            Err(_) => {
+                pilot_save(log,"${data}Cannot start ${fields[0]}\n")
+                return 2
+            }
+            Ok(out) => {
+                data = "${data}${out.stdout.to_str_lossy()}${out.stderr.to_str_lossy()}"
+                pilot_save(log,data)
+                if out.status.sig != 0 { return 128 + out.status.sig }
+                if out.status.code != 0 { return out.status.code }
+            }
+        }
+    }
+    0
+}
+
+fn pilot_archived(dir str, role str) Fs Os Io -> str {
+    ro id = one_line("${dir}/${role}.id")
+    ro receipt = pilot_json(source("${dir}/${role}.archive.json"))
+    validate(pilot_valid_id(id,"thr_") && (pilot_get(receipt,"ok").bool() ?? false) &&
+        (pilot_get(receipt,"threadId").str() ?? "") == id,dir)
+    for v in (pilot_get(receipt,"archivedThreadIds").array() ?? []) {
+        if (v.str() ?? "") == id { return "${id}" }
+    }
+    validate(false,"missing archive confirmation")
+    ""
+}
+
+fn pilot_history(plan str, root str, base str) Fs Os Io -> () {
+    ro past = table("${plan}/history")
+    validate(past.len() >= 1 && past.len() < 6,"history length")
+    ro task = "${root}/wave-1/task-1"
+    mut seen = []str.new()
+    for src in past {
+        ro parts = src.split("/").collect()
+        ro n = parts.len()
+        validate(src.starts_with("/") && n >= 6 && parts[n-4] == "run" && parts[n-3] == "wave-1" &&
+            parts[n-2].starts_with("task-") && (parts[n-2][5..].to_int() ?? 0) > 0 &&
+            ["try-1","try-2","try-3","try-4","try-5","try-6"].contains(parts[n-1]) &&
+            one_line("${src}/../../../base") == base,src)
+        ro id = pilot_archived(src,"author")
+        validate(!seen.contains(id),"duplicate author")
+        seen.push(id)
+        ro dest = "${task}/try-${seen.len()}"
+        pilot_require("/usr/bin/mkdir",["-p","--",dest])
+        for f in ["author.receipt","author.id","change.patch","author.report"] { pilot_copy("${src}/${f}","${dest}/${f}") }
+        ro hash = pilot_digest("${dest}/change.patch")
+        validate(worker_nonempty("${dest}/change.patch") && one_line("${dest}/author.receipt") ==
+            "${id}\t${hash}","history receipt")
+        if worker_nonempty("${src}/reviewer.id") { pilot_copy("${src}/reviewer.id","${dest}/reviewer.id") }
+        if worker_nonempty("${src}/feedback") { pilot_copy("${src}/feedback","${dest}/feedback") }
+        else {
+            validate(worker_needs(source("${dest}/author.report")),"missing feedback")
+            pilot_copy("${dest}/author.report","${dest}/feedback")
+        }
+    }
+    pilot_copy("${plan}/history","${root}/plan/history")
+    if !worker_nonempty("${plan}/analysis-from") { return }
+    ro prior = one_line("${plan}/analysis-from")
+    validate(past.len() == 4 && prior.starts_with("/") && one_line("${prior}/base") == base,"analysis base")
+    ro decision = source("${prior}/decision")
+    validate(pilot_field(decision,"next") == "TransportFailure" && pilot_field(decision,"attempt") == "5" &&
+        !worker_exists("${prior}/wave-1/task-1/try-5"),"analysis replay")
+    for f in ["history","1.task","1.paths"] {
+        pilot_require("/usr/bin/cmp",["--","${root}/plan/${f}","${prior}/plan/${f}"])
+    }
+    ro last = "${prior}/wave-1/task-1/try-4"
+    ro dest = "${task}/try-4"
+    pilot_require("/usr/bin/cmp",["--","${last}/author.receipt","${dest}/author.receipt"])
+    validate(one_line("${last}/analyst.verified") == "true","unverified analysis")
+    pilot_archived(last,"analyst")
+    mut same = false
+    if Some(report) = pilot_json(source("${last}/analyst.report")).object() {
+        if Some(verdict) = pilot_json(source("${last}/analysis.json")).object() { same = report.equal(verdict) }
+    }
+    validate(same,"analysis mismatch")
+    pilot_mkdir("${prior}/analysis-consumed")
+    pilot_save("${prior}/analysis-consumed/target","${root}\n")
+    pilot_copy("${last}/analyst.report","${dest}/recovered.report")
+}
+
+fn pilot_display(text str, limit int, count int) -> str {
+    mut result = ""
+    mut rows = 0
+    for line in text.split("\n") {
+        if rows >= count { break }
+        rows += 1
+        mut clean = ""
+        mut width = 0
+        for c in (line.strip_suffix("\r") ?? line) {
+            if width >= limit { break }
+            ro n = c as int
+            if n < 32 || (n >= 127 && n <= 159) || (n >= 8203 && n <= 8207) ||
+                (n >= 8234 && n <= 8238) || (n >= 8294 && n <= 8297) || n == 65279 {
+                clean = "${clean} "
+            } else { clean = "${clean}${c}" }
+            width += 1
+        }
+        ro stripped = clean.trim()
+        if stripped == "" || (stripped.starts_with("[") && stripped.contains("/")) { continue }
+        result = "${result}${clean}\n"
+    }
+    result
+}
+
+fn pilot_freeze(plan str, frozen str, base str) Fs Os Io -> int {
+    pilot_mkdir(frozen)
+    pilot_copy("${plan}/accept","${frozen}/accept")
+    pilot_commands("${frozen}/accept")
+    ro jobs = pilot_require("/usr/bin/find",[plan,"-maxdepth","1","-name","*.task","-printf","x"])
+    ro count = jobs.byte_len()
+    mut reserved = []str.new()
+    mut paths = []str.new()
+    for i in 1..(count+1) {
+        for ext in ["task","paths","check"] {
+            ro f = "${i}.${ext}"
+            validate(worker_nonempty("${plan}/${f}"),f)
+            pilot_copy("${plan}/${f}","${frozen}/${f}")
+        }
+        pilot_commands("${frozen}/${i}.check")
+        ro task = "${frozen}/${i}.task"
+        pilot_require("/usr/bin/iconv",["-f","UTF-8","-t","UTF-8",task])
+        pilot_save("${frozen}/${i}.title",pilot_display(source(task),120,1))
+        for path in table("${frozen}/${i}.paths") {
+            validate(pilot_valid_path(path) && !path.starts_with(".") && !path.contains("/.git/"),path)
+            paths.push(path)
+        }
+        if worker_nonempty("${plan}/${i}.reserve") {
+            pilot_copy("${plan}/${i}.reserve","${frozen}/${i}.reserve")
+            for path in table("${frozen}/${i}.reserve") {
+                ro seg = path.split("/").collect()
+                validate(seg.len() == 4 && path.starts_with("novac/src/") && path.ends_with(".nv") &&
+                    pilot_valid_path(path) && !path.contains("-") && !reserved.contains(path) &&
+                    pilot_git(["ls-tree",base,"--",path]).starts_with("100644 blob "),path)
+                reserved.push(path)
+            }
+        }
+    }
+    for path in reserved { validate(!paths.contains(path),path) }
+    count
+}
+
+fn pilot_cycle(a []str) Fs Os Io -> int {
+    ro here = pilot_home(a[0])
+    ro binary = "${here}/target/pilot"
+    ro plan = a[2]
+    ro root = a[3]
+    validate(root.starts_with("/") && (env("PILOT_PROJECT") ?? "") != "","cycle arguments")
+    ro batch = pilot_require("/usr/bin/dirname",[root])
+    ro parent = pilot_require("/usr/bin/dirname",[batch])
+    ro base = pilot_git(["rev-parse","--verify","HEAD"])
+    pilot_env("PILOT_BIN",binary)
+    pilot_env("PILOT_REPO",pilot_git(["rev-parse","--show-toplevel"]))
+    pilot_env("PILOT_ROOT",root)
+    pilot_env("PILOT_BASE",base)
+    if present("${batch}/focus.owner") {
+        ro required = one_line("${plan}/focus")
+        validate(example_key(required) && pilot_valid_id(one_line("${batch}/focus.owner"),"thr_"),"invalid focus")
+        if present("${batch}/focus.required") {
+            ro pinned = one_line("${batch}/focus.required")
+            validate(pinned == required,"закреплён другой пример ${pinned}")
+        }
+    }
+    pilot_mkdir(root)
+    pilot_save("${root}/base","${base}\n")
+    mut log = ""
+    if present("${parent}/focus.owner") && present("${parent}/operator.log") {
+        validate(one_line("${parent}/base") == base,"parent revision")
+        log = "${parent}/operator.log"
+    }
+    pilot_env("PILOT_PARENT_LOG",log)
+    ro frozen = "${root}/plan"
+    ro count = pilot_freeze(plan,frozen,base)
+    pilot_env("PILOT_COUNT","${count}")
+    ro architecture = env("PILOT_ARCHITECTURE") ?? ""
+    ro verify = present("${plan}/verify-only")
+    if present("${plan}/history") {
+        validate(count == 1 && !verify && architecture == "","history mode")
+        pilot_history(plan,root,base)
+    }
+    if present("${plan}/overview") {
+        pilot_require("/usr/bin/iconv",["-f","UTF-8","-t","UTF-8","${plan}/overview"])
+        ro context = pilot_display(source("${plan}/overview"),200,40)
+        pilot_save("${frozen}/overview",context)
+        if context != "" {
+            pilot_log_file("${root}/progress","[plan] Контекст партии")
+            for line in context.split("\n") {
+                if line != "" { pilot_log_file("${root}/progress","  | ${line}") }
+            }
+        }
+    }
+    mut expected = ""
+    if present("${batch}/focus.owner") {
+        ro owner = one_line("${batch}/focus.owner")
+        ro key = one_line("${plan}/focus")
+        validate(pilot_valid_id(owner,"thr_") && example_key(key),"focus")
+        validate(!present("${batch}/focus.required") || one_line("${batch}/focus.required") == key,"required focus")
+        mut file = ""
+        for row in table("${here}/../carina-examples-118.tsv") {
+            ro parts = row.split("\t").collect()
+            if parts.len() >= 2 && parts[0] == key { file = parts[1] }
+        }
+        validate(file != "",key)
+        expected = one_line("${batch}/base")
+        pilot_save("${frozen}/focus","${key}\n")
+        pilot_env("PILOT_LEDGER","${parent}/${owner}.focus")
+        pilot_log_file("${root}/progress","Целевой пример ${key} — ${file}")
+    }
+    if architecture != "" {
+        validate(plan == architecture && count == 1 && !verify,"architecture mode")
+        for f in ["1.patch","rationale","manifest","base","focus","overview"] { pilot_copy("${plan}/${f}","${frozen}/${f}") }
+        validate(pilot_manifest(frozen) == source("${frozen}/manifest"),"architecture manifest")
+        expected = one_line("${frozen}/base")
+    }
+    ro machine = if architecture != "" { "architecture" } else if verify { "verify" } else { "cycle" }
+    mut argv = ["--cycle","${here}/machines/${machine}.alula.md","${here}/registry/cycle.md","${count}"]
+    if expected != "" { argv.push(expected); argv.push(base) }
+    argv.push("native:worker")
+    ro result = pilot_capture(binary,argv)
+    pilot_save("${root}/decision",result.body)
+    if result.errors != "" { delivery_error(result.errors) }
+    ro summary = pilot_require(binary,["--summary",root])
+    pilot_save("${root}/summary","${summary}\n")
+    println(summary)
+    if log != "" { pilot_log_file(log,summary) }
+    result.code
+}

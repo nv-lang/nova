@@ -1,0 +1,16 @@
+[package]
+name = "token_monitor"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "Local Carina Pilot token accounting"
+
+[lib]
+src = "src"
+
+[[bin]]
+name = "tokens"
+path = "src/main.nv"
+
+[ffi]
+c_shims = ["native/sqlite_abi.h"]
+libs = [":libsqlite3.so.0"]

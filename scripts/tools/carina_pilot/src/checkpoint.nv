@@ -2,6 +2,7 @@
 module carina_pilot.main
 
 import std.text
+import std.fs.{Fs, Path, symlink_metadata}
 import std.os.{Command, Stdio, Tree, real_proc}
 import alula.machine.{Value, Int, List}
 import alula.host.{Host, ActEnv}
@@ -23,7 +24,7 @@ fn checkpoint_input(mut host Host, a []str) Fs Os Io -> () {
     for i in 8..a.len() {
         ro path = a[i]
         validate(!path.starts_with("/") && !path.contains("..") && !path.contains(":") &&
-                 !path.starts_with("-") && present(path), "expected repository file")
+                 !path.starts_with("-") && checkpoint_file(path,a[6]), "expected repository file")
         paths.push(Text(path))
     }
     host.world_put("paths", List(paths))
@@ -81,4 +82,18 @@ fn git_action(mut env ActEnv, argv []Value) Proc -> int {
     if !full_oid(head) || git_line("rev-parse", "${head}^") != base { return 257 }
     env.write("base", Text(head))
     0
+}
+
+/// Only a single tracked blob may be removed. Never follow a launcher link.
+fn checkpoint_file(path str, base str) Fs Os Io -> bool {
+    if !pilot_valid_path(path) || path.starts_with(".git/") || path.contains("/.git/") { return false }
+    if Ok(meta) = symlink_metadata(Path.from_bytes(path.bytes())) {
+        if meta.is_file() { return true }
+        if !meta.is_symlink() || path != "scripts/tools/carina_pilot/go" { return false }
+        ro link = pilot_capture("/usr/bin/readlink",["--",path])
+        return link.code == 0 && link.body == "target/pilot\n"
+    }
+    if present(path) { return false }
+    ro entry = pilot_git(["ls-tree",base,"--",path])
+    (entry.starts_with("100644 blob ") || entry.starts_with("100755 blob ")) && entry.ends_with("\t${path}")
 }

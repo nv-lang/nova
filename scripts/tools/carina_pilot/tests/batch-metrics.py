@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-import contextlib
-import io
+# Run with python3 -B tests/batch-metrics.py SCRATCH_DIRECTORY PILOT_BINARY.
 import os
-import runpy
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-report = runpy.run_path(str(Path(__file__).resolve().parents[1] / "batch-metrics.py"))["report"]
 with tempfile.TemporaryDirectory(dir=sys.argv[1]) as tmp:
     def sample(name, stamp, n):
         d = Path(tmp) / ("managed." + name)
@@ -28,10 +26,7 @@ with tempfile.TemporaryDirectory(dir=sys.argv[1]) as tmp:
         return d
 
     def summary():
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            report(current)
-        return out.getvalue()
+        return subprocess.check_output([sys.argv[2], "--metrics", str(current)], text=True)
 
     current = sample("now", 200000, 2)
     assert "нет принятой базы" in summary()

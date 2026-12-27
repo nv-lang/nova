@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.encoding.json.{JsonValue, JsonObject}
+import std.crypto.sha256.{Sha256}
+import std.fs.{Fs, Path, Permissions, canonicalize, create_dir, create_dir_all, metadata, read, remove_file, set_permissions, write, write_text}
+import std.io.{stderr, write_str}
+import std.os.{Command, real_proc}
+
+const BOOTSTRAP_PLATFORM = "linux-x86_64"
+const BOOTSTRAP_SEED_SHA = "51fa1843a4d4d6ba1fef007fe12192ebc6aa420e89e6545e2188f6c73d750b6f"
+
+type BootstrapBuild {
+    repo Path,
+    out Path,
+    work Path,
+    temp Path
+}
+
+fn bootstrap_path(name str) -> Path => Path.from_bytes(name.bytes())
+
+fn BootstrapBuild @command(exe str, argv []str) -> Command =>
+    bootstrap_command(exe, argv, @work, @repo, @repo.join("novac/src").display(), @temp)
+
+fn bootstrap_read(path Path) Fs -> Result[[]u8, str] =>
+    read(path).ok().ok_or("Cannot read ${path.display()}")
+
+fn bootstrap_digest(path Path) Fs -> Result[str, str] => Ok(Sha256.hash_str(bootstrap_read(path)?))
+
+fn bootstrap_seed(build BootstrapBuild, bytes []u8) Fs Proc -> Result[Path, str] {
+    ro seed_dir = build.out.join("seed")
+    create_dir(seed_dir).ok().ok_or("Cannot create seed directory")?
+    ro seed = seed_dir.join("novac")
+    ro verified = seed_dir.join("verified.tgz")
+    write(verified, bytes).ok().ok_or("Cannot materialize verified seed archive")?
+    ro member = "nova-carina-0.2.4-${BOOTSTRAP_PLATFORM}/novac"
+    mut tar = bootstrap_command("/usr/bin/tar", ["-xOzf", verified.display(), "--", member],
+        build.out, build.repo, build.repo.join("novac/src").display(), build.temp)
+    bootstrap_emit(tar, seed)?
+    remove_file(verified).ok().ok_or("Cannot remove seed archive copy")?
+    set_permissions(seed, Permissions.from_mode(0o755)).ok().ok_or("Cannot make the seed executable")?
+    Ok(seed)
+}
+
+fn bootstrap_stage(build BootstrapBuild, compiler Path, source str, stage str) Fs Proc Io -> Result[Path, str] {
+    ro output = build.work.join("${stage}.c")
+    mut cmd = bootstrap_command(compiler.display(), ["emit", "${source}/main.nv"],
+        build.repo, build.repo, source, build.temp)
+    bootstrap_emit(cmd, output)?
+    ro digest = bootstrap_digest(output)?
+    println("${stage}.c ${digest}")
+    Ok(output)
+}
+
+fn bootstrap_libraries(build BootstrapBuild) Proc Io -> Result[(), str] {
+    ro rt = build.repo.join("compiler-codegen/nova_rt")
+    for library in ["gc", "libuv"] {
+        ro is_gc = library == "gc"
+        ro folder = if is_gc { "gc" } else { "uv" }
+        ro target = if is_gc { "gc" } else { "uv_a" }
+        mut options = ["-S", rt.join(library).display(), "-B", folder, "-DCMAKE_BUILD_TYPE=Release"]
+        if is_gc { options.append(["-DBUILD_SHARED_LIBS=OFF", "-Denable_threads=ON"]) }
+        else { options.append(["-DLIBUV_BUILD_SHARED=OFF", "-DLIBUV_BUILD_TESTS=OFF"]) }
+        bootstrap_run(build.command("/usr/bin/cmake", options), "cmake")?
+        bootstrap_run(build.command("/usr/bin/cmake", ["--build", folder, "--target", target, "-j2"]), "cmake")?
+    }
+    Ok(())
+}
+
+fn bootstrap_effect_count(c Path) Fs -> Result[int, str] {
+    ro raw = bootstrap_read(c)?
+    mut stop = 0
+    while stop < raw.len() && raw[stop] != '\n' { stop += 1 }
+    ro first = raw[..stop].to_str_lossy().trim_ascii()
+    ro error = "Invalid effect count in ${c.display()}"
+    ro tail = first.strip_prefix("/* nova-effect-count: ").ok_or(error)?
+    ro number = tail.strip_suffix(" */").ok_or(error)?
+    if number == "" { return Err(error) }
+    for ch in number { if !ch.is_ascii_digit() { return Err(error) } }
+    ro count = number.to_int().ok().ok_or(error)?
+    if count < 1 { return Err(error) }
+    Ok(count)
+}
+
+fn bootstrap_link(build BootstrapBuild, c Path, exe Path) Fs Proc Io -> Result[(), str] {
+    ro count = bootstrap_effect_count(c)?
+    ro rt = build.repo.join("compiler-codegen/nova_rt")
+    ro c_name = c.display()
+    ro basename = c_name.strip_suffix(".c").ok_or("Invalid C stage path")?
+    ro obj = "${basename}.o"
+    ro flags = ["-O0", "-ffunction-sections", "-fdata-sections", "-D_GNU_SOURCE",
+        "-DNOVA_USE_LIBUV=1", "-DNOVA_GC_BOEHM", "-DGC_THREADS", "-DNOVA_MAX_EFFECT_STORAGES=${count}",
+        "-I", build.repo.join("compiler-codegen").display(), "-I", rt.join("libuv/include").display(),
+        "-I", rt.join("gc/include").display()]
+    mut compile = []str.new()
+    compile.append(flags)
+    compile.append(["-Wno-error=implicit-function-declaration", "-Wno-error=int-conversion", "-c", c_name, "-o", obj])
+    bootstrap_run(build.command("/usr/bin/clang", compile), "clang")?
+    mut link = []str.new()
+    link.append(flags)
+    link.append(["-Wl,--gc-sections", obj])
+    for unit in ["alloc_boehm", "effects", "fibers", "fiber_arena", "fiber_arena_win", "fiber_stats",
+        "runtime", "driver", "typeid", "segv_diag", "net", "fs", "process", "eventloop"] {
+        link.push(rt.join("${unit}.c").display())
+    }
+    link.append([build.work.join("uv/libuv.a").display(), build.work.join("gc/libgc.a").display(),
+        "-pthread", "-ldl", "-lrt", "-lm", "-o", exe.display()])
+    bootstrap_run(build.command("/usr/bin/clang", link), "clang")
+}
+
+fn bootstrap_fixed_point(build BootstrapBuild, seed Path) Fs Proc Io -> Result[Path, str] {
+    ro legacy = build.work.join("seed-input/novac")
+    create_dir_all(legacy).ok().ok_or("Cannot create the seed source tree")?
+    bootstrap_run(build.command("/usr/bin/cp", ["-R", "--", build.repo.join("novac/src").display(),
+        legacy.join("src").display()]), "cp")?
+    bootstrap_seed_sites(build.work)?
+
+    ro first = bootstrap_stage(build, seed, legacy.join("src").display(), "stage1")?
+    bootstrap_libraries(build)?
+    mut exe = build.work.join("novac")
+    bootstrap_link(build, first, exe)?
+    ro second = bootstrap_stage(build, exe, "novac/src", "stage2")?
+    if bootstrap_read(first)? != bootstrap_read(second)? {
+        exe = build.work.join("novac-stage3")
+        bootstrap_link(build, second, exe)?
+        ro third = bootstrap_stage(build, exe, "novac/src", "stage3")?
+        if bootstrap_read(second)? != bootstrap_read(third)? { return Err("Carina failed to reach a C fixed point") }
+    }
+
+    ro smoke = build.work.join("hello.nv")
+    ro hello_c = build.work.join("hello.c")
+    ro hello = build.work.join("hello")
+    write_text(smoke, "fn main() Io -> () { print(\"carina-smoke-ok\") }\n").ok().ok_or("Cannot write native smoke")?
+    println("Running ${exe.display()}")
+    mut emit = build.command(exe.display(), ["emit", smoke.display()])
+    bootstrap_emit(emit, hello_c)?
+    bootstrap_link(build, hello_c, hello)?
+    println("Running ${hello.display()}")
+    mut cmd = build.command(hello.display(), [])
+    if !bootstrap_smoke(cmd) { return Err("Native smoke failed") }
+    Ok(exe)
+}
+
+fn bootstrap_receipt(build BootstrapBuild, seed Path, exe Path) Fs Io -> Result[(), str] {
+    mut hashes = JsonObject.new()
+    for name in ["hello.c", "stage1.c", "stage2.c", "stage3.c"] {
+        ro path = build.work.join(name)
+        if name == "stage3.c" && !metadata(path).is_ok() { continue }
+        hashes.insert(name, JsonValue.str(bootstrap_digest(path)?))
+    }
+    mut report = JsonObject.new()
+    report.insert("platform", JsonValue.str(BOOTSTRAP_PLATFORM))
+    report.insert("archive_sha256", JsonValue.str(BOOTSTRAP_SEED_SHA))
+    report.insert("seed_sha256", JsonValue.str(bootstrap_digest(seed)?))
+    report.insert("compiler", JsonValue.str(exe.display()))
+    report.insert("compiler_sha256", JsonValue.str(bootstrap_digest(exe)?))
+    report.insert("c_sha256", JsonValue.object(hashes))
+    ro json = JsonValue.object(report).to_str_pretty()
+    write_text(build.out.join("receipt.json"), "${json}\n").ok().ok_or("Cannot write bootstrap receipt")?
+    println("Fixed point verified ${exe.display()}")
+    Ok(())
+}
+
+fn bootstrap_linux(repo_name str, seed_name str, out_name str) Fs Proc Io -> Result[(), str] {
+    if !repo_name.starts_with("/") || !seed_name.starts_with("/") || !out_name.starts_with("/") {
+        return Err("Bootstrap requires absolute source, seed and output paths")
+    }
+    mut uname = Command.new("/usr/bin/uname")
+    uname.args(["-s", "-m"])
+    ro platform = uname.output().ok().ok_or("Cannot determine host platform")?
+    if platform.status.code != 0 || platform.status.sig != 0 || platform.stdout.to_str_lossy().trim_ascii() != "Linux x86_64" {
+        return Err("Requires Linux on x86-64")
+    }
+    ro repo = canonicalize(bootstrap_path(repo_name)).ok().ok_or("Cannot resolve bootstrap source")?
+    for path in ["novac/src/main.nv", "std/nova.toml", "compiler-codegen/nova_rt/gc/extra/gc.c",
+        "compiler-codegen/nova_rt/libuv/include/uv.h"] {
+        ro info = metadata(repo.join(path)).ok().ok_or("Missing ${path}. Use the full source archive or initialize submodules")?
+        if !info.is_file() { return Err("Missing ${path}. Use the full source archive or initialize submodules") }
+    }
+    ro out = bootstrap_path(out_name)
+    ro archive = bootstrap_path(seed_name)
+    ro seed_bytes = bootstrap_read(archive)?
+    if Sha256.hash_str(seed_bytes) != BOOTSTRAP_SEED_SHA {
+        return Err("Expected the official Carina 0.2.4 ${BOOTSTRAP_PLATFORM} archive")
+    }
+    ro work = out.join("build")
+    ro temp = out.parent().ok_or("Missing build parent")?
+    ro build = BootstrapBuild { repo, out, work, temp }
+    create_dir(out).ok().ok_or("Cannot reserve bootstrap output")?
+    ro seed = bootstrap_seed(build, seed_bytes)?
+    create_dir(work).ok().ok_or("Cannot create bootstrap build directory")?
+    ro exe = bootstrap_fixed_point(build, seed)?
+    bootstrap_receipt(build, seed, exe)
+}
+
+fn bootstrap_cli(a []str) Fs Io -> int {
+    if a.len() != 5 {
+        mut err = stderr()
+        ro _ = write_str(err, "Usage: pilot --bootstrap SOURCE SEED OUT\n")
+        return 2
+    }
+    with Proc = real_proc() {
+        match bootstrap_linux(a[2], a[3], a[4]) {
+            Ok(()) => return 0
+            Err(message) => {
+                mut err = stderr()
+                ro _ = write_str(err, "${message}\n")
+                return 1
+            }
+        }
+    }
+}

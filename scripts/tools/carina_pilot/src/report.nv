@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.unicode
+import std.fs.{Fs, Path, read, metadata}
+import std.io.{stderr, write_str}
+import std.time.duration.{Timestamp}
+import std.time.civil.{TimeZone, load_timezone}
+
+fn report_path(name str) -> Path => Path.from_bytes(name.bytes())
+
+fn report_lines(content str) -> []str {
+    // Match the line separators accepted by the former text reports.
+    ro text = content.replace("\r\n", "\n").replace("\r", "\n")
+        .replace("\u{000b}", "\n").replace("\u{000c}", "\n")
+        .replace("\u{001c}", "\n").replace("\u{001d}", "\n").replace("\u{001e}", "\n")
+        .replace("\u{0085}", "\n").replace("\u{2028}", "\n").replace("\u{2029}", "\n")
+    if text == "" { return []str.new() }
+    ro body = text.strip_suffix("\n") ?? text
+    body.split("\n").collect()
+}
+
+fn report_optional_lines(path Path) Fs -> Result[[]str, str] {
+    if Ok(info) = metadata(path) {
+        if info.is_file() {
+            ro data = read(path).ok().ok_or("cannot read ${path.display()}")?
+            return Ok(report_lines(data.to_str_lossy()))
+        }
+    }
+    Ok([]str.new())
+}
+
+fn report_mtime(path Path) Fs -> Result[Timestamp, str] {
+    ro info = metadata(path).ok().ok_or("cannot inspect ${path.display()}")?
+    info.modified().ok_or("missing timestamp for ${path.display()}")
+}
+
+fn report_pad(number int, width int) -> str {
+    ro raw = "${number}"
+    if raw.byte_len() >= width { return raw }
+    "0".repeat(width - raw.byte_len()).concat(raw)
+}
+
+fn report_clock(stamp Timestamp, zone TimeZone, iso bool) -> str {
+    ro local = stamp.to_zoned(zone)
+    ro clock = local.time()
+    ro hh = report_pad(clock.hour(), 2)
+    ro mm = report_pad(clock.minute(), 2)
+    ro ss = report_pad(clock.second(), 2)
+    if !iso { return "[${hh}:${mm}:${ss}]" }
+    "${local.date().to_iso()}T${hh}:${mm}:${ss}${local.offset().to_iso()}"
+}
+
+fn report_cli(a []str) Fs Os Io -> int {
+    ro metrics = a[1] == "--metrics"
+    mut failure = "expected report directory"
+    if a.len() >= 3 {
+        if Ok(zone) = load_timezone("Europe/Moscow") {
+            ro root = report_path(a[2])
+            ro outcome = if metrics { metrics_report(root, zone, Timestamp.now()) } else { summary_report(root, zone) }
+            match outcome {
+                Ok(()) => return 0
+                Err(message) => { failure = message }
+            }
+        } else {
+            failure = "cannot load Europe/Moscow timezone"
+        }
+    }
+    mut out = stderr()
+    if metrics { failure = "Нет полного сопоставимого замера партии" }
+    ro _ = write_str(out, "${failure}\n")
+    1
+}

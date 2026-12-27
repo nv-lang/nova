@@ -7,6 +7,9 @@ pilot=$(realpath "${2:-$here/target/pilot}")
 mkdir "${1:?new absolute test directory}"
 cd "$1"
 export PATH="$PWD:$PATH"
+observe() { flock -n -E 73 "$2/managed.lock" "$pilot" --observe "$1" "$2" "$pilot"; }
+export -f observe
+export pilot
 git init -q
 cat > bb <<'DOUBLE'
 #!/usr/bin/env bash
@@ -19,6 +22,14 @@ show)
         echo "Error: HTTP 502: bb connect: tunnel reconnected mid-request" >&2
         exit 1
     fi
+    if [[ $scenario == continue && -e interrupted && ! -e recovered ]]; then touch recovered; fi
+    case $scenario in
+        lost|missing|partial|stale|failed|empty|collection|unrelated|rename)
+            if [[ -s requests ]]; then
+                if (( $(wc -l < polls) >= 2 )); then touch "$(tail -1 requests)/stop"
+                else echo waiting >> polls; fi
+            fi ;;
+    esac
     state=idle
     if [[ $scenario == busy ]]; then state=active; fi
     printf '{"thread":{"status":"%s","projectId":"proj_test"}}\n' "$state" ;;
@@ -37,7 +48,16 @@ tell)
     if [[ $(wc -l < requests) == 2 ]]; then touch "$root/stop"; exit; fi
     mkdir "$root/run/wave-1"
     git rev-parse HEAD > "$root/run/base"
-    if [[ $scenario == moved || $scenario == lost ]]; then
+    if [[ $scenario == rename ]]; then
+        cp rename-source.nv rename-target.nv
+        git add -- rename-target.nv
+        git rm -q --cached -- rename-source.nv
+        git diff --cached --find-renames --binary > "$root/run/wave-1/candidate.patch"
+        grep -Fxq 'rename from rename-source.nv' "$root/run/wave-1/candidate.patch"
+        # Accept the destination while retaining the source in the committed tree.
+        git add -- rename-source.nv
+        git -C "$PWD" commit -qs -F message --only -- rename-target.nv
+    elif [[ $scenario == moved || $scenario == lost ]]; then
         mkdir -p suite
         echo "test \"$scenario\" {" > suite/new_test.nv
         git diff --no-index /dev/null suite/new_test.nv > "$root/run/wave-1/candidate.patch" || test $? = 1
@@ -71,24 +91,18 @@ tell)
 *) exit 2 ;;
 esac
 DOUBLE
-cat > sleep <<'DOUBLE'
-#!/usr/bin/env bash
-if [[ -e interrupted && ! -e recovered ]]; then touch recovered; exit 0; fi
-# End a paused run after proving it did not resubmit.
-echo waiting >> polls
-if (( $(wc -l < polls) >= 2 )); then touch "$(tail -1 requests)/stop"; fi
-DOUBLE
-chmod +x bb sleep
+chmod +x bb
 echo 'Test launcher receipt' > message
 echo seed > fixture
-git add -- fixture
-git -C "$PWD" commit -qs -F message --only -- fixture
-for scenario in continue moved lost missing partial stale failed empty collection unrelated once; do
+echo rename-fixture > rename-source.nv
+git add -- fixture rename-source.nv
+git -C "$PWD" commit -qs -F message --only -- fixture rename-source.nv
+for scenario in continue moved lost missing partial stale failed empty collection unrelated rename once; do
     export scenario PILOT_MODE=continuous
     if [[ $scenario == once ]]; then PILOT_MODE=once; fi
     : > requests
     : > polls
-    timeout 10 bash "$here/managed.sh" thr_test "$PWD" "$pilot" > "$scenario.log"
+    timeout 25 bash -c 'observe "$@"' _ thr_test "$PWD" > "$scenario.log"
     case $scenario in
         continue|moved)
             test -e recovered
@@ -96,6 +110,10 @@ for scenario in continue moved lost missing partial stale failed empty collectio
             test "$(wc -l < requests)" = 2
             grep -Fq "$(head -1 requests)" request
             grep -Fq "$(tail -1 requests)" "$scenario.log" ;;
+        rename)
+            test "$(wc -l < requests)" = 1
+            test "$(wc -l < polls)" = 2
+            grep -Fq 'В коммитах нет файла кандидата rename-source.nv' "$scenario.log" ;;
         once) test "$(wc -l < requests)" = 1; test ! -s polls ;;
         *) test "$(wc -l < requests)" = 1; test "$(wc -l < polls)" = 2 ;;
     esac
@@ -123,25 +141,25 @@ for scenario in busy transport; do
     export scenario PILOT_MODE=continuous
     : > requests
     rc=0
-    timeout 10 bash "$here/managed.sh" thr_test "$PWD" "$pilot" > "$scenario.log" 2>&1 || rc=$?
+    timeout 25 bash -c 'observe "$@"' _ thr_test "$PWD" > "$scenario.log" 2>&1 || rc=$?
     test "$rc" = 1
     if [[ $scenario == busy ]]; then test ! -s requests; else test "$(wc -l < requests)" = 1; fi
     echo "PASS $scenario"
 done
 
 # Replaying the same acting call must never send another request.
-session=$(mktemp -d "$PWD/replay.XXXXXXXX")
+session=$(mktemp -d "$PWD/series.XXXXXXXX")
 export session
 mkdir "$session/send-first"
 : > requests
-if bash "$here/series-action.sh" Start 2>replay.log; then exit 1; fi
+if thread= home=$PWD "$pilot" --delivery Start 2>replay.log; then exit 1; fi
 test ! -s requests
 grep -q send-first replay.log
 echo "PASS replay"
 
 # The transport double consumed its request and returned failure. A new process
 # must remember this even though the old process wrote no current receipt.
-if timeout 10 bash "$here/managed.sh" thr_test "$PWD" "$pilot" >retry.log 2>&1; then exit 1; fi
+if timeout 25 bash -c 'observe "$@"' _ thr_test "$PWD" >retry.log 2>&1; then exit 1; fi
 grep -Fq 'Повтора не будет' retry.log
 test ! -s requests
 echo "PASS ambiguous transport across sessions"
@@ -177,17 +195,17 @@ echo fixture > "$file"
 sha=$(sha256sum "$file" | cut -d' ' -f1)
 printf 'L001\t%s\t%s\t%s\treject\treject\t0\n' "$file" "$sha" "$sha" > "$root/verified/results.tsv"
 echo '{"message":"subset"}' > "$root/verified/L001-current.log"
-if (cd other && bash "$here/managed.sh" thr_resume "$home" "$pilot") >other.log 2>&1; then exit 1; fi
+if (cd other && bash -c 'observe "$@"' _ thr_resume "$home") >other.log 2>&1; then exit 1; fi
 grep -Fq 'другого дерева' other.log
 test ! -s requests
 # Missing proof before dispatch may be repaired and retried.
 mv "$file" source
-if timeout 10 bash "$here/managed.sh" thr_resume "$home" "$pilot" >broken.log 2>&1; then exit 1; fi
+if timeout 10 bash -c 'observe "$@"' _ thr_resume "$home" >broken.log 2>&1; then exit 1; fi
 test ! -e "$session/send-${root##*/}"
 test ! -s requests
 mv source "$file"
 export scenario=pause
-(cd nested/tools && timeout 10 bash "$here/managed.sh" thr_resume "$home" "$pilot") >resume.log 2>&1
+(cd nested/tools && timeout 10 bash -c 'observe "$@"' _ thr_resume "$home") >resume.log 2>&1
 test "$(wc -l < nested/tools/requests)" = 1
 grep -Fq "$root" nested/tools/request
 grep -Fq 'Продолжай L001' nested/tools/request

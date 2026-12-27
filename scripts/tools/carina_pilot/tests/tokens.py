@@ -1,54 +1,28 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Run with python3 -B tests/tokens.py NEW_SCRATCH_DIRECTORY."""
-import contextlib
-import datetime as dt
-import io
-import json
+"""Run with python3 -B tests/tokens.py NEW_SCRATCH_DIRECTORY NOVA_BINARY."""
+import os
 from pathlib import Path
-import sqlite3
+import shutil
+import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import tokens
-
+tests = Path(__file__).resolve().parent
+repo = tests.parents[3]
 root = Path(sys.argv[1]).resolve()
 root.mkdir()
-db = sqlite3.connect(":memory:")
-db.executescript(tokens.SCHEMA)
-log = root / "operator.jsonl"
+package = root / "token_monitor"
+shutil.copytree(tests.parent / "token_monitor", package, ignore=shutil.ignore_patterns("target", "tokens"))
+shutil.copyfile(tests / "token-monitor.nv", package / "src/main.nv")
+(package / "compiler-codegen").symlink_to(repo / "compiler-codegen", target_is_directory=True)
 
-
-def event(second, n):
-    usage = dict(input_tokens=n * 10, cached_input_tokens=n * 8, output_tokens=n, total_tokens=n * 11)
-    return json.dumps(dict(timestamp=f"2026-01-01T{second}Z", payload=dict(
-        type="token_count", info=dict(total_token_usage=usage)))) + "\n"
-
-
-log.write_text(event("20:59:59", 1) * 2 + event("21:00:00", 3).rstrip())
-tokens.codex(db, log)
-assert db.execute("SELECT sum(total) FROM usage").fetchone() == (11,)
-with log.open("a") as out:
-    out.write("\n")
-tokens.codex(db, log)
-tokens.codex(db, log)
-assert db.execute("SELECT sum(total),sum(cached) FROM usage").fetchone() == (33, 24)
-zpath = root / "test.sqlite"
-z = sqlite3.connect(zpath)
-z.executescript("""
-CREATE TABLE session(id,directory);
-CREATE TABLE model_usage(id,session_id,completed_at,input_tokens,cache_read_input_tokens,
-                        output_tokens,provider_total_tokens,computed_total_tokens);
-INSERT INTO model_usage VALUES(1,1,1767301200000,8,6,2,10,10),(2,2,1767301200000,200,0,1,201,201);
-""")
-z.executemany("INSERT INTO session VALUES(?,?)", [(1,str(root)+"/a"),(2,str(root)+"-unrelated/a")])
-z.commit()
-for _ in range(2):
-    assert tokens.zcode(db, zpath, root) == 0
-assert db.execute("SELECT sum(total) FROM usage").fetchone() == (43,)
-with contextlib.redirect_stdout(io.StringIO()) as display:
-    tokens.report(db, root, dt.datetime.fromisoformat("2026-01-01T21:59:59.500+00:00"))
-assert "2026-01-02\tCodex\t20\t16\t2\t22" in (root / "daily.tsv").read_text()
-assert "2026-01-01 23:00\tCodex\t10\t8\t1\t11" in (root / "hourly.tsv").read_text()
-assert [line.split()[-1] for line in display.getvalue().splitlines() if "Итого" in line] == ["32","43","32","32"]
+env = os.environ.copy()
+env.setdefault("NOVA_STD_PATH", str(repo / "std"))
+env.setdefault("NOVA_MAXPROCS", "2")
+compiler = shutil.which(sys.argv[2])
+assert compiler, sys.argv[2]
+subprocess.run([str(Path(compiler).resolve()), "build", "src/main.nv", "-o", "token-fixture"],
+               cwd=package, env=env, check=True)
+display = subprocess.check_output([package / "token-fixture", root], env=env, text=True)
+assert [line.split()[-1] for line in display.splitlines() if "Итого" in line] == ["32", "43", "32", "32"]
 print("PASS deduplication, partial records, scoped workers, cache, rolling and Moscow calendar windows")

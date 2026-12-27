@@ -89,7 +89,7 @@ publish() {
     "$pilot" --publish "$here/machines/build.alula.md" "$here/registry/series.md" facts \
         inputs "$PWD/inputs" action "$PWD/action"
 }
-grep -Fq "Восстановление сборки" "$here/series-action.sh"
+grep -Fq "Восстановление сборки" "$here/src/delivery_prompt.nv"
 publish >first
 [[ $(cat action) == Build && $(cat inputs) == b ]]
 if publish >second; then exit 1; fi
@@ -101,7 +101,7 @@ echo 'PASS second publication refused'
 cd "$(git -C "$here" rev-parse --show-toplevel)"
 batch=$2/history
 mkdir "$batch"
-reserve() { bash "$here/reserve-repair.sh" "$batch" "$1"; }
+reserve() { "$pilot" --reserve-repair "$batch" "$1"; }
 record_failure() {
     mkdir "$1/build.claim"
     echo Build >"$1/build.action"

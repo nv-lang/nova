@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.unicode
+import std.fs.{Fs, Path, read_dir, read_text, write_text}
+
+const BOOTSTRAP_ICE_SIGNATURE = "fn ice(msg str, loc CallerLoc = caller_loc())"
+
+fn bootstrap_ice_boundary(text str, i int) -> bool {
+    if i == 0 { return true }
+    ro previous = text[..i].chars().last() ?? ' '
+    !previous.is_alphanumeric() && previous != '_'
+}
+
+/// Adapt default CallerLoc arguments for the public 0.2.4 seed only.
+fn bootstrap_seed_line(line str, path str, number int) -> Result[str, str] {
+    if line.trim_start().starts_with("//") { return Ok(line) }
+    ro marker = "ice(\""
+    ro site = "CallerLoc { file: \"${path}\", line: ${number} }"
+    mut openings = []int.new()
+    mut scan = 0
+    while Some((prefix, _)) = line[scan..].split_once(marker) {
+        ro i = scan + prefix.byte_len()
+        if bootstrap_ice_boundary(line, i) { openings.push(i) }
+        scan = i + marker.byte_len()
+    }
+    if openings.len() == 0 { return Ok(line) }
+    ro bytes = line.bytes()
+    mut output = []str.new()
+    mut copied = 0
+    for start in openings {
+        if start < copied { return Err("Unrecognized ice call at ${path}:${number}") }
+        mut end = start + marker.byte_len()
+        while end < bytes.len() && bytes[end] != '"' {
+            if bytes[end] == '\\' { end += 1 }
+            end += 1
+        }
+        if end + 1 >= bytes.len() || bytes[end + 1] != ')' {
+            return Err("Unrecognized ice call at ${path}:${number}")
+        }
+        output.push(line[copied..end+1])
+        output.push(", ${site})")
+        copied = end + 2
+    }
+    output.push(line[copied..])
+    Ok(output.join(""))
+}
+
+fn bootstrap_edit_seed_sites(root Path, relative str) Fs -> Result[(), str] {
+    ro directory = root.join(relative)
+    ro entries = read_dir(directory).ok().ok_or("Cannot enumerate ${directory.display()}")?
+    for entry in entries {
+        ro name = entry.name_str().ok_or("Invalid UTF-8 source name")?
+        ro child = "${relative}/${name}"
+        if entry.is_dir() {
+            bootstrap_edit_seed_sites(root, child)?
+        } else if name.ends_with(".nv") && !name.ends_with("_test.nv") {
+            ro path = root.join(child)
+            ro raw = read_text(path).ok().ok_or("Cannot read ${child}")?
+            mut edited = []str.new()
+            mut number = 1
+            for line in raw.split("\n") {
+                edited.push(bootstrap_seed_line(line, child, number)?)
+                number += 1
+            }
+            write_text(path, edited.join("\n")).ok().ok_or("Cannot write ${child}")?
+        }
+    }
+    Ok(())
+}
+
+fn bootstrap_seed_sites(work Path) Fs -> Result[(), str] {
+    ro root = work.join("seed-input")
+    ro diag = root.join("novac/src/diag/diag.nv")
+    ro text = read_text(diag).ok().ok_or("Cannot read diagnostic declarations")?
+    ro (_, rest) = text.split_once(BOOTSTRAP_ICE_SIGNATURE).ok_or("Unexpected D468 diagnostic signature")?
+    if rest.contains(BOOTSTRAP_ICE_SIGNATURE) { return Err("Unexpected D468 diagnostic signature") }
+    ro adapted = text.replace(BOOTSTRAP_ICE_SIGNATURE, "fn ice(msg str, loc CallerLoc)")
+    write_text(diag, adapted).ok().ok_or("Cannot write diagnostic declarations")?
+    bootstrap_edit_seed_sites(root, "novac/src")
+}

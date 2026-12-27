@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.fs.{Fs, File, Path}
+import std.io.{read_to_end}
+import std.os.{Command, Stdio, Child, Signal}
+import std.time.duration
+
+fn bootstrap_command(exe str, argv []str, cwd Path, repo Path, source str, temp Path) -> Command {
+    mut cmd = Command.new(exe)
+    cmd.args(argv).dir(cwd).env_clear().env("PATH", "/usr/bin:/bin")
+    cmd.env("NOVA_STD_PATH", repo.join("std/src").display()).env("NOVAC_SELF_PATH", source)
+    cmd.env("NOVA_MAXPROCS", "2").env("NOVA_TARGET_OS", "linux").env("TMPDIR", temp.display())
+    cmd.stdin(Stdio.Null).stdout(Stdio.Inherit).stderr(Stdio.Inherit)
+    cmd
+}
+
+fn bootstrap_wait(mut child Child) Proc -> bool {
+    match child.wait_timeout(1800.to_seconds()) {
+        Ok(Some(st)) => st.code == 0 && st.sig == 0
+        _ => {
+            ro _ = child.kill(Signal.Kill)
+            ro _ = child.wait()
+            false
+        }
+    }
+}
+
+fn bootstrap_run(cmd Command, exe str) Proc Io -> Result[(), str] {
+    println("Running ${exe}")
+    consume child = match cmd.start() {
+        Ok(consume started) => started
+        Err(_) => return Err("Cannot start ${exe}")
+    }
+    if bootstrap_wait(child) { Ok(()) } else { Err("Failed or timed out: ${exe}") }
+}
+
+fn bootstrap_write(mut file File, data []u8) Fs -> bool {
+    mut off = 0
+    while off < data.len() {
+        match file.write(data[off..]) {
+            Ok(n) => {
+                if n == 0 { return false }
+                off += n
+            }
+            Err(_) => return false
+        }
+    }
+    true
+}
+
+fn bootstrap_emit(mut cmd Command, path Path) Fs Proc -> Result[(), str] {
+    consume file = match File.create_new(path) {
+        Ok(consume opened) => opened
+        Err(_) => return Err("Cannot create ${path.display()}")
+    }
+    ro good = bootstrap_drain(cmd, file)
+    file.close().ok().ok_or("Cannot close ${path.display()}")?
+    if good { Ok(()) } else { Err("Failed or timed out while emitting ${path.display()}") }
+}
+
+fn bootstrap_drain(mut cmd Command, mut file File) Fs Proc -> bool {
+    cmd.stdout(Stdio.Piped)
+    consume child = match cmd.start() {
+        Ok(consume started) => started
+        Err(_) => return false
+    }
+    consume output = match child.take_stdout() {
+        Some(consume pipe) => pipe
+        None => return false
+    }
+    ro status = Chan[bool].new(1)
+    ro sender = status.tx
+    mut complete = true
+    supervised {
+        spawn consume process = child { sender.send(bootstrap_wait(process)) }
+        mut block = []u8.new().resize(16_384, 0 as u8)
+        loop {
+            match output.read(block) {
+                Ok(n) => {
+                    if n == 0 { break }
+                    if complete { complete = bootstrap_write(file, block[..n]) }
+                }
+                Err(_) => {
+                    complete = false
+                    break
+                }
+            }
+        }
+    }
+    complete && (status.rx.recv() ?? false)
+}
+
+fn bootstrap_smoke(mut cmd Command) Proc -> bool {
+    cmd.stdout(Stdio.Piped).stderr(Stdio.Piped)
+    consume child = match cmd.start() {
+        Ok(consume started) => started
+        Err(_) => return false
+    }
+    consume stdout = match child.take_stdout() {
+        Some(consume pipe) => pipe
+        None => return false
+    }
+    consume stderr = match child.take_stderr() {
+        Some(consume pipe) => pipe
+        None => return false
+    }
+    ro status = Chan[bool].new(1)
+    ro error = Chan[bool].new(1)
+    ro exit_tx = status.tx
+    ro err_tx = error.tx
+    mut exact = false
+    supervised {
+        spawn consume process = child { exit_tx.send(bootstrap_wait(process)) }
+        spawn consume stream = stderr {
+            err_tx.send(if Ok(bytes) = read_to_end(stream) { bytes.len() == 0 } else { false })
+        }
+        exact = if Ok(bytes) = read_to_end(stdout) { bytes == "carina-smoke-ok".bytes() } else { false }
+    }
+    exact && (status.rx.recv() ?? false) && (error.rx.recv() ?? false)
+}
