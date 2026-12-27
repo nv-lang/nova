@@ -632,3 +632,38 @@ D248 · [D405](decisions/02-types.md#current-d405)
 [D507](decisions/02-types.md#current-d507)
 
 Примеры решений этой главы пишут именованный аргумент атрибута как `имя: значение` ([D524](decisions/03-syntax.md#current-d524)); прежнюю запись с `=` Oracle отвергает.
+
+### Статический перебор вариантов
+
+[D532](decisions/02-types.md#current-d532) расширяет D52 и D520. Норма принята для реализации, обязательна для 0.1.20 по плану 424cd6c52. Сумма задаёт шаги в порядке объявления независимо от числовых меток. Импорт и специализация сохраняют владельца и видимость. Дескриптор v существует только в теле обхода. У него доступны имя `v.name`, атрибуты `v.attrs` и вложенный обход `v.fields`. Значение `v.value` имеет тип самой суммы и допустимо только для варианта без данных. Поля нагрузки описывают схему, не создавая экземпляра. Перебор полей записи D531 сохраняет своё значение.
+
+§4а утверждён для Oracle 0.1.20. Оператор `Status.variants.require_unique { |v| v.menu.wire }` проверяет на этапе компиляции ключи всех доступных вариантов до фильтрации интерфейса. Составные ключи сравниваются по компонентам. Повтор указывает на обе декларации.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d532_conversions_example.nv -->
+
+```nova
+module standalone.d532_conversions_example
+
+type Event enum
+    | Empty
+    | Message(str)
+    | Point { left int, right int }
+
+fn main() Io -> () {
+    for v in Event.variants {
+        println(v.name)
+        for f in v.fields { println("field") }
+    }
+}
+```
+
+Ожидаемый вывод после реализации.
+
+```text
+Empty
+Message
+field
+Point
+field
+field
+```

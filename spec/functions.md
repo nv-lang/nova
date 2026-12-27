@@ -99,10 +99,10 @@ an empty row. An undeclared direct effect is an error. An undeclared
 transitive effect is an error with `--strict-effects`. A sequential call
 does not require a transitive marker declaration. The compiler still
 checks the owner required by `SameThread` (D493). In a function
-value's type, the row specifies a minimum under
-[D448](decisions/04-effects.md#current-d448). At a fiber boundary the
-minimum rule has one exception: a function value passes only from a
-slot that forbids both `Exclusive` and `SameThread` (D493).
+value's type, a closed row sets the upper bound for ordinary effects
+under [D448](decisions/04-effects.md#current-d448). At a fiber boundary,
+D493 also requires proof of a compatible owner or explicit exclusions
+of the relevant marker effects.
 
 A `#thread(new)` entry allows direct calls only. A function value cannot
 represent it. Returning a resource preserves its owner (D493, D441).
@@ -876,3 +876,31 @@ own row can contain a restriction.
 [D448](decisions/04-effects.md#current-d448) → [D493](decisions/04-effects.md#current-d493)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
+
+### Static packs (D529, D530)
+
+The last parameter `rest ...U` keeps a separate static type per
+argument. `...rest []T` collects values into a vector (D69).
+`rest.len()` and `for (i, element) in rest` use the static positions.
+Fresh template parameters bind per position. Explicit outer parameters
+remain shared. For a pack of functions, `rest.effects` is the union of
+the positions' rows, including the empty union.
+
+```text
+type Handler alias fn(Request) E -> Response
+fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
+```
+
+A wrapper declared as `preserve[E effects](table Table[E]) -> Table[E]`
+carries the pack's row through its result when the argument type fixes
+`E`, or when `E` is written explicitly. This applies to direct calls and
+to names bound to the returned value.
+
+A stand-alone `funcs.require_unique { |f| … }` statement checks one static key per position before code generation. Its parameterized D527 block has no call parentheses. Duplicate keys report both positions, including in release builds. The block does not run at runtime.
+
+[D529](decisions/03-syntax.md#current-d529) · [D530](decisions/04-effects.md#current-d530)
+
+In `fn example(first T, rest ...T)` the implicitly bound single T cannot
+be reused as a pack template variable. Use `...rest []T` for a homogeneous
+tail. An explicitly declared outer `[E effects]` remains shared in
+`funcs ...Handler[E]`.
