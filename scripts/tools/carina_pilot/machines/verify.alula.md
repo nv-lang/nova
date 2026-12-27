@@ -1,7 +1,7 @@
 # Machine: CarinaVerify
 
 - machine: CarinaVerify
-- revision: 2
+- revision: 3
 - alula_version: 0.35
 - language: en
 
@@ -10,7 +10,8 @@
 ```
 input_text(key str) volatile -> str
 task_count() volatile -> int
-perform(stage str, slot int, attempt int, wave int) acting -> int
+cursor(key str) volatile -> int
+perform(stage str, slot int, attempt int, wave int, model str, effort str) acting -> int
 ```
 
 ## Data
@@ -40,7 +41,7 @@ perform(stage str, slot int, attempt int, wave int) acting -> int
 |---|---|---|
 | total != 0 \|\| expected == "" | notice = "Не удалось проверить план измерения." | InvalidPlan |
 | expected != actual | notice = "База измерения изменилась." | RevisionMismatch |
-| else | status = perform("verify", 0, 0, 1) | Check |
+| else | status = perform("verify", 0, 0, 1, "", "") | Check |
 
 ### Check — fork
 

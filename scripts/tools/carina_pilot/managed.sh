@@ -149,17 +149,32 @@ while true; do
         if [[ -e $root/stop ]]; then stop=1; fi
         if [[ $idle == 0 || -s $root/operator.log || -s $root/run/decision ]]; then observed=1; fi
         if ((idle && observed && !reported)); then
-            pilot_read_bb "$session" "$pilot" "$here" output "$thread"
+            pilot_read_bb "$session" "$pilot" "$here" output "$thread" | pilot_log
             reported=1
         fi
         if [[ -s $root/run/decision ]]; then
             decision=$(awk -F "\t" '$1=="next" {n++; v=$2; if(NF!=2) bad=1} END {if(n==1 && !bad && v~/^[A-Za-z]+$/) print v}' "$root/run/decision")
             [[ -z $decision ]] || ready=1
         fi
+        if [[ -d $root/architecture.ready && ! -e $root/accepted && ! -e $root/stop ]]; then
+            if [[ ! -s $root/run/decision && -s $root/run-before-review/decision && ! -e $root/run/wave-1/review-1-1.lock ]]; then
+                decision=$(awk -F '\t' '$1=="next"{print $2}' "$root/run-before-review/decision")
+                observed=1 ready=1
+            fi
+            if [[ $decision == Replan || $decision == ReviewExhausted ]]; then
+                printf 'input/review\tarchitecture\n' >> "$session/facts"
+            fi
+        fi
         if [[ -s $root/accepted ]]; then
             head=$(git rev-parse HEAD)
             base=$(<"$root/base")
             accepted=$(<"$root/accepted")
+            if [[ ! -e $root/metrics.txt && -s $root/packages.decision && -s $root/native.decision ]]; then
+                if python3 -IB "$here/batch-metrics.py" "$root" > "$root/metrics.tmp"; then
+                    mv -T "$root/metrics.tmp" "$root/metrics.txt"
+                    pilot_log < "$root/metrics.txt"
+                fi
+            fi
             oid="^[0-9a-f]{40}([0-9a-f]{24})?$"
             if [[ $base =~ $oid && $head =~ $oid && $accepted =~ $oid ]]; then
                 printf "input/base\t%s\ninput/head\t%s\ninput/accepted\t%s\n" "$base" "$head" "$accepted" >> "$session/facts"
@@ -172,6 +187,7 @@ while true; do
     done >> "$session/facts"
     [[ -z $decision ]] || printf "input/decision\t%s\n" "$decision" >> "$session/facts"
     [[ -z $missing_path ]] || printf "input/missing\t%s\n" "$missing_path" >> "$session/facts"
+    export project
     PILOT_QUEUE="$session" "$pilot" --supervise "$here/machines/series.alula.md" "$here/registry/observer.md" \
         "$session/facts" "$here/series-action.sh" >"$session/result" || { if [[ -s $session/delivery.err ]]; then cat "$session/delivery.err" >&2; fi; cat "$session/result" >&2; echo "Pilot: см. $session" >&2; exit 1; }
     case $(awk -F '\t' '$1=="next" {print $2}' "$session/result") in
@@ -181,6 +197,7 @@ while true; do
             echo "Запрос передан. Ctrl+C остановит выдачу следующих партий."
             seen=()
             initial=0 observed=0 reported=0 ;;
+        ResumeReview) seen=() reported=0 ;;
         Wait)
             if ((reported == 1)); then
                 awk -F "\t" 'NF==1' "$session/result" | pilot_log
