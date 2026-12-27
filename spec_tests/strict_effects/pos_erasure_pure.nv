@@ -1,7 +1,6 @@
 // Plan 197 / D448 (--strict-effects fixture, POSITIVE control).
 // Must compile CLEAN both with and without --strict-effects: `pure_stub`
-// carries no effects, and the pure `fn() -> int` slot demands none — the
-// lower bound (expected.effects ⊆ found.effects) holds.
+// carries no effects and fits the closed `fn() -> int` slot (D448 J/K).
 
 module strict_effects.pos_erasure_pure
 
@@ -12,7 +11,7 @@ fn caller() -> int {
     g()
 }
 
-fn main() {
+fn main() Io {
     ro a = caller()
     println(a)
 }

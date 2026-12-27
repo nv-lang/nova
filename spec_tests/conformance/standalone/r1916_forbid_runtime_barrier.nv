@@ -7,14 +7,13 @@
 // block, so a forbidden effect reached through anything the syntactic checker
 // cannot see (an opaque fn value, a record field, a transitive call) ran.
 //
-// Every shape here is deliberately INVISIBLE to the compile-time check -- the
-// callee's fn type declares no effect (a lower bound, D448) -- so the file
-// compiles and only the barrier stands between the body and the effect.
+// The calls inside forbid have accurate rows. A permitted relay operation
+// reaches the forbidden operation through the handler installed outside the
+// block (D63 handler substitution).
 // `panics` clauses are per test (D348): no file-level EXPECT_* marker, it
 // would mask them.
 module standalone.r1916_forbid_runtime_barrier
 
-import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
 import std.time.duration
 
 type R1916Counter effect {
@@ -24,18 +23,24 @@ type R1916Counter effect {
 fn r1916_tick() R1916Counter -> int =>
     R1916Counter.next()
 
-fn r1916_outer() -> int =>
-    r1916_tick()
+type R1916Relay effect {
+    fn next() -> int
+}
 
-// Effect-free fn type: accepts ANY fn (D448), so the checker cannot see
-// what the value does.
-fn r1916_run(f fn() -> int) -> int => f()
+type R1916TimeRelay effect {
+    fn now() -> Timestamp
+}
+
+fn r1916_relay() R1916Relay -> int => R1916Relay.next()
+fn r1916_time_relay() R1916TimeRelay -> Timestamp => R1916TimeRelay.now()
+fn r1916_outer() R1916Relay -> int => r1916_relay()
+
+fn r1916_run[E effects](f fn() E -> int) E -> int => f()
+fn r1916_run_ts(f fn() R1916TimeRelay -> Timestamp) R1916TimeRelay -> Timestamp => f()
 fn r1916_pure() -> int => 1
 fn r1916_thrower() Fail -> int => throw "x"
-fn r1916_now_ts() Time -> Timestamp => Timestamp.now()
-fn r1916_run_ts(f fn() -> Timestamp) -> Timestamp => f()
 
-type R1916Holder { f fn() -> int }
+type R1916Holder { f fn() R1916Relay -> int }
 
 fn r1916_early_return() -> int {
     forbid R1916Counter Io {
@@ -45,85 +50,85 @@ fn r1916_early_return() -> int {
 
 // Suspends the fiber (a real timer) and resumes it, possibly on another
 // worker thread: the chain head must travel with the fiber.
-fn r1916_ping_pong(c int) -> int {
-    ro pair = Chan[int].new(1)
-    ro h = pair.tx
+// This fixture uses the same scheduler-aware timer as the default Time
+// handler for the suspension control.
+extern "C" fn time_sleep_ms(ms int) -> ()
+
+fn r1916_suspend() {
     supervised {
-        spawn {
-            1.to_millis().sleep()
-            // nova:allow W_RESULT_DISCARDED -- the send only moves the value; the test judges the forbid barrier
-            ro _ = h.send(c)
-        }
+        spawn { time_sleep_ms(1) }
     }
-    ro rx = pair.rx
-    ro got = rx.recv() ?? (0 - 1)
-    got
 }
 
-test "D63 barrier: transitive named call" panics "effect R1916Counter is forbidden in current scope" {
-    with R1916Counter = effect R1916Counter { next() -> int => 7 } {
+test "D63 barrier: transitive named call" panics "effect R1916Counter is forbidden in current scope (D63 `forbid`)" {
+    with R1916Counter = effect R1916Counter { next() -> int => 7 },
+         R1916Relay = effect R1916Relay { next() -> int { r1916_tick() } } {
         forbid R1916Counter {
             ro _ = r1916_outer()
         }
     }
 }
 
-test "D63 barrier: opaque fn parameter" panics "effect R1916Counter is forbidden in current scope" {
-    with R1916Counter = effect R1916Counter { next() -> int => 7 } {
+test "D63 barrier: opaque fn parameter" panics "effect R1916Counter is forbidden in current scope (D63 `forbid`)" {
+    with R1916Counter = effect R1916Counter { next() -> int => 7 },
+         R1916Relay = effect R1916Relay { next() -> int { r1916_tick() } } {
         forbid R1916Counter {
-            ro _ = r1916_run(r1916_tick)
+            ro _ = r1916_run(r1916_relay)
         }
     }
 }
 
-// The holder is built where its literal stands and crosses a PARAMETER into
-// the block: the field's type is a bare slot and the value written into it is
-// not visible at the call. A literal written in the same function IS seen by
-// the compile-time check (D530: what the field is known to hold), so that
-// spelling no longer stands for an invisible shape.
-fn r1916_through_field(holder R1916Holder) -> int {
+// The field records the relay row, while its operation is dispatched
+// through the installed handler at runtime.
+fn r1916_through_field(holder R1916Holder) R1916Relay -> int {
     forbid R1916Counter {
         holder.f()
     }
 }
 
-test "D63 barrier: record field holding a fn" panics "effect R1916Counter is forbidden in current scope" {
-    with R1916Counter = effect R1916Counter { next() -> int => 7 } {
-        ro holder = R1916Holder { f: r1916_tick }
+test "D63 barrier: record field holding a fn" panics "effect R1916Counter is forbidden in current scope (D63 `forbid`)" {
+    with R1916Counter = effect R1916Counter { next() -> int => 7 },
+         R1916Relay = effect R1916Relay { next() -> int { r1916_tick() } } {
+        ro holder = R1916Holder { f: r1916_relay }
         ro _ = r1916_through_field(holder)
     }
 }
 
-test "D63 barrier: an effect with an ambient default handler is refused before the default" panics "effect Time is forbidden in current scope" {
-    forbid Time {
-        ro _ = r1916_run_ts(r1916_now_ts)
+test "D63 barrier: an effect with an ambient default handler is refused before the default" panics "effect Time is forbidden in current scope (D63 `forbid`)" {
+    with R1916TimeRelay = effect R1916TimeRelay { now() -> Timestamp { Timestamp.now() } } {
+        forbid Time {
+            ro _ = r1916_run_ts(r1916_time_relay)
+        }
     }
 }
 
-test "D63 barrier: Fail" panics "effect Fail is forbidden in current scope" {
-    with Fail = effect Fail { fail(_msg) -> never { interrupt () } } {
+test "D63 barrier: Fail" panics "effect Fail is forbidden in current scope (D63 `forbid`)" {
+    with Fail = effect Fail { fail(_msg) -> never { interrupt () } },
+         R1916Relay = effect R1916Relay { next() -> int { r1916_thrower() } } {
         forbid Fail {
-            ro _ = r1916_run(r1916_thrower)
+            ro _ = r1916_run(r1916_relay)
         }
     }
 }
 
-test "D63 barrier: the fiber suspends inside the block and resumes elsewhere" panics "effect R1916Counter is forbidden in current scope" {
-    with R1916Counter = effect R1916Counter { next() -> int => 7 } {
+test "D63 barrier: the fiber suspends inside the block and resumes elsewhere" panics "effect R1916Counter is forbidden in current scope (D63 `forbid`)" {
+    with R1916Counter = effect R1916Counter { next() -> int => 7 },
+         R1916Relay = effect R1916Relay { next() -> int { r1916_tick() } } {
         forbid R1916Counter {
-            ro _ = r1916_ping_pong(5)
-            ro _ = r1916_run(r1916_tick)
+            r1916_suspend()
+            ro _ = r1916_run(r1916_relay)
         }
     }
 }
 
-test "D63 barrier: nested blocks -- leaving the inner one keeps the outer" panics "effect R1916Counter is forbidden in current scope" {
-    with R1916Counter = effect R1916Counter { next() -> int => 7 } {
+test "D63 barrier: nested blocks -- leaving the inner one keeps the outer" panics "effect R1916Counter is forbidden in current scope (D63 `forbid`)" {
+    with R1916Counter = effect R1916Counter { next() -> int => 7 },
+         R1916Relay = effect R1916Relay { next() -> int { r1916_tick() } } {
         forbid R1916Counter {
             forbid Time {
                 ro _ = r1916_run(r1916_pure)
             }
-            ro _ = r1916_run(r1916_tick)
+            ro _ = r1916_run(r1916_relay)
         }
     }
 }
@@ -134,20 +139,15 @@ test "D63 barrier: nested blocks -- leaving the inner one keeps the outer" panic
 // (this crashed with SIGSEGV while the registration order differed between
 // the main thread and the workers; scope_multierror_test caught it).
 test "D63: a typed throw in a spawned fiber sees an empty chain" {
-    ro pair = Chan[int].new(2)
-    ro h = pair.tx
     supervised {
         spawn {
             ro caught = with Fail = effect Fail { fail(_msg) -> never { interrupt () } } {
                 ro _ = r1916_run(r1916_thrower)
                 0
             }
-            ro _ = h.send(1 + caught)
+            assert(caught == 0)
         }
     }
-    ro rx = pair.rx
-    ro got = rx.recv() ?? (0 - 1)
-    assert(got == 1)
 }
 
 test "D63: pure code inside the block runs" {

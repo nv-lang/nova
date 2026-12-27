@@ -1,16 +1,13 @@
-// Registry 221.1 No.1917 / D448 amendment 2026-11-29 (--strict-effects fixture, POSITIVE).
-// Rewritten from the former NEGATIVE `neg_erasure_fn_type.nv`, which pinned
-// `E_EFFECT_ERASED_IN_FN_TYPE`. That refusal is withdrawn: the effect row of
-// a slot is a MINIMUM, so a value carrying MORE effects than the slot demands
-// is substitutable. Must pass BOTH with and without --strict-effects, and the
-// call through the slot must execute the value's own effects.
+// Registry 221.1 No.1917 / D448 J/K: the closed slot names the upper bound.
+// Its value carries both Io and Time. The call through the slot must execute
+// both effects in ordinary and strict modes.
 // EXPECT_STDOUT tick
-// 10800
+// EXPECT_STDOUT 10800
 module strict_effects.pos_erasure_slot_minimum
 
 import std.time.duration
 
-// The value: carries `Io` AND `Time`, the slot below demands neither.
+// Both effects are in the slot row.
 fn tick() Io Time -> int {
     println("tick")
     Time.local_offset_sec()
@@ -23,8 +20,9 @@ fn main() Io -> () {
         now_monotonic() -> Monotonic => 0.to_monotonic_nanos()
         local_offset_sec() -> int => 10_800
     } {
-        ro f fn() -> int = tick
+        ro f fn() Io Time -> int = tick
         ro a = f()
+        assert(a == 10_800)
         println(a)
     }
 }

@@ -19,7 +19,7 @@ fn timed(x int) Db -> int {
 }
 
 type Entry value {
-    h fn(int) -> int
+    h fn(int) Db -> int
 }
 
 fn inline_projection() -> int {

@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_WARNING E_UNDECLARED_TRANSITIVE_EFFECT
+// The smoke guard also checks the strict diagnostic at each marked call.
+module strict_effects.neg_d448_alias_fixed_effects
+
+import std.net.{Net}
+import std.time.duration.{Time}
+
+type Db effect { fn load() -> int }
+type Short alias fn() Db Io E -> int
+type Explicit[E effects] alias fn() Db Io E -> int
+type Fixed alias fn() Db Io -> int
+
+fn explicit_net_missing_db(f Explicit[Net]) Io Net -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing db
+}
+
+fn explicit_net_missing_io(f Explicit[Net]) Db Net -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing io
+}
+
+fn explicit_net_missing_net(f Explicit[Net]) Db Io -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing net
+}
+
+fn explicit_time_missing_db(f Explicit[Time]) Io Time -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing db
+}
+
+fn explicit_time_missing_io(f Explicit[Time]) Db Time -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing io
+}
+
+fn explicit_time_missing_time(f Explicit[Time]) Db Io -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing time
+}
+
+fn short_net_missing_db(f Short[Net]) Io Net -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing db
+}
+
+fn short_net_missing_io(f Short[Net]) Db Net -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing io
+}
+
+fn short_net_missing_net(f Short[Net]) Db Io -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing net
+}
+
+fn short_time_missing_db(f Short[Time]) Io Time -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing db
+}
+
+fn short_time_missing_io(f Short[Time]) Db Time -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing io
+}
+
+fn short_time_missing_time(f Short[Time]) Db Io -> int {
+    f() // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- missing time
+}
+
+fn short_net() -> Short[Net] => fn() -> int { 1 }
+
+test "a closed alias retains its fixed and substituted effects" {
+    ro f = short_net()
+    ro _ = f() // strict-effects: warn E_UNDECLARED_TRANSITIVE_EFFECT -- test-root warning in ordinary mode, error in strict mode
+}

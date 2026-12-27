@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_WARNING E_UNDECLARED_TRANSITIVE_EFFECT
+// The smoke guard also checks the strict diagnostic at each marked call.
+module strict_effects.neg_d530_nested_carrier_field
+
+type Carrier[E effects] value { ro callback fn() E -> int }
+type Alias[E effects] alias Carrier[E]
+type Holder[E effects] value { ro inner Alias[E] }
+
+type Db effect { fn get() -> int }
+type Clock effect { fn tick() -> int }
+fn fetch() Db Clock -> int => Db.get() + Clock.tick()
+fn check_function() Io {
+    ro leaf Carrier[Db Clock] = { callback: fetch }
+    ro holder Holder[Db Clock] = { inner: leaf }
+    with Clock = effect Clock { tick() -> int => 2 } {
+        println(holder.inner.callback()) // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- Db is missing
+    }
+    with Db = effect Db { get() -> int => 40 } {
+        println(holder.inner.callback()) // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- Clock is missing
+    }
+}
+
+test "d530 nested carrier field" {
+    ro leaf Carrier[Db Clock] = { callback: fetch }
+    ro holder Holder[Db Clock] = { inner: leaf }
+    with Clock = effect Clock { tick() -> int => 2 } {
+        ro _ = holder.inner.callback() // strict-effects: warn E_UNDECLARED_TRANSITIVE_EFFECT -- Db is missing
+    }
+    with Db = effect Db { get() -> int => 40 } {
+        ro _ = holder.inner.callback() // strict-effects: warn E_UNDECLARED_TRANSITIVE_EFFECT -- Clock is missing
+    }
+}
