@@ -13,6 +13,61 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** Write named attribute arguments as `name: value`, including
+  in dependency sources. Keep flags and positional arguments as written.
+- **Breaking:** Use `p*.field` or `p*.method()` for a native pointer's
+  pointee. Call `.source()` where a `js!` literal previously supplied a
+  string.
+- **Breaking:** `fold` and `sum` require an `Independent` accumulator
+  type. Literal seeds such as `0` still work. Use `fold_into` with a
+  mutable caller-owned accumulator for shared mutable state.
+- **Breaking:** Closed function slots enforce an upper bound on ordinary
+  effects, including purity for an empty row. Calls retain effects through
+  typed wrappers and results. `Detach` is a static permission checked at
+  the use site, including handler operation calls.
+- **Breaking:** Remove duplicate field declarations and repeated explicit
+  field initializers. A single explicit override after a spread is valid.
+- **Breaking:** Update exhaustive `TypeShape` matches for exact numeric
+  types. Float `Compare` uses IEEE total ordering. Arithmetic equality
+  still equates signed zeros, and their hashes agree.
+- Float min and max have deterministic NaN and signed-zero behavior.
+  Bit-preserving operations retain NaN payload and quiet/signaling bits.
+  `normalize_nan()` explicitly produces a canonical quiet NaN.
+- `StringBuilder` finalization can compact storage. Windows native process
+  groups assign children before they execute.
+
+### Fixed
+
+- Handler installation validates the effect and operation signatures.
+  Tail exits through precomputed handlers retain their control flow.
+- Native specialization preserves imported nominal types and resolved
+  overloads. Mutable callbacks and specialized in-out calls preserve
+  writes to the original binding.
+- Checking rejects invalid iterator and record indexing forms and
+  recognizes supported fiber-local iterator receivers.
+
+### Added
+
+- Typed compile-time attributes, record field defaults and record-family
+  projection. Function bodies can traverse typed fields, sum variants
+  and payload descriptors at compile time.
+- Typed `css!` and `html!` source literals and braced closures after
+  positional arguments. Static parameter packs expose named function
+  metadata and can enforce uniqueness of library-defined static keys.
+- The structural `Independent` generic bound and `fold_into` for Vec
+  sequences, lazy adapters and iterators.
+
+### Known issues
+
+- Official dependency lockfiles still need compatibility verification.
+  Native TLS builds can fail during C generation for `Chan[T]`.
+- Static numeric type properties and the full Nova implementation of
+  reflection and serialization are deferred. See the
+  [Oracle 0.1.20 notes](docs/dev/oracle-release-notes-v0.1.20.md#known-issues)
+  for migration details and other limitations.
+
 ## [0.1.19] - 2026-12-24
 
 ### Removed
