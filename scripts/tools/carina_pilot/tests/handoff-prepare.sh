@@ -43,14 +43,20 @@ cat > bb <<'DOUBLE'
 #!/bin/bash
 set -eu
 test "$#" = 7
-test "$*" = 'thread tell thr_test --mode auto --message-file -'
+expected=(thread tell thr_test --mode auto --message-file -)
+for arg in "${expected[@]}"; do test "$1" = "$arg"; shift; done
 cat > received
 cmp received ../intent/body
+test "$(sha256sum grant.json | cut -d' ' -f1)" = "$(cut -d' ' -f2 identity)"
 case "$(cat ../case)" in
-reject) printf 'Rejected %s\n' "$(cat identity)"; exit 1 ;;
+reject) test ! -s ../requests; printf 'Rejected %s\n' "$(cat identity)"; exit 1 ;;
 wrong) echo 'Rejected wrong'; exit 1 ;;
 esac
 echo accepted >> ../requests
+if test "$(cat ../case)" = stale; then
+    printf 'Rejected %s\n' "$(cat ../../send-managed.reject/executor/identity)"
+    exit 1
+fi
 if test "$(cat ../case)" = lost; then exit 1; fi
 printf 'Applied %s\n' "$(cat identity)"
 DOUBLE
@@ -63,7 +69,7 @@ invoke() {
     test "$rc" = "$1"
     test "$(cat "$send/result")" = "$2"
 }
-for scenario in applied reject lost wrong destroy; do
+for scenario in applied reject lost wrong stale destroy; do
     key=managed.$scenario
     if test "$scenario" = applied; then key=first; fi
     send=$session/send-$key
@@ -82,6 +88,23 @@ for scenario in applied reject lost wrong destroy; do
         invoke 2 ''
         test ! -s "$send/requests"
         cp "$send/executor/identity" "$send/original"
+        if test "$TEST_MODE" = cli; then
+            (
+                cd "$send/executor"
+                id=$(cut -d' ' -f1 identity)
+                for edit in '.argv[2]="thr_other"' '.stdin |= rtrimstr("\n")'; do
+                    jq -cj "$edit" grant.json > changed.json
+                    test "$(sha256sum changed.json | cut -d' ' -f1)" != "$(cut -d' ' -f2 identity)"
+                    jq "$edit" input.json > changed-input.json
+                    if "$TEST_CLI" prepare machine.md --id "$id" --registry registry.md \
+                        --config executor.toml --input changed-input.json; then
+                        echo "Unexpected acceptance of $edit" >&2
+                        exit 1
+                    fi
+                    test ! -s ../requests
+                done
+            )
+        fi
     fi
     count=1
     case "$scenario" in
@@ -96,6 +119,11 @@ for scenario in applied reject lost wrong destroy; do
         *) expected=Unknown ;;
     esac
     grep -Fxq "finished $expected" "$send/executor/response"
+    jq -j .stdin "$send/executor/grant.json" | cmp - "$send/intent/body"
+    jq -e --arg program "$home/bb" --arg folder "$send/executor" '
+      .program == $program and .folder == $folder and .lifetime == "foreground" and
+      .argv == ["thread","tell","thr_test","--mode","auto","--message-file","-"]
+    ' "$send/executor/grant.json" >/dev/null
     invoke 3 Unknown
     cmp "$send/intent/body" "$send/executor/received"
     if test "$scenario" = destroy; then cmp "$send/original" "$send/executor/identity"; fi
