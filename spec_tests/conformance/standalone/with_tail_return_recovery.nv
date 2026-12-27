@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 No. 2708.
 // EXPECT_STDOUT with-return-ok
 module standalone.with_tail_return_recovery
 
