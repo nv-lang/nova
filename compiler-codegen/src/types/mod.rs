@@ -1391,7 +1391,7 @@ fn check_module_impl(
 ) -> (ModuleEnv, Vec<Diagnostic>) {
     let mut env = ModuleEnv::default();
     let mut errors = Vec::new();
-    crate::strict_effects::begin_test_root_warnings(&module.name);
+    crate::strict_effects::begin_transitive_effect_warnings(&module.name);
     let lowered = gen_result::prepare(module, sig_table, record_expr_types, &mut env, &mut errors);
     if !errors.is_empty() {
         return (env, errors);
@@ -2235,6 +2235,7 @@ fn check_module_impl(
     let selected_callees = type_check_ctx.resolved_callees.borrow();
     cap_ctx.selected_callees = Some(&selected_callees);
     cap_ctx.check_module(module, &mut errors);
+    cap_ctx.check_inferred_calls(&mut errors);
     let operation_markers = cap_ctx.required_operation_markers.into_inner();
     drop(selected_callees);
 
@@ -43914,8 +43915,25 @@ fn nogc_blacklisted_call(callee_path: &[String]) -> bool {
     false
 }
 
+/// A named call carries inferred effects that survive the local declarations
+/// and handlers. Keep the written row separate for the existing D62 checks.
+struct InferredCall {
+    caller: Option<Span>,
+    callee: Span,
+    span: Span,
+    covered: HashSet<String>,
+    is_export: bool,
+}
+
+#[derive(Default)]
+struct InferredCalls {
+    direct: HashMap<Span, std::collections::BTreeSet<String>>,
+    sites: Vec<InferredCall>,
+}
+
 /// Plan 16: registry для capability enforcement.
 struct CapabilityCtx<'a> {
+    inferred_calls: std::cell::RefCell<InferredCalls>,
     selected_callees: Option<&'a HashMap<crate::ast::ExprId, Span>>,
     declarations_by_span: HashMap<Span, &'a FnDecl>,
     bound_effect_rows: BoundEffectRows,
@@ -44052,6 +44070,7 @@ fn is_cleanup_method(fd: &FnDecl) -> bool {
 /// Push/pop при входе/выходе из forbid/realtime блоков.
 #[derive(Default, Clone)]
 struct CapState {
+    inferred_caller: Option<Span>,
     /// D191 applies to the method itself, never a nested function body.
     in_cleanup: bool,
     /// Stack forbidden-effects-set'ов от вложенных `forbid` блоков.
@@ -44252,6 +44271,7 @@ impl<'a> CapabilityCtx<'a> {
             Some((name, f))
         }).collect();
         CapabilityCtx {
+            inferred_calls: Default::default(),
             sig, effect_decls, type_decls, operation_default_handlers,
             required_operation_markers: Default::default(),
             selected_callees: None,
@@ -44284,6 +44304,7 @@ impl<'a> CapabilityCtx<'a> {
                     // Plan 221.1 №131 (D62 ENFORCED): raw effect-op hard-gate
                     // scope — see `CapState.is_export` doc.
                     state.is_export = f.is_export;
+                    state.inferred_caller = Some(f.span);
                     state.in_cleanup = is_cleanup_method(f);
                     // Plan 42 Sub-plan 42.A: file-level #forbid initial frame.
                     if !file_forbidden.is_empty() {
@@ -44365,6 +44386,63 @@ impl<'a> CapabilityCtx<'a> {
         ));
     }
 
+    fn check_inferred_calls(&self, errors: &mut Vec<Diagnostic>) {
+        let InferredCalls { direct, sites } = self.inferred_calls.take();
+        let mut inferred = direct.clone();
+        // Follow reverse edges from each direct effect. A fact is queued only
+        // on insertion, so mutually recursive wrappers converge too.
+        let mut incoming = HashMap::<Span, Vec<&InferredCall>>::new();
+        for site in &sites {
+            incoming.entry(site.callee).or_default().push(site);
+        }
+        let mut pending: Vec<_> = direct.iter().flat_map(|(&span, effects)| {
+            effects.iter().map(move |effect| (span, effect.clone()))
+        }).collect();
+        while let Some((callee, effect)) = pending.pop() {
+            for site in incoming.get(&callee).into_iter().flatten() {
+                if let Some(caller) = site.caller {
+                    if !site.is_export && !site.covered.contains(&effect)
+                        && inferred.entry(caller).or_default().insert(effect.clone())
+                    {
+                        pending.push((caller, effect.clone()));
+                    }
+                }
+            }
+        }
+
+        let strict = crate::strict_effects::strict_effects_enabled();
+        let mut reported = HashSet::new();
+        for site in sites {
+            let Some(effects) = inferred.get(&site.callee) else { continue; };
+            let Some(callee) = self.declarations_by_span.get(&site.callee) else { continue; };
+            for effect in effects {
+                let inferred_locally = site.caller.and_then(|caller| direct.get(&caller))
+                    .is_some_and(|row| row.contains(effect));
+                if inferred_locally || site.covered.contains(effect) || !reported.insert((site.span, effect)) {
+                    continue;
+                }
+                let code = if strict || site.is_export {
+                    "E_UNDECLARED_TRANSITIVE_EFFECT"
+                } else {
+                    "W_UNDECLARED_INFERRED_EFFECT"
+                };
+                let diag = Diagnostic::new(
+                    format!(
+                        "[{code}] call to `{}` requires inferred effect `{effect}` (D28, D62). \
+                         Declare `{effect}` in the caller's effect row or install a handler around the call.",
+                        callee.name
+                    ),
+                    site.span,
+                );
+                if strict || site.is_export {
+                    errors.push(diag);
+                } else {
+                    crate::strict_effects::record_transitive_effect_warning(diag);
+                }
+            }
+        }
+    }
+
     // D22-rev / D62 (2149): even an omitted row declares nothing. Handlers
     // and test-root privileges at creation do not follow a deferred call.
     fn with_closure_row(&self, effects: &[TypeRef], state: &mut CapState, walk: impl FnOnce(&mut CapState)) {
@@ -44372,6 +44450,7 @@ impl<'a> CapabilityCtx<'a> {
         let declared = std::mem::take(&mut state.declared_effects);
         let handlers = std::mem::take(&mut state.with_handler_stack);
         let root = std::mem::take(&mut state.effect_root);
+        let caller = state.inferred_caller.take();
         state.declared_effects.extend(effects.iter().filter_map(|ef| match ef {
             TypeRef::Named { path, .. } => path.last().cloned(),
             _ => None,
@@ -44380,6 +44459,7 @@ impl<'a> CapabilityCtx<'a> {
         walk(state);
         state.detach_allowed = detach;
         state.effect_root = root;
+        state.inferred_caller = caller;
         state.with_handler_stack = handlers;
         state.declared_effects = declared;
         state.in_cleanup = cleanup;
@@ -45009,10 +45089,12 @@ impl<'a> CapabilityCtx<'a> {
                 // An inferred closure has no Detach row and can escape
                 // the context in which it was created.
                 let detach = std::mem::take(&mut state.detach_allowed);
+                let caller = state.inferred_caller.take();
                 match body {
                     crate::ast::ClosureBody::Expr(e) => self.walk_expr(e, state, errors),
                     crate::ast::ClosureBody::Block(b) => self.walk_block(b, state, errors),
                 }
+                state.inferred_caller = caller;
                 state.detach_allowed = detach;
                 state.in_cleanup = cleanup;
                 state.scopes.pop();
@@ -45218,6 +45300,20 @@ impl<'a> CapabilityCtx<'a> {
     fn check_capabilities_at(&self, e: &Expr, state: &CapState, errors: &mut Vec<Diagnostic>) {
         let ExprKind::Call { func, args, .. } = &e.kind else { return; };
         self.check_operation_relay(e, state, errors);
+        if !state.operation_scope.is_probing() && !self.defaults_only.get() {
+            if let Some(callee) = self.static_callee_decl(e, state).filter(|f| !f.is_export && !matches!(f.body, FnBody::External)) {
+                let mut covered = state.declared_effects.clone();
+                covered.extend(state.with_handler_stack.iter().cloned());
+                self.inferred_calls.borrow_mut().sites.push(InferredCall {
+                    caller: state.inferred_caller,
+                    callee: callee.span,
+                    span: e.span,
+                    covered,
+                    is_export: state.is_export && state.inferred_caller.is_some(),
+                });
+            }
+        }
+
         // Registry 221.1 (plan 279 P31): an explicit METHOD-level turbofish
         // (`l.pick[int](3)`, `Lamp.make[int](3)`) parses as
         // `TurboFish{base: Member{obj, name}, type_args}` — the wrapper sits
@@ -45351,6 +45447,19 @@ impl<'a> CapabilityCtx<'a> {
                         ),
                         e.span,
                     ));
+                }
+                if let Some(caller) = state.inferred_caller {
+                    if !state.is_export
+                        && !state.operation_scope.is_probing()
+                        && !self.defaults_only.get()
+                        && head != "Detach"
+                        && !state.declared_effects.contains(head)
+                        && !state.with_handler_stack.contains(head)
+                        && self.lookup_binding(head, state).is_none()
+                        && matches!(crate::strict_effects::classify(head), crate::strict_effects::EffectClass::Capability)
+                    {
+                        self.inferred_calls.borrow_mut().direct.entry(caller).or_default().insert(head.clone());
+                    }
                 }
                 self.check_raw_effect_op_declared(head, &path[1], state, e.span, errors);
             }
@@ -46273,7 +46382,7 @@ impl<'a> CapabilityCtx<'a> {
                 if strict {
                     errors.push(diag);
                 } else {
-                    crate::strict_effects::record_test_root_warning(diag);
+                    crate::strict_effects::record_transitive_effect_warning(diag);
                 }
                 continue;
             }
@@ -46349,7 +46458,7 @@ impl<'a> CapabilityCtx<'a> {
             if crate::strict_effects::strict_effects_enabled() {
                 errors.push(diag);
             } else {
-                crate::strict_effects::record_test_root_warning(diag);
+                crate::strict_effects::record_transitive_effect_warning(diag);
             }
             return;
         }
@@ -49961,9 +50070,9 @@ test "pack effects" {
         let module = crate::parser::parse(source).expect("pack signatures parse");
         let sig = crate::sig_registry::SigRegistry::build_base(&module);
         let mut errors = Vec::new();
-        crate::strict_effects::begin_test_root_warnings(&module.name);
+        crate::strict_effects::begin_transitive_effect_warnings(&module.name);
         CapabilityCtx::build(&module, &sig).check_module(&module, &mut errors);
-        let warnings = crate::strict_effects::take_test_root_warnings(&module.name);
+        let warnings = crate::strict_effects::take_transitive_effect_warnings(&module.name);
         let db_diagnostics: Vec<_> = errors.iter().chain(&warnings).filter(|diag| {
             diag.message.contains("requires effect `Db`")
         }).collect();
@@ -50065,9 +50174,9 @@ test "dispatch effects" {
         let module = crate::parser::parse(source).expect("pack signatures parse");
         let sig = crate::sig_registry::SigRegistry::build_base(&module);
         let mut errors = Vec::new();
-        crate::strict_effects::begin_test_root_warnings(&module.name);
+        crate::strict_effects::begin_transitive_effect_warnings(&module.name);
         CapabilityCtx::build(&module, &sig).check_module(&module, &mut errors);
-        let warnings = crate::strict_effects::take_test_root_warnings(&module.name);
+        let warnings = crate::strict_effects::take_transitive_effect_warnings(&module.name);
         let calls: Vec<_> = errors.iter().chain(&warnings).filter(|diag| {
             diag.message.contains("requires effect `Db`")
         }).map(|diag| &source[diag.span.start..diag.span.end]).collect();

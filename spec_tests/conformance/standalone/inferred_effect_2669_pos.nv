@@ -1,0 +1,34 @@
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 43
+module standalone.inferred_effect_2669_pos
+
+type Db effect { fn load() -> int }
+type Clock effect { fn now() -> int }
+
+fn source(depth int) -> int {
+    if depth == 0 { return Db.load() }
+    source(depth - 1) + 1
+}
+
+fn source(value str) -> int => value.byte_len()
+
+fn apply[E effects](call fn(int) E -> int, value int) E -> int {
+    Clock.now() + call(value)
+}
+
+fn declared(value int) Db -> int => Db.load() + value
+
+export fn handled() -> int {
+    with Db = effect Db { load() -> int => 40 } {
+        source(2)
+    }
+}
+
+fn main() Io {
+    println(handled())
+    println(source("control"))
+    with Db = effect Db { load() -> int => 40 }, Clock = effect Clock { now() -> int => 2 } {
+        println(apply(declared, 1))
+    }
+}

@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_WARNING W_UNDECLARED_INFERRED_EFFECT
+module standalone.inferred_effect_2669_warn
+
+type Db effect { fn load() -> int }
+
+fn source() -> int => Db.load()
+fn first() -> int {
+    // nova:expect W_UNDECLARED_INFERRED_EFFECT -- source infers Db
+    source()
+}
+
+fn main() -> int {
+    if false {
+        // nova:expect W_UNDECLARED_INFERRED_EFFECT -- first retains the inferred Db
+        return first()
+    }
+    0
+}

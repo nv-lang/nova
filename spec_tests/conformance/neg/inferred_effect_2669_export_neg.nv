@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR E_UNDECLARED_TRANSITIVE_EFFECT
+module neg.inferred_effect_2669_export_neg
+
+type Db effect { fn load() -> int }
+
+fn source() -> int => Db.load()
+fn first() -> int => source()
+fn second() -> int => first()
+
+export fn direct() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the private callee infers Db
+    source()
+}
+
+export fn wrapped() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- two inferred wrappers retain Db
+    second()
+}
