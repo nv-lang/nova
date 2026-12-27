@@ -416,6 +416,11 @@ D12
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 
+Вызов выбранной операции обработчика переносит её требования к потоку и
+исключительности. `forbid SameThread` запрещает и `MainThread`.
+`forbid MainThread` допускает один `SameThread`. `Exclusive` проверяется
+независимо. Действуют проверки размещения и захватов.
+
 Для веток отправки и приёма одного `select` действует одно семейство
 концов канала. [D94](decisions/06-concurrency.md#current-d94)
 

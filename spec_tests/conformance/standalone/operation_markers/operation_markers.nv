@@ -1,0 +1,33 @@
+// EXPECT_STDOUT operation markers ok
+module standalone.operation_markers
+
+import ./worker.{MarkerAsk, make, pure, forward_same, read_quiet}
+
+fn main() Io -> () {
+    with MarkerAsk = make() {
+        forbid MainThread {
+            assert(MarkerAsk.same() == 4)
+            assert(MarkerAsk.exclusive_only() == 97)
+        }
+        forbid Exclusive {
+            assert(MarkerAsk.main_only() == 65)
+        }
+        forbid SameThread MainThread Exclusive {
+            assert(MarkerAsk.quiet() == 7)
+        }
+        supervised {
+            spawn { assert(MarkerAsk.quiet() == 7) }
+            #thread(same)
+            spawn { assert(MarkerAsk.same() == 4) }
+            #thread(new)
+            spawn { assert(MarkerAsk.same() == 4) }
+            #thread(main)
+            spawn { assert(MarkerAsk.main_only() == 65) }
+        }
+    }
+    forbid SameThread {
+        assert(forward_same(pure()) == 14)
+        assert(read_quiet(make()) == 7)
+    }
+    println("operation markers ok")
+}

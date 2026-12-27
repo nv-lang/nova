@@ -2158,7 +2158,8 @@ Use `detach { … }` to start a fiber that the scope does not join. This
 requires the static `Detach` permission. A test root grants it, while
 `forbid Detach` prohibits the launch. If a handler operation can launch
 an orphan directly or through a call, the permission is checked where the
-operation is invoked. In
+operation is invoked. Its thread and exclusivity requirements are checked
+at that site too. In
 `parallel for x in xs { … }`, a body of type `T` other than `()` yields
 a slice `[]T` in completion order. A body of type `()` yields `()`.
 Capture restrictions apply to all three forms of launch.

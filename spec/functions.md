@@ -110,6 +110,8 @@ represent it. Returning a resource preserves its owner (D493, D441).
 A sequential wrapper need not declare `Exclusive`. The compiler tracks the
 resources used by its calls through callbacks and handlers at the point
 of invocation. See [resource access contracts](effects.md) (D493).
+A call through a handler wrapper uses the requirements of the resolved
+operation after the concrete handler argument is bound.
 
 A full closure does not inherit the enclosing function’s effects.
 A handler inside the body can handle an operation. A handler active

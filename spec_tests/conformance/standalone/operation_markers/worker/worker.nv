@@ -1,0 +1,40 @@
+module operation_markers.worker
+
+extern "C" fn abs(value i32) SameThread -> i32
+extern "C" fn toupper(value i32) MainThread -> i32
+extern "C" fn tolower(value i32) Exclusive -> i32
+
+export type MarkerAsk effect {
+    fn same() -> i32
+    fn main_only() -> i32
+    fn exclusive_only() -> i32
+    fn quiet() -> i32
+}
+
+export fn make() -> Effect[MarkerAsk] {
+    effect MarkerAsk {
+        same() -> i32 => abs(-4)
+        main_only() -> i32 => toupper(97)
+        exclusive_only() -> i32 => tolower(65)
+        quiet() -> i32 => 7
+    }
+}
+
+export fn pure() -> Effect[MarkerAsk] {
+    effect MarkerAsk {
+        same() -> i32 => 14
+        main_only() -> i32 => 15
+        exclusive_only() -> i32 => 16
+        quiet() -> i32 => 17
+    }
+}
+
+export fn read_same(handler Effect[MarkerAsk]) -> i32 {
+    with MarkerAsk = handler { MarkerAsk.same() }
+}
+
+export fn forward_same(handler Effect[MarkerAsk]) -> i32 => read_same(handler)
+
+export fn read_quiet(handler Effect[MarkerAsk]) -> i32 {
+    with MarkerAsk = handler { MarkerAsk.quiet() }
+}

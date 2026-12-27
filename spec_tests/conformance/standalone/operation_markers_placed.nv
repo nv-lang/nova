@@ -1,0 +1,25 @@
+// EXPECT_STDOUT placed operation ok
+module standalone.operation_markers_placed
+
+extern "C" fn abs(x i32) MainThread -> i32
+
+type Probe effect {
+    fn on_main() -> int
+}
+
+fn main() Io -> () {
+    with Probe = effect Probe {
+        on_main() -> int {
+            supervised {
+                #thread(main)
+                spawn { assert(abs(-42) == 42) }
+            }
+            42
+        }
+    } {
+        supervised {
+            spawn { assert(Probe.on_main() == 42) }
+        }
+    }
+    println("placed operation ok")
+}

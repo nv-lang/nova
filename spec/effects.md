@@ -410,6 +410,11 @@ Access requires a live guard even after a successful lock attempt.
 [D446](decisions/06-concurrency.md#current-d446) ·
 [D493](decisions/04-effects.md#current-d493) · [D63](decisions/04-effects.md#current-d63).
 
+The selected handler operation carries its own thread and exclusivity
+requirements to the invocation. `forbid SameThread` also forbids
+`MainThread`. Forbidding `MainThread` allows `SameThread` alone.
+`Exclusive` is checked independently. Placement and capture checks still apply.
+
 Send and receive arms of one `select` use the same endpoint family.
 [D94](decisions/06-concurrency.md#current-d94)
 
