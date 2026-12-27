@@ -572,6 +572,36 @@ Expected output.
 title nextLabel
 ```
 
+### Traversing fields in a function body
+
+[D531](decisions/02-types.md#current-d531) was accepted for implementation on 2026-12-26. The owner requires it for 0.1.20 (plan 424cd6c52). Release is pending. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d531_types_example.nv -->
+
+```nova
+module standalone.d531_types_example
+
+type Task { title str }
+
+fn main() Io -> () {
+    ro before = Task { title: "old" }
+    ro after = Task { title: "new" }
+    for f in Task.fields {
+        println(before[f])
+        println(after[f])
+    }
+}
+```
+
+Expected output after implementation.
+
+```text
+old
+new
+```
+
+A descriptor belongs to a concrete type. The same f can read `before[f]` and `after[f]` on two instances of that type. A different owner is rejected during checking. The declaring module of the function determines visibility. Nested descriptors are independent. Reads preserve the exact field type. Writes through descriptors are forbidden. Ordinary indexing and `for f in T` in record declarations are unchanged.
+
 ## Collection literals
 
 Inside square brackets list elements `[a, b]` or pairs
@@ -808,3 +838,42 @@ when any contiguous storage will do.
 > local variable, a field or a function result with `E7301`.
 
 [Conversion rules and executable examples](conversions.md).
+
+### Static variant traversal
+
+[D532](decisions/02-types.md#current-d532) extends D52 and D520. The specification is accepted for implementation and required for 0.1.20 by plan 424cd6c52. Traverse visible declarations in source order regardless of numeric tags. Imports and specializations preserve ownership and access. The descriptor v is scoped to the loop body. Read its name via `v.name`, attributes via `v.attrs`, and nested payload fields via `v.fields`. Only a unit variant supplies `v.value` of the enclosing sum type. Payload traversal describes the schema without constructing an instance. D531 record traversal is unchanged.
+
+Section 4a is approved for Oracle 0.1.20. `Status.variants.require_unique { |v| v.menu.wire }` checks the keys of all accessible variants at compile time before UI filtering. Tuple keys compare component by component. A duplicate identifies both declarations.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d532_types_example.nv -->
+
+```nova
+module standalone.d532_types_example
+
+type Status enum Planned = 30 | Active = -1 | Done = 4
+
+fn describe(s Status) -> str => match s {
+    Planned => "planned"
+    Active => "active"
+    Done => "done"
+}
+
+fn main() Io -> () {
+    for v in Status.variants { println(describe(v.value)) }
+}
+```
+
+Expected output after implementation.
+
+```text
+planned
+active
+done
+```
+
+### Implicit parameters (D30, D514, D529)
+
+In `fn identity(x T) -> T` and `fn T @pair(other T) -> T`, the first
+free input occurrence binds T. Ordinary type parameters cannot originate
+in the result. A function alias such as `type Func alias fn() Db Io E -> ()`
+binds E as an effect parameter and retains Db and Io on specialization.

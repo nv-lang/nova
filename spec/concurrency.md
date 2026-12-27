@@ -684,3 +684,5 @@ D93 ·
 [D447](decisions/02-types.md#current-d447)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
+
+[D493](decisions/04-effects.md#current-d493). A pure ordinary row alone does not establish that a value can cross a fiber boundary. The marker, transfer, capture and handler checks still apply after pack specialization or type erasure.

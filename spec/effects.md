@@ -216,12 +216,12 @@ header.
 
 ## Effects in function types
 
-A slot for a function value lists the required minimum effects. A value
-can fill that slot if it declares every effect the slot requires and
-the rest of the signature is compatible. An empty effect list on the
-slot accepts any effect list. Storing or passing the function preserves
-its effect obligations. The checker applies those obligations at the
-call. Use `forbid` to restrict which effects may run in a block.
+A closed function type lists the allowed ordinary effects. A compatible
+function can use any subset of that list. For example, `fn() Db -> int`
+accepts a pure function or a function that uses `Db`. A function that
+uses `Clock` exceeds that upper bound. An empty closed row admits only
+pure functions. Calls through the slot use the row in its type. Use
+`forbid` to restrict which effects may run in a block.
 [D448](decisions/04-effects.md#current-d448) · [D63](decisions/04-effects.md#current-d63)
 
 ### Restricting effects
@@ -274,9 +274,9 @@ effect produces a warning. You can suppress it with `#allow_transit`
 or with `transit_effects = "off"` in `nova.toml`. In
 `--strict-effects` mode, an undeclared transitive effect produces
 `E_UNDECLARED_TRANSITIVE_EFFECT`. This check also applies to private
-functions. The mode still applies the minimum rule for function slots;
-at a fiber boundary a function slot also needs an explicit
-`forbid Exclusive SameThread` (D493).
+functions. The upper bound for function slots applies in both modes.
+At a fiber boundary D493 separately checks owner compatibility and
+marker exclusions, such as `forbid Exclusive SameThread`.
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D448](decisions/04-effects.md#current-d448)
 
@@ -384,6 +384,21 @@ forbid. A row variable instantiated by an argument carries the
 argument's effects; a guarantee travels only through an explicit bound.
 Several effects in a type argument are written with spaces:
 `Handler[Net Time]`. Marker checking applies in every build.
+
+The instantiated row is the caller's obligation wherever the argument's
+static type determines it. A parameter typed by a wrapper over a function
+type (`Handler[Db]`) and a parameter constrained by a protocol with a row
+variable (`gen[Routes[E]]`) are judged like a function value: the row is
+read from the declared result of a call, from a name bound to it, or from
+the caller's own input. A method called through a value reads the row
+variable of the receiver's own type instantiated by the receiver's type
+arguments. A caller that cannot be read statically — a closure literal, a
+name without a declared type, an overload set — is left unchecked. A function
+value reached as a record field, as the declared result of a call, or through
+a name bound from either carries every row known about it: what its type
+declares and what the value written into a visible literal is known to do. A
+bare slot behind a parameter stays opaque
+([D530](decisions/04-effects.md#current-d530)).
 
 Lock isolation requires a checked contract when a call accepts a
 protected view or takes ownership. The effect row is checked separately.
@@ -629,3 +644,14 @@ The built-in `Fail[E]` has its own support.
 [D456](decisions/04-effects.md#current-d456)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
+
+### Function effect bounds (D448, D493, D497, D530)
+
+In Oracle 0.1.20 a closed function slot bounds the effects of the
+supplied value from above. A pure value fits a Db slot, and a Db value
+does not fit a pure slot. A fresh row variable in a function type binds
+the remaining effects. Multiple constraints on a shared inferred row
+are combined. Fiber marker checks still use D493. Static function packs
+expose their union as `funcs.effects`, which can be carried by a result.
+
+[D530](decisions/04-effects.md#current-d530)

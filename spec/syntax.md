@@ -59,6 +59,13 @@ for other effects and how to handle them.
 
 <a id="names-values-and-arithmetic"></a>
 
+A static pack can retain the identity of a directly supplied named function,
+including through a type alias or static forwarding. In a static iteration,
+`f.name` and `f.attrs` read the original declaration. Attribute reads follow
+D520. `f.attrs.required[T]` requires one explicitly applied attribute.
+
+[D528](decisions/03-syntax.md#current-d528)
+
 ## Variables
 
 A **variable** stores a value under a name. For example, `price` can store
@@ -1599,7 +1606,7 @@ as D524 writes them.
 
 [D520](decisions/03-syntax.md#current-d520) lets a library declare an
 attribute. An attribute is an ordinary record marked with `#attr` and its
-targets, `field` or `fn`:
+targets, `field`, `fn` or `variant` (D532):
 
 <!-- nova-example: ../spec_tests/conformance/d520_support/ui.nv -->
 
@@ -1906,6 +1913,36 @@ Expected output.
 ```text
 title nextLabel
 ```
+
+### Traversing fields in a function body
+
+[D531](decisions/02-types.md#current-d531) was accepted for implementation on 2026-12-26. The owner requires it for 0.1.20 (plan 424cd6c52). Release is pending. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d531_syntax_example.nv -->
+
+```nova
+module standalone.d531_syntax_example
+
+type Controls { title str, status str }
+
+fn AutoField(text str) Io -> () { println(text) }
+
+fn main() Io -> () {
+    ro controls = Controls { title: "Title", status: "Status" }
+    for f in controls.type.fields {
+        AutoField(controls[f])
+    }
+}
+```
+
+Expected output after implementation.
+
+```text
+Title
+Status
+```
+
+A descriptor belongs to a concrete type. The same f can read `before[f]` and `after[f]` on two instances of that type. A different owner is rejected during checking. The declaring module of the function determines visibility. Nested descriptors are independent. Reads preserve the exact field type. Writes through descriptors are forbidden. Ordinary indexing and `for f in T` in record declarations are unchanged.
 
 ## Visibility and module declarations
 
@@ -2413,3 +2450,33 @@ specified separately. [Report fields and programmatic access](effects.md#failure
   - <a id="type-sets"></a>[Type sets](protocols.md#type-sets)
 - <a id="contracts"></a>[Contracts](contracts.md#preconditions-and-postconditions)
   - <a id="verification"></a>[Verification](contracts.md#verification)
+
+### Static variant traversal
+
+[D532](decisions/02-types.md#current-d532) extends D52 and D520. The specification is accepted for implementation and required for 0.1.20 by plan 424cd6c52. Traverse visible declarations in source order regardless of numeric tags. Imports and specializations preserve ownership and access. The descriptor v is scoped to the loop body. Read its name via `v.name`, attributes via `v.attrs`, and nested payload fields via `v.fields`. Only a unit variant supplies `v.value` of the enclosing sum type. Payload traversal describes the schema without constructing an instance. D531 record traversal is unchanged.
+
+Section 4a is approved for Oracle 0.1.20. `Status.variants.require_unique { |v| v.menu.wire }` checks the keys of all accessible variants at compile time before UI filtering. Tuple keys compare component by component. A duplicate identifies both declarations.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d532_syntax_example.nv -->
+
+```nova
+module standalone.d532_syntax_example
+
+#attr(variant)
+type Caption { label str }
+
+type Status enum
+    | #caption(label: "Waiting") Planned
+    | #caption(label: "Working") Active
+
+fn main() Io -> () {
+    for v in Status.variants { println(v.caption.label) }
+}
+```
+
+Expected output after implementation.
+
+```text
+Waiting
+Working
+```
