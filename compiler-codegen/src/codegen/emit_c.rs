@@ -68287,7 +68287,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         .zip(type_args.iter())
                                         .map(|(g, c)| (g.name.clone(), Some(c.clone())))
                                         .collect();
-                                    if let Some(c_ty) = self.apply_type_subst_to_ref(&field_decl.ty, &subst) {
+                                    // Match the declared storage of the field even before
+                                    // the concrete schema is available.
+                                    if let Some(c_ty) = self.value_aware_subst_to_ref(&field_decl.ty, &subst) {
                                         return c_ty;
                                     }
                                 }
