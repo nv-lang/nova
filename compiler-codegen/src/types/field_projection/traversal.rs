@@ -159,6 +159,7 @@ pub(crate) fn lower(module: &mut Module) -> Result<bool, Vec<Diagnostic>> {
         uses: Vec::new(),
         closure_depth: 0,
         key_sites: Default::default(),
+        checked_key_sites: Default::default(),
         template_check: true,
         templates,
         instances: HashMap::new(),
@@ -226,6 +227,7 @@ struct Traversal<'c, 'm> {
     uses: Vec<(crate::diag::FileId, String)>,
     closure_depth: usize,
     key_sites: std::collections::HashSet<Span>,
+    checked_key_sites: std::collections::HashSet<Span>,
     template_check: bool,
     serial: usize,
     templates: HashMap<String, Vec<&'m FnDecl>>,
@@ -481,9 +483,7 @@ impl<'c, 'm> Traversal<'c, 'm> {
         if !self.expand_source(&mut pattern, &mut obj.clone(), &mut block, true) {
             return false;
         }
-        block.stmts.clear();
-        block.trailing = None;
-        e.kind = ExprKind::Block(block);
+        self.checked_key_sites.insert(e.span);
         true
     }
 
@@ -853,22 +853,32 @@ impl<'c, 'm> Traversal<'c, 'm> {
 impl Visit for Traversal<'_, '_> {
     fn fn_block(&mut self, f: &mut FnDecl) -> bool {
         self.key_sites.clear();
-        if let FnBody::Block(b) = &f.body {
-            for stmt in &b.stmts {
-                if let Stmt::Expr(e) = stmt {
-                    self.key_sites.insert(e.span);
-                }
-            }
-            if let Some(e) = &b.trailing {
-                self.key_sites.insert(e.span);
-            }
-        }
+        self.checked_key_sites.clear();
         self.vars = f
             .params
             .iter()
             .map(|p| (p.name.clone(), p.ty.clone()))
             .collect();
-        false
+        let FnBody::Block(b) = &mut f.body else {
+            return false;
+        };
+        for stmt in &b.stmts {
+            if let Stmt::Expr(e) = stmt {
+                self.key_sites.insert(e.span);
+            }
+        }
+        if let Some(e) = &b.trailing {
+            self.key_sites.insert(e.span);
+        }
+        w_block(self, b, Ctx::plain());
+        b.stmts.retain(|stmt| {
+            !matches!(stmt, Stmt::Expr(e) if self.checked_key_sites.contains(&e.span))
+        });
+        if b.trailing.as_ref().is_some_and(|e| self.checked_key_sites.contains(&e.span)) {
+            b.trailing = None;
+        }
+        self.key_sites.clear();
+        true
     }
     fn sig(&mut self, _: &mut FnSigBody) -> bool {
         false
@@ -1233,8 +1243,8 @@ mod tests {
             Item::Fn(f) => Some(f),
             _ => None,
         }).expect("check function");
-        let body = format!("{:?}", function.body);
-        assert!(!body.contains("require_unique"), "{body}");
+        let FnBody::Block(body) = &function.body else { panic!("expected a block") };
+        assert!(body.stmts.is_empty() && body.trailing.is_none(), "{body:?}");
 
         let errors = lower(&mut empty_sum_with_key("unbound_key"))
             .expect_err("zero steps must still resolve independent names");
