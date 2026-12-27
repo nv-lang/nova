@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: imported by effect_record_vtable.nv.
+module effect_record_vtable.counter
+
+export type Counter effect { fn read() -> int }
+
+export fn constant_counter() -> Effect[Counter] =>
+    effect Counter { read() -> int => 3 }
+
+export fn capturing_counter(n int) -> Effect[Counter] =>
+    effect Counter { read() -> int => n }

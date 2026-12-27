@@ -8092,8 +8092,8 @@ impl CEmitter {
         let local_types: HashSet<String> = module.items.iter()
             .filter_map(|i| if let Item::Type(t) = i { Some(t.name.clone()) } else { None })
             .collect();
-        // Locally-defined effect types — emit_effect_type generates an anonymous
-        // typedef struct, which would conflict with our named forward decl.
+        // Local effect vtables can be referenced before their definitions,
+        // including by monomorphized types emitted into the preamble.
         let local_effects: HashSet<String> = module.items.iter()
             .filter_map(|i| if let Item::Type(t) = i {
                 if matches!(t.kind, TypeDeclKind::Effect(_)) { Some(t.name.clone()) } else { None }
@@ -8225,7 +8225,7 @@ impl CEmitter {
         // 'unknown type name' errors.
         {
             let mut external_names: HashSet<String> = HashSet::new();
-            let mut vtable_names: HashSet<String> = HashSet::new();
+            let mut vtable_names = local_effects.clone();
             for item in &module.items {
                 match item {
                     Item::Type(t) => Self::collect_typeref_names_in_typedecl(
@@ -8327,26 +8327,15 @@ impl CEmitter {
                         "typedef struct Nova_{0} Nova_{0};\n", name));
                 }
             }
-            // Built-in vtables defined in nova_rt/effects.h — skip.
-            // №277: "Time" RESTORED — unconditional (unlike `local_effects`,
-            // which needs module.items presence); mirrors emit_effect_type's
-            // own unconditional name=="Time" skip.
-            // "Mem" REMOVED (D76 amend, [M-mem-effect-demote-to-namespace],
-            // 2026-08-01): no longer an effect, no vtable — a plain
-            // namespace type, forward-declared (if at all) through the
-            // ordinary `external_names`/`local_types` path above, not this
-            // vtable-specific allowlist.
-            const BUILTIN_VTABLE_NAMES: &[&str] = &["Fail", "TimerMetrics", "Time"];
-            // [M-codegen-emission-nondeterminism] fix: same HashSet-order issue as
-            // `external_names` above — sort before emitting.
+            // Preserve the runtime vtable exceptions and the existing
+            // external-name filter. TimerMetrics has a generated local layout.
             let mut vtable_names_sorted: Vec<String> = vtable_names.into_iter().collect();
             vtable_names_sorted.sort();
             for name in vtable_names_sorted {
-                if BUILTIN_VTABLE_NAMES.contains(&name.as_str()) { continue; }
-                // Local effects — emit_effect_type generates an anonymous typedef
-                // which would conflict with a named forward decl. Skip.
-                if local_effects.contains(&name) { continue; }
-                if name.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
+                if matches!(name.as_str(), "Fail" | "Time") { continue; }
+                if local_effects.contains(&name)
+                    || (name != "TimerMetrics" && name.starts_with(char::is_uppercase))
+                {
                     self.user_type_fwd_decls.push_str(&format!(
                         "typedef struct NovaVtable_{0} NovaVtable_{0};\n", name));
                 }
@@ -20550,15 +20539,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // `ChanReader.close_after` mock-time path, nova_rt/runtime.c
         // worker-thread TLS registration) dereference `_nova_handler_Time`'s
         // fields directly and are compiled ONCE (not per-CU), so they need a
-        // single stable named type — an anonymous struct emitted fresh into
-        // each generated CU can't serve that (and would typedef-redefinition
-        // conflict with effects.h's). Steps 1+2 below are skipped for Time;
-        // step 3 (dispatch functions) stays fully generic either way.
+        // single stable type shared with the runtime. Steps 1+2 below are
+        // skipped for Time; step 3 (dispatch functions) stays generic.
         let emit_struct_and_slot = name != "Time";
 
-        // 1. Vtable struct: one fn ptr per method, plus void* ctx
+        // 1. Complete the named struct used by early Effect[E] references.
         if emit_struct_and_slot {
-            self.line(&format!("typedef struct {{"));
+            self.line(&format!("typedef struct NovaVtable_{name} {{"));
             self.indent += 1;
             self.line("void* ctx;");
         }

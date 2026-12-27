@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT effect record ok
+module effect_record_vtable.effect_record_vtable
+
+import ./counter.{Counter, constant_counter, capturing_counter}
+
+type HandlerBox { handler Effect[Counter] }
+
+fn read_box(box HandlerBox) -> int {
+    with Counter = box.handler { Counter.read() }
+}
+
+fn main() Io -> () {
+    mut box = HandlerBox { handler: constant_counter() }
+    assert(read_box(box) == 3)
+    box.handler = capturing_counter(7)
+    assert(read_box(box) == 7)
+    println("effect record ok")
+}
