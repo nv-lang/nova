@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT before body tail defer after 42
+// EXPECT_STDOUT left body right 6
+// EXPECT_STDOUT short false
+// EXPECT_STDOUT nested 7 sibling 8 restored 9
+module standalone.d63_forbid_initializer
+
+type Gate effect { fn read() -> int }
+
+fn mark(label str, value int) Io -> int {
+    print(label)
+    value
+}
+
+fn add(a int, b int, c int) -> int => a + b + c
+
+fn main() Io -> () {
+    print("before ")
+    ro result = forbid Gate {
+        defer { print("defer ") }
+        ro local = mark("body ", 40)
+        mark("tail ", local + 2)
+    }
+    println("after ${result}")
+
+    ro sum = add(mark("left ", 1), forbid Gate {
+        ro local = mark("body ", 2)
+        local
+    }, mark("right ", 3))
+    println(sum)
+
+    print("short ")
+    ro skipped = false && (forbid Gate { mark("never ", 1) == 1 })
+    println(skipped)
+
+    with Gate = effect Gate { read() -> int => 9 } {
+        ro pair = forbid Gate {
+            ro first = { 7 }
+            ro second = forbid Net { 8 }
+            (first, second)
+        }
+        ro sibling = { pair.1 }
+        ro restored = Gate.read()
+        println("nested ${pair.0} sibling ${sibling} restored ${restored}")
+    }
+}

@@ -186,3 +186,14 @@ test "D63: a throw landing past the block restores the chain" {
         assert(r1916_tick() == 7)
     }
 }
+
+test "D63 barrier: result binding checks relay before producing a value" panics "effect R1916Counter is forbidden in current scope (D63 `forbid`)" {
+    with R1916Counter = effect R1916Counter { next() -> int => 7 },
+         R1916Relay = effect R1916Relay { next() -> int { r1916_tick() } } {
+        ro result = forbid R1916Counter {
+            ro next = r1916_relay()
+            next
+        }
+        assert(result == 7)
+    }
+}

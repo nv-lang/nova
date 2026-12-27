@@ -67596,7 +67596,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // (cgfix_fluent_tail_if/chain). Legacy If-arm ниже несёт ПОЛНОЕ
             // зеркало emit_if_expr (divergence + unit-domination) — падаем туда.
         }
-        if let ExprKind::Block(b) = &expr.kind {
+        if let ExprKind::Block(b) | ExprKind::Forbid { body: b, .. } = &expr.kind {
+            // Forbid wraps the same value-producing block with a barrier.
             // Even a bare tail identifier can be an alias of an earlier
             // local (e.g. the typed rebind of a map literal). Probe in
             // declaration order, with annotations and shadowing in scope.
