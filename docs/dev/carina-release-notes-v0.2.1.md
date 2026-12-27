@@ -1,50 +1,90 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-# Nova Carina 0.2.1 — Windows x86_64 release notes (alpha)
+# Nova Carina 0.2.1 (alpha)
 
-Nova Carina 0.2.1 is an experimental Windows x86_64 alpha pre-release of
-Carina, Nova's self-hosted compiler. Compiler behavior and interfaces may
-change; compatibility is not guaranteed.
+Carina 0.2.1 ships a new Windows x86_64 compiler for rebuilding
+Carina from its own source. The published `novac.exe` can regenerate
+the same C source used to build it without running Oracle. The
+post-release check compared generated C only. Native executable
+reproducibility remains unverified.
 
-## What this release contains
+## Upgrading
 
-The Windows ZIP contains a 3,663,360-byte `novac.exe` (SHA-256
-`824bf597f8f073c68961df8b824ef5d4e72c4b463c47b727a4e121716f6996f4`). The ZIP
-SHA-256 is
-`7e8264fd7b72d4005ca9bde585a6a732d3e7d6c248b65fd5787cd4a766e69cdb`; the
-source archive `nova-carina-0.2.1-src.tar.gz` SHA-256 is
-`716b58090af840326a2cdf3440590d7295015e5e6e9c07f75d7776bec7e0db67`.
-`SHA256SUMS` is LF-terminated (463 bytes; SHA-256
-`66ed06aba924491bfe8b292d392d9aebf27b0971a8f2a9a7ebf884b7ffa555d0`).
+- Extract the new ZIP into a separate directory. In PowerShell, run
+  `. .\setup-env.ps1` from that directory to point `NOVA_STD_PATH` at
+  the matching library. The [command line](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/novac/src/main.nv#L529-L540)
+  stays the same. Use `.\novac.exe check .\hello.nv` to check a file
+  and `.\novac.exe emit .\hello.nv` to print C.
+- If your build uses Carina to compile itself, update the ZIP and
+  [seed descriptor](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/seed-descriptor.json) together. The descriptor
+  pins the compiler archive and [build source](https://github.com/nv-lang/nova/commit/3729abcce42ec2d94efc898ec6eafe91ff6210d5).
+  The [release tag](https://github.com/nv-lang/nova/commit/ba173c19a0e8a8550a971b0db613f1805be4cfba) includes later documentation and
+  tooling changes. The compiler and standard library sources match
+  the build revision.
 
-The candidate is built from source revision
-`3729abcce42ec2d94efc898ec6eafe91ff6210d5`. **Owner decision 2026-10-19:**
-«Карина с0.2.1 собирается без запуска Oracle». This claim is about the
-reproducible Windows C-level bootstrap, not a native B2 build: published B1
-emits `B2raw.c`, bytewise equal to the stage-A emitted `B1.c` for the pinned
-source. The independent post-release raw-output run observed both C files at
-13,250,302 bytes, SHA-256
-`25c5404f1e8e175652f19c9ca6cb03d29de82cee70a7cd9f4258c6724115c8a0`, with
-empty stderr. The managed expected-C baseline is
-[`scripts/guards/carina-bootstrap-c.baseline`](../../scripts/guards/carina-bootstrap-c.baseline);
-repeat it with the published ZIP or shipped executable and an explicit pinned
-source tree using
-`python scripts/tools/verify-carina-bootstrap-c.py <pinned-source-tree> --asset <published-zip-or-executable> --work-dir <scratchpad>`.
+## Changed
 
-**Historical provenance (not hidden):** published Oracle 0.1.0 built the
-initial Carina A; A emitted `B1.c`; Clang built the published B1 executable
-from that C. Oracle 0.1.0 GC headers and saved run2 libraries/source3729 were
-used. Oracle was a one-time historical stage A and is not executed by the
-repeatable B1 emit verifier. The original post-release measurement used cwd
-`<source-tree>`, `NOVA_STD_PATH=<source-tree>/std/src`, relative
-`NOVAC_SELF_PATH=novac/src`, and `cmd` raw stdout redirection (not PowerShell
-text redirection). An absolute `NOVAC_SELF_PATH` was not tested.
+- The Windows ZIP now includes `PROVENANCE.json` and `std/nova.toml`
+  alongside the executable, library sources and setup script.
+  The [build receipt](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/bootstrap-alpha-receipt.json) records the inputs,
+  generated C, native compilation and smoke test results.
+- The [generated C template](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/novac/src/emit_c/shell.tpl.c#L9772-L9779)
+  now points errors in pseudo-terminal launch arguments and environment
+  handling to the corresponding [`pty.nv` lines](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/std/src/os/pty.nv#L111-L115).
+  Only these two source locations changed under `novac/src`.
+  The parser, type checker and CLI are unchanged from 0.2.0.
 
-Native B2 executable/PDB/LIB byte equality is **not proven and is not required**
-for this C-level criterion; this is not a claim that a native B2 smoke/build
-was run. The Windows artifact is alpha. Linux binaries are not shipped and
-Linux bootstrap validation remains separate. Full examples/packages and
-Carina `build`/`test` remain 0.3 criteria and are not done here.
+## Known issues
 
-This release is an alpha candidate; release availability and compatibility are
-not guaranteed. Use the included setup instructions and provide an external C
-toolchain for native compilation.
+- On Windows, [calls in arithmetic expressions](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/novac/fixtures/call_operands/pos_1.nv)
+  can produce side effects in a different order under Carina and Oracle.
+  The [recorded outputs](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/scripts/guards/novac-known-red-685.json)
+  differ even though both programs exit successfully. Use separate
+  bindings for calls whose order matters.
+- The binary release is Windows x86_64 only. It contains no Linux
+  executable, PDB files or native C toolchain. Carina still lacks
+  `novac build` and `novac test`. Compatibility with the full examples
+  and package collection remains unverified.
+- The attached [original notes](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/release-notes.md) and build receipt
+  predate the C comparison. The original build used
+  [Oracle 0.1.0](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.0) to compile the first
+  Carina executable (A). A emitted C and Clang compiled it into the
+  published executable (B1). The build used Oracle GC headers and
+  saved runtime libraries. The later check runs B1 directly.
+
+## Artifacts
+
+Download [the Windows ZIP](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/nova-carina-0.2.1-windows-x86_64.zip),
+[the source archive](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/nova-carina-0.2.1-src.tar.gz),
+[`bootstrap-alpha-receipt.json`](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/bootstrap-alpha-receipt.json),
+[`seed-descriptor.json`](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/seed-descriptor.json),
+[`release-notes.md`](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/release-notes.md) and [`SHA256SUMS`](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/SHA256SUMS)
+to one directory. Run `sha256sum -c SHA256SUMS` to verify all five files.
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| Published `novac.exe` (B1) | 3,663,360 | `824bf597f8f073c68961df8b824ef5d4e72c4b463c47b727a4e121716f6996f4` |
+| C emitted by A and reproduced by B1 | 13,250,302 | `25c5404f1e8e175652f19c9ca6cb03d29de82cee70a7cd9f4258c6724115c8a0` |
+
+To check the ZIP before using it, the [repository verification tool](https://github.com/nv-lang/nova/blob/carina-v0.2.1/scripts/tools/carina-gate.py#L29-L62)
+compares its hash, platform and source revision with the seed descriptor.
+This tool runs separately from `novac.exe`.
+
+To repeat the 2026-10-19 comparison, start Windows Command Prompt
+in the root of the pinned source tree. Put the extracted compiler
+directory on `PATH`. Use `cmd.exe` for raw output redirection so that
+text conversion cannot change the bytes.
+
+```bat
+set "NOVA_STD_PATH=%CD%\std\src"
+set "NOVAC_SELF_PATH=novac/src"
+novac.exe emit novac/src/main.nv > B2raw.c
+certutil -hashfile B2raw.c SHA256
+```
+
+Check that emission succeeds and the output matches the C row above.
+The [post-release verifier](https://github.com/nv-lang/nova/blob/ee7fa2c71c93f5a7051b0d4b5b85c6127a12b7cf/scripts/tools/verify-carina-bootstrap-c.py)
+and its [reference values](https://github.com/nv-lang/nova/blob/ee7fa2c71c93f5a7051b0d4b5b85c6127a12b7cf/scripts/guards/carina-bootstrap-c.baseline)
+automate the comparison using a clean Git checkout. This step does
+not build or test a second native executable.
+
+[Full changelog](https://github.com/nv-lang/nova/compare/carina-v0.2.0...carina-v0.2.1)

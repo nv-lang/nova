@@ -13,13 +13,36 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ## [Unreleased]
 
+## [0.1.19] - 2026-12-24
+
+### Removed
+
+- **Breaking:** Replace `nova test --include-slow` with `nova test --slow`.
+  For the former `--slow-only` mode, pass only the intended slow files to
+  `nova test --full`.
+- **Breaking:** Replace `AsSlice[T]` with `Contiguous[T]` and `@as_ptr()`
+  with `@ptr()`. Keep `@len()` on custom buffers.
+
 ### Changed
 
+- **Breaking:** A `with` block rejects saved functions as handlers. Use an
+  inline lambda, a handler literal or an effect value. Keep `interrupt`
+  inside the handler operation. Oracle checks mutable captures when a
+  function installs an effect parameter across a fiber boundary.
+- **Breaking:** Replace `#thread_affine` with `SameThread` in effect rows.
+  Use `#thread` for placement, native ownership and module storage.
+  Unannotated tasks can migrate between threads.
+- **Breaking:** Synchronization attempts return optional guards or permits.
+  Release the acquired value. Replace `Once.run()` with `call_once(body)`
+  or use `start()` and commit or abort the guard.
+- **Breaking:** Oracle checks protocol method signatures, receiver
+  mutability and effect rows when converting function values.
 - **Breaking:** SIGINT no longer cancels main automatically. Linux applications can opt into managed shutdown. Custom file and process handlers need the additional operations in [Upgrading](docs/dev/oracle-release-notes-v0.1.19.md#upgrading).
 - **Breaking:** Consuming methods must discharge receiver ownership. Transfer owned fields before ending ownership explicitly with `consume @`.
 - **Breaking:** Concurrent access through wrappers of the same exclusive resource requires proof of isolation or a join. Independent connections can still run in parallel.
 - **Breaking:** Import synchronization types explicitly and migrate conditional compilation attributes to dotted predicates.
-
+- `MultiError.fmt_chain()` includes suppressed messages after the primary
+  error. Text and JSON reports preserve the order in which handlers failed.
 - Oracle evaluates compile-time calls during checking and specializes
   functions that combine constant and runtime parameters.
 - Documentation diagnostics flag misplaced and redundant comments.
@@ -29,32 +52,36 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ### Fixed
 
+- Installing a saved function as a handler could corrupt memory. Oracle
+  rejects that form before code generation. Two fibers can now install the
+  same `Effect[Fail]` value without overwriting each other's handler.
+- Replacing the compiler with a different binary of the same size and
+  modification time no longer reuses stale generated C.
+- `nova test` runs test blocks even when the module also defines `main`.
+  A successful program exit no longer hides failed assertions.
+- Panic messages retain the forbidden effect's name after unwinding.
+- POSIX fiber stacks remain mapped while detached tasks still use them.
+- Addresses of escaping local values stay valid after the binding ends.
 - A child that sleeps inside a parallel loop launched by a detached task wakes on its worker even when only one worker is available.
 - A selectively imported function keeps its identity when a local type has the same original name.
-
 - If the runtime cannot queue an asynchronous file close, it closes the
   descriptor synchronously. This also covers file input handed to a child
   process. A close already accepted by the queue is never retried.
-
 - Types with the same name in different modules can declare the same instance
   method. Calls use the receiver's declaration, including calls directly on
   a variant of a type imported under an alias.
-
 - Calling `contains` directly on an array literal now selects the correct
   method for value records, including records with custom equality.
   Eligible constant literals use static data. Mixed literals evaluate
   each element once from left to right. The compiler uses a stack buffer
   when the representation is supported and the function's 1 KiB budget
   allows it. Other cases keep the usual `Vec` allocation.
-
 - A cancellation requested before `supervised(cancel: token)` skips the
   entire body, including synchronous effects and child launches. Rebinding
   the same cancelled token after the scope exits also skips the body.
-
 - Native builds retain implicit `exit_timeout_ms()` calls and their callees.
 - An unimported record type no longer hides a visible nullary variant.
 - Ownership checking follows resource results extracted from temporaries.
-
 - A `match` or `if let` with one diverging branch infers the resource type
   from the branch that returns a value. The owner still needs `consume`.
 - Callbacks preserve the target protocol's method order when forwarding
@@ -62,7 +89,6 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 - Derived serialization handles nested vectors such as `[][]str`.
 - With `CallerLoc`, long `requires` and `assert` messages keep the caller
   and the check location. Truncation respects UTF-8 character boundaries.
-
 - Fixed array repetition, spread checks and generic variadic calls now
   preserve element types. A vector annotation can supply the element type
   for `Vec.new()`.
@@ -73,10 +99,14 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ### Added
 
+- Oracle packages are available for Apple Silicon and Intel Macs.
+- `CancelToken.wait()` waits for a cancellation request without binding a
+  scope. Join tasks separately to wait for cleanup.
+- Fixed arrays can supply slices to verified non-escaping readers.
+  A read-only view borrows the array. A mutable slice binding copies it.
 - Select conditional compilation features with `nova check --features tls src/main.nv`.
   The command-line list replaces `NOVA_FEATURES` for this invocation.
   Pass `--features=` to disable inherited features.
-
 - On Linux use `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)`
   for child input. Trust parent directories. Without either flag the previous
   open behavior is unchanged. Regular alone follows final links. No-follow
@@ -89,7 +119,6 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
   to `Command.start_with` and open a fresh file for another launch.
   Leave the command's stdin mode at its default. The provider borrows
   the ports only for the synchronous launch.
-
 - A `loop` can produce a value, for example
   `ro answer = loop { break 6 * 7 }`. Keep the operand on the same line as
   `break`. Exits from the same loop must agree on a result type. A bare
@@ -114,32 +143,56 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 
 ## [0.1.18] - 2026-12-17
 
-### Added
-
-- Method calls accept trailing closures such as `people.filter{|p| p.active}`.
-- JSON supports decimal string fields and the Nova v1 digest profile.
-
 ### Changed
 
-- **Breaking in this alpha.** JSON writes exact 64-bit integers by default.
-  Use `safe_integers: true` for binary64 readers. Method results preserve
-  read-only types. Cancelled process waits can exit the scope immediately.
-  See [Upgrading](docs/dev/oracle-release-notes-v0.1.18.md#upgrading).
+- **Breaking:** JSON writes exact 64-bit integers by default. Use
+  `safe_integers: true` to reject values outside the binary64 safe range.
+- **Breaking:** Method results retain read-only types. Copy bytes with
+  `text.bytes().clone()` before passing them to a mutable parameter.
+- **Breaking:** Cancelled process and PTY waits can exit the scope immediately.
+  Move essential cleanup into the scope's cleanup path.
+- **Breaking:** Oracle rejects anonymous protocol value parameters, duplicate
+  record spreads and incompatible handler interrupt types.
+- **Breaking:** Oracle validates every OS name in `#cfg` and rejects disabled
+  entry files. See [Upgrading](docs/dev/oracle-release-notes-v0.1.18.md#upgrading).
 
 ### Fixed
 
+- A resource returned through a block stays alive for the caller. Discarding
+  a tuple cleans up its owned elements.
+- Disabled file bodies no longer break imports. Calls used only in pattern
+  guards survive linking, and guard expressions receive escape analysis
+  and cancellation warnings.
 - Fixed mutable pointer inference on read-only arrays, tuple loop shadowing,
   default protocol method selection and selective imports of sum variants.
+- Generic method results preserve the selected sum variant. Inline functions
+  retain their inferred return type after migration.
 - Corrected entry snapshots in postconditions, cross-module timer metrics,
   first-run counts and transitive FFI linking.
-
-## [0.1.17] - 2026-12-15
+- AArch64 release builds use ARMv8-A. Darwin builds use Apple linker options
+  and public SDK interfaces for runtime waits.
 
 ### Added
 
-- Integer values now support `checked_to_unix_millis()`. It returns
-  `Some(Timestamp)` for Unix milliseconds from −9,223,372,036,854 through
-  9,223,372,036,854 inclusive and `None` outside that range.
+- Method calls accept trailing closures such as `people.filter{|p| p.active}`.
+  The `migrate_d43` tool previews and applies call syntax changes.
+- Conditional compilation accepts dotted OS and feature predicates.
+- `JsonValue` implements `Serialize` for use inside records and collections.
+  JSON supports decimal string fields and the Nova v1 digest profile.
+
+## [0.1.17] - 2026-12-15
+
+### Changed
+
+- **Breaking:** When scope cancellation interrupts an unmasked wait, both
+  owners and children skip the following statements, even inside helpers.
+  Register cleanup before waiting.
+- **Breaking:** Under `--strict-effects`, typed closures must declare or
+  handle their own transitive effects, even with an empty or omitted row.
+- **Breaking:** Inline `Fail` handlers must interrupt or diverge on every path.
+  A normal return now produces `E_FAIL_HANDLER_RETURN`.
+- **Breaking:** The owner handles an escalated child failure once, after
+  join and cleanup. See [Upgrading](docs/dev/oracle-release-notes-v0.1.17.md#upgrading).
 
 ### Fixed
 
@@ -153,13 +206,30 @@ line (`oracle-vX.Y.Z` tags); the Carina compiler line has its own versions and
 - String literals containing internal C section markers keep their original bytes.
 - Multi-file C builds now recognize preprocessor directives after comments,
   including in programs using `#no_prelude`.
-- Strict effect checking now checks typed closures against their own effect
-  row, including when the row is empty or omitted.
 - Record updates can spread the result of a function call. The call runs once.
 - Changing field-cache settings now invalidates cached build results.
 - Moving a resource to a new `consume` binding now transfers the cleanup
   obligation on the path that takes ownership. The original binding no
   longer releases the resource a second time.
+- A local `on_timeout` takes precedence over an outer `Fail` handler.
+  Cancelling a nested scope wakes its sleeping owner and restores the
+  enclosing handlers before cleanup.
+- A supervisor callback failure no longer interrupts the join before
+  the scope selects the primary failure.
+- TCP writes after a peer disconnect on Windows no longer retry indefinitely.
+  Cancelled file opens release discarded descriptors, and directory scans
+  release their handles once at end of input or explicit close.
+- Borrowing a resource in an effect call keeps cleanup armed.
+- Records and sum variants can hold channel endpoints without conflicting
+  C declarations. Vector fields retain forward-declared record element types.
+- A guarded `Vec[str].contains` can return a Boolean without a false
+  `E_LOCK_VIEW_ESCAPE` diagnostic.
+
+### Added
+
+- Integer values now support `checked_to_unix_millis()`. It returns
+  `Some(Timestamp)` for Unix milliseconds from −9,223,372,036,854 through
+  9,223,372,036,854 inclusive and `None` outside that range.
 
 ## [0.1.16] - 2026-12-15
 
@@ -174,10 +244,13 @@ before updating from 0.1.15.
   data, Oracle must prove that the entire mutable graph is isolated.
   The parent loses access through every alias. If a helper's result cannot
   be verified, construct an independent value locally before transferring it.
+  The check includes aliases captured by the child and deferred reads in
+  the parent. Independent values use `=` for a snapshot and move without it.
 - **Breaking:** Ordinary `consume` blocks require an initializer with applicable
   cleanup. Replace a block for plain data with a regular local binding.
 - **Breaking:** To wrap a typed value in an unmarked sum, call the variant
-  constructor explicitly. A sum can opt into implicit conversion with `#coerce`.
+  constructor explicitly. This also applies to `throw`, propagation with
+  `?` and fallbacks with `??`.
 
 ### Fixed
 
@@ -186,17 +259,23 @@ before updating from 0.1.15.
 - Nested JSON objects and arrays retain their structure during serialization.
 - Generic methods, imported aliases and qualified channel types resolve
   against their declaring module even when a local type has the same name.
+  A local `ChanRx` record no longer passes as a standard `select` endpoint.
 - Receivers drain accepted messages before reporting a closed `nvchan` channel.
 - An uncancelled `Duration.sleep()` waits for at least the requested interval.
 - Failed asynchronous TCP connections release their sockets and preserve
   the original error.
 - On Windows, MSVC now checks integer overflow using the result's width and
-  signedness. Valid arithmetic on small integers no longer triggers a panic.
+  signedness. Valid arithmetic during process waits and timeouts no longer
+  triggers a false overflow panic.
 - Large top-level string constants use byte arrays in generated C. This lets
   MSVC compile the standard Unicode tables without error C2026.
 
 ### Added
 
+- Sum declarations now accept `#coerce`. Oracle checks for a unique exact
+  payload match after substituting generic arguments.
+- A known sum target guides inference in nested map and array literals,
+  including empty arrays.
 - `JsonValue` and `SqlValue` accept typed values through `#coerce` when exactly
   one single-argument variant matches the payload type. Update the compiler
   and standard library together.
@@ -222,9 +301,10 @@ before updating from 0.1.15.
   pool while a program is running. It reports that the call has no effect;
   the pool stops when `main` exits. Remove calls that rely on a mid-program
   shutdown/reinitialization cycle.
-- **Breaking for direct users of the select support API:**
+- **Breaking:** For direct users of the select support API,
   `std.concurrency.nvchan` now uses `SelectArms` registration and typed
-  `ChanRx`/`ChanTx` `fire`, `probe` and `leave_select` methods. The old
+  `ChanRx`/`ChanTx` methods such as `fire_value`, `probe_send` and
+  `leave_select`. `SelectArms.recycle()` now returns `()`. The old
   `SelectRecv`/`SelectSend` probe and leave methods and `select_value`,
   `select_closed`, `select_any` and `select_send` entry points are gone.
   Ordinary `select` expressions keep their source form.
@@ -246,8 +326,22 @@ before updating from 0.1.15.
   fn payload_copy(s str) -> []u8 => s.bytes().clone()
   ```
 
+- When `main` exits, detached tasks have one second by default to finish
+  before cancellation. Set `NOVA_EXIT_GRACE_MS` to change this interval.
+- Linux disables incremental garbage collection by default.
+
 ### Fixed
 
+- A false guard on a single `select` arm no longer consumes or sends a value.
+- Mutex handoff prevents two waiters from taking ownership at once.
+  `Semaphore.try_acquire()` rechecks a permit count that changed during
+  acquisition. A condition variable wait completes after reacquiring the mutex.
+- A cancelled barrier action propagates cancellation instead of an unhandled
+  `Fail`. Cancelled `OnceCell` and `Lazy` initializers poison the cell.
+- Detached bodies evaluate their final expression and share captured mutable
+  locals with the parent even inside nested scopes.
+- Consumer test runs exclude imported standard library tests. Production
+  builds omit test-only helpers.
 - Windows compiler launches preserve Unicode toolchain environment paths,
   including temporary directories, when the caller has no console.
 - Value-sum `==` and `!=` now use a resolved user `@equal` or `@compare`
@@ -291,6 +385,9 @@ before updating from 0.1.15.
 
 ### Added
 
+- `std.runtime.fmt_buf.f64_shortest_decimal` returns the sign, significand
+  and decimal exponent of the shortest round-trip representation. It
+  preserves negative zero and returns `None` for NaN and infinities.
 - `nova bench run --maxprocs N` sets `NOVA_MAXPROCS` for the measured process.
   The default remains one worker; pass a larger number to measure contention.
 
@@ -299,9 +396,26 @@ before updating from 0.1.15.
 
 ## [0.1.14] - 2026-12-11
 
+See [Upgrading](docs/dev/oracle-release-notes-v0.1.14.md#upgrading) for
+callback contracts, recursive variants and Linux linker requirements.
+
 ### Changed
 
-- Effects in a `forbid` block and in a `#forbid` file attribute are separated
+- **Breaking:** Oracle infers `Exclusive` from captured state and checks
+  callbacks at fiber boundaries. Both competitors in `race2` must exclude
+  `Exclusive`. The `NOVA_EXCLUSIVE` and `NOVA_FIBER_INDIRECT` switches
+  no longer control checking.
+- **Breaking:** Supply type arguments for generic protocols in value positions.
+  Use a concrete implementation instead of a generic protocol literal.
+- **Breaking:** Oracle represents sums by value, including concrete generic instances,
+  `Option` payloads and `Vec` elements (D477, D488, D507). Recursive variants
+  need explicit `indirect` where their payload would otherwise have infinite
+  size. `NOVA_KILL_A4=1` restores the previous representation.
+- **Breaking:** The `std.concurrency.nvchan` property setters follow the one-name rule
+  (D84, D117): `SelectArms.set_arm_at(i, v)` is the fluent writer
+  `arm_at(i, v) -> @` of the reader `arm_at(i)`, and `SelectRecv.set_pos`
+  with `SelectSend.set_pos` are `pos(v) -> @`. The old names are gone.
+- **Breaking:** Effects in a `forbid` block and in a `#forbid` file attribute are separated
   by a space, not a comma: `forbid Net Fs Db { ... }`, `#forbid Net Fs`
   (D63 amendment). A comma in that list is now a compile error with a hint
   naming the replacement; code written as `forbid Net, Db { ... }` must be
@@ -321,10 +435,8 @@ before updating from 0.1.15.
   for each compilation profile. On the Canopus stand a private function
   edit rebuilt 2 of 91 objects instead of 91. Returning to either warm
   profile reused all 91 objects. Ownership checks share a constructor index.
-- Oracle represents sums by value, including concrete generic instances,
-  `Option` payloads and `Vec` elements (D477, D488, D507). Recursive variants
-  need explicit `indirect` where their payload would otherwise have infinite
-  size. `NOVA_KILL_A4=1` restores the previous representation.
+- Atomic updates on `AtomicIntCell` and `AtomicBoolCell` no longer require a
+  mutable receiver.
 - Literal memory orders passed to `AtomicInt.load` and `AtomicInt.store`
   reuse the existing runtime ABI without allocating.
 
@@ -338,13 +450,18 @@ before updating from 0.1.15.
   the built-in `Channel` -- 15-30% faster (plan 244, step 3). Freezes
   are not gone: one class is fixed below, another stays open (registry
   221.1, fibers left in DISPATCHED: 3 of 300 runs under load).
-- The `std.concurrency.nvchan` property setters follow the one-name rule
-  (D84, D117): `SelectArms.set_arm_at(i, v)` is the fluent writer
-  `arm_at(i, v) -> @` of the reader `arm_at(i)`, and `SelectRecv.set_pos`
-  with `SelectSend.set_pos` are `pos(v) -> @`. The old names are gone.
 
 ### Fixed
 
+- A type alias can use its target's constructors. An alias's own methods and
+  constructors take precedence over target members of the same name.
+- Explicit method type arguments no longer bypass effect checks. Receiving a
+  function through a channel or matching it inside `Option` keeps its signature.
+- A `select` with no enabled arms takes its default when present. A parked
+  value-only select reports an error when all its channels close.
+- Cancelling the first semaphore waiter can unblock queued callers without
+  another release. A failed timer setup in `Condvar.wait_for` no longer
+  tries to acquire a mutex the caller still owns.
 - `nova test`, `nova test-build` and `nova build` keep their temporary files
   in a private directory of their own process, `<16 random hex>-nova_tests`
   under `TMPDIR` (`TEMP` on Windows, `/tmp` by default), mode `0700`. Until
@@ -476,74 +593,138 @@ before updating from 0.1.15.
   message (`once_call_once_body_cancelled`, 20 of 20 runs, now 20 of 20
   passing).
 
-### Announced for 0.1.15
+### Added
 
-- The behaviour of `supervised` is unchanged in 0.1.14: a final
-  expression that produces a value is evaluated after all children have
-  joined, and when a wait is cancelled in the block's own body the called
-  layer still runs its code after that wait. The drafts of D414 (variant
-  B) and D442 (case 2) published with this release describe the runtime
-  rework of 0.1.15, not this release: there the whole body, the final
-  expression included, is evaluated before the children are joined, and a
-  cancel is thrown straight out of the wait for the owner and the child
-  alike.
+- Generic functions can propagate callback effects through `[E effects]`.
+  Use `forbid Exclusive` on a callback type or `[E forbid Exclusive]` on a
+  row parameter to require callbacks safe for execution in another fiber.
 
 ## [0.1.13] - 2026-12-06
 
-Oracle 0.1.13 (alpha) speeds up the ready path of `select` over the
-nvchan channels, removes the shared-header runtime state that blocked
-per-module compilation, and fixes generic monomorphization leaking local
-promotion across bodies. Oracle compiles Nova to C and then to a native
-binary.
-
 ### Changed
 
-- Code generation no longer clones its binding tables at every scope
-  entry: a write journal with rollback replaces the copies, and the
-  emitted C is byte-identical (verified on all 930 conformance artifacts).
-  On the Canopus build (Selectel, clang/lld, 14 workers) the codegen phase
-  fell from ~36 s to ~2.4 s, and a clean build from ~79 s to ~46 s
-  (plan 297, D506).
-- Experimental per-module compilation behind `NOVA_MULTI_TU=1` (plan 297,
-  D506): each module gets its own translation unit, unchanged units keep
-  their object files (keyed by the unit text, flags, toolchain and the
-  headers from `-MD`), and units compile in parallel with a ThinLTO link.
-  A one-file edit of Canopus rebuilds 1 of 90 objects (clean ~50 s, edit
-  ~43 s against ~125/~117 s on the previous single-unit path). The flag
-  stays opt-in until the remaining shared-state work lands.
-
-- The ready path of `select` over `std.concurrency.nvchan` no longer
-  registers and unregisters waiters when an arm can fire at once: a
-  two-phase probe fires ready arms without registration, one wake token
-  is written per `select`, channel notify counters skip needless condvar
-  wakeups, and up to eight arms use an inline list instead of a heap
-  vector. Measured on 100,000 ready two-arm selects (release, Clang,
-  paired interleaved runs): ~16.5 ms against ~17.6 ms before; the
-  blocking ping-pong of 20,000 parked selects improved from ~1.2x to
-  ~1.13x of the built-in channel (plan 244).
+- Generating C no longer copies the full binding table at each scope.
+  On Canopus `14061a6` (Selectel, Clang/lld 18.1.3, 14 workers, warm runtime),
+  median C generation time fell from 35.71 s to 2.36 s. Total build time
+  with an empty module cache fell from 79.16 s to 45.68 s.
+  See the [measurement conditions](docs/dev/oracle-release-notes-v0.1.13.md#changed).
+- A ready `nvchan` select can transfer a value without registering waiters.
+  The selector uses one wake token and stores up to eight arms inline.
 
 ### Fixed
 
-- Mutable runtime state declared in shared headers (`os_arg` argv/argc
-  triple, panic location pool, idle-dump TLS) now has a single definition
-  in `runtime.c` with `extern` declarations: a multi-TU build no longer
-  gets a private copy per translation unit (the blocker for enabling
-  per-module compilation by default; proven by `nm` on a two-TU probe).
-- A generic instantiation no longer inherits another function's promoted
-  locals: taking the address of a primitive or value-record local in one
-  function corrupted monomorphized bodies emitted after it (for example
-  `Vec[byte] @equal` gained an indirection on a by-value parameter and
-  failed to compile). Function-level promotion sets are now scoped to
-  their body on the monomorphization path as well.
-- `AtomicPtrCell[T]` joins the atomic cell family in `std.runtime.sync`
-  (blocked by the monomorphization defect above).
+- Taking a local's address no longer changes how the compiler passes a
+  same-named parameter in a later generic function, fixing native builds
+  of code such as `Vec[u8].equal`.
+- Separately compiled modules share command-line arguments, panic locations
+  and idle diagnostic state. The runtime archive uses the same effect
+  storage count as the generated modules.
+
+### Added
+
+- `NOVA_MULTI_TU=1` enables experimental per-module compilation with
+  parallel builds and object reuse. Header contents participate in cache
+  invalidation. Set `NOVA_MULTI_TU_JOBS` to limit parallelism and
+  `NOVA_MULTI_TU_LTO` to choose release link-time optimization.
+- `std.runtime.sync.AtomicPtrCell[T]` supports atomic pointer loads, stores,
+  swaps and compare-and-exchange operations with explicit memory orders.
+- `SelectArms` adds `arm_token` and `rewind`. The send and receive helpers
+  add `fire_now` for transfers that can complete immediately.
 
 ## [0.1.12] - 2026-12-06
 
-Oracle 0.1.12 (alpha) moves the bulk memory operations to pointer methods,
-keeps string byte views off the heap, and fixes a supervised deadline that
-could be lost and an early return from a supervised block that could crash.
-Oracle compiles Nova to C and then to a native binary.
+See [Upgrading](docs/dev/oracle-release-notes-v0.1.12.md#upgrading) for
+the pointer migration table and diagnostic matching rules.
+
+### Removed
+
+- **Breaking:** Replace `RawMem` bulk functions with the pointer methods
+  listed below. Allocation and release APIs remain available.
+- **Breaking:** Replace pointer `dist` calls with `offset_from`. User-defined
+  methods on other types are unaffected.
+- **Breaking:** Built-in scalar `T.try_parse(text)` calls now fail before
+  code generation. Use the corresponding string conversion method.
+
+### Changed
+
+- **Breaking:** Each `// nova:expect E_CODE -- reason` comment in the entry
+  file must match a separate diagnostic on the following line. Additional
+  errors fail the test. File-level markers without pins keep their previous
+  matching behavior.
+- A mutex guard that stays in its function can use stack storage. Early
+  returns still release the lock.
+- ASCII case conversion, string concatenation and lossy UTF-8 decoding
+  write their result directly into a single owned byte buffer. ASCII case
+  conversion still reuses the input when no byte needs changing.
+- Unicode normalization avoids temporary scalar arrays for already composed
+  starter sequences that can be verified without a buffer. When normalization
+  needs a working array, it orders and composes scalars in place. Unicode
+  casing creates its output builder only when a character changes (row 2170).
+- `StringBuilder` appends strings, characters and repeated text without
+  temporary byte views. Prefix and suffix checks compare existing bytes
+  directly. These operations need no allocation when capacity is sufficient
+  (row 2170).
+- Oracle keeps the descriptor of the read-only byte view of a string
+  (`s.bytes()`) in a stack slot of the caller when the view does not escape:
+  as a direct argument of a call to a declaration that keeps no such
+  parameter -- by position or by name -- as a read-only binding read in
+  place, in `main`, and as the result of a function read where it does not
+  escape. The bytes stay in the source string. A view that is stored, or
+  handed to a callable value (a closure, a function parameter), is allocated
+  as before (D488; row 2178).
+
+### Fixed
+
+- A channel carrying an `Option` payload now compiles when another type
+  embeds the nested option by value.
+- Functions without arguments can return records into caller-provided
+  storage, including when used as named arguments.
+- Oracle checks declared return types for records, tuples and containers.
+  Chained calls preserve restrictions on mutation of read-only values.
+- The fiber checker recognizes `compare_bytes` as a read, avoiding false
+  mutation diagnostics in detached tasks.
+- Typed panic propagation retains suppressed diagnostics.
+- Raw pointer results from methods on specialized vectors now use the
+  concrete element type in generated C, preserving read-only pointers and
+  scaling offsets by the element size (row 2173).
+- Field and pair literals work with transparent map aliases such as
+  `JsonObject`. Field shorthand uses the variable names as string keys and
+  preserves insertion order in `IndexMap`.
+- The deadline of `supervised(timeout: ...)` or `supervised(deadline: ...)`
+  is no longer lost when it fires while the owner runs between two waits of
+  the same block, for example right after a mutex hand-off or a notify
+  (row 2184). The block now keeps the fired deadline until it exits.
+- A `return` from the body of `supervised(cancel: ...)` with an
+  already-cancelled token no longer crashes with a segmentation fault: the
+  block's exit now waits for the driver's cancel job before the frame goes
+  away.
+- A panic thrown as a typed value keeps its payload when it crosses a
+  fiber, and the failure a `Supervisor` decided on is visible inside its
+  `on_child_fail` callback (No.708).
+- The checker rejects tuples and unit variants in record value positions,
+  and reports one positional arity error per method call (No.2153).
+- An unknown method on a primitive and an argument of the wrong type in a
+  generic method call are each reported once, not twice.
+- `nova check` now refuses `fill_bytes` and `compare_bytes` on an inferred
+  pointer to a wider element, such as `mut p = v.ptr()` for a `Vec[int]`.
+  Before, only the build refused it.
+
+- The early-deadline timer of `supervised(timeout: ...)` /
+  `supervised(deadline: ...)` no longer touches its libuv handle from a
+  foreign worker thread: fibers migrate between workers, and the disarm
+  issued `uv_timer_stop`/`uv_close` wherever the fiber happened to exit,
+  corrupting the owning loop's timer heap (the Canopus hub SIGSEGV class,
+  defect 376; the crash then surfaced in unrelated loop operations). The
+  teardown is now routed to the owning loop, exactly one `uv_close` is
+  issued by the CAS winner, and the libuv-facing half of the timer lives
+  in an uncollectable block freed by its own close callback.
+- Channel timers decide fire-versus-cancel with an atomic claim instead
+  of a plain flag: the `nvchan_after` fire/cancel race could issue
+  `uv_close` twice, and cancelling an already-fired timer read freed
+  memory; the `Time.after` family had the same non-atomic claim, marked
+  "MUST become atomic under M:N" before M:N became the default.
+- The `TimerMetrics` counters are atomic under M:N and no longer lose
+  increments; the longest-pending gauge uses a CAS max.
 
 ### Added
 
@@ -568,7 +749,7 @@ Oracle compiles Nova to C and then to a native binary.
   `fiber_wake_token()` returns the current fiber's wake token,
   `fiber_wake(token)` wakes that fiber (a no-op if it is not parked; the
   scheduler latch keeps a wake that races the park), and
-  `fiber_park_until(pred, deadline)` parks the fiber until `pred` holds,
+  `fiber_park_until(pred, timeout)` parks the fiber until `pred` holds,
   the optional `Duration` deadline passes, or the enclosing scope is
   cancelled. New reference cells `AtomicIntCell` and `AtomicBoolCell`
   keep atomic state inside copyable records: the cell is a handle, so the
@@ -581,649 +762,1294 @@ Oracle compiles Nova to C and then to a native binary.
   channels and the built-in `Channel` is refused by the checker
   (`E_SELECT_CHANNEL_FAMILIES`), and `select` used as a value is refused
   by name (`E_SELECT_VALUE`). The built-in `Channel` keeps its previous
-  runtime path (see Known issues for the measured performance gap).
-
-### Changed
-
-- ASCII case conversion, string concatenation and lossy UTF-8 decoding
-  write their result directly into a single owned byte buffer. ASCII case
-  conversion still reuses the input when no byte needs changing.
-- Unicode normalization avoids temporary scalar arrays for already composed
-  starter sequences that can be verified without a buffer. When normalization
-  needs a working array, it orders and composes scalars in place. Unicode
-  casing creates its output builder only when a character changes (row 2170).
-- `StringBuilder` appends strings, characters and repeated text without
-  temporary byte views. Prefix and suffix checks compare existing bytes
-  directly. These operations need no allocation when capacity is sufficient
-  (row 2170).
-- Oracle keeps the descriptor of the read-only byte view of a string
-  (`s.bytes()`) in a stack slot of the caller when the view does not escape:
-  as a direct argument of a call to a declaration that keeps no such
-  parameter -- by position or by name -- as a read-only binding read in
-  place, in `main`, and as the result of a function read where it does not
-  escape. The bytes stay in the source string. A view that is stored, or
-  handed to a callable value (a closure, a function parameter), is allocated
-  as before (D488; row 2178).
-
-### Removed
-
-- Oracle rejects calls to the retired built-in scalar `T.try_parse(str)`
-  before code generation and no longer ships the associated C parsers
-  (row 1007). Use the corresponding `str.to_*` method. User-defined methods
-  named `try_parse` still work.
-- `RawMem.copy`, `copy_nonoverlapping`, `copy_n`,
-  `copy_n_nonoverlapping`, `zero_n`, `fill` and `compare`. `RawMem` keeps
-  allocation and free only.
-- The exact runner of `nova test`: every `nova:expect` pin must name the
-  line the diagnostic is reported on, and a negative fixture passes only
-  when it reports exactly its pinned errors (No.2153). A missing pin used
-  to count as a pass.
-
-### Fixed
-
-- Raw pointer results from methods on specialized vectors now use the
-  concrete element type in generated C, preserving read-only pointers and
-  scaling offsets by the element size (row 2173).
-- Field and pair literals work with transparent map aliases such as
-  `JsonObject`. Field shorthand uses the variable names as string keys and
-  preserves insertion order in `IndexMap`.
-- The deadline of `supervised(timeout: ...)` or `supervised(deadline: ...)`
-  is no longer lost when it fires while the owner runs between two waits of
-  the same block, for example right after a mutex hand-off or a notify
-  (row 2184). The block now keeps the fired deadline until it exits.
-- A `return` from the body of `supervised(cancel: ...)` with an
-  already-cancelled token no longer crashes with a segmentation fault: the
-  block's exit now waits for the driver's cancel job before the frame goes
-  away.
-- A panic thrown as a typed value keeps its payload when it crosses a
-  fiber, and the failure a `Supervisor` decided on is visible inside its
-  `on_child_fail` callback (No.708).
-- The checker rejects tuples and unit variants in record value positions,
-  and reports one positional arity error per method call (No.2153).
-- An unknown method on a primitive and an argument of the wrong type in a
-  generic method call are each reported once, not twice.
-- `nova check` now refuses `fill_bytes` and `compare_bytes` on a pointer
-  bound without an annotation, such as `mut p = v.ptr()` for a `Vec[int]`.
-  Before, only the build refused it.
-
-- The early-deadline timer of `supervised(timeout: ...)` /
-  `supervised(deadline: ...)` no longer touches its libuv handle from a
-  foreign worker thread: fibers migrate between workers, and the disarm
-  issued `uv_timer_stop`/`uv_close` wherever the fiber happened to exit,
-  corrupting the owning loop's timer heap (the Canopus hub SIGSEGV class,
-  defect 376; the crash then surfaced in unrelated loop operations). The
-  teardown is now routed to the owning loop, exactly one `uv_close` is
-  issued by the CAS winner, and the libuv-facing half of the timer lives
-  in an uncollectable block freed by its own close callback.
-- Channel timers decide fire-versus-cancel with an atomic claim instead
-  of a plain flag: the `nvchan_after` fire/cancel race could issue
-  `uv_close` twice, and cancelling an already-fired timer read freed
-  memory; the `Time.after` family had the same non-atomic claim, marked
-  "MUST become atomic under M:N" before M:N became the default.
-- The `TimerMetrics` counters are atomic under M:N and no longer lose
-  increments; the longest-pending gauge uses a CAS max.
-
-### Upgrading
-
-- Replace the removed `RawMem` functions with the pointer methods above.
-  `RawMem.copy(src, dst, n)` becomes `dst.copy_from(src, n)` and
-  `RawMem.copy_n(src, dst, n)` becomes `dst.copy_from(src, n)`;
-  `RawMem.fill(dst, v, n)` becomes `dst.fill_bytes(v, n)`,
-  `RawMem.zero_n(dst, n)` becomes `dst.zero_elements(n)`, and
-  `RawMem.compare(a, b, n)` becomes `a.compare_bytes(b, n)`. The calls stay
-  inside an `unsafe` block.
-- In negative fixtures, put each `nova:expect` pin on the line the compiler
-  reports, and pin every error a fixture is expected to produce.
-
-### Known issues
-
-- An unhandled typed `Fail` prints `nova: unhandled Fail: <typed err>`
-  instead of naming the type (row 692).
-- `select` over `std.concurrency.nvchan` is slower than over the built-in
-  `Channel` on the READY path only. Measured on 100,000 ready two-arm
-  selects (release, Clang, paired interleaved runs): nvchan takes ~16.5 ms
-  against ~3.3 ms for the built-in channel, with no allocations on either
-  side; the remainder is the fixed cost of the `.nv` select layer, tracked
-  in plan 244. The BLOCKING path is at parity class (a ping-pong of 20,000
-  parked selects: ~1.2× the built-in), and under MPMC contention the
-  lock-free channel (plan 244 step 3: lap-numbered ring + mutex-free fast
-  paths + WakeToken parking) is FASTER than the built-in: 400,000 values
-  through a 64-slot channel with 4 producers × 4 consumers run in
-  ~121–125 ms against ~141–173 ms for the built-in (paired interleaved
-  rounds, Selectel i5-14500).
+  runtime path.
+- `ChanRx.close_after(d)` creates a one-shot timer channel. A losing timer
+  arm stops its timer and closes the channel. See the [channel benchmarks
+  and limitations](docs/dev/oracle-release-notes-v0.1.12.md#known-issues).
 
 ## [0.1.11] - 2026-12-02
 
-Oracle 0.1.11 (alpha) fixes cancellation through network layers, process
-launches during garbage collection, and slice method calls in mixed modules.
-Oracle compiles Nova to C and then to a native binary.
-
-### Added
-
-- Set `NOVA_WATCHDOG_DUMP_IDLE_SECS` to dump runtime state once when a join
-  makes no progress for that many seconds, even if its children are parked
-  on I/O. The default is off. On Linux x86-64 the dump includes return
-  addresses for live fibers (row [2155](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2630)).
+Oracle 0.1.11 (alpha) lets network layers finish cleanup before cancellation
+reaches the caller. It also fixes a process launch deadlock, rejects malformed
+UTF-8 in buffered reads and speeds up rebuilds that check many type declarations.
 
 ### Changed
 
-- The CLI guide now explains how `nova test --filter` selects sources. Match
-  the path relative to the current directory without the `.nv` suffix.
-  This already applied to both directory and explicit file inputs. An empty
-  selection still exits with an error (rows [2164](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2645) and 1040).
-- The type checker indexes type declarations for `consume` checks and
-  rebuilds the index after edits to the module items. The index preserves
-  the first declaration in module order. Diagnostics matched across 2,922
-  sources and all 822 pairs of emitted C files were byte-identical.
-  With three rebuilds per mode on Canopus `c4aeb8a6` on Selectel, median time
-  fell from 366.05 to 144.56 seconds in dev and from 434.00 to 145.24 seconds
-  in release. Both series used nova-compress 0.2.2. Load varied across runs
-  ([Canopus task 363](https://github.com/nv-lang/nova/commit/feedb1237bd4ae412cdbb7ae62df3a174ff878bf)).
-- String transformations reuse the input buffer when the resulting bytes
-  match it. This includes ASCII and Unicode case conversion, replacement,
-  and normalization. Non-ASCII NFC and NFKC still use temporary scalar
-  arrays (row 2170).
-- The standard library and C runtime share UTF-8 primitives for validation,
-  traversal, and encoding within their respective layers.
+- The compiler indexes type declarations for `consume` checks. It keeps
+  the first declaration in module order and rebuilds the index after edits.
+  [Compiler comparisons](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/CHANGELOG.md#L35-L42) found matching diagnostics
+  across 2,922 sources and byte-identical C output for 822 file pairs.
+  On [Canopus](https://github.com/nv-lang/canopus) revision `c4aeb8a6` with
+  [`nova-compress`](https://github.com/nv-lang/nova-compress) 0.2.2 on Selectel, median rebuild time over three runs
+  per mode fell from 366.05 to 144.56 seconds in dev and from 434.00 to
+  145.24 seconds in release. Host load varied.
+
+  In a separate release-mode Clang comparison on [Canopus revision `7f23df4f`](https://github.com/nv-lang/canopus/commit/7f23df4f84065772533c9cfd97aab7205d9361ea),
+  the median of three rebuilds after identical edits fell from 420.730 seconds
+  with Oracle 0.1.10 to 129.174 seconds with the [0.1.11 candidate](https://github.com/nv-lang/nova/commit/3bd3c07b3ebe54354640962d4cd0c74aba0652dd).
+  Clean builds took 462.365 and 130.601 seconds respectively. With no
+  source edits, rebuilds took 66.777 and 69.202 seconds.
+
+  On the final source commit, the [Canopus](https://github.com/nv-lang/canopus)
+  Linux acceptance run passed front, relay and enrollment checks. All 13 hub
+  requests returned HTTP 200. On Windows the isolated hub returned HTTP 200.
+- [String operations](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/spec_tests/conformance/standalone/str_transform_reuse.nv)
+  reuse the input buffer when the bytes stay the same. Examples include
+  case conversion, normalization, `repeat(1)`, replacement without a match,
+  joining a single string, normalizing an already normalized path and
+  encoding a query that needs no escaping. Non-ASCII NFC and NFKC can
+  still allocate temporary scalar arrays.
+- The [CLI guide](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/guide/nova-cli.md#L466) clarifies the existing
+  `nova test --filter` behavior. Match a substring of the path relative to
+  the current directory without `.nv`. This applies to explicit files and
+  directories. Matching a peer selects its whole folder module. An empty
+  selection exits with an error.
 
 ### Fixed
 
-- `ReadBuffer.read_char` and `read_str` reject malformed UTF-8, including
-  overlong encodings and surrogates, and leave the cursor in place
-  (row 2171).
-- `Url.encode_query` percent-encodes each UTF-8 byte in a multibyte
-  character. For example, `é` encodes as `%C3%A9` (row 2172).
-- A network wait or sleep interrupted by cancellation now completes its
-  own protocol. The cancellation reaches the owning supervised block,
-  spawned child, or detached body after the intervening layer has run its
-  cleanup. This lets a TLS layer over TCP finish closing its stream
-  (D442, row [2146](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2628)).
-- On POSIX, starting a subprocess while the Boehm collector was suspending
-  threads could deadlock and abort the whole program. Process runs, process
-  spawns and PTY starts now allow the collection to finish (row [2163](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2644)).
-- A call such as `words().join(", ")` on an imported `[]str` method now
-  resolves by the receiver type, even when the compilation unit also
-  contains `Path.join`. Import `std.text` to make the slice method visible
-  (D381, rows [2165](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2646) and [2034](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L392)).
+- When cancellation interrupts a network wait or sleep, the intermediate
+  function can [finish its work and release resources](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/spec_tests/conformance/standalone/r2146_layer_cleanup_before_delivery.nv).
+  For example, a TLS wrapper can close its TCP stream. The owning
+  `supervised`, `spawn` or `detach` body receives cancellation as soon as
+  the call returns, before its next operation. Keep cleanup in the wrapper.
+  See [D442](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/spec/decisions/06-concurrency.md#L8425-L8441).
+- On POSIX, [launching a process](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2644) during a Boehm garbage collection
+  could deadlock and abort the program. The runtime now detaches the
+  calling thread from the collector during process runs, spawns and PTY
+  launches and reattaches it afterwards.
+- [Slice methods](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/spec_tests/conformance/slice_recv_method_lastwins/srl_entry.nv)
+  resolve by receiver type regardless of import order. With `std.text`
+  in scope, `words().join(", ")` on `[]str` works alongside `Path.join`.
+  Calling `join` on `[]int` without a matching method produces
+  [`E7320`](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/spec_tests/conformance/neg/slice_join_no_registration_neg.nv).
+- [`ReadBuffer.read_char` and `read_str(n)`](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/spec_tests/conformance/read_char_str.nv)
+  reject overlong UTF-8, surrogate encodings and values above U+10FFFF.
+  Handle `UnexpectedEnd` for malformed or incomplete input. The cursor
+  stays at the start of the read even if a valid prefix precedes the error.
+  The count in `read_str(n)` is in Unicode code points. The shared validator
+  preserves the two byte conversion policies. `to_str()` reports the first
+  invalid byte offset and `to_str_lossy()` replaces each invalid byte with U+FFFD.
+- [`Url.encode_query`](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/std/src/encoding/url_test.nv) now escapes each
+  UTF-8 byte. For example, `é` becomes `%C3%A9` and `😀` becomes
+  `%F0%9F%98%80`. A space still becomes `+` and a literal plus becomes `%2B`.
+
+### Added
+
+- Set [`NOVA_WATCHDOG_DUMP_IDLE_SECS`](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2630) to a positive integer to
+  dump runtime state once when the number of live children in a supervised
+  join stays unchanged for that many seconds. Children waiting on I/O count
+  as live. The dump includes fiber return addresses on Linux x86-64.
+  The option is off by default. Use an external timeout to stop a stalled run.
 
 ### Known issues
 
-- Channel waits can still deliver cancellation before the caller's cleanup
-  runs. The network and sleep fix above covers those waits only (row [2159](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2631)).
-- All eight test modules of `nova-compress` 0.2.2 failed in the recorded
-  package sweep. The failures include cancellation, deadline and decode
-  outcomes (row [2160](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2632)).
-- A typed closure with an empty effect row can bypass `--strict-effects`
-  (row [2149](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2634)).
-- Direct sleep can race with cancellation, and a scope deadline can fire
-  early (rows [2050](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2541), [2051](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2545), [2091](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2573) and [2092](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2574)).
-- The test runner can pass a negative fixture when only the first of its
-  pinned errors fires (row [2153](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2637)).
-- A record spread can reject a call as its source. Bind the result of the
-  call to a name before spreading it (row [2154](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2638)).
-- A cached build can ignore `--no-field-cache`. Set `NOVA_CACHE=0` when
-  using that flag (row [2156](https://github.com/nv-lang/nova/blob/c77f41ed413c8733b240226002ad8ca35aabec83/docs/plans/221.1-bug-sweep.md#L2639)).
-- The compiler still lacks narrowing by `while x is T` outside the loop
-  body, `TcpStream.connect_timeout` (D505), `consume` on the fiber
-  boundary (D503), and D500 through D502.
+- [Channel cancellation](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2631) can still interrupt a helper before cleanup.
+  A [blocking C call or file operation](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L389) can outlast its scope deadline.
+  No general workaround is known.
+- On Linux, [early return from a supervised block](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2574) can leave the
+  main thread waiting. Use an external timeout. In a separate nested-scope
+  test, [the collector](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2573) aborted after failing to deliver a signal.
+  No general workaround is known.
+- The [driver loop](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2647) missed a wake-up in one of four 40-minute
+  server runs under load on the 0.1.10 candidate. The run continued.
+  No fix was verified for this release.
+- [Thread pool startup](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L391) can delay the first file or DNS request on
+  systems where thread creation is slow. Allow for startup time in deadlines.
+- [MSVC process tests](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2611) can report `integer overflow: +` for
+  `Command.run()` or supervised timeouts. Use Clang for affected builds.
+- A literal `None` for [`on_timeout`](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2643) can cause C compilation to
+  fail. Pass a named function with the declared return type.
+- All eight [`nova-compress` 0.2.2 test modules](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2632) failed in the
+  recorded package run. Check cancellation, deadlines and decoding
+  before deploying. No general workaround is known.
+- [Strict effect checking](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2634) can miss effects in typed closures
+  with an empty or omitted effect row. Check their bodies directly.
+- A [negative test](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2637) can pass when only one expected error appears.
+  Keep one expected diagnostic per file and check its location separately.
+  The [`p1857_*` test](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2648) can fail in long checkout paths. Use a
+  checkout path shorter than 117 characters.
+- A call used as a [record spread](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2638) can fail to compile. Bind the
+  result to a local first. A [fixed array result](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2445) passed directly
+  to a slice parameter can produce invalid C. Copy the elements into a slice.
+- A cached build can ignore [`--no-field-cache`](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2639). Set
+  `NOVA_CACHE=0` when testing that flag.
+- Oracle can miss [type narrowing inside `while x is T`](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2564).
+  Check the type with `if` inside the loop.
+- Passing a [mutable handle to another fiber](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2663) with `consume`
+  can leave both fibers able to access it. Pass an independent copy.
+  Moving an owned resource between bindings can cause [duplicate cleanup](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2099).
+  Consume it through the original binding.
+- [Unhandled typed failures](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L1081) can display `<typed err>`. Inspect
+  the payload before propagation.
+- [`TcpStream.connect_timeout`](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/spec/decisions/08-runtime.md#L9803)
+  is specified but unavailable in this version. No equivalent per-call
+  timeout is provided.
 
 ## [0.1.10] - 2026-12-01
 
-A release over 0.1.9. The larger part is correctness: the checker refuses
-programs it used to accept and that then crashed at run time, cancellation
-reaches nested waits, and a spread no longer repeats the effects of its
-source. The language also gets its first cancellation-safe cleanup rule under
-`forbid`. Oracle compiles to C and then to a native binary; there is no
-interpreter. This is an early alpha: the language surface and APIs may
-change, and compatibility is not guaranteed.
+Oracle 0.1.10 (alpha) catches type mismatches that could crash native
+programs and keeps deadlines active through the final expression of a
+supervised block. When upgrading from 0.1.9, review effect declarations,
+array spreads and test filters.
 
-### Added
+### Upgrading
 
-- `forbid`: a scope whose body may not use an effect. A call through a value
-  is now checked under it, as a call by name already was (D448 amendment).
-- `TcpStream` and `TcpReadHalf` cleanups: an effectful `@cleanup` declares
-  its effect, as the D432 amendment of 2026-08-04 requires (row 2144).
-  `std.math.fma` is explicit (D498 amendment, rows 2056 and 2078).
+- Rebuild with the bundled standard library. Under `--strict-effects`,
+  declare effects on the closure that uses them. Include effects of calls
+  through function values and of implicit cleanup. Add `Net` for socket
+  cleanup or `Proc` for process cleanup where needed.
+- Match return values and `Ok`, `Err` and `Some` payloads to their declared
+  types. For a generic constructor, give the binding a type, for example
+  [`mut m HashMap[str, int] = HashMap.new()`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/p2055_generic_ctor_typed_forms.nv).
+  Use `u64` for unsigned values above `int.MAX`. Call mutating methods
+  through a writable field. Check imports if a path receiver is unknown.
+- Move repeated side effects out of array spreads. Budget time for the
+  final expression after child tasks finish. Handle timeouts even when
+  all children have succeeded.
+- Match `nova test --filter` against a substring of the relative path
+  without `.nv`. A test's quoted title does not select its file.
 
 ### Changed
 
-- **Breaking:** under `--strict-effects` a typed closure (`fn(..) ..`) is
-  checked against its own effect row, not the row of the function around it
-  (D22-rev, D62 rule 1). The written empty row means "no effects" by the
-  owner decision of 2026-12-01; its check arrives in 0.1.11 (row 2149).
-- **Breaking:** a value of a record or an array returned where a value of
-  another record or array type is declared is now `E7301` (row 2152).
-- **Breaking:** the payload of a bare `Ok`, `Err` or `Some` is checked
-  against the expected `Result` or `Option` in every position: a tail, a
-  `return`, a binding, an argument, a nested payload (row 2151).
-- Ten `@cleanup` declarations of std declare `Net` or `Proc`. Code that
-  leaves a `TcpStream` or a `Child` unconsumed in a function without that
-  effect is refused under `--strict-effects`.
-- Cancellation: an internal CANCEL of a direct wait ends the body of the
-  scope, also when the wait sits inside a called function (rows 2050, 2060,
-  D442 amendment). A cancel delivered before a direct-body wait registers is
-  latched, and an early return disarms the deadline timer of its scope (rows
-  2050, 2127).
-- `while x is T` narrows `x` inside the loop body (D54 amendment).
-- The effect row of a function type is a minimum: an empty row accepts any
-  compatible value (D448 amendment); `E_EFFECT_ERASED_IN_FN_TYPE` is
-  withdrawn.
-- A lock version the resolver drops is a warning, `W_LOCK_VERSION_DROPPED`,
-  with both versions and the `nova update` hint (D420 paragraph 4, rows
-  2123, 2125).
-- A file-scope integer or float const whose initializer is made of literals
-  is emitted as a value; MSVC compiles the conformance set again (row 2128).
-- The examples pin nova-http 0.3.3, nova-tls 0.3.2, nova-polaris 0.2.7 and
-  nova-compress 0.2.2.
+- **Breaking:** Under [`--strict-effects`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/strict_effects/pos_closure_row_is_its_signature.nv),
+  a typed closure with a nonempty effect row is checked against its own
+  declaration. Calls through function values, methods and protocol bounds
+  contribute their declared effects. An empty row on a function **type**
+  sets no minimum requirement on the supplied value. Assigning a compatible
+  effectful function no longer produces `E_EFFECT_ERASED_IN_FN_TYPE`.
+- **Breaking:** [Implicit cleanup](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2626) now declares `Net` for
+  `TcpListener`, `TcpStream`, both TCP halves and `UdpSocket`. It declares
+  `Proc` for `Child`, its three standard streams and `PtyChild`. Strict
+  checking can reject a caller that omits these effects.
+- **Breaking:** [`forbid`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2310) checks calls through function values
+  and rejects installing a handler for the forbidden effect. The
+  [runtime check](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/r1916_forbid_runtime_barrier.nv) can panic when an
+  indirect call performs an effect the compiler could not see. Move
+  that operation outside the restricted block.
+- **Breaking:** An empty [test filter selection](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/nova-cli/tests/test_filter_empty_selection.rs)
+  with `--filter` or `--filter-from` now fails. A matching peer selects
+  the whole folder module.
+- The [example lockfile](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/examples/nova.lock.toml) pins `http` 0.3.3,
+  `tls` 0.3.2, [`polaris`](https://github.com/nv-lang/nova-polaris) 0.2.7 and `compress` 0.2.2.
 
 ### Fixed
 
-- **Breaking:** the source of a spread in an array literal was evaluated once
-  per element, repeating its effects: `[item(1), ...src(), item(9)]` called
-  `src` five times for two elements. It is evaluated once, left to right
-  (D60, row 2148).
-- A `with`-block's value was typed with a stale same-name entry (row 2121).
-- A synthesized type reference was emitted by a bare name when two types
-  shared it across modules; Carina did not build (row 2131).
-- The early-deadline timer of a scope stayed armed after an early return and
-  crashed the next timer pass (row 2127).
-- A generic without type arguments (`HashMap.new()`) printed a wrong type
-  name and passed (row 2055). A float bit of a loop differed between release
-  and dev (row 2056).
-- `JsonValue` serialization: a per-character allocation and a quadratic copy
-  on large payloads are gone (row 2049).
-- A cancelled write's `uv_write_t` was released while libuv still used it.
-- Five entry points of the network runtime (`accept`, `connect`, `read`, `write`,
-  `udp recv_from`) read the wait mark, the scope and the slot on a fast exit
-  before they were set; on the GitHub runners that turned into an endless
-  spin at start (row 2133). A guard now compiles the runtime with clang's
-  uninitialized warnings, which the build itself silences.
-- A bare enum variant declared in the calling file now resolves a
-  same-arity function overload by argument type. Calls such as
-  `flaw` in nova-alula 0.33.1 compile again (D84, row 2158).
-- **Breaking:** the deadline of `supervised(timeout:)` and
-  `supervised(deadline:)` now covers the tail expression of the block, which is
-  computed after the children are joined. A blocking tail, such as a `recv()`
-  on an open channel that never answers, used to wait forever; it now ends by
-  the deadline. A `Condvar` wait inside such a block receives the owner's
-  cancellation (row 2161).
-- On Windows a child process started by `Command.run` or `Command.start`
-  from a program without a console session opened a terminal window per
-  process. Both now hide the console and any GUI window (row 2157).
+- **Breaking:** Oracle rejects mismatched [non-primitive returns](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2633)
+  including records, arrays, sums and tuples. It checks
+  [bare constructor payloads](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2632) in bindings, arguments,
+  returns, tail expressions and nested constructors. A mismatch can now
+  produce `E7301` before an invalid value reaches native code.
+- **Breaking:** [Function compatibility](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/neg/fn_type_protocol_alias_mut_neg.nv)
+  checks protocol aliases and mutable parameters. Supply a function that
+  accepts the parameter types and mutability promised by the callback.
+  A mutating method reached through a [read-only field](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L396) now produces
+  `E_READONLY_FIELD`.
+- **Breaking:** An [untyped generic constructor](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2645) now reports
+  `E_GENERIC_CTOR_UNTYPED`. An unknown [path receiver](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/neg/path_call_unknown_receiver_neg.nv)
+  reports `E_UNKNOWN_TYPE`. An integer literal too large for a signed
+  parameter reports `E_LIT_OUT_OF_RANGE`. [Overload resolution](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/r2057_wide_int_literal_unsigned.nv)
+  skips signed parameters that cannot represent the literal.
+- **Breaking:** An [array spread](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/p2148_spread_source_once.nv) evaluates
+  its source once, in source order. In `[item(1), ...src(), item(9)]`,
+  returning two elements previously called `src()` five times.
+- **Breaking:** [`supervised(timeout:)` and `supervised(deadline:)`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2639)
+  cover the final expression evaluated after joining children. A blocking
+  `recv()` there can now time out. A `Condvar` wait observes cancellation
+  of the owning scope.
+- **Breaking:** [Cancellation](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2650) can stop the body at an interrupted
+  wait even inside a helper. Do not rely on code after that wait for cleanup.
+  A request made before a direct wait registers is retained. An
+  [early return](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2609) now disarms the scope timer and releases the
+  cancellation binding. Timers recheck the [actual deadline](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2545)
+  before interrupting a wait.
+- [Typed failures](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/m2211_2065_typed_throw_lookup.nv) reach the nearest
+  matching handler. A [rethrow](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/m2211_2065_rethrow_from_handler.nv)
+  skips the active handler and unrelated error types.
+- [Nested joins](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L405) can yield to an enclosing fiber and finish on a
+  single worker. A [`consume` binding](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L404) in `spawn` or `detach` takes
+  the current loop value. A detached closure that shares a [mutable local](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2648)
+  uses the same storage as the parent from the declaration onward.
+- [Network waits](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2615) initialize cancellation state before early exits
+  from accept, connect, read, write and UDP receive. A [cancelled write](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/m2211_2054_cancel_stalled_write.nv)
+  keeps its request alive until libuv finishes with it. The driver now
+  checks overdue timers on a one-second tick even when otherwise idle.
+- [Same-named types](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L1419) in different modules keep distinct generic
+  definitions and variants. Generated signatures use the declaration's
+  source file. A [local enum variant](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2638) can select between overloads
+  of equal arity. Calls to inherited protocol methods retain their return type.
+- A [nested binding](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/rebind_nested_self_init_reads_old_binding.nv)
+  reads the previous binding in its initializer. A [`with` result](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/with_trail_let_shadows_stale_name.nv)
+  uses the types of its own locals. [String literals](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/n1850_str_literal_for_bytes_param.nv)
+  can supply a byte view to imported functions. Equality for
+  [optional value records](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/n2061_option_value_record_structural_eq.nv)
+  compiles after the record type is defined.
+- [JSON serialization](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L406) escapes text in one pass and writes nested
+  values and numbers into one buffer. On the recorded 229.7 MB workload,
+  serialization time fell from 78.6 to 2.8 seconds with identical output.
+- Dev and release builds disable implicit floating-point contraction.
+  Use the explicit functions below for a single rounding.
+- The manifest reader preserves [multiline arrays in `[ffi]`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/manifest_1055_multi/nova.toml).
+  A missing closing bracket produces `W_FFI_ARRAY_UNTERMINATED`.
+  [Dependency test files](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2643) no longer enter a consumer's build.
+- On Windows, [`Command.run` and `Command.start`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2637) request hidden
+  child windows. [MSVC](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2610) accepts file-scope numeric constants
+  whose initializers refer to other constants.
 
-### Upgrading
+### Added
 
-- Read the five **Breaking** lines above. A program that relied on the
-  checker accepting a value of another type now stops with `E7301` at
-  compile time; that program read memory as the wrong type before.
-- A closure written as `fn(..) ..` that uses an effect declared only by the
-  function around it must declare the effect itself under `--strict-effects`.
-- If you check packages with `--strict-effects`, rebuild them with this
-  release before you read the diagnostics: std itself changed.
+- Import [`std.math.fma.{fma, fma32}`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/std/src/math/fma.nv) for
+  fused multiply-add with one rounding on `f64` and `f32` respectively.
+  [`StringBuilder.append(u64)`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/std/src/runtime/string_builder.nv)
+  formats the full unsigned range, including `18446744073709551615`.
+- [`W_LOCK_VERSION_DROPPED`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2605) reports the locked and selected
+  versions when the resolver cannot keep a pin. Review the change before
+  running `nova update`.
+- On Linux, set [`NOVA_DEBUG_TIMEOUT_DUMP=1`](https://github.com/nv-lang/nova/commit/4cb030be3240e2f3f8c4417e3001207af922bd75)
+  to include thread states, wait channels and available system call data
+  before the runner kills a timed-out test.
 
 ### Known issues
 
-- Cancellation inside a layer over `Net` (TLS over TCP): a CANCEL thrown
-  from a nested wait ends the body before the layer ran its own close, so a
-  graceful close of `TlsStream` is skipped. The fix is in progress; the
-  norm is the D442 amendment (row 2146).
-- A typed closure whose effect row is written empty is not checked under
-  `--strict-effects`; the strict mode is bypassed with an empty row until
-  0.1.11 (row 2149).
-- A direct sleep before cancel is accepted under some orders of events
-  (row 2050, rows 2091, 2092); the deadline timer of a scope can be cut
-  short (row 2051). The test runner keeps a negative fixture green when
-  only its first pinned error fires (row 2153).
-- A spread in a record literal whose source is a call is refused with
-  "cannot determine type for spread"; bind the call to a name first
-  (row 2154).
-- `nova build --no-field-cache` after a build of the same sources reuses the
-  cached C and the flag has no effect; set `NOVA_CACHE=0` (row 2156).
-- Norms written in the specification and not implemented yet: `while x is T`
-  outside the loop body, `TcpStream.connect_timeout` (D505), consume on the
-  fiber boundary (D503), D500 to D502.
+- A [POSIX process launch](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2644) during garbage collection can abort
+  the program. A [slice method](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2646) can resolve to an unrelated method
+  such as `Path.join`. Upgrade to [0.1.11](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.11)
+  for both fixes and for [skipped TLS cleanup](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2628) after cancellation.
+- A [channel wait](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2631) can still interrupt cleanup. The
+  [`compress` 0.2.2 tests](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2632) reported cancellation, deadline and
+  decode failures. No general workaround is known.
+- [`forbid`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2565) can miss a compile-time warning for transitive calls.
+  The runtime check [covers all failure types](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2566) for `forbid Fail[E]`
+  and [does not follow work into `blocking`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2567). Check those paths
+  directly. Use a statement if a [`forbid` value inside `with`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2568)
+  fails to compile.
+- A failed [`nova update --precise`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2606) can leave a partial lockfile.
+  Restore the previous file before retrying.
+- A [`Some` binding](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2620) in a loop inside two nested `spawn` bodies
+  can disappear from generated C. No general workaround is known.
+- A [blocking C call or file operation](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L389) can outlast its scope
+  deadline. Use an external timeout if the process must finish on time.
+- On Linux, [early return from a supervised block](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2574) can leave the
+  main thread waiting. Use an external timeout. In a separate nested-scope
+  test, [the collector](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2573) aborted after failing to deliver a signal.
+  No general workaround is known.
+- The [driver loop](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2647) missed a wake-up in one of four 40-minute
+  server runs under load on the 0.1.10 candidate. The run continued.
+  No fix was verified for this release.
+- [Thread pool startup](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L391) can delay the first file or DNS request on
+  systems where thread creation is slow. Allow for startup time in deadlines.
+- [MSVC process tests](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2611) can report `integer overflow: +` for
+  `Command.run()` or supervised timeouts. Use Clang for affected builds.
+- A literal `None` for [`on_timeout`](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2643) can cause C compilation to
+  fail. Pass a named function with the declared return type.
+- [Strict effect checking](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2631) can miss effects in typed closures
+  with an empty or omitted effect row. Check their bodies directly.
+- A [negative test](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2634) can pass when only one expected error appears.
+  Keep one expected diagnostic per file and check its location separately.
+- A call used as a [record spread](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2635) can fail to compile. Bind the
+  result to a local first. A [fixed array result](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2445) passed directly
+  to a slice parameter can produce invalid C. Copy the elements into a slice.
+- A cached build can ignore [`--no-field-cache`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2636). Set
+  `NOVA_CACHE=0` when testing that flag.
+- Oracle can miss [type narrowing inside `while x is T`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2564).
+  Check the type with `if` inside the loop.
+- Passing a [mutable handle to another fiber](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2649) with `consume`
+  can leave both fibers able to access it. Pass an independent copy.
+  Moving an owned resource between bindings can cause [duplicate cleanup](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2099).
+  Consume it through the original binding.
+- [Unhandled typed failures](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L1081) can display `<typed err>`. Inspect
+  the payload before propagation.
+- [`TcpStream.connect_timeout`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec/decisions/08-runtime.md#L9803)
+  is specified but unavailable in this version. No equivalent per-call
+  timeout is provided.
 
 ## [0.1.9] - 2026-11-28
 
-Hotfix release over 0.1.8. It fixes a runtime defect that could hang a
-program: sleeps losing their wake-up in the driver loop, seen as a stalled
-test run or an exit that never finishes. It also bounds the pre-exit drain:
-a hung exit now ends with a diagnostic instead of waiting forever. Oracle
-compiles to C and then to a native binary; there is no interpreter. This is
-an early alpha: the language surface and APIs may change, and compatibility
-is not guaranteed.
-
-### Fixed
-
-Runtime:
-
-- **Breaking:** the pre-exit drain waited forever for orphan fibers that
-  could not be cancelled or woken. It now gives up after 60 seconds without
-  progress: the runtime prints a line to stderr, writes a final state dump,
-  and exits with code 70 (`EX_SOFTWARE`). A hung exit now ends with code 70
-  after about a minute instead of hanging. Set
-  `NOVA_ORPHAN_DRAIN_GIVEUP_SECS=0` to restore the previous unbounded wait
-  (row 2046).
-- A sleep could lose its wake-up in the driver loop: the timer was armed and
-  overdue, but the driver thread kept sleeping in `epoll_pwait` and never
-  fired it, so a `supervised` scope or a test run stalled mid-way, and
-  detached fibers sleeping the same way made the pre-exit drain wait forever
-  (row 2046). The driver now kicks itself awake after each job drain, and a
-  watchdog warns when a timer stays overdue for more than 5 seconds inside a
-  poll.
+Oracle 0.1.9 (alpha) limits how long a program waits at shutdown when
+detached fibers stop finishing. It also reports overdue sleep timers and
+rebuilds stale garbage collector libraries on Windows.
 
 ### Upgrading
 
-- If your tooling kills hung processes itself, teach it that exit code 70
-  from a Nova program now means "pre-exit drain gave up; a state dump and a
-  stderr line were produced" and is distinct from test failures. To keep the
-  old unbounded wait, set `NOVA_ORPHAN_DRAIN_GIVEUP_SECS=0`.
+- If your process supervisor sees exit code 70, check stderr for
+  `nova: pre-exit orphan drain` and save the following runtime dump.
+  A test can finish its assertions and still fail during shutdown.
+- Set `NOVA_ORPHAN_DRAIN_GIVEUP_SECS` to a positive number of seconds
+  to adjust the wait. Set it to `0` to restore the previous unbounded
+  wait. Changing `NOVA_ORPHAN_DRAIN_GRACE_SECS` or
+  `NOVA_WATCHDOG_DUMP_SECS` alone does not disable the exit limit.
+
+### Fixed
+
+- **Breaking:** During [shutdown](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/compiler-codegen/nova_rt/fibers.h#L3287-L3315),
+  once local work has finished, the runtime checks how many detached
+  fibers remain on other workers. If that count stays nonzero and
+  unchanged for 60 seconds by default, the runtime prints the count
+  and a [state dump](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/compiler-codegen/nova_rt/runtime.c#L324-L339)
+  to stderr and exits with code 70 (`EX_SOFTWARE`). A change in the count
+  restarts the timer. The [shutdown tests](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/spec_tests/conformance/standalone/p2046_orphan_drain_giveup.nv)
+  cover a blocked C call and [normal completion with the limit disabled](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/spec_tests/conformance/standalone/p2046_orphan_drain_giveup_disabled.nv). This limit applies only to detached fibers.
+  Structured children of `main` retain their existing join behavior.
+- After processing queued jobs on return from `uv_run`, the
+  [driver](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/compiler-codegen/nova_rt/driver.c#L207-L220) signals its
+  event loop so the next poll recalculates its timeout. A
+  [follow-up investigation](https://github.com/nv-lang/nova/commit/e304057d2f42e0cfbfcfc9d2ddbc48ba90dfb0ed)
+  traced the reported mid-run stall to slow JSON serialization. The
+  original diagnosis of a lost wake-up came from comparing a paused
+  process clock with a running clock. The [JSON optimization](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10)
+  shipped in 0.1.10.
+- On Windows, the [local fallback build](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/nova-driver-support/src/native_runtime.rs#L911-L918)
+  of the Boehm collector now includes `ALL_INTERIOR_POINTERS` and
+  `NO_EXECUTE_PERMISSION`, matching the packaged collector for those
+  settings. The compiler [checks the build options](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/nova-driver-support/src/native_runtime.rs#L513-L550)
+  in `gc-build.defines` before reusing `gc.lib`. A missing or mismatched
+  file triggers a rebuild, so the first local build after upgrading
+  can take longer. The packaged library requires no manual changes.
+
+### Added
+
+- The [driver](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/compiler-codegen/nova_rt/driver.c#L291-L313) warns on
+  stderr when the earliest armed sleep timer is more than five seconds
+  overdue. The warning includes the deadline, current time, delay and
+  timer count. It appears at most once every five seconds. The check runs
+  on the driver thread between polls, so it cannot report a stall while
+  that thread remains blocked in a poll.
 
 ### Known issues
 
-- Detach followed by `consume` inside a `while` loop miscompiles into a
-  runaway loop. Do not combine `detach` with `consume` in a loop body until
-  this is fixed (row 2047).
-- Calling a `mut` method on a `ro` parameter compiles but silently does
-  nothing: the mutation is lost without a diagnostic. Declare the parameter
-  `mut` (row 2040).
-- A `parallel for` in the same `supervised` scope as an infinite `spawn`
-  monitor can starve: none of its fibers start. Start the workers with an
-  explicit `spawn` in a loop instead (row 2041).
-- A punned consume field in a record literal (`Sess { g }`) does not move
-  ownership: the local's `@cleanup` still runs at scope exit even though the
-  value is stored in the struct, releasing the resource early. Move the
-  value through a function with a consume parameter instead. Whether the pun
-  should move is an open spec question (row 2039).
-- A fixed array is not accepted where a slice is expected, also when a
-  function returns `[N]T` and the result is passed straight to a `[]T`
-  parameter; the compiler refuses with `E7301`. Copy the elements into a new
-  slice (row 1983, conversion half open).
-- A name re-bound inside a block by an initializer that reads the same name
-  gets a zeroed value instead of the old one: with `ro x = 7` outside,
-  `ro x = x + 1` inside the block gives 1, not 8. Use a new name (row 2018).
-- The `on_child_fail` handler of a supervisor receives an empty failure
-  message when a child fails. Do not read the message there (row 2019).
-- A `libs` array in the `[ffi]` section of `nova.toml` is ignored when it is
-  written on several lines; the build fails with `undefined symbol` without
-  naming the library. Write the array on one line (row 1055).
-- A user type whose name equals an internal type of the standard library
-  (for example `Slot`) breaks the build of the standard library itself, and
-  the errors point into its files. Rename the type (row 1030).
-- `nova test --filter <name>` that selects no test prints `PASS: 0 FAIL: 0`
-  and exits with code 0. Check the count in the summary (row 1040).
-- Function types are still compared permissively in some places (closure
-  literal, `never` tail, generic parameter, erased piece): the build fails
-  later in the generated C (rows 1915-1918).
-- A file operation, a blocking C call, or a direct `extern "C"` call that
-  outlives the time limit of its `supervised` scope cannot be interrupted,
-  and later waits of the same scope are unbounded. Keep such calls shorter
-  than the limit, or run them in their own scope (row 2031).
-- Tests that measure time can fail or time out under machine load; not seen
-  in 300 runs after the 0.1.7 collector fix, early timer wake-up not ruled
-  out (row 2026).
-- Twelve tests of the release source fail on Windows with the Clang
-  toolchain, and `p1418_exit_process_immediate` does not compile with MSVC
-  (`C2099`); observations carried from 0.1.7, not re-measured since.
+- A [detached fiber waiting in a nested scope](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L404) can miss shutdown
+  cancellation. Stop long-lived tasks explicitly before leaving `main`.
+  A [blocking C call or file operation](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L389) can also outlast a supervised
+  deadline and leave later waits unbounded. Isolate it in a separate scope.
+- On POSIX, starting a [child process during garbage collection](https://github.com/nv-lang/nova/blob/e8b54a7586b7ae6224b5a773ffd02ce6220e2c2e/docs/plans/221.1-bug-sweep.md#L2644)
+  can abort the program. [Oracle 0.1.11](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.11)
+  fixes this race.
+- [`detach consume`](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L403) with a mutable loop counter can leave the
+  parent loop running indefinitely. Avoid moving the counter into a
+  detached task. A [value-producing `parallel for`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv)
+  at the end of `supervised` runs after children join. If a child runs
+  forever, the loop never starts. Use a statement loop with explicit
+  `spawn` calls to start the work before the join.
+- A [mutating method](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/neg/r2040_ro_field_mut_method_chain_neg.nv)
+  can bypass a read-only field on a mutable receiver. Use a writable
+  field when mutation is intended. Calling the same method directly on a
+  read-only parameter already produces `E_PARAM_NOT_MUT`.
+- Initializing a [`consume` field](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L399) with shorthand such as
+  `Sess { g }` can leave cleanup active on the local binding and release
+  the resource too early. Transfer it through a consuming parameter.
+- A [fixed array](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L2443) passed to a slice parameter can produce `E7301`.
+  Copy the elements into a slice. A [shadowing initializer](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L2540) such
+  as `ro x = x + 1` can read zero instead of the outer value. Use a
+  different name.
+- In [`on_child_fail`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2660),
+  reading `err.byte_len()` inside `while err is str` can return zero
+  even when the child supplied a message. Narrow with `if err is str`
+  before reading it.
+- A [multiline array in `[ffi]`](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L1442) can be ignored, causing missing
+  symbols at link time. Keep each array on one line. A [type name](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L1417)
+  such as `Slot` can conflict with a private standard library type.
+  Rename the user type.
+- [Callback checks](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L2307) can miss incompatible protocol parameters.
+  Match signatures explicitly. [`forbid`](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L2308) and
+  [`--strict-effects`](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L2309) can miss effects of indirect calls.
+  Review callback bodies directly. If [`Time.now()`](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L2310) produces
+  an unknown return type error, import `std.time.duration`.
+- [`nova test --filter`](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L1427) can exit successfully with zero tests.
+  Check the summary count. [Timing tests](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L384) can fail under heavy
+  load. Repeat them on an idle host.
+- The [Windows test report](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/CHANGELOG.md#L333-L347) lists twelve
+  Clang failures observed on 0.1.7. They were not remeasured for 0.1.9.
+  MSVC can reject `p1418_exit_process_immediate` with `C2099`. Use Clang
+  for that test.
 
 ## [0.1.8] - 2026-11-27
 
-Hotfix release over 0.1.7. It fixes the two regressions of 0.1.7: unbounded
-garbage-collector heap growth on Windows, and a process cleanup that could
-kill the caller's own process group on Linux. Oracle compiles to C and then
-to a native binary; there is no interpreter. This is an early alpha: the
-language surface and APIs may change, and compatibility is not guaranteed.
+Oracle 0.1.8 (alpha) fixes runaway heap growth on Windows and prevents
+a cancelled process launch from terminating the caller's process group
+on Linux. Rebuild applications with the 0.1.8 runtime to pick up both fixes.
 
 ### Fixed
 
-Runtime:
+- On Windows, the collector could retain unreachable objects when a
+  worker switched from its native stack to a fiber stack. This affected
+  both incremental and full collections. In one [0.1.7 incident](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L394),
+  the heap reserved about 93 GB of virtual address space in roughly
+  eight minutes before the program ran out of memory.
+  The runtime now [registers native stacks](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/fiber_arena_win.c#L705-L752)
+  for workers and the event loop thread, including workers that have
+  yet to create their first fiber. It [scans those ranges](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/fiber_arena_win.c#L263-L291)
+  alongside the main stack and fiber arenas. This preserves roots on
+  threads without fibers while avoiding an extra scan by
+  `GC_push_all_stacks`. The Linux collector path is unchanged.
 
-- On Windows, a long-running program could grow its GC heap without bound
-  and die with `nova: out of memory` within minutes while free RAM remained
-  (a hub process reached a 93 GB heap in 8 minutes). The 0.1.7 fix for
-  premature collection had chained `GC_push_all_stacks`; a worker thread
-  whose stack pointer had moved onto a fiber stack made the collector push
-  whole native stacks with stale words, retaining garbage on every mark
-  increment. The runtime now registers native worker stack ranges itself and
-  no longer chains the default stack push. Linux was not affected
-  (row 2036).
-- Cancelling a spawned process could kill the caller's entire process group
-  on Linux: the runtime armed its kill callback before the child existed,
-  and a cancel that landed in that window called `kill(0, SIGKILL)`, which
-  signals the caller's own group and killed the test process or service
-  itself. All kill paths now check the pid, and a cancel that arrives during
-  spawn is applied right after it, so cancellation semantics are unchanged
-  (row 2038).
+  In the [Windows Clang test](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/repro/gc-2036-push-stacks/README.md#L18-L36)
+  with 200 fibers and `NOVA_MAXPROCS=8`, the old incremental collector
+  setup reached 42.8 GB in 80 seconds. With the fix, the heap stayed
+  at about 45 MB over six minutes. A separate [stress test](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/repro/gc-2036-push-stacks/README.md#L37-L50)
+  for premature collection completed all 320 runs with the fix.
+- On Linux, cancellation could arrive during [`Command.run()`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/process.c#L115-L125)
+  before the operating system assigned a child PID. The runtime could
+  then signal the caller's entire process group. It now [defers cancellation](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/process.c#L243-L251)
+  until launch succeeds and the child has a positive PID. A failed
+  launch sends no signal to the caller's group.
+- On POSIX, [process cleanup](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/process.c#L655-L704)
+  skips signals when the child ID is missing or invalid. If the child
+  group has already disappeared, cleanup stops escalating. The
+  [pseudoterminal exit handler](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/compiler-codegen/nova_rt/process.c#L1651-L1664)
+  also skips `waitpid` until it has a valid PID, so it cannot collect
+  another child's exit status by mistake.
 
 ### Known issues
 
-- Calling a `mut` method on a `ro` parameter compiles but silently does
-  nothing: the mutation is lost without a diagnostic. Declare the parameter
-  `mut` (row 2040).
-- A `parallel for` in the same `supervised` scope as an infinite `spawn`
-  monitor can starve: none of its fibers start. Start the workers with an
-  explicit `spawn` in a loop instead (row 2041).
-- A punned consume field in a record literal (`Sess { g }`) does not move
-  ownership: the local's `@cleanup` still runs at scope exit even though the
-  value is stored in the struct, releasing the resource early. Move the
-  value through a function with a consume parameter instead. Whether the pun
-  should move is an open spec question (row 2039).
-- A fixed array is not accepted where a slice is expected, also when a
-  function returns `[N]T` and the result is passed straight to a `[]T`
-  parameter; the compiler refuses with `E7301`. Copy the elements into a new
-  slice (row 1983, conversion half open).
-- A name re-bound inside a block by an initializer that reads the same name
-  gets a zeroed value instead of the old one: with `ro x = 7` outside,
-  `ro x = x + 1` inside the block gives 1, not 8. Use a new name (row 2018).
-- The `on_child_fail` handler of a supervisor receives an empty failure
-  message when a child fails. Do not read the message there (row 2019).
-- A `libs` array in the `[ffi]` section of `nova.toml` is ignored when it is
-  written on several lines; the build fails with `undefined symbol` without
-  naming the library. Write the array on one line (row 1055).
-- A user type whose name equals an internal type of the standard library
-  (for example `Slot`) breaks the build of the standard library itself, and
-  the errors point into its files. Rename the type (row 1030).
-- `nova test --filter <name>` that selects no test prints `PASS: 0 FAIL: 0`
-  and exits with code 0. Check the count in the summary (row 1040).
-- Function types are still compared permissively in some places (closure
-  literal, `never` tail, generic parameter, erased piece): the build fails
-  later in the generated C (rows 1915-1918).
-- A file operation, a blocking C call, or a direct `extern "C"` call that
-  outlives the time limit of its `supervised` scope cannot be interrupted,
-  and later waits of the same scope are unbounded. Keep such calls shorter
-  than the limit, or run them in their own scope (row 2031).
-- Tests that measure time can fail or time out under machine load; not seen
-  in 300 runs after the 0.1.7 collector fix, early timer wake-up not ruled
-  out (row 2026).
-- Twelve tests of the release source fail on Windows with the Clang
-  toolchain, and `p1418_exit_process_immediate` does not compile with MSVC
-  (`C2099`); observations carried from 0.1.7, not re-measured on 0.1.8.
+- Shutdown can [wait indefinitely](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L404) for a detached fiber blocked
+  inside a nested scope. Stop long-lived tasks before leaving `main`
+  or set an external timeout. [Oracle 0.1.9](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.9)
+  adds a limit for stalled shutdowns.
+- A [blocking C call or file operation](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L389) can outlast a supervised
+  deadline and leave later waits unbounded. A direct `extern "C"` call
+  also occupies its worker. Keep these calls short or isolate them in
+  a separate scope.
+- On Windows, a [local collector build](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L393) can reuse an outdated
+  `gc.lib` after build options change. Use the packaged library through
+  `setup-env.ps1`. Oracle 0.1.9 checks the cached build options.
+- [`detach consume`](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L403) with a mutable loop counter can leave the
+  parent loop running indefinitely. Avoid moving the counter into a
+  detached task. A [value-producing `parallel for`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/standalone/supervised_trailing_parfor_placement.nv)
+  at the end of `supervised` runs after children join. If a child runs
+  forever, the loop never starts. Use a statement loop with explicit
+  `spawn` calls to start the work before the join.
+- A [mutating method](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/spec_tests/conformance/neg/r2040_ro_field_mut_method_chain_neg.nv)
+  can bypass a read-only field on a mutable receiver. Use a writable
+  field when mutation is intended. Calling the same method directly on a
+  read-only parameter already produces `E_PARAM_NOT_MUT`.
+- Initializing a [`consume` field](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L399) with shorthand such as
+  `Sess { g }` can leave cleanup active on the local binding and release
+  the resource too early. Transfer it through a consuming parameter.
+- A [fixed array](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2438) passed to a slice parameter can produce `E7301`.
+  Copy the elements into a slice. A [shadowing initializer](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2535) such
+  as `ro x = x + 1` can read zero instead of the outer value. Use a
+  different name.
+- In [`on_child_fail`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2660),
+  reading `err.byte_len()` inside `while err is str` can return zero
+  even when the child supplied a message. Narrow with `if err is str`
+  before reading it.
+- A [multiline array in `[ffi]`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L1437) can be ignored, causing missing
+  symbols at link time. Keep each array on one line. A [type name](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L1412)
+  such as `Slot` can conflict with a private standard library type.
+  Rename the user type.
+- [Callback checks](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2302) can miss incompatible protocol parameters.
+  Use concrete parameter types and match signatures explicitly. [`forbid`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2303) and
+  [`--strict-effects`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2304) can miss effects of indirect calls.
+  This version has no runtime barrier for forbidden effects.
+  Review callback bodies directly. If [`Time.now()`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L2305) produces
+  an unknown return type error, import `std.time.duration`.
+- [`nova test --filter`](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L1422) can exit successfully with zero tests.
+  Check the summary count. [Timing tests](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L384) can fail under heavy
+  load. Repeat them on an idle host.
+- The [Windows test report](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/CHANGELOG.md#L220-L234) lists twelve
+  Clang failures observed on 0.1.7. They were not remeasured for 0.1.8.
+  MSVC can reject `p1418_exit_process_immediate` with `C2099`. Use Clang
+  for that test.
 
 ## [0.1.7] - 2026-11-26
 
-Patch release over 0.1.6. It fixes lost wake-ups, premature garbage collection
-and connection resets in the runtime, and closes the remaining holes in
-function-type checking. Oracle compiles to C and then to a native binary; there
-is no interpreter. This is an early alpha: the language surface and APIs may
-change, and compatibility is not guaranteed.
+Oracle 0.1.7 (alpha) fixes missed wake-ups and early timeouts and
+tightens checks on function values. **Use [0.1.8 or later](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.8)**
+to avoid two regressions confirmed after publication.
 
-This is the first release recorded in this file. Releases up to 0.1.6 are
-described in their own notes, [0.1.6](docs/dev/oracle-release-notes-v0.1.6.md),
-[0.1.5](docs/dev/oracle-release-notes-v0.1.5.md) and
-[0.1.0](docs/dev/oracle-release-notes-v0.1.0.md), and on the release pages;
-those entries are not rewritten.
+> **Update of 2026-11-28.** On Windows, [unbounded heap growth](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L394)
+> can exhaust memory within minutes. On Linux, [cancelling a child
+> process during launch](https://github.com/nv-lang/nova/blob/dfea0dfd352c6a0e2a0d312606c9c553e8166425/docs/plans/221.1-bug-sweep.md#L398) can terminate the caller's entire
+> process group. Rebuild affected programs with the corrected runtime.
+
+### Upgrading
+
+- Replace absolute imports that name individual files with imports of
+  their declared modules. For example, change `import std.os.proc`
+  to `import std.os`.
+- Check callback signatures against the expected function type. Use a
+  protocol that supplies every required method. Match the method's
+  parameter types, return type and receiver mode. Check that the supplied
+  function declares every effect required by the expected type.
+- Review zero-argument closures passed to `spawn`. Their bodies now run,
+  including any side effects. Synchronize access to shared mutable captures.
+- Finish essential work before leaving `main`. To restore the previous
+  cancellation schedule for detached tasks, set `NOVA_ORPHAN_EARLY_CANCEL_MS=0`.
+- Remove the obsolete switches below from launch scripts. For a state
+  dump during a long wait, use `NOVA_WATCHDOG_DUMP_SECS`. Zero disables
+  that dump.
 
 ### Removed
 
-- The opt-in runtime diagnostic switches no longer exist, and setting them has
-  no effect: `NOVA_DIAG_791`, `NOVA_DIAG_656`, `NOVA_DIAG_M456`,
-  `NOVA_DIAG_P259`, `NOVA_DIAG_P259_DL`, `NOVA_DIAG_ITEM19_R3`,
-  `NOVA_DIAG_DEADLINE_OVERRUN`, `NOVA_TRACE_BUSY_YIELD_SLEEP`,
-  `NOVA_GC_PAUSE_DIAG`, `NOVA_GC_SLOT_PROBE`, `NOVA_TIMER_METRICS`,
-  `NOVA_WATCHDOG_WORKER` and `NOVA_SPAWN_POOL_DIAG`. The hang detector stays:
-  when a wait is too long, the runtime dumps its state once. The delay is set
-  with `NOVA_WATCHDOG_DUMP_SECS` (`0` turns the dump off).
+- **Breaking:** The runtime ignores these diagnostic switches.
+
+  `NOVA_DIAG_791`, `NOVA_DIAG_656`, `NOVA_DIAG_M456`, `NOVA_DIAG_P259`,
+  `NOVA_DIAG_P259_DL`, `NOVA_DIAG_ITEM19_R3`, `NOVA_DIAG_DEADLINE_OVERRUN`,
+  `NOVA_TRACE_BUSY_YIELD_SLEEP`, `NOVA_GC_PAUSE_DIAG`, `NOVA_GC_SLOT_PROBE`,
+  `NOVA_TIMER_METRICS`, `NOVA_WATCHDOG_WORKER` and `NOVA_SPAWN_POOL_DIAG`.
+
+### Changed
+
+- **Breaking:** At shutdown, the runtime now makes an [early cancellation
+  request](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/compiler-codegen/nova_rt/fibers.h#L3232-L3251) after one
+  second if detached fibers are still running on other workers.
+  `NOVA_ORPHAN_EARLY_CANCEL_MS` sets this delay in milliseconds. Zero
+  disables the early request. The [periodic retry](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/compiler-codegen/nova_rt/fibers.h#L3286-L3303)
+  still defaults to ten seconds without a change in the pending count.
+  Setting `NOVA_ORPHAN_DRAIN_GRACE_SECS=0` disables both requests.
+  Neither interval sets a hard exit deadline.
 
 ### Fixed
 
-Runtime:
+#### Compiler
 
-- A fiber waiting on a channel, a timer or `select` could sleep forever. This
-  happened when the wake-up arrived at the moment the fiber was committing to
-  park, and also when a `select` arm or a file operation completed at that
-  moment. Wake-ups now survive the park, and completion is checked again before
-  the fiber sleeps.
-- One-shot relative timers of the runtime were counted from the event loop's
-  cached clock, which is refreshed once per loop iteration, and so fired early
-  by the age of the cache. For example, a `supervised(timeout:)` over a
-  stalled write, entered after a sleep on the same thread, interrupted the
-  write after 0–2 ms under a 200 ms timeout. Every such timer is now armed
-  from the current time. In one conformance fixture the interruption came 8
-  of 8 runs too early before the fix and 5 of 5 runs on time after it.
-- The time limit of a `supervised(timeout:)` or `supervised(deadline:)` scope
-  could miss its moment and never come again. The limit was checked once, and
-  if at that moment the fiber was inside an operation that cannot be
-  interrupted, the check was lost; every later wait of the same scope then ran
-  without a limit. This happened when a name lookup (`resolve`) took longer
-  than the limit, which is common under CPU load: a read or write that followed
-  could hang forever or return long after the limit. A name lookup (`resolve`)
-  can now be interrupted: when the limit fires while the fiber waits for a
-  lookup, the lookup returns an error at once and the late answer is discarded.
-  In one conformance fixture the lookup hung in 4 of 4 runs before the fix and
-  finished in 6 of 6 runs after it. An operation that is already running in
-  the thread pool — a file operation or a blocking C call — still cannot be
-  interrupted and still outlasts the limit; see Known issues.
-- On Windows, the garbage collector did not scan the native stack of a thread
-  that has no fiber arena yet: the driver thread, and a worker before its first
-  fiber. An object kept alive only by such a stack could be freed while still
-  in use, which showed as a crash under load. Proved on a C harness that drives
-  the collector directly: the finalizer of such an object ran early in 60 of 60
-  runs before the fix and in 0 of 60 runs after it.
-- A thread is now de-registered from the collector only after its own
-  registration succeeded. Before, a thread that the collector had registered
-  implicitly was de-registered anyway, which the collector's contract forbids.
-  This could only occur for such an implicitly registered thread, and none of
-  the runtime's threads are registered that way, so no released program reached
-  it. On a second C harness that creates such a thread on purpose, the build
-  without the check crashed in 10 of 10 runs.
-- A program with nested `supervised` scopes could hang at exit: fibers parked
-  in an inner scope were not cancelled on the way out.
-- On Windows, closing a TCP stream while unread data was still arriving made
-  the system reset the connection, and the peer lost the answer it was waiting
-  for (`connection reset by peer`). Streams are now shut down and drained
-  before they close. In one conformance fixture run 396 times, the reset
-  happened 11 times before the fix and never after it.
-- A fiber resumed while one of its sleeps was being closed could release state
-  that the timer callback was still reading.
-- The pipe of a closed child process, kept alive by a reference in the program,
-  could hit a different child process on a late close, through a recycled
-  handle address.
+- **Breaking:** An absolute import naming a file inside a module now
+  produces [`E_IMPORT_PATH_NOT_MODULE`](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec_tests/conformance/neg/import_path_not_module_neg.nv)
+  at the import line. The diagnostic names the module to import.
+- **Breaking:** The compiler rejects more incompatible function values
+  under [D497](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec/decisions/02-types.md#L20890-L20968). A callback
+  cannot require methods that the caller's protocol does not guarantee.
+  The check follows embedded protocols and compares receiver modes
+  including `mut` and `consume`.
 
-Compiler:
+  | Mismatch | Diagnostic |
+  |---|---|
+  | Method parameter or result | `E_FN_PROTO_METHOD_PARAM_MISMATCH`, `E_FN_PROTO_METHOD_RETURN_MISMATCH` |
+  | Receiver mode | `E_FN_PROTO_METHOD_MUT_MISMATCH` |
+  | Concrete type required where only a protocol is guaranteed | `E_FN_PROTO_SLOT_CONCRETE_DEMAND` |
+  | Required function or protocol method effect missing | `E_FN_EFFECT_ROW_MISSING`, `E_FN_PROTO_METHOD_EFFECT_MISSING` |
 
-- A function value was accepted for a slot whose protocol-typed parameters or
-  effect rows did not match, and the mismatch only showed at run time (for
-  example a `fn(mut ActEnv, …)` value in a `fn(ReadEnv, …)` slot). Such
-  mismatches are now refused: `E_FN_PROTO_METHOD_PARAM_MISMATCH`,
-  `E_FN_PROTO_METHOD_RETURN_MISMATCH`, `E_FN_PROTO_METHOD_MUT_MISMATCH`,
-  `E_FN_PROTO_SLOT_CONCRETE_DEMAND`, `E_FN_EFFECT_ROW_MISSING` and
-  `E_FN_PROTO_METHOD_EFFECT_MISSING`
-  ([specification, D497](spec/decisions/02-types.md#d497)). A program that
-  compiled only because of this hole is now rejected.
-- `(h.f)()` now calls the function when the field `f` has an alias or a newtype
-  over a function type as its type. Before, the build failed in the generated C
-  or the call went to a wrong address. This holds for heap records and for
-  value records.
-- An array literal used directly as the payload of a sum variant was read back
-  as raw bytes when the element type differed: `Bytes([1, 2, 3])` of bytes came
-  back as `1 0 0`. The elements are now converted one by one.
-- `spawn(|| …)` built and exited with code 0 but never ran the body. A closure
-  inside `spawn` that captured a variable broke the C build, and a captured
-  mutable variable was copied instead of shared.
-- A name re-bound inside a nested block (`if`, a loop or a `match` arm) to a
-  value of another type broke the build after the block, where the outer
-  binding is used again. The outer binding keeps its type again.
+  An [empty function type effect row](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec_tests/conformance/neg/fn_effect_row_neg.nv)
+  imposes no minimum. Some closure and generic cases remain unchecked.
+- **Breaking:** [`spawn`](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2446) invokes zero-argument function values
+  and literal closures it previously discarded. Closures inside a spawned
+  body can capture outer values. [Mutable captures](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec_tests/conformance/standalone/spawn_closure_capture_mut_pos.nv)
+  share storage with the caller.
+- Calling `(h.f)()` works when a field's type is an alias or a newtype
+  over a function type, in [heap records](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec_tests/conformance/standalone/alias_fn_field_call_pos.nv)
+  and [value records](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec_tests/conformance/standalone/value_record_newtype_fn_field_call_pos.nv).
+- Array literals passed directly to [sum constructors](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2306) convert
+  each element to the payload type. A byte payload constructed from
+  `[1, 2, 3]` retains all three values.
+- [Shadowing](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2447) a binding with a different type in a branch,
+  loop or match arm preserves the outer type when the block ends.
 
-Tools:
+#### Runtime
 
-- A test killed by a timeout in `nova test` now dies together with its child
-  processes, and the wait after the kill is bounded. Before, the descendants
-  survived and a run could hang.
+- A [wake-up](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L381) arriving as a fiber suspends is no longer lost.
+  [Multi-arm selects and file operations](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec_tests/conformance/standalone/park_predicates_complete.nv)
+  recheck completion before sleeping. [Sleep callbacks](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L382) no longer
+  access state on a released fiber stack.
+- [One-shot timers](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L388) use the current clock when armed. Previously,
+  after a sleep, a stalled write with a 200 ms timeout could be interrupted
+  in as little as 0–2 ms.
+- A [supervised deadline](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec_tests/conformance/standalone/deadline_interrupts_lookup.nv) can interrupt
+  the wait for DNS resolution. The caller receives an error immediately.
+  The system lookup can finish later and the runtime discards its answer.
+- Shutdown cancellation reaches [nested supervised scopes](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec_tests/conformance/standalone/item19_nested_scopes_exit.nv)
+  and wakes [waiters](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec_tests/conformance/standalone/item19_sync_primitives_exit.nv) on mutexes,
+  condition variables, semaphores, countdown latches, wait groups,
+  barriers, reader-writer locks and `Once`.
+- [TCP close](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/compiler-codegen/nova_rt/net.c#L1404-L1495) flushes
+  queued writes and drains incoming data until EOF, a 1 MiB limit or a
+  300 ms timer. This reduces connection resets that could discard a
+  response on Windows. The original Windows test recorded 11 resets
+  in 396 runs before the change and none in 396 runs afterwards.
+- Under Boehm GC, references to a [closed process pipe](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/compiler-codegen/nova_rt/process.c)
+  keep its identity alive. Closing an old reference cannot close a new
+  pipe allocated at the same address.
+- On Windows, the collector now scans [native stacks](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L385) of runtime
+  threads without a fiber arena. A C test observed premature finalization
+  in 60 of 60 runs before the change and zero of 60 after it. The scan
+  also introduced the heap growth described above.
+- The runtime [unregisters a thread](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L386) only if it registered that
+  thread explicitly. This avoids unregistering threads already known to
+  the collector.
+
+#### Tools
+
+- On timeout, [`nova test`](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/nova-driver-support/src/process.rs#L5-L81)
+  targets the test's process group on Unix and uses `taskkill /T /F`
+  on Windows. After termination it waits up to five seconds to reap
+  the direct child.
+- On Windows, [local fallback builds](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/nova-driver-support/src/native_runtime.rs#L915-L924)
+  of the Boehm collector enable `LARGE_CONFIG` and `NO_MSGBOX_ON_ERROR`.
+  This raises the heap section limit and prevents a fatal error dialog
+  from blocking unattended builds.
 
 ### Known issues
 
-Each item names the [defect registry](docs/plans/221.1-bug-sweep.md) row that
-tracks it.
+- The Windows heap growth and Linux process cancellation regressions
+  described above are [fixed in 0.1.8](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.8).
+- An [early return](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L390) can leave a supervised deadline timer active
+  or a cancellation token bound. Let the block finish before returning.
+  [Thread pool initialization](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L391) can delay the first DNS or file
+  request. Allow for startup time when setting deadlines.
+- A [blocking file or C operation](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L389) can outlast the deadline and
+  leave later waits in the same scope unbounded. A direct `extern "C"`
+  call also occupies the worker. Isolate blocking work in its own scope.
+- A [detached task](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L404) can still hang at shutdown in a nested join.
+  Stop long-lived tasks explicitly. Moving a mutable loop counter into
+  [`detach consume`](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/docs/plans/221.1-bug-sweep.md#L403) can leave the loop running indefinitely.
+  Avoid moving the counter into the task.
+- A [slice `join`](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L392) can resolve to `Path.join`. Import `std.text`
+  explicitly. If the conflict persists, use [0.1.11](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.11).
+- [D496](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/spec/decisions/02-types.md#L20866-L20889) specifies opt-in
+  wrapping of typed values in sum variants. The compiler does not yet
+  implement that rule. Construct the variant explicitly.
+- [Callback checking](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2294) still has gaps for closure literals,
+  `never` results, generic parameters and erased types. Use concrete
+  signatures. In [`Result.flat_map_err`](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2526), explicitly return the
+  expected `Result` even if a plain value passes checking.
+- A call to an [inherited protocol method](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2455) can fail during C
+  generation. Use a direct method declaration where possible.
+- A [single-line assignment in a match arm](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2431) can produce
+  `E_MATCH_ARM_SEP_MISSING`. Put braces around the assignment.
+- A [fixed array](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2430) passed to a slice parameter can produce `E7301`.
+  Copy the elements into a slice. A [shadowing initializer](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2527) such
+  as `ro x = x + 1` can read zero instead of the outer value. Use a
+  different name.
+- In [`on_child_fail`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2660),
+  reading `err.byte_len()` inside `while err is str` can return zero
+  even when the child supplied a message. Narrow with `if err is str`
+  before reading it.
+- A [multiline array in `[ffi]`](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L1429) can be ignored, causing missing
+  symbols at link time. Keep each array on one line. A [type name](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L1404)
+  such as `Slot` can conflict with a private standard library type.
+  Rename the user type.
+- [`forbid`](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2295) and
+  [`--strict-effects`](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2296) can miss effects of indirect calls.
+  This version has no runtime barrier for forbidden effects.
+  Review callback bodies directly. If [`Time.now()`](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L2297) produces
+  an unknown return type error, import `std.time.duration`.
+- [`nova test --filter`](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L1414) can exit successfully with zero tests.
+  Check the summary count. [Timing tests](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/docs/plans/221.1-bug-sweep.md#L384) can fail under heavy
+  load. Repeat them on an idle host.
+- The [Windows report](https://github.com/nv-lang/nova/blob/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3/CHANGELOG.md#L177-L191) lists twelve Clang
+  test failures with no general workaround. MSVC rejects
+  `p1418_exit_process_immediate` with `C2099`. Use Clang for that test.
 
-- A fixed array is not accepted where a slice is expected, also when a function
-  returns `[N]T` and the result is passed straight to a `[]T` parameter. The
-  compiler refuses with `E7301`. Copy the elements into a new slice (row 1983).
-- Function types are still compared permissively in some places. A closure
-  literal, a `never` tail, a generic type parameter or an erased `any` piece of
-  a function type is not checked against the slot. For example, a closure whose
-  parameter type differs from the slot's is not refused by the compiler, and
-  the build fails later in the generated C
-  ([specification, D497](spec/decisions/02-types.md#d497), item 7). Annotate
-  such values with concrete types (row 1915).
-- `forbid … { … }` does not stop a call through a function value and has no
-  run-time barrier, so a forbidden effect can run inside the block
-  (row 1916). Do not rely on `forbid` as an enforcement boundary.
-- `--strict-effects` does not report a method call on a value when the method
-  has effects that the caller does not declare, nor a function value with extra
-  effects passed into a slot (row 1917).
-- `Time.now()` without `import std.time.duration`: `nova check` passes, and
-  `nova build` stops with an internal compiler error (`E_CODEGEN_TYPE_UNKNOWN`)
-  that names the missing import. Add the import (row 1918).
-- A user type whose name equals an internal type of the standard library (for
-  example `Slot`) breaks the build of the standard library itself, and the
-  errors point into its files. Rename the type (row 1030).
-- A name re-bound inside a block by an initializer that reads the same name
-  gets a zeroed value instead of the old one: with `ro x = 7` outside,
-  `ro x = x + 1` inside the block gives 1, not 8. Use a new name (row 2018).
-- The `on_child_fail` handler of a supervisor receives an empty failure
-  message when a child fails. Do not read the message there (row 2019).
-- A `libs` array in the `[ffi]` section of `nova.toml` is ignored when it is
-  written on several lines. The build then fails with `undefined symbol` and
-  does not mention the library. Write the array on one line (row 1055).
-- A file operation or a blocking C call that is already running cannot be
-  interrupted. If it outlasts the time limit of its `supervised` scope, the
-  fiber waits for it to finish, and a later read or write in the same scope is
-  then not interrupted by that limit either (row 2031). The same applies to a
-  direct `extern "C"` call — one not marked `#blocking`, such as a blocking
-  TLS handshake or record read/write: it runs synchronously on the scheduler
-  worker and has no interrupt path at all; while it runs, its worker is
-  occupied, and if it outlasts the limit, a later read or write in the same
-  scope is unbounded too. Keep such calls shorter than the limit, or run them
-  in their own scope.
-- A one-line `match` arm whose body is an assignment is refused with
-  `E_MATCH_ARM_SEP_MISSING`, even when the arms are on separate lines. Put
-  braces around the body (row 1984).
-- `nova test --filter <name>` that selects no test prints `PASS: 0 FAIL: 0` and
-  exits with code 0. Check the count in the summary (row 1040).
-- Twelve tests of the release source fail on Windows with the Clang toolchain:
-  `spec_tests/p270/f2_display_baseline`,
-  `spec_tests/soundness/assert_static_unverified_warn`,
-  `spec_tests/soundness/assume_trust_introduced_warn`,
-  `spec_tests/soundness/int_arith_no_overflow_positive`,
-  `spec_tests/soundness/loop_compound_assign_w2402`,
-  `spec_tests/soundness/loop_cond_assign_w2402`,
-  `spec_tests/soundness/loop_in_let_w2402`,
-  `spec_tests/soundness/ovf_unbounded_panic_neg`,
-  `spec_tests/soundness/recursive_no_decreases_warn`,
-  `spec_tests/conformance/standalone/carina_text_backtick_tag`,
-  `std/src/encoding/serde/decode_errors_test` and
-  `std/src/os/n1850_probe/env_bytes_str_literal_test`.
-- With the MSVC toolchain, `p1418_exit_process_immediate` does not compile
-  (`C2099: initializer is not a constant`). The Clang toolchain builds it.
-- Tests that measure time can fail or time out when the machine is under load.
-  `timeout_application_level2_t3_8` failed this way several times in runs of
-  the merged conformance unit on one machine. An isolated repeat of the same
-  form of failure shows nothing, and in 300 runs of the merged unit after the
-  garbage collector fix it was not seen. Whether this is an early wake-up of
-  a timer was not measured, and the timer fix above does not close the item
-  (row 2026).
+## [0.1.6] - 2026-11-17
 
-[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.18...HEAD
+Oracle 0.1.6 (alpha) keeps effect handlers and finalizers available when
+a fiber resumes on another worker. It also fixes a Windows garbage
+collector hang and a missing header in split C builds of tests.
+
+### Fixed
+
+#### Effect handlers and finalizers
+
+- An effect call that suspended for I/O or sleep could resume with
+  `unhandled effect Journal.write: no active handler`. Generated code
+  now [looks up the handler on the current worker](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/spec_tests/conformance/standalone/handler_tls_after_migration.nv)
+  at each dispatch. This prevents a resumed fiber from using the previous
+  worker's empty slot or another fiber's handler.
+- [Typed `Fail[E]` handlers](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/compiler-codegen/src/codegen/emit_c.rs#L31283-L31295)
+  now travel with the fiber's saved handlers. Child fibers inherit them,
+  and the garbage collector keeps them reachable. The program installs
+  the registration function [before worker startup](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/compiler-codegen/src/codegen/emit_c.rs#L31094-L31104)
+  so the main thread and workers register the same types in the same order.
+- The runtime uses the current worker's storage for the active supervised
+  scope, scheduler slot, error state and failure and interrupt stacks.
+  The [runtime audit](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/dev/tls-slot-audit.md#L163-L180) covers
+  `spawn`, `detach` and `parallel for`.
+- After a [handler suspends](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/spec_tests/conformance/standalone/handler_iframe_after_migration.nv),
+  `interrupt` can still reach the outer `with` block that owns the
+  handler. A spawned fiber can take that route only when the target
+  frame is on [its own stack](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/compiler-codegen/nova_rt/effects.c#L249-L258).
+  An inherited frame on another stack uses the normal interrupt path.
+  Intervening [`defer` blocks](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/compiler-codegen/nova_rt/effects.c#L276-L310)
+  still run before the interrupt propagates.
+- [`Application.register_finalizer`](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/spec_tests/conformance/standalone/finalizer_after_migration.nv)
+  no longer loses a finalizer registered after a fiber changes workers.
+  Even on [a single worker](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/spec_tests/conformance/standalone/finalizer_after_local_resume.nv),
+  resuming a child now preserves the caller's active handler frame and
+  finalizer stack. The outer finalizer runs when its block exits.
+
+#### Windows runtime
+
+- The collector could hang while scanning fiber stacks if a suspended
+  thread held a C runtime lock. The runtime now reads
+  [`NOVA_GC_SLOT_PROBE`](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/compiler-codegen/nova_rt/fiber_arena_win.c#L322-L329)
+  before installing the stack scanner. The scanner no longer reads the
+  environment or writes debug output while other threads are suspended.
+
+#### Test runner
+
+- With `NOVA_MULTI_TU=1`, [`nova test`](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/compiler-codegen/src/test_runner.rs#L3188-L3203)
+  now uses the same path-based name for the shared C header and the
+  includes in generated source files. Previously the compiler could
+  report a missing `_common.h` before linking, as in the
+  [cross-effect throw test](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/spec_tests/conformance/standalone/repro_cross_effect_throw.nv).
+
+### Known issues
+
+- [Split C builds with MSVC](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/compiler-codegen/src/test_runner.rs#L410-L421)
+  are unsupported. Use `--toolchain clang` or unset `NOVA_MULTI_TU`.
+- [Protocol parameters in function types](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/plans/221.1-bug-sweep.md#L2282) can pass checking
+  even if a callback requires methods its caller cannot supply. Match
+  callback and protocol signatures explicitly.
+- [`forbid`](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/plans/221.1-bug-sweep.md#L2283) can miss calls through function values.
+  [`--strict-effects`](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/plans/221.1-bug-sweep.md#L2284) can miss effects of method calls on
+  values. Review indirect calls and their declared effects directly.
+- A [fixed array returned by a function](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/plans/221.1-bug-sweep.md#L2418) cannot be passed directly
+  to a slice parameter. Copy its elements into a new slice.
+- [`Time.now()`](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/plans/221.1-bug-sweep.md#L2285) can pass checking and fail during code generation
+  if its module is missing. Add `import std.time.duration`.
+- An [assignment in a match arm](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/plans/221.1-bug-sweep.md#L2419) can produce
+  `E_MATCH_ARM_SEP_MISSING` even with one arm per line. Put braces around
+  the assignment or separate the arms with commas.
+- A [multiline array in `[ffi]`](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/plans/221.1-bug-sweep.md#L1417) can be ignored, causing missing
+  symbols at link time. Keep each array on one line. If a [user type](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/plans/221.1-bug-sweep.md#L1392)
+  conflicts with an internal standard library name, rename the user type.
+- [`nova test --filter`](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/plans/221.1-bug-sweep.md#L1402) can exit successfully with zero tests.
+  Check the summary count. Repeat timing-sensitive failures on an idle host.
+- The [0.1.5 test report](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/dev/oracle-release-notes-v0.1.5.md#L62-L78)
+  lists inherited failures in display formatting, diagnostic locations,
+  backtick output, serialization, string-to-byte conversion and Windows
+  child process cleanup. No general workaround is known. For the MSVC
+  `C2099` error in `p1418_exit_process_immediate`, use Clang.
+
+## [0.1.5] - 2026-11-16
+
+Oracle 0.1.5 (alpha) catches incompatible array, slice and generic values
+before generating C. It also adds a configurable file read buffer and
+bundles a static garbage collector on Linux and Windows.
+
+### Upgrading
+
+- When a function expects a slice, copy the elements of a fixed array
+  into a new slice. For a four-byte array, use the [tested form](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/spec_tests/conformance/neg/tbd1_fixarr_slice_boundary_neg.nv#L17-L25)
+  `ro boxed []u8 = [h[0], h[1], h[2], h[3]]`. In the reverse direction,
+  check the length and construct the required fixed array explicitly.
+- Match the type arguments of generic values to the destination.
+  To convert a typed `[]int` to `[]u8`, check each value's range and
+  convert the elements explicitly. Spreading the slice does not convert it.
+- Review parameter defaults, fallback values and handler results for
+  implicit narrowing. Use an explicit cast only when the conversion
+  is intended. If tests expect `E_ARG_ELEM_TYPE_MISMATCH` for conflicting
+  generic arguments, update them to expect `E7301`.
+
+### Changed
+
+- [`GraphemesIter.count()`](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/std/src/unicode/graphemes.nv#L158-L165)
+  now uses the standard iterator loop. It still counts the remaining
+  grapheme clusters without consuming the iterator. The [regression test](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/std/src/unicode/graphemes_test.nv)
+  counts three clusters in `a👩‍💻b` and then visits all three.
+
+### Fixed
+
+#### Compiler
+
+- **Breaking:** Passing a typed [fixed array to a slice parameter or
+  a slice to a fixed-array parameter](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/compiler-codegen/src/types/mod.rs#L23798-L23832)
+  now produces `E7301` at the Nova call site. Previously the mismatch
+  could reach the C compiler. An array literal can still initialize a
+  fixed array directly.
+- **Breaking:** The checker rejects [incompatible generic arguments](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/spec_tests/conformance/neg/n_user_generic_record_mismatch.nv)
+  even when the outer type is the same. For example, a `Box[Dog]`
+  cannot supply a `Box[Cat]`. [Typed slices and spreads](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/spec_tests/conformance/neg/p1015_mono_reinterpret_positions_neg.nv)
+  now produce `E7301` in assignments, calls, record fields and returns
+  that would read the source bytes as a different element type.
+  Untyped literals can still take their element type from context.
+- **Breaking:** [Numeric checks](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/spec_tests/conformance/neg/p1014_value_positions_neg.nv#L13-L38)
+  catch implicit narrowing in parameter defaults, the right side of
+  `??`, effect handler results, variadic arguments and calls with explicit
+  type arguments. For example, passing a typed `int` to `pass[u8]`
+  can produce `E_IMPLICIT_NARROWING`. [Incompatible records](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/spec_tests/conformance/neg/p1014_wrong_record_positions_neg.nv)
+  in fallback expressions and handler results produce `E7301`.
+- For [generic argument mismatches](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/spec_tests/conformance/neg/n_vec_int_to_u32.nv), the earlier
+  compatibility check now reports `E7301` in cases previously reported
+  as `E_ARG_ELEM_TYPE_MISMATCH`. The affected calls were already invalid.
+
+#### Standard library and builds
+
+- The [`Time` handler](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/std/src/time/duration/time_effect.nv#L138-L139)
+  explicitly converts both clock readings to `i64` when constructing
+  timestamps and monotonic time values.
+- The [Unix Clang driver](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/nova-driver-support/src/native_build.rs#L569-L580)
+  links the collector after the runtime objects that reference it.
+  This fixes unresolved symbols when linking against static `libgc.a`.
+
+### Added
+
+- [`std.fs.read`](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/std/src/fs/fs.nv#L437-L469) accepts an optional
+  `buffer_size` in bytes. The default is 8,192. For example,
+  [`read(p, buffer_size: 3)`](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/std/src/fs/d323_mock_fs_rw_test.nv#L10-L22)
+  still returns the entire file. The setting controls the temporary
+  buffer, not the result length. Zero or a negative size returns
+  `ErrorKind.InvalidInput` before the file is opened. With a nondefault
+  size, the reader uses the regular file's length to reserve output
+  space when metadata is available.
+
+### Known issues
+
+- A [typed loop variable](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/docs/plans/221.1-bug-sweep.md#L1376) does not enforce the same narrowing
+  checks. With `src []int = [300]`, Oracle accepts `for x u8 in src`.
+  Iterate using the original element type and check the range explicitly.
+- [Function types with protocol parameters](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/docs/plans/221.1-bug-sweep.md#L2282) can pass checking
+  despite incompatible method requirements. Match callback signatures
+  explicitly. [`forbid`](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/docs/plans/221.1-bug-sweep.md#L2283) and [`--strict-effects`](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/docs/plans/221.1-bug-sweep.md#L2284) can miss
+  indirect effects. Review function values and method calls directly.
+- [`Time.now()`](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/docs/plans/221.1-bug-sweep.md#L2285) can pass checking and fail during code generation
+  without `import std.time.duration`. Add the import.
+- An [assignment in a match arm](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/docs/plans/221.1-bug-sweep.md#L2419) can produce
+  `E_MATCH_ARM_SEP_MISSING` even on separate lines. Put braces around
+  the assignment or separate the arms with commas.
+- A [multiline array in `[ffi]`](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/docs/plans/221.1-bug-sweep.md#L1417) can be ignored. Keep each array
+  on one line. If a [user type](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/docs/plans/221.1-bug-sweep.md#L1392) conflicts with an internal standard
+  library name, rename the user type.
+- [`nova test --filter`](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/docs/plans/221.1-bug-sweep.md#L1402) can return success when it selects zero
+  tests. Check the count in the summary.
+- A [fiber that resumes on another worker](https://github.com/nv-lang/nova/blob/67075635122cadf3e05f4e06487032f1d567d8c6/docs/dev/tls-slot-audit.md#L12-L23)
+  can lose its effect handler. Upgrade to [Oracle 0.1.6](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.6)
+  or later for the migration fix.
+- The [release test report](https://github.com/nv-lang/nova/blob/dc04bc4fde338173b7621968ad1dc561ec5f6572/docs/dev/oracle-release-notes-v0.1.5.md#L62-L78)
+  lists inherited failures in display formatting, diagnostic locations,
+  backtick output, serialization, string-to-byte conversion and Windows
+  child process cleanup. Repeat timing-sensitive failures on an idle
+  host. For MSVC error `C2099` in `p1418_exit_process_immediate`, use Clang.
+- In the source archive, the [Carina shell check](https://github.com/nv-lang/nova/actions/runs/43796149281/job/133079133420)
+  reports two generated differences in `shell.tpl.c` after the clock
+  conversions. The [independent Carina build](https://github.com/nv-lang/nova/actions/runs/43796149309)
+  passed. Use the packaged Oracle binaries to run this release.
+
+## [0.1.4] - 2026-11-11
+
+Oracle 0.1.4 (alpha) fixes how the compiler selects sum constructors
+and generates C for types and constants that share a name across modules.
+Both desktop archives now include the Oracle compiler.
+
+### Upgrading
+
+- On Windows, update scripts that call `nova-compat.exe` to run
+  `nova.exe`. Load the environment with `. .\setup-env.ps1` in PowerShell.
+- On Linux, install Clang, CMake, Make and the Boehm GC development
+  package (`libgc-dev` on Debian and Ubuntu). Extract the archive and
+  run `source ./setup-env.sh` from its root.
+
+### Removed
+
+- **Breaking:** The [Windows ZIP](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/docs/plans/221.1-bug-sweep.md#L2250) drops `nova-compat.exe`
+  and the Carina executable. The Rust-built Oracle CLI ships as `nova.exe`.
+
+### Changed
+
+- The [package sweep](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/scripts/guards/check-packages-sweep.sh)
+  requires a successful exit, at least one passing test and zero failures.
+  It allows 600 seconds per test and 900 seconds per package.
+- In the [refreshed archives](https://github.com/nv-lang/nova/commit/1e02814e2bf28101c271b800002a87f6461f7bab), `GraphemesIter.count()` uses
+  a simpler loop. Counting still leaves the iterator available for reuse.
+
+### Fixed
+
+- Passing, storing or returning a [recursive sum](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/spec_tests/conformance/standalone/sum_lift_self_recursive_payload.nv)
+  of the expected type preserves the value. The compiler previously
+  wrapped it in another variant of the same sum.
+- Bare [`Ok`, `Err` and `Some` calls](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/spec_tests/conformance/standalone/variant_by_expect_builtin_sums.nv)
+  follow the expected `Result` or `Option` type even when a local sum
+  declares the same constructor. A local sum still wins when expected.
+- Type inference and C generation agree on the expected sum and check
+  the variant name and argument count. [Payload-free variants](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/spec_tests/conformance/standalone/generic_sum_unit_variant_ctor.nv)
+  such as `Flag.On` and `On` now work with an expected `Flag[int]`.
+- [Qualified constants](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/spec_tests/conformance/standalone/qualified_export_const_collision/qualified_export_const_collision.nv)
+  resolve through whole-module imports and aliases. Two modules can
+  export `N` and each reference reads the correct value.
+- The [C backend](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/compiler-codegen/src/codegen/emit_c.rs#L9705)
+  keeps same-named value records such as `Output` distinct across modules,
+  preserves fields in record literals and emits dependencies before
+  generated types. This also fixes compilation of SQLite FFI code.
+- [Value-enum methods](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/compiler-codegen/src/codegen/emit_c.rs#L64788)
+  can match on `self` with either a value or pointer receiver.
+- The [malloc](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/compiler-codegen/nova_rt/alloc.c) and
+  [reference-counted](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/compiler-codegen/nova_rt/alloc_rc.c) runtimes
+  now provide the GC pause snapshot function. Both report zero pauses,
+  zero total time and zero maximum duration.
+- The Linux archive includes the `nova` executable missing from the
+  [0.1.3 download](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.3).
+
+### Added
+
+- In the [refreshed archives](https://github.com/nv-lang/nova/commit/1e02814e2bf28101c271b800002a87f6461f7bab), `std.fs.read` accepts an optional
+  `buffer_size` in bytes (default 8192). `read(p, buffer_size: 3)` still
+  reads the entire file. A nonpositive size returns `ErrorKind.InvalidInput`
+  before opening the file.
+
+### Known issues
+
+- Passing a fixed array where a slice is expected can fail during C
+  compilation. Copy the elements into a slice explicitly.
+  [Oracle 0.1.5](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.5)
+  diagnoses this mismatch earlier.
+- [Callback and effect checks](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/docs/plans/221.1-bug-sweep.md#L2282-L2285) can miss incompatible
+  protocol callbacks and indirect effects. Review callback signatures
+  and effects manually. Import `std.time.duration` when using `Time.now`.
+- [Private standard-library types](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/docs/plans/221.1-bug-sweep.md#L1392) can still collide.
+  Keep [FFI array declarations](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/docs/plans/221.1-bug-sweep.md#L1417) on one line to avoid skipped declarations.
+- A [test filter](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/docs/plans/221.1-bug-sweep.md#L1402) can match zero tests and still exit successfully.
+  Check the pass count. A rare missed pipe wake-up can hang a run, so
+  use an external timeout for pipe tests.
+
+## [0.1.3] - 2026-11-07
+
+> **Not recommended for installation.** The Linux archive lacks the compiler.
+> On Windows, `nova.exe` runs Carina and `nova-compat.exe` runs Oracle.
+> [Oracle 0.1.4](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.4)
+> ships Oracle as the default compiler on both platforms.
+
+Oracle 0.1.3 routes compiled output through the `Io` effect, adds
+line-by-line input and fixes how the compiler resolves ambiguous names
+in programs that import multiple modules.
+
+### Upgrading
+
+- With `--strict-effects`, add `Io` to functions that call `print` or
+  `println` and propagate the effect to callers until it is handled.
+  The default handler writes to standard output. Tests can install
+  [`mock_io`](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/std/src/io/d322_io_mock_test.nv) to capture output.
+- Give custom types an `@display` implementation or convert them to
+  strings before printing. Missing display support now produces
+  `E_INTERP_NO_DISPLAY`.
+- If you downloaded an earlier build of 0.1.3, verify it against the
+  current `SHA256SUMS`. The archives were replaced twice, first to
+  correct binaries reporting 0.1.0 and then to fix a build failure
+  in `nova-postgres`.
+
+### Changed
+
+- **Breaking:** [`print` and `println`](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/std/src/prelude/runtime.nv#L80-L95)
+  now declare `Io`. Each [compiled call](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/spec_tests/conformance/standalone/print_io_lowering.nv)
+  formats all arguments using string interpolation rules and sends
+  one write to `Io.write_out`. Characters print as UTF-8.
+- [`@` and `@field` outside methods](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/spec_tests/conformance/neg/at_shorthand_outside_method_neg.nv)
+  now produce `E_SELF_OUTSIDE_METHOD` during type checking. Use an
+  explicit receiver when accessing a field outside a method.
+
+### Fixed
+
+- An [`if` expression with a bare `None` branch](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/spec_tests/conformance/standalone/if_none_option_str_infer.nv)
+  inherits the other branch's `Option` type. An unannotated binding
+  with `Some("agent-1")` now compiles as `Option[str]`.
+- A bare variant name prefers a unique local definition. When
+  [two sums in one file](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/spec_tests/conformance/standalone/variant_owner_same_file_tie.nv) declare
+  the same variant, the expected type decides which one to construct.
+  This fixes inserting `Complete` events into a typed list in `nova-postgres`.
+- Pattern matching and `is` use the operand's declared sum, including
+  imported sums and nested `Option` and `Result` payloads. Import order
+  could previously make TOML errors match the wrong `UnexpectedEof` tag.
+- A [`fail(e)` handler](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/docs/plans/221.1-bug-sweep.md#L2412) receives the error type declared
+  by `Fail[E]`. Handlers can now inspect structured errors that the
+  generated C previously read as strings.
+- The C backend keeps calls to concrete functions distinct from
+  same-named generics in other modules. It also emits missing record
+  definitions for values used through `Option`, `Result` and generic
+  method stubs, and supplies types for saved `@field` values.
+- Importing [`std.io`](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/std/src/io/error.nv#L117-L128) through the
+  prelude no longer hides a user function named `base`.
+- Generated C uses local variables for `consume` bindings, avoiding
+  accidental macro substitution in unrelated code.
+
+### Added
+
+- [`io.read_line`](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/std/src/io/core.nv#L186) reads from any `Read`
+  implementation. It consumes the first `\n`, omits it from the result
+  and returns a final unterminated line at EOF. Both a blank line and
+  EOF with no input yield `Ok("")`. Interrupted reads retry automatically.
+  Invalid UTF-8 returns `ErrorKind.InvalidData`.
+- The [Carina compiler](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/spec_tests/conformance/standalone/carina_text_backtick_tag.nv) now accepts
+  text-only backtick literals and tagged text with a correctly typed
+  empty argument list.
+- New regression tests cover [chained updates to value records](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/spec_tests/conformance/standalone/fluent_assign_back.nv),
+  [output over 4 KiB](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/spec_tests/conformance/standalone/output_over_4k_drain.nv) and
+  [two-level module imports](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/spec_tests/conformance/nested_module_two_levels/driver.nv).
+  Release checks now cover [binary versions](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/scripts/guards/check-binary-version.sh)
+  and [satellite packages](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/scripts/guards/check-packages-sweep.sh).
+  The [Carina workflow](https://github.com/nv-lang/nova/blob/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee/.github/workflows/carina-gate.yml)
+  checks examples and tracks differences from the bootstrap compiler.
+
+### Known issues
+
+- Same-named value records such as `Output` in different modules can
+  still collide in generated C. Give the records distinct names or
+  upgrade to [0.1.4](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.4).
+- A rare missed wake-up can leave the main fiber waiting on a pipe.
+  Use an external timeout for pipe tests.
+
+## [0.1.2] - 2026-11-03
+
+> **Not recommended for installation.** The Linux archive lacks the compiler.
+> On Windows, `nova.exe` runs Carina and `nova-compat.exe` runs Oracle.
+> [Oracle 0.1.4](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.4)
+> ships Oracle as the default compiler on both platforms.
+
+Oracle 0.1.2 fixes shutdown hangs involving child-process pipes and
+C compilation failures involving generic types, channels and detached
+tasks. A separate race can still leave the main fiber waiting.
+
+### Upgrading
+
+- If you index the result of `str.split` or `str.rsplit`, iterate with
+  `for part in text.split(sep)`. Collect the parts into a list first
+  if you need indexed access.
+- For a generic record literal, write `Holder { id: "a", input: "b" }`.
+  The compiler infers the type argument from the fields. Keep
+  `Holder[str]` in type annotations.
+- Keep external timeouts for programs that communicate through pipes.
+  If you set `NOVA_ORPHAN_DRAIN_GRACE_SECS=0`, the runtime skips the
+  cancellation retries described below.
+
+### Changed
+
+- Reading `x[i]` on a known type without an `@index` overload now
+  produces [`E_NO_INDEX_IMPL`](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/spec_tests/conformance/neg/iter_no_index_impl_neg.nv)
+  at the expression. Indexing a split iterator could previously cause
+  an internal compiler error during C generation.
+- Explicit type arguments on a [record literal](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/spec_tests/conformance/neg/generic_turbofish_record_lit_neg.nv)
+  now trigger `E_GENERIC_TURBOFISH_LIT` with the correct construction
+  syntax. Earlier versions reported a missing statement separator.
+
+### Fixed
+
+- When shutdown stalls waiting for detached tasks, the runtime
+  [repeats cancellation](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/compiler-codegen/nova_rt/fibers.h#L3276-L3336)
+  after each grace period with no change in the pending task count
+  (10 seconds by default). This reaches workers that started waiting
+  after the first cancellation. The runtime also [wakes blocked workers](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/compiler-codegen/nova_rt/runtime.c#L2690-L2717)
+  directly so they can recheck whether a pipe operation finished.
+  The [regression test](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/spec_tests/conformance/standalone/item19_child_pipes_exit.nv) runs 40 child
+  processes in succession and checks that the program exits on its own.
+- [Generic sums with mixed payloads](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/spec_tests/conformance/standalone/enum_str_payload_mixed_variants.nv)
+  now compile with both qualified and bare constructors. For example,
+  `Output[int]` can carry an integer in `Send` and a string in `Log`.
+- A protocol method returning `Option[S]` can determine `S` even when
+  no argument directly supplies its type. This fixes invalid C in
+  generic calls with [record](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/spec_tests/conformance/standalone/protocol_option_bound_infer_record_state.nv)
+  or [sum](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/spec_tests/conformance/standalone/protocol_option_bound_infer_sum_state.nv) state, including
+  calls compiled together from separate test files.
+- A [`detach consume` block](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/spec_tests/conformance/standalone/detach_consume_match_arm_captured_binding.nv)
+  in one match arm no longer prevents another arm from capturing the
+  same binding. Both alternatives now compile.
+- [Channels carrying records, options or results](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/spec_tests/conformance/standalone/chan_nested_mono_payload.nv)
+  now compile. The C backend orders type definitions correctly and
+  declares types referenced through pointers before their first use.
+
+### Added
+
+- Set [`NOVA_DIAG_ITEM19_R3=1`](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/compiler-codegen/nova_rt/fibers.h#L845-L860)
+  to trace when the main fiber waits and wakes. Events appear on
+  standard error with the prefix `[r3]`. Unset the variable to disable
+  tracing. Any nonempty value, including `0`, enables it.
+
+### Known issues
+
+- A [scheduler race](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/compiler-codegen/nova_rt/nova_sched.h#L294-L310)
+  can still overwrite a wake-up as the main fiber starts waiting.
+  A program can hang before reaching shutdown, outside the scope of
+  the cancellation fix.
+- Constructors without payloads in generic sums can still fail to
+  compile. The mixed-payload fix covers constructors with arguments.
+- The bundled Carina compiler can stop with an internal error while
+  resolving a [synthesized display operation](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/novac/src/sem/channel.nv#L812-L814).
+  On Windows, invoke Oracle with `nova-compat.exe` for affected builds.
+
+## [0.1.1] - 2026-11-02
+
+> **Not recommended for installation.** The Linux archive lacks the compiler.
+> On Windows, `nova build` selects Carina. [Oracle 0.1.4](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.4)
+> ships Oracle as the default compiler on both platforms.
+
+Oracle 0.1.1 fixes incorrect pattern matching and generic type inference,
+adds Linux pseudo-terminal support and closes one race in child-process
+pipes. Programs using pipes can still hang under load.
+
+### Upgrading
+
+- On Windows, use `nova-compat.exe build` to keep building with Oracle.
+  Keep both executables in the same directory. The new driver needs
+  the compatibility CLI for commands such as `check` and `test`.
+- For Carina builds, provide the pinned compiler ZIP through
+  `NOVA_CARINA_SEED_ZIP` or allow the driver to download it.
+  [`NOVA_CARINA_SEED_URL`](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/docs/guide/nova-cli.md) overrides the
+  download location. The driver still verifies the pinned checksum.
+- In tests using `mock_fs`, use `create_dir_all` to create missing
+  parent directories, or create the parents before calling `create_dir`.
+
+### Changed
+
+- **Breaking:** The [Windows driver](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/nova-driver/src/main.rs#L85-L128)
+  routes `nova.exe build` to Carina. The [Oracle CLI](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/nova-cli/src/main.rs)
+  now ships as `nova-compat.exe`. The two compilers support different
+  sets of programs.
+- [SHA-256](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/std/src/crypto/sha256.nv) reuses one table of round
+  constants. This reduces repeated work in unoptimized builds, including
+  HMAC and PBKDF2 workloads.
+
+### Fixed
+
+- A [bare record variant](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/standalone/bare_record_variant_shadowed_by_sum_name.nv)
+  keeps its sum type when another module declares a sum with the variant's
+  name. This lets the PostgreSQL driver and [Polaris](https://github.com/nv-lang/nova-polaris) use their own `Message` names
+  in one program.
+- [Qualified variant patterns and literals](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/standalone/qualified_record_variant_vs_record_name.nv)
+  use the owning sum even when a record has the same name. The generated
+  code checks the variant tag and reads the correct payload fields.
+- [Nested generic patterns](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/standalone/nested_generic_pattern_opt_payload.nv)
+  such as `Some(Answer(reply))` now bind the actual payload. Previously
+  `reply` could be null even when the match succeeded.
+- [Record pattern bindings](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/standalone/text_import_pattern_bind.nv) keep their
+  field types when a neighboring module imports a name such as `text`.
+  [Retry logic](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/std/src/concurrency/retry.nv) now compares durations
+  through public methods, avoiding access to a private field.
+- [Protocol bounds](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/standalone/generic_protocol_bound_inference.nv) now supply
+  type arguments when inferring a local binding such as
+  `ro r = run_once(...)`. Keep explicit arguments when the inputs
+  leave the type undetermined.
+- A `for` loop can iterate directly over array literals containing
+  [enum variants](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/for_in_enum_literal_pin/main.nv),
+  [records](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/for_in_record_list_literal_pin/main.nv)
+  or [nested arrays](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/for_in_list_of_lists_pin/main.nv).
+- A [`match` expression](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/standalone/match_record_literal_arg.nv) can inspect
+  a call containing record literals, including records inside arrays.
+  The parser also accepts `if` expressions as call arguments.
+- [Nested modules](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/standalone/nested_module_two_levels_pos.nv) can again declare
+  their full package path. When compiling [embedded files](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/standalone/leak_ab_embed_import.nv),
+  parameters in neighboring tests no longer change how the compiler
+  resolves array element fields.
+- In the [mock filesystem](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/std/src/fs/d323_dir_ops_test.nv),
+  `create_dir` now returns `NotFound` for a missing parent.
+  `create_dir_all` creates every directory along the path.
+- [Pipe callbacks](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/compiler-codegen/nova_rt/process.c#L410-L435)
+  clear the completed operation's registration before reporting completion.
+  A late callback could previously erase the next operation's wake-up.
+
+### Added
+
+- On Linux, [`Command.start_pty`](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/std/src/os/pty.nv#L44-L60)
+  starts a child with a controlling terminal. Programs can exchange
+  terminal input and output, resize the terminal and send Ctrl-C.
+  Windows continues to use ConPTY. The macOS path remains unverified.
+- [`std.os.host_os()`](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/std/src/os/os.nv#L61-L64) reports the platform
+  the running program was built for (`windows`, `linux`, `macos` or
+  `unknown`). Selecting a compilation target leaves this value unchanged.
+- The [Carina driver](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/nova-driver/src/program.rs) stages multiple
+  modules and external dependencies, resolves imports within the current
+  package and copies [embedded assets](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/nova-driver/src/embed_stage.rs).
+  `NOVA_TARGET_OS` controls source file selection, with the host as default.
+- The Carina compiler in the source tree adds [target-specific functions](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/spec_tests/conformance/standalone/cfg_target_os_item.nv),
+  [simple scalar C declarations](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/novac/fixtures/extern_decl/pos_1.nv)
+  and [anonymous record constructors](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/novac/fixtures/anon_ctor/pos_1.nv)
+  whose type follows from context. The Windows driver uses a separately
+  pinned compiler build.
+- The inactive [Carina build path](https://github.com/nv-lang/nova/blob/31c8f60411aa67525e5e85c0e833b1d91499e0b6/nova-cli/src/carina_build.rs#L368-L388)
+  in the compatibility CLI accepts `NOVA_WORKSPACE_ROOT`. The standalone
+  Windows driver uses its own workspace discovery.
+
+### Known issues
+
+- Shutdown can still stall while workers wait on child-process pipes.
+  Keep external timeouts. [Oracle 0.1.2](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.2)
+  adds cancellation retries. A separate main-fiber wake-up race remains.
+- Indexing the iterator returned by `str.split` can pass type checking
+  and fail during C generation. Iterate with `for part in text.split(sep)`.
+- Reassigning a `mut` parameter of a heap type only rebinds the local
+  name. Return the replacement value and assign it in the caller.
+
+## [0.1.0] - 2026-10-11
+
+Oracle 0.1.0 is the first public alpha of Nova's Rust-based compiler.
+It translates Nova to C and uses a system C compiler to build native
+programs. Both x86_64 binary archives include the compiler and language
+server. Syntax, library APIs and command-line options may change.
+
+### Added
+
+- **Types and modules.** Nova supports generic records, sum types,
+  pattern matching and protocols declared through `#impl`. Peer files
+  in a directory can share a module. The compiler detects import cycles.
+  The [language tour](https://github.com/nv-lang/nova/blob/eee6eae882a46861d70e5eae48648d8a643c8901/docs/guide/language-tour.md) includes runnable
+  examples. Numeric match arms must agree on a type when there is no
+  expected result type. An in-range integer literal can adopt the
+  other arm's type.
+- **Effects.** Exported functions declare direct effects such as `Net`,
+  `Time` and `Fail`. Private functions can infer direct effects.
+  A `with` block can replace a handler for a test. Handlers declare
+  operation signatures, and `#default_handler` supplies a default
+  implementation for effects that opt in. Files can prohibit capabilities
+  with `#forbid`.
+- **Contracts.** The compiler attempts to prove preconditions,
+  postconditions and record invariants. Unproven conditions remain
+  runtime checks even in release builds. The default solver handles
+  simple expressions. For [Z3 verification](https://github.com/nv-lang/nova/blob/eee6eae882a46861d70e5eae48648d8a643c8901/docs/guide/z3-setup.md),
+  build with `--features z3-backend` and set `NOVA_SMT_BACKEND=z3`.
+- **Resource management.** Boehm GC manages memory by default.
+  `defer` blocks run in reverse order on scope exit. A live, named
+  `consume x = ...` binding with `@cleanup` gets automatic cleanup,
+  including for files, buffered writers, sockets and semaphore permits.
+  Other binding forms and types without this method still require
+  explicit consumption. Cleanup effects enter the enclosing function’s signature.
+- **Concurrency.** [Structured concurrency](https://github.com/nv-lang/nova/blob/eee6eae882a46861d70e5eae48648d8a643c8901/docs/guide/structured-concurrency.md)
+  includes `spawn`, supervised scopes with deadlines, `parallel for`,
+  channels and `select`. Fibers share a pool of worker threads with
+  work stealing and per-worker libuv event loops.
+  `Semaphore.try_acquire_permit()` returns an optional permit without
+  blocking. The runtime also includes fixes for detached fibers accessing
+  a parent stack after return and for listener lifetime when a cancelled
+  `accept()` is retried.
+- **Standard library.** The [library](https://github.com/nv-lang/nova/tree/eee6eae882a46861d70e5eae48648d8a643c8901/std/src) covers collections,
+  iterators, Unicode text, files, processes, networking, clocks, JSON,
+  checksums and test handlers. JSON record attributes support renaming,
+  aliases, defaults and conditional omission. Unknown fields are
+  rejected unless the record opts in with `#serde(allow_unknown)`.
+- **Diagnostics.** Uncaught errors report the throw site and up to
+  16 propagation sites reached through `?`. Set `NOVA_PANIC_FORMAT=json`
+  for machine-readable diagnostics.
+- **Development tools.** The [CLI](https://github.com/nv-lang/nova/blob/eee6eae882a46861d70e5eae48648d8a643c8901/docs/guide/nova-cli.md) provides
+  `nova check`, `nova lint`, `nova build`, `nova test` and `nova bench`.
+  Tests support filtering, retries and JSON or JUnit reports.
+  `nova doc` generates Markdown or JSON, checks links and runs documentation
+  examples. `nova doc-query` searches the JSON output. `nova-lsp` provides
+  diagnostics, hover information and symbol lookup.
+- **Packages.** `nova add` and `nova update` manage dependencies and
+  the lockfile. `nova info` reports effects exposed by a package's public
+  API. The [examples lockfile](https://github.com/nv-lang/nova/blob/eee6eae882a46861d70e5eae48648d8a643c8901/examples/nova.lock.toml) pins the
+  following separately released packages. They are outside the bundled
+  standard library and have their own compatibility limits.
+
+| Package | Scope at the pinned revision |
+|---|---|
+| [http 0.2.1](https://github.com/nv-lang/nova-http/tree/5505f31c4ef814ac9f9fdb111878a67aa170c5df) | HTTP/1.1 client, URL validation, cookies and typed JSON bodies |
+| [tls 0.2.1](https://github.com/nv-lang/nova-tls/tree/01d323b6423d69fd5c54216667134313033f8644) | mbedTLS client and server streams, including mutual TLS. Trust-store support varies by platform. |
+| [compress 0.1.3](https://github.com/nv-lang/nova-compress/tree/c4c387fdf145280b7253ede7bf992fe6fbb35359) | Deflate, gzip and zlib encoding and decoding, plus Brotli decoding |
+| [socks 0.1.3](https://github.com/nv-lang/nova-socks/tree/9d44e5d5353e3d4094b17a29eb242f3fea7aef1d) | SOCKS5 CONNECT client for IPv4 and domain names. Set an external handshake timeout. |
+| [Polaris 0.2.4](https://github.com/nv-lang/nova-polaris/tree/24f9d1757868e0d682217606c7c8fdf0e5037881) | HTTP server framework, routing, middleware, authentication and WebSocket support. Typed extractor coverage remains incomplete. |
+
+### Known issues
+
+- By default, undeclared transitive capability effects can pass without
+  a warning. Experimental `--strict-effects` rejects them with
+  `E_UNDECLARED_TRANSITIVE_EFFECT`. Errors through `Fail` have stricter
+  checks. In this version [`print` and `println`](https://github.com/nv-lang/nova/blob/eee6eae882a46861d70e5eae48648d8a643c8901/std/src/prelude/runtime.nv)
+  bypass `Io` handlers. [Oracle 0.1.3](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.3)
+  routes them through `Io`.
+- Garbage collection pauses all workers. The compiler checks mutable
+  captures in fibers and handlers, but can miss closures stored in
+  collections or records and calls through multiple named functions.
+  Use atomics, mutexes or channels for shared mutable state.
+- A vector literal such as `[7, 8]` has length 2 and capacity 8.
+  The [type specification](https://github.com/nv-lang/nova/blob/eee6eae882a46861d70e5eae48648d8a643c8901/spec/decisions/02-types.md) calls for
+  capacity 2. Use the length to determine how many elements are present.
+- JSON derive does not synthesize `flatten`. Record field attributes
+  have limited support inside sum variants.
+- Under load, child-process pipes can hang. Keep an external timeout.
+  [0.1.1](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.1)
+  fixes a callback race and [0.1.2](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.2)
+  improves cancellation during shutdown.
+- [Oracle 0.1.1](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.1)
+  also fixes incorrect payloads in nested generic patterns, collisions
+  between record and variant names, and missing parent directories
+  in the mock filesystem.
+
+[Unreleased]: https://github.com/nv-lang/nova/compare/oracle-v0.1.19...HEAD
+[0.1.19]: https://github.com/nv-lang/nova/compare/oracle-v0.1.18...oracle-v0.1.19
 [0.1.18]: https://github.com/nv-lang/nova/compare/oracle-v0.1.17...oracle-v0.1.18
 [0.1.17]: https://github.com/nv-lang/nova/compare/oracle-v0.1.16...oracle-v0.1.17
 [0.1.16]: https://github.com/nv-lang/nova/compare/oracle-v0.1.15...oracle-v0.1.16
@@ -1233,4 +2059,13 @@ tracks it.
 [0.1.12]: https://github.com/nv-lang/nova/compare/oracle-v0.1.11...oracle-v0.1.12
 [0.1.11]: https://github.com/nv-lang/nova/compare/oracle-v0.1.10...oracle-v0.1.11
 [0.1.10]: https://github.com/nv-lang/nova/compare/oracle-v0.1.9...oracle-v0.1.10
+[0.1.9]: https://github.com/nv-lang/nova/compare/oracle-v0.1.8...oracle-v0.1.9
+[0.1.8]: https://github.com/nv-lang/nova/compare/oracle-v0.1.7...oracle-v0.1.8
 [0.1.7]: https://github.com/nv-lang/nova/compare/oracle-v0.1.6...oracle-v0.1.7
+[0.1.6]: https://github.com/nv-lang/nova/compare/oracle-v0.1.5...oracle-v0.1.6
+[0.1.5]: https://github.com/nv-lang/nova/compare/oracle-v0.1.4...oracle-v0.1.5
+[0.1.4]: https://github.com/nv-lang/nova/compare/oracle-v0.1.3...oracle-v0.1.4
+[0.1.3]: https://github.com/nv-lang/nova/compare/oracle-v0.1.2...oracle-v0.1.3
+[0.1.2]: https://github.com/nv-lang/nova/compare/oracle-v0.1.1...oracle-v0.1.2
+[0.1.1]: https://github.com/nv-lang/nova/compare/oracle-v0.1.0...oracle-v0.1.1
+[0.1.0]: https://github.com/nv-lang/nova/tree/oracle-v0.1.0
