@@ -414,7 +414,10 @@ In `rows[i].len()`, they index a value. In `rows.fold[int](0, add)`,
 the brackets specify the accumulator type. The type of `rows` determines
 the element type. A fold starts with an independent value and replaces the
 accumulator with the callback result for each element. `sum(0)` uses the
-same rule with addition. Empty input returns the initial value.
+same rule with addition. Empty input returns the initial value. The
+accumulator type must statically exclude shared mutable state. A D131
+binding transfer alone gives no such guarantee. Use `fold_into` for
+accumulators with mutable heap state.
 
 Use `rows.fold_into(acc, update)` to change the caller's accumulator.
 The callback has type `fn(mut A, T) -> ()`. It receives the same
