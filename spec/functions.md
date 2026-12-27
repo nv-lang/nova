@@ -891,6 +891,11 @@ type Handler alias fn(Request) E -> Response
 fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 ```
 
+A wrapper declared as `preserve[E effects](table Table[E]) -> Table[E]`
+carries the pack's row through its result when the argument type fixes
+`E`, or when `E` is written explicitly. This applies to direct calls and
+to names bound to the returned value.
+
 A stand-alone `funcs.require_unique { |f| … }` statement checks one static key per position before code generation. Its parameterized D527 block has no call parentheses. Duplicate keys report both positions, including in release builds. The block does not run at runtime.
 
 [D529](decisions/03-syntax.md#current-d529) · [D530](decisions/04-effects.md#current-d530)

@@ -652,6 +652,11 @@ supplied value from above. A pure value fits a Db slot, and a Db value
 does not fit a pure slot. A fresh row variable in a function type binds
 the remaining effects. Multiple constraints on a shared inferred row
 are combined. Fiber marker checks still use D493. Static function packs
-expose their union as `funcs.effects`, which can be carried by a result.
+expose their union as `funcs.effects`, which can be carried by a result. The
+declared result of the selected call substitutes a row parameter when an
+explicit row argument or the static argument type fixes it unambiguously.
+A wrapper thus preserves the row of a table built from a static pack,
+including through further calls. An unknown row is distinct from an empty
+row. The factory body supplies no row information.
 
 [D530](decisions/04-effects.md#current-d530)
