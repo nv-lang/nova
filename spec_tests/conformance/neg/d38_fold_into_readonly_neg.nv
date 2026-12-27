@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR E_READONLY_COERCE
+module neg.d38_fold_into_readonly_neg
+import std.collections.vec_seq
+import std.collections.vec_lazy
+import std.collections.vec_iter
+import std.collections.hash_map.{HashMap}
+
+fn update(mut acc HashMap[str, int], key str) {
+    acc.insert(key, 1)
+}
+
+test "a readonly dictionary cannot be used as an in-place accumulator" {
+    ro source = []str.of("item")
+    ro acc = HashMap[str, int].new()
+    source.fold_into(acc, update) // nova:expect E_READONLY_COERCE
+    source.lazy().fold_into(acc, update) // nova:expect E_READONLY_COERCE
+    source.iter().fold_into(acc, update) // nova:expect E_READONLY_COERCE
+}

@@ -81,6 +81,13 @@ export fn []gen[T] @fold[A](mut init A, f fn(A, T) -> A) -> A {
     acc
 }
 
+/// Apply the callback to the caller's accumulator and each element in order.
+export fn []gen[T] @fold_into[A consume](mut acc A, f fn(mut A, T) -> ()) -> () {
+    for x in @ {
+        f(acc, x)
+    }
+}
+
 /// True if at least one element satisfies `pred`. Short-circuits on the first
 /// match. Empty array → `false`.
 ///

@@ -1,0 +1,52 @@
+module standalone.d38_fold_into
+import std.collections.vec_seq
+import std.collections.vec_lazy
+import std.collections.vec_iter
+import std.collections.hash_map.{HashMap}
+
+fn collect_digits(mut acc int, x int) {
+    acc = acc * 10 + x
+}
+
+test "all collection forms update the same caller accumulator in order" {
+    ro values = []int.of(1, 2, 3)
+    mut seq = 4
+    mut lazy = 5
+    mut iter = 6
+    values.fold_into(seq, collect_digits)
+    values.lazy().fold_into(lazy, collect_digits)
+    values.iter().fold_into(iter, collect_digits)
+    assert(seq == 4123)
+    assert(lazy == 5123)
+    assert(iter == 6123)
+
+    ro empty []int = []
+    empty.fold_into(seq, collect_digits)
+    empty.lazy().fold_into(lazy, collect_digits)
+    empty.iter().fold_into(iter, collect_digits)
+    assert(seq == 4123)
+    assert(lazy == 5123)
+    assert(iter == 6123)
+}
+
+test "a dictionary accumulator retains its identity" {
+    ro keys = []str.of("first", "second")
+    mut entries = HashMap[str, int].new()
+    entries.insert("previous", 9)
+    keys.fold_into(entries, fn(mut acc HashMap[str, int], key str) -> () {
+        acc.insert(key, acc.len())
+    })
+    assert(entries.get("previous") == Some(9))
+    assert(entries.get("first") == Some(1))
+    assert(entries.get("second") == Some(2))
+}
+
+test "a linear builder remains usable after borrowed updates" {
+    ro parts = []str.of("b", "c")
+    consume builder = StringBuilder.new()
+    builder.append("a")
+    parts.fold_into(builder, fn(mut acc StringBuilder, part str) -> () {
+        acc.append(part)
+    })
+    assert(builder.into_str() == "abc")
+}

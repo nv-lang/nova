@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.d38_fold_into_rvalue_neg
+import std.collections.vec_seq
+import std.collections.vec_lazy
+import std.collections.vec_iter
+
+fn update(mut acc int, value int) {
+    acc += value
+}
+
+test "a scalar fold accumulator needs a caller place" {
+    ro source = []int.of(1)
+    source.fold_into(0, update) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    source.lazy().fold_into(0, update) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    source.iter().fold_into(0, update) // nova:expect E_MUT_ARG_NOT_MUTABLE
+}

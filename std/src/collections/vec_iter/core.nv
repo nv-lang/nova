@@ -655,6 +655,16 @@ export fn gen[Next[T]] mut @fold[A](mut init A, f fn(A, T) -> A) -> A {
     acc
 }
 
+/// Apply the callback to the caller's accumulator and each element in order.
+export fn gen[Next[T]] mut @fold_into[A consume](mut acc A, f fn(mut A, T) -> ()) -> () {
+    while true {
+        match @next() {
+            Some(x) => { f(acc, x) }
+            None => { return }
+        }
+    }
+}
+
 export fn gen[Next[T]] mut @count() -> int {
     mut n = 0
     while true {

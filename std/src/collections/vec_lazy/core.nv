@@ -527,6 +527,16 @@ export fn BoxIter[T] mut @fold[A](mut init A, f fn(A, T) -> A) -> A {
     acc
 }
 
+/// Apply the callback to the caller's accumulator and each element in order.
+export fn BoxIter[T] mut @fold_into[A consume](mut acc A, f fn(mut A, T) -> ()) -> () {
+    while true {
+        match @next() {
+            Some(x) => { f(acc, x) }
+            None => { return }
+        }
+    }
+}
+
 /// Reduce without an explicit seed: `None` when empty, else fold from the first
 /// element using `f`.
 export fn BoxIter[T] mut @reduce(f fn(T, T) -> T) -> Option[T] {
