@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! D446 evidence for a method called immediately on another call's result.
+//! D446 evidence for the storage used by a resolved receiver call.
 //! A callee retains its global tag. A proof applies to a single resolved use,
 //! including when the same caller invokes it again on other storage.
 
-use super::{field_type_of, typeref_named_base, FnFacts, FnSafety, PassBCtx, SeedCall, Tag};
+use super::{
+    field_type_of, typeref_named_base, Collector, FnFacts, FnSafety, PassBCtx, Role, SeedCall, Site, Tag,
+};
 use crate::ast::{
-    ArrayElem, AssignOp, CallArg, Expr, ExprId, ExprKind, FnBody, FnDecl, Module, ReceiverKind, Stmt, TypeRef,
+    ArrayElem, AssignOp, CallArg, Expr, ExprId, ExprKind, FnBody, FnDecl, Item, Module, ReceiverKind, Stmt, TypeRef,
 };
 use crate::diag::Span;
 use crate::types::lock_isolation::contracts::{std_allocation, std_copy};
@@ -24,22 +26,17 @@ enum Storage {
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub(super) struct Edge {
     pub(super) target: Span,
-    proof: Option<Storage>,
+    discharged_reason: Option<&'static str>,
 }
 
 impl Edge {
     pub(super) fn proves_use(self, tag: &FnSafety) -> bool {
-        tag.tag == Tag::Unsafe
-            && matches!(
-                (self.proof, tag.reason),
-                (Some(Storage::StringBytes), VIEW_READ)
-                    | (Some(Storage::FreshRecord(_) | Storage::FreshBuffer), "unguarded_mutation")
-            )
+        tag.tag == Tag::Unsafe && self.discharged_reason == Some(tag.reason)
     }
 }
 
-// One pass, children before parents. Keep evidence for call results only:
-// no alias through a binding and no reuse based on a function's name.
+// One pass, children before parents. A local use gets independent evidence
+// from the binding analysis, since seed calls may be visited in reverse order.
 #[derive(Default)]
 pub(super) struct Results(HashMap<ExprId, Storage>);
 
@@ -54,11 +51,9 @@ impl Results {
         let module = library.module;
         let proof = producer
             .and_then(|source| {
-                if library.allocated(source) {
-                    Some(Storage::FreshBuffer)
-                } else {
-                    self.0.get(&source.id).copied()
-                }
+                library.local_storage.get(&source.id).copied()
+                    .or_else(|| library.allocated(source).then_some(Storage::FreshBuffer))
+                    .or_else(|| self.0.get(&source.id).copied())
             })
             .filter(|kind| match kind {
                 Storage::FreshRecord(origin) => slot_setter(method) || origin.is_some_and(|source| {
@@ -66,7 +61,7 @@ impl Results {
                         library.fresh_buffers.get(&source).is_some_and(|fields| fields.contains(field))
                     })
                 }),
-                Storage::FreshBuffer => buffer_update(method, module),
+                Storage::FreshBuffer => buffer_update(method, module) || vector_reader(method, module),
                 Storage::StringBytes => true,
             });
         if id.is_set() {
@@ -88,7 +83,12 @@ impl Results {
                 }
             }
         }
-        Edge { target: method.span, proof }
+        let discharged_reason = proof.map(|storage| match storage {
+            Storage::StringBytes => VIEW_READ,
+            Storage::FreshBuffer if !buffer_update(method, module) => VIEW_READ,
+            _ => "unguarded_mutation",
+        });
+        Edge { target: method.span, discharged_reason }
     }
 }
 
@@ -103,6 +103,7 @@ pub(super) struct Library<'a> {
     records: HashSet<Span>,
     fresh_buffers: HashMap<Span, HashSet<String>>,
     push_fields: HashMap<Span, String>,
+    local_storage: HashMap<ExprId, Storage>,
 }
 
 impl<'a> Library<'a> {
@@ -148,7 +149,82 @@ impl<'a> Library<'a> {
                 }
             }
         }
-        Self { module, resolved, allocators, records, fresh_buffers, push_fields }
+        let mut library = Self {
+            module, resolved, allocators, records, fresh_buffers, push_fields,
+            local_storage: HashMap::new(),
+        };
+        if functions.values().any(|fd| vector_reader(fd, module)) {
+            library.collect_local_storage(functions);
+        }
+        library
+    }
+
+    fn collect_local_storage(&mut self, functions: &HashMap<Span, &FnDecl>) {
+        for item in &self.module.items {
+            let collector = match item {
+                Item::Fn(fd) => {
+                    let mut collector = Collector::new(Some(fd));
+                    match &fd.body {
+                        FnBody::Block(b) => collector.block(b, 0),
+                        FnBody::Expr(e) => collector.expr(e, Role::Return, 0),
+                        FnBody::External => continue,
+                    }
+                    collector
+                }
+                Item::Test(td) => {
+                    let mut collector = Collector::new(None);
+                    collector.block(&td.body, 0);
+                    collector
+                }
+                _ => continue,
+            };
+            let mut candidates = HashMap::new();
+            for decl in &collector.frame.decls {
+                let origin = decl.init.filter(|_| !decl.mutable && decl.proj.is_empty())
+                    .and_then(call_producer)
+                    .and_then(|source| {
+                        if self.allocated(source) {
+                            Some(Storage::FreshBuffer)
+                        } else {
+                            self.resolved.get(&source.id).and_then(|span| functions.get(span))
+                                .filter(|fd| string_view(fd, self.module))
+                                .map(|_| Storage::StringBytes)
+                        }
+                    });
+                // A spelling shared with another binding is ambiguous here.
+                candidates.entry(decl.name.as_str())
+                    .and_modify(|candidate| *candidate = None)
+                    .or_insert(origin.map(|storage| (decl, storage)));
+            }
+            let mut uses: HashMap<&str, Vec<_>> = HashMap::new();
+            for usage in &collector.frame.uses {
+                if candidates.get(usage.name.as_str()).is_some_and(Option::is_some) {
+                    uses.entry(&usage.name).or_default().push(usage);
+                }
+            }
+            for site in &collector.sites {
+                let Site::Call { func, .. } = site else { continue };
+                let ExprKind::Member { obj, .. } = &func.unwrap_turbofish().kind else { continue };
+                let ExprKind::Ident(name) = &obj.kind else { continue };
+                let Some(Some((decl, storage))) = candidates.get(name.as_str()) else { continue };
+                let Some(uses) = uses.get(name.as_str()) else { continue };
+                // A fresh writable buffer with a second use may already have
+                // escaped. Immutable string bytes can support repeated loads.
+                if *storage == Storage::FreshBuffer && uses.len() != 1 {
+                    continue;
+                }
+                if obj.id.is_set()
+                    && uses.iter().any(|u| u.span == obj.span)
+                    && uses.iter().all(|u| u.role == Role::Receiver && u.depth == decl.depth)
+                    && decl.init.is_some_and(|init| init.span.end <= obj.span.start)
+                    && collector.frame.scopes.iter()
+                        .filter(|s| encloses(**s, decl.span))
+                        .all(|s| encloses(*s, obj.span))
+                {
+                    self.local_storage.insert(obj.id, *storage);
+                }
+            }
+        }
     }
 
     fn allocated(&self, source: Producer) -> bool {
@@ -161,12 +237,30 @@ impl<'a> Library<'a> {
 pub(super) struct Producer {
     id: ExprId,
     allocation_arity: Option<usize>,
+    temporary: bool,
+}
+
+impl Producer {
+    pub(super) fn is_temporary(self) -> bool {
+        self.temporary
+    }
 }
 
 pub(super) fn producer(func: &Expr) -> Option<Producer> {
     let ExprKind::Member { obj, .. } = &func.unwrap_turbofish().kind else { return None };
-    let ExprKind::Call { func, args, trailing } = &obj.kind else { return None };
-    if !obj.id.is_set() {
+    match &obj.kind {
+        ExprKind::Ident(_) if obj.id.is_set() => Some(Producer { id: obj.id, allocation_arity: None, temporary: false }),
+        _ => call_producer(obj),
+    }
+}
+
+fn encloses(outer: Span, inner: Span) -> bool {
+    outer.file_id == inner.file_id && outer.start <= inner.start && inner.end <= outer.end
+}
+
+fn call_producer(expr: &Expr) -> Option<Producer> {
+    let ExprKind::Call { func, args, trailing } = &expr.kind else { return None };
+    if !expr.id.is_set() {
         return None;
     }
     let capacity_call = trailing.is_none()
@@ -174,7 +268,7 @@ pub(super) fn producer(func: &Expr) -> Option<Producer> {
         && !matches!(args.first(), Some(CallArg::Spread(_)))
         && matches!(&func.kind, ExprKind::Member { name, .. } if name == "new")
         && super::static_receiver_type_method(func).is_some_and(|(owner, _)| owner == "Vec");
-    Some(Producer { id: obj.id, allocation_arity: capacity_call.then_some(args.len()) })
+    Some(Producer { id: expr.id, allocation_arity: capacity_call.then_some(args.len()), temporary: true })
 }
 
 // These operations only write slots of the vector's own buffer. A copy
@@ -207,6 +301,14 @@ pub(super) fn proven_uses(
         }
     }
     proven
+}
+
+// A direct projection only accesses a receiver slot, even if the
+// signature takes a mutable receiver and the result is a raw pointer.
+pub(super) fn slot_projection(fd: &FnDecl) -> bool {
+    fd.params.is_empty()
+        && matches!(&fd.body, FnBody::Expr(Expr { kind: ExprKind::Member { obj, .. }, .. })
+            if matches!(obj.kind, ExprKind::SelfAccess))
 }
 
 fn own_member(expr: &Expr, field: &str) -> bool {

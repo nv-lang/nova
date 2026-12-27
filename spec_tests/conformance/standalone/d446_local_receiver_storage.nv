@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT local storage
+module standalone.d446_local_receiver_storage
+
+import std.text
+import std.encoding.url
+
+fn buffer_text() -> str {
+    consume buffer = StringBuilder.new(cap: 8).append("a/b")
+    buffer.into_str()
+}
+
+fn read_local_byte(s str) -> Option[u8] {
+    ro bytes = s.bytes()
+    bytes.get(0)
+}
+
+fn read_fresh_byte() -> Option[u8] {
+    ro bytes = Vec[u8].new(cap: 1)
+    bytes.get(0)
+}
+
+fn check_storage() -> () {
+    assert(buffer_text() == "a/b")
+    assert("a-b-c".replace("-", "/") == "a/b/c")
+    assert(read_local_byte("a") == Some(97 as u8))
+    assert(read_fresh_byte() == None)
+    match "HTTP://example.com/a".to_url() {
+        Ok(url) => {
+            assert(url.scheme == "http")
+            assert(url.host == Some("example.com"))
+            assert(url.path == "/a")
+        }
+        Err(_) => assert(false)
+    }
+}
+
+fn main() Io -> () {
+    supervised {
+        spawn {
+            check_storage()
+            println("local storage")
+        }
+    }
+}
