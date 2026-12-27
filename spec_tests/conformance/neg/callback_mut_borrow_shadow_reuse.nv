@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR D131
+module neg.callback_mut_borrow_shadow_reuse
+
+type ShadowAcc consume { n int }
+
+fn ShadowAcc consume @close() -> () { consume @ }
+
+fn step(consume acc ShadowAcc, _value int) -> () { acc.close() }
+
+fn shadow_reuse(mut acc ShadowAcc, consume first ShadowAcc, consume second ShadowAcc, step fn(mut ShadowAcc, ShadowAcc) -> ()) -> () {
+    step(acc, first)
+    step(acc, second)
+    // nova:expect D131
+    second.close()
+}

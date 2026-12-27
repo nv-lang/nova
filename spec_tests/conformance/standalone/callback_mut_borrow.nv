@@ -1,4 +1,4 @@
-// EXPECT_STDOUT callback borrow ok
+// EXPECT_STDOUT callback borrow 36
 module standalone.callback_mut_borrow
 
 type CallbackAcc consume {
@@ -26,6 +26,14 @@ fn callback_merge(mut acc CallbackAcc, consume other CallbackAcc) -> () {
     acc.total += other.finish()
 }
 
+type CallbackSteps {
+    ro step fn(mut CallbackAcc, CallbackAcc) -> (),
+}
+
+fn merge(consume acc CallbackAcc, _value int) -> () {
+    ro _ = acc.finish()
+}
+
 fn main() Io -> () {
     consume acc = CallbackAcc { total: 0 }
     callback_steps(acc, [2, 3], callback_add)
@@ -35,6 +43,12 @@ fn main() Io -> () {
     ro merge fn(mut CallbackAcc, CallbackAcc) -> () = callback_merge
     consume other = CallbackAcc { total: 6 }
     merge(acc, other)
-    assert(acc.finish() == 21)
-    print("callback borrow ok")
+    consume next = CallbackAcc { total: 4 }
+    merge(acc, next)
+    ro callbacks = CallbackSteps { step: callback_merge }
+    consume first = CallbackAcc { total: 5 }
+    callbacks.step(acc, first)
+    consume second = CallbackAcc { total: 6 }
+    callbacks.step(acc, second)
+    print("callback borrow ${acc.finish()}")
 }

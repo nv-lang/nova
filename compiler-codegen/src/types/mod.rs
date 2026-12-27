@@ -5173,8 +5173,8 @@ struct TypeCheckCtx<'a> {
     lock_concrete_records: std::cell::RefCell<HashMap<crate::ast::ExprId, Span>>,
     lock_iteration_elements: std::cell::RefCell<HashMap<crate::ast::ExprId, ResolvedType>>,
     lock_call_slots: std::cell::RefCell<HashMap<crate::ast::ExprId, lock_isolation::SlotContract>>,
-    /// Mutable parameter positions of resolved first-class calls.
-    fn_value_mut_args: std::cell::RefCell<HashMap<ExprId, Vec<usize>>>,
+    /// Argument contracts for resolved calls through a fn value with mut slots.
+    fn_value_slots: std::cell::RefCell<HashMap<ExprId, Vec<FnValueSlot>>>,
     lock_callback_bodies: std::cell::RefCell<HashMap<Span, FnDecl>>,
     lock_slot_implementations: std::cell::RefCell<HashMap<Span, HashSet<Span>>>,
     lock_slots_requiring_body: std::cell::RefCell<HashSet<Span>>,
@@ -6419,7 +6419,7 @@ impl<'a> TypeCheckCtx<'a> {
             lock_concrete_records: std::cell::RefCell::new(HashMap::new()),
             lock_iteration_elements: std::cell::RefCell::new(HashMap::new()),
             lock_call_slots: std::cell::RefCell::new(HashMap::new()),
-            fn_value_mut_args: std::cell::RefCell::new(HashMap::new()),
+            fn_value_slots: std::cell::RefCell::new(HashMap::new()),
             lock_callback_bodies: std::cell::RefCell::new(HashMap::new()),
             lock_slot_implementations: std::cell::RefCell::new(HashMap::new()),
             lock_slots_requiring_body: std::cell::RefCell::new(HashSet::new()),
@@ -22916,11 +22916,13 @@ impl<'a> TypeCheckCtx<'a> {
             ));
             return;
         }
-        let mut_args: Vec<_> = params.iter().enumerate()
-            .filter_map(|(i, ty)| ty.is_mut().then_some(i))
-            .collect();
-        if call_id.is_set() && !mut_args.is_empty() {
-            self.fn_value_mut_args.borrow_mut().insert(call_id, mut_args);
+        if call_id.is_set() && params.iter().any(TypeRef::is_mut) {
+            let slots = params.iter().enumerate().map(|(i, ty)| FnValueSlot {
+                mutable: ty.is_mut(),
+                accepts_uninit: ty.outer_unsafe_before_pointer(),
+                isolation: crate::ast::ParamIsolation::at(param_isolation, i),
+            }).collect();
+            self.fn_value_slots.borrow_mut().insert(call_id, slots);
         }
         for (arg, param_ty) in args.iter().zip(params.iter()) {
             let arg_expr = arg.expr();
@@ -55724,7 +55726,7 @@ struct ConsumeCtx<'a> {
     checked_callback_bodies: &'a HashMap<Span, FnDecl>,
     checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
     resolved_types: &'a HashMap<crate::ast::ExprId, ResolvedType>,
-    fn_value_mut_args: &'a HashMap<ExprId, Vec<usize>>,
+    fn_value_slots: &'a HashMap<ExprId, Vec<FnValueSlot>>,
     /// №598: приёмник ТЕКУЩЕГО метода — `(имя типа, объявлен ли consume)`.
     ///
     /// Нужен, чтобы поймать заимствующий метод, потребляющий СВОЙ ЖЕ
@@ -55939,7 +55941,7 @@ impl<'a> ConsumeCtx<'a> {
         checked_callback_bodies: &'a HashMap<Span, FnDecl>,
         checked_slots: &'a HashMap<crate::ast::ExprId, lock_isolation::SlotContract>,
         resolved_types: &'a HashMap<crate::ast::ExprId, ResolvedType>,
-        fn_value_mut_args: &'a HashMap<ExprId, Vec<usize>>,
+        fn_value_slots: &'a HashMap<ExprId, Vec<FnValueSlot>>,
     ) -> Self {
         ConsumeCtx {
             advice,
@@ -55948,7 +55950,7 @@ impl<'a> ConsumeCtx<'a> {
             checked_callback_bodies,
             checked_slots,
             resolved_types,
-            fn_value_mut_args,
+            fn_value_slots,
             owner: None,
             self_recv: None,
             lin_reg,
@@ -58549,6 +58551,12 @@ fn check_no_copy_second_name(module: &Module, errors: &mut Vec<Diagnostic>) {
     }
 }
 
+struct FnValueSlot {
+    mutable: bool,
+    accepts_uninit: bool,
+    isolation: crate::ast::ParamIsolation,
+}
+
 fn check_consume(
     module: &Module,
     types: &TypeCheckCtx,
@@ -58557,7 +58565,7 @@ fn check_consume(
     errors: &mut Vec<Diagnostic>,
 ) {
     let resolved_types = types.resolved_types_buf.borrow();
-    let fn_value_mut_args = types.fn_value_mut_args.borrow();
+    let fn_value_slots = types.fn_value_slots.borrow();
     let mut reg = ConsumeRegistry::build(module, &types.colliding_type_names);
     reg.record_structural_modes(types);
     // Plan 100.1 (D133): LinearityRegistry + marker consistency.
@@ -58648,7 +58656,7 @@ fn check_consume(
                 let field_types = |name: &str| fields_for(f.span.file_id, name);
                 let mut ctx = ConsumeCtx::new(
                     &advice, &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
-                    checked_callback_bodies, checked_slots, &resolved_types, &fn_value_mut_args,
+                    checked_callback_bodies, checked_slots, &resolved_types, &fn_value_slots,
                 );
                 // D432-амендмент 2026-08-04 (№315 fix): fn's own declared
                 // effects, consulted by `check_obligations_at_exit` against
@@ -58846,7 +58854,7 @@ fn check_consume(
                 let field_types = |name: &str| fields_for(t.body.span.file_id, name);
                 let mut ctx = ConsumeCtx::new(
                     &advice, &field_types, &reg, &lin_reg, &module.rebind_shadows, module, &variant_ctor_names,
-                    checked_callback_bodies, checked_slots, &resolved_types, &fn_value_mut_args,
+                    checked_callback_bodies, checked_slots, &resolved_types, &fn_value_slots,
                 );
                 consume_walk_block(&mut ctx, &t.body, errors);
                 // Plan 100.1 (D133): exit-point checks for test scope.
@@ -61848,6 +61856,112 @@ fn const_primitive_type_name(c: &ConstDecl) -> Option<String> {
     }
 }
 
+/// A consuming closure invalidates both its captures and the callee binding.
+fn check_consume_closure_call(ctx: &ConsumeCtx, fname: &str, span: Span, errors: &mut Vec<Diagnostic>) {
+    if ctx.is_consume_closure(fname) {
+        // Check use-after-consume on closure (D157 FnOnce semantics).
+        let canon = ctx.canonical(fname);
+        if let Some(VarState::Consumed(at)) = ctx.states.get(&canon)
+            .or_else(|| ctx.states.get(fname))
+        {
+            let at = *at;
+            errors.push(Diagnostic::new(
+                format!(
+                    "[D157-consume-closure-double-invoke] consume-closure `{}` \
+                     уже была вызвана (FnOnce-эквивалент): повторный вызов \
+                     невозможен. Consume-closure можно вызвать ровно один раз.",
+                    fname),
+                span,
+            ).with_note_at("closure вызвана (и потреблена) здесь".to_string(), at));
+        } else {
+            ctx.use_var(fname, span, errors);
+        }
+    }
+}
+
+fn check_consume_rvalue_in_view(ctx: &ConsumeCtx, callee: &str, arg: &Expr, errors: &mut Vec<Diagnostic>) {
+    if let ExprKind::Call { func, .. } = &arg.kind {
+        if let ExprKind::Ident(name) = &func.kind {
+            if let Some(ty) = ctx.reg.fn_return_types.get(name) {
+                if ctx.lin_reg.is_must_consume_name(ty) {
+                    errors.push(Diagnostic::new(
+                        format!(
+                            "[D133-consume-rvalue-in-view] consume-rvalue (тип `{}`) \
+                             передан в view-param функции `{}`. Привяжите через \
+                             `consume name = …`, затем используйте `name`.",
+                            ty, callee
+                        ),
+                        arg.span,
+                    ));
+                }
+            }
+        }
+    }
+}
+
+fn consume_walk_fn_value_call(
+    ctx: &mut ConsumeCtx,
+    span: Span,
+    func: &Expr,
+    args: &[CallArg],
+    trailing: Option<&Trailing>,
+    slots: &[FnValueSlot],
+    errors: &mut Vec<Diagnostic>,
+) {
+    use crate::ast::ParamIsolation::{Borrow, Consume, Transfer, Unspecified};
+
+    let closure = match &func.unwrap_turbofish().kind {
+        ExprKind::Ident(name) if ctx.is_consume_closure(name) => {
+            check_consume_closure_call(ctx, name, span, errors);
+            Some(name)
+        }
+        _ => {
+            consume_walk_expr(ctx, func, errors);
+            None
+        }
+    };
+    let mut mutable = Vec::new();
+    let mut initialized = Vec::new();
+    let mut transferred = Vec::new();
+    for (i, (arg, slot)) in args.iter().zip(slots).enumerate() {
+        let expr = arg.expr();
+        consume_walk_expr(ctx, expr, errors);
+        if !slot.accepts_uninit {
+            initialized.push(i);
+        }
+        match slot.isolation {
+            Consume | Transfer => transferred.push(i),
+            Borrow | Unspecified if slot.mutable => mutable.push(i),
+            // Preserve legacy consumption through unqualified function slots,
+            // including the same signature reached through a record field.
+            Unspecified if closure.is_none() => {
+                if let ExprKind::Ident(name) = &expr.kind {
+                    if ctx.consume_obligations.contains(name) {
+                        transferred.push(i);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let ExprKind::Ident(name) = &func.unwrap_turbofish().kind {
+        for (i, arg) in args.iter().enumerate() {
+            if !transferred.contains(&i) {
+                check_consume_rvalue_in_view(ctx, name, arg.expr(), errors);
+            }
+        }
+    }
+    if let Some(t) = trailing {
+        consume_walk_trailing(ctx, t, errors);
+    }
+    check_readonly_coerce_args(ctx, args, &mutable, errors);
+    check_unsafe_coerce_args(ctx, args, &initialized, errors);
+    ctx.consume_args(args, &transferred, span, errors);
+    if let Some(name) = closure {
+        ctx.invoke_consume_closure(name, span);
+    }
+}
+
 fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic>) {
     match &e.kind {
         // ─── Листья ───
@@ -61876,9 +61990,9 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
 
         // ─── Вызовы — точки consume ───
         ExprKind::Call { func, args, trailing } => {
-            let mut_callback_args = ctx.fn_value_mut_args.get(&e.id).map(Vec::as_slice);
-            if let Some(positions) = mut_callback_args {
-                check_readonly_coerce_args(ctx, args, positions, errors);
+            if let Some(slots) = ctx.fn_value_slots.get(&e.id) {
+                consume_walk_fn_value_call(ctx, e.span, func, args, trailing.as_ref(), slots, errors);
+                return;
             }
             if let Some(slot) = ctx.checked_slots.get(&e.id).filter(|slot| {
                 slot.params.contains(&crate::ast::ParamIsolation::Transfer)
@@ -61972,8 +62086,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
             // позиции обрабатываются штатно ниже), вариант — частный случай.
             let variant_ctor_moved: Vec<(String, Span)> = match &func.kind {
                 ExprKind::Ident(cname)
-                    if mut_callback_args.is_none()
-                        && ctx.variant_ctor_names.contains(cname.as_str())
+                    if ctx.variant_ctor_names.contains(cname.as_str())
                         && !ctx.reg.fn_params.contains_key(cname.as_str())
                         && !ctx.reg.fn_view_params.contains_key(cname.as_str()) =>
                 {
@@ -62564,17 +62677,10 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                     // consume_obligations var passed to NON-consume param = view-borrow → OK.
                     // Rvalue (call returning consume-type) passed to view-param → D133-consume-rvalue-in-view.
                     // #1332: mode-pair aware (`callee_consume_idxs`).
-                    let consume_idxs = if mut_callback_args.is_some() {
-                        Vec::new()
-                    } else {
-                        ctx.callee_consume_idxs(ConsumeCallee::Fn(fname), args)
-                    };
-                    let view_idxs = ctx.reg.fn_view_params.get(fname.as_str())
-                        .cloned()
-                        .unwrap_or_default();
+                    let consume_idxs = ctx.callee_consume_idxs(ConsumeCallee::Fn(fname), args);
                     // Plan 108.1 followup ([M-108.1-readonly-to-explicit-mut-coerce]):
                     // E_READONLY_COERCE — передача readonly-binding в mut-param.
-                    if let Some(mut_idxs) = ctx.reg.fn_mut_params.get(fname.as_str()).filter(|_| mut_callback_args.is_none()) {
+                    if let Some(mut_idxs) = ctx.reg.fn_mut_params.get(fname.as_str()) {
                         // D246-амендмент ([M-ro-launder-via-mut-binding], Ф.1):
                         // skip name-conflated overloaded free-fns — see
                         // `fn_overload_names` field doc (D326 mode-overload
@@ -62587,60 +62693,17 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                     // E_UNSAFE_ARG_REQUIRES_WRAP — передача unsafe-T-binding
                     // в non-unsafe param свободной функции.
                     if let Some(non_unsafe_idxs) = ctx.reg
-                        .fn_non_unsafe_params.get(fname.as_str()).filter(|_| mut_callback_args.is_none())
+                        .fn_non_unsafe_params.get(fname.as_str())
                     {
                         check_unsafe_coerce_args(ctx, args, non_unsafe_idxs, errors);
                     }
-                    for (i, a) in args.iter().enumerate() {
-                        let is_consume_param = consume_idxs.contains(&i);
-                        let is_view_param = view_idxs.contains(&i) || (!is_consume_param);
-                        // D133-consume-rvalue-in-view: rvalue of consume-type → view-param.
-                        // Rvalue = call returning consume-type (no binding → no tracking slot).
-                        if is_view_param && !is_consume_param {
-                            if let ExprKind::Call { func: inner_func, .. } = &a.expr().kind {
-                                let ret_type: Option<String> = match &inner_func.kind {
-                                    ExprKind::Ident(inner_fname) =>
-                                        ctx.reg.fn_return_types.get(inner_fname.as_str()).cloned(),
-                                    _ => None,
-                                };
-                                if let Some(rt) = ret_type {
-                                    if ctx.lin_reg.is_must_consume_name(&rt) {
-                                        errors.push(Diagnostic::new(
-                                            format!(
-                                                "[D133-consume-rvalue-in-view] consume-rvalue (тип `{}`) \
-                                                 передан в view-param функции `{}`. Привяжите через \
-                                                 `consume name = …`, затем используйте `name`.",
-                                                rt, fname),
-                                            a.expr().span,
-                                        ));
-                                    }
-                                }
-                            }
+                    for (i, arg) in args.iter().enumerate() {
+                        if !consume_idxs.contains(&i) {
+                            check_consume_rvalue_in_view(ctx, fname, arg.expr(), errors);
                         }
                     }
-                    // Plan 100.3 (D157): consume-closure invocation.
-                    // If calling a consume-closure (FnOnce-like), first check
-                    // use-after-consume, then mark captured vars + closure Consumed.
                     let is_consume_closure_call = ctx.is_consume_closure(fname);
-                    if is_consume_closure_call {
-                        // Check use-after-consume on closure (D157 FnOnce semantics).
-                        let canon = ctx.canonical(fname);
-                        if let Some(VarState::Consumed(at)) = ctx.states.get(&canon)
-                            .or_else(|| ctx.states.get(fname.as_str()))
-                        {
-                            let at = *at;
-                            errors.push(Diagnostic::new(
-                                format!(
-                                    "[D157-consume-closure-double-invoke] consume-closure `{}` \
-                                     уже была вызвана (FnOnce-эквивалент): повторный вызов \
-                                     невозможен. Consume-closure можно вызвать ровно один раз.",
-                                    fname),
-                                e.span,
-                            ).with_note_at("closure вызвана (и потреблена) здесь".to_string(), at));
-                        } else {
-                            ctx.use_var(fname, e.span, errors);
-                        }
-                    }
+                    check_consume_closure_call(ctx, fname, e.span, errors);
                     for a in args { consume_walk_expr(ctx, a.expr(), errors); }
                     if let Some(t) = trailing { consume_walk_trailing(ctx, t, errors); }
                     if !consume_idxs.is_empty() {
@@ -62658,7 +62721,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                     // credit it NOW, since diagnostics run on the PRE-rewrite tree
                     // and would otherwise spuriously flag `sb` as never consumed
                     // (the plan's own headline example: `log(sb)` → `log(sb.into_str())`).
-                    if let Some(param_keys) = ctx.reg.fn_param_output_keys.get(fname.as_str()).filter(|_| mut_callback_args.is_none()) {
+                    if let Some(param_keys) = ctx.reg.fn_param_output_keys.get(fname.as_str()) {
                         for (i, a) in args.iter().enumerate() {
                             if consume_idxs.contains(&i) {
                                 continue; // already credited via consume_args above
@@ -62689,10 +62752,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                             || ctx.var_types.contains_key(fname.as_str())
                             || ctx.aliases.contains_key(fname.as_str()))
                     {
-                        for (i, a) in args.iter().enumerate() {
-                            if mut_callback_args.is_some_and(|positions| positions.contains(&i)) {
-                                continue;
-                            }
+                        for a in args {
                             if let ExprKind::Ident(arg_name) = &a.expr().kind {
                                 if ctx.consume_obligations.contains(arg_name.as_str()) {
                                     ctx.mark_consumed(arg_name, e.span);
@@ -62782,8 +62842,7 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
                     ctx.transfer_receiver(e.span, errors);
                 }
             }
-            if mut_callback_args.is_none()
-                && matches!(&func.kind, ExprKind::Ident(n) if ctx.variant_ctor_names.contains(n)
+            if matches!(&func.kind, ExprKind::Ident(n) if ctx.variant_ctor_names.contains(n)
                     && !ctx.reg.fn_params.contains_key(n) && !ctx.reg.fn_view_params.contains_key(n))
             {
                 for arg in args { ctx.transfer_place(arg.expr(), errors); }

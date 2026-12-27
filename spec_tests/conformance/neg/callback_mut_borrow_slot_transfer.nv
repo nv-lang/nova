@@ -1,0 +1,20 @@
+// EXPECT_COMPILE_ERROR D157-consume-via-view
+module neg.callback_mut_borrow_slot_transfer
+
+fn transfer_borrow[A consume](mut acc A, mut other A, step fn(mut A, #transfer A) -> ()) -> () {
+    // nova:expect D157-consume-via-view
+    step(other, acc)
+}
+
+type TransferAcc consume { n int }
+
+fn TransferAcc consume @close() -> () { consume @ }
+
+type TransferCallbacks {
+    ro step fn(mut TransferAcc, #transfer TransferAcc) -> (),
+}
+
+fn transfer_field_borrow(calls TransferCallbacks, mut acc TransferAcc, mut other TransferAcc) -> () {
+    // nova:expect D157-consume-via-view
+    calls.step(other, acc)
+}

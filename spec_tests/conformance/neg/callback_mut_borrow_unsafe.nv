@@ -1,0 +1,20 @@
+// EXPECT_COMPILE_ERROR E_UNSAFE_ARG_REQUIRES_WRAP
+module neg.callback_mut_borrow_unsafe
+
+type UnsafeAcc { total int }
+
+fn update(mut acc UnsafeAcc, value uninit int) -> () {}
+
+fn unsafe_callback(mut acc UnsafeAcc, value uninit int, update fn(mut UnsafeAcc, int) -> ()) -> () {
+    // nova:expect E_UNSAFE_ARG_REQUIRES_WRAP
+    update(acc, value)
+}
+
+type UnsafeCallbacks {
+    ro step fn(mut UnsafeAcc, int) -> (),
+}
+
+fn unsafe_field(calls UnsafeCallbacks, mut acc UnsafeAcc, value uninit int) -> () {
+    // nova:expect E_UNSAFE_ARG_REQUIRES_WRAP
+    calls.step(acc, value)
+}

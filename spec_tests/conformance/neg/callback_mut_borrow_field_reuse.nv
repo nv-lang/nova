@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR D131
+module neg.callback_mut_borrow_field_reuse
+
+type FieldAcc consume { n int }
+
+fn FieldAcc consume @close() -> () { consume @ }
+
+type FieldCalls {
+    ro step fn(mut FieldAcc, FieldAcc) -> (),
+}
+
+fn field_reuse(calls FieldCalls, mut acc FieldAcc, consume first FieldAcc, consume second FieldAcc) -> () {
+    calls.step(acc, first)
+    calls.step(acc, second)
+    // nova:expect D131
+    second.close()
+}
