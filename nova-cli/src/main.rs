@@ -5657,6 +5657,7 @@ fn cmd_build_oracle(
                 emitter.set_select_endpoints(&build_env.select_endpoints);
                 emitter.set_trailing_results(&build_env.trailing_results);
                 emitter.set_resolved_callees(&build_env.resolved_callees);
+                emitter.set_static_bound_facts(&build_env);
                 emitter.set_tuple_call_choices(&build_env.tuple_call_choices);
                 emitter.fixed_views.clone_from(&build_env.fixed_views);
                 emitter.array_clones.clone_from(&build_env.array_clones);

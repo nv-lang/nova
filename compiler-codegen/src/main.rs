@@ -565,6 +565,7 @@ fn cmd_compile(path: &PathBuf, output: Option<&std::path::Path>, annotate_source
     // FnDecl.span) the checker populated (U.3.4-prep) so codegen can read its OWN view
     // of the chosen callee instead of re-resolving the overload (§0).
     emitter.set_resolved_callees(&module_env.resolved_callees);
+    emitter.set_static_bound_facts(&module_env);
     emitter.fixed_views.clone_from(&module_env.fixed_views);
     emitter.array_clones.clone_from(&module_env.array_clones);
     emitter.set_lock_codegen_facts(&module_env.lock_transfer_calls, &module_env.lock_synchronous_callbacks);

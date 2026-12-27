@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.bound_static_overload_abi
+
+type Req value { a int, b int, c int, d int }
+
+type FromReq protocol {
+    .from_req(req Req) -> int
+}
+
+type SmallFirst[T] { unused T }
+type LargeFirst[T] { unused T }
+
+fn SmallFirst[T].from_req(tag int) -> bool => tag == 7
+
+#impl(FromReq)
+fn SmallFirst[T].from_req(req Req) -> int =>
+    req.a + 10 * req.b + 100 * req.c + 1000 * req.d
+
+#impl(FromReq)
+fn LargeFirst[T].from_req(req Req) -> int =>
+    req.d + 10 * req.c + 100 * req.b + 1000 * req.a
+
+fn LargeFirst[T].from_req(tag int) -> str => if tag == 7 { "seven" } else { "other" }
+
+fn dispatch[T FromReq](req Req) -> int {
+    ro result = T.from_req(req)
+    result
+}
+
+test "protocol dispatch uses the aggregate overload in either declaration order" {
+    ro req = Req { a: 1, b: 2, c: 3, d: 4 }
+    assert(dispatch[SmallFirst[int]](req) == 4321)
+    assert(dispatch[LargeFirst[int]](req) == 1234)
+}
+
+test "direct calls preserve both argument conventions and selected bodies" {
+    ro req = Req { a: 1, b: 2, c: 3, d: 4 }
+    assert(SmallFirst[int].from_req(req) == 4321)
+    assert(SmallFirst[int].from_req(7))
+    assert(LargeFirst[int].from_req(req) == 1234)
+    assert(LargeFirst[int].from_req(7) == "seven")
+}

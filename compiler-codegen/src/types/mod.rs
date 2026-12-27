@@ -1002,6 +1002,21 @@ pub struct TupleCallChoice {
     pub static_receiver: Option<crate::ast::ExprId>,
 }
 
+/// A protocol's static requirement selected at the generic call site.
+#[derive(Debug, Clone)]
+pub struct StaticBoundCall {
+    pub requirement: Span,
+    pub protocol_args: HashMap<String, TypeRef>,
+}
+
+/// The implementation chosen by structural bound checking for a concrete type.
+#[derive(Debug, Clone)]
+pub struct StaticBoundWitness {
+    pub receiver: TypeRef,
+    pub protocol_args: HashMap<String, TypeRef>,
+    pub declaration: Span,
+}
+
 #[derive(Debug, Default)]
 pub struct ModuleEnv {
     /// D515. Representation templates keyed by declaration, never by name.
@@ -1123,6 +1138,8 @@ pub struct ModuleEnv {
     pub static_pack_calls: HashMap<ExprId, StaticPackCall>,
     pub static_function_attributes: StaticFunctionAttributes,
     pub resolved_callees: HashMap<crate::ast::ExprId, Span>,
+    pub static_bound_calls: HashMap<ExprId, StaticBoundCall>,
+    pub static_bound_witnesses: HashMap<Span, Vec<StaticBoundWitness>>,
     /// Call-site argument indices that must disarm cleanup under D446.
     pub lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
     /// Resolved synchronous Mutex calls and the spans of their literal bodies.
@@ -2023,6 +2040,7 @@ fn check_module_impl(
     let method_arity_errors = bound_ctx.method_arity_errors.into_inner();
     let trailing_results = bound_ctx.trailing_results;
     let mut method_witnesses = bound_ctx.method_witnesses.into_inner();
+    let mut static_bound_witnesses = bound_ctx.static_bound_witnesses.into_inner();
     let mut pending_bounds = bound_ctx.pending_bounds.into_inner();
 
     let mut bound_effect_rows = bound_ctx.bound_effect_rows.into_inner();
@@ -2227,6 +2245,9 @@ fn check_module_impl(
         type_check_ctx.gen_method_results.extend(bound_ctx.gen_method_results.into_inner());
         bound_effect_rows.extend(bound_ctx.bound_effect_rows.into_inner());
         method_witnesses.extend(bound_ctx.method_witnesses.into_inner());
+        for (requirement, witnesses) in bound_ctx.static_bound_witnesses.into_inner() {
+            static_bound_witnesses.entry(requirement).or_default().extend(witnesses);
+        }
     }
     // Capability checks consume the rows of the successful bound witnesses
     // alongside the rows directly declared at the call site.
@@ -2599,6 +2620,8 @@ fn check_module_impl(
     }
     env.static_pack_calls = type_check_ctx.static_pack_calls.take();
     env.resolved_callees = type_check_ctx.resolved_callees.take();
+    env.static_bound_calls = type_check_ctx.static_bound_calls.take();
+    env.static_bound_witnesses = static_bound_witnesses;
     // Plan 196.5 Stage-A: lift the per-call subst-value channel out of the checker (mirrors
     // resolved_callees above). ADDITIVE — not read by codegen yet.
     env.node_substs = type_check_ctx.node_substs.take();
@@ -5131,6 +5154,7 @@ struct TypeCheckCtx<'a> {
     static_pack_calls: std::cell::RefCell<HashMap<ExprId, StaticPackCall>>,
     discover_static_packs: bool,
     resolved_callees: std::cell::RefCell<HashMap<crate::ast::ExprId, Span>>,
+    static_bound_calls: std::cell::RefCell<HashMap<ExprId, StaticBoundCall>>,
     lock_associations: lock_isolation::Associations,
     stdlib_files: &'a HashMap<crate::diag::FileId, std::path::PathBuf>,
     lock_projections: std::cell::RefCell<HashMap<crate::ast::ExprId, lock_isolation::Projection>>,
@@ -6371,6 +6395,7 @@ impl<'a> TypeCheckCtx<'a> {
             static_pack_calls: Default::default(),
             discover_static_packs: false,
             resolved_callees: std::cell::RefCell::new(HashMap::new()),
+            static_bound_calls: Default::default(),
             tuple_call_choices: std::cell::RefCell::new(HashMap::new()),
             tuple_bounds: Default::default(),
             tuple_call_results: std::cell::RefCell::new(HashMap::new()),
@@ -23239,6 +23264,33 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    fn record_static_bound_call(
+        &self, generic: &GenericParam, method: &str, arity: usize, call_id: ExprId, gs: &GenericScope,
+    ) {
+        if !call_id.is_set() {
+            return;
+        }
+        let mut candidates = generic.bounds.iter().filter_map(|bound| {
+            let TypeRef::Named { path, span, .. } = bound else { return None };
+            let protocol = self.select_type_decl_at(path, *span)?;
+            let req = self.protocol_declared_method(protocol, method)?;
+            (req.is_static && req.params.len() == arity).then_some((req, protocol_arguments(protocol, bound)))
+        });
+        if let (Some((req, protocol_args)), None) = (candidates.next(), candidates.next()) {
+            self.static_bound_calls.borrow_mut().insert(call_id, StaticBoundCall {
+                requirement: req.span,
+                protocol_args: protocol_args.clone(),
+            });
+            let mut subst = protocol_args;
+            subst.insert("Self".into(), prim_ref(&generic.name, generic.span));
+            let ret = req.return_type.as_ref().map(|ty| subst_typeref(ty, &subst))
+                .unwrap_or(TypeRef::Unit(req.span));
+            self.resolved_types_buf.borrow_mut().insert(
+                call_id, Self::mark_type_params(ResolvedType::from_type_ref(&ret), gs),
+            );
+        }
+    }
+
     fn f1_check_call(
         &self,
         func: &Expr,
@@ -23520,6 +23572,9 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             ExprKind::Path(parts) if parts.len() == 2 => {
+                if let Some(generic) = gs.get(&parts[0]) {
+                    self.record_static_bound_call(generic, &parts[1], args.len(), call_id, gs);
+                }
                 let visible = self.method_overloads(&parts[0], &parts[1])
                     .map(|fs| self.visible_call_methods(fs, base.span));
                 let overloads = visible.as_deref();
@@ -23822,14 +23877,39 @@ impl<'a> TypeCheckCtx<'a> {
                         if !scope.contains_key(receiver) {
                             if let Some(methods) = self.method_overloads(receiver, name) {
                                 let visible = self.visible_call_methods(methods, func.span);
-                                let mut static_methods = visible.iter().filter(|f| f.receiver.as_ref()
-                                    .is_some_and(|r| r.kind == ReceiverKind::Static));
-                                if let (Some(callee), None) = (static_methods.next(), static_methods.next()) {
-                                    let ty = TypeRef::Named {
-                                        path: vec![receiver.clone()],
-                                        generics: type_args.clone(),
-                                        span: obj.span,
-                                    };
+                                let ty = TypeRef::Named {
+                                    path: vec![receiver.clone()],
+                                    generics: type_args.clone(),
+                                    span: obj.span,
+                                };
+                                let static_methods: Vec<_> = visible.iter().copied().filter(|f| f.receiver.as_ref()
+                                    .is_some_and(|r| r.kind == ReceiverKind::Static)).collect();
+                                let chosen = match static_methods.as_slice() {
+                                    [single] => Some(*single),
+                                    many if many.len() > 1 => {
+                                        let mut applicable = many.iter().copied().filter(|f| {
+                                            let Some(r) = &f.receiver else { return false };
+                                            let subst = build_recv_subst(r, &ty);
+                                            self.overload_applicability_with_subst(
+                                                f, args, gs, scope, Some(&subst), trailing.is_some(),
+                                            ) == Some(true)
+                                        });
+                                        match (applicable.next(), applicable.next()) {
+                                            (Some(single), None) => Some(single),
+                                            _ => None,
+                                        }
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(callee) = chosen {
+                                    self.resolved_callees.borrow_mut().insert(call_id, callee.span);
+                                    if let Some((ret, _, _)) = Self::generic_static_result(
+                                        callee, receiver, type_args, obj.span,
+                                    ) {
+                                        self.resolved_types_buf.borrow_mut().insert(
+                                            call_id, Self::mark_type_params(ResolvedType::from_type_ref(&ret), gs),
+                                        );
+                                    }
                                     self.check_method_specialized_mut_args(
                                         callee, &ty, args, explicit_type_args.map(Vec::as_slice),
                                         gs, scope, errors,
@@ -39759,6 +39839,7 @@ struct BoundCtx<'a, 'sig> {
     method_arity_errors: std::cell::RefCell<HashMap<crate::ast::ExprId, usize>>,
     trailing_results: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     method_witnesses: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
+    static_bound_witnesses: std::cell::RefCell<HashMap<Span, Vec<StaticBoundWitness>>>,
     /// Plan 15 D53 strict: только protocol-kind типов. Effect-kind
     /// сюда не попадает — effects не разрешены как D72 bounds.
     ///
@@ -40165,7 +40246,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 }
             }
         }
-        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), method_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -43980,12 +44061,33 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             let found = if is_fixed_array_concrete {
                 fixed_array_bound_method_satisfies(concrete, req, protocol_args)
             } else {
-                concrete_methods.get(&req.name).map(|fns| {
-                    fns.iter().any(|f| {
+                concrete_methods.get(&req.name).is_some_and(|fns| {
+                    let mut matches = fns.iter().filter(|f| {
                         self.sig.method_visible_at(f, span)
                             && structural_method_matches(self.sig.declared_method(f), req, concrete, protocol_args)
-                    })
-                }).unwrap_or(false)
+                    });
+                    let Some(chosen) = matches.next() else { return false };
+                    if req.is_static && matches.all(|other| other.span == chosen.span) {
+                        let fact = StaticBoundWitness {
+                            receiver: concrete.clone(),
+                            protocol_args: protocol_args.clone(),
+                            declaration: chosen.span,
+                        };
+                        let mut by_requirement = self.static_bound_witnesses.borrow_mut();
+                        let witnesses = by_requirement.entry(req.span).or_default();
+                        if !witnesses.iter().any(|w| {
+                            w.declaration == fact.declaration
+                                && w.receiver.span().file_id == fact.receiver.span().file_id
+                                && typeref_equal(&w.receiver, &fact.receiver)
+                                && w.protocol_args.len() == fact.protocol_args.len()
+                                && w.protocol_args.iter().all(|(name, ty)| fact.protocol_args.get(name)
+                                    .is_some_and(|other| typeref_equal(ty, other)))
+                        }) {
+                            witnesses.push(fact);
+                        }
+                    }
+                    true
+                })
             };
             if !found {
                 // Plan 91.8a.2 part 2 (D183 amendment) + №384 (Plan p383-bounds,
@@ -50771,6 +50873,7 @@ fn trial() -> int => example({supplied})
         crate::number_exprs::number_unset_exprs(&mut module);
         let mut emitter = crate::codegen::CEmitter::new();
         emitter.set_resolved_callees(&env.resolved_callees);
+        emitter.set_static_bound_facts(&env);
         emitter.set_resolved_types(&env.resolved_types);
         let (c, _) = emitter.emit_module(&module).expect("generate native C");
 

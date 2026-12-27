@@ -1443,6 +1443,8 @@ pub struct CEmitter {
     /// [M-172.1-U4-typedir-substrate]
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     resolved_callees: std::collections::HashMap<crate::ast::ExprId, crate::diag::Span>,
+    static_bound_calls: HashMap<crate::ast::ExprId, crate::types::StaticBoundCall>,
+    static_bound_witnesses: HashMap<Span, Vec<crate::types::StaticBoundWitness>>,
     // D172 also applies when the public sync method wraps a private raw extern.
     sync_methods: HashMap<crate::diag::Span, (String, crate::ast::SyncClass)>,
     /// D500 direct arguments proven by the type checker.
@@ -3243,6 +3245,8 @@ impl CEmitter {
             fixed_views: Default::default(),
             array_clones: Default::default(),
             resolved_callees: std::collections::HashMap::new(),
+            static_bound_calls: Default::default(),
+            static_bound_witnesses: Default::default(),
             sync_methods: HashMap::new(),
             lock_transfer_calls: HashMap::new(),
             lock_synchronous_callbacks: HashMap::new(),
@@ -4048,6 +4052,11 @@ impl CEmitter {
         m: &std::collections::HashMap<crate::ast::ExprId, crate::diag::Span>,
     ) {
         self.resolved_callees = m.clone();
+    }
+
+    pub fn set_static_bound_facts(&mut self, env: &crate::types::ModuleEnv) {
+        self.static_bound_calls.clone_from(&env.static_bound_calls);
+        self.static_bound_witnesses.clone_from(&env.static_bound_witnesses);
     }
 
     pub fn set_lock_codegen_facts(
@@ -43570,6 +43579,135 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
 
+    /// Emit the same symbol and argument convention for direct and
+    /// protocol-bound calls to a static specialization.
+    fn emit_generic_static_instance(
+        &mut self, fn_decl: &FnDecl, overload_index: usize, type_subst: Vec<(String, String)>,
+        mangled: &str, method: &str, args: &[CallArg],
+    ) -> Result<String, String> {
+        let is_inst = matches!(
+            fn_decl.receiver.as_ref().map(|r| &r.kind),
+            Some(crate::ast::ReceiverKind::Instance));
+        let base_method_c_name = if is_inst {
+            format!("{}_method_{}", mangled, method)
+        } else {
+            format!("{}_static_{}", mangled, method)
+        };
+        // [M-vec-new-static-arity-overload] 2nd+
+        // overload gets a `__<paramtype>` suffix
+        // (mirrors [M-138.2] on the 5b path) so its
+        // mono C symbol does NOT collide with
+        // overload 0's.
+        let method_c_name = if overload_index > 0 {
+            let saved_ov = std::mem::replace(
+                &mut self.current_type_subst,
+                Self::subst_map_from_c_pairs(type_subst.iter().cloned()));
+            let suffix = fn_decl.params.iter()
+                .map(|p| self.type_ref_to_c(&p.ty).unwrap_or_default()
+                    .replace('*', "_p")
+                    .replace(' ', "_")
+                    .replace('[', "_arr_")
+                    .replace(']', ""))
+                .collect::<Vec<_>>()
+                .join("_");
+            self.current_type_subst = saved_ov;
+            if suffix.is_empty() {
+                format!("{base_method_c_name}__ov{overload_index}")
+            } else {
+                format!("{base_method_c_name}__{suffix}")
+            }
+        } else {
+            base_method_c_name
+        };
+        let wrapped = fn_decl.receiver.as_ref().and_then(|recv| {
+            self.synthesize_method_byref_args(&recv.type_name, method, args)
+        });
+        let args = wrapped.as_deref().unwrap_or(args);
+        let mut arg_strs = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            let expr = arg.expr();
+            let target = if matches!(expr.kind, ExprKind::ArrayLit(_)) {
+                let saved = std::mem::replace(
+                    &mut self.current_type_subst,
+                    Self::subst_map_from_c_pairs(type_subst.iter().cloned()),
+                );
+                let target = fn_decl.params.get(i)
+                    .and_then(|p| self.type_ref_to_c(&p.ty).ok())
+                    .filter(|c| !c.is_empty() && c != "void*");
+                self.current_type_subst = saved;
+                target
+            } else {
+                None
+            };
+            arg_strs.push(match target {
+                Some(ty) => self.emit_expr_with_target_type(expr, &ty)?,
+                None => self.emit_expr(expr)?,
+            });
+        }
+        // Plan 153.2 gap A: pre-register return-type
+        // generic instance (turbofish static path).
+        if let Some(rt) = fn_decl.return_type.as_ref() {
+            let subst_opt: Vec<(String, Option<String>)> =
+                type_subst.iter()
+                    .map(|(n, c)| (n.clone(), Some(c.clone())))
+                    .collect();
+            self.register_generic_instances_in_typeref(rt, &subst_opt);
+        }
+        // Strip "Nova_" so recv_type stays consistent with
+        // instance-method path (receiver_c_type adds it back).
+        let recv_type_stripped = Self::debt_strip_nova_prefix(mangled);
+        self.register_mono_method_instance(
+            fn_decl, type_subst, &method_c_name, recv_type_stripped);
+        Ok(format!("{}({})", method_c_name, arg_strs.join(", ")))
+    }
+
+    fn static_bound_declaration(
+        &self, call_id: crate::ast::ExprId, receiver_c: &str,
+    ) -> Option<Span> {
+        let call = self.static_bound_calls.get(&call_id)?;
+        let witnesses = self.static_bound_witnesses.get(&call.requirement)?;
+        let mut matching = witnesses.iter().filter(|w| {
+            self.type_ref_to_c(&w.receiver).is_ok_and(|ty| ty == receiver_c)
+                && w.protocol_args.len() == call.protocol_args.len()
+                && call.protocol_args.iter().all(|(name, ty)| {
+                    w.protocol_args.get(name).is_some_and(|other| {
+                        match (self.type_ref_to_c(ty), self.type_ref_to_c(other)) {
+                            (Ok(a), Ok(b)) => a == b,
+                            _ => false,
+                        }
+                    })
+                })
+        });
+        let chosen = matching.next()?.declaration;
+        matching.all(|w| w.declaration == chosen).then_some(chosen)
+    }
+
+    fn try_bound_generic_static_call(
+        &mut self, receiver_c: &str, method: &str, args: &[CallArg], call_id: crate::ast::ExprId,
+    ) -> Result<Option<String>, String> {
+        let mangled = receiver_c.trim_end_matches('*').trim();
+        let Some((template, type_args)) = self.generic_type_instance_info.borrow()
+            .get(mangled).cloned() else { return Ok(None) };
+        let Some(methods) = self.generic_type_methods.get(&template) else { return Ok(None) };
+        let matching: Vec<_> = methods.iter().filter(|f| f.name == method).collect();
+        if matching.len() < 2 {
+            return Ok(None);
+        }
+        let Some(chosen) = self.static_bound_declaration(call_id, receiver_c) else {
+            if self.static_bound_calls.contains_key(&call_id) {
+                return Err(format!("No checked implementation of static method `{method}` for `{mangled}`"));
+            }
+            return Ok(None);
+        };
+        let Some((index, decl)) = matching.iter().enumerate().find(|(_, f)| f.span == chosen)
+            else { return Ok(None) };
+        let decl = (*decl).clone();
+        let Some(template) = self.generic_template(&template) else { return Ok(None) };
+        let subst = template.generics.iter().zip(&type_args)
+            .map(|(g, ty)| (g.name.clone(), self.arg_c(ty))).collect();
+        self.emit_generic_static_instance(&decl, index, subst, mangled, method, args).map(Some)
+    }
+
     fn emit_call(&mut self, func: &Expr, args: &[CallArg], call_id: crate::ast::ExprId) -> Result<String, String> {
         if let Some((effect, op, _)) = self.contract_view(func, args) {
             let mut qualified = func.clone();
@@ -46748,9 +46886,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         wl.push((self.generic_key_str(&type_name), Self::args_lift(&type_args_c), mangled.clone()));
                                     }
                                 }
-                                // Теперь dispatch идёт через generic instance path (9359)
-                                // с obj_ty = "Nova_HashMap____...*"
-                                let fake_obj_ty = format!("{}*", mangled);
                                 let instance_opt: Option<(String, Vec<crate::types::ResolvedType>)> =
                                     self.generic_type_instance_info.borrow()
                                         .get(&mangled).cloned();
@@ -46808,112 +46943,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                                 .zip(targs.iter())
                                                 .map(|(g, c)| (g.name.clone(), self.arg_c(c)))
                                                 .collect();
-                                            let is_inst = matches!(
-                                                fn_decl.receiver.as_ref().map(|r| &r.kind),
-                                                Some(crate::ast::ReceiverKind::Instance));
-                                            let base_method_c_name = if is_inst {
-                                                format!("{}_method_{}", mangled, method)
-                                            } else {
-                                                format!("{}_static_{}", mangled, method)
-                                            };
-                                            // [M-vec-new-static-arity-overload] 2nd+
-                                            // overload gets a `__<paramtype>` suffix
-                                            // (mirrors [M-138.2] on the 5b path) so its
-                                            // mono C symbol does NOT collide with
-                                            // overload 0's.
-                                            let method_c_name = if overload_index > 0 {
-                                                let saved_ov = std::mem::replace(
-                                                    &mut self.current_type_subst,
-                                                    Self::subst_map_from_c_pairs(type_subst.iter().cloned()));
-                                                let suffix = fn_decl.params.iter()
-                                                    .map(|p| self.type_ref_to_c(&p.ty).unwrap_or_default()
-                                                        .replace('*', "_p")
-                                                        .replace(' ', "_")
-                                                        .replace('[', "_arr_")
-                                                        .replace(']', ""))
-                                                    .collect::<Vec<_>>()
-                                                    .join("_");
-                                                self.current_type_subst = saved_ov;
-                                                if suffix.is_empty() {
-                                                    format!("{base_method_c_name}__ov{overload_index}")
-                                                } else {
-                                                    format!("{base_method_c_name}__{suffix}")
-                                                }
-                                            } else {
-                                                base_method_c_name
-                                            };
-                                            let saved_subst = std::mem::replace(
-                                                &mut self.current_type_subst,
-                                                Self::subst_map_from_c_pairs(type_subst.iter().cloned()),
+                                            return self.emit_generic_static_instance(
+                                                &fn_decl, overload_index, type_subst, &mangled, method, args,
                                             );
-                                            let mut arg_strs = Vec::new();
-                                            for (i, a) in args.iter().enumerate() {
-                                                // Plan 154.1 [M-154.1-f32-literal-coercion]: emit an
-                                                // ARRAY-LITERAL arg with its type-substituted param C-type
-                                                // (current_type_subst set above → T → concrete elem) so the
-                                                // element type flows in: Vec[f32].from([1.5,2.5]) → []f32,
-                                                // not []f64 reinterpreted. NARROWED to array literals — other
-                                                // args (Result/Option/scalar) keep plain emit_expr, because
-                                                // emit_expr_with_target_type otherwise mis-wraps typed values
-                                                // (it broke Vec sort's `Result` args → C type error).
-                                                let arg_expr = a.expr();
-                                                let target_c = if matches!(&arg_expr.kind, ExprKind::ArrayLit(_)) {
-                                                    fn_decl.params.get(i)
-                                                        .and_then(|p| self.type_ref_to_c(&p.ty).ok())
-                                                        .filter(|c| !c.is_empty() && c != "void*")
-                                                } else { None };
-                                                match target_c {
-                                                    Some(tc) => arg_strs.push(self.emit_expr_with_target_type(arg_expr, &tc)?),
-                                                    None => {
-                                                        // [M-generic-reflect-call-inside-
-                                                        // sibling-struct-literal] (ICE-пачка
-                                                        // п.5): a non-ArrayLit arg is an
-                                                        // ordinary CALLER-scope expression —
-                                                        // it must NOT see THIS callee's own
-                                                        // receiver-generic substitution
-                                                        // (`type_subst`, e.g. `Vec[T].push`'s
-                                                        // "T" bound to the pushed ELEMENT
-                                                        // type). Restore the caller's own
-                                                        // substitution while emitting it — an
-                                                        // enclosing generic method with its
-                                                        // OWN identically-named type-param
-                                                        // ("T" by convention) had that
-                                                        // shadowed for the whole arg-emission
-                                                        // window otherwise (repro:
-                                                        // `@shapes.push(RouteInfo{ req_shape:
-                                                        // Some(T.reflect()) })` inside
-                                                        // `fn Router mut @m[T Reflect]`, on a
-                                                        // `[]RouteInfo` receiver — mono-
-                                                        // mangled `T.reflect()` to the
-                                                        // undefined `Nova_RouteInfo_static_
-                                                        // reflect` instead of the outer T's
-                                                        // own mono symbol).
-                                                        let restore = std::mem::replace(
-                                                            &mut self.current_type_subst,
-                                                            saved_subst.clone());
-                                                        let v = self.emit_expr(arg_expr);
-                                                        self.current_type_subst = restore;
-                                                        arg_strs.push(v?);
-                                                    }
-                                                }
-                                            }
-                                            self.current_type_subst = saved_subst;
-                                            // Plan 153.2 gap A: pre-register return-type
-                                            // generic instance (turbofish static path).
-                                            if let Some(rt) = fn_decl.return_type.as_ref() {
-                                                let subst_opt: Vec<(String, Option<String>)> =
-                                                    type_subst.iter()
-                                                        .map(|(n, c)| (n.clone(), Some(c.clone())))
-                                                        .collect();
-                                                self.register_generic_instances_in_typeref(rt, &subst_opt);
-                                            }
-                                            // Strip "Nova_" so recv_type stays consistent with
-                                            // instance-method path (receiver_c_type adds it back).
-                                            let recv_type_stripped = Self::debt_strip_nova_prefix(&mangled);
-                                            self.register_mono_method_instance(
-                                                &fn_decl, type_subst, &method_c_name, recv_type_stripped);
-                                            let _ = fake_obj_ty;
-                                            return Ok(format!("{}({})", method_c_name, arg_strs.join(", ")));
                                         }
                                     }
                                     // Plan 103.5: ExternalRegistry fallback for static methods
@@ -50775,6 +50807,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // #895: a newtype subst dispatches under its own name (mono_nominal.rs).
                     let recv_seg: String =
                         self.subst_static_recv_name(parts[0].as_str()).unwrap_or_else(|| parts[0].clone());
+                    let bound_receiver_c = self.current_type_subst.get(&parts[0])
+                        .map(|ty| self.subst_val_c(ty));
+                    if let Some(receiver_c) = &bound_receiver_c {
+                        if let Some(call) = self.try_bound_generic_static_call(
+                            receiver_c, method_name, args, call_id,
+                        )? {
+                            return Ok(call);
+                        }
+                    }
                     // [M-codegen-cross-module-ctor-emission] fix: an explicit
                     // receiver payload-variant call `Sum.Variant(x)` parses as a
                     // 2-segment Path and is otherwise dispatched via the
@@ -50962,9 +51003,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 // call-site, or the checker itself couldn't
                                 // disambiguate) — UNCHANGED, byte-identical for
                                 // every caller that hit this path before.
-                                self.resolved_callees.get(&call_id)
+                                bound_receiver_c.as_ref()
+                                    .and_then(|ty| self.static_bound_declaration(call_id, ty))
+                                    .or_else(|| self.resolved_callees.get(&call_id).copied())
                                     .and_then(|chosen_span| static_overloads.iter()
-                                        .find(|s| s.fn_span == Some(*chosen_span)))
+                                        .find(|s| s.fn_span == Some(chosen_span)))
                                     .cloned()
                                     .or_else(|| {
                                         // Multi-overload, no checker channel hit:
