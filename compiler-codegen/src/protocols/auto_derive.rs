@@ -3698,22 +3698,27 @@ fn sumrepr_variant(name: &str) -> Expr {
     ex(ExprKind::Path(vec!["SumRepr".to_string(), name.to_string()]))
 }
 
-/// Scalar primitive → `TypeShape` leaf. Narrower than serde's scalar sets
-/// (`serde_supported_scalar`/`serde_container_scalar`) on purpose: Reflect
-/// has no wire-precision concern (no widen/narrow direction to pick — it
-/// describes a TYPE, not a wire encoding), so every integer width maps
-/// uniformly to `Int`. `char`/`byte`/`i128`/`u128` still have no `TypeShape`
-/// variant of their own (no faithful shape) and are NOT included here,
-/// mirroring serde's exclusion of the same primitives for the same reason.
+/// Scalar primitive → exact `TypeShape` leaf (D438).
+/// I128 and U128 are metadata-only until Nova has those scalar primitives.
 fn reflect_scalar_shape(name: &str) -> Option<Expr> {
-    match name {
-        "int" | "i8" | "i16" | "i32" | "i64" | "uint" | "u8" | "u16" | "u32" | "u64" =>
-            Some(typeshape_variant("Int")),
-        "f32" | "f64" => Some(typeshape_variant("Float")),
-        "bool" => Some(typeshape_variant("Bool")),
-        "str" => Some(typeshape_variant("Str")),
-        _ => None,
-    }
+    let variant = match name {
+        "int" => "Int",
+        "i8" => "I8",
+        "i16" => "I16",
+        "i32" => "I32",
+        "i64" => "I64",
+        "uint" => "Uint",
+        "u8" => "U8",
+        "u16" => "U16",
+        "u32" => "U32",
+        "u64" => "U64",
+        "f32" => "F32",
+        "f64" => "F64",
+        "bool" => "Bool",
+        "str" => "Str",
+        _ => return None,
+    };
+    Some(typeshape_variant(variant))
 }
 
 /// Reflect-aware field eligibility — mirrors `check_field_eligibility_serde`'s

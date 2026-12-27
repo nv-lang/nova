@@ -9,21 +9,77 @@ test "int.reflect() -> Int" {
     match int.reflect() { Int => assert(true), _ => assert(false) }
 }
 
-test "i8/i16/i32/i64/uint/u8/u16/u32/u64.reflect() -> Int (uniform, no wire-width split)" {
-    match i8.reflect()   { Int => assert(true), _ => assert(false) }
-    match i16.reflect()  { Int => assert(true), _ => assert(false) }
-    match i32.reflect()  { Int => assert(true), _ => assert(false) }
-    match i64.reflect()  { Int => assert(true), _ => assert(false) }
-    match uint.reflect() { Int => assert(true), _ => assert(false) }
-    match u8.reflect()   { Int => assert(true), _ => assert(false) }
-    match u16.reflect()  { Int => assert(true), _ => assert(false) }
-    match u32.reflect()  { Int => assert(true), _ => assert(false) }
-    match u64.reflect()  { Int => assert(true), _ => assert(false) }
+test "integer reflect() preserves width and signedness" {
+    match i8.reflect()   { I8 => assert(true), _ => assert(false) }
+    match i16.reflect()  { I16 => assert(true), _ => assert(false) }
+    match i32.reflect()  { I32 => assert(true), _ => assert(false) }
+    match i64.reflect()  { I64 => assert(true), _ => assert(false) }
+    match uint.reflect() { Uint => assert(true), _ => assert(false) }
+    match u8.reflect()   { U8 => assert(true), _ => assert(false) }
+    match u16.reflect()  { U16 => assert(true), _ => assert(false) }
+    match u32.reflect()  { U32 => assert(true), _ => assert(false) }
+    match u64.reflect()  { U64 => assert(true), _ => assert(false) }
 }
 
-test "f32/f64.reflect() -> Float" {
-    match f32.reflect() { Float => assert(true), _ => assert(false) }
-    match f64.reflect() { Float => assert(true), _ => assert(false) }
+test "float reflect() preserves width" {
+    match f32.reflect() { F32 => assert(true), _ => assert(false) }
+    match f64.reflect() { F64 => assert(true), _ => assert(false) }
+}
+
+fn assert_width(shape TypeShape, expected int, integer bool) {
+    assert(shape.is_integer() == integer)
+    match shape.bits() {
+        Some(width) => assert(width == expected)
+        None => assert(false, "expected a numeric width")
+    }
+}
+
+test "numeric shape queries describe the full representation" {
+    assert_width(i8.reflect(), 8, true)
+    assert_width(i16.reflect(), 16, true)
+    assert_width(i32.reflect(), 32, true)
+    assert_width(i64.reflect(), 64, true)
+    assert_width(u8.reflect(), 8, true)
+    assert_width(u16.reflect(), 16, true)
+    assert_width(u32.reflect(), 32, true)
+    assert_width(u64.reflect(), 64, true)
+    assert_width(f32.reflect(), 32, false)
+    assert_width(f64.reflect(), 64, false)
+}
+
+test "machine integers use the target pointer width" {
+    ro pointer_bits = size_of[*u8]() * 8
+    assert_width(int.reflect(), pointer_bits, true)
+    assert_width(uint.reflect(), pointer_bits, true)
+}
+
+type SignedExternal128 { value int }
+type UnsignedExternal128 { value int }
+
+fn SignedExternal128.reflect() -> TypeShape => TypeShape.I128
+fn UnsignedExternal128.reflect() -> TypeShape => TypeShape.U128
+
+test "manual 128-bit metadata supports both signednesses" {
+    ro signed_shape = SignedExternal128.reflect()
+    ro unsigned_shape = UnsignedExternal128.reflect()
+    match signed_shape { I128 => assert(true), _ => assert(false) }
+    match unsigned_shape { U128 => assert(true), _ => assert(false) }
+    assert_width(signed_shape, 128, true)
+    assert_width(unsigned_shape, 128, true)
+}
+
+test "nonnumeric shapes have no numeric width" {
+    ro shapes []TypeShape = [
+        str.reflect(), bool.reflect(), TypeShape.Unit,
+        TypeShape.Record("R", [("n", TypeShape.U8)]),
+        TypeShape.Sum("S", SumRepr.External, [("N", TypeShape.I64)]),
+        TypeShape.Arr(TypeShape.F32), TypeShape.Opt(TypeShape.F64),
+        TypeShape.Ref("R"), TypeShape.Opaque("resource"),
+    ]
+    for shape in shapes {
+        assert(!shape.is_integer())
+        assert(shape.bits().is_none())
+    }
 }
 
 test "bool.reflect() -> Bool" {
