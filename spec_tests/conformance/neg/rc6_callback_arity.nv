@@ -1,6 +1,8 @@
 // EXPECT_COMPILE_ERROR E_FN_VALUE_CALL_ARITY
 module neg.rc6_callback_arity
 
+type Handler fn(int) -> int
+
 fn run() -> int => 42
 
 fn invoke(run fn(int) -> int) -> int {
@@ -9,5 +11,9 @@ fn invoke(run fn(int) -> int) -> int {
 }
 
 fn main() Io -> () {
+    ro apply = fn(run Handler) -> int {
+        // nova:expect E_FN_VALUE_CALL_ARITY -- the closure parameter shadows the nullary free function
+        run()
+    }
     assert(invoke(fn(x int) -> int { x }) == 42)
 }

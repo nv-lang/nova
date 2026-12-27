@@ -17426,7 +17426,7 @@ impl<'a> TypeCheckCtx<'a> {
         &self,
         sb: &FnSigBody,
         gs: &GenericScope,
-        scope: &mut HashMap<String, TypeRef>,
+        scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
         if sb.return_isolated || sb.params.iter().any(|p| p.isolation != crate::ast::ParamIsolation::Unspecified) {
@@ -17443,12 +17443,16 @@ impl<'a> TypeCheckCtx<'a> {
         // функции сюда не распространяется, иначе бросок внутри замыкания
         // судился бы чужим объявлением.
         let _fail_payload = self.enter_fail_payload(&sb.effects, sb.span);
+        // Resolve calls against the closure's own parameters before looking
+        // up outer bindings or free functions. The scope ends with the body.
+        let mut inner = scope.clone();
+        inner.extend(sb.params.iter().map(|p| (p.name.clone(), p.ty.clone())));
         match &sb.body {
             FnBody::Expr(e) => {
-                self.f1_expr(e, gs, scope, errors);
-                self.f4_check_value(e, scope, errors);
+                self.f1_expr(e, gs, &mut inner, errors);
+                self.f4_check_value(e, &inner, errors);
             }
-            FnBody::Block(b) => self.f1_block(b, gs, scope, errors),
+            FnBody::Block(b) => self.f1_block(b, gs, &mut inner, errors),
             FnBody::External => {}
         }
     }
