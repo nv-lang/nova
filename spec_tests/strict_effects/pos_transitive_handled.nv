@@ -22,7 +22,7 @@ fn caller() -> int {
     }
 }
 
-fn main() {
+fn main() Io {
     ro a = caller()
     println(a)
 }

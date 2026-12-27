@@ -15,7 +15,7 @@ fn tick() Counter -> int =>
 fn caller() Counter -> int =>
     tick()
 
-fn main() {
+fn main() Io {
     with Counter = effect Counter {
         next() -> int => 1
     } {
