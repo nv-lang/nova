@@ -110,7 +110,17 @@ pointer=$home/$thread.series
 export pointer
 repo=$(git rev-parse --show-toplevel)
 "$pilot" --storage "$here/machines/boot.alula.md" "$here/registry/series.md" \
-    "$home" "$thread" "$session" "$repo" > "$session/start.result" || { cat "$session/start.result" >&2; exit 1; }
+    "$home" "$thread" "$session" "$repo" > "$session/start.result" || {
+    cat "$session/start.result" >&2
+    if grep -Fxq $'next\tBlocked' "$session/start.result" && grep -Fxq $'reserved\t1' "$session/start.result"; then
+        old=$(<"$pointer")
+        key=first
+        if [[ -s $old/current ]]; then key=$(basename "$(<"$old/current")"); fi
+        python3 -IB "$here/intent.py" recover "$old" "$key" "$session/recovered" || { echo INVALID >&2; exit 1; }
+        echo "Recovered $session/recovered" >&2
+    fi
+    exit 1
+}
 session=$(<"$pointer")
 initial=1
 if [[ -s $session/current ]]; then

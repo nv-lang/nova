@@ -27,7 +27,7 @@ if [[ $1 == Park ]]; then grep -Fxq $'next\tDeferred' "$root/focus.decision" && 
 mkdir "$session/send-$key"
 printf '%s\n' "$root" > "$session/send-$key/target"
 printf "%s\n" "$session" > "$root/sending"
-bb thread tell "$thread" --mode auto --message-file - <<MSG
+python3 -IB "$here/intent.py" freeze "$session" "$key" - <<MSG
 Старт Carina Pilot. Режим $mode. Цель серии — проверенный кандидат Карины 0.2.5. Рубеж 100/118 по выдаче C промежуточный. Продолжай работу до готовности кандидата.
 Предыдущий запуск — $previous. $(cat "$root/focus.message")
 Запиши ключ выбранного или контрольного файла одной строкой в plan/focus. Решай препятствия по канону целыми классами. Проверь emit, сборку C в объект, линковку, запуск и ожидаемое поведение отдельно.
@@ -51,6 +51,13 @@ Pushed подтверждает push в origin. Если получен NoOrigin
 Создай "$root/stop" только при указании владельца остановиться или после проверки кандидата (нативная приёмка, 18/18 нормативных исходов пакетов, стражи, отсутствие регрессий и ICE, самосборка без Oracle на Linux и Windows). Не останавливай серию по счётчику C.
 При блокировке опиши причину в operator.log и не подтверждай приёмку.
 MSG
+if [[ -n ${PILOT_ALULA_HANDOFF:-} ]]; then
+    [[ $PILOT_ALULA_HANDOFF == /* && -x $PILOT_ALULA_HANDOFF ]]
+    mkdir -p "$session/alula-claims" "$session/alula-delivery"
+    "$PILOT_ALULA_HANDOFF" deliver "$session" "$key" "$thread" "$(type -P bb)"
+else
+    bb thread tell "$thread" --mode auto --message-file - <"$session/send-$key/intent/body"
+fi
 mv -T "$root/sending" "$root/sent"
 printf '%s\n' "$root" > "$session/current.tmp"
 mv -T "$session/current.tmp" "$session/current"
