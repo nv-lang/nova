@@ -3,7 +3,7 @@ name: Oracle macOS native tests
 on:
   workflow_dispatch:
   push:
-    branches: [integrate/oracle-0.1.19]
+    branches: [integrate/oracle-0.1.20]
     paths:
       - .github/workflows/oracle-macos.yml
       - nova-driver-support/src/native_runtime.rs

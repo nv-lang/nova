@@ -2,7 +2,7 @@ name: oracle-preview
 on:
   workflow_dispatch:
   push:
-    branches: [integrate/oracle-0.1.19]
+    branches: [integrate/oracle-0.1.20]
 
 permissions:
   contents: read
