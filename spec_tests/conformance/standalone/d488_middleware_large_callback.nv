@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT plain=10 wrapped=42 closure=52 malformed=400
+module standalone.d488_middleware_large_callback
+
+type Request value { ro a int; ro b int; ro c int; ro d int }
+type Handler[E effects] fn(Request) E -> int
+type Middleware[E effects] fn(Request, Handler[E]) E -> int
+type Router[E effects] value {
+    ro endpoint Handler[E]
+    mut layer Option[Middleware[E]]
+}
+
+fn Router[E effects] mut @use(layer Middleware[E]) -> @ {
+    @layer = Some(layer)
+}
+
+fn Router[E effects] @dispatch(req Request) E -> int {
+    match @layer {
+        Some(layer) => layer(req, @endpoint)
+        None => @endpoint(req)
+    }
+}
+
+fn parse(valid bool) -> Result[Request, int] {
+    if valid { Ok(Request { a: 1, b: 2, c: 3, d: 4 }) } else { Err(400) }
+}
+
+fn route_once[E effects](router Router[E], valid bool) E -> int {
+    match parse(valid) {
+        Ok(req) => router.dispatch(req)
+        Err(status) => status
+    }
+}
+
+fn endpoint(req Request) -> int => req.a + req.b + req.c + req.d
+fn layer(req Request, next Handler[Random]) Random -> int =>
+    next(req) + (Random.u64() as int)
+
+fn main() Io {
+    ro bound_endpoint Handler[Random] = endpoint
+    ro bound_layer Middleware[Random] = layer
+    mut router Router[Random] = { endpoint: bound_endpoint, layer: None }
+    with Random = effect Random {
+        u64() -> u64 => 32 as u64
+        bytes(n int) -> []u8 => []u8.new().resize(n, 0 as u8)
+    } {
+        ro plain = route_once(router, true)
+        router.use(bound_layer)
+        ro wrapped = route_once(router, true)
+        ro literal Middleware[Random] = fn(req Request, next Handler[Random]) Random -> int {
+            next(req) + req.a + req.b + req.c + req.d + (Random.u64() as int)
+        }
+        router.use(literal)
+        ro closure = route_once(router, true)
+        ro malformed = route_once(router, false)
+        assert(plain == 10)
+        assert(wrapped == 42)
+        assert(closure == 52)
+        assert(malformed == 400)
+        println("plain=${plain} wrapped=${wrapped} closure=${closure} malformed=${malformed}")
+    }
+}

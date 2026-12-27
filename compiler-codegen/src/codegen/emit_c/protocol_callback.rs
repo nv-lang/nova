@@ -201,10 +201,29 @@ impl CEmitter {
         let mut types = vec!["void*".to_owned()];
         let mut args = vec!["src->env".to_owned()];
         for (i, (a, s)) in ap.iter().zip(sp).enumerate() {
-            let t = self.type_ref_to_c(s).ok()?;
-            params.push(format!("{} p{i}", self.sum_closure_param_c(&t)));
-            types.push(self.sum_closure_param_c(&self.type_ref_to_c(a).ok()?));
-            args.push(self.project_callback_value(s, a, &format!("p{i}"), &mut body, depth));
+            let slot_c = self.type_ref_to_c(s).ok()?;
+            let actual_c = self.type_ref_to_c(a).ok()?;
+            params.push(format!("{} p{i}", self.closure_param_c(&slot_c)));
+            types.push(self.closure_param_c(&actual_c));
+            let slot_byref = self.closure_param_byref(&slot_c);
+            let actual_byref = self.closure_param_byref(&actual_c);
+            if slot_byref && slot_c == actual_c {
+                args.push(format!("p{i}"));
+                continue;
+            }
+            let value = if slot_byref {
+                body.push_str(&format!("    {slot_c} value{i} = *p{i};\n"));
+                format!("value{i}")
+            } else {
+                format!("p{i}")
+            };
+            let projected = self.project_callback_value(s, a, &value, &mut body, depth);
+            if actual_byref {
+                body.push_str(&format!("    {actual_c} projected{i} = {projected};\n"));
+                args.push(format!("&projected{i}"));
+            } else {
+                args.push(projected);
+            }
         }
         let ret = |r: &Option<Box<TypeRef>>| match r {
             Some(t) => self.type_ref_to_c(t).ok(),

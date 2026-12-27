@@ -169,13 +169,22 @@ impl CEmitter {
         if self.emitted_fn_thunks.insert(thunk_name.clone()) {
             let mut params = vec!["void* _env".to_string()];
             for (i, ty) in param_c_tys.iter().enumerate() {
-                params.push(format!("{} p{}", self.sum_closure_param_c(ty), i));
+                params.push(format!("{} p{}", self.closure_param_c(ty), i));
             }
             let params_str = params.join(", ");
             let storage = self.top_level_storage();
             self.lambda_forward_decls
                 .push_str(&format!("{}{} {}({});\n", storage, ret_c_ty, thunk_name, params_str));
-            let call_args: Vec<String> = (0..param_c_tys.len()).map(|i| format!("p{}", i)).collect();
+            let byref = self.callee_byref_flags(fn_name, ident);
+            let call_args: Vec<String> = param_c_tys.iter().enumerate().map(|(i, ty)| {
+                let target_byref = byref.as_ref().and_then(|flags| flags.get(i))
+                    .is_some_and(|(_, flag)| *flag);
+                if self.closure_param_byref(ty) && !target_byref {
+                    format!("(*p{i})")
+                } else {
+                    format!("p{i}")
+                }
+            }).collect();
             let mut impl_buf = format!("{}{} {}({}) {{\n    (void)_env;\n", storage, ret_c_ty, thunk_name, params_str);
             if ret_c_ty == "nova_unit" {
                 impl_buf.push_str(&format!("    {}({});\n    return NOVA_UNIT;\n", target, call_args.join(", ")));
@@ -185,8 +194,9 @@ impl CEmitter {
             impl_buf.push_str("}\n\n");
             self.lambda_impls.push_str(&impl_buf);
         }
-        let clos_struct = Self::clos_struct_name(&param_c_tys, &ret_c_ty);
-        let clos_fn_ty = Self::clos_fn_ty(&param_c_tys, &ret_c_ty);
+        let abi_types: Vec<_> = param_c_tys.iter().map(|ty| self.closure_param_c(ty)).collect();
+        let clos_struct = Self::clos_struct_name(&abi_types, &ret_c_ty);
+        let clos_fn_ty = Self::clos_fn_ty(&abi_types, &ret_c_ty);
         let clos_tmp = self.fresh_tmp();
         self.line(&format!("{}* {} = ({}*)nova_alloc(sizeof({}));", clos_struct, clos_tmp, clos_struct, clos_struct));
         self.line(&format!("{}->fn = ({})({});", clos_tmp, clos_fn_ty, thunk_name));

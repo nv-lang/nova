@@ -100,37 +100,51 @@ impl CEmitter {
         })
     }
 
-    pub(super) fn sum_closure_param_c(&self, ty: &str) -> String {
-        if self.is_large_value_sum(ty) {
+    pub(super) fn closure_param_byref(&self, ty: &str) -> bool {
+        self.is_large_value_sum(ty) || self.value_param_is_large(ty)
+    }
+
+    pub(super) fn closure_param_c(&self, ty: &str) -> String {
+        if self.closure_param_byref(ty) {
             format!("{ty}*")
         } else {
             ty.to_string()
         }
     }
 
-    pub(super) fn sum_closure_param_decl(&self, index: usize, name: &str, ty: &str) -> String {
-        if self.is_large_value_sum(ty) {
-            format!("{ty}* _nova_sum_arg_{index}")
+    pub(super) fn closure_param_decl(&self, index: usize, name: &str, ty: &str) -> String {
+        if self.closure_param_byref(ty) {
+            format!("{ty}* _nova_closure_arg_{index}")
         } else {
             format!("{ty} {}", Self::mangle_field_name(name))
         }
     }
 
-    pub(super) fn emit_sum_closure_bindings<'a>(
+    pub(super) fn emit_closure_param_bindings<'a>(
         &mut self, names: impl Iterator<Item = &'a str>, param_tys: &[String],
     ) {
         for (index, (name, ty)) in names.zip(param_tys).enumerate() {
-            if self.is_large_value_sum(ty) {
-                self.line(&format!("{ty} {} = *_nova_sum_arg_{index};", Self::mangle_field_name(name)));
+            if self.closure_param_byref(ty) {
+                self.line(&format!("{ty} {} = *_nova_closure_arg_{index};", Self::mangle_field_name(name)));
             }
         }
     }
 
-    pub(super) fn emit_sum_closure_argument(
+    pub(super) fn emit_closure_argument(
         &mut self, arg: &crate::ast::CallArg, ty: Option<&String>,
     ) -> Result<String, String> {
-        let arg = self.emit_expr(arg.expr())?;
-        let Some(ty) = ty.filter(|ty| self.is_large_value_sum(ty)) else { return Ok(arg) };
+        use crate::ast::ExprKind;
+        let expr = arg.expr();
+        let mut arg = self.emit_expr(expr)?;
+        let Some(ty) = ty.filter(|ty| self.closure_param_byref(ty)) else { return Ok(arg); };
+        if matches!(expr.kind, ExprKind::RefArg(_)) {
+            return Ok(arg);
+        }
+        if self.is_fluent_value_ptr_for_target(expr, ty) {
+            arg = format!("(*({arg}))");
+        } else if self.byref_arg_direct_addr_ok(expr) {
+            return Ok(format!("(&({arg}))"));
+        }
         let temp = self.fresh_tmp();
         self.line(&format!("{ty} {temp} = {arg};"));
         Ok(format!("(&{temp})"))

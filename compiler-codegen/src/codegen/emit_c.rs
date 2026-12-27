@@ -13720,7 +13720,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 continue;
             }
-            let value = self.emit_sum_closure_argument(a, param_tys.get(i))?;
+            let value = self.emit_closure_argument(a, param_tys.get(i))?;
             let slot = match &shape {
                 Some(TypeRef::Func { params, .. }) => params.get(i).and_then(|t| self.resolve_fn_typeref(t)),
                 _ => None,
@@ -13730,6 +13730,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 None => value,
             });
         }
+        let abi_types: Vec<_> = abi_types.iter().map(|ty| self.closure_param_c(ty)).collect();
         let macro_name = Self::clos_call_macro(&abi_types, ret_ty);
         match macro_name {
             Some(m) => {
@@ -13741,7 +13742,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             None => {
                 let mut cast_params = vec!["void*".to_string()];
-                cast_params.extend(abi_types.iter().map(|ty| self.sum_closure_param_c(ty)));
+                cast_params.extend(abi_types);
                 let cast_params_str = cast_params.join(", ");
                 let mut all_args = vec![format!("((NovaClosBase*)({}))->env", callee_str)];
                 all_args.extend(arg_strs.iter().cloned());
@@ -43006,7 +43007,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let body_param_list: String = {
                 let mut parts = vec!["void* _env_ptr".to_string()];
                 for (i, (p, ty)) in tb.params.iter().zip(param_c_tys.iter()).enumerate() {
-                    parts.push(self.sum_closure_param_decl(i, &p.name, ty));
+                    parts.push(self.closure_param_decl(i, &p.name, ty));
                 }
                 parts.join(", ")
             };
@@ -43017,7 +43018,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent = 0;
             self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret_c_ty, fn_name, body_param_list));
             self.indent += 1;
-            self.emit_sum_closure_bindings(tb.params.iter().map(|p| p.name.as_str()), &param_c_tys);
+            self.emit_closure_param_bindings(tb.params.iter().map(|p| p.name.as_str()), &param_c_tys);
             // Plan 143.2: prologue safepoint — unconditional. Trailing-block
             // body is its own C function reached indirectly via the DSL fn; no
             // source FnDecl key, so KEEP conservatively.
@@ -45192,7 +45193,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Some((param_tys, ret_ty)) = self.fn_field_call_sig(obj, method) {
                             let o = self.emit_expr(obj)?;
                             let mut arg_strs = Vec::new();
-                            for (i, a) in args.iter().enumerate() { arg_strs.push(self.emit_sum_closure_argument(a, param_tys.get(i))?); }
+                            for (i, a) in args.iter().enumerate() { arg_strs.push(self.emit_closure_argument(a, param_tys.get(i))?); }
                             let field_mangled = Self::mangle_field_name(method);
                             // Plan 153.2 Ф.1 (STAGE 1 — by-value generic
                             // value-records): a fn-typed field on a VALUE receiver
@@ -45218,7 +45219,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 None => {
                                     // Generic closure-call через NovaClosBase.
                                     let mut cast_params = vec!["void*".to_string()];
-                                    cast_params.extend(param_tys.iter().map(|ty| self.sum_closure_param_c(ty)));
+                                    cast_params.extend(param_tys.iter().map(|ty| self.closure_param_c(ty)));
                                     let cps = cast_params.join(", ");
                                     let mut all_args = vec![format!("((NovaClosBase*)({}))->env", f_expr)];
                                     all_args.extend(arg_strs.iter().cloned());
@@ -59854,7 +59855,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let body_params_str = {
             let mut parts = vec!["void* _env_ptr".to_string()];
             for (i, (p, ty)) in params.iter().zip(&abi_types).enumerate() {
-                parts.push(self.sum_closure_param_decl(i, &p.name, ty));
+                parts.push(self.closure_param_decl(i, &p.name, ty));
             }
             parts.join(", ")
         };
@@ -59958,7 +59959,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Body function implementation
         self.line(&format!("{}{} {}({}) {{", self.top_level_storage(), ret_c_ty, body_name, body_params_str));
         self.indent = 1;
-        self.emit_sum_closure_bindings(params.iter().map(|p| p.name.as_str()), &abi_types);
+        self.emit_closure_param_bindings(params.iter().map(|p| p.name.as_str()), &abi_types);
         // Plan 143.2: prologue safepoint — unconditional. A closure body is its
         // own C function reachable only via an indirect call; no source FnDecl
         // key, so KEEP conservatively (a re-invoked closure could cycle).
@@ -60398,26 +60399,31 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         } else {
             params.clone()
         };
-        let clos_struct = Self::clos_struct_name(&closure_param_tys, ret_ty);
-        let clos_fn_ty  = Self::clos_fn_ty(&closure_param_tys, ret_ty);
+        let closure_abi_tys: Vec<_> = closure_param_tys.iter()
+            .map(|ty| self.closure_param_c(ty)).collect();
+        let clos_struct = Self::clos_struct_name(&closure_abi_tys, ret_ty);
+        let clos_fn_ty = Self::clos_fn_ty(&closure_abi_tys, ret_ty);
 
         // Generate body fn signature (C):
         //   static <ret> <body_name>(void* env, <closure_params>) { ... }
         let mut body_params = vec!["void* _env_ptr".to_string()];
-        for (i, ty) in closure_param_tys.iter().enumerate() {
-            body_params.push(format!("{} p{}", self.sum_closure_param_c(ty), i));
+        for (i, ty) in closure_abi_tys.iter().enumerate() {
+            body_params.push(format!("{ty} p{i}"));
         }
         let body_sig = format!("{}{} {}({})", self.top_level_storage(), ret_ty, body_name, body_params.join(", "));
         // Fwd decl.
         self.lambda_forward_decls.push_str(&format!("{};\n", body_sig));
 
-        let sum_receiver = self.value_sum_names.contains(&type_name);
-        let recv_pointer = sum_receiver && (!self.recv_by_copy(&recv_c_ty, sig.recv_mutable)
+        let value_receiver = self.value_sum_names.contains(&type_name) || Self::is_value_struct_val(&recv_c_ty);
+        let recv_pointer = value_receiver && (!self.recv_by_copy(&recv_c_ty, sig.recv_mutable)
             || self.sig_recv_forced_ptr(&sig));
-        let byref_method_arg = |index| sig.fn_span.is_some_and(|span| self.sum_param_byref(span, index));
+        let byref_method_arg = |index| {
+            sig.fn_span.is_some_and(|span| self.sum_param_byref(span, index))
+                || self.method_byref_flag(&type_name, method_name, index)
+        };
         let forwarded_arg = |closure_index: usize, method_index: usize| {
             let argument = format!("p{closure_index}");
-            if self.sum_closure_param_c(&params[method_index]) != params[method_index]
+            if self.closure_param_c(&params[method_index]) != params[method_index]
                 && !byref_method_arg(method_index)
             {
                 return format!("(*{argument})");
@@ -60433,10 +60439,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             impl_buf.push_str(&format!("{} {{\n", body_sig));
             impl_buf.push_str("    (void)_env_ptr;\n");
             // Call: c_name(p0, p1, ...) — receiver is p0.
-            let receiver = if recv_pointer && self.sum_closure_param_c(&recv_c_ty) == recv_c_ty {
-                "(&p0)"
-            } else {
-                "p0"
+            let receiver = match (recv_pointer, self.closure_param_byref(&recv_c_ty)) {
+                (true, false) => "(&p0)",
+                (false, true) => "(*p0)",
+                _ => "p0",
             };
             let mut call_args = vec![receiver.to_string()];
             call_args.extend((0..params.len()).map(|i| forwarded_arg(i + 1, i)));
@@ -63193,7 +63199,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             && !p.consume
             && !p.is_variadic
             && !p.is_const
-            && Self::is_byref_candidate_c(ty_c)
+            && self.value_param_is_large(ty_c)
+    }
+
+    fn value_param_is_large(&self, ty_c: &str) -> bool {
+        Self::is_byref_candidate_c(ty_c)
             && self
                 .value_struct_size_align(ty_c, 0)
                 .map(|(s, _)| s > value_abi::VALUE_BYREF_THRESHOLD_BYTES)

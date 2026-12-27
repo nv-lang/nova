@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT boundary=6 record=16 array=10 method=26
+module standalone.d488_callback_argument_threshold
+
+type Boundary value { ro a int; ro b int; ro c int }
+type Wide value { ro a int; ro b int; ro c int; ro d int }
+type BoundaryReader fn(Boundary) -> int
+type Reader fn(Wide, Boundary) -> int
+type Holder value { ro read Reader }
+fn int @offset_wide(wide Wide, boundary Boundary) -> int =>
+    @ + wide.a + wide.b + wide.c + wide.d + boundary.a + boundary.b + boundary.c
+
+fn wide() -> Wide => { a: 1, b: 2, c: 3, d: 4 }
+fn boundary() -> Boundary => { a: 1, b: 2, c: 3 }
+
+fn main() Io {
+    ro boundary_reader BoundaryReader = fn(value Boundary) -> int => value.a + value.b + value.c
+    ro read Reader = fn(value Wide, tail Boundary) -> int =>
+        value.a + value.b + value.c + value.d + tail.a + tail.b + tail.c
+    ro holder = Holder { read }
+    ro read_array = fn(value [4]int) -> int => value[0] + value[1] + value[2] + value[3]
+    ro data [4]int = [1, 2, 3, 4]
+    ro method = int.@offset_wide
+    ro small_result = boundary_reader(boundary())
+    ro record_result = holder.read(wide(), boundary())
+    ro array_result = read_array(data)
+    ro method_result = method(10, wide(), boundary())
+    println("boundary=${small_result} record=${record_result} array=${array_result} method=${method_result}")
+}
