@@ -828,6 +828,8 @@ when any contiguous storage will do.
 
 [D532](decisions/02-types.md#current-d532) extends D52 and D520. The specification is accepted for implementation and required for 0.1.20 by plan 424cd6c52. Traverse visible declarations in source order regardless of numeric tags. Imports and specializations preserve ownership and access. The descriptor v is scoped to the loop body. Read its name via `v.name`, attributes via `v.attrs`, and nested payload fields via `v.fields`. Only a unit variant supplies `v.value` of the enclosing sum type. Payload traversal describes the schema without constructing an instance. D531 record traversal is unchanged.
 
+Section 4a is approved for Oracle 0.1.20. `Status.variants.require_unique { |v| v.menu.wire }` checks the keys of all accessible variants at compile time before UI filtering. Tuple keys compare component by component. A duplicate identifies both declarations.
+
 <!-- nova-example: ../spec_tests/conformance/standalone/d532_types_example.nv -->
 
 ```nova
