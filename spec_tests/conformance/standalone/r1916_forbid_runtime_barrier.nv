@@ -1,5 +1,5 @@
 // Registry 221.1 №1916 (K1, P1) — D63 runtime barrier of `forbid X { body }`.
-//
+// Registry 221.1 No. 2710 tracks the D448 compatibility rework.
 // D63 promises two levels: a compile-time check of what the body calls, AND a
 // runtime fail at the operation itself, "even if the function was skipped by
 // the compile-time check (transitively or through a handler)". Before this
