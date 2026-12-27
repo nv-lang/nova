@@ -228,12 +228,16 @@ Some packages include native C components alongside Nova code.
 
 ### Compilers
 
-| Compiler | What it is | Released |
+| Compiler | What it is | Version |
 |---|---|---|
-| Oracle | The reference compiler (Rust) and the `nova` CLI. Use it for everyday work: `nova check`, `nova build`, `nova test`. | [0.1.19](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19) |
+| Oracle | The reference compiler (Rust) and the `nova` CLI. Use it for everyday work: `nova check`, `nova build`, `nova test`. | 0.1.20 candidate |
 | [Carina](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) | The self-hosted compiler written in Nova, in [`novac/`](novac/). Alpha: language and package support are still limited. | [0.2.4 alpha](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) |
 
 ### Packages
+
+The table lists package releases. Before upgrading to the Oracle
+candidate, check your lockfile for compatible dependency revisions.
+See the [migration notes](docs/dev/oracle-release-notes-v0.1.20.md#upgrading).
 
 | Package | What it is | Released |
 |---|---|---|
@@ -245,7 +249,7 @@ Some packages include native C components alongside Nova code.
 | [nova-bignum](https://github.com/nv-lang/nova-bignum) | Arbitrary-precision numbers in pure Nova, without C dependencies | [v0.1.0](https://github.com/nv-lang/nova-bignum/tree/v0.1.0) |
 | [nova-duckdb](https://github.com/nv-lang/nova-duckdb) | DuckDB binding for Nova, with native libraries | [v0.2.2](https://github.com/nv-lang/nova-duckdb/tree/v0.2.2) |
 | [nova-postgres](https://github.com/nv-lang/nova-postgres) | PostgreSQL wire-protocol core and plaintext `std.net` adapter; work in progress, TLS composed by consumers | [v0.1.1](https://github.com/nv-lang/nova-postgres/tree/v0.1.1) |
-| [nova-alula](https://github.com/nv-lang/nova-alula) | Alula — the state-machine language core written in Nova | [v0.35.1](https://github.com/nv-lang/nova-alula/tree/v0.35.0) |
+| [nova-alula](https://github.com/nv-lang/nova-alula) | Alula — the state-machine language core written in Nova | [v0.35.1](https://github.com/nv-lang/nova-alula/tree/v0.35.1) |
 
 ### Tools and infrastructure
 
@@ -266,13 +270,13 @@ Some packages include native C components alongside Nova code.
 
 ## Status
 
-Oracle targets Windows and Linux on x86-64 and macOS on Apple Silicon (ARM64) and Intel (x86-64).
+The Oracle candidate targets Windows and Linux on x86-64 and macOS on Apple Silicon (ARM64) and Intel (x86-64).
 Carina prereleases are available for Windows and Linux.
 Language features and APIs can change between versions.
 
-| Compiler | Use | Release |
+| Compiler | Use | Version and downloads |
 |---|---|---|
-| Oracle | The primary Nova toolchain. Use `nova check`, `nova build`, and `nova test`. | [Oracle 0.1.19](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19) — [release notes](docs/dev/oracle-release-notes-v0.1.19.md) |
+| Oracle | The primary Nova toolchain. Use `nova check`, `nova build`, and `nova test`. | [Oracle 0.1.20](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.20) — [release notes](docs/dev/oracle-release-notes-v0.1.20.md) |
 | Carina | The self-hosted compiler in [`novac/`](novac/). Its language and package coverage is limited. | [Carina 0.2.4 alpha](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) — [release notes](docs/dev/carina-release-notes-v0.2.4.md) |
 
 Oracle is written in Rust. The parser, type checker, C code generator,
@@ -311,11 +315,15 @@ The `nova` command is in [`nova-cli/`](nova-cli/).
 
 ## Installation
 
-1. Download the Oracle 0.1.19 archive for Windows x86-64, Linux x86-64 or macOS (ARM64 or x86-64)
-   and extract it. [Release downloads](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19)
+The Oracle 0.1.20 download link is for the planned release. Until the
+archives are available, use an existing release or build from source.
+
+1. Once available, download and extract the archive for Windows x86-64,
+   Linux x86-64 or macOS (ARM64 or x86-64).
+   [Release downloads](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.20)
 2. Open the extracted directory. On Windows, run `. .\setup-env.ps1`
    in PowerShell. On Linux and macOS, run `source ./setup-env.sh` in Bash.
-3. Run `nova --version`. The command should print `nova 0.1.19`.
+3. Run `nova --version`. The command should print `nova 0.1.20`.
 4. Install a C compiler to build programs. Follow the
    [quickstart](docs/guide/quickstart.md) to create your first program.
 
@@ -412,6 +420,10 @@ overwritten by the next push, so please do not send patches to them.
 
 The mirror table above describes the Nova repository; package repositories
 listed under [Ecosystem](#ecosystem) are linked to their GitHub sources.
+
+## Security
+
+Report vulnerabilities privately as described in the [security policy](SECURITY.md).
 
 ## License
 

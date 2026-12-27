@@ -1,0 +1,15 @@
+{
+  "tag": "oracle-v0.1.20",
+  "reviewed_by": "Codex",
+  "about": "Nova — a programming language for the AI era. Algebraic effects make side effects visible in function signatures.",
+  "pages": {
+    "README.md": "18789914baf414df1e449139ad717fb4f210a9dc",
+    "README.ru.md": "5553d7f86c90ed7712138d71a9c48d73ff7b64a9",
+    "CONTRIBUTING.md": "134fe9365538bb7831e348b1ba1ba114bf4025ee",
+    "LICENSE": "7c91e84b65d7ea9f7514c4f7854e5e2fb5e8b29c",
+    "LICENSE-APACHE": "8874ec34daf669ef214c92f1c37133416fb01d26",
+    "LICENSE-MIT": "46b2b11af12b389373233f19cbeb3d0ae24df007",
+    "SECURITY.md": "64a5f571602cd54ece990266cf0718eaeea44d2f"
+  },
+  "decision": "Local preview review. Updated both READMEs for the Oracle candidate, planned downloads, archive targets and installation steps. Checked package entries for parity, corrected the Alula link to the listed version, and linked migration and private reporting guidance. Read Contributing, the three license files and Security without edits. About was copied from the preceding local reviews; the GitHub value and published assets were outside this local check."
+}

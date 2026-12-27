@@ -7,7 +7,7 @@
 
   <p>
     <a href="https://nv-lang.org">Сайт</a> |
-    <a href="docs/guide/quickstart.md">Быстрый старт</a> |
+    <a href="docs/guide/quickstart.ru.md">Быстрый старт</a> |
     <a href="spec/nova-spec.ru.md">Спецификация языка</a> |
     <a href="CONTRIBUTING.md">Участие в проекте</a>
   </p>
@@ -227,12 +227,16 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 
 ### Компиляторы
 
-| Компилятор | Что это | Выпущено |
+| Компилятор | Что это | Версия |
 |---|---|---|
-| Oracle | Эталонный компилятор (Rust) и команда `nova`. Для повседневной работы: `nova check`, `nova build`, `nova test`. | [0.1.19](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19) |
+| Oracle | Эталонный компилятор (Rust) и команда `nova`. Для повседневной работы: `nova check`, `nova build`, `nova test`. | Кандидат 0.1.20 |
 | [Carina](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) | Самокомпилируемый компилятор на Nova, в [`novac/`](novac/). Альфа: поддержка языка и пакетов пока ограничена. | [0.2.4 alpha](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4) |
 
 ### Пакеты
+
+В таблице указаны выпуски пакетов. Перед переходом на кандидат Oracle
+проверьте совместимость версий зависимостей в файле блокировки.
+См. [порядок перехода](docs/dev/oracle-release-notes-v0.1.20.md#upgrading).
 
 | Пакет | Что это | Выпущено |
 |---|---|---|
@@ -244,7 +248,7 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 | [nova-bignum](https://github.com/nv-lang/nova-bignum) | Числа произвольной точности на чистом Nova, без C-зависимостей | [v0.1.0](https://github.com/nv-lang/nova-bignum/tree/v0.1.0) |
 | [nova-duckdb](https://github.com/nv-lang/nova-duckdb) | Привязка DuckDB для Nova с нативными библиотеками | [v0.2.2](https://github.com/nv-lang/nova-duckdb/tree/v0.2.2) |
 | [nova-postgres](https://github.com/nv-lang/nova-postgres) | Ядро протокола PostgreSQL и plaintext-адаптер на `std.net`; работа продолжается, TLS подключает потребитель | [v0.1.1](https://github.com/nv-lang/nova-postgres/tree/v0.1.1) |
-| [nova-alula](https://github.com/nv-lang/nova-alula) | Alula — ядро языка конечных автоматов, написанное на Nova | [v0.35.1](https://github.com/nv-lang/nova-alula/tree/v0.35.0) |
+| [nova-alula](https://github.com/nv-lang/nova-alula) | Alula — ядро языка конечных автоматов, написанное на Nova | [v0.35.1](https://github.com/nv-lang/nova-alula/tree/v0.35.1) |
 
 ### Инструменты и инфраструктура
 
@@ -265,12 +269,12 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 
 ## Статус
 
-Oracle доступен для Windows и Linux на x86-64 и macOS на Apple Silicon (ARM64) и Intel (x86-64).
+Кандидат Oracle рассчитан на Windows и Linux на x86-64 и macOS на Apple Silicon (ARM64) и Intel (x86-64).
 Предварительные сборки Carina доступны для Windows и Linux. Синтаксис и API могут меняться между версиями.
 
-| Компилятор | Для чего использовать | Выпуск |
+| Компилятор | Для чего использовать | Версия и загрузка |
 |---|---|---|
-| Oracle | Основной инструмент Nova: `nova check`, `nova build`, `nova test`. | [Oracle 0.1.19](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19), [заметки](docs/dev/oracle-release-notes-v0.1.19.md) |
+| Oracle | Основной инструмент Nova: `nova check`, `nova build`, `nova test`. | [Oracle 0.1.20](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.20), [заметки](docs/dev/oracle-release-notes-v0.1.20.md) |
 | Carina | Самокомпилируемый компилятор в [`novac/`](novac/). Поддержка языка и пакетов пока ограничена. | [Carina 0.2.4 alpha](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.4), [заметки](docs/dev/carina-release-notes-v0.2.4.md) |
 
 Oracle реализован на Rust. Парсер, проверка типов, генерация C и среда
@@ -305,14 +309,18 @@ Oracle реализован на Rust. Парсер, проверка типов
 
 ## Установка
 
-1. Скачайте архив Oracle 0.1.19 для Windows x86-64, Linux x86-64 или macOS (ARM64 или x86-64) и
-   распакуйте его. [Файлы выпуска](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.19)
+Ссылка на загрузку Oracle 0.1.20 ведёт на страницу планируемого выпуска.
+До появления архивов используйте предыдущий выпуск или сборку из исходников.
+
+1. Когда архивы станут доступны, скачайте и распакуйте архив для Windows
+   x86-64, Linux x86-64 или macOS (ARM64 или x86-64).
+   [Файлы выпуска](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.20)
 2. Откройте каталог распакованного архива. В Windows выполните
    `. .\setup-env.ps1` в PowerShell. В Linux и macOS выполните
    `source ./setup-env.sh` в Bash.
-3. Выполните `nova --version`. Команда должна вывести `nova 0.1.19`.
+3. Выполните `nova --version`. Команда должна вывести `nova 0.1.20`.
 4. Для сборки программ установите C-компилятор. Подготовьте первую
-   программу по [руководству быстрого старта](docs/guide/quickstart.md).
+   программу по [руководству быстрого старта](docs/guide/quickstart.ru.md).
 
 ## Сборка из исходников
 
@@ -410,6 +418,10 @@ tautologies, constant folding — без внешних зависимостей
 
 Таблица зеркал выше описывает репозиторий Nova; ссылки в разделе
 [Экосистема](#экосистема) ведут на GitHub-источники отдельных пакетов.
+
+## Безопасность
+
+Сообщайте об уязвимостях приватно по правилам [политики безопасности](SECURITY.md).
 
 ## Лицензия
 
