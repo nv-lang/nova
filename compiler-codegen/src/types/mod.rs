@@ -24227,9 +24227,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 format!("[E_IMPLICIT_NARROWING] static pack element has type `{from}`, expected `{to}`"),
                                 expr.span,
                             )),
-                            Compat::RecordLit { faults } => errors.extend(
-                                faults.into_iter().map(|(message, span)| Diagnostic::new(message, span)),
-                            ),
+                            Compat::RecordLit { faults } => errors.extend(faults),
                             Compat::Ok | Compat::Unknown => {}
                         }
                         subst.retain(|name, _| !callee_gs.contains_key(name));
