@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.unicode
+import std.encoding.json.{Json, JsonValue}
+import std.fs.{Fs, Path, canonicalize, read, read_text, read_dir, metadata}
+import std.io.{ErrorKind}
+import std.time.duration.{Timestamp}
+import std.time.civil.{TimeZone}
+
+type BatchMeasurement {
+    sources []str,
+    manifest []u8,
+    stats []int,
+    counts []int
+}
+
+fn metrics_labels() -> []str => [
+    "C из 118", "объекты", "линковки", "обычный выход", "ожидаемые паники",
+    "нужен драйвер", "принято из 18", "исполнено пакетов", "нормативные отказы",
+    "регрессии пакетов", "диагностики пакетов", "E_NOVAC_SUBSET пакетов",
+    "P04", "P06", "диагностики примеров", "E_NOVAC_SUBSET примеров"
+]
+
+fn metrics_text(path Path) Fs -> Result[str, str] =>
+    read_text(path).ok().ok_or("cannot read ${path.display()}")
+
+/// Results files use the tab-delimited CSV dialect, including quoted cells.
+/// Blank physical records are ignored after consuming the header.
+fn metrics_rows(raw str) -> [][]str {
+    ro text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    ro bytes = text.bytes()
+    mut rows [][]str = []
+    mut row = []str.new()
+    mut field = []u8.new()
+    mut quote = false
+    mut start = true
+    mut i = 0
+    while i < bytes.len() {
+        ro b = bytes[i]
+        i += 1
+        if quote {
+            if b == '"' && (i == bytes.len() || bytes[i] != '"') {
+                quote = false
+            } else {
+                field.push(b)
+                if b == '"' { i += 1 }
+            }
+        } else if b == '"' && start {
+            quote = true
+            start = false
+        } else if b == '\t' || b == '\n' {
+            if b == '\t' || !start || row.len() > 0 { row.push(field.to_str_lossy()) }
+            field = []u8.new()
+            start = true
+            if b == '\n' {
+                if rows.len() == 0 || row.len() > 0 { rows.push(row) }
+                row = []str.new()
+            }
+        } else {
+            field.push(b)
+            start = false
+        }
+    }
+    if !start || row.len() > 0 {
+        row.push(field.to_str_lossy())
+        rows.push(row)
+    }
+    rows
+}
+
+fn metrics_column(header []str, name str) -> Result[int, str] {
+    for i in 0..header.len() {
+        ro j = header.len() - 1 - i
+        if header[j] == name { return Ok(j) }
+    }
+    Err("missing ${name} column")
+}
+
+fn metrics_decision(lines []str, name str) -> Result[int, str] {
+    for i in 0..lines.len() {
+        if Some((key, raw)) = lines[lines.len() - 1 - i].split_once("\t") {
+            if key == name && !raw.contains("\t") {
+                return raw.trim().to_int().ok().ok_or("invalid ${name} decision")
+            }
+        }
+    }
+    Err("missing ${name} decision")
+}
+
+fn metrics_example_id(key str) -> Result[int, str] {
+    ro digits = key.strip_prefix("L").ok_or("invalid example key")?
+    ro id = digits.to_int().ok().ok_or("invalid example key")?
+    if id < 1 || id > 118 || digits != report_pad(id, 3) { return Err("invalid example key") }
+    Ok(id - 1)
+}
+
+fn metrics_json(raw str) -> Result[JsonValue, str] => Json.parse(raw).ok().ok_or("invalid JSON")
+
+fn metrics_subset(diag JsonValue) -> Result[int, str] {
+    ro object = diag.object().ok_or("invalid diagnostic")?
+    ro code = object.get("code").ok_or("missing diagnostic code")?
+    Ok(if (code.str() ?? "") == "E_NOVAC_SUBSET" { 1 } else { 0 })
+}
+
+fn metrics_measure(root Path) Fs -> Result[BatchMeasurement, str] {
+    ro results = metrics_rows(metrics_text(root.join("verified/results.tsv"))?)
+    ro manifest = read(root.join("current/inputs.sha256")).ok().ok_or("missing input manifest")?
+    // bytes.splitlines() uses ASCII LF, CR and CRLF, and omits the final empty row.
+    ro manifest_lines = manifest.to_str_lossy().replace("\r\n", "\n").replace("\r", "\n")
+    ro manifest_body = manifest_lines.strip_suffix("\n") ?? manifest_lines
+    if results.len() != 119 || manifest_body.split("\n").collect().len() != 36 {
+        return Err("incomplete inputs")
+    }
+    ro result_key = metrics_column(results[0], "key")?
+    ro current_sha = metrics_column(results[0], "current_sha")?
+    ro current_result = metrics_column(results[0], "current")?
+    mut sources = []str.new().resize(118, "")
+    mut loaded = []bool.new().resize(118, false)
+    mut emitted = []bool.new().resize(118, false)
+    mut emitted_count = 0
+    for i in 1..results.len() {
+        ro row = results[i]
+        ro id = metrics_example_id(row.get(result_key).ok_or("missing result key")?)?
+        if loaded[id] { return Err("repeated example key") }
+        sources[id] = row.get(current_sha).ok_or("missing result hash")?
+        loaded[id] = true
+        if (row.get(current_result) ?? "") == "C" {
+            emitted[id] = true
+            emitted_count += 1
+        }
+    }
+    ro native = metrics_rows(metrics_text(root.join("native/native.tsv"))?)
+    ro n = report_lines(metrics_text(root.join("native.decision"))?)
+    ro p = report_lines(metrics_text(root.join("packages.decision"))?)
+    ro native_count = if native.len() == 0 { 0 } else { native.len() - 1 }
+    if native_count != emitted_count || emitted_count != metrics_decision(n, "emitted")? {
+        return Err("native report mismatch")
+    }
+    mut passed = 0
+    if emitted_count > 0 {
+        ro native_key = metrics_column(native[0], "key")?
+        ro source_sha = metrics_column(native[0], "source_sha")?
+        ro outcome = metrics_column(native[0], "outcome")?
+        mut seen_native = []bool.new().resize(118, false)
+        for i in 1..native.len() {
+            ro row = native[i]
+            ro id = metrics_example_id(row.get(native_key).ok_or("missing native key")?)?
+            if seen_native[id] || !emitted[id] || row.get(source_sha).ok_or("missing native hash")? != sources[id] {
+                return Err("native report mismatch")
+            }
+            seen_native[id] = true
+            if (row.get(outcome) ?? "") == "ExitedZero" { passed += 1 }
+        }
+    }
+    mut examples = 0
+    mut example_subset = 0
+    for i in 0..118 {
+        if emitted[i] { continue }
+        ro key = report_pad(i + 1, 3)
+        for line in report_lines(metrics_text(root.join("verified/L${key}-current.log"))?) {
+            examples += 1
+            example_subset += metrics_subset(metrics_json(line)?)?
+        }
+    }
+    mut counts = []int.new()
+    mut package_diags = 0
+    mut package_subset = 0
+    for i in 1..19 {
+        ro key = report_pad(i, 2)
+        ro doc = metrics_json(metrics_text(root.join("current/P${key}.json"))?)?
+        ro obj = doc.object().ok_or("invalid package report")?
+        ro diags = obj.get("diags").ok_or("missing package diagnostics")?
+        ro items = diags.array().ok_or("invalid package diagnostics")?
+        counts.push(items.len())
+        package_diags += items.len()
+        for item in items { package_subset += metrics_subset(item)? }
+    }
+    ro stats = [
+        emitted_count, metrics_decision(n, "objects")?, metrics_decision(n, "linked")?, passed,
+        metrics_decision(n, "panics")?, metrics_decision(n, "drivers")?,
+        metrics_decision(p, "correct")?, metrics_decision(p, "executions")?,
+        metrics_decision(p, "refusals")?, metrics_decision(p, "regressions")?,
+        package_diags, package_subset, counts[3], counts[5], examples, example_subset
+    ]
+    Ok(BatchMeasurement { sources, manifest, stats, counts })
+}
+
+fn metrics_compare(label str, baseline Option[BatchBaseline], current BatchMeasurement) Fs Io -> () {
+    ro entry = match baseline {
+        Some(found) => found
+        None => {
+            println("${label} · нет принятой базы")
+            return
+        }
+    }
+    ro old = match metrics_measure(entry.root) {
+        Ok(measured) => measured
+        Err(_) => {
+            println("${label} · неполная база")
+            return
+        }
+    }
+    if old.sources != current.sources || old.manifest != current.manifest {
+        println("${label} · входы несопоставимы")
+        return
+    }
+    mut fewer = 0
+    mut more = 0
+    for i in 0..current.counts.len() {
+        if current.counts[i] < old.counts[i] { fewer += 1 }
+        else if current.counts[i] > old.counts[i] { more += 1 }
+    }
+    ro same = current.counts.len() - fewer - more
+    println("${label} · ${entry.name} · диагностик меньше в ${fewer}, больше в ${more}, без изменений в ${same} пакетах")
+    ro labels = metrics_labels()
+    for i in 0..labels.len() {
+        ro before = old.stats[i]
+        ro after = current.stats[i]
+        if before == after { continue }
+        ro delta = after - before
+        mut percent = ""
+        if before != 0 {
+            ro rate = (delta as f64) * 100.0 / (before as f64)
+            percent = ", ${rate:+.1}%"
+        }
+        println("  ${labels[i]} ${before} → ${after} (${delta:+}${percent})")
+    }
+}
+
+type BatchBaseline {
+    name str,
+    root Path,
+    nanos i64
+}
+
+fn metrics_newer(path BatchBaseline, best Option[BatchBaseline]) -> bool {
+    if Some(old) = best {
+        return path.nanos > old.nanos || (path.nanos == old.nanos && path.name.compare(old.name) > 0)
+    }
+    true
+}
+
+fn metrics_accepted(raw str) -> bool {
+    ro hash = raw.trim()
+    if hash.byte_len() != 40 && hash.byte_len() != 64 { return false }
+    for c in hash {
+        if !c.is_ascii_digit() && !("abcdef".contains("${c}")) { return false }
+    }
+    true
+}
+
+fn metrics_report(request Path, zone TimeZone, clock Timestamp) Fs Io -> Result[(), str] {
+    ro root = canonicalize(request).ok().ok_or("missing batch directory")?
+    ro marker = root.join("accepted")
+    mut now = clock
+    mut total = 0
+    match metadata(marker) {
+        Ok(info) => {
+            now = info.modified().ok_or("missing acceptance timestamp")?
+            total = 1
+        }
+        Err(e) => {
+            if e.kind != ErrorKind.NotFound && e.kind != ErrorKind.NotADirectory { return Err("cannot inspect acceptance marker") }
+        }
+    }
+    ro cutoff = now.unix_nanos() - 86_400_000_000_000
+    ro parent = root.parent() ?? root
+    ro siblings = read_dir(parent).ok().ok_or("cannot list batch history")?
+    mut previous Option[BatchBaseline] = None
+    mut day Option[BatchBaseline] = None
+    for sibling in siblings {
+        ro name = sibling.name_str() ?? ""
+        if !name.starts_with("managed.") { continue }
+        ro folder = parent.join(name)
+        if folder.display() == root.display() { continue }
+        ro accepted = folder.join("accepted")
+        if !metadata(accepted).is_ok() { continue }
+        if !metrics_accepted(metrics_text(accepted)?) { continue }
+        ro nanos = report_mtime(accepted)?.unix_nanos()
+        if nanos >= now.unix_nanos() { continue }
+        ro entry = BatchBaseline { name, root: folder, nanos }
+        if metrics_newer(entry, previous) { previous = Some(entry) }
+        if nanos > cutoff { total += 1 }
+        else if metrics_newer(entry, day) { day = Some(entry) }
+    }
+    ro current = metrics_measure(root)?
+    println("Сводка записана ${report_clock(Timestamp.now(), zone, true)}")
+    println("Срез данных ${report_clock(now, zone, true)}")
+    println("Принято партий за 24 часа · ${total}")
+    ro labels = metrics_labels()
+    for i in 0..4 {
+        mut values = []str.new()
+        for j in 0..4 {
+            ro k = i * 4 + j
+            values.push("${labels[k]} ${current.stats[k]}")
+        }
+        println(values.join(" · "))
+    }
+    metrics_compare("За партию", previous, current)
+    metrics_compare("За 24 часа", day, current)
+    Ok(())
+}

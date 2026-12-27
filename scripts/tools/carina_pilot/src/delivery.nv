@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, File, OpenOptions, rename, create_dir_all, metadata, try_exists}
+import std.io.{stderr, write_str}
+import std.os.{Command, Ports, env, real_proc}
+import std.time.duration
+
+fn delivery_error(message str, log str = "") Fs Io -> () {
+    if log != "" {
+        put_delivery_log(log, message)
+    } else {
+        mut err = stderr()
+        ro _ = write_str(err, "${message}\n")
+    }
+}
+
+fn put_delivery_log(path str, message str) Fs -> () {
+    consume file = match File.append(delivery_path(path)) {
+        Ok(consume opened) => opened
+        Err(_) => return
+    }
+    ro _ = file.write("${message}\n".bytes())
+    ro _ = file.close()
+}
+
+fn delivery_chomp(s str) -> str {
+    mut line = s
+    while line.ends_with("\n") { line = line.strip_suffix("\n") ?? line }
+    line
+}
+
+fn delivery_exec(cmd Command) Os -> int {
+    match cmd.run() {
+        Ok(status) => if status.sig == 0 { status.code } else { 128 + status.sig }
+        Err(_) => 1
+    }
+}
+
+fn delivery_capture(cmd Command) -> Option[str] {
+    with Proc = real_proc() {
+        match cmd.output() {
+            Ok(out) => if out.status.sig == 0 && out.status.code == 0 { Some(out.stdout.to_str_lossy()) } else { None }
+            Err(_) => None
+        }
+    }
+}
+
+fn delivery_executable(path str) Fs -> bool {
+    if !path.starts_with("/") { return false }
+    match metadata(delivery_path(path)) {
+        Ok(meta) => {
+            ro mode = meta.permissions().mode()
+            meta.is_file() && (mode % 2 == 1 || mode / 8 % 2 == 1 || mode / 64 % 2 == 1)
+        }
+        Err(_) => false
+    }
+}
+
+fn delivery_bb() Fs Os -> str {
+    for entry in (env("PATH") ?? "").split(":") {
+        ro path = if entry == "" { "bb" } else { "${entry}/bb" }
+        if delivery_executable(path) { return path }
+    }
+    ""
+}
+
+fn delivery_tell(thread str, body str) Fs -> int {
+    consume input = match OpenOptions.new().read(true).regular(true).no_follow_final(true).open(delivery_path(body)) {
+        Ok(consume file) => file
+        Err(_) => return 1
+    }
+    consume ports = Ports.new()
+    match ports.stdin(input) {
+        Ok(_) => ()
+        Err(consume rejected) => {
+            consume file = rejected.into_file()
+            ro _ = file.close()
+            return 1
+        }
+    }
+    ro cmd = Command.new("bb").args(["thread", "tell", thread, "--mode", "auto", "--message-file", "-"])
+    with Proc = real_proc() { delivery_tell_wait(cmd, ports) }
+}
+
+fn delivery_tell_wait(cmd Command, consume ports Ports) Proc -> int {
+    consume child = match cmd.start_with(ports) {
+        Ok(consume started) => started
+        Err(_) => return 1
+    }
+    match child.wait() {
+        Ok(status) => if status.sig == 0 { status.code } else { 128 + status.sig }
+        Err(_) => 1
+    }
+}
+
+fn delivery_submit(action str, pilot str) Fs Os Io -> int {
+    ro thread = env("thread") ?? ""
+    ro session = env("session") ?? ""
+    ro home = env("home") ?? ""
+    ro previous = env("previous") ?? ""
+    ro log = if thread != "" { "${session}/delivery.err" } else { "" }
+    if !delivery_session_valid(home, session) { return 2 }
+    ro key = if action == "Start" { "first" } else { delivery_path(previous).file_name() ?? "" }
+    if !delivery_key_valid(key) { return 2 }
+    ro send = "${session}/send-${key}"
+    if try_exists(delivery_path(send)) != Ok(false) {
+        delivery_error("Pilot: send-${key} already reserved", log: log)
+        return 1
+    }
+    ro base = delivery_chomp(delivery_capture(Command.new("/usr/bin/git").args(["rev-parse", "HEAD"])) ?? "")
+    if !full_oid(base) { return 1 }
+    ro temp = delivery_capture(Command.new("/usr/bin/mktemp").args(["-d", "${home}/managed.XXXXXXXX"])) ?? ""
+    ro root = delivery_chomp(temp)
+    if root == "" || !delivery_exclusive("${root}/base", "${base}\n".bytes(), false) { return 1 }
+    if !env("root", root).is_ok() || delivery_exec(Command.new(pilot).args(["--focus", "snapshot"])) != 0 {
+        delivery_error("Pilot: проверка цели не прошла. Запрос не отправлен. См. ${root}", log: log)
+        return 2
+    }
+    if action == "Park" {
+        if !source("${root}/focus.decision").split("\n").collect().contains("next\tDeferred") ||
+            source("${root}/focus.required") == "" { return 2 }
+    }
+    // Exclusive reservation precedes every submission, including the first one.
+    if !delivery_make_dir(send) ||
+        !delivery_exclusive("${send}/target", "${root}\n".bytes(), true) ||
+        !delivery_exclusive("${root}/sending", "${session}\n".bytes(), false) { return 1 }
+    ro body = delivery_prompt(env("mode") ?? "", previous, delivery_chomp(source("${root}/focus.message")), root,
+        env("here") ?? "", home, thread, env("project") ?? "", pilot)
+    if !delivery_freeze(session, key, thread, root, body.bytes()) { return 1 }
+    ro handoff = env("PILOT_ALULA_HANDOFF") ?? ""
+    mut code = 1
+    if handoff != "" {
+        ro bb = delivery_bb()
+        if bb != "" && delivery_executable(handoff) &&
+            create_dir_all(delivery_path("${session}/alula-claims")).is_ok() &&
+            create_dir_all(delivery_path("${session}/alula-delivery")).is_ok() {
+            code = delivery_exec(Command.new(handoff).args(["deliver", session, key, thread, bb]))
+        }
+    } else {
+        code = delivery_tell(thread, "${send}/intent/body")
+    }
+    if code != 0 {
+        delivery_error("Pilot: delivery failed (${code})", log: log)
+        return code
+    }
+    // The intent remains reserved even when publication fails after delivery.
+    if !rename(delivery_path("${root}/sending"), delivery_path("${root}/sent")).is_ok() ||
+        !delivery_exclusive("${session}/current.tmp", "${root}\n".bytes(), false) ||
+        !rename(delivery_path("${session}/current.tmp"), delivery_path("${session}/current")).is_ok() { return 1 }
+    0
+}
+
+fn delivery_cli(a []str) Fs Os Io -> int {
+    if a.len() < 3 { return 2 }
+    ro action = a[2]
+    ro thread = env("thread") ?? ""
+    ro pilot = env("pilot") ?? a[0]
+    if a[1] == "--focus" { return delivery_focus(a, pilot) }
+    match action {
+        "recover" => {
+            if a.len() != 6 { return 2 }
+            if delivery_recover(env("home") ?? "", thread, a[3], a[4], a[5]) { 0 }
+            else { delivery_error("Invalid delivery intent"); 1 }
+        }
+        "ResumeReview" => delivery_exec(Command.new(pilot).args(["--architecture", "resume", env("previous") ?? ""]))
+        "Wait" => { 4.to_seconds().sleep(); 0 }
+        "Busy" | "Fault" => { delivery_error("Pilot: ${action} (${thread}, ${env("state") ?? ""})"); 1 }
+        "Stop" | "Finish" => { delivery_error("Pilot: ${action}"); 0 }
+        "Start" | "Next" | "Park" => delivery_submit(action, pilot)
+        _ => 2
+    }
+}

@@ -44,3 +44,17 @@ git remote set-url origin "$r/upstream"
 "${cli[@]}" retry bb/trial "$saved" |grep Pushed
 test "$saved" = "$(git rev-parse HEAD)"
 test "$saved" = "$(git --git-dir=upstream rev-parse refs/heads/bb/trial)"
+mkdir -p scripts/tools/carina_pilot
+ln -s unrelated scripts/tools/carina_pilot/go
+git add -- scripts/tools/carina_pilot/go
+for invalid in scripts scripts/tools/carina_pilot/go absent; do
+    if "${cli[@]}" local bb/trial "$saved" "$r/msg" "$invalid"; then exit 1; fi
+    test "$saved" = "$(git rev-parse HEAD)"
+done
+ln -sfn target/pilot scripts/tools/carina_pilot/go
+rm -- a
+"${cli[@]}" local bb/trial "$saved" "$r/msg" scripts/tools/carina_pilot/go a | grep Saved
+test "$(git show HEAD:scripts/tools/carina_pilot/go)" = target/pilot
+test -z "$(git ls-tree HEAD -- a)"
+test "$(git diff --cached --name-only)" = b
+echo 'PASS explicit deletion and native launcher'

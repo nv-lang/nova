@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.unicode
+import std.collections.vec.{Vec}
+import std.fs.{Fs, Path, read_dir, metadata, read_text}
+import std.io.{ErrorKind}
+import std.time.civil.{TimeZone}
+
+type SummaryDecision {
+    fields []str,
+    values []str,
+    notice str
+}
+
+fn summary_decision(lines []str) -> SummaryDecision {
+    mut fields = []str.new()
+    mut values = []str.new()
+    mut notice = ""
+    for line in lines {
+        if Some((name, value)) = line.split_once("\t") {
+            fields.push(name)
+            values.push(value)
+        } else if line != "" {
+            notice = line
+        }
+    }
+    SummaryDecision { fields, values, notice }
+}
+
+fn SummaryDecision @field(name str, fallback str = "") -> str {
+    for i in 0..@fields.len() {
+        ro j = @fields.len() - 1 - i
+        if @fields[j] == name { return @values[j] }
+    }
+    fallback
+}
+
+fn summary_number(raw str) -> bool {
+    if raw == "" || raw.starts_with("0") { return false }
+    for c in raw {
+        if !c.is_ascii_digit() { return false }
+    }
+    true
+}
+
+fn summary_heading(root Path, fields SummaryDecision, task str, revision str) Fs -> Result[str, str] {
+    ro titles = report_optional_lines(root.join("plan").join("${task}.title"))?
+    ro total = fields.field("total")
+    ro wave = fields.field("wave")
+    mut label = "Задача ${task}"
+    if summary_number(total) { label = "${label} из ${total}" }
+    if titles.len() > 0 { label = "${label} — ${titles[0]}" }
+    if summary_number(wave) && summary_number(revision) {
+        label = "Волна ${wave}, попытка ${revision}. ${label}"
+    }
+    Ok(label)
+}
+
+fn summary_scope(folder Path, stamp str) Fs Io -> Result[(), str] {
+    mut paths = []str.new()
+    for role in ["author", "reviewer"] {
+        for line in report_optional_lines(folder.join("${role}.report"))? {
+            ro prefix = line.strip_prefix("NEEDS_PATH ") ?? ""
+            mut path = ""
+            mut trailing = false
+            for c in prefix {
+                if c.is_alphanumeric() || c == '_' || c == '.' || c == '/' || c == '-' {
+                    if trailing { path = ""; break }
+                    path = "${path}${c}"
+                } else if c.is_whitespace() {
+                    trailing = true
+                } else {
+                    path = ""
+                    break
+                }
+            }
+            if path != "" && !paths.contains(path) { paths.push(path) }
+        }
+    }
+    if paths.len() > 0 {
+        println("${stamp} Для исправления нужны файлы ${paths.join(", ")}.")
+    } else {
+        println("${stamp} Исполнителю нужны файлы за пределами задания.")
+    }
+    println("${stamp} Координатору нужно проверить список файлов и продолжить с сохранённой правкой.")
+    Ok(())
+}
+
+fn summary_deferrals(root Path, fields SummaryDecision, stamp str) Fs Io -> Result[bool, str] {
+    ro wave = fields.field("wave")
+    if !summary_number(wave) { return Ok(false) }
+    ro folder = root.join("wave-${wave}")
+    ro entries = match read_dir(folder) {
+        Ok(items) => items
+        Err(e) => {
+            if e.kind == ErrorKind.NotFound || e.kind == ErrorKind.NotADirectory || e.kind == ErrorKind.PermissionDenied { return Ok(false) }
+            return Err("cannot read ${folder.display()}")
+        }
+    }
+    mut names = Vec[str].new()
+    for entry in entries {
+        ro name = entry.name_str() ?? ""
+        if name.starts_with("task-") { names.push(name) }
+    }
+    names.sort_by(|a, b| a.compare(b))
+    mut shown = false
+    for name in names {
+        ro task_dir = folder.join(name)
+        ro marker = task_dir.join("deferred.tsv")
+        // A glob omits absent entries, including children of non-directories.
+        if !metadata(marker).is_ok() { continue }
+        ro raw = read_text(marker).ok().ok_or("cannot read ${marker.display()}")?
+        ro row = raw.trim().split("\t").collect()
+        if row.len() != 5 || !summary_number(row[1]) || !summary_number(row[2]) { continue }
+        shown = true
+        ro title = summary_heading(root, fields, row[1], row[2])?
+        println("${stamp} ${title}")
+        if row[3] == "scope" {
+            summary_scope(task_dir.join("try-${row[2]}"), stamp)?
+        } else {
+            println("${stamp} Координатору нужно разобрать замечания и передать новое решение на независимое ревью.")
+        }
+    }
+    Ok(shown)
+}
+
+fn summary_report(root Path, zone TimeZone) Fs Io -> Result[(), str] {
+    ro path = root.join("decision")
+    ro stamp = report_clock(report_mtime(path)?, zone, false)
+    ro fields = summary_decision(report_optional_lines(path)?)
+    ro outcome = fields.field("next")
+    if outcome == "Replan" {
+        ro deferred = fields.field("deferred", fallback: "неизвестно")
+        println("${stamp} Сборка приостановлена. Отложено задач — ${deferred}.")
+        if summary_deferrals(root, fields, stamp)? { return Ok(()) }
+    }
+    ro slot = fields.field("slot")
+    if summary_number(slot) {
+        ro title = summary_heading(root, fields, slot, fields.field("attempt"))?
+        println("${stamp} ${title}")
+    }
+    ro message = match outcome {
+        "ReadyForIntegrator" => "Общая проверка пройдена. Следующий шаг — личная приёмка интегратора."
+        "Refused" => "Рецензент отклонил исправление. Координатору нужно разобрать замечания. Сборка закрыта."
+        "" => "Итог цикла не получен. Перед повтором нужно сверить журнал и выданные задания."
+        _ => if fields.notice != "" { fields.notice } else { "Приёмка не подтверждена. Проверьте журнал последнего этапа." }
+    }
+    println("${stamp} ${message}")
+    Ok(())
+}

@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, File, Path}
+
+fn worker_append(path str, data str) Fs Os Io -> () {
+    match File.append(Path.from_bytes(path.bytes())) {
+        Err(_) => validate(false, path)
+        Ok(consume file) => {
+            ro written = file.write(data.bytes())
+            ro closed = file.close()
+            validate((written ?? -1) == data.byte_len() && closed.is_ok(), path)
+        }
+    }
+}
+
+fn worker_dispatch(w PilotWorker) Fs Os Io -> int {
+    match w.stage {
+        "pin" => {
+            ro ledger = worker_env("PILOT_LEDGER")
+            pilot_copy("${w.plan}/focus", "${w.root}/../focus.key")
+            pilot_save(ledger, source("${w.plan}/focus"))
+            0
+        }
+        "freeze" => worker_freeze(w)
+        "assign" | "revise" => worker_assign(w)
+        "collect" | "confirm" => worker_collect(w)
+        "check" => worker_check(w)
+        "compare" => worker_compare(w)
+        "grant" => worker_grant(w)
+        "scope" | "handoff" => worker_defer(w)
+        "analyze" => worker_analyze(w)
+        "review" => worker_do_review(w)
+        "retire" => {
+            worker_retire(w, "")
+            0
+        }
+        "prepare" | "apply" | "seal" | "accept" => worker_batch(w)
+        _ => 2
+    }
+}
+
+fn worker_freeze(w PilotWorker) Fs Os Io -> int {
+    pilot_require("/usr/bin/mkdir", ["-p", "--", w.dir])
+    ro patch = "${w.dir}/change.patch"
+    pilot_copy("${w.plan}/1.patch", patch)
+    worker_stage_result(worker_in_scratch(w, "freeze"))
+}
+
+fn worker_freeze_at(w PilotWorker, scratch str, patch str) Fs Os Io -> int {
+    worker_checkout(w, scratch)
+    worker_git_ok(scratch, ["apply", "--index", "--", patch])
+    // Inspect the resulting index with rename detection disabled. A rename is
+    // represented by both the removal and the addition, irrespective of config.
+    ro paths = worker_git_ok(scratch, ["diff", "--cached", "--no-renames", "--name-only", "HEAD", "--"])
+    validate(paths != "", "empty frozen delta")
+    pilot_save("${w.dir}/paths", paths)
+    if !worker_scope_paths(w, paths) { return 13 }
+    ro id = worker_env("BB_THREAD_ID")
+    validate(pilot_valid_id(id, "thr_"), "coordinator thread id")
+    put_line("${w.dir}/author.id", id)
+    put_line("${w.dir}/author.receipt", worker_receipt(w, patch))
+    worker_progress(w, "Проверяю архитектурное решение координатора перед независимым ревью")
+    0
+}
+
+fn worker_assign(w PilotWorker) Fs Os Io -> int {
+    ro history = "${w.plan}/history"
+    if w.stage == "assign" {
+        if w.wave == 1 && worker_nonempty(history) {
+            ro count = pilot_require("/usr/bin/wc", ["-l", "--", history]).split(" ").collect()[0].to_int() ?? -1
+            validate(count > 0, "history length")
+            worker_progress(w, "Проверено прежних попыток: ${count}. Продолжаю с сохранённой правкой.")
+            return 20 + count
+        }
+        worker_progress(w, "Выдаю задание ${w.slot} из ${worker_env("PILOT_COUNT")}: ${worker_title(w)}")
+    } else {
+        worker_progress(w, "Возвращаю правку с замечаниями: ${worker_title(w)}")
+    }
+    pilot_require("/usr/bin/mkdir", ["-p", "--", w.dir])
+    ro work = worker_tree(w, "author")
+    worker_checkout(w, work)
+    mut prompt = "${worker_brief(w)}Реализуй класс целиком. Оставь изменения в рабочем дереве. Не добавляй файлы в индекс.\n"
+    if w.attempt > 1 {
+        ro prior = "${w.task}/try-${w.attempt - 1}"
+        if worker_nonempty("${prior}/change.patch") { worker_git_ok(work, ["apply", "--", "${prior}/change.patch"]) }
+        prompt = "${prompt}Исправь причину возврата в уже применённой правке.\n${source("${prior}/feedback")}"
+        if worker_nonempty("${prior}/solution.json") {
+            pilot_copy("${prior}/solution.json", "${w.dir}/solution.json")
+            prompt = "${prompt}Проверь решение аналитика по канону и реализуй с регрессионной проверкой.\n${source("${w.dir}/solution.json")}"
+        }
+    } else if w.wave > 1 {
+        ro last = "${w.root}/wave-${w.wave - 1}"
+        worker_git_ok(work, ["apply", "--", "${last}/task-${w.slot}/approved.patch"])
+        prompt = "${prompt}Общая приёмка потребовала доработки. Прежняя правка применена. Устрани причину в своей области.\n${source("${last}/feedback")}"
+    }
+    pilot_save("${w.dir}/author.prompt", "${prompt}\nОтчёт с результатом обязателен. Необязательный legacy-маркер: отдельной строкой DONE ${w.base}/${w.wave}/${w.slot}/${w.attempt}.\n")
+    worker_submit(w, "author", work)
+    0
+}
+
+fn worker_collect(w PilotWorker) Fs Os Io -> int {
+    ro confirm = w.stage == "confirm"
+    ro what = if confirm { "Подтверждаю квитанцию автора" } else { "Жду результат автора" }
+    worker_progress(w, "${what}: ${worker_title(w)}")
+    ro receipt = "${w.dir}/author.receipt"
+    ro change = "${w.dir}/change.patch"
+    ro patch = if confirm { "${w.dir}/confirm.patch" } else { change }
+    if confirm { validate(worker_nonempty(receipt) && worker_nonempty(change), "first receipt") }
+    worker_receive(w, "author")
+    if !worker_gather(w, patch) { return 13 }
+    ro evidence = worker_receipt(w, patch)
+    if confirm {
+        pilot_require("/usr/bin/cmp", ["--", change, patch])
+        validate(evidence == one_line(receipt), "delta or author changed on confirm")
+    } else { put_line(receipt, evidence) }
+    if worker_needs(source("${w.dir}/author.report")) { return 14 }
+    ro result = worker_judge(w, patch)
+    if confirm && result == 0 { pilot_copy(receipt, "${w.dir}/confirmed") }
+    result
+}
+
+fn worker_check(w PilotWorker) Fs Os Io -> int {
+    worker_progress(w, "Целевая проверка до ревью. ${worker_title(w)}")
+    worker_verify_receipt(w)
+    worker_stage_result(worker_in_scratch(w, "check"))
+}
+
+fn worker_check_at(w PilotWorker, scratch str) Fs Os Io -> int {
+    worker_checkout(w, scratch)
+    worker_git_ok(scratch, ["apply", "--index", "--", "${w.dir}/change.patch"])
+    ro index = worker_git_ok(scratch, ["write-tree"])
+    ro log = "${w.dir}/check.log"
+    ro result = pilot_checks("${w.plan}/${w.slot}.check", scratch, log)
+    worker_verify_receipt(w)
+    validate(worker_git_ok(scratch, ["write-tree"]) == index && worker_git_ok(scratch, ["rev-parse", "HEAD"]).trim() == w.base,
+        "check changed the index or base")
+    worker_git_ok(scratch, ["diff", "--quiet"])
+    if result == 0 {
+        pilot_copy("${w.dir}/author.receipt", "${w.dir}/passed")
+        return 0
+    }
+    if result == 1 || result == 10 {
+        ro tail = pilot_capture("/usr/bin/tail", ["-c", "12000", "--", log])
+        validate(tail.code == 0, log)
+        pilot_save("${w.dir}/feedback", "Целевая проверка не прошла (код ${result}). Журнал ${log}\n${tail.body}")
+        pilot_copy("${w.dir}/author.receipt", "${w.dir}/failed")
+        worker_progress(w, "Проверка отклонила правку до ревью. ${log}")
+        return 10
+    }
+    2
+}
+
+fn worker_blockers(report str) -> []str {
+    mut keys = []str.new()
+    for line in report.split("\n") {
+        if Some(key) = line.strip_prefix("BLOCKER ") {
+            mut valid = key != ""
+            for c in key {
+                if !c.is_ascii_alphanumeric() && !['.', '_', '/', '-'].contains(c) { valid = false }
+            }
+            ro item = "key ${key}"
+            if valid && !keys.contains(item) { keys.push(item) }
+        }
+        if Some(failure) = line.trim_start().strip_prefix("FAIL: ") {
+            ro parts = failure.split(" — ").collect()
+            if parts.len() >= 2 && parts[0] != "" && parts[parts.len() - 1] != "" {
+                mut name = parts[0]
+                for i in 1..(parts.len() - 1) { name = "${name} — ${parts[i]}" }
+                ro item = "test ${name}"
+                if !keys.contains(item) { keys.push(item) }
+            }
+        }
+    }
+    keys.sort_by(|a, b| a.compare(b))
+    keys
+}
+
+fn worker_lines(lines []str) -> str {
+    mut text = ""
+    for line in lines { text = "${text}${line}\n" }
+    text
+}
+
+fn worker_compare(w PilotWorker) Fs Os Io -> int {
+    validate(w.attempt > 2, "two prior attempts")
+    ro first = "${w.task}/try-${w.attempt - 2}"
+    ro prior = "${w.task}/try-${w.attempt - 1}"
+    validate(worker_nonempty("${first}/feedback") && worker_nonempty("${prior}/feedback"), "prior feedback")
+    ro a = worker_blockers(source("${first}/feedback"))
+    ro b = worker_blockers(source("${prior}/feedback"))
+    pilot_save("${first}/blockers", worker_lines(a))
+    pilot_save("${prior}/blockers", worker_lines(b))
+    mut repeated = []str.new()
+    for key in b { if a.contains(key) { repeated.push(key) } }
+    pilot_save("${prior}/repeated", worker_lines(repeated))
+    if repeated.len() > 0 { 10 } else { 0 }
+}
+
+fn worker_grant(w PilotWorker) Fs Os Io -> int {
+    ro requested = source("${w.dir}/requested")
+    validate(requested != "", "requested paths")
+    for path in (requested.strip_suffix("\n") ?? requested).split("\n") {
+        validate(worker_exact("${w.plan}/${w.slot}.reserve", path), "unreserved path")
+    }
+    worker_append("${w.task}/granted", requested)
+    worker_progress(w, "Проверенные пути добавлены. Продолжаю с сохранённой правкой в том же слоте.")
+    0
+}
+
+fn worker_defer(w PilotWorker) Fs Os Io -> int {
+    worker_verify_receipt(w)
+    if w.stage == "scope" {
+        validate(worker_retire(w, "scope"), "scope retirement evidence")
+        ro reviewer = "${w.dir}/reviewer.report"
+        ro report = if worker_nonempty(reviewer) { reviewer } else { "${w.dir}/author.report" }
+        mut paths = []str.new()
+        for line in source(report).split("\n") {
+            if Some(path) = line.strip_prefix("NEEDS_PATH ") {
+                ro clean = path.trim_end()
+                if clean != "" && !paths.contains(clean) { paths.push(clean) }
+            }
+        }
+        paths.sort_by(|a, b| a.compare(b))
+        pilot_save("${w.dir}/requested", worker_lines(paths))
+        mut eligible = paths.len() > 0
+        for path in paths {
+            worker_progress(w, "Запрошен путь ${pilot_display(path, 160, 1).trim_end()}")
+            if !worker_exact("${w.plan}/${w.slot}.reserve", path) || worker_exact("${w.task}/granted", path) {
+                eligible = false
+            }
+        }
+        if eligible {
+            pilot_copy(report, "${w.dir}/feedback")
+            return 15
+        }
+    }
+    ro digest = pilot_digest("${w.dir}/change.patch")
+    put_line("${w.task}/deferred.tsv", "${w.base}\t${w.slot}\t${w.attempt}\t${w.stage}\t${digest}")
+    worker_progress(w, "Передаю координатору ${w.task}/deferred.tsv. Продолжаю независимые задачи.")
+    0
+}
+
+fn worker_batch(w PilotWorker) Fs Os Io -> int {
+    ro candidate = "${w.batch}/candidate"
+    ro feedback = "${w.batch}/feedback"
+    match w.stage {
+        "prepare" => {
+            worker_progress(w, "Объединяю одобренные изменения")
+            ro dirs = pilot_require("/usr/bin/find", [w.batch, "-mindepth", "2", "-maxdepth", "2", "-path", "*/task-*/deferred.tsv", "-print", "-quit"])
+            validate(dirs == "", "deferred task")
+            ro sums = pilot_capture("/usr/bin/env", ["--chdir", w.batch, "/usr/bin/sha256sum", "--check", "--", "approved"])
+            validate(sums.code == 0, "approved delta checksum")
+            worker_checkout(w, candidate)
+            0
+        }
+        "apply" => {
+            ro file = "${w.task}/approved.patch"
+            validate(worker_nonempty(file), file)
+            ro applied = worker_git(candidate, ["apply", "--index", "--whitespace=error-all", "--", file])
+            worker_append(feedback, "${applied.body}${applied.errors}")
+            if applied.code != 0 {
+                worker_append(feedback, "Conflict applying task ${w.slot}\n")
+                return 10
+            }
+            0
+        }
+        "seal" => {
+            worker_git_ok(candidate, ["diff", "--cached", "--check"])
+            worker_git_ok(candidate, ["diff", "--cached", "--binary", "--output=${w.batch}/candidate.patch"])
+            pilot_save("${w.batch}/tree", worker_git_ok(candidate, ["write-tree"]))
+            0
+        }
+        "accept" => {
+            worker_progress(w, "Запускаю общую проверку")
+            worker_candidate(w, candidate)
+            ro result = pilot_checks("${w.plan}/accept", candidate, feedback)
+            worker_candidate(w, candidate)
+            ro msg = if result == 0 { "Общая проверка пройдена" } else { "Ошибка проверки (код ${result}). Журнал ${feedback}" }
+            worker_progress(w, msg)
+            result
+        }
+        _ => 2
+    }
+}
+
+fn worker_candidate(w PilotWorker, candidate str) Fs Os Io -> () {
+    validate(worker_git_ok(candidate, ["write-tree"]).trim() == one_line("${w.batch}/tree") &&
+        worker_git_ok(candidate, ["rev-parse", "HEAD"]).trim() == w.base, "candidate tree or base changed")
+    worker_git_ok(candidate, ["diff", "--quiet"])
+}
+
+/// The caller owns the scratch directory even when the child rejects evidence
+/// with an immediate process exit.
+fn worker_in_scratch(w PilotWorker, kind str, mode str = "", role str = "") Os Io -> PilotOutput {
+    ro scratch = pilot_require("/usr/bin/mktemp", ["-d", "${w.dir}/${kind}.XXXXXXXX"])
+    ro result = pilot_capture(w.binary, ["--worker", "scratch", "${w.slot}", "${w.attempt}",
+        "${w.wave}", "", "", kind, mode, role, scratch])
+    pilot_require("/usr/bin/rm", ["-r", "--", scratch])
+    result
+}
+
+fn worker_stage_result(result PilotOutput) Fs Io -> int {
+    if result.body != "" { delivery_error(result.body.trim_end()) }
+    if result.errors != "" { delivery_error(result.errors.trim_end()) }
+    if result.code <= 255 { result.code } else { 2 }
+}
+
+fn worker_scratch_stage(w PilotWorker, kind str, mode str, role str, scratch str) Fs Os Io -> int {
+    validate(["freeze", "check", "retire"].contains(kind), "scratch stage")
+    checked_child(scratch, "${w.dir}/${kind}.")
+    match kind {
+        "freeze" => worker_freeze_at(w, scratch, "${w.dir}/change.patch")
+        "check" => worker_check_at(w, scratch)
+        "retire" => {
+            validate(worker_checked_retire(w, mode).contains(role), "retirement role")
+            worker_retire_tree(w, role, worker_tree(w, role), scratch)
+            0
+        }
+        _ => 2
+    }
+}

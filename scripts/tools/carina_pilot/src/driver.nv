@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, Path, write_atomic}
+import std.os.{Command, real_proc}
+
+type PilotOutput value {
+    code int
+    body str
+    errors str
+}
+
+/// Direct argv only. An interrupted child can never report success.
+fn pilot_capture(program str, argv []str) Os -> PilotOutput {
+    mut cmd = Command.new(program)
+    for arg in argv { cmd.arg(arg) }
+    with Proc = real_proc() {
+        match cmd.output() {
+            Err(_) => PilotOutput { code: 257, body: "", errors: "Cannot start ${program}" }
+            Ok(out) => PilotOutput { code: if out.status.sig == 0 { out.status.code } else { 257 },
+                body: out.stdout.to_str_lossy(), errors: out.stderr.to_str_lossy() }
+        }
+    }
+}
+
+fn pilot_require(program str, argv []str) Os Io -> str {
+    ro result = pilot_capture(program, argv)
+    validate(result.code == 0, "${program} failed (${result.code}) ${result.errors}")
+    result.body.trim()
+}
+
+fn pilot_save(path str, data str) Fs Os Io -> () =>
+    validate(write_atomic(Path.from_bytes(path.bytes()), data.bytes()).is_ok(), path)
+
+fn pilot_field(data str, key str) -> str {
+    mut found = false
+    mut value = ""
+    for line in data.split("\n") {
+        ro fields = line.split("\t").collect()
+        if fields[0] != key { continue }
+        if fields.len() != 2 || found { return "" }
+        found = true
+        value = fields[1]
+    }
+    value
+}
+
+fn pilot_bit(x bool) -> int => if x { 1 } else { 0 }
+
+fn pilot_home(binary str) Os Io -> str {
+    ro path = pilot_require("/usr/bin/realpath", ["-e", "--", binary])
+    ro here = path.strip_suffix("/target/pilot") ?? ""
+    validate(here != "", "expected target/pilot")
+    here
+}
+
+fn pilot_control(binary str, machine str, facts str) Os Io -> str {
+    ro here = pilot_home(binary)
+    pilot_require(binary, ["--supervise", "${here}/machines/${machine}.alula.md", "${here}/registry/observer.md", facts])
+}
+
+fn pilot_tree(tree str) Os Io -> str {
+    validate(full_oid(tree), "tree id")
+    validate(pilot_require("/usr/bin/git", ["cat-file", "-t", tree]) == "tree", "expected tree")
+    pilot_require("/usr/bin/git", ["rev-parse", "--verify", "${tree}:novac/src"])
+}
+
+/// Walk a contiguous history. Only Alula may authorize the exclusive mkdir.
+fn pilot_repair(a []str) Os Fs Io -> () {
+    validate(a.len() == 4 && a[2].starts_with("/"), "batch and reviewed tree")
+    ro batch = pilot_require("/usr/bin/realpath", ["-e", "--", a[2]])
+    ro current = pilot_tree(a[3])
+    mut last = batch
+    mut n = 0
+    loop {
+        ro log = source("${last}/build.log")
+        ro old = one_line("${last}/reviewed")
+        ro inputs = one_line("${last}/build.inputs")
+        ro facts = source("${last}/build.facts")
+        ro sha = pilot_require("/usr/bin/sha256sum", ["--", "${last}/build.manifest"])
+        ro valid = present("${last}/build.claim", directory: true) && sha.starts_with("${inputs}  ") &&
+            pilot_field(facts, "input/candidate") == old && pilot_field(facts, "input/inputs") == inputs
+        ro fresh = pilot_tree(old) != current
+        n += 1
+        ro dir = if n == 1 { "${batch}/build-repair" } else { "${batch}/build-repair-${n}" }
+        ro occupied = present(dir, directory: true)
+        ro action = one_line("${last}/build.action")
+        ro outcome = pilot_field(log, "next")
+        ro code = pilot_field(log, "result_code")
+        validate(!action.contains("\t") && !outcome.contains("\t") && code == "${code.to_int() ?? -1}", "repair evidence")
+        ro file = "${batch}/repair-${n}.facts"
+        pilot_save(file, "input/action\t${action}\ninput/outcome\t${outcome}\ncode\t${code}\nfresh\t${pilot_bit(fresh)}\noccupied\t${pilot_bit(occupied)}\nverified\t${pilot_bit(valid)}\n")
+        ro verdict = pilot_field(pilot_control(a[0], "repair", file), "next")
+        if verdict == "InspectNext" { last = dir
+            continue }
+        validate(verdict == "Reserve", "unverified or repeated compiler sources in ${last}")
+        pilot_require("/usr/bin/mkdir", ["-m", "700", "--", dir])
+        pilot_save("${dir}/history.facts", "input/outcome\tBuildFailed\ninput/failed_tree\t${old}\ninput/failed_inputs\t${inputs}\nfailures\t${n}\nfresh_source\t1\n")
+        println(dir)
+        return
+    }
+}

@@ -18,7 +18,7 @@ sha=$(sha256sum "$file" | cut -d' ' -f1)
 check() {
     root=$home/$1
     mkdir "$root"
-    "$here/focus.sh" snapshot
+    "$pilot" --focus snapshot
     grep -Fxq $'next\t'"$2" "$root/focus.decision"
     test -s "$root/focus.message"
 }
@@ -43,7 +43,7 @@ git init -q
 git add -- "$file"
 echo "Seed focus fixture" > message
 git -C "$PWD" commit -qs -F message --only -- "$file"
-if PILOT_PROJECT=test bash "$here/run-cycle.sh" "$pilot" plan "$root/run" > refused 2>&1; then exit 1; fi
+if PILOT_PROJECT=test "$pilot" --cycle plan "$root/run" > refused 2>&1; then exit 1; fi
 grep -Fq 'закреплён другой пример' refused
 test ! -e "$root/run"
 evidence() {
@@ -53,22 +53,22 @@ evidence() {
 evidence
 root=$home/fabricated
 mkdir "$root"
-if "$here/focus.sh" snapshot; then exit 1; fi
+if "$pilot" --focus snapshot; then exit 1; fi
 echo '{"message":"unknown import path `tls` (D29)"}' > "$out/L001-current.log"
 root=$home/stale
 mkdir "$root"
-if "$here/focus.sh" snapshot; then exit 1; fi
+if "$pilot" --focus snapshot; then exit 1; fi
 evidence
 check missing Deferred
 mv previous/external.json old.json
 sed -i 's/reject\t0$/C\t0/' "$tsv"
 root=$home/empty
 mkdir "$root"
-if "$here/focus.sh" snapshot; then exit 1; fi
+if "$pilot" --focus snapshot; then exit 1; fi
 echo junk > "$out/L001-current.c"
 root=$home/junk
 mkdir "$root"
-if "$here/focus.sh" snapshot; then exit 1; fi
+if "$pilot" --focus snapshot; then exit 1; fi
 echo '/* nova-effect-count: 0 */' > "$out/L001-current.c"
 check success Completed
 echo L002 > "$thread.native"
@@ -80,7 +80,7 @@ grep -Fxq L002 fresh_native/focus.required
 echo L999 > "$thread.native"
 root=$home/bad_native
 mkdir "$root"
-if "$here/focus.sh" snapshot; then exit 1; fi
+if "$pilot" --focus snapshot; then exit 1; fi
 mv "$thread.native" invalid.native
 echo revision > previous/accepted
 printf 'next\tNativeGatePassed\n' > previous/native.decision
@@ -95,7 +95,7 @@ grep -Fq 'P06' lost_package/focus.message
 printf 'qualified\t17\nnext\tPackageGatePassed\n' > previous/packages.decision
 root=$home/incomplete
 mkdir "$root"
-if "$here/focus.sh" snapshot; then exit 1; fi
+if "$pilot" --focus snapshot; then exit 1; fi
 printf 'qualified\t18\nnext\tPackageGatePassed\n' > previous/packages.decision
 check release Completed
 grep -Fq 'Linux и Windows' release/focus.message
@@ -107,7 +107,7 @@ awk -F '\t' -v OFS='\t' '$1=="L001" {$7=1;print}' "$tsv" > duplicate
 cat duplicate >> "$tsv"
 root=$home/duplicated
 mkdir "$root"
-if "$here/focus.sh" snapshot; then exit 1; fi
+if "$pilot" --focus snapshot; then exit 1; fi
 echo 'PASS duplicate with regression remains blocked'
 
 # No runner is used for publication. The last target is the completion marker.

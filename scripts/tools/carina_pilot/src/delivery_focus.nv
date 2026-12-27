@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.encoding.json.{Json, JsonValue}
+import std.crypto.sha256.{Sha256}
+import std.fs.{Fs, metadata, read, try_exists}
+import std.os.{Command, env}
+
+fn focus_nonempty(path str) Fs -> bool {
+    match metadata(delivery_path(path)) {
+        Ok(meta) => meta.len() > 0
+        Err(_) => false
+    }
+}
+
+fn focus_is_file(path str) Fs -> bool {
+    match metadata(delivery_path(path)) {
+        Ok(meta) => meta.is_file()
+        Err(_) => false
+    }
+}
+
+fn focus_digits(text str) -> bool {
+    if text == "" { return false }
+    for ch in text { if !"0123456789".contains(ch) { return false } }
+    true
+}
+
+fn focus_path(here str, key str) Fs Os Io -> str {
+    if key.byte_len() != 4 || !key.starts_with("L") || !focus_digits(key[1..4]) { return "" }
+    mut file = ""
+    for line in source("${here}/../carina-examples-118.tsv").split("\n") {
+        ro fields = line.split("\t").collect()
+        if fields.len() >= 2 && fields[0] == key {
+            if file != "" { return "" }
+            file = fields[1]
+        }
+    }
+    if !file.starts_with("examples/") || !file.ends_with(".nv") { return "" }
+    for ch in file {
+        if !ch.is_ascii_alphanumeric() && !"_./-".contains(ch) { return "" }
+    }
+    file
+}
+
+fn focus_json_text(json str, field str) -> Option[str] {
+    if Ok(value) = Json.parse(json) {
+        if Some(obj) = value.object() {
+            return (obj.get(field) ?? JsonValue.null()).str()
+        }
+    }
+    None
+}
+
+fn focus_external_import(msg str) -> bool {
+    ro name = msg.strip_prefix("unknown import path `") ?? ""
+    ro parts = name.split("`").collect()
+    parts.len() >= 2 && parts[0] != "" && parts[1].starts_with(" (D29)")
+}
+
+fn focus_cause(msg str) -> str {
+    consume clean = StringBuilder.new()
+    mut taken = 0
+    for ch in msg {
+        if (ch as int) < 32 || (ch as int) == 127 { continue }
+        clean.append(ch)
+        taken += 1
+        if taken == 240 { break }
+    }
+    clean.into_str()
+}
+
+fn focus_fact(name str, value bool) -> str => "${name}\t${if value { 1 } else { 0 }}\n"
+
+fn focus_evidence(key str, file str, previous str, root str) Fs Os Io -> Option[str] {
+    mut measured = false
+    mut row = false
+    mut sha = false
+    mut current_c = false
+    mut current_reject = false
+    mut c_file = false
+    mut c_header = false
+    mut claim = false
+    mut claim_key = false
+    mut claim_digest = false
+    mut claim_reason = false
+    mut log_present = false
+    mut log_import = false
+    mut cause = "Результат ещё не измерен."
+    if previous.starts_with("/") && focus_is_file("${previous}/focus.key") {
+        if delivery_chomp(source("${previous}/focus.key")) != key { return None }
+        ro out = "${previous}/verified"
+        ro results = "${out}/results.tsv"
+        ro c = "${out}/${key}-current.c"
+        ro log = "${out}/${key}-current.log"
+        ro claim_path = "${previous}/external.json"
+        if focus_nonempty(results) {
+            measured = true
+            ro repo = delivery_chomp(delivery_capture(Command.new("/usr/bin/git").args(["rev-parse", "--show-toplevel"])) ?? "")
+            if repo == "" { return None }
+            ro sha_source = match read(delivery_path("${repo}/${file}")) {
+                Ok(data) => Sha256.hash_str(data)
+                Err(_) => ""
+            }
+            mut rows = 0
+            for line in source(results).split("\n") {
+                ro fields = line.split("\t").collect()
+                if fields[0] != key { continue }
+                rows += 1
+                row = fields.len() >= 7 && fields[1] == file && fields[6] == "0"
+                if row {
+                    sha = sha_source != "" && fields[3] == sha_source
+                    current_c = fields[5] == "C"
+                    current_reject = fields[5] == "reject"
+                }
+            }
+            row = row && rows == 1
+            sha = row && sha
+            current_c = row && current_c
+            current_reject = row && current_reject
+            c_file = focus_nonempty(c)
+            if c_file {
+                for line in source(c).split("\n") {
+                    if line.starts_with("/* nova-effect-count:") { c_header = true }
+                }
+            }
+            claim = try_exists(delivery_path(claim_path)) == Ok(true)
+            if claim {
+                ro json = source(claim_path)
+                claim_key = focus_json_text(json, "key") == Some(key)
+                claim_reason = (focus_json_text(json, "reason") ?? "").trim() != ""
+            }
+        }
+        if focus_nonempty(log) {
+            log_present = true
+            ro raw = source(log)
+            mut seen = false
+            log_import = true
+            for line in raw.split("\n") {
+                if line.trim() == "" { continue }
+                if !Json.parse(line).is_ok() { return None }
+                ro msg = focus_json_text(line, "message") ?? ""
+                if !seen { cause = focus_cause(msg) }
+                seen = true
+                log_import = log_import && focus_external_import(msg)
+            }
+            if !seen { cause = "" }
+            log_import = log_import && seen
+            if claim {
+                ro hash = match read(delivery_path(log)) {
+                    Ok(data) => Sha256.hash_str(data)
+                    Err(_) => return None
+                }
+                claim_digest = focus_json_text(source(claim_path), "log_sha256") == Some(hash)
+            }
+        }
+    }
+    consume facts = StringBuilder.new()
+    facts.append(focus_fact("measured", measured))
+    facts.append(focus_fact("row", row))
+    facts.append(focus_fact("sha", sha))
+    facts.append(focus_fact("current_c", current_c))
+    facts.append(focus_fact("current_reject", current_reject))
+    facts.append(focus_fact("c_file", c_file))
+    facts.append(focus_fact("c_header", c_header))
+    facts.append(focus_fact("claim", claim))
+    facts.append(focus_fact("claim_key", claim_key))
+    facts.append(focus_fact("claim_digest", claim_digest))
+    facts.append(focus_fact("claim_reason", claim_reason))
+    facts.append(focus_fact("log_present", log_present))
+    facts.append(focus_fact("log_import", log_import))
+    if !delivery_exclusive("${root}/focus.evidence", facts.into_str().bytes(), false) { return None }
+    Some(cause)
+}
+
+fn focus_package_facts(here str, previous str) Fs Os Io -> Option[str] {
+    mut outcome = ""
+    mut key = ""
+    mut count = ""
+    for line in source("${previous}/packages.decision").split("\n") {
+        ro fields = line.split("\t").collect()
+        if fields.len() == 2 && fields[0] == "next" && fields[1] != "" {
+            mut letters = true
+            for ch in fields[1] {
+                if !"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".contains(ch) { letters = false }
+            }
+            if letters {
+                if outcome != "" { return None }
+                outcome = fields[1]
+            }
+        }
+        if fields.len() == 2 && fields[0] == "qualified" && focus_digits(fields[1]) {
+            if count != "" { return None }
+            count = fields[1]
+        }
+        if fields.len() == 1 && line.byte_len() == 3 && line.starts_with("P") && focus_digits(line[1..3]) {
+            if key != "" { return None }
+            key = line
+        }
+    }
+    if outcome == "" || count == "" { return None }
+    ro facts = "input/package_result\t${outcome}\npackage_count\t${count}\n"
+    if key == "" { return Some(facts) }
+    for line in source("${here}/packages-18.tsv").split("\n") {
+        ro fields = line.split("\t").collect()
+        if fields.len() >= 2 && fields[0] == key {
+            return Some("${facts}input/package_key\t${key}\ninput/package_path\t${fields[1]}\n")
+        }
+    }
+    None
+}
+
+fn delivery_focus(a []str, pilot str) Fs Os Io -> int {
+    if a.len() != 3 || a[2] != "snapshot" { return 2 }
+    ro here = env("here") ?? ""
+    ro root = env("root") ?? ""
+    ro home = env("home") ?? ""
+    ro thread = env("thread") ?? ""
+    ro previous = env("previous") ?? ""
+    if here == "" || root == "" || home == "" || thread == "" { return 2 }
+    ro ledger = "${home}/${thread}.focus"
+    ro pinned = focus_is_file(ledger)
+    ro key = if pinned { delivery_chomp(source(ledger)) } else { "" }
+    ro file = if pinned { focus_path(here, key) } else { "" }
+    if pinned && file == "" { return 2 }
+    ro cause = match focus_evidence(key, file, previous, root) { Some(s) => s, None => return 2 }
+    ro verified = match delivery_capture(Command.new(pilot).args(["--supervise", "${here}/machines/evidence.alula.md",
+        "${here}/registry/series.md", "${root}/focus.evidence"])) {
+        Some(s) => s
+        None => return 2
+    }
+    if !delivery_exclusive("${root}/focus.verified", verified.bytes(), false) { return 2 }
+    consume facts = StringBuilder.new()
+    facts.append(focus_fact("pinned", pinned))
+    mut seen = []str.new()
+    for line in verified.split("\n") {
+        ro fields = line.split("\t").collect()
+        if fields.len() == 2 && ["emitted", "external", "valid"].contains(fields[0]) &&
+            (fields[1] == "0" || fields[1] == "1") {
+            if seen.contains(fields[0]) { return 2 }
+            seen.push(fields[0])
+            facts.append("${line}\n")
+        }
+    }
+    if seen.len() != 3 { return 2 }
+    if key != "" { facts.append("input/key\t${key}\ninput/file\t${file}\n") }
+    if cause != "" { facts.append("input/cause\t${cause}\n") }
+    ro native = "${home}/${thread}.native"
+    if try_exists(delivery_path(native)) == Ok(true) {
+        ro native_key = delivery_chomp(source(native))
+        ro path = focus_path(here, native_key)
+        if path == "" { return 2 }
+        facts.append("input/native_key\t${native_key}\ninput/native_path\t${path}\n")
+    }
+    if previous.starts_with("/") && focus_nonempty("${previous}/accepted") && focus_nonempty("${previous}/native.decision") {
+        for line in source("${previous}/native.decision").split("\n") {
+            ro fields = line.split("\t").collect()
+            if fields.len() == 2 && fields[0] == "next" { facts.append("input/native_gate\t${fields[1]}\n") }
+        }
+        if try_exists(delivery_path("${previous}/packages.decision")) == Ok(true) {
+            match focus_package_facts(here, previous) {
+                Some(extra) => { facts.append(extra) }
+                None => return 2
+            }
+        }
+    }
+    facts.append("input/owner\t${thread}\n")
+    if !delivery_exclusive("${root}/focus.facts", facts.into_str().bytes(), false) { return 2 }
+    ro command = Command.new(pilot).args(["--publish", "${here}/machines/focus.alula.md", "${here}/registry/focus.md",
+        "${root}/focus.facts", "required", "${root}/focus.required", "message", "${root}/focus.message", "owner", "${root}/focus.owner"])
+    if !env("PILOT_QUEUE", env("session") ?? "").is_ok() { return 2 }
+    ro decision = match delivery_capture(command) { Some(s) => s, None => return 2 }
+    if !delivery_exclusive("${root}/focus.decision", decision.bytes(), false) { return 2 }
+    delivery_exec(Command.new(pilot).args(["--log", root, delivery_chomp(source("${root}/focus.message"))]))
+}

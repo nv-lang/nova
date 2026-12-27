@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, Path, symlink_metadata}
+import std.io.{stderr}
+import std.os.{env}
+
+type PilotWorker value {
+    binary str
+    home str
+    root str
+    repo str
+    base str
+    stage str
+    wave int
+    slot int
+    attempt int
+    model str
+    effort str
+    batch str
+    task str
+    dir str
+    plan str
+}
+
+fn worker_env(key str) Os Io -> str {
+    ro value = env(key) ?? ""
+    validate(value != "", key)
+    value
+}
+
+fn worker_nonempty(path str) Fs -> bool {
+    if Ok(meta) = symlink_metadata(Path.from_bytes(path.bytes())) {
+        return meta.is_file() && meta.size > 0
+    }
+    false
+}
+
+fn worker_logging(w PilotWorker, msg str) Fs Os Io -> () {
+    pilot_env("TZ", "Europe/Moscow")
+    ro line = pilot_log_line(msg)
+    pilot_log_file("${w.root}/progress", line)
+    if Some(parent) = env("PILOT_PARENT_LOG") {
+        if parent != "" { pilot_log_file(parent, line) }
+    }
+    mut out = stderr()
+    out.write("${line}\n".bytes())
+}
+
+fn worker_progress(w PilotWorker, msg str) Fs Os Io -> () =>
+    worker_logging(w, "[${w.wave}/${w.slot} · ${w.attempt}] ${msg}")
+
+fn worker_title(w PilotWorker) Fs Os Io -> str {
+    ro title = source("${w.plan}/${w.slot}.title").split("\n").collect()[0]
+    if title == "" { "задача ${w.slot}" } else { title }
+}
+
+fn worker_checkout(w PilotWorker, tree str) Os Io -> () {
+    pilot_require("git", ["clone", "--quiet", "--shared", "--no-checkout", "--", w.repo, tree])
+    pilot_require("git", ["-C", tree, "checkout", "--quiet", "-b", "pilot-work", w.base])
+    pilot_require("git", ["-C", tree, "remote", "remove", "origin"])
+}
+
+fn worker_git(tree str, args []str) Os -> PilotOutput {
+    mut argv = []str.of("-C", tree, "-c", "core.quotePath=true")
+    for arg in args { argv.push(arg) }
+    pilot_capture("git", argv)
+}
+
+fn worker_git_ok(tree str, argv []str) Os Io -> str {
+    ro out = worker_git(tree, argv)
+    validate(out.code == 0, "git ${argv[0]} in ${tree}: ${out.errors}")
+    out.body
+}
+
+fn worker_submit(w PilotWorker, role str, tree str, visible_attempt int = 0) Fs Os Io -> str {
+    validate(w.model != "" && w.effort != "", "worker model and effort")
+    ro attempt = if visible_attempt > 0 { visible_attempt } else { w.attempt }
+    ro out = pilot_capture("bb", ["thread", "spawn", "--project", worker_env("PILOT_PROJECT"),
+        "--machine", "selectel", "--environment", tree, "--parent-self", "--parent-notifications", "stuck",
+        "--provider", "acp-codex-davidanderson-selectel", "--model", w.model, "--reasoning-level", w.effort,
+        "--title", "Pilot ${w.wave}/${w.slot}/${attempt} ${role}", "--prompt-file", "${w.dir}/${role}.prompt", "--json"])
+    pilot_save("${w.dir}/${role}.json", out.body)
+    validate(out.code == 0, "spawn ${role}: ${out.errors}")
+    ro id = pilot_get(pilot_json(out.body), "id").str() ?? ""
+    validate(pilot_valid_id(id, "thr_"), "spawned thread id")
+    put_line("${w.dir}/${role}.id", id)
+    worker_logging(w, "[${w.wave}/${w.slot} · ${attempt}] ${role} ${id}: ${worker_title(w)} [${w.model} ${w.effort}]")
+    id
+}
+
+fn worker_tree(w PilotWorker, role str) -> str {
+    ro leaf = if role == "reviewer" { "review" } else if role == "analyst" { "analysis" } else { "work" }
+    "${w.dir}/${leaf}"
+}
+
+fn worker_receive(w PilotWorker, role str) Fs Os Io -> () {
+    validate(w.model != "" && w.effort != "", "worker model and effort")
+    ro id = one_line("${w.dir}/${role}.id")
+    validate(pilot_valid_id(id, "thr_"), "thread id")
+    ro raw = pilot_bb(w.binary, w.dir, "wait", [id, "--status", "idle", "--timeout", env("PILOT_TIMEOUT") ?? "1200s", "--json"])
+    pilot_save("${w.dir}/${role}.wait", raw)
+    ro wait = pilot_json(raw)
+    validate((pilot_get(wait, "matched").bool() ?? false) && pilot_get(wait, "threadId").str() == Some(id), "wait ${role}")
+    ro show = pilot_json(pilot_bb(w.binary, w.dir, "show", [id, "--json"]))
+    ro thread = pilot_get(show, "thread")
+    ro options = pilot_get(show, "executionOptions")
+    ro runtime = pilot_get(thread, "runtime").object()
+    mut healthy = false
+    if Some(fields) = runtime {
+        if Some(failure) = fields.get("failure") { healthy = failure.is_null() }
+    }
+    validate(pilot_get(thread, "id").str() == Some(id) && pilot_get(thread, "status").str() == Some("idle") &&
+        healthy && pilot_get(thread, "queuedMessageCount").int() == Some(0) &&
+        pilot_get(pilot_get(show, "environment"), "path").str() == Some(worker_tree(w, role)) &&
+        pilot_get(thread, "providerId").str() == Some("acp-codex-davidanderson-selectel") &&
+        pilot_get(options, "model").str() == Some(w.model) && pilot_get(options, "reasoningLevel").str() == Some(w.effort),
+        "thread evidence for ${role}")
+    put_line("${w.dir}/${role}.verified", "true")
+    ro output = pilot_json(pilot_bb(w.binary, w.dir, "output", [id, "--json"]))
+    ro report = (pilot_get(output, "output").str() ?? "").trim_end()
+    validate(report != "", "empty ${role} report")
+    put_line("${w.dir}/${role}.report", report)
+}
+
+fn worker_exact(file str, path str) Fs Os Io -> bool {
+    worker_nonempty(file) && source(file).split("\n").collect().contains(path) && path != ""
+}
+
+fn worker_path(w PilotWorker, path str) Fs Os Io -> bool {
+    if worker_exact("${w.plan}/${w.slot}.paths", path) || worker_exact("${w.task}/granted", path) { return true }
+    worker_progress(w, "Файл вне задания — ${pilot_display(path, 160, 1).trim_end()}")
+    false
+}
+
+fn worker_scope_paths(w PilotWorker, paths str) Fs Os Io -> bool {
+    for path in paths.split("\n") {
+        if path != "" && !worker_path(w, path) { return false }
+    }
+    true
+}
+
+/// Git's quoted non-ASCII and control-byte names cannot match the plan's path alphabet.
+fn worker_gather(w PilotWorker, patch str) Fs Os Io -> bool {
+    ro work = worker_tree(w, "author")
+    validate(worker_git_ok(work, ["rev-parse", "HEAD"]).trim() == w.base, "author changed base")
+    ro fresh = worker_git_ok(work, ["-c", "core.ignoreCase=false", "ls-files", "--others", "--exclude-standard"])
+    pilot_save("${w.dir}/new", fresh)
+    if !worker_scope_paths(w, fresh) { return false }
+    for path in fresh.split("\n") {
+        if path != "" { worker_git_ok(work, ["--literal-pathspecs", "add", "-N", "--", path]) }
+    }
+    ro changed = worker_git_ok(work, ["diff", "--no-renames", "--name-only", "HEAD", "--"])
+    pilot_save("${w.dir}/changed", changed)
+    if !worker_scope_paths(w, changed) { return false }
+    worker_git_ok(work, ["diff", "--check", "HEAD", "--"])
+    worker_git_ok(work, ["diff", "--no-ext-diff", "--no-textconv", "--binary", "--output=${patch}", "HEAD", "--"])
+    true
+}
+
+fn worker_receipt(w PilotWorker, patch str) Fs Os Io -> str =>
+    "${one_line("${w.dir}/author.id")}\t${pilot_digest(patch)}"
+
+fn worker_verify_receipt(w PilotWorker) Fs Os Io -> () =>
+    validate(worker_receipt(w, "${w.dir}/change.patch") == one_line("${w.dir}/author.receipt"), "receipt changed")
+
+fn worker_review(w PilotWorker, digest str) Os Io -> str =>
+    pilot_require(w.binary, ["--review", "${w.home}/machines/verdict.alula.md", "${w.home}/registry/verdict.md",
+        "${w.dir}/reviewer.report", digest])
+
+fn worker_judge(w PilotWorker, patch str) Fs Os Io -> int {
+    ro size = pilot_require("/usr/bin/stat", ["-c", "%s", "--", patch])
+    ro decision = pilot_capture(w.binary, ["--receipt", "${w.home}/machines/receipt.alula.md", "${w.home}/registry/receipt.md",
+        "${w.dir}/author.report", "DONE ${w.base}/${w.wave}/${w.slot}/${w.attempt}", w.stage, size])
+    pilot_save("${w.dir}/${w.stage}.result", decision.body)
+    if [0, 11, 12].contains(decision.code) { decision.code } else { 2 }
+}
+
+fn worker_needs(report str) -> bool {
+    for line in report.split("\n") {
+        if Some(path) = line.strip_prefix("NEEDS_PATH ") {
+            if path != "" && path == path.trim_start() { return true }
+        }
+    }
+    false
+}
+
+fn worker_brief(w PilotWorker) Fs Os Io -> str {
+    ro granted = "${w.task}/granted"
+    ro extra = if worker_nonempty(granted) { source(granted) } else { "" }
+    ro instructions = [
+        "Работай только в выделенной копии на ${w.base}. Партия ${w.wave}, задание ${w.slot}, попытка ${w.attempt}.",
+        "Сначала прочитай AGENTS.md, действующую норму и правила подсистемы. Не запускай дочерние потоки.",
+        "Без коммитов, публикации, ослабления проверок и правок baseline. Только целевые проверки, jobs <= 2.",
+        "Укажи результат, проверенные команды и остаточные риски. Не подменяй замер прогнозом.",
+        "Решай технические вопросы самостоятельно. Не задавай вопросов владельцу и не вызывай request_user_input или другие интерактивные формы.",
+        "Сначала применяй действующие D-блоки Nova. Где они оставляют выбор, сравни проверенные отраслевые решения по корректности, стоимости и сопровождаемости. Обоснуй выбор проверяемым тестом или замером.",
+        "Если необходим файл вне списка, не меняй его. Заверши доступную часть и в отчёте дай отдельную строку NEEDS_PATH путь для каждого такого файла, затем объясни причину. Координатор сам проверит границы на том же SHA. Рецензент при таком препятствии выносит REVISE.",
+    ]
+    "${worker_lines(instructions)}Задание, план и критерии приёмки\n${source("${w.plan}/${w.slot}.task")}\nРазрешённые пути для автора\n${source("${w.plan}/${w.slot}.paths")}${extra}"
+}
+
+fn worker_cli(a []str) Fs Os Io -> int {
+    validate(a.len() == 8 || a.len() == 9 || a.len() == 12, "worker stage slot attempt wave model effort")
+    ro stage = a[2]
+    ro slot = a[3].to_int() ?? -1
+    ro attempt = a[4].to_int() ?? -1
+    ro wave = a[5].to_int() ?? -1
+    validate(slot >= 0 && attempt >= 0 && wave > 0 && a[3] == "${slot}" && a[4] == "${attempt}" &&
+        a[5] == "${wave}", "worker coordinates")
+    ro root = worker_env("PILOT_ROOT")
+    ro repo = worker_env("PILOT_REPO")
+    ro base = worker_env("PILOT_BASE")
+    validate(root.starts_with("/") && repo.starts_with("/") && full_oid(base), "worker root, repository and base")
+    ro batch = "${root}/wave-${wave}"
+    ro task = "${batch}/task-${slot}"
+    ro dir = "${task}/try-${attempt}"
+    ro w = PilotWorker { binary: a[0], home: pilot_home(a[0]), root, repo, base, stage, wave, slot, attempt,
+        model: a[6], effort: a[7], batch, task, dir, plan: "${root}/plan" }
+    if stage == "retire-one" && a.len() == 9 { return worker_retire_one(w, a[8]) }
+    if stage == "scratch" && a.len() == 12 { return worker_scratch_stage(w, a[8], a[9], a[10], a[11]) }
+    validate(a.len() == 8, "worker arguments")
+    if stage == "verify" { return pilot_checks("${w.plan}/accept", w.repo, "${w.root}/verify.log") }
+    validate(["pin", "freeze", "assign", "revise", "collect", "confirm", "check", "compare", "grant",
+        "scope", "handoff", "analyze", "review", "retire", "prepare", "apply", "seal", "accept"].contains(stage), "worker stage")
+    pilot_require("/usr/bin/mkdir", ["-p", "--", batch])
+    pilot_require("/usr/bin/mkdir", ["--", "${batch}/${stage}-${slot}-${attempt}.lock"])
+    worker_append("${root}/events", "${stage}\t${slot}\t${attempt}\t${wave}\n")
+    worker_dispatch(w)
+}

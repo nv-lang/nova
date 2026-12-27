@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module token_monitor.main
+
+import std.text
+import std.collections.index_map.{IndexMap}
+import std.collections.vec.{Vec}
+import std.fs.{Fs, Path, write_atomic}
+import std.time.duration.{Timestamp, to_unix_millis}
+import std.time.civil.{TimeZone, ZonedDateTime}
+
+fn token_pad(value str, width int, left bool = false, char str = " ") -> str {
+    ro length = value.chars().count()
+    if length >= width { return value }
+    ro fill = char.repeat(width - length)
+    if left { "${value}${fill}" } else { "${fill}${value}" }
+}
+
+fn token_format_count(value int) -> str {
+    ro strval = "${value}"
+    ro negative = strval.starts_with("-")
+    ro digits = strval.strip_prefix("-") ?? strval
+    mut parts = []str.new()
+    if negative { parts.push("-") }
+    for i in 0..digits.byte_len() {
+        if i > 0 && (digits.byte_len() - i) % 3 == 0 { parts.push(",") }
+        parts.push(digits[i..i+1])
+    }
+    parts.join("")
+}
+
+fn token_report_row(title str, source str, count []int) Io -> () {
+    ro widths = [14, 14, 12, 14]
+    mut values = []str.new()
+    for i in 0..4 { values.push(token_pad(token_format_count(count[i]), widths[i])) }
+    println("${token_pad(title, 10, left: true)} ${token_pad(source, 9, left: true)} ${values.join(" ")}")
+}
+
+fn token_hour(local ZonedDateTime) -> str => token_pad("${local.time().hour()}", 2, char: "0")
+
+fn token_calendar(db CSqliteDb, folder Path, zone TimeZone) Fs -> Result[(), str] {
+    ro rows = sqlite_query(db, "SELECT stamp,source,prompt,cached,completion,total FROM usage ORDER BY stamp")?
+    for name in ["hourly", "daily"] {
+        mut groups = IndexMap[str, []int].new()
+        mut has_value = IndexMap[str, []bool].new()
+        for row in rows {
+            ro stamp = row[0].to_int().ok().ok_or("invalid token timestamp")?
+            ro local = stamp.to_unix_millis().to_zoned(zone)
+            ro date = local.date().to_iso()
+            ro period = if name == "hourly" { "${date} ${token_hour(local)}:00" } else { date }
+            ro key = "${period}\t${row[1]}"
+            mut totals = groups.get(key) ?? [0, 0, 0, 0]
+            mut seen = has_value.get(key) ?? [false, false, false, false]
+            for i in 0..4 {
+                if Ok(value) = row[i + 2].to_int() {
+                    totals[i] += value
+                    seen[i] = true
+                }
+            }
+            groups.insert(key, totals)
+            has_value.insert(key, seen)
+        }
+        mut keys = Vec[str].new()
+        for key in groups.keys() { keys.push(key) }
+        keys.sort_by(|a, b| a.compare(b))
+        mut report = []str.new()
+        report.push("period_msk\tsource\tinput\tcache_read\toutput\ttotal\n")
+        for key in keys {
+            ro totals = groups.get(key) ?? [0, 0, 0, 0]
+            ro seen = has_value.get(key) ?? [false, false, false, false]
+            mut counts = []str.new()
+            for i in 0..4 { counts.push(if seen[i] { "${totals[i]}" } else { "None" }) }
+            report.push("${key}\t${counts.join("\t")}\n")
+        }
+        write_atomic(folder.join("${name}.tsv"), report.join("").bytes()).ok().ok_or("OSError")?
+    }
+    Ok(())
+}
+
+fn token_report(db CSqliteDb, folder Path, zone TimeZone, now Timestamp) Fs Io -> Result[(), str] {
+    ro stamp = now.unix_millis()
+    ro local = now.to_zoned(zone)
+    ro time = local.time()
+    ro hour = stamp - ((time.minute() * 60 + time.second()) * 1000 + stamp % 1000) as i64
+    ro midnight = local.date().at_midnight().to_zoned(zone).ok().ok_or("invalid local date")?
+    ro today = midnight.to_timestamp().ok().ok_or("invalid local date")?.unix_millis()
+    ro titles = ["60 минут", "24 часа", "Этот час", "Сегодня"]
+    ro starts = [stamp - 3_600_000, stamp - 86_400_000, hour, today]
+    ro mm = token_pad("${time.minute()}", 2, char: "0")
+    ro ss = token_pad("${time.second()}", 2, char: "0")
+    println("Carina Pilot · ${local.date().to_iso()} ${token_hour(local)}:${mm}:${ss} МСК · без ограничения")
+    println("${token_pad("Период", 10, left: true)} ${token_pad("Источник", 9, left: true)} ${token_pad("Вход", 14)} ${token_pad("в т.ч. кэш", 14)} ${token_pad("Выход", 12)} ${token_pad("Всего", 14)}")
+    for i in 0..titles.len() {
+        ro rows = sqlite_query(db, "SELECT source,sum(prompt),sum(cached),sum(completion),sum(total) FROM usage WHERE stamp>=${starts[i]} AND stamp<=${stamp} GROUP BY source ORDER BY source")?
+        mut totals = [0, 0, 0, 0]
+        for row in rows {
+            mut values = []int.new()
+            for j in 0..4 {
+                ro value = row[j + 1].to_int() ?? 0
+                values.push(value)
+                totals[j] += value
+            }
+            token_report_row(titles[i], row[0], values)
+        }
+        token_report_row(titles[i], "Итого", totals)
+    }
+    token_calendar(db, folder, zone)
+}

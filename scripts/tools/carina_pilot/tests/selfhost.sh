@@ -11,7 +11,7 @@ echo "$tree" >"$root/prepared/tree.id"
 echo Build >"$root/build.action"
 printf '%064d\n' 0 >"$root/build.inputs"
 printf 'input/decision\tReadyForIntegrator\ninput/candidate\t%s\ninput/reviewed\t%s\ninput/inputs\t%064d\ncomplete\t1\n' "$tree" "$tree" 0 >"$root/build.facts"
-printf '%064d  %s/prepared/%s\n' 0 "$root" seed.tgz 0 "$root" source/novac/src/main.nv 0 "$root" source/scripts/tools/carina_selfhost.py >"$root/build.manifest"
+printf '%064d  %s/prepared/%s\n' 0 "$root" seed.tgz 0 "$root" source/novac/src/main.nv 0 "$root" source/std/nova.toml >"$root/build.manifest"
 check() {
     local rc=0
     sed -E "s/build_step\\(\"run\"\\)/$2/g;s/build_step\\(\"early\"\\)/$3/g;s/build_step\\(\"late\"\\)/$4/g;s/build_step\\(\"$5\"\\)/1/g;s/build_step\\(\"[a-z]+\"\\)/0/g" "$here/machines/selfhost.alula.md" >"$root/machine"
@@ -37,8 +37,8 @@ check Hold 0 0 0 none
 echo 'PASS selfhost admission, two fixed points, failure, timeout, missing evidence and drift'
 # Exercise the real bindings. A changed input must fail before claiming a slot.
 echo "$tree" >"$root/prepared/tree.id"
-mkdir -p "$root/prepared/source/novac/src" "$root/prepared/source/scripts/tools"
-files=("$root/prepared/seed.tgz" "$root/prepared/source/novac/src/main.nv" "$root/prepared/source/scripts/tools/carina_selfhost.py")
+mkdir -p "$root/prepared/source/novac/src" "$root/prepared/source/std"
+files=("$root/prepared/seed.tgz" "$root/prepared/source/novac/src/main.nv" "$root/prepared/source/std/nova.toml")
 touch "${files[@]}"
 sha256sum "${files[@]}" >"$root/build.manifest"
 sha256sum <"$root/build.manifest" | cut -d' ' -f1 >"$root/build.inputs"
@@ -58,3 +58,21 @@ mkdir "$root/build.claim"
 refuse
 grep -Fq 'Не удалось занять' "$root/result"
 echo 'PASS manifest mismatch before launch and duplicate claim'
+# The bootstrap rejects a synthetic archive before extraction or linking.
+repo="$root/prepared/source"
+mkdir -p "$repo/compiler-codegen/nova_rt/gc/extra" "$repo/compiler-codegen/nova_rt/libuv/include"
+touch "$repo/compiler-codegen/nova_rt/gc/extra/gc.c" "$repo/compiler-codegen/nova_rt/libuv/include/uv.h"
+rc=0
+"$pilot" --bootstrap "$repo" "${files[0]}" "$root/bootstrap" >"$root/result" 2>&1 || rc=$?
+test "$rc" = 1
+grep -Fxq 'Expected the official Carina 0.2.4 linux-x86_64 archive' "$root/result"
+test ! -e "$root/bootstrap"
+echo 'PASS unpinned bootstrap archive refused before extraction'
+rmdir "$root/build.claim"
+rc=0
+"$pilot" --selfhost "$here/machines/selfhost.alula.md" "$here/registry/selfhost.md" "$root" >"$root/result" 2>&1 || rc=$?
+test "$rc" = 2
+grep -Fxq $'next\tBuildFailed' "$root/result"
+grep -Fxq 'Expected the official Carina 0.2.4 linux-x86_64 archive' "$root/result"
+test ! -e "$root/bootstrap"
+echo 'PASS selfhost launches the Nova bootstrap and reports its refusal'

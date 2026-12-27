@@ -2,22 +2,27 @@
 module carina_pilot.main
 
 import std.text
+import std.fs.{canonicalize}
 import std.os.{Command, Stdio, Tree, real_proc}
 import std.time.duration
 import alula.machine.{Value, Int}
 import alula.host.{Host, ActEnv}
 
 /// Only consume published evidence in the operator's private directory.
-fn selfhost_input(mut host Host, root str) Fs Os Io -> () {
+fn selfhost_input(mut host Host, root str, executable str) Fs Os Io -> () {
     validate(root.starts_with("/") && present(root, directory: true), "absolute batch path")
     validate(!present("${root}/bootstrap", directory: true), "existing build, inspect receipt")
     host.world_put("root", Text(root))
+    match canonicalize(bootstrap_path(executable)) {
+        Ok(path) => host.world_put("bootstrap", Text(path.display()))
+        Err(_) => validate(false, "cannot locate Pilot executable")
+    }
     host.world_put("input/action", Text(one_line("${root}/build.action")))
     host.world_put("input/digest", Text(one_line("${root}/build.inputs")))
     host.world_put("input/tree", Text(one_line("${root}/prepared/tree.id")))
     collect_samples(host, table("${root}/build.facts"))
     ro manifest = source("${root}/build.manifest")
-    for key in ["seed.tgz", "source/novac/src/main.nv", "source/scripts/tools/carina_selfhost.py"] {
+    for key in ["seed.tgz", "source/novac/src/main.nv", "source/std/nova.toml"] {
         validate(manifest.contains("  ${root}/prepared/${key}\n"), "incomplete build manifest")
     }
 }
@@ -55,10 +60,10 @@ fn selfhost_action(mut env ActEnv, argv []Value) Proc -> int {
     if op == "run" && env.has("claimed") && !env.has("started") {
         env.write("started", Int(1))
         ro src = "${root}/prepared/source"
-        mut cmd = Command.new("/usr/bin/python3")
+        ro executable = match env.read("bootstrap") { Text(s) => s, _ => return 257 }
+        mut cmd = Command.new(executable)
         cmd.env_clear().env("PATH", "/usr/bin:/bin").env("NOVA_MAXPROCS", "2").env("TMPDIR", root)
-        cmd.arg("-B").arg("${src}/scripts/tools/carina_selfhost.py")
-        cmd.arg("--repo").arg(src).arg("--seed").arg("${root}/prepared/seed.tgz").arg("--out").arg(dest)
+        cmd.arg("--bootstrap").arg(src).arg("${root}/prepared/seed.tgz").arg(dest)
         cmd.stdin(Stdio.Null).stdout(Stdio.Inherit).stderr(Stdio.Inherit).tree(Tree.Group)
         match cmd.start() {
             Err(_) => return 257

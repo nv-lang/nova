@@ -1,7 +1,7 @@
 # Machine: CarinaArchitecture
 
 - machine: CarinaArchitecture
-- revision: 1
+- revision: 2
 - alula_version: 0.35
 - language: en
 
@@ -62,9 +62,31 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 
 | Condition | Actions | To |
 |---|---|---|
-| status == 10 | status = perform("retire", 1, 1, wave, "", "") | Refused |
+| status == 14 | status = perform("scope", 1, 1, wave, "", "") | ScopeResult |
+| status == 10 | status = perform("retire", 1, 1, wave, "", "") | Rejected |
 | status != 0 | notice = "Проверка остановлена на этапе review." | ReviewBlocked |
 | else | status = perform("retire", 1, 1, wave, "", "") | Retired |
+
+### ScopeResult — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status == 15 | status = perform("handoff", 1, 1, wave, "", "") | Deferred |
+| else | | Deferred |
+
+### Rejected — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status != 0 | notice = "Не удалось завершить ревью. Проверьте retire.log." | ReviewBlocked |
+| else | status = perform("handoff", 1, 1, wave, "", "") | Deferred |
+
+### Deferred — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status != 0 | notice = "Не удалось сохранить задачу координатора. Сборка закрыта." | ReviewBlocked |
+| else | notice = "Замечания переданы координатору. Нужна исправленная дельта и новое независимое ревью. Сборка закрыта." | Refused |
 
 ### Retired — fork
 

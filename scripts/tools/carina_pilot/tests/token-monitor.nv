@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module token_monitor.main
+
+import std.text
+import std.fs.{Fs, Path, read_text, write_atomic}
+import std.os.{args}
+import std.time.duration.{to_unix_millis}
+import std.time.civil.{load_timezone}
+
+fn token_event(clock str, scale int) -> str {
+    ro ts = "2026-01-01T${clock}Z"
+    "{\"timestamp\":\"${ts}\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":${scale * 10},\"cached_input_tokens\":${scale * 8},\"output_tokens\":${scale},\"total_tokens\":${scale * 11}}}}}\n"
+}
+
+fn main() Fs Os Io -> () {
+    ro folder = Path.from_bytes(args()[1].bytes())
+    ro db = sqlite_open(":memory:", false)!!
+    defer { sqlite_close(db) }
+    token_schema(db)!!
+    ro log = folder.join("operator.jsonl")
+    ro first = token_event("20:59:59", 1)
+    ro second = token_event("21:00:00", 3)
+    write_atomic(log, "${first}${first}${second.strip_suffix("\n") ?? second}".bytes())!!
+    token_codex(db, log)!!
+    assert(sqlite_query(db, "SELECT sum(total) FROM usage")!![0][0] == "11")
+    write_atomic(log, "${first}${first}${second}".bytes())!!
+    token_codex(db, log)!!
+    token_codex(db, log)!!
+    assert(sqlite_query(db, "SELECT sum(total),sum(cached) FROM usage")!![0] == ["33", "24"])
+    ro zpath = folder.join("zcode.sqlite")
+    ro z = sqlite_open(zpath.display(), false)!!
+    sqlite_exec(z, "CREATE TABLE session(id,directory); CREATE TABLE model_usage(id,session_id,completed_at,input_tokens,cache_read_input_tokens,output_tokens,provider_total_tokens,computed_total_tokens); INSERT INTO model_usage VALUES(1,1,1767301200000,8,6,2,10,10),(2,2,1767301200000,200,0,1,201,201);")!!
+    ro scoped = sqlite_text(folder.join("a").display())
+    ro elsewhere = sqlite_text("${folder.display()}-unrelated/a")
+    sqlite_exec(z, "INSERT INTO session VALUES(1,${scoped}),(2,${elsewhere})")!!
+    sqlite_close(z)
+    assert(token_zcode(db, zpath, folder)!! == 0)
+    assert(token_zcode(db, zpath, folder)!! == 0)
+    assert(sqlite_query(db, "SELECT sum(total) FROM usage")!![0][0] == "43")
+    ro tz = load_timezone("Europe/Moscow")!!
+    token_report(db, folder, tz, 1767304799500.to_unix_millis())!!
+    assert(read_text(folder.join("daily.tsv"))!!.contains("2026-01-02\tCodex\t20\t16\t2\t22"))
+    assert(read_text(folder.join("hourly.tsv"))!!.contains("2026-01-01 23:00\tCodex\t10\t8\t1\t11"))
+    println("PASS token monitor")
+}

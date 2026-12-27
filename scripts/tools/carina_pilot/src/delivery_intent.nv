@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.crypto.sha256.{Sha256}
+import std.fs.{Fs, File, OpenOptions, Path, Permissions, create_dir, set_permissions, rename, read}
+
+fn delivery_path(name str) -> Path => Path.from_bytes(name.bytes())
+
+fn delivery_key_valid(key str) -> bool {
+    if key == "first" { return true }
+    ro suffix = key.strip_prefix("managed.") ?? ""
+    if suffix == "" || suffix.byte_len() > 56 { return false }
+    for ch in suffix { if !ch.is_ascii_alphanumeric() { return false } }
+    true
+}
+
+fn delivery_session_valid(home str, session str) -> bool {
+    ro suffix = session.strip_prefix("${home}/series.") ?? ""
+    if !home.starts_with("/") || suffix == "" { return false }
+    for ch in suffix { if !ch.is_ascii_alphanumeric() { return false } }
+    true
+}
+
+fn delivery_bytes_equal(a []u8, b []u8) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+fn delivery_exclusive(path str, data []u8, durable bool) Fs -> bool {
+    consume file = match OpenOptions.new().write(true).create_new(true).open(delivery_path(path)) {
+        Ok(consume opened) => opened
+        Err(_) => return false
+    }
+    mut offset = 0
+    mut written = true
+    while offset < data.len() {
+        match file.write(data[offset..data.len()]) {
+            Ok(n) => {
+                if n == 0 { written = false; break }
+                offset += n
+            }
+            Err(e) => { if !e.is_interrupted() { written = false; break } }
+        }
+    }
+    ro synced = written && (!durable || file.sync_all().is_ok())
+    file.close().is_ok() && synced
+}
+
+fn delivery_recover(home str, thread str, session str, key str, output str) Fs -> bool {
+    if !delivery_session_valid(home, session) || !delivery_key_valid(key) { return false }
+    ro send = "${session}/send-${key}"
+    ro target = match read(delivery_path("${send}/target")) { Ok(data) => data, Err(_) => return false }
+    ro intent = "${send}/intent"
+    ro names = ["session", "predecessor", "target", "thread"]
+    ro values = [session.bytes(), key.bytes(), target, thread.bytes()]
+    for i in 0..names.len() {
+        match read(delivery_path("${intent}/${names[i]}")) {
+            Ok(data) => { if !delivery_bytes_equal(data, values[i]) { return false } }
+            Err(_) => return false
+        }
+    }
+    consume body_file = match File.open(delivery_path("${intent}/body")) {
+        Ok(consume opened) => opened
+        Err(_) => return false
+    }
+    mut body []u8 = []u8.new()
+    mut chunk []u8 = []u8.new()
+    chunk.resize(8192, 0 as u8)
+    mut complete = false
+    while body.len() <= 65536 {
+        match body_file.read(chunk) {
+            Ok(count) => {
+                if count == 0 { complete = true; break }
+                body.append(chunk[..count])
+            }
+            Err(e) => { if !e.is_interrupted() { break } }
+        }
+    }
+    if !body_file.close().is_ok() || !complete || body.len() == 0 { return false }
+    match read(delivery_path("${intent}/sha256")) {
+        Ok(sum) => if delivery_bytes_equal(sum, Sha256.hash_str(body).bytes()) {
+            return delivery_exclusive(output, body, false)
+        }
+        Err(_) => ()
+    }
+    false
+}
+
+fn delivery_freeze(session str, key str, thread str, target str, body []u8) Fs -> bool {
+    if body.len() == 0 || body.len() > 65536 { return false }
+    ro send = "${session}/send-${key}"
+    ro temp = "${send}/intent.tmp"
+    if !delivery_make_dir(temp) { return false }
+    ro names = ["session", "predecessor", "target", "thread", "body", "sha256"]
+    ro fields = [session.bytes(), key.bytes(), "${target}\n".bytes(), thread.bytes(), body, Sha256.hash_str(body).bytes()]
+    for i in 0..names.len() {
+        if !delivery_exclusive("${temp}/${names[i]}", fields[i], true) { return false }
+    }
+    Fs.fsync_dir(temp.bytes()) == 0 &&
+        rename(delivery_path(temp), delivery_path("${send}/intent")).is_ok() &&
+        Fs.fsync_dir(send.bytes()) == 0 && Fs.fsync_dir(session.bytes()) == 0
+}
+
+fn delivery_make_dir(path str) Fs -> bool {
+    ro dir = delivery_path(path)
+    create_dir(dir).is_ok() && set_permissions(dir, Permissions.from_mode(448)).is_ok()
+}

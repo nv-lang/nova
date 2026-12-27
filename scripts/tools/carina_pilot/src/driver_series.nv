@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, Path, create_dir_all, remove_dir_all, remove_file}
+import std.os.{env, Command}
+
+fn pilot_valid_path(s str) -> bool {
+    if s == "" || s.starts_with("/") || s.starts_with("-") || s.contains("..") { return false }
+    for c in s { if !c.is_ascii_alphanumeric() && !"_./-".contains(c) { return false } }
+    true
+}
+
+fn pilot_git(argv []str) Os Io -> str => pilot_require("/usr/bin/git", argv)
+
+fn pilot_moved(batch str, patch str, src str, base str, head str) Fs Os Io -> bool {
+    ro moves = "${batch}/test-moves.tsv"
+    if !src.ends_with("_test.nv") || !present(moves) { return false }
+    ro digest = pilot_git(["hash-object", patch])
+    for row in table(moves) {
+        ro f = row.split("\t").collect()
+        if f.len() != 4 || f[0] != src { continue }
+        ro dest = f[1]
+        if !dest.ends_with("_test.nv") || !pilot_valid_path(dest) || f[2] != digest { return false }
+        if pilot_require("/usr/bin/dirname", [src]) != pilot_require("/usr/bin/dirname", [dest]) { return false }
+        if pilot_git(["rev-parse","--verify","${head}:${dest}"]) != f[3] { return false }
+        ro added = pilot_git(["diff","--no-renames","-U0",base,head,"--",":(top,literal)${dest}"]).split("\n").collect()
+        mut active = false
+        mut fresh = false
+        mut found = false
+        for line in table(patch) {
+            if line.starts_with("diff --git ") { active = line.ends_with(" b/${src}")
+                fresh = false }
+            if !active { continue }
+            if line.starts_with("new file mode ") { fresh = true }
+            if fresh && line.starts_with("+test \"") {
+                if !added.contains(line) { return false }
+                found = true
+            }
+        }
+        return found
+    }
+    false
+}
+
+fn pilot_patch_git(repo str, temp str, args []str) -> Command {
+    mut cmd = Command.new("/usr/bin/git")
+    cmd.args(["-C", repo]).args(args).env_clear()
+    cmd.env("GIT_INDEX_FILE", "${temp}/index").env("GIT_OBJECT_DIRECTORY", "${temp}/objects")
+    cmd.env("GIT_NO_REPLACE_OBJECTS", "1").env("GIT_NO_LAZY_FETCH", "1")
+    cmd
+}
+
+/// Apply the reviewed patch to an index seeded from its base. Disabling rename
+/// detection in the resulting diff includes both endpoints without interpreting
+/// Git's display syntax for renamed paths.
+fn pilot_patch_paths(repo str, patch str, base str, session str) Fs -> str {
+    ro objects = delivery_chomp(delivery_capture(Command.new("/usr/bin/git").args(
+        ["-C", repo, "rev-parse", "--path-format=absolute", "--git-path", "objects"])) ?? "")
+    if !objects.starts_with("/") || objects.contains("\n") { return "" }
+    ro temp = delivery_chomp(delivery_capture(Command.new("/usr/bin/mktemp").args(
+        ["-d", "${session}/coverage.XXXXXXXX"])) ?? "")
+    if temp == "" { return "" }
+    mut paths = ""
+    if create_dir_all(delivery_path("${temp}/objects/info")).is_ok() &&
+        delivery_exclusive("${temp}/objects/info/alternates", "${objects}\n".bytes(), false) &&
+        delivery_capture(pilot_patch_git(repo, temp, ["read-tree", base])).is_some() &&
+        delivery_capture(pilot_patch_git(repo, temp, ["apply", "--cached", "--", patch])).is_some() {
+        paths = delivery_chomp(delivery_capture(pilot_patch_git(repo, temp,
+            ["diff", "--cached", "--no-renames", "--no-ext-diff", "--name-only", base, "--"])) ?? "")
+    }
+    ro _ = remove_dir_all(delivery_path(temp))
+    paths
+}
+
+fn pilot_missing(batch str, base str, head str, decision str, session str) Fs Os Io -> str {
+    ro wave = pilot_field(decision, "wave").to_int() ?? 0
+    if wave < 1 || delivery_chomp(pilot_optional("${batch}/run/base")) != base { return "-" }
+    ro patch = "${batch}/run/wave-${wave}/candidate.patch"
+    if !present(patch) { return "-" }
+    ro repo = pilot_git(["rev-parse","--show-toplevel"])
+    ro paths = pilot_patch_paths(repo, patch, base, session)
+    if paths == "" { return "-" }
+    for path in paths.split("\n") {
+        if !pilot_valid_path(path) { return "-" }
+        ro diff = pilot_capture("/usr/bin/git", ["diff","--quiet",base,head,"--",":(top,literal)${path}"])
+        if diff.code == 1 { continue }
+        if diff.code != 0 || !pilot_moved(batch, patch, path, base, head) { return "${path}" }
+    }
+    ""
+}
+
+fn pilot_optional(path str) Fs Os Io -> str => if present(path) { source(path) } else { "" }
+
+fn pilot_valid_id(id str, prefix str) -> bool {
+    ro tail = id.strip_prefix(prefix) ?? ""
+    ro allowed = if prefix == "thr_" { "abcdefghijklmnopqrstuvwxyz0123456789" }
+        else { "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-" }
+    for ch in tail { if !allowed.contains(ch) { return false } }
+    tail != ""
+}
+
+/// Keep the session lock across observation, receipt verification and delivery.
+fn pilot_start(a []str) Fs Os Io -> int {
+    ro owner = env("PILOT_THREAD") ?? (env("BB_THREAD_ID") ?? "")
+    validate(pilot_valid_id(owner,"thr_"), "PILOT_THREAD")
+    ro here = pilot_home(a[0])
+    ro user = env("HOME") ?? ""
+    validate(user.starts_with("/"), "HOME")
+    ro search = env("PATH") ?? ""
+    pilot_env("PATH","${user}/.local/bin:${search}")
+    if Some(pane) = env("TMUX_PANE") {
+        ro setting = pilot_capture("tmux", ["show-environment","-t",pane,"PILOT_BB_SERVER_URL"])
+        if setting.code == 0 {
+            ro url = setting.body.trim().strip_prefix("PILOT_BB_SERVER_URL=") ?? ""
+            if url != "" { pilot_env("BB_SERVER_URL",url) }
+        }
+    }
+    ro home = "${user}/.bb-scratch/${owner}/reclaim/pilot"
+    pilot_require("/usr/bin/mkdir",["-p","-m","700","--",home])
+    mut lock = Command.new("/usr/bin/flock")
+    lock.arg("-n").arg("-E").arg("73").arg("${home}/managed.lock").arg("${here}/target/pilot")
+    lock.arg("--observe").arg(owner).arg(home).dir(Path.from_bytes(here.bytes()))
+    ro rc = pilot_run(lock)
+    if rc == 73 { println("Pilot уже работает в этом каталоге.") }
+    rc
+}
+
+fn pilot_observe(a []str) Fs Os Io -> int {
+    validate((a.len() == 4 || a.len() == 5) && pilot_valid_id(a[2],"thr_") && a[3].starts_with("/"), "series arguments")
+    ro owner = a[2]
+    ro home = a[3]
+    ro binary = if a.len() == 5 { a[4] } else { a[0] }
+    ro here = pilot_home(binary)
+    ro mode = env("PILOT_MODE") ?? "continuous"
+    validate(mode == "continuous" || mode == "once", "PILOT_MODE")
+    ro ptr = "${home}/${owner}.series"
+    ro fresh = pilot_require("/usr/bin/mktemp",["-d","${home}/series.XXXXXXXX"])
+    ro repo = pilot_git(["rev-parse","--show-toplevel"])
+    pilot_env("TZ","Europe/Moscow")
+    pilot_env("home",home)
+    pilot_env("thread",owner)
+    pilot_env("here",here)
+    pilot_env("pilot",binary)
+    pilot_env("mode",mode)
+    pilot_env("pointer",ptr)
+    ro boot = pilot_capture(binary,["--storage","${here}/machines/boot.alula.md","${here}/registry/series.md",
+        home,owner,fresh,repo])
+    pilot_save("${fresh}/start.result",boot.body)
+    if boot.code != 0 {
+        pilot_observer_messages(boot.body, errors: true)
+        if pilot_field(boot.body,"next") == "Blocked" && pilot_field(boot.body,"reserved") == "1" {
+            ro old = one_line(ptr)
+            ro key = if present("${old}/current") { pilot_require("/usr/bin/basename",[one_line("${old}/current")]) } else { "first" }
+            ro recovery = pilot_capture(binary,["--delivery","recover",old,key,"${fresh}/recovered"])
+            if recovery.code != 0 { delivery_error("INVALID") }
+            else { delivery_error("Recovered ${fresh}/recovered") }
+        }
+        return 1
+    }
+    ro session = one_line(ptr)
+    pilot_env("session",session)
+    mut initial = !present("${session}/current")
+    mut observed = false
+    mut reported = false
+    mut wait_reported = false
+    if !initial { println("Pilot продолжает наблюдение за ${one_line("${session}/current")}") }
+    mut prior = ""
+    mut journal = ""
+    mut progress = ""
+    loop {
+        ro raw = pilot_bb(binary,session,"show",[owner,"--json"])
+        ro operator = pilot_get(pilot_json(raw),"thread")
+        ro state = pilot_get(operator,"status").str() ?? ""
+        ro project = pilot_get(operator,"projectId").str() ?? ""
+        validate(state != "" && pilot_valid_id(project,"proj_"),"bb status")
+        pilot_env("state",state)
+        pilot_env("project",project)
+        ro idle = state == "idle"
+        ro failed = ["error","interrupted","blocked"].contains(state)
+        mut facts = "input/source\tgit\ninitial\t${pilot_bit(initial)}\nidle\t${pilot_bit(idle)}\nfailed\t${pilot_bit(failed)}\n"
+        mut stop = false
+        mut ready = false
+        mut covered = false
+        mut batch = "начальная партия"
+        if !initial {
+            batch = one_line("${session}/current")
+            ro _ = checked_child(batch,"${home}/managed.")
+            ro log = pilot_optional("${batch}/operator.log")
+            ro stage = pilot_optional("${batch}/run/progress")
+            pilot_flush(log,journal)
+            pilot_flush_progress(stage,progress)
+            journal = log
+            progress = stage
+            stop = present("${batch}/stop")
+            mut data = pilot_optional("${batch}/run/decision")
+            observed = observed || !idle || log != "" || data != ""
+            if idle && observed && !reported {
+                pilot_flush(pilot_bb(binary,session,"output",[owner]),"")
+                reported = true
+            }
+            if present("${batch}/architecture.ready",directory: true) && !stop && !present("${batch}/accepted") {
+                if data == "" && !worker_exists("${batch}/run/wave-1/review-1-1.lock") {
+                    data = pilot_optional("${batch}/run-before-review/decision")
+                    observed = observed || data != ""
+                }
+                facts = "${facts}input/review\tarchitecture\n"
+            }
+            ro decision = pilot_field(data,"next")
+            if decision != "" {
+                ready = true
+                facts = "${facts}input/decision\t${decision}\n"
+                if data != prior && present("${batch}/run/decision") {
+                    ro summary = pilot_capture(binary,["--summary","${batch}/run"])
+                    if summary.code == 0 { pilot_flush(summary.body,"") }
+                    prior = data
+                }
+            }
+            if present("${batch}/accepted") {
+                ro base = delivery_chomp(pilot_optional("${batch}/base"))
+                ro head = pilot_git(["rev-parse","HEAD"])
+                ro accepted = delivery_chomp(pilot_optional("${batch}/accepted"))
+                if full_oid(base) && full_oid(head) && full_oid(accepted) {
+                    facts = "${facts}input/base\t${base}\ninput/head\t${head}\ninput/accepted\t${accepted}\n"
+                    ro missing = pilot_missing(batch,base,head,data,session)
+                    covered = missing == ""
+                    if missing != "" && missing != "-" { facts = "${facts}input/missing\t${missing}\n" }
+                }
+                if !present("${batch}/metrics.txt") && present("${batch}/packages.decision") && present("${batch}/native.decision") {
+                    ro metrics = pilot_capture(binary,["--metrics",batch])
+                    if metrics.code == 0 { pilot_save("${batch}/metrics.txt",metrics.body)
+                        pilot_flush(metrics.body,"") }
+                }
+            }
+        }
+        pilot_env("previous",batch)
+        ro once = mode == "once"
+        facts = "${facts}stop\t${pilot_bit(stop)}\nonce\t${pilot_bit(once)}\nobserved\t${pilot_bit(observed)}\nready\t${pilot_bit(ready)}\ncovered\t${pilot_bit(covered)}\n"
+        pilot_save("${session}/facts",facts)
+        pilot_env("PILOT_QUEUE",session)
+        ro result = pilot_capture(binary,["--supervise","${here}/machines/series.alula.md","${here}/registry/observer.md",
+            "${session}/facts","native:delivery"])
+        pilot_save("${session}/result",result.body)
+        pilot_env("PILOT_QUEUE","")
+        if result.code != 0 {
+            ro errors = pilot_optional("${session}/delivery.err")
+            if errors != "" { delivery_error(delivery_chomp(errors)) }
+            pilot_observer_messages(result.body, errors: true)
+            delivery_error(pilot_log_line("Pilot не завершил действие. Сверьте журнал передачи в ${session} перед повтором."))
+            return 1
+        }
+        ro next = pilot_field(result.body,"next")
+        if ["Start","Next","Park"].contains(next) {
+            ro current = one_line("${session}/current")
+            println("Carina Pilot · ${current}")
+            println("Запрос передан. Ctrl+C остановит выдачу следующих партий.")
+            initial = false
+            observed = false
+            reported = false
+            wait_reported = false
+            prior = ""
+            journal = ""
+            progress = ""
+        } else if next == "ResumeReview" {
+            reported = false
+            wait_reported = false
+            progress = ""
+        } else if next == "Stop" || next == "Finish" {
+            validate(remove_file(Path.from_bytes(ptr.bytes())).is_ok(),ptr)
+            println("Pilot завершён.")
+            return 0
+        } else {
+            validate(next == "Wait", "series decision")
+            if reported && !wait_reported {
+                pilot_observer_messages(result.body)
+                println(pilot_log_line("Каталог партии ${batch}"))
+                wait_reported = true
+            }
+        }
+    }
+}
+
+fn pilot_flush(data str, previous str) Os Io -> () {
+    ro delta = data.strip_prefix(previous) ?? data
+    for line in delta.split("\n") {
+        if line == "" { continue }
+        ro body = if pilot_stamp(line) { line[11..] } else { line }
+        ro k = body.split("\t").collect()[0]
+        if body.contains("\t") && ["attempt","cleanup","deferred","result_code","slot","status","total","wave","next"].contains(k) { continue }
+        println(pilot_log_line(line))
+    }
+}
+
+
+fn pilot_observer_messages(data str, errors bool = false) Fs Os Io -> () {
+    for line in data.split("\n") {
+        if line == "" || line.contains("\t") { continue }
+        ro message = pilot_log_line(line)
+        if errors { delivery_error(message) } else { println(message) }
+    }
+}
+
+fn pilot_flush_progress(data str, previous str) Os Io -> () {
+    ro delta = data.strip_prefix(previous) ?? data
+    for line in delta.split("\n") {
+        if line == "" { continue }
+        ro timestamp = if pilot_stamp(line) { line[..11] } else { "" }
+        ro body = line[timestamp.byte_len()..]
+        ro bracket = (body.strip_prefix("[") ?? "").split("] ").collect()
+        if bracket.len() < 2 { println(line); continue }
+        ro attempt = bracket[0].split(" · ").collect()
+        if attempt.len() != 2 || !focus_digits(attempt[1]) { println(line); continue }
+        ro task = attempt[0].split("/").collect()
+        if task.len() != 2 || !focus_digits(task[0]) || !focus_digits(task[1]) { println(line); continue }
+        ro message = body[bracket[0].byte_len() + 3..]
+        if message.starts_with("author thr_") || message.starts_with("reviewer thr_") ||
+            message.starts_with("Жду результат автора: ") { continue }
+        if task[1] == "0" && attempt[1] == "0" {
+            println("${timestamp}[Волна ${task[0]}, вся партия] ${message}")
+        } else {
+            println("${timestamp}[Волна ${task[0]}, задача ${task[1]}, попытка ${attempt[1]}] ${message}")
+        }
+    }
+}

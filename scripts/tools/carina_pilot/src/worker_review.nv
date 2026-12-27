@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, Path, read_dir}
+import std.encoding.json.{JsonValue}
+
+fn worker_do_review(w PilotWorker) Fs Os Io -> int {
+    worker_progress(w, "Начинаю независимое ревью: ${worker_title(w)}")
+    worker_verify_receipt(w)
+    pilot_require("/usr/bin/cmp", ["--", "${w.dir}/author.receipt", "${w.dir}/passed"])
+    ro tree = worker_tree(w, "reviewer")
+    worker_checkout(w, tree)
+    ro patch = "${w.dir}/change.patch"
+    worker_git_ok(tree, ["apply", "--", patch])
+    ro digest = pilot_digest(patch)
+    mut prompt = "${worker_brief(w)}При REVISE дай на каждую причину строку BLOCKER Dномер.правило.дефект латиницей. Сохраняй ключ при повторе той же причины. Не используй общий ключ всего D-блока.\n"
+    if w.attempt > 1 { prompt = "${prompt}Прежние причины для сверки: ${w.task}/try-${w.attempt - 1}/feedback\n" }
+    prompt = "${prompt}Независимое ревью. Не меняй файлы. Сверь исходники с требованиями и проверь позитивы, негативы и мутации.\n"
+    if worker_nonempty("${w.plan}/rationale") {
+        prompt = "${prompt}Сверь изменение подхода с причиной исходного отказа. Косметические изменения отклони.\n${source("${w.plan}/rationale")}"
+    }
+    prompt = "${prompt}Журнал целевой проверки ${w.dir}/check.log\n"
+    if worker_nonempty("${w.dir}/solution.json") { prompt = "${prompt}${source("${w.dir}/solution.json")}" }
+    pilot_save("${w.dir}/reviewer.prompt", "${prompt}Точная дельта с новыми файлами лежит в ${patch}. Дай замечания с путями и строками.\nЗакончить отдельной строкой APPROVE ${digest} либо REVISE ${digest}.\n")
+    ro id = worker_submit(w, "reviewer", tree)
+    validate(one_line("${w.dir}/author.id") != id, "reviewer must be independent")
+    worker_receive(w, "reviewer")
+    validate(pilot_digest(patch) == digest, "reviewed delta changed")
+    ro next = pilot_field(worker_review(w, digest), "next")
+    if worker_needs(source("${w.dir}/reviewer.report")) {
+        validate(next == "Revise", "scope request must revise")
+        return 14
+    }
+    if next == "Revise" {
+        pilot_copy("${w.dir}/reviewer.report", "${w.dir}/feedback")
+        worker_progress(w, "Рецензент запросил доработку")
+        return 10
+    }
+    validate(next == "Approve", "review verdict")
+    worker_progress(w, "Правка одобрена")
+    pilot_copy(patch, "${w.task}/approved.patch")
+    worker_append("${w.batch}/approved", "${digest}  task-${w.slot}/approved.patch\n")
+    0
+}
+
+fn worker_prior(w PilotWorker) -> PilotWorker =>
+    { binary: w.binary, home: w.home, root: w.root, repo: w.repo, base: w.base, stage: w.stage,
+        wave: w.wave, slot: w.slot, attempt: w.attempt - 1, model: w.model, effort: w.effort,
+        batch: w.batch, task: w.task, dir: "${w.task}/try-${w.attempt - 1}", plan: w.plan }
+
+fn worker_filled(doc JsonValue, fields []str) -> bool {
+    for name in fields {
+        if (pilot_get(doc, name).str() ?? "").trim() == "" { return false }
+    }
+    true
+}
+
+fn worker_analyze(w PilotWorker) Fs Os Io -> int {
+    worker_progress(w, "Архитектурный разбор перед попыткой ${w.attempt}. ${worker_title(w)}")
+    validate(w.attempt > 1, "analysis needs a prior attempt")
+    ro prior = worker_prior(w)
+    worker_verify_receipt(prior)
+    ro patch = "${prior.dir}/change.patch"
+    ro digest = pilot_digest(patch)
+    ro recovered = worker_nonempty("${prior.dir}/recovered.report")
+    if recovered {
+        pilot_copy("${prior.dir}/recovered.report", "${prior.dir}/analyst.report")
+        worker_progress(w, "Проверяю сохранённое заключение без повторной выдачи аналитику.")
+    } else {
+        ro tree = worker_tree(prior, "analyst")
+        worker_checkout(prior, tree)
+        worker_git_ok(tree, ["apply", "--", patch])
+        mut prompt = "${worker_brief(w)}Независимый анализ перед следующей попыткой. Файлы не меняй. Изучи все возвраты и патчи.\n"
+        for i in 1..w.attempt {
+            ro dir = "${w.task}/try-${i}"
+            prompt = "${prompt}Попытка ${i}, материалы ${dir}\n${source("${dir}/feedback")}\n"
+        }
+        prompt = "${prompt}Выяви блокеры, причину повторений и общий способ исправления. Сверь D-блоки и первичные отраслевые источники. Укажи измеримое преимущество, позитив, негатив и мутацию. Не выдумывай источники. Не выдавай одобрение.\n"
+        pilot_save("${prior.dir}/analyst.prompt", "${prompt}Вместо отдельной строки NEEDS_PATH укажи недостающие пути в blockers и выбери REPLAN. Верни только один JSON-объект без Markdown. digest=${digest}. Обязательные непустые строки: digest, blockers, cause, canon, industry, recommendations, verdict. Если есть решение в границах, verdict=SOLUTION и обязательны строки solution, test, negative, mutation, advantage. В canon укажи D-блоки, в industry назови источники. Иначе verdict=REPLAN.\n")
+        ro id = worker_submit(prior, "analyst", tree, visible_attempt: w.attempt)
+        match read_dir(Path.from_bytes(w.task.bytes())) {
+            Err(_) => validate(false, "attempt directories")
+            Ok(entries) => {
+                for entry in entries {
+                    if !(entry.name_str() ?? "").starts_with("try-") { continue }
+                    ro dir = entry.path(Path.from_bytes(w.task.bytes())).display()
+                    for role in ["author", "reviewer"] {
+                        ro path = "${dir}/${role}.id"
+                        if present(path) { validate(one_line(path) != id, "analyst must be independent") }
+                    }
+                }
+            }
+        }
+        worker_receive(prior, "analyst")
+    }
+    validate(pilot_digest(patch) == digest, "analyzed delta changed")
+    ro raw = source("${prior.dir}/analyst.report")
+    ro data = pilot_json(raw)
+    ro verdict = pilot_get(data, "verdict").str() ?? ""
+    validate(pilot_get(data, "digest").str() == Some(digest) &&
+        worker_filled(data, ["blockers", "cause", "canon", "industry", "recommendations"]) &&
+        (verdict == "REPLAN" || (verdict == "SOLUTION" &&
+         worker_filled(data, ["solution", "test", "negative", "mutation", "advantage"]))), "analyst report")
+    pilot_save("${prior.dir}/analysis.json", raw)
+    if !recovered { validate(worker_retire(prior, "analyst"), "analyst retirement evidence") }
+    if verdict == "REPLAN" { return 14 }
+    pilot_copy("${prior.dir}/analysis.json", "${prior.dir}/solution.json")
+    worker_progress(w, "План исправления получен. Попытка ${w.attempt} пройдёт проверку и независимое ревью.")
+    0
+}

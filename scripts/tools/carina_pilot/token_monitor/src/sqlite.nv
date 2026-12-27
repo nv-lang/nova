@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module token_monitor.main
+
+type CSqliteDb(*())
+type CSqliteStatement(*())
+
+extern "C" fn sqlite3_open_v2(path *u8, db *mut CSqliteDb, flags i32, vfs *()) -> i32
+extern "C" fn sqlite3_close(db CSqliteDb) -> i32
+extern "C" fn sqlite3_busy_timeout(db CSqliteDb, millis i32) -> i32
+extern "C" fn sqlite3_exec(db CSqliteDb, sql *u8, callback *(), context *(), error *()) -> i32
+extern "C" fn sqlite3_prepare_v2(db CSqliteDb, sql *u8, len i32, stmt *mut CSqliteStatement, tail *()) -> i32
+extern "C" fn sqlite3_step(stmt CSqliteStatement) -> i32
+extern "C" fn sqlite3_finalize(stmt CSqliteStatement) -> i32
+extern "C" fn sqlite3_column_count(stmt CSqliteStatement) -> i32
+extern "C" fn sqlite3_column_text(stmt CSqliteStatement, index i32) -> *u8
+extern "C" fn sqlite3_column_bytes(stmt CSqliteStatement, index i32) -> i32
+
+fn sqlite_cstr(value str) -> []u8 {
+    mut bytes = []u8.new(cap: value.byte_len() + 1)
+    bytes.append(value.bytes())
+    bytes.push(0 as u8)
+    bytes
+}
+
+/// Text literals are used only through this encoder.
+fn sqlite_text(value str) -> str {
+    ro escaped = value.replace("'", "''")
+    "'${escaped}'"
+}
+
+fn sqlite_open(path str, read_only bool) -> Result[CSqliteDb, str] {
+    if path.contains("\0") { return Err("invalid SQLite path") }
+    ro bytes = sqlite_cstr(path)
+    ro null = 0 as *()
+    mut db = CSqliteDb(null)
+    ro flags = (if read_only { 1 } else { 6 }) as i32
+    ro rc = unsafe { sqlite3_open_v2(bytes.ptr(), &db, flags, null) }
+    if rc != 0 {
+        sqlite_close(db)
+        return Err("OperationalError")
+    }
+    ro timeout = (if read_only { 3000 } else { 15000 }) as i32
+    ro _ = sqlite3_busy_timeout(db, timeout)
+    Ok(db)
+}
+
+fn sqlite_close(db CSqliteDb) -> () {
+    ro _ = sqlite3_close(db)
+}
+
+fn sqlite_exec(db CSqliteDb, sql str) -> Result[(), str] {
+    ro data = sqlite_cstr(sql)
+    ro null = 0 as *()
+    ro rc = unsafe { sqlite3_exec(db, data.ptr(), null, null, null) }
+    if rc == 0 { Ok(()) } else { Err("OperationalError") }
+}
+
+fn sqlite_query(db CSqliteDb, sql str) -> Result[[][]str, str] {
+    ro bytes = sqlite_cstr(sql)
+    ro null = 0 as *()
+    mut stmt = CSqliteStatement(null)
+    if unsafe { sqlite3_prepare_v2(db, bytes.ptr(), -1 as i32, &stmt, null) } != 0 {
+        return Err("OperationalError")
+    }
+    ro cols = sqlite3_column_count(stmt) as int
+    mut records [][]str = []
+    mut state = sqlite3_step(stmt)
+    while state == 100 {
+        mut row = []str.new(cap: cols)
+        for i in 0..cols {
+            ro column = i as i32
+            ro ptr = unsafe { sqlite3_column_text(stmt, column) }
+            ro length = sqlite3_column_bytes(stmt, column) as int
+            mut data = []u8.new(cap: length)
+            for k in 0..length { data.push(unsafe { ptr.read_at(k) }) }
+            row.push(data.to_str_lossy())
+        }
+        records.push(row)
+        state = sqlite3_step(stmt)
+    }
+    ro result = sqlite3_finalize(stmt)
+    if state != 101 || result != 0 { return Err("OperationalError") }
+    Ok(records)
+}

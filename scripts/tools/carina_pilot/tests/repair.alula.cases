@@ -1,0 +1,9 @@
+Build BuildFailed 2 1 0 1 Reserve
+Build BuildFailed 2 1 1 1 InspectNext
+Build BuildFailed 2 0 0 1 Blocked
+Build BuildFailed 2 1 0 0 Blocked
+Build BuildFailed 0 1 0 1 Blocked
+Build Unknown 2 1 0 1 Blocked
+Build ReadyForPackages 2 1 0 1 Blocked
+Reuse BuildFailed 2 1 0 1 Blocked
+Build BuildFailed 2 1 2 1 Blocked
