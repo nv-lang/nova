@@ -166,11 +166,11 @@ fi
 # may change during review, so Bash must not read the file again afterwards.
 {
     rc=0
-    "$pilot" --cycle "$here/machines/$machine.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "${revisions[@]}" "$runner" |
-        tee "$root/decision" || rc=$?
+    "$pilot" --cycle "$here/machines/$machine.alula.md" "$here/registry/cycle.md" "$PILOT_COUNT" "${revisions[@]}" "$runner" > "$root/decision" || rc=$?
+    python3 -IB "$here/cycle-summary.py" "$root" > "$root/summary"
+    cat "$root/summary"
     if [[ -n ${PILOT_PARENT_LOG:-} ]]; then
-        result=$(awk -F '\t' '$1=="next" {print $2}' "$root/decision")
-        printf '%s\n' "Вложенный цикл ${batch##*/} завершён. ${result:-Нет решения}, код $rc. См. $root/decision" | pilot_log >> "$PILOT_PARENT_LOG"
+        pilot_log < "$root/summary" >> "$PILOT_PARENT_LOG"
     fi
     exit "$rc"
 }

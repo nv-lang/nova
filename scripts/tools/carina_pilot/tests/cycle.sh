@@ -243,6 +243,10 @@ run_case review-path Replan 1
 test -s ../review-path/wave-1/task-1/try-1/reviewer.report
 test ! -e ../review-path/wave-1/task-1/try-2
 run_case missing-path Replan 1
+grep -Fq 'Для исправления нужны файлы novac/src/lower/ir_cleanup.nv' ../missing-path.log
+grep -Fq 'продолжить с сохранённой правкой' ../missing-path.log
+grep -Fq 'Волна 1, попытка 1. Задача 1 из 2' ../missing-path.log
+if grep -Eq 'Replan|(^|] )(attempt|result_code|deferred|cleanup|status|slot|next)[[:space:]]' ../missing-path.log; then exit 1; fi
 test -s ../missing-path/wave-1/task-1/try-1/change.patch
 test ! -e ../missing-path/wave-1/task-1/try-1/reviewer.id
 run_case happy ReadyForIntegrator 0
@@ -636,11 +640,13 @@ source "$here/tests/architecture.sh"
     git rev-parse HEAD > "$sandbox/base"
     touch "$sandbox/focus.owner" "$sandbox/operator.log"
     bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/run" > "$sub/result"
-    grep -Fxq $'next\tReadyForIntegrator' "$sub/result"
+    grep -Fxq $'next\tReadyForIntegrator' "$sub/run/decision"
     grep -Fxq $'analyze\t1\t5\t1' "$sub/run/events"
     test "$(grep -c '^revise' "$sub/run/events")" = 1
     grep -Fq 'Архитектурный разбор перед попыткой 5' "$sandbox/operator.log"
-    grep -Fq 'ReadyForIntegrator' "$sandbox/operator.log"
+    grep -Fq 'личная приёмка интегратора' "$sandbox/operator.log"
+    cmp "$sub/result" "$sub/run/summary"
+    if grep -Eq 'ReadyForIntegrator|attempt|result_code|deferred|cleanup|status|slot|next' "$sub/result"; then exit 1; fi
     archived=$sub/transport
     mkdir -p "$archived/wave-1/task-1"
     cp -a "$sub/run/plan" "$sub/run/base" "$archived/"
@@ -648,7 +654,7 @@ source "$here/tests/architecture.sh"
     printf 'attempt\t5\nnext\tTransportFailure\n' > "$archived/decision"
     echo "$archived" > "$sub/plan/analysis-from"
     bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/recovery" > "$sub/recovered"
-    grep -Fxq $'next\tReadyForIntegrator' "$sub/recovered"
+    grep -Fxq $'next\tReadyForIntegrator' "$sub/recovery/decision"
     test ! -f "$sub/recovery/wave-1/task-1/try-4/analyst.id"
     if bash "$here/run-cycle.sh" "$pilot" "$sub/plan" "$sub/duplicate" 2>/dev/null; then exit 1; fi
     test ! -f "$sub/duplicate/events"
