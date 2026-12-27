@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_WARNING requires effect `Time`, and no handler is installed around it
+module standalone.detach_permission_mixed_warn
+
+fn launch_timed() Detach Time -> () { detach {} }
+
+test "Detach permission does not cover Time" {
+    launch_timed()
+}

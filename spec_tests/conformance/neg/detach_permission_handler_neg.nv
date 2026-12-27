@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_DETACH_HANDLER_UNSUPPORTED
+module neg.detach_permission_handler_neg
+
+fn launch_detached() Detach -> () { detach {} }
+
+test "static Detach cannot install a handler" {
+    // nova:expect E_DETACH_HANDLER_UNSUPPORTED -- Detach has no handler value
+    with Detach = 0 { launch_detached() }
+}
+
+test "static Detach cannot construct a handler" {
+    // nova:expect E_DETACH_HANDLER_UNSUPPORTED -- Detach has no handler value
+    ro _ = effect Detach {}
+}

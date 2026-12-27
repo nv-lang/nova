@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR forbidden by enclosing
+module neg.detach_permission_forbid_neg
+
+fn launch_detached() Detach -> () { detach {} }
+fn wrap_detached() Detach -> () { launch_detached() }
+
+test "forbid Detach applies to direct and transitive launches" {
+    forbid Detach {
+        // nova:expect use of effect `Detach` is forbidden -- direct launch is forbidden
+        detach {}
+        // nova:expect function `wrap_detached` requires effect `Detach` -- wrapper cannot bypass forbid
+        wrap_detached()
+    }
+}

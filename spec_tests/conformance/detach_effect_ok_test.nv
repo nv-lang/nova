@@ -1,16 +1,6 @@
 // detach_effect_ok_test.nv — Plan 173 Ф.3 п.2 (D50 / D414 §2) pos-twin.
 //
-// `detach { }` разрешён checker'ом (CapabilityCtx НЕ флагает) когда:
-//   (1) enclosing-`fn` объявляет эффект `Detach` в effect-row;
-//   (3) вызов из test-блока (effect-root — нет сигнатуры, дефолт LogAndDrop).
-// (Форма (2) ambient `with Detach = …` — тоже exempt в checker'е через
-// with_handler_stack-проверку, но требует объявленного effect-типа Detach +
-// handler'а, которых нет в std bootstrap — не тестируется здесь.)
-// Neg-twin (detach в fn БЕЗ Detach → E_DETACH_REQUIRES_EFFECT) —
-// err173/neg/f3_detach_requires_effect.
-//
-// Изолированная папка (module nova_tests.err173_2) — НЕ concurrency-folder
-// (у того pre-existing Duration-`-` codegen-баг в чужом файле CU).
+// Direct and transitive Detach use the same scheduler in a test root.
 
 module spec_tests.conformance
 import std.runtime.sync.{AtomicInt}
@@ -42,8 +32,7 @@ fn spawn_bg(mut c Ctr) Detach -> () {
     }
 }
 
-// (3) test-блок — effect-root, bare detach разрешён.
-test "detach in test-root (effect-root) compiles + runs under default handler" {
+test "detach in test-root (effect-root) compiles + runs with static permission" {
     mut c = Ctr.make()
     detach {
         c.n.fetch_add(1)

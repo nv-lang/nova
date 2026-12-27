@@ -1,0 +1,22 @@
+module standalone.detach_operation_std_parameter
+
+import std.testing.handlers as th
+
+fn read_time(handler Effect[Time]) -> int {
+    with Time = handler { Time.local_offset_sec() }
+}
+
+fn read_random(handler Effect[Random]) -> u64 {
+    with Random = handler { Random.u64() }
+}
+
+fn read_std_handlers() -> bool {
+    forbid Detach {
+        return read_time(th.fixed_ms(0)) == 0
+            && read_random(th.seeded(7)) == read_random(th.seeded(7))
+    }
+}
+
+test "std handlers pass through typed parameters without Detach" {
+    assert(read_std_handlers())
+}

@@ -1,0 +1,39 @@
+// EXPECT_COMPILE_ERROR E_DETACH_REQUIRES_EFFECT
+module neg.detach_operation_handler_neg
+
+import ../standalone.detach_operation_handler.worker.{Counter, counter, through_worker}
+
+fn ordinary_without_detach() Counter -> () {
+    with Counter = counter() {
+        // nova:expect E_DETACH_REQUIRES_EFFECT -- the chosen operation launches an orphan
+        ro _ = Counter.direct()
+        // nova:expect E_DETACH_REQUIRES_EFFECT -- a helper called by the operation launches an orphan
+        ro _ = Counter.transit()
+    }
+}
+
+test "forbid Detach applies at operation use and through a module wrapper" {
+    ro handler = counter()
+    ro relay = through_worker
+    with Counter = handler {
+        forbid Detach {
+            // nova:expect function `Counter.direct` requires effect `Detach` -- direct launch in the operation contract
+            ro _ = Counter.direct()
+            // nova:expect function `Counter.transit` requires effect `Detach` -- transitive launch in the operation contract
+            ro _ = Counter.transit()
+            // nova:expect function `through_worker` requires effect `Detach` -- the wrapper invokes the active operation
+            ro _ = through_worker()
+            // nova:expect requires effect `Detach` -- binding the same wrapper does not erase the operation contract
+            ro _ = relay()
+            assert(Counter.quiet() == 3)
+        }
+    }
+}
+
+
+test "a forbid inside a selected operation still applies at invocation" {
+    with Counter = counter() {
+        // nova:expect forbidden by a `forbid Detach` block in the invoked handler operation -- the operation's own lexical prohibition
+        ro _ = Counter.blocked()
+    }
+}

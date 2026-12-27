@@ -1,0 +1,96 @@
+// EXPECT_COMPILE_ERROR E_DETACH_REQUIRES_EFFECT
+module neg.detach_operation_substitution_neg
+
+import ../standalone.detach_operation_handler.worker.{Counter, counter, pure_counter, forward_direct, read_quiet}
+
+type HandlerBox { handler Effect[Counter] }
+
+fn read_box_quiet(box HandlerBox) -> int => read_quiet(box.handler)
+fn forward_box_direct(box HandlerBox) -> int => forward_direct(box.handler)
+
+fn missing_permission() -> int {
+    ro _ = forward_direct(pure_counter())
+    // nova:expect E_DETACH_REQUIRES_EFFECT -- the actual operation launches in an ordinary context
+    forward_direct(counter())
+}
+
+test "forbid checks the operation selected through a parameter or a field" {
+    forbid Detach {
+        assert(forward_direct(pure_counter()) == 11)
+        // nova:expect function `forward_direct` requires effect `Detach` -- changing the argument changes the operation contract
+        ro _ = forward_direct(counter())
+        assert(forward_direct(pure_counter()) == 11)
+
+        ro launching = HandlerBox { handler: counter() }
+        ro pure = HandlerBox { handler: pure_counter() }
+        assert(read_box_quiet(launching) == 3)
+        // nova:expect function `forward_box_direct` requires effect `Detach` -- preserve the field through the relay chain
+        ro _ = forward_box_direct(launching)
+        assert(forward_box_direct(pure) == 11)
+        assert(read_box_quiet(launching) == 3)
+    }
+}
+
+fn recurse(first Effect[Counter], second Effect[Counter], steps int) -> int {
+    if steps <= 0 { return forward_direct(first) }
+    recurse(second, first, steps - 1)
+}
+
+test "distinct recursive substitutions retain their operation requirements" {
+    forbid Detach {
+        ro _ = recurse(pure_counter(), pure_counter(), 1)
+        // nova:expect function `recurse` requires effect `Detach` -- the recursive substitution can reach the launching handler
+        ro _ = recurse(pure_counter(), counter(), 1)
+    }
+}
+
+test "a handler assigned to a field is visible to the operation contract" {
+    mut box = HandlerBox { handler: pure_counter() }
+    box.handler = counter()
+    forbid Detach {
+        ro _ = read_box_quiet(box)
+        // nova:expect function `forward_box_direct` requires effect `Detach` -- the field can hold the launching handler
+        ro _ = forward_box_direct(box)
+    }
+}
+
+test "replacing a launching field with a pure handler replaces its contract" {
+    mut box = HandlerBox { handler: counter() }
+    box.handler = pure_counter()
+    forbid Detach {
+        ro _ = forward_box_direct(box)
+    }
+}
+
+fn wrap(handler Effect[Counter]) -> HandlerBox {
+    HandlerBox { handler }
+}
+
+type HandlerBoxAlias alias HandlerBox
+
+fn preserve(box HandlerBox) -> ro HandlerBox => box
+fn preserve_alias(box HandlerBox) -> ro HandlerBoxAlias => box
+fn extract(box HandlerBox) -> Effect[Counter] => box.handler
+fn extract_readonly(box HandlerBox) -> ro Effect[Counter] => box.handler
+
+test "readonly return views retain the selected operation contract" {
+    forbid Detach {
+        ro _ = forward_direct(wrap(pure_counter()).handler)
+        ro _ = read_quiet(wrap(counter()).handler)
+        // nova:expect function `forward_direct` requires effect `Detach` -- a returned record retains its handler field
+        ro _ = forward_direct(wrap(counter()).handler)
+        ro _ = forward_direct(preserve(wrap(pure_counter())).handler)
+        ro _ = read_quiet(preserve(wrap(counter())).handler)
+        // nova:expect function `forward_direct` requires effect `Detach` -- a returned readonly record retains its handler field
+        ro _ = forward_direct(preserve(wrap(counter())).handler)
+        // nova:expect function `forward_direct` requires effect `Detach` -- the readonly wrapper can be behind a type alias
+        ro _ = forward_direct(preserve_alias(wrap(counter())).handler)
+        ro _ = forward_direct(extract(preserve(wrap(pure_counter()))))
+        ro _ = read_quiet(extract(preserve(wrap(counter()))))
+        // nova:expect function `forward_direct` requires effect `Detach` -- extracting the field retains the handler contract
+        ro _ = forward_direct(extract(preserve(wrap(counter()))))
+        ro _ = read_quiet(extract_readonly(wrap(counter())))
+        // nova:expect function `forward_direct` requires effect `Detach` -- a readonly handler result retains its operation contract
+        ro _ = forward_direct(extract_readonly(wrap(counter())))
+    }
+}

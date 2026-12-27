@@ -160,8 +160,11 @@ unavailable
 не нужен обработчик `Time` или `Fail`.
 
 Операции с процессами описаны в [D453](decisions/04-effects.md#current-d453)
-и [D492](decisions/04-effects.md#current-d492). Для отделённых файберов в строке
-эффектов используется зарезервированное имя `Detach`.
+и [D492](decisions/04-effects.md#current-d492).
+`Detach` — статическое разрешение на прямой и транзитивный запуск сироты.
+Обычная функция объявляет его в строке эффектов, а корень теста предоставляет
+это разрешение. `forbid Detach` запрещает запуск в обоих контекстах.
+Исполнение определяет планировщик.
 [D50](decisions/06-concurrency.md#current-d50)
 
 Защищённый File открывает `OpenOptions.new().read(true).regular(true).no_follow_final(true).open(path)`.

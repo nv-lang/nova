@@ -1,0 +1,41 @@
+module standalone.detach_operation_handler
+
+import ./worker.{Counter, counter, through_worker, pure_counter, forward_direct, read_quiet}
+
+fn install_without_call() -> () {
+    forbid Detach {
+        with Counter = counter() {}
+    }
+}
+
+test "one handler has distinct operation permissions across modules" {
+    install_without_call()
+    ro handler = counter()
+    with Counter = handler {
+        assert(Counter.direct() == 1)
+        assert(Counter.transit() == 2)
+        assert(through_worker() == 2)
+        forbid Detach {
+            assert(Counter.quiet() == 3)
+        }
+    }
+    runtime.drain_orphans()
+}
+
+fn pure_from_ordinary() -> int => forward_direct(pure_counter())
+
+fn launch_from_ordinary() Detach -> int => forward_direct(counter())
+
+test "substituted operation contracts are local to each call" {
+    assert(pure_from_ordinary() == 11)
+    assert(forward_direct(counter()) == 1)
+    forbid Detach {
+        assert(forward_direct(pure_counter()) == 11)
+        assert(read_quiet(counter()) == 3)
+        assert(read_quiet(pure_counter()) == 13)
+        assert(read_quiet(counter()) == 3)
+    }
+    assert(launch_from_ordinary() == 1)
+    assert(forward_direct(pure_counter()) == 11)
+    runtime.drain_orphans()
+}

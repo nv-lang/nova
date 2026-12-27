@@ -245,6 +245,9 @@ bypasses this wait.
 > finishes. `runtime.shutdown()` neither stops nor restarts it. It reports
 > `has no effect` from the main flow and `refused` from a worker fiber.
 
+The static Detach permission governs launch sites. The scheduler and
+LogAndDrop govern orphan execution and failures.
+
 Detached fibers can keep working during the `NOVA_EXIT_GRACE_MS`
 interval. The runtime requests cancellation of remaining fibers
 when the interval expires and reports them on stderr. The default is

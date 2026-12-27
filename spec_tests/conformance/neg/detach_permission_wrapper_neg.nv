@@ -1,0 +1,35 @@
+// EXPECT_COMPILE_ERROR E_DETACH_REQUIRES_EFFECT
+module neg.detach_permission_wrapper_neg
+
+fn launch_detached() Detach -> () { detach {} }
+
+fn undeclared_wrapper() -> () {
+    // nova:expect E_DETACH_REQUIRES_EFFECT -- an ordinary function must declare Detach
+    launch_detached()
+}
+
+test "the test root cannot lend its Detach permission to an inferred closure" {
+    ro work = || {
+        // nova:expect E_DETACH_REQUIRES_EFFECT -- closure may run outside the test's permission
+        detach {}
+    }
+    ro relay = || {
+        // nova:expect E_DETACH_REQUIRES_EFFECT -- transitive Detach also needs a declared row
+        launch_detached()
+    }
+    forbid Detach {
+        work()
+        relay()
+    }
+}
+
+fn run_callback(callback fn() -> ()) -> () {
+    callback()
+}
+
+test "a trailing closure needs its own Detach row" {
+    run_callback() {
+        // nova:expect E_DETACH_REQUIRES_EFFECT -- an inferred trailing callable has no declared permission
+        launch_detached()
+    }
+}
