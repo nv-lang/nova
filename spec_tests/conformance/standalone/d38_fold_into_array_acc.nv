@@ -1,0 +1,60 @@
+module standalone.d38_fold_into_array_acc
+import std.collections.vec_seq
+import std.collections.vec_lazy
+import std.collections.vec_iter
+
+fn seeded_output() -> []int {
+    mut out = []int.new(cap: 1)
+    out.push(9)
+    assert(out.cap() == 1)
+    out
+}
+
+fn push_double(mut out []int, value int) {
+    out.push(value * 2)
+}
+
+test "sequence fold grows the caller's array in input order" {
+    ro input = []int.of(1, 2, 3)
+    ro empty []int = []
+    mut out = seeded_output()
+
+    input.fold_into(out, push_double)
+    assert(out == [9, 2, 4, 6])
+    ro capacity = out.cap()
+    assert(capacity >= 4)
+
+    empty.fold_into(out, push_double)
+    assert(out == [9, 2, 4, 6])
+    assert(out.cap() == capacity)
+}
+
+test "lazy fold grows the caller's array in input order" {
+    ro input = []int.of(1, 2, 3)
+    ro empty []int = []
+    mut out = seeded_output()
+
+    input.lazy().fold_into(out, push_double)
+    assert(out == [9, 2, 4, 6])
+    ro capacity = out.cap()
+    assert(capacity >= 4)
+
+    empty.lazy().fold_into(out, push_double)
+    assert(out == [9, 2, 4, 6])
+    assert(out.cap() == capacity)
+}
+
+test "iterator fold grows the caller's array in input order" {
+    ro input = []int.of(1, 2, 3)
+    ro empty []int = []
+    mut out = seeded_output()
+
+    input.iter().fold_into(out, push_double)
+    assert(out == [9, 2, 4, 6])
+    ro capacity = out.cap()
+    assert(capacity >= 4)
+
+    empty.iter().fold_into(out, push_double)
+    assert(out == [9, 2, 4, 6])
+    assert(out.cap() == capacity)
+}

@@ -12,7 +12,25 @@ fn update(mut acc HashMap[str, int], key str) {
 test "a readonly dictionary cannot be used as an in-place accumulator" {
     ro source = []str.of("item")
     ro acc = HashMap[str, int].new()
-    source.fold_into(acc, update) // nova:expect E_READONLY_COERCE
-    source.lazy().fold_into(acc, update) // nova:expect E_READONLY_COERCE
-    source.iter().fold_into(acc, update) // nova:expect E_READONLY_COERCE
+    // nova:expect E_READONLY_COERCE -- fold_into requires a writable accumulator
+    source.fold_into(acc, update)
+    // nova:expect E_READONLY_COERCE -- fold_into requires a writable accumulator
+    source.lazy().fold_into(acc, update)
+    // nova:expect E_READONLY_COERCE -- fold_into requires a writable accumulator
+    source.iter().fold_into(acc, update)
+}
+
+fn push_double(mut acc []int, value int) {
+    acc.push(value * 2)
+}
+
+test "a readonly array cannot be used as an in-place accumulator" {
+    ro source = []int.of(1, 2, 3)
+    ro acc = []int.of(9)
+    // nova:expect E_READONLY_COERCE -- fold_into requires a writable accumulator
+    source.fold_into(acc, push_double)
+    // nova:expect E_READONLY_COERCE -- fold_into requires a writable accumulator
+    source.lazy().fold_into(acc, push_double)
+    // nova:expect E_READONLY_COERCE -- fold_into requires a writable accumulator
+    source.iter().fold_into(acc, push_double)
 }
