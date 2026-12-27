@@ -1541,6 +1541,10 @@ if body_runs; then
 
 fi
 
+step push "строки эффектов D448/D529/D530 в обычном и строгом режиме" "corpus"
+guard --deadline 120 "$ROOT/scripts/guards/strict_effects_smoke.sh" "$NOVA" --focused \
+    || fail "проверка строк эффектов в двух режимах не прошла"
+
 step push "cargo-no-warnings (четыре Rust-крейта)" "corpus"
 guard --deadline 600 "$ROOT/scripts/guards/check-cargo-no-warnings.sh" "$ROOT" \
     || fail "проверка предупреждений Cargo не прошла (см. вывод стража)"

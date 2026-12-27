@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_WARNING E_UNDECLARED_TRANSITIVE_EFFECT
+// The smoke guard also checks the strict diagnostic at each marked call.
+module strict_effects.neg_d530_protocol_inferred_row
+
+type Db effect { fn get() -> int }
+type Clock effect { fn tick() -> int }
+type Noise effect { fn sample() -> int }
+type Dispatch[E effects] protocol { @run() E -> int }
+type Task value { ro value int }
+
+#impl(Dispatch[Db Clock])
+fn Task @run() Db Clock -> int => @value + Db.get() + Clock.tick()
+
+fn Task @run(extra int) Noise -> int => extra
+
+fn call[E effects](task gen[Dispatch[E]]) E -> int => task.run()
+
+fn check_function() Io {
+    ro task = Task {value: 1}
+    with Clock = effect Clock { tick() -> int => 1 } {
+        println(call(task)) // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- Db is missing
+    }
+    with Db = effect Db { get() -> int => 40 } {
+        println(call(task)) // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT -- Clock is missing
+    }
+}
+
+test "d530 protocol inferred row" {
+    ro task = Task {value: 1}
+    with Clock = effect Clock { tick() -> int => 1 } {
+        ro _ = call(task) // strict-effects: warn E_UNDECLARED_TRANSITIVE_EFFECT -- Db is missing
+    }
+    with Db = effect Db { get() -> int => 40 } {
+        ro _ = call(task) // strict-effects: warn E_UNDECLARED_TRANSITIVE_EFFECT -- Clock is missing
+    }
+}
