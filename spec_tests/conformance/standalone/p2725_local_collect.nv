@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 4 4
+
+module standalone.p2725_local_collect
+
+import std.runtime.sync.{AtomicInt}
+import std.prelude.collections.{Next}
+
+type Countdown value { mut remaining int }
+
+fn countdown() -> Countdown => { remaining: 2 }
+
+#impl(Next[int])
+fn Countdown mut @next() -> Option[int] {
+    if @remaining == 0 { return None }
+    @remaining -= 1
+    Some(@remaining)
+}
+
+fn part_count(host str) -> int {
+    ro parts = host.split(".").collect()
+    parts.len()
+}
+
+fn main() Time Detach Io {
+    ro synchronous = part_count("a.b.c.d")
+    mut count = AtomicInt.new(0)
+    detach {
+        ro host = "a.b.c.d"
+        ro parts = host.split(".").collect()
+        assert(part_count("a.b.c.d") == 4)
+        assert(countdown().collect().len() == 2)
+        count.store(parts.len())
+    }
+    while count.load() == 0 { 1.to_millis().sleep() }
+    println("${synchronous} ${count.load()}")
+}

@@ -101,7 +101,13 @@ impl Results {
             Storage::FreshBuffer if !buffer_update(method, module) => VIEW_READ,
             _ => "unguarded_mutation",
         });
-        Edge { target: method.span, discharged_reason }
+        let local_dispatch = producer.filter(|source| source.temporary)
+            .and_then(|source| library.resolved.get(&source.id))
+            .is_some_and(|factory| library.local_dispatch.contains(&(*factory, method.span)));
+        Edge {
+            target: method.span,
+            discharged_reason: if local_dispatch { Some("unguarded_mutation") } else { discharged_reason },
+        }
     }
 }
 
@@ -117,6 +123,7 @@ pub(super) struct Library<'a> {
     fresh_buffers: HashMap<Span, HashSet<String>>,
     push_fields: HashMap<Span, String>,
     local_storage: HashMap<ExprId, Storage>,
+    local_dispatch: HashSet<(Span, Span)>,
 }
 
 impl<'a> Library<'a> {
@@ -164,12 +171,31 @@ impl<'a> Library<'a> {
         }
         let mut library = Self {
             module, resolved, allocators, records, fresh_buffers, push_fields,
-            local_storage: HashMap::new(),
+            local_storage: HashMap::new(), local_dispatch: HashSet::new(),
         };
         if functions.values().any(|fd| vector_reader(fd, module)) {
             library.collect_local_storage(functions);
         }
         library
+    }
+
+    pub(super) fn prepare_dispatch(
+        &mut self,
+        checker: &super::super::TypeCheckCtx,
+        functions: &HashMap<Span, &FnDecl>,
+    ) {
+        self.local_dispatch = super::local_dispatch::prove(
+            checker, functions, &self.records, self.resolved, self.allocators,
+            |fd| buffer_update(fd, self.module),
+        );
+    }
+
+    pub(super) fn into_dispatch(self) -> HashSet<(Span, Span)> {
+        self.local_dispatch
+    }
+
+    pub(super) fn use_dispatch(&mut self, dispatch: &HashSet<(Span, Span)>) {
+        self.local_dispatch.clone_from(dispatch);
     }
 
     fn collect_local_storage(&mut self, functions: &HashMap<Span, &FnDecl>) {

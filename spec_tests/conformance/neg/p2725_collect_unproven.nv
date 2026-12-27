@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+
+module neg.p2725_collect_unproven
+
+import std.prelude.collections.{Next}
+
+type SharedCounter { mut remaining int }
+
+#impl(Next[int])
+fn SharedCounter mut @next() -> Option[int] {
+    if @remaining == 0 { return None }
+    @remaining -= 1
+    Some(@remaining)
+}
+
+fn shared_alias(mut counter SharedCounter) -> SharedCounter => counter
+
+fn reject_alias(mut counter SharedCounter) Detach {
+    // nova:expect E_CONCURRENT_MUT_CAPTURE -- the mut binding belongs to the enclosing scope
+    detach {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the factory returns the same shared object
+        ro _ = shared_alias(counter).collect()
+    }
+}
+
+type ExternalCursor value { ptr *mut int }
+
+fn external_cursor(ptr *mut int) -> ExternalCursor => { ptr }
+
+#impl(Next[int])
+fn ExternalCursor mut @next() -> Option[int] {
+    unsafe { @ptr.write(1) }
+    None
+}
+
+fn reject_external(ptr *mut int) Detach {
+    detach {
+        // nova:expect E_FIBER_UNSAFE_CALL -- a fresh value cursor does not own its pointee
+        ro _ = external_cursor(ptr).collect()
+    }
+}
+
+type UserCursor value { mut remaining int }
+
+fn user_cursor() -> UserCursor => { remaining: 1 }
+
+#thread(main)
+mut main_counter int = 0
+
+#impl(Next[int])
+fn UserCursor mut @next() MainThread -> Option[int] {
+    main_counter += 1
+    @remaining -= 1
+    None
+}
+
+fn reject_user_next() Detach {
+    detach {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the chosen implementation requires the main thread
+        ro _ = user_cursor().collect()
+    }
+}
+
+fn drain_user_cursor(input int) -> int {
+    user_cursor().collect().len() + input
+}
+
+fn reject_user_next_through_helper() Detach {
+    detach {
+        ro local = 1
+        // nova:expect E_FIBER_UNSAFE_CALL -- a seed-local argument cannot prove the selected Next safe
+        ro _ = drain_user_cursor(local)
+    }
+}

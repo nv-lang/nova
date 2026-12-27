@@ -93,6 +93,7 @@
 
 mod callbacks;
 mod receiver;
+mod local_dispatch;
 mod resources;
 mod owner;
 
@@ -1122,7 +1123,10 @@ fn pb_walk_expr(e: &Expr, ctx: &PassBCtx, guards: &mut Vec<String>, facts: &mut 
                     // case D446 exists to catch, e.g. the metrics.nv/
                     // ratelimit.nv shape).
                     if let Some(span) = ctx.resolved_callees.get(&e.id).copied() {
-                        if ctx.fn_index.contains_key(&span) && callee_mutates(span, ctx) {
+                        // A bound method can dispatch outside the receiver's storage.
+                        if ctx.fn_index.get(&span).is_some_and(|fd| !local_dispatch::bound_receiver(fd))
+                            && callee_mutates(span, ctx)
+                        {
                             skip_edge = true;
                         }
                     }
@@ -1344,19 +1348,27 @@ fn facts_to_intra(facts: &FnFacts) -> Intra {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Safety {
+    pub(super) tags: HashMap<Span, FnSafety>,
+    unproven_dispatch: HashSet<Span>,
+    dispatch: HashSet<(Span, Span)>,
+}
+
 /// П.1/П.2/П.4: entry point. Computes a [`FnSafety`] for every `Item::Fn`
 /// in `module` and, iff `NOVA_DEBUG_FIBER_SAFETY=1`, prints the counters
 /// dump this phase's acceptance invariant reads (§4 of the p238-f1 brief:
 /// "число бирок == число функций+методов").
-pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> HashMap<Span, FnSafety> {
+pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> Safety {
     let resolved_callees = &*checker.resolved_callees.borrow();
     let fn_index = build_fn_index(module);
     if fn_index.is_empty() {
-        return HashMap::new();
+        return Safety::default();
     }
     let guarded_params = compute_guarded_params(module);
     let type_decls = build_type_decls(module);
-    let library = receiver::Library::new(module, &fn_index, resolved_callees);
+    let mut library = receiver::Library::new(module, &fn_index, resolved_callees);
+    library.prepare_dispatch(checker, &fn_index);
 
     let mut candidates: HashMap<Span, &'static str> = HashMap::new();
     let mut local_callees_of: HashMap<Span, HashSet<receiver::Edge>> = HashMap::new();
@@ -1645,7 +1657,28 @@ pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> HashMap<Spa
     );
 
     maybe_dump(&final_tag, &fn_index);
-    final_tag
+    // A fresh argument at a boundary cannot excuse an unrelated unsafe
+    // implementation reached through a bound. Follow every undischargeable
+    // edge, independent of which cause the diagnostic prints.
+    let mut callers = HashMap::<Span, Vec<Span>>::new();
+    for (&caller, edges) in &local_callees_of {
+        for edge in edges {
+            if final_tag.get(&edge.target).is_some_and(|tag| tag.tag == Tag::Unsafe && !edge.proves_use(tag)) {
+                callers.entry(edge.target).or_default().push(caller);
+            }
+        }
+    }
+    let mut pending: Vec<_> = fn_index.iter()
+        .filter(|(span, fd)| local_dispatch::bound_receiver(fd)
+            && final_tag.get(span).is_some_and(|tag| tag.tag == Tag::Unsafe))
+        .map(|(&span, _)| span).collect();
+    let mut unproven_dispatch = HashSet::new();
+    while let Some(span) = pending.pop() {
+        if unproven_dispatch.insert(span) {
+            pending.extend(callers.remove(&span).into_iter().flatten());
+        }
+    }
+    Safety { tags: final_tag, unproven_dispatch, dispatch: library.into_dispatch() }
 }
 
 fn render_fn_name(fd: &FnDecl) -> String {
@@ -1852,12 +1885,13 @@ fn is_builtin_channel_or_timer_op(name: &str) -> bool {
 /// bирка) — reused, not recomputed. `fn_index` is rebuilt locally (cheap,
 /// module-sized single pass — mirrors [`run`]'s own, kept separate so this
 /// fn's signature does not depend on `run`'s internals).
-pub fn check_seed_points(
+pub(super) fn check_seed_points(
     module: &Module,
     resolved_callees: &HashMap<ExprId, Span>,
-    tags: &HashMap<Span, FnSafety>,
+    safety: &Safety,
     errors: &mut Vec<crate::diag::Diagnostic>,
 ) {
+    let tags = &safety.tags;
     let fn_index = build_fn_index(module);
     // Name-based fallback index (bare fn/method NAME → every declaration
     // span sharing it, receiver ignored) — see `check_one_seed`'s doc for
@@ -1877,8 +1911,10 @@ pub fn check_seed_points(
     // constructor in `name_index`, this index disambiguates by receiver too.
     let mut type_method_index = SeedMethods {
         by_type: HashMap::new(),
+        unproven_dispatch: &safety.unproven_dispatch,
         library: receiver::Library::new(module, &fn_index, resolved_callees),
     };
+    type_method_index.library.use_dispatch(&safety.dispatch);
     for (&span, fd) in &fn_index {
         name_index.entry(fd.name.clone()).or_default().push(span);
         if let Some(r) = &fd.receiver {
@@ -2431,6 +2467,7 @@ fn collect_seed_calls_stmt(s: &Stmt, out: &mut Vec<SeedCall>, locals: &mut HashS
 
 struct SeedMethods<'a> {
     by_type: HashMap<(String, String), Vec<Span>>,
+    unproven_dispatch: &'a HashSet<Span>,
     library: receiver::Library<'a>,
 }
 
@@ -2504,7 +2541,8 @@ fn check_one_seed(
         });
         match resolved {
             Some(target) => {
-                let local = call.local_receiver || proven.contains(&call.id);
+                let local = (call.local_receiver && !type_method_index.unproven_dispatch.contains(&target))
+                    || proven.contains(&call.id);
                 check_resolved_target(boundary, call.site, target, local, tags, fn_index, errors);
             }
             // Plan 279 П29: a target this pass cannot resolve — a builtin

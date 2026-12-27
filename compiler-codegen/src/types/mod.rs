@@ -2511,7 +2511,8 @@ fn check_module_impl(
         &mut env.lock_synchronous_callbacks,
         &mut errors,
     );
-    let fiber_safety_tags = fiber_safety::run(module, &type_check_ctx);
+    let fiber_safety = fiber_safety::run(module, &type_check_ctx);
+    let fiber_safety_tags = &fiber_safety.tags;
     perf.mark("fiber_safety::run (238 Ф.1)");
     // Plan 238 Ф.2 (D446 "Ф.8-НОВАЯ" П.2, seeding-point enforcement): every
     // call reached inside a `spawn`/`detach`/`parallel for` body must
@@ -2521,7 +2522,7 @@ fn check_module_impl(
     // (§0/196) — reuses the SAME `resolved_callees`/`fiber_safety_tags` this
     // module already computed, emits into the SAME `errors` every other
     // checker pass in this fn writes to.
-    fiber_safety::check_seed_points(module, &type_check_ctx.resolved_callees.borrow(), &fiber_safety_tags, &mut errors);
+    fiber_safety::check_seed_points(module, &type_check_ctx.resolved_callees.borrow(), &fiber_safety, &mut errors);
     perf.mark("fiber_safety::check_seed_points (238 Ф.2)");
     // Plan 238 Ф.3 (D446 §4/§5 амендмент, owner decision 2026-08-06):
     // AUTOMATIC per-parameter safety-requirement inference + exact
@@ -2536,7 +2537,7 @@ fn check_module_impl(
         module,
         &type_check_ctx,
         &type_check_ctx.resolved_types_buf.borrow(),
-        &fiber_safety_tags,
+        fiber_safety_tags,
         &fiber_required_params,
         &mut errors,
     );
