@@ -450,7 +450,7 @@ true
 `n as Row`. Конструктор принимает значение базового типа.
 Приведение `r as int` извлекает представление. Псевдоним
 `type Row alias int` сохраняет идентичность базового типа.
-[D52](decisions/02-types.md#current-d52) · [D54](decisions/03-syntax.md#current-d54)
+[D52](decisions/02-types.md#current-d52) · [D54](decisions/03-syntax.md#current-d54) (операторы `as` и `is`)
 
 Псевдоним сохраняет поля исходного типа. Проверка повторных имён полей по D52 выполняется при объявлении типа.
 

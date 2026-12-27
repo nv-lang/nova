@@ -404,7 +404,8 @@ position. Inference from a neighboring expression does not supply it.
 
 Without an expected type, qualify the variant, as in `Color.Red`.
 An ambiguity diagnostic must name both sums and request `Type.Variant`.
-For example, `ro c = Red` is ambiguous when both `Color.Red` and `Signal.Red` are visible (`E_AMBIGUOUS_VARIANT`). [D54](decisions/03-syntax.md#current-d54) · [D478](decisions/02-types.md#current-d478)
+For example, `ro c = Red` is ambiguous when both `Color.Red` and `Signal.Red` are visible (`E_AMBIGUOUS_VARIANT`). [D478](decisions/02-types.md#current-d478)
+For qualified record variant construction, see [D54](decisions/03-syntax.md#current-d54).
 
 An annotation `[]T` can supply the type of an empty array.
 Use `[]T.new(cap: …)` to reserve capacity. In

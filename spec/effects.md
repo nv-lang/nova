@@ -275,7 +275,7 @@ or with `transit_effects = "off"` in `nova.toml`. In
 `--strict-effects` mode, an undeclared transitive effect produces
 `E_UNDECLARED_TRANSITIVE_EFFECT`. This check also applies to private
 functions. The upper bound for function slots applies in both modes.
-At a fiber boundary D493 separately checks owner compatibility and
+At a fiber boundary [D493](decisions/04-effects.md#current-d493) separately checks owner compatibility and
 marker exclusions, such as `forbid Exclusive SameThread`.
 [D28](decisions/04-effects.md#current-d28) · [D62](decisions/04-effects.md#current-d62) ·
 [D448](decisions/04-effects.md#current-d448)
