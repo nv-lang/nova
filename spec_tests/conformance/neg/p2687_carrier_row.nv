@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: The strict-effects guard checks both modes and pins each rejection.
+module neg.p2687_carrier_row
+
+type Db effect { fn get() -> int }
+type Clock effect { fn tick() -> int }
+type Callback[E effects] fn() E -> int
+type Leaf[E effects] value { ro callback Callback[E] }
+
+fn run[E effects](leaf Option[Leaf[E]]) E -> int {
+    match leaf {
+        Some(value) => value.callback()
+        None => 0
+    }
+}
+
+fn inferred(leaf Option[Leaf[Db]]) -> int {
+    run(leaf) // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT
+}
+
+fn explicit(leaf Option[Leaf[Db]]) -> int {
+    run[Db](leaf) // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT
+}
+
+fn partial(leaf Option[Leaf[Db Clock]]) Clock -> int {
+    run(leaf) // strict-effects: expect E_UNDECLARED_TRANSITIVE_EFFECT
+}
+
+fn forwarded[F effects](leaf Option[Leaf[F]]) F -> int => run(leaf)
+fn declared(leaf Option[Leaf[Db]]) Db -> int => run(leaf)
+fn empty(leaf Option[Leaf[()]]) -> int => run(leaf)
+
+fn handled(leaf Option[Leaf[Db]]) -> int {
+    with Db = effect Db { get() -> int => 42 } {
+        run[Db](leaf)
+    }
+}

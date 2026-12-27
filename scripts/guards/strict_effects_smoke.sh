@@ -121,6 +121,12 @@ for fixture in neg_d448_alias_fixed_effects neg_d529_shared_row \
     check_row_pins "$FIXTURES_DIR/$fixture.nv" strict
 done
 
+carrier_fixture=spec_tests/conformance/neg/p2687_carrier_row.nv
+check_pass "$carrier_fixture" "$carrier_fixture (no flag)"
+check_row_pins "$carrier_fixture" strict
+carrier_positive=spec_tests/conformance/standalone/pos_p2687_carrier_row.nv
+check_pass "$carrier_positive" "$carrier_positive (--strict-effects)" --strict-effects
+
 if [ "${2:-}" = --focused ]; then
     for fixture in neg_2654_field_chain neg_2654_inline_literal_projection; do
         file="$FIXTURES_DIR/$fixture.nv"

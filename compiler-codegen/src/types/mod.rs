@@ -46226,6 +46226,11 @@ impl<'a> CapabilityCtx<'a> {
             }
             _ => None,
         };
+        let generic_names: HashSet<_> = callee.generics.iter().map(|g| g.name.clone()).collect();
+        let explicit_row = |name: &str| {
+            let position = callee.explicit_generics().iter().position(|g| g.name == name)?;
+            explicit?.get(position).and_then(row_of_type_arg)
+        };
         let Ok(bindings) = crate::argbind::bind_call_args(&callee.params, args) else { return };
         // Declared order, one entry per row variable: `None` = not instantiated.
         let mut rows: Vec<Option<(Vec<TypeRef>, Span)>> = callee.generics.iter().map(|_| None).collect();
@@ -46242,7 +46247,8 @@ impl<'a> CapabilityCtx<'a> {
             let fn_row = self.param_fn_row(&param.ty);
             let protocol_slot =
                 if fn_row.is_some() { None } else { self.param_protocol_slot(&param.ty, callee) };
-            if !param.is_static_pack && fn_row.is_none() && protocol_slot.is_none() { continue; }
+            let carrier = fn_row.is_none() && protocol_slot.is_none()
+                && typeref_mentions_any(&param.ty, &generic_names);
             let indices = match binding {
                 crate::argbind::ArgBinding::Positional(i) | crate::argbind::ArgBinding::Named(i) => {
                     std::slice::from_ref(i)
@@ -46275,6 +46281,27 @@ impl<'a> CapabilityCtx<'a> {
             }
             for (position, &index) in indices.iter().enumerate() {
                 let Some(arg) = args.get(index) else { continue };
+                let mut carrier_arguments = HashMap::new();
+                if carrier {
+                    let actual = self.declared_value_type(arg.expr(), state)
+                        .or_else(|| {
+                            let ty = self.resolved_types?.get(&arg.expr().id)?;
+                            TypeCheckCtx::callable_payload_type(ty, arg.expr().span)
+                        });
+                    if let Some(actual) = actual {
+                        use crate::const_fn_trampoline::{canonicalize_array_to_vec, unify_type};
+                        let formal = self.expand_row_carrier_alias(param.ty.strip_modifiers());
+                        let actual = self.expand_row_carrier_alias(actual.strip_modifiers());
+                        if unify_type(
+                            &canonicalize_array_to_vec(&formal),
+                            &canonicalize_array_to_vec(&actual),
+                            &generic_names,
+                            &mut carrier_arguments,
+                        ).is_err() {
+                            carrier_arguments.clear();
+                        }
+                    }
+                }
                 for (gi, g) in callee.generics.iter().enumerate() {
                     if !is_row_var(g) {
                         continue;
@@ -46296,12 +46323,14 @@ impl<'a> CapabilityCtx<'a> {
                             self.bound_effect_rows.get(&(call.id, callee.span, g.name.clone())).cloned()
                                 .or_else(|| pos.and_then(|pos| self.arg_protocol_row(arg.expr(), state, protocol, pos)))
                         }
-                        _ => continue,
+                        _ => {
+                            let Some(row) = carrier_arguments.get(&g.name).and_then(row_of_type_arg)
+                            else { continue; };
+                            Some(row)
+                        }
                     };
-                    let row: Vec<TypeRef> = match explicit.and_then(|tas| tas.get(gi)) {
-                        // `call_via[Net Time](f)`: the written row may be a tuple of names.
-                        Some(TypeRef::Tuple(members, _)) => members.clone(),
-                        Some(written) => vec![written.clone()],
+                    let row: Vec<TypeRef> = match explicit_row(&g.name) {
+                        Some(written) => written,
                         None => match &actual {
                             Some(found) if param.is_static_pack => {
                                 let fixed = fn_row.as_deref().unwrap_or_default();
@@ -46335,8 +46364,9 @@ impl<'a> CapabilityCtx<'a> {
                 }
             }
         }
-        for (g, row) in callee.generics.iter().zip(rows.iter()) {
-            let Some((row, arg_span)) = row else { continue };
+        for (g, row) in callee.generics.iter().zip(rows.iter()).filter(|(g, _)| is_row_var(g)) {
+            let written = explicit_row(&g.name).map(|row| (row, span));
+            let Some((row, arg_span)) = row.as_ref().or(written.as_ref()) else { continue };
             let inferred_from_bound = !g.forbid.is_empty()
                 && self.bound_effect_rows.contains_key(&(call.id, callee.span, g.name.clone()));
             if !g.forbid.is_empty() && (explicit.is_some() || inferred_from_bound) {

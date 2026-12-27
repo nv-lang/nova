@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.pos_p2687_carrier_row
+
+type Db effect { fn get() -> int }
+type Callback[E effects] fn() E -> int
+type Leaf[E effects] value { ro callback Callback[E] }
+
+fn run[E effects](leaf Option[Leaf[E]]) E -> int {
+    match leaf {
+        Some(value) => value.callback()
+        None => 0
+    }
+}
+
+fn read() Db -> int => Db.get()
+
+fn main() Io {
+    ro leaf Leaf[Db] = { callback: read }
+    ro present Option[Leaf[Db]] = Some(leaf)
+    ro missing Option[Leaf[Db]] = None
+    with Db = effect Db { get() -> int => 42 } {
+        assert(run(present) == 42)
+        assert(run[Db](missing) == 0)
+        println(run[Db](present))
+    }
+}
