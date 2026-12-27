@@ -26,6 +26,8 @@ test "a callback carries an operation requirement only during a selected operati
         assert(invoke(marked) == 2)
         forbid SameThread {
             assert(Ask.quiet() == 7)
+            // nova:expect function `invoke` requires effect `SameThread` -- the callback still obeys D63
+            ro _ = invoke(marked)
             // nova:expect function `Ask.get` requires effect `SameThread` -- selected operation invokes the actual callback
             ro _ = Ask.get()
         }

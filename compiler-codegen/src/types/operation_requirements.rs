@@ -119,6 +119,7 @@ impl Effects {
 struct Requirement {
     effects: Effects,
     forbidden: Effects,
+    callback_forbidden: Effects,
     caller_markers: Effects,
     unsafe_markers: Effects,
 }
@@ -127,6 +128,7 @@ impl Requirement {
     fn merge(&mut self, other: Self) {
         self.effects.union(other.effects);
         self.forbidden.union(other.forbidden);
+        self.callback_forbidden.union(other.callback_forbidden);
         self.caller_markers.union(other.caller_markers);
         self.unsafe_markers.union(other.unsafe_markers);
     }
@@ -273,10 +275,16 @@ impl CapState {
     }
 
     pub(super) fn record_operation_effect(&self, effect: Effect) -> bool {
-        self.operation_scope.in_handler_operation
-            && self
-                .operation_scope
-                .record(self.operation_effect(effect), false)
+        let requirement = if self.operation_scope.in_handler_operation {
+            self.operation_effect(effect)
+        } else if self.forbids_effect(effect) {
+            let mut requirement = Requirement::default();
+            requirement.callback_forbidden.insert(effect);
+            requirement
+        } else {
+            return false;
+        };
+        self.operation_scope.record(requirement, false)
     }
 }
 
@@ -560,7 +568,25 @@ impl CapabilityCtx<'_> {
         requirement: Requirement,
         errors: &mut Vec<Diagnostic>,
     ) {
-        if requirement.effects.is_empty() || state.operation_scope.record(requirement, true) {
+        if state.operation_scope.record(requirement, true) {
+            return;
+        }
+        for effect in requirement.callback_forbidden.iter() {
+            if state.forbids_effect(effect) {
+                let row = [TypeRef::Named {
+                    path: vec![effect.name().into()],
+                    generics: Vec::new(),
+                    span,
+                }];
+                self.check_callee_effect_rows(label, &row, &row, state, span, errors);
+            } else {
+                errors.push(Diagnostic::new(
+                    format!("function `{label}` requires effect `{}`, forbidden by a lexical `forbid` block in the invoked callback (D63).", effect.name()),
+                    span,
+                ));
+            }
+        }
+        if requirement.effects.is_empty() {
             return;
         }
         if !requirement.caller_markers.is_empty() {
