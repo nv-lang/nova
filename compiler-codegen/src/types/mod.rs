@@ -23986,50 +23986,70 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                     }
                 }
-                if let ExprKind::TurboFish { base, type_args } = &obj.kind {
-                    if let ExprKind::Ident(receiver) = &base.kind {
-                        if !scope.contains_key(receiver) {
-                            if let Some(methods) = self.method_overloads(receiver, name) {
-                                let visible = self.visible_call_methods(methods, func.span);
-                                let ty = TypeRef::Named {
-                                    path: vec![receiver.clone()],
-                                    generics: type_args.clone(),
-                                    span: obj.span,
-                                };
-                                let static_methods: Vec<_> = visible.iter().copied().filter(|f| f.receiver.as_ref()
-                                    .is_some_and(|r| r.kind == ReceiverKind::Static)).collect();
-                                let chosen = match static_methods.as_slice() {
-                                    [single] => Some(*single),
-                                    many if many.len() > 1 => {
-                                        let mut applicable = many.iter().copied().filter(|f| {
-                                            let Some(r) = &f.receiver else { return false };
-                                            let subst = build_recv_subst(r, &ty);
-                                            self.overload_applicability_with_subst(
-                                                f, args, gs, scope, Some(&subst), trailing.is_some(),
-                                            ) == Some(true)
-                                        });
-                                        match (applicable.next(), applicable.next()) {
-                                            (Some(single), None) => Some(single),
-                                            _ => None,
-                                        }
+                let static_receiver = match &obj.kind {
+                    ExprKind::TurboFish { base, type_args } => match &base.kind {
+                        ExprKind::Ident(receiver) if !scope.contains_key(receiver) => {
+                            Some((receiver.as_str(), type_args.clone()))
+                        }
+                        _ => None,
+                    },
+                    // D38/D239: the short spelling has the same overloads as Vec[T].
+                    ExprKind::Path(parts) if parts.len() == 2 && parts[0] == "__array" => {
+                        Some(("Vec", vec![TypeRef::Named {
+                            path: vec![parts[1].clone()],
+                            generics: Vec::new(),
+                            span: obj.span,
+                        }]))
+                    }
+                    _ => None,
+                };
+                if let Some((receiver, type_args)) = static_receiver {
+                    if let Some(methods) = self.method_overloads(receiver, name) {
+                        let visible = self.visible_call_methods(methods, func.span);
+                        let ty = TypeRef::Named {
+                            path: vec![receiver.to_string()],
+                            generics: type_args.clone(),
+                            span: obj.span,
+                        };
+                        let static_methods: Vec<_> = visible.iter().copied().filter(|f| f.receiver.as_ref()
+                            .is_some_and(|r| r.kind == ReceiverKind::Static)).collect();
+                        let chosen = match static_methods.as_slice() {
+                            [single] => Some(*single),
+                            many if many.len() > 1 => {
+                                let mut applicable = many.iter().copied().filter(|f| {
+                                    let Some(r) = &f.receiver else { return false };
+                                    let subst = build_recv_subst(r, &ty);
+                                    self.overload_applicability_with_subst(
+                                        f, args, gs, scope, Some(&subst), trailing.is_some(),
+                                    ) == Some(true)
+                                });
+                                match (applicable.next(), applicable.next()) {
+                                    (Some(single), None) => Some(single),
+                                    (None, _) => {
+                                        errors.push(Diagnostic::new(
+                                            format!("[E_NO_MATCHING_OVERLOAD] no overload of `{receiver}.{name}` matches the given arguments"),
+                                            func.span,
+                                        ));
+                                        return;
                                     }
                                     _ => None,
-                                };
-                                if let Some(callee) = chosen {
-                                    self.resolved_callees.borrow_mut().insert(call_id, callee.span);
-                                    if let Some((ret, _, _)) = Self::generic_static_result(
-                                        callee, receiver, type_args, obj.span,
-                                    ) {
-                                        self.resolved_types_buf.borrow_mut().insert(
-                                            call_id, Self::mark_type_params(ResolvedType::from_type_ref(&ret), gs),
-                                        );
-                                    }
-                                    self.check_method_specialized_mut_args(
-                                        callee, &ty, args, explicit_type_args.map(Vec::as_slice),
-                                        gs, scope, errors,
-                                    );
                                 }
                             }
+                            _ => None,
+                        };
+                        if let Some(callee) = chosen {
+                            self.resolved_callees.borrow_mut().insert(call_id, callee.span);
+                            if let Some((ret, _, _)) = Self::generic_static_result(
+                                callee, receiver, &type_args, obj.span,
+                            ) {
+                                self.resolved_types_buf.borrow_mut().insert(
+                                    call_id, Self::mark_type_params(ResolvedType::from_type_ref(&ret), gs),
+                                );
+                            }
+                            self.check_method_specialized_mut_args(
+                                callee, &ty, args, explicit_type_args.map(Vec::as_slice),
+                                gs, scope, errors,
+                            );
                         }
                     }
                 }

@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_NO_MATCHING_OVERLOAD
+module neg.p2688_static_overload_args
+
+type Callback[E effects] fn() E -> int
+
+fn nested[E effects]() -> []Callback[E] {
+    // nova:expect E_NO_MATCHING_OVERLOAD
+    []Callback[E].new(1, 2)
+}
+
+fn named() -> Vec[int] {
+    // nova:expect E_NO_MATCHING_OVERLOAD
+    Vec[int].new(1, 2, 3, 4)
+}
+
+fn short() -> []int {
+    // nova:expect E_NO_MATCHING_OVERLOAD
+    []int.new(1, 2)
+}
