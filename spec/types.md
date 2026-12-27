@@ -241,11 +241,20 @@ An alias counts as known, a skipped field's name as unknown. Use
 ### Structural reflection
 
 The `Reflect` protocol from `std.reflect` requires a static
-`.reflect() -> TypeShape` method (D438). A matching method suffices.
+`.reflect() -> TypeShape` method ([D438](decisions/02-types.md#d438)). A matching method suffices.
 Use `#impl(Reflect)` to request synthesis. A generated record description
 uses the serialized field names and omits skipped fields. A sum description
 includes its tagging scheme. Recursive references use `Ref`.
 The consuming library chooses how to interpret the description.
+
+Numeric reflection preserves the exact primitive, for example
+`u8.reflect()` gives `TypeShape.U8`. Use `shape.is_integer()` to classify
+integer leaves. `shape.bits()` returns `Some(width)` for numeric leaves
+and `None` for other shapes. `Int` and `Uint` use the target widths.
+Manual descriptions can use `I128` and `U128` for 128-bit integers.
+The enum cases themselves do not add Nova primitives.
+The former `Float` case splits into `F32` and `F64`.
+Update exhaustive matches for the expanded set of cases.
 
 ## Named tuples
 
