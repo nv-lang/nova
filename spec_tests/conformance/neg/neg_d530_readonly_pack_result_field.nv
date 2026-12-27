@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR forbidden by enclosing
+module neg.neg_d530_readonly_pack_result_field
+
+type Db effect { fn get() -> int }
+type Clock effect { fn tick() -> int }
+type Table[E effects] value { ro callback fn() E -> int }
+type Alias[E effects] alias Table[E]
+type Outer[E effects] value { ro inner Alias[E] }
+
+fn build(funcs ...fn() E -> int) -> Table[funcs.effects] {
+    ro callback = fn() funcs.effects -> int {
+        mut sum = 0
+        for f in funcs { sum += f() }
+        sum
+    }
+    {callback}
+}
+fn preserve[E effects](table Table[E]) -> ro Table[E] => table
+fn wrap[E effects](table Table[E]) -> ro Outer[E] => { inner: table }
+fn db() Db -> int => Db.get()
+fn clock() Clock -> int => Clock.tick()
+fn pure() -> int => 7
+
+fn direct() Db Clock -> int {
+    forbid Clock {
+        // nova:expect requires effect `Clock`
+        preserve(build(clock, db)).callback()
+    }
+}
+fn local() Db -> int {
+    ro table = preserve(build(pure, db))
+    ro callback = table.callback
+    forbid Db {
+        // nova:expect requires effect `Db`
+        callback()
+    }
+}
+fn nested() Db Clock -> int {
+    ro outer = wrap(build(db, clock))
+    forbid Db {
+        // nova:expect requires effect `Db`
+        outer.inner.callback()
+    }
+}
+fn empty() -> int => preserve(build()).callback()

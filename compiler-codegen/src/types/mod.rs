@@ -46737,7 +46737,7 @@ impl<'a> CapabilityCtx<'a> {
     /// type arguments. The first candidate that is a record with the field.
     fn field_owner_type(&self, obj: &Expr, name: &str, state: &CapState) -> Option<TypeRef> {
         self.value_receiver_type_refs(obj, state).into_iter().map(|ty| self.expand_row_carrier_alias(&ty)).find(|rt| {
-            let TypeRef::Named { path, .. } = rt else { return false };
+            let Some((path, _)) = named_parts(rt) else { return false };
             path.last()
                 .and_then(|o| self.type_decls.get(o))
                 .is_some_and(|td| record_fields(&td.kind).is_some_and(|fs| fs.iter().any(|f| f.name == name)))
@@ -46762,9 +46762,8 @@ impl<'a> CapabilityCtx<'a> {
     /// before and cannot know).
     fn field_decl_type(&self, obj: &Expr, name: &str, state: &CapState) -> Option<TypeRef> {
         let owner_ty = self.field_owner_type(obj, name, state)?;
-        let TypeRef::Named { path, generics, .. } = &owner_ty else {
-            return None;
-        };
+        // The view of a factory result does not change its record instance.
+        let (path, generics) = named_parts(&owner_ty)?;
         let owner = path.last()?;
         let td = self.type_decls.get(owner)?;
         let field = record_fields(&td.kind)?.iter().find(|f| f.name == name)?;
