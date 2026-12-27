@@ -50689,10 +50689,12 @@ fn row_of_type_arg(a: &TypeRef) -> Option<Vec<TypeRef>> {
 }
 
 fn effect_row_argument(row: Vec<TypeRef>, span: Span) -> TypeRef {
-    if row.is_empty() {
-        TypeRef::Unit(span)
-    } else {
-        TypeRef::Tuple(row, span)
+    // Match the source representation of Carrier[()], Carrier[Db] and
+    // Carrier[Db Clock]. The carrier identity retains the argument shape.
+    match row.as_slice() {
+        [] => TypeRef::Unit(span),
+        [effect] => effect.clone(),
+        _ => TypeRef::Tuple(row, span),
     }
 }
 
