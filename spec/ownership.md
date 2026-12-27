@@ -340,4 +340,4 @@ The program prints one line.
   The check accepts a `ro` element, a fresh value, or a wholly stack
   value. [D246](decisions/02-types.md#current-d246)
 
-The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.
+In this chapter, examples use `name: value` for named attribute arguments ([D524](decisions/03-syntax.md#current-d524)). Oracle rejects the old `name = value` syntax in attributes.
