@@ -70,3 +70,26 @@ test "derived sum propagates exact leaves through nested containers" {
         _ => assert(false)
     }
 }
+
+type D438SignedMetadata { value int }
+type D438UnsignedMetadata { value uint }
+
+fn D438SignedMetadata.reflect() -> TypeShape => TypeShape.I128
+fn D438UnsignedMetadata.reflect() -> TypeShape => TypeShape.U128
+
+#impl(Reflect)
+type D438ManualPayloads enum
+    | Signed(D438SignedMetadata)
+    | Unsigned(D438UnsignedMetadata)
+
+test "derived sum uses manual 128-bit metadata" {
+    match D438ManualPayloads.reflect() {
+        Sum(_, _, variants) => {
+            ro (_, signed) = variants[0]
+            ro (_, unsigned) = variants[1]
+            match signed { I128 => assert(true), _ => assert(false, "expected I128") }
+            match unsigned { U128 => assert(true), _ => assert(false, "expected U128") }
+        }
+        _ => assert(false)
+    }
+}

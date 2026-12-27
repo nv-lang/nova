@@ -47,6 +47,13 @@ test "numeric shape queries describe the full representation" {
     assert_width(f64.reflect(), 64, false)
 }
 
+test "bits returns an optional full representation width" {
+    ro text_width Option[int] = str.reflect().bits()
+    ro byte_width Option[int] = u8.reflect().bits()
+    match text_width { None => assert(true), Some(_) => assert(false) }
+    match byte_width { Some(width) => assert(width == 8), None => assert(false) }
+}
+
 test "machine integers use the target pointer width" {
     ro pointer_bits = size_of[*u8]() * 8
     assert_width(int.reflect(), pointer_bits, true)
