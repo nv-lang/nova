@@ -18445,9 +18445,9 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
-    /// D58 (#2684): static descriptor loops have already been expanded.
-    /// Check the type of the remaining runtime source, including ordinary
-    /// instance fields named `fields`.
+    /// D58 (#2684). Check one implicit iter call, then the Next slot
+    /// on its result. The direct Next path is D58's compatibility fallback.
+    /// Static descriptor loops have already been expanded.
     fn check_runtime_iteration_source(
         &self,
         iter: &Expr,
@@ -18466,37 +18466,110 @@ impl<'a> TypeCheckCtx<'a> {
         let Some(name) = path.last().map(String::as_str) else {
             return;
         };
-        if gs.contains_key(name) || array_elem_type(&resolved).is_some() {
+        if gs.contains_key(name)
+            || name == "str"
+            || name.starts_with("[]")
+            || array_elem_type(&resolved).is_some()
+        {
             return;
         }
         let known = is_bare_scalar_primitive_name(name)
-            || self.type_decl_at_ref(name, *span).is_some_and(|td| {
-                matches!(td.kind, TypeDeclKind::Record(_) | TypeDeclKind::NamedTuple(_))
+            || self.type_decl_by_reference(path, *span).is_some_and(|td| {
+                matches!(td.kind, TypeDeclKind::Record(_) | TypeDeclKind::NamedTuple(_)
+                    | TypeDeclKind::Sum(_) | TypeDeclKind::Newtype(_))
             });
         if !known {
             return;
         }
-        let has_iteration_method = ["next", "iter"].into_iter().any(|method| {
-            let receiver = self.method_receiver_identity(ty, method);
-            let _decl = self.enter_receiver_decl_ty(Some(&receiver));
-            Self::typeref_named_base(&receiver)
-                .and_then(|name| self.method_overloads(name, method))
-                .is_some_and(|methods| methods.iter().any(|decl| {
-                    decl.receiver.as_ref().is_some_and(|recv| {
-                        matches!(recv.kind, ReceiverKind::Instance)
-                    }) && decl.params.is_empty()
-                }))
-        });
-        if !has_iteration_method {
-            errors.push(Diagnostic::new(
-                format!(
-                    "[E_FOR_SOURCE_NOT_ITERABLE] `{}` has no runtime iteration method \
-                     `@iter()` or `@next()` (D58).",
+
+        let source = self.method_receiver_identity(ty, "iter");
+        let iterator = match self.iteration_method(&source, "iter", false, iter.span) {
+            Ok(Some(method)) => {
+                let Some(result) = self.iteration_method_result(&source, method) else {
+                    return;
+                };
+                result
+            }
+            Ok(None) => ty.clone(),
+            Err(()) => {
+                errors.push(Diagnostic::new(format!(
+                    "[E_FOR_SOURCE_NOT_ITERABLE] `{}` has no visible `@iter()` (D58).",
                     typeref_display(ty),
-                ),
-                iter.span,
-            ));
+                ), iter.span));
+                return;
+            }
+        };
+        if Self::typeref_named_base(&iterator).is_some_and(|name| gs.contains_key(name)) {
+            return;
         }
+        let iterator = self.method_receiver_identity(iterator.strip_modifiers(), "next");
+        let next = self.iteration_method(&iterator, "next", true, iter.span);
+        if let Ok(Some(method)) = next {
+            let Some(result) = self.iteration_method_result(&iterator, method) else {
+                return;
+            };
+            let result = self.spell_through_aliases_in(&result, Some(result.span().file_id));
+            if matches!(result, TypeRef::Named { ref path, ref generics, .. }
+                if path.last().is_some_and(|name| name == "Option") && generics.len() == 1)
+            {
+                return;
+            }
+        }
+        errors.push(Diagnostic::new(
+            format!(
+                "[E_FOR_SOURCE_NOT_ITERABLE] runtime iteration over `{}` requires a visible \
+                 `mut @next() -> Option[T]` on iterator type `{}` (D58).",
+                typeref_display(ty), typeref_display(&iterator),
+            ),
+            iter.span,
+        ));
+    }
+
+    /// The implicit calls use the same declaration and visibility registries
+    /// as explicit member calls. A private iter cannot be used by the loop.
+    fn iteration_method(
+        &self,
+        receiver: &TypeRef,
+        name: &str,
+        mutable: bool,
+        at: Span,
+    ) -> Result<Option<&'a FnDecl>, ()> {
+        let Some(owner) = Self::typeref_named_base(receiver) else {
+            return Ok(None);
+        };
+        let _decl = self.enter_receiver_decl_ty(Some(receiver));
+        let Some(methods) = self.method_overloads(owner, name) else {
+            return Ok(None);
+        };
+        let mut candidates = methods.iter().copied().filter(|method| {
+            method.params.is_empty() && method.generics.is_empty()
+                && method.receiver.as_ref().is_some_and(|recv| {
+                    matches!(recv.kind, ReceiverKind::Instance)
+                        && recv.mutable == mutable && !recv.consume
+                })
+        });
+        let Some(first) = candidates.next() else {
+            return Ok(None);
+        };
+        std::iter::once(first).chain(candidates)
+            .find(|method| self.sig.method_visible_at(method, at))
+            .map(Some)
+            .ok_or(())
+    }
+
+    fn iteration_method_result(&self, receiver: &TypeRef, method: &FnDecl) -> Option<TypeRef> {
+        if method.returns_receiver {
+            return Some(receiver.clone());
+        }
+        let Some(result) = &method.return_type else {
+            return match method.body {
+                FnBody::Expr(_) => self.expression_body_result(method, Some(receiver)),
+                FnBody::Block(_) | FnBody::External => Some(TypeRef::Unit(method.span)),
+            };
+        };
+        let mut subst = build_recv_subst(method.receiver.as_ref()?, receiver);
+        subst.insert("Self".to_string(), receiver.clone());
+        Some(subst_typeref(result, &subst))
     }
 
     /// Plan 87 Ф.3: проверить, что аннотация типа loop-переменной

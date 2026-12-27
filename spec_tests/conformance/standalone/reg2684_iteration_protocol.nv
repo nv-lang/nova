@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 8
+// EXPECT_STDOUT 9
+// EXPECT_STDOUT é
+// EXPECT_STDOUT 10
+module standalone.reg2684_iteration_protocol
+
+type Counter { value int }
+fn Counter @next(fallback int) -> int => fallback
+fn Counter mut @next() -> Option[int] {
+    if @value == 0 { return None }
+    ro answer = @value
+    @value = 0
+    Some(answer)
+}
+fn Counter @iter() -> Counter => @
+
+type NextOnly { value int }
+fn NextOnly mut @next() -> Option[int] {
+    if @value == 0 { return None }
+    ro answer = @value
+    @value = 0
+    Some(answer)
+}
+
+type Both { value int }
+fn Both mut @next() -> Option[int] => None
+fn Both @iter() -> Counter => { @value }
+
+fn main() Io -> () {
+    ro counter = Counter { value: 7 }
+    ro both = Both { value: 8 }
+    ro legacy = NextOnly { value: 9 }
+    for item in counter { println(item) }
+    for item in both { println(item) }
+    for item in legacy { println(item) }
+    for item in "é" { println(item) }
+    for item in [10] { println(item) }
+}

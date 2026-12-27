@@ -40794,7 +40794,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
 
             ExprKind::For { pattern, iter, body, .. } => {
-                self.emit_for(pattern, iter, body)
+                self.emit_for(pattern, iter, body, false)
             }
 
             ExprKind::While { cond, body, .. } => {
@@ -53559,7 +53559,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     // ---- for loop ----
 
-    fn emit_for(&mut self, pattern: &Pattern, iter: &Expr, body: &Block) -> Result<String, String> {
+    fn emit_for(
+        &mut self,
+        pattern: &Pattern,
+        iter: &Expr,
+        body: &Block,
+        already_called_iter: bool,
+    ) -> Result<String, String> {
         // Case 1: `for i in start..end`
         if let ExprKind::Range { start, end, inclusive } = &iter.kind {
             let binding = self.pattern_binding(pattern)?;
@@ -53818,16 +53824,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             return Ok(result_tmp);
         }
 
-        // Plan 06 Ф.1 + Plan 39 Issue D: Iter[T] protocol (D58 §«implicit iter»).
-        //
-        // Algorithm (D58):
-        //   1. Если c has `mut next() -> Option[T]` — use directly.
-        //   2. Иначе если c has `iter() -> Iter[T]` — synthesize `c.iter()`,
-        //      recurse.
-        //   3. Иначе — error: «type 'X' has neither `next` nor `iter` method».
-        //
-        // Case 1 ниже; Case 2 — see "Plan 06 Ф.3: implicit `.iter()`" блок.
-        // Case 3 — final error message в конце функции (улучшенный).
         // Plan 138 Ф.0.2: named tuples have "NovaTuple_" prefix, not "Nova_".
         // stripping a plain "Nova_" prefix from "NovaTuple_Range" would return None ->
         // "" -> empty iter_struct -> error.
@@ -53844,7 +53840,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Plan 152.1 Ф.3 (D58 amend): `for c in s` (s: str) decodes codepoints
             // via `str @iter() -> CharsIter`. str's C-type is `nova_str` (lang-item,
             // lowercase), not `Nova_<Name>` — map it to the "str" method-table key so
-            // Case 2 below synthesizes `s.iter()` (str has no `next`, only `iter`).
+            // The iter path below synthesizes `s.iter()`.
             "str".to_string()
         } else {
             Self::debt_strip_nova_prefix_or_empty(&arr_ty)
@@ -53855,6 +53851,40 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // splitting on the mono separator `____` and check both.
         let iter_struct_base: String = iter_struct.split("____").next()
             .unwrap_or(&iter_struct).to_string();
+        // Preserve the built-in Vec literal loop below. Otherwise D58
+        // selects iter once, then advances the result with next.
+        let vec_literal = arr_ty.starts_with("Nova_Vec____")
+            && matches!(&iter.kind, ExprKind::ArrayLit(elems)
+                if !elems.iter().any(|e| matches!(e, ArrayElem::Spread(_))));
+        let has_iter = [&iter_struct, &iter_struct_base].into_iter().any(|owner| {
+            let key = (owner.clone(), "iter".to_string());
+            self.method_overloads.get(&key).map_or_else(
+                || self.all_methods.contains(&key),
+                |sigs| sigs.iter().any(|sig| {
+                    sig.is_instance && !sig.recv_mutable && !sig.recv_consume
+                        && sig.param_c_types.is_empty()
+                }),
+            )
+        });
+        if !already_called_iter && !vec_literal && has_iter {
+            // Synthesize Member-call: iter.iter()
+            let iter_call = Expr {
+                kind: ExprKind::Call {
+                    func: Box::new(Expr {
+                        kind: ExprKind::Member {
+                            obj: Box::new(iter.clone()),
+                            name: "iter".to_string(),
+                        },
+                        span: iter.span, id: crate::ast::ExprId::UNSET, debug_only: false,
+                    }),
+                    args: Vec::new(),
+                    trailing: None,
+                },
+                span: iter.span, id: crate::ast::ExprId::UNSET, debug_only: false,
+            };
+            return self.emit_for(pattern, &iter_call, body, true);
+        }
+
         let next_in_all = self.all_methods.contains(&(iter_struct.clone(), "next".to_string()))
             || self.all_methods.contains(&(iter_struct_base.clone(), "next".to_string()));
         if !iter_struct.is_empty() && next_in_all {
@@ -53884,11 +53914,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Это рабочий legacy-путь, оставляем для tuple-iter'ов
                 // которые используют generic-erased `Option[(K,V)]` (с
                 // nova_int box) — обычный путь для HashMap.iter() etc.
-                let next_sig = self.method_overloads
-                    .get(&(iter_type.clone(), "next".to_string()))
-                    .or_else(|| self.method_overloads
-                        .get(&(iter_struct_base.clone(), "next".to_string())))
-                    .and_then(|sigs| sigs.first()).cloned();
+                let next_sig = [&iter_type, &iter_struct_base].into_iter()
+                    .filter_map(|owner| self.method_overloads.get(&(owner.clone(), "next".to_string())))
+                    .flatten()
+                    .find(|sig| sig.is_instance && sig.recv_mutable && sig.param_c_types.is_empty())
+                    .cloned();
+                let generic_next = self.generic_type_methods.get(&iter_struct_base)
+                    .and_then(|methods| methods.iter().find(|method| {
+                        method.name == "next" && method.params.is_empty() && method.generics.is_empty()
+                            && method.receiver.as_ref().is_some_and(|recv| {
+                                matches!(recv.kind, ReceiverKind::Instance) && recv.mutable
+                            })
+                    })).cloned();
                 // For mono'd iterator types like `KeysIter____nova_str__nova_int`, the base
                 // method_overloads sig has the erased return type (NovaOpt_nova_int). Override
                 // with the proper mono return type by substituting the iterator's type args.
@@ -53899,10 +53936,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     drop(info);
                     if let Some((base_name, type_args_c)) = instance_opt {
                         let tmpl_opt = self.generic_template(&base_name).cloned();
-                        let method_opt = self.generic_type_methods.get(&base_name)
-                            .and_then(|ms| ms.iter().find(|m| m.name == "next"))
-                            .cloned();
-                        if let (Some(tmpl), Some(method_decl)) = (tmpl_opt, method_opt) {
+                        if let (Some(tmpl), Some(method_decl)) = (tmpl_opt, generic_next.as_ref()) {
                             // A1‴: registry args carry `ResolvedType` — lower to C-name.
                             let type_subst: Vec<(String, String)> = tmpl.generics.iter()
                                 .zip(type_args_c.iter())
@@ -53914,7 +53948,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             // Mono name matches the call emitted below: Nova_<iter_struct>_method_next.
                             let mono_call_name = format!("Nova_{}_method_next", iter_struct);
                             self.register_mono_method_instance(
-                                &method_decl,
+                                method_decl,
                                 type_subst,
                                 &mono_call_name,
                                 &iter_struct,
@@ -53945,20 +53979,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         } else { None }
                     } else { None }
                 } else { None };
-                // Plan 39 Issue D: D58 требует `mut next()` — iterator advance
-                // мутирует state. Warning'аем если registered как non-mut
-                // (не блокируем — bootstrap может иметь edge cases с
-                // structural-protocol matching).
-                if let Some(sig) = &next_sig {
-                    if !sig.is_instance {
-                        // Static `next` — это не iterator method.
-                        return Err(format!(
-                            "for-in: type '{}' has `next` but it's static, not instance method (D58: `mut next() -> Option[T]` required)",
-                            iter_type));
-                    }
-                }
                 // Prefer the mono'd return type when available (KeysIter[str, int]
                 // → NovaOpt_nova_str, not NovaOpt_nova_int from the erased base sig).
+                let next_c_name = if mono_return_ty.is_some() {
+                    format!("Nova_{}_method_next", iter_type)
+                } else {
+                    next_sig.as_ref().map(|sig| sig.c_name.clone())
+                        .unwrap_or_else(|| format!("Nova_{}_method_next", iter_type))
+                };
                 let opt_c_ty = mono_return_ty
                     .or_else(|| next_sig.as_ref().map(|s| s.return_c_type.clone()))
                     .unwrap_or_else(|| "NovaOpt_nova_int".to_string());
@@ -53974,8 +54002,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     it_tmp.clone()
                 };
                 self.line(&format!(
-                    "{} {} = Nova_{}_method_next({});",
-                    opt_c_ty, opt_tmp, iter_type, next_self));
+                    "{} {} = {}({});",
+                    opt_c_ty, opt_tmp, next_c_name, next_self));
                 // Plan 118 Ф.5: NPO-aware is-none check для for-in iterator.
                 let none_check = self.option_is_none_check(&opt_tmp, &elem_c_ty);
                 self.line(&format!("if ({}) break;", none_check));
@@ -53995,11 +54023,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             .map(|(_, args)| args.clone());
                         drop(info);
                         if let Some(type_args_c) = instance_args {
-                            // Try lookup template's @next method return type.
-                            let next_method = self.generic_type_methods.get(&iter_struct_base)
-                                .and_then(|ms| ms.iter().find(|m| m.name == "next"))
-                                .cloned();
-                            if let Some(next_decl) = next_method {
+                            if let Some(next_decl) = &generic_next {
                                 if let Some(template) = self.generic_template(&iter_struct_base).cloned() {
                                     // A1‴: registry args carry `ResolvedType` — lower to C-name.
                                     let subst: Vec<(String, Option<String>)> = template.generics.iter()
@@ -54178,11 +54202,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // mirroring Case 2 above for legacy `NovaArray_`. Element types of
         // every shape work (value enums, records, nested Vecs) because the
         // element C type comes from the iterator's own mono name.
-        if !iter_struct.is_empty()
-            && arr_ty.starts_with("Nova_Vec____")
-            && matches!(&iter.kind, ExprKind::ArrayLit(elems)
-                if !elems.iter().any(|e| matches!(e, ArrayElem::Spread(_))))
-        {
+        if vec_literal {
             if let Some(elem_c_san) = self.vec_or_array_elem_c(&arr_ty) {
                 let binding = self.pattern_binding(pattern)?;
                 let vec_tmp = self.fresh_tmp();
@@ -54255,37 +54275,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.line(&format!("{} = NOVA_UNIT;", result_tmp));
                 return Ok(result_tmp);
             }
-        }
-
-        // Plan 06 Ф.3: implicit `.iter()` для коллекций.
-        // Если у типа НЕТ метода `next` (значит это не Iter), но ЕСТЬ
-        // метод `iter` — синтезируем call: `for x in coll` →
-        // `for x in coll.iter()` и дёргаемся обратно. Без infinite loop:
-        // у получаемого результата ДОЛЖЕН быть `next` (иначе error).
-        //
-        // Plan 56 followup: для mono'd types (e.g. HashMap____<K>__<V>),
-        // all_methods registered только на base name (HashMap). Fallback
-        // на base, как уже сделано для Case 1 (next-method check выше).
-        if !iter_struct.is_empty()
-            && (self.all_methods.contains(&(iter_struct.clone(), "iter".to_string()))
-                || self.all_methods.contains(&(iter_struct_base.clone(), "iter".to_string())))
-        {
-            // Synthesize Member-call: iter.iter()
-            let iter_call = Expr {
-                kind: ExprKind::Call {
-                    func: Box::new(Expr {
-                        kind: ExprKind::Member {
-                            obj: Box::new(iter.clone()),
-                            name: "iter".to_string(),
-                        },
-                        span: iter.span, id: crate::ast::ExprId::UNSET, debug_only: false,
-                    }),
-                    args: Vec::new(),
-                    trailing: None,
-                },
-                span: iter.span, id: crate::ast::ExprId::UNSET, debug_only: false,
-            };
-            return self.emit_for(pattern, &iter_call, body);
         }
 
         // Plan 39 Issue D: explicit D58 algorithm Case 3 — error.

@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FOR_SOURCE_NOT_ITERABLE
+module neg.reg2684_bad_iteration_protocol
+
+type BadIter { value int }
+fn BadIter @iter() -> int => @value
+fn BadIter mut @next() -> Option[int] => None
+
+type BadResult { value int }
+fn BadResult mut @next() -> int => @value
+
+type UnitNext { value int }
+fn UnitNext mut @next() { @value = 0 }
+
+type ReadOnlyNext { value int }
+fn ReadOnlyNext @next() -> Option[int] => Some(@value)
+
+type Intermediate { value int }
+fn Intermediate @iter() -> Range => 0..@value
+
+type TwoHops { value int }
+fn TwoHops @iter() -> Intermediate => { @value }
+
+fn main() Io -> () {
+    ro two_hops = TwoHops { value: 1 }
+    ro readonly_next = ReadOnlyNext { value: 1 }
+    ro unit_next = UnitNext { value: 1 }
+    ro bad_result = BadResult { value: 1 }
+    ro bad_iter = BadIter { value: 1 }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- A valid direct next cannot hide an invalid iter result.
+    for item in bad_iter { println(item) }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- Next returns Option, even on the compatibility path.
+    for item in bad_result { println(item) }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- An omitted result on a block body is Unit.
+    for item in unit_next { println(item) }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- Next has a mutable receiver.
+    for item in readonly_next { println(item) }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- The result of iter must itself implement Next.
+    for item in two_hops { println(item) }
+}

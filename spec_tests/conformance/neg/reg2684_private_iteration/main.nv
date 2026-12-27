@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FOR_SOURCE_NOT_ITERABLE
+module reg2684_private_iteration.main
+
+import lib.{PrivateIter, PrivateNext, PublicIter}
+
+fn main() Io -> () {
+    ro private_iter = PrivateIter { value: 1 }
+    ro private_next = PrivateNext { value: 1 }
+    ro public_iter = PublicIter { value: 1 }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- Direct iter is private.
+    for item in private_iter { println(item) }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- Direct next is private.
+    for item in private_next { println(item) }
+    // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- The result of public iter owns a private next.
+    for item in public_iter { println(item) }
+}
