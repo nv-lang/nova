@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d527_body_diagnostics
+
+fn apply_int(seed int, f fn(int) -> int) -> int => f(seed)
+fn use_str(s str) -> int => 1
+
+fn main() -> () {
+    // nova:expect E7301 -- The earlier argument retains its own diagnostic.
+    ro result = apply_int(use_str(1)) { |x|
+        // nova:expect E7301 -- The outer closure's diagnostic survives the inner walk.
+        ro outer = use_str(x)
+        // nova:expect E7301 -- The inner closure uses its own integer slot.
+        apply_int(outer) { |y| use_str(y) }
+    }
+}

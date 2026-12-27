@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_TRAILING_CLOSURE_SIGNATURE
+module neg.d527_method_arity
+
+type Obj { n int }
+fn Obj @run(seed int, body fn(int) -> int) -> int => body(seed)
+fn main() -> () {
+    ro obj Obj = { n: 1 }
+    // nova:expect E_TRAILING_CLOSURE_SIGNATURE -- The method expects one closure parameter.
+    ro result = obj.run(2) { |x, y| x + y }
+}

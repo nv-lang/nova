@@ -3590,6 +3590,8 @@ pub struct LambdaParam {
 /// требуется по арности, но не используется в теле».
 #[derive(Debug, Clone)]
 pub struct ClosureLightParam {
+    /// Opening pipe on the first parameter of a D527 trailing argument.
+    pub trailing_pipe: Option<Span>,
     /// Имя параметра. `"_"` — wildcard.
     pub name: String,
     pub span: Span,

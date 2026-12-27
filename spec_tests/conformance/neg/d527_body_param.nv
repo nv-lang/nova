@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D527: the trailing closure is typed with the parameters of its slot. A call
+// inside its body is judged against them.
+module neg.d527_body_param
+
+fn use_int(seed int, body fn(int) -> int) -> int => body(seed)
+fn use_str(s str) -> int => 1
+
+fn main() -> () {
+    // nova:expect E7301 -- `x` has the type of the slot's parameter, `int`; `use_str` takes `str`
+    ro result = use_int(2) { |x| use_str(x) }
+}

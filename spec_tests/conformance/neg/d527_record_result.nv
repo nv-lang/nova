@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_LITERAL_DUPLICATE
+module neg.d527_record_result
+
+type Pair { x int }
+fn make(seed int, body fn(int) -> Pair) -> Pair => body(seed)
+
+fn main() -> () {
+    ro result = make(2) { |value| ({ x: value,
+        // nova:expect E_RECORD_LITERAL_DUPLICATE -- The closure result has two explicit initializers.
+        x: 2 }) }
+}

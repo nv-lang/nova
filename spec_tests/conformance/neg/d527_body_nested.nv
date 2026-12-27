@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+// D527: a nested trailing closure is typed by its own slot.
+module neg.d527_body_nested
+
+fn use_int(seed int, f fn(int) -> int) -> int => f(seed)
+fn use_str(s str) -> int => 1
+
+fn main() -> () {
+    // nova:expect E7301 -- the inner slot gives `y` the type `int`
+    ro result = use_int(2) { |x| use_int(x) { |y| use_str(y) } }
+}
