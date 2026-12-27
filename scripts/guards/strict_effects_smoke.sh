@@ -11,12 +11,15 @@ set -euo pipefail
 # Script lives in scripts/guards/ — repo root is two levels up.
 cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.."
 
-NOVA_BIN="${1:-nova-cli/target/debug/nova.exe}"
-if [ ! -f "$NOVA_BIN" ]; then
-    NOVA_BIN="nova-cli/target/debug/nova"
+if [ "$#" -gt 0 ]; then
+    NOVA_BIN="$1"
+elif [ -f nova-cli/target/debug/nova.exe ]; then
+    NOVA_BIN=nova-cli/target/debug/nova.exe
+else
+    NOVA_BIN=nova-cli/target/debug/nova
 fi
 if [ ! -f "$NOVA_BIN" ]; then
-    echo "error: nova binary not found (looked for nova-cli/target/debug/nova[.exe])." >&2
+    echo "error: nova binary not found: $NOVA_BIN" >&2
     echo "Build it first: cd nova-cli && cargo build --bin nova" >&2
     exit 2
 fi
@@ -34,10 +37,19 @@ nova_check() {
     "$NOVA_BIN" "$@" check --color never "$file" >"$output" 2>&1
 }
 
+record_check() {
+    if [ "${NOVA_STRICT_SMOKE_REPORT:-}" = 1 ]; then
+        printf 'CHECKED\t%s\t%s\n' "$1" "$2"
+    fi
+}
+
 check_pass() {
     local file="$1"; shift
     local label="$1"; shift
+    local mode=ordinary
+    if [ "${1:-}" = --strict-effects ]; then mode=strict; fi
     if nova_check "$file" "$@"; then
+        record_check "$mode" "$file"
         echo "PASS  $label"
         pass_count=$((pass_count + 1))
     else
@@ -53,6 +65,7 @@ check_fail_with_code() {
         echo "FAIL  $file --strict-effects (expected FAIL with $code, got PASS)"
         fail_count=$((fail_count + 1))
     elif grep -q "\[$code\]" "$output"; then
+        record_check strict "$file"
         echo "PASS  $file --strict-effects (failed with $code, as expected)"
         pass_count=$((pass_count + 1))
     else
@@ -80,6 +93,8 @@ check_row_pins() {
                 next
             }
             {
+                gsub(/\\/, "/")
+                sub(/\r$/, "")
                 prefix = "  " (mode == "ordinary" ? "warning: " : "") file ":"
                 if (index($0, prefix) != 1) next
                 diagnostic = substr($0, length(prefix) + 1)
@@ -96,6 +111,7 @@ check_row_pins() {
                 for (line in required) if (!(line in seen)) exit 1
             }
         ' "$file" "$output"; then
+            record_check "$mode" "$file"
             echo "PASS  $file ($mode, all effect diagnostics pinned)"
             pass_count=$((pass_count + 1))
             return
@@ -104,6 +120,45 @@ check_row_pins() {
     echo "FAIL  $file ($mode, diagnostic or exit mismatch)"
     cat "$output"
     fail_count=$((fail_count + 1))
+}
+
+# This lane requires exactly one primary diagnostic at the given position,
+# or a clean check when severity is "none". Compare exit status independently.
+check_exact() {
+    local file="$1" mode="$2" severity="$3" position="${4:-}" code="${5:-}"
+    local status=0 expected_status=0
+    local -a flags=()
+    if [ "$mode" = strict ]; then flags+=(--strict-effects); fi
+    if [ "$severity" = error ]; then expected_status=1; fi
+    nova_check "$file" "${flags[@]}" || status=$?
+    if [ "$status" -eq "$expected_status" ] && awk \
+        -v file="$file" -v severity="$severity" -v pos="$position" -v code="$code" '
+        BEGIN {
+            if (severity == "error") expected = "  " file ":" pos ": error: [" code "]"
+            if (severity == "warning") expected = "  warning: " file ":" pos ": [" code "]"
+        }
+        {
+            gsub(/\\/, "/")
+            sub(/\r$/, "")
+            if ($0 ~ /^  warning: .*:[0-9]+:[0-9]+: \[/ ||
+                $0 ~ /^  .*:[0-9]+:[0-9]+: error: /) {
+                count++
+                if (expected != "" && index($0, expected) == 1) matched++
+            }
+        }
+        END {
+            if (severity == "none") exit (count != 0)
+            exit (count != 1 || matched != 1)
+        }
+    ' "$output"; then
+        record_check "$mode" "$file"
+        echo "PASS  $file ($mode, $severity ${position:+at $position})"
+        pass_count=$((pass_count + 1))
+    else
+        echo "FAIL  $file ($mode, expected exit $expected_status and $severity $code at $position)"
+        cat "$output"
+        fail_count=$((fail_count + 1))
+    fi
 }
 
 for fixture in neg_d448_alias_fixed_effects neg_d529_shared_row \
@@ -173,16 +228,33 @@ for f in "$FIXTURES_DIR"/neg_2670_*.nv; do
     check_pass "$f" "$(basename "$f") (no flag)"
     check_fail_with_code "$f" "E_UNDECLARED_TRANSITIVE_EFFECT"
 done
-check_row_pins "$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv" ordinary
+effect_code=E_UNDECLARED_TRANSITIVE_EFFECT
+warning_2670="$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv"
+check_exact "$warning_2670" ordinary warning 18:12 "$effect_code"
+check_exact "$warning_2670" strict error 18:12 "$effect_code"
+
+# Compile-only boundary probes. The ordinary check must succeed cleanly.
+membership="$FIXTURES_DIR/neg_d519_membership.nv"
+implicit_alias="$FIXTURES_DIR/neg_d448_implicit_alias_effect.nv"
+check_exact "$membership" ordinary none
+check_exact "$membership" strict error 13:5 "$effect_code"
+check_exact "$implicit_alias" ordinary none
+check_exact "$implicit_alias" strict error 8:5 "$effect_code"
 
 # No. 2689: dispatch through an optional handler preserves its effect row.
 check_pass "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "neg_2689_option_effect_handler.nv (no flag)"
 check_fail_with_code "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
 
 # No. 2692: aliases preserve instantiated rows, while newtypes remain nominal.
-check_pass "$FIXTURES_DIR/alias_carrier_2692/positive/control.nv" "alias carrier with both effects handled" --strict-effects
-check_fail_with_code "$FIXTURES_DIR/alias_carrier_2692/negative/strict.nv" "E_UNDECLARED_TRANSITIVE_EFFECT"
-check_fail_with_code "$FIXTURES_DIR/alias_carrier_2692/nominal/nominal.nv" "E7301"
+alias_dir="$FIXTURES_DIR/alias_carrier_2692"
+check_pass "$alias_dir/leaf/carriers.nv" "alias carrier dependency (no flag)"
+check_pass "$alias_dir/leaf/carriers.nv" "alias carrier dependency (--strict-effects)" --strict-effects
+check_pass "$alias_dir/positive/control.nv" "alias carrier with both effects handled (no flag)"
+check_pass "$alias_dir/positive/control.nv" "alias carrier with both effects handled (--strict-effects)" --strict-effects
+check_exact "$alias_dir/negative/strict.nv" ordinary none
+check_exact "$alias_dir/negative/strict.nv" strict error 10:5 "$effect_code"
+check_exact "$alias_dir/nominal/nominal.nv" ordinary error 12:16 E7301
+check_exact "$alias_dir/nominal/nominal.nv" strict error 12:16 E7301
 
 # No. 2693: the loop binding has the vector element's instantiated row.
 check_pass "$FIXTURES_DIR/neg_2693_vector_loop_row.nv" "vector loop row in warning mode"
