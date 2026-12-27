@@ -555,6 +555,12 @@ does not call a `#coerce` method.
 
 - A **view** method returns a read-only borrow without allocating. The position must accept a read-only value. For example, a `str` can supply a `ro []u8` through `str @bytes()`. To obtain owned bytes, call `s.bytes().clone()`. A position that requires ownership or mutable access rejects a view with `E_READONLY_COERCE`.
 - A **finalize** method moves the result out of a `consume` receiver. For example, passing a `StringBuilder` where `str` is expected calls `@into_str()` and consumes the builder. This applies to arguments, typed bindings, fields, collection elements and returns. The ordinary rules for use after consumption and cleanup apply (D131).
+When `StringBuilder.into_str()` finalizes the builder, it measures the
+unused buffer capacity as `cap() - byte_len()` in bytes. If that capacity is
+strictly greater than 10% of the byte length and at least 1024 bytes, the
+result owns an exact copy of the used bytes. Otherwise the result takes
+ownership of the original buffer. The same rule applies to implicit
+finalization. [D179](decisions/08-runtime.md#current-d179).
 
 ### Conversion to a sum type ([D496](decisions/02-types.md#current-d496))
 
