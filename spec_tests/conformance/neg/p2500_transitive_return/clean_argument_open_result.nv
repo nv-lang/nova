@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
-// D493 §4: an open factory result stays open even when its implementation is visible.
+// D493 §4: a visible factory can satisfy a synchronous argument contract.
+// A migrating boundary and a call through an opaque factory use the result row.
 module p2500_transitive_return.clean_argument_open_result
 
 fn pinned() SameThread -> () {}
@@ -13,7 +14,11 @@ fn take(f fn() forbid SameThread -> ()) -> () { f() }
 fn main() Io -> () {
     // nova:expect E_FIBER_UNSAFE_CALL -- open factory result at the fiber boundary
     supervised { spawn { wrap()() } }
-    // nova:expect E_FIBER_UNSAFE_ARG -- open result passed to a SameThread-forbidden parameter
     take(wrap())
     print("ok")
+}
+
+fn reject_opaque(factory fn() -> fn() -> ()) {
+    // nova:expect E_FIBER_UNSAFE_ARG -- the opaque result does not forbid SameThread
+    take(factory())
 }

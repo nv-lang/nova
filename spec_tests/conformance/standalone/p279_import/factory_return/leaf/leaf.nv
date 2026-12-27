@@ -22,3 +22,10 @@ export fn make(task fn() -> int = zero) -> fn() -> int => || { task() }
 export fn noop() -> () {}
 export fn once(task fn() -> () = noop) -> fn() -> () => || { task() }
 export fn named(task fn() -> ()) -> fn() -> () => || { task() }
+
+// These factories publish the result contract used by the spawn fixtures.
+export fn safe_add(x int) -> fn(int) forbid Exclusive SameThread -> int => |y| x + y
+export fn safe_seven() -> fn() forbid Exclusive SameThread -> int => || 7
+export fn safe_make(task fn() forbid Exclusive SameThread -> int = zero) -> fn() forbid Exclusive SameThread -> int => || { task() }
+export fn safe_once(task fn() forbid Exclusive SameThread -> () = noop) -> fn() forbid Exclusive SameThread -> () => || { task() }
+export fn safe_named(task fn() forbid Exclusive SameThread -> ()) -> fn() forbid Exclusive SameThread -> () => || { task() }

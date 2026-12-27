@@ -1,0 +1,21 @@
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+// D448 rejects both old attempts to hide an effect in a closed pure slot.
+// The D63 runtime companion reaches the same effects through a relay handler.
+module neg.d63_forbid_block_multi_closed_slot_neg
+
+type D63Net effect { fn get() -> int }
+type D63Fs effect { fn read() -> int }
+type D63Db effect { fn query() -> int }
+
+fn d63_read() D63Fs -> int => D63Fs.read()
+fn d63_query() D63Db -> int => D63Db.query()
+fn d63_run(f fn() -> int) -> int => f()
+
+fn reject() -> () {
+    forbid D63Net D63Fs D63Db {
+        // nova:expect E_FN_EFFECT_ROW_MISSING -- the closed slot does not permit D63Fs
+        ro _ = d63_run(d63_read)
+        // nova:expect E_FN_EFFECT_ROW_MISSING -- the closed slot does not permit D63Db
+        ro _ = d63_run(d63_query)
+    }
+}

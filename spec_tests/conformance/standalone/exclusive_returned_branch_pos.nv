@@ -30,7 +30,7 @@ fn excl_use(f fn() forbid Exclusive SameThread -> int) {
     }
 }
 
-fn excl_if(base int, c bool) -> fn() -> int {
+fn excl_if(base int, c bool) -> fn() forbid Exclusive SameThread -> int {
     if c {
         || { base + 1 }
     } else {
@@ -38,7 +38,7 @@ fn excl_if(base int, c bool) -> fn() -> int {
     }
 }
 
-fn excl_else_if(base int, c int) -> fn() -> int {
+fn excl_else_if(base int, c int) -> fn() forbid Exclusive SameThread -> int {
     if c == 0 {
         || { base }
     } else if c == 1 {
@@ -48,7 +48,7 @@ fn excl_else_if(base int, c int) -> fn() -> int {
     }
 }
 
-fn excl_match(base int, c bool) -> fn() -> int => match c {
+fn excl_match(base int, c bool) -> fn() forbid Exclusive SameThread -> int => match c {
     true => || { base }
     false => || { base * 2 }
 }

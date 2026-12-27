@@ -7,9 +7,9 @@ import ./leaf
 fn main() Io -> () {
     supervised {
         spawn {
-            leaf.named(task: leaf.noop)()
-            leaf.once(task: leaf.noop)()
-            print("${leaf.seven()()} ${leaf.make(task: leaf.seven())()} ${leaf.add(2)(5)} ${leaf.make(task: leaf.zero)()}")
+            leaf.safe_named(task: leaf.noop)()
+            leaf.safe_once(task: leaf.noop)()
+            print("${leaf.safe_seven()()} ${leaf.safe_make(task: leaf.safe_seven())()} ${leaf.safe_add(2)(5)} ${leaf.safe_make(task: leaf.zero)()}")
         }
     }
 }

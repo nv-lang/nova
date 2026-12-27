@@ -52,7 +52,7 @@ fn dcm_run(v int) Detach -> () {
     }
 }
 
-fn main() {
+fn main() Detach {
     dcm_run(1)
     dcm_run(0)
     println("DETACH_CONSUME_MATCH_ARM_CAPTURE_OK")

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// The corresponding positive fixture declares the factory result contract.
+module neg.exclusive_returned_ro_param_open_result_neg
+
+type ExclBox { mut v int }
+
+#share
+type ExclShared { mut v int }
+
+fn excl_ro_param(b ExclBox) -> fn() -> int {
+    return || { b.v }
+}
+
+// The frame reads the parameter after the creation (binds a copy from
+// it): still not a touch.
+fn excl_ro_param_read(b ExclBox) -> fn() -> int {
+    ro excl_f = || { b.v }
+    ro excl_ro_first = b.v
+    ro excl_f2 = || { excl_ro_first }
+    return excl_f2
+}
+
+fn excl_shared_param(s ExclShared) -> fn() -> int {
+    return || { s.v }
+}
+
+fn excl_prim_param(p int) -> fn() -> int {
+    return || { p + 1 }
+}
+
+fn main() {
+    ro excl_a = excl_ro_param(ExclBox { v: 1 })
+    ro excl_b = excl_ro_param_read(ExclBox { v: 1 })
+    ro excl_s = excl_shared_param(ExclShared { v: 1 })
+    ro excl_p = excl_prim_param(2)
+    supervised {
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+            ro a = excl_a()
+            // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+            ro b = excl_b()
+            print("ro-param:${a}${b}")
+            print(" read-after:1")
+            // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+            print(" share:${excl_s()}")
+            // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+            println(" prim:${excl_p()}")
+        }
+    }
+}

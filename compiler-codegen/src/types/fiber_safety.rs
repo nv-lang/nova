@@ -5525,12 +5525,35 @@ impl<'a> Collector<'a> {
 // The judge
 // ============================================================================
 
-/// What a named fn returns, judged on its own frame: the row of the
-/// closure it returns is known, or it is not.
+/// Marker requirements of all possible returns of a factory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RetVerdict {
     Known(Marks),
+    Bounded(Marks),
     Unknown,
+}
+
+impl RetVerdict {
+    fn row(self) -> Option<Row> {
+        match self {
+            Self::Known(marked) => Some(Row::Exact { marked }),
+            Self::Bounded(possible) => {
+                let missing: Vec<_> = markers().iter().copied().filter(|name| match *name {
+                    "Exclusive" => possible.exclusive,
+                    "SameThread" => possible.same_thread,
+                    "MainThread" => possible.main_thread,
+                    _ => true,
+                }).collect();
+                Some(Row::Slot {
+                    proven: missing.is_empty(),
+                    missing,
+                    what: "the possible returns of a visible factory".to_string(),
+                    param: None,
+                })
+            }
+            Self::Unknown => None,
+        }
+    }
 }
 
 /// One item of the module, collected: what a judge reads.
@@ -5563,11 +5586,14 @@ struct JudgeCtx<'a> {
     all: &'a [Collected<'a>],
     /// A named fn's declaration, by address, to its collected frame.
     frame_of: HashMap<usize, usize>,
-    verdicts: std::cell::RefCell<HashMap<usize, RetVerdict>>,
+    verdicts: std::cell::RefCell<HashMap<(usize, bool), RetVerdict>>,
     judging: std::cell::RefCell<Vec<usize>>,
 }
 
 struct Judge<'a> {
+    /// Only a synchronous parameter check can inspect a visible factory body.
+    /// Boundary checks always read the declared result slot (D493, No. 2719).
+    inspect_factory_bodies: bool,
     /// Actual callable arguments indexed by declaration, local to this invocation.
     actuals: HashMap<usize, Row>,
     instance: owner::Instance,
@@ -5585,6 +5611,8 @@ struct Judge<'a> {
 fn worst_of(vs: impl IntoIterator<Item = RetVerdict>) -> RetVerdict {
     vs.into_iter().fold(RetVerdict::Known(Marks::default()), |a, b| match (a, b) {
         (RetVerdict::Known(x), RetVerdict::Known(y)) => RetVerdict::Known(x.union(y)),
+        (RetVerdict::Bounded(x), RetVerdict::Bounded(y) | RetVerdict::Known(y))
+        | (RetVerdict::Known(x), RetVerdict::Bounded(y)) => RetVerdict::Bounded(x.union(y)),
         _ => RetVerdict::Unknown,
     })
 }
@@ -5628,6 +5656,9 @@ impl<'a> Judge<'a> {
     }
 
     fn decl_at(&self, name: &str, pos: usize) -> Option<usize> {
+        if self.inspect_factory_bodies {
+            return owner::binding(self.f, name, pos);
+        }
         let mut best: Option<usize> = None;
         for (i, d) in self.f.decls.iter().enumerate() {
             if d.name == name && d.span.end <= pos {
@@ -6203,25 +6234,32 @@ impl<'a> Judge<'a> {
             ExprKind::Try(inner) | ExprKind::RefArg(inner) => self.row_of_expr(inner, depth + 1),
             ExprKind::Call { func, args, trailing } => {
                 let picked = self.callee_decl(func, None);
-                // A declared factory result is a slot (D493). Its contract
-                // governs reads even when the body returns a known function.
-                if let Some(row) = picked.and_then(|fd| {
+                let declared = picked.and_then(|fd| {
                     let ret = fd.return_type.as_ref()?;
                     slot_of_type(ret, self.cx.type_decls, &fd.generics, "a factory result")
-                }) {
+                });
+                if let Some(row) = declared {
+                    if self.inspect_factory_bodies {
+                        if let Some(fd) = self.cx.targets.get(&func.id) {
+                            let verdict = self.instantiated_return(fd, args, trailing.is_some(), depth)
+                                .unwrap_or_else(|| self.verdict_of(fd));
+                            if let Some(inferred) = verdict.row() {
+                                return Some(inferred);
+                            }
+                        }
+                    }
                     return Some(row);
                 }
                 if let Some(fd) = self.cx.targets.get(&func.id) {
                     if let Some(verdict) = self.instantiated_return(fd, args, trailing.is_some(), depth) {
-                        if let RetVerdict::Known(marked) = verdict {
-                            return Some(Row::Exact { marked });
+                        if let Some(inferred) = verdict.row() {
+                            return Some(inferred);
                         }
                         return self.resolved_fn_slot(e, "an unknown factory result");
                     }
                 }
-                match self.verdict_of_call(func, picked) {
-                    RetVerdict::Known(marked) => return Some(Row::Exact { marked }),
-                    RetVerdict::Unknown => {}
+                if let Some(inferred) = self.verdict_of_call(func, picked).row() {
+                    return Some(inferred);
                 }
                 // A callable parameter or field is opaque. Only the result
                 // row constrains what comes out, never the factory's own row.
@@ -6479,7 +6517,7 @@ fn instantiated_return(
 
 fn verdict_of(&self, fd: &'a FnDecl) -> RetVerdict {
     let key = std::ptr::from_ref(fd) as usize;
-    if let Some(v) = self.cx.verdicts.borrow().get(&key) {
+    if let Some(v) = self.cx.verdicts.borrow().get(&(key, self.inspect_factory_bodies)) {
         return *v;
     }
     let Some(ci) = self.cx.frame_of.get(&key).copied() else { return RetVerdict::Unknown };
@@ -6490,7 +6528,7 @@ fn verdict_of(&self, fd: &'a FnDecl) -> RetVerdict {
     self.cx.judging.borrow_mut().push(key);
     let v = self.for_frame(ci).returned_row();
     self.cx.judging.borrow_mut().pop();
-    self.cx.verdicts.borrow_mut().insert(key, v);
+    self.cx.verdicts.borrow_mut().insert((key, self.inspect_factory_bodies), v);
     v
 }
 
@@ -6517,6 +6555,7 @@ fn verdict_of_call(&self, func: &Expr, picked: Option<&'a FnDecl>) -> RetVerdict
 
 fn for_frame(&self, ci: usize) -> Judge<'a> {
     Judge {
+        inspect_factory_bodies: self.inspect_factory_bodies,
         actuals: HashMap::new(),
         instance: owner::Instance::unbound(ci),
         f: &self.cx.all[ci].frame,
@@ -6540,6 +6579,9 @@ fn returned_row(&self) -> RetVerdict {
     // are.
     worst_of(self.f.returns.iter().filter(|e| !is_branching(e)).map(|e| match self.row_of_expr(e, 0) {
         Some(Row::Exact { marked }) => RetVerdict::Known(marked),
+        Some(Row::Slot { missing, .. }) if self.inspect_factory_bodies => {
+            RetVerdict::Bounded(Marks::from_names(&missing))
+        }
         _ => RetVerdict::Unknown,
     }))
 }
@@ -6781,10 +6823,28 @@ fn returned_row(&self) -> RetVerdict {
         }
     }
 
+    /// An actual may be inspected when the receiving parameter is only used
+    /// as a direct, synchronous callee. Escaping or forwarding the parameter
+    /// can let another frame use its declared contract at a fiber boundary.
+    fn synchronous_parameter(&self, fd: &'a FnDecl, index: usize) -> bool {
+        if fd.is_external || fd.blocking_attr || owner::dedicated(fd) || fd.params[index].is_mut {
+            return false;
+        }
+        let Some(&frame) = self.cx.frame_of.get(&(std::ptr::from_ref(fd) as usize)) else {
+            return false;
+        };
+        let frame = &self.cx.all[frame].frame;
+        let name = &fd.params[index].name;
+        frame.uses.iter().filter(|u| {
+            &u.name == name && owner::binding(frame, name, u.span.start) == Some(index)
+        }).all(|u| u.role == Role::Call && u.depth == 0 && u.boundary.is_none())
+    }
+
     /// Check each written argument against its parameter's marker contract.
-    fn check_contract(&mut self, func: &Expr, args: &[crate::ast::CallArg], trailing_fn: Option<Span>) {
+    fn check_contract(&mut self, func: &Expr, args: &[crate::ast::CallArg], trailing_fn: Option<Span>, crosses_boundary: bool) {
         let argc = args.len() + usize::from(trailing_fn.is_some());
         let Some(fd) = self.callee_decl(func, Some(argc)) else { return };
+        let synchronous_call = !crosses_boundary && self.cx.targets.contains_key(&func.id);
         for (pos, arg) in args.iter().enumerate() {
             let Some(index) = Self::parameter_index(fd, pos, arg) else { continue };
             let Some(p) = fd.params.get(index) else { continue };
@@ -6794,7 +6854,15 @@ fn returned_row(&self) -> RetVerdict {
                 fn_row_of_type(&p.ty, self.cx.type_decls, &fd.generics, String::new(), None)
             {
                 if missing.len() == markers().len() { continue; }
-                let row = self.row_of_expr(a, 0);
+                let row = if synchronous_call && self.synchronous_parameter(fd, index) {
+                    let mut synchronous = self.for_frame(self.instance.frame);
+                    synchronous.inspect_factory_bodies = true;
+                    synchronous.instance = self.instance.clone();
+                    synchronous.actuals = self.actuals.clone();
+                    synchronous.row_of_expr(a, 0)
+                } else {
+                    self.row_of_expr(a, 0)
+                };
                 let target = format!(
                     "`{}`'s parameter `{}` (row `{}`)",
                     fd.name,
@@ -7185,7 +7253,7 @@ fn returned_row(&self) -> RetVerdict {
                         }
                     }
                     if let ExprKind::Call { args, .. } = &call.kind {
-                        self.check_contract(func, args, *trailing_fn);
+                        self.check_contract(func, args, *trailing_fn, bd.or(offload).is_some());
                     }
                     self.check_handler_arguments(func, call);
                 }
@@ -7557,6 +7625,7 @@ pub fn check_exclusive(
     for (ci, (fd, forbids)) in forbids_of.iter().enumerate() {
         check_forbid_names(*fd, forbids, &known, errors);
         let mut judge = Judge {
+            inspect_factory_bodies: false,
             actuals: HashMap::new(),
             instance: owner::Instance::unbound(ci),
             f: &collected[ci].frame,

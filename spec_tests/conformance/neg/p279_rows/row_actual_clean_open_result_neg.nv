@@ -1,0 +1,17 @@
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module p279_rows.row_actual_clean_open_result_neg
+
+fn clean() -> () {}
+fn make() -> fn() -> () => clean
+fn invoke(task fn() -> ()) -> () { task() }
+fn relay(task fn() -> ()) -> () { invoke(task) }
+
+fn main() Io -> () {
+    ro task = make()
+    supervised {
+        spawn { relay(clean) }
+        // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+        spawn { task() }
+    }
+    print("ok")
+}

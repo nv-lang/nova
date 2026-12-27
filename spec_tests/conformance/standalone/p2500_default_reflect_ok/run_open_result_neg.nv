@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+// The default still reads an open factory result even when its body is pure.
+module p2500_default_reflect_ok.run_open_result_neg
+
+import ./leaf
+
+fn wrap2500(task fn() -> () = leaf.good2500()) -> () { task() }
+fn wrapc2500(task fn() -> () = || { leaf.clean2500() }) -> () { task() }
+
+fn main() Io {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- the factory result has no marker prohibition
+        spawn { wrap2500() }
+        spawn { wrapc2500() }
+        spawn { wrap2500(task: leaf.clean2500) }
+        spawn { wrapc2500(task: leaf.clean2500) }
+    }
+    print("ok")
+}

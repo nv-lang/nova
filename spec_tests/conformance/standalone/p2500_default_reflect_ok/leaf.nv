@@ -4,3 +4,5 @@ module p2500_default_reflect_ok.leaf
 
 export fn clean2500() -> () {}
 export fn good2500() -> fn() -> () { return clean2500 }
+
+export fn safe2500() -> fn() forbid Exclusive SameThread -> () { return clean2500 }

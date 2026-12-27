@@ -2,7 +2,7 @@
 module p279_rows.row_actual_clean
 
 fn clean() -> () {}
-fn make() -> fn() -> () => clean
+fn make() -> fn() forbid Exclusive SameThread -> () => clean
 fn invoke(task fn() -> ()) -> () { task() }
 fn relay(task fn() -> ()) -> () { invoke(task) }
 
