@@ -70,7 +70,7 @@ pub enum Ty {
     Named { name: String, args: Vec<Ty> },
     Array(Box<Ty>),
     Readonly(Box<Ty>),
-    Func { params: Vec<Ty>, ret: Box<Ty> },
+    Func { params: Vec<Ty>, ret: Box<Ty>, param_mut: Vec<bool> },
 }
 
 impl Ty {
@@ -88,8 +88,9 @@ impl Ty {
             },
             ResolvedType::Array(inner) => Ty::Array(Box::new(Ty::from_resolved(inner))),
             ResolvedType::Readonly(inner) => Ty::Readonly(Box::new(Ty::from_resolved(inner))),
-            ResolvedType::Func { params, ret, effects, param_isolation, return_isolated, .. } if effects.is_empty() && !crate::ast::ParamIsolation::has_declared_contract(param_isolation)
+            ResolvedType::Func { params, ret, param_mut, effects, param_isolation, return_isolated, .. } if effects.is_empty() && !crate::ast::ParamIsolation::has_declared_contract(param_isolation)
                 && !return_isolated => Ty::Func {
+                param_mut: param_mut.clone(),
                 params: params.iter().map(Ty::from_resolved).collect(),
                 ret: Box::new(Ty::from_resolved(ret)),
             },
@@ -362,9 +363,9 @@ impl Solver {
             }
             (Ty::Array(i1), Ty::Array(i2)) | (Ty::Readonly(i1), Ty::Readonly(i2)) => self.unify(i1, i2),
             (
-                Ty::Func { params: p1, ret: r1 },
-                Ty::Func { params: p2, ret: r2 },
-            ) if p1.len() == p2.len() => {
+                Ty::Func { params: p1, ret: r1, param_mut: m1 },
+                Ty::Func { params: p2, ret: r2, param_mut: m2 },
+            ) if p1.len() == p2.len() && m1 == m2 => {
                 for (x, y) in p1.iter().zip(p2.iter()) {
                     self.unify(x, y)?;
                 }
@@ -384,7 +385,7 @@ impl Solver {
             Ty::Tuple(items) => items.iter().any(|t| Self::occurs(v, t)),
             Ty::Named { args, .. } => args.iter().any(|t| Self::occurs(v, t)),
             Ty::Array(inner) | Ty::Readonly(inner) => Self::occurs(v, inner),
-            Ty::Func { params, ret } => {
+            Ty::Func { params, ret, .. } => {
                 params.iter().any(|t| Self::occurs(v, t)) || Self::occurs(v, ret)
             }
         }
@@ -418,7 +419,8 @@ impl Solver {
             },
             Ty::Array(inner) => Ty::Array(Box::new(self.resolve_depth(inner, depth))),
             Ty::Readonly(inner) => Ty::Readonly(Box::new(self.resolve_depth(inner, depth))),
-            Ty::Func { params, ret } => Ty::Func {
+            Ty::Func { params, ret, param_mut } => Ty::Func {
+                param_mut: param_mut.clone(),
                 params: params.iter().map(|t| self.resolve_depth(t, depth)).collect(),
                 ret: Box::new(self.resolve_depth(ret, depth)),
             },
@@ -449,12 +451,12 @@ impl Solver {
             Ty::Readonly(inner) => self
                 .as_concrete_leaf(inner)
                 .map(|i| ResolvedType::Readonly(Box::new(i))),
-            Ty::Func { params, ret } => {
+            Ty::Func { params, ret, param_mut } => {
                 let params: Option<Vec<ResolvedType>> =
                     params.iter().map(|t| self.as_concrete_leaf(t)).collect();
                 let ret = self.as_concrete_leaf(ret)?;
                 params.map(|params| ResolvedType::Func {
-                    param_mut: vec![],
+                    param_mut: param_mut.clone(),
                     param_isolation: Vec::new(),
                     return_isolated: false,
                     params,
@@ -610,6 +612,27 @@ mod tests {
 
     fn scalar(width: u8, signed: bool, wide_default: bool) -> ResolvedType {
         ResolvedType::Scalar { width, signed, wide_default }
+    }
+
+    #[test]
+    fn resolving_a_callback_carrier_preserves_mutable_slots() {
+        let callback = |param_mut| ResolvedType::Func {
+            params: vec![ResolvedType::Bool, ResolvedType::Bool],
+            ret: Box::new(ResolvedType::Unit),
+            param_mut,
+            param_isolation: vec![],
+            return_isolated: false,
+            effects: vec![],
+            forbid: vec![],
+        };
+        let param = Ty::Var(TypeVar(0));
+        for signature in [callback(vec![]), callback(vec![true])] {
+            let got = resolve_return(&param, &Ty::from_resolved(&signature), &param).unwrap();
+            assert_eq!(got, signature);
+        }
+        let plain = Ty::from_resolved(&callback(vec![]));
+        let mutable = Ty::from_resolved(&callback(vec![true]));
+        assert!(Solver::new().unify(&plain, &mutable).is_err());
     }
 
     #[test]

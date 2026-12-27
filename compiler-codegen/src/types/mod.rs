@@ -234,6 +234,15 @@ pub enum ResolvedType {
 }
 
 impl ResolvedType {
+    // Omitted positions are readonly. Use the same representation for a
+    // parsed signature, an inferred closure, and a solver-produced callback.
+    fn normalize_param_mut(mut modes: Vec<bool>) -> Vec<bool> {
+        while modes.last() == Some(&false) {
+            modes.pop();
+        }
+        modes
+    }
+
     pub(crate) fn restore_param_mut(ty: TypeRef, modes: &[bool], index: usize, span: Span) -> TypeRef {
         if modes.get(index) == Some(&true) {
             TypeRef::Mut(Box::new(ty), span)
@@ -341,7 +350,8 @@ impl ResolvedType {
             TypeRef::Func {
                 params, return_type, effects, forbid, param_isolation, return_isolated, ..
             } => R::Func {
-                param_mut: params.iter().map(|p| matches!(p, TypeRef::Mut(..))).collect(),
+                param_mut: Self::normalize_param_mut(
+                    params.iter().map(|p| matches!(p, TypeRef::Mut(..))).collect()),
                 param_isolation: param_isolation.clone(),
                 return_isolated: *return_isolated,
                 params: params.iter().map(resolve).collect(),
@@ -16912,7 +16922,8 @@ impl<'a> TypeCheckCtx<'a> {
                     self.resolved_types_buf.borrow_mut().insert(
                         e.id,
                         ResolvedType::Func {
-                            param_mut: sb.params.iter().map(|p| p.is_mut).collect(),
+                            param_mut: ResolvedType::normalize_param_mut(
+                                sb.params.iter().map(|p| p.is_mut).collect()),
                             param_isolation: crate::ast::ParamIsolation::for_signature(&sb.params),
                             return_isolated: sb.return_isolated,
                             params: params_rt,
@@ -18868,9 +18879,10 @@ impl<'a> TypeCheckCtx<'a> {
             }
             R::Array(inner) => Ty::Array(Box::new(Self::ty_from_resolved_vars(inner, vars))),
             R::Readonly(inner) => Ty::Readonly(Box::new(Self::ty_from_resolved_vars(inner, vars))),
-            R::Func { params, ret, effects, param_isolation, return_isolated, .. }
+            R::Func { params, ret, param_mut, effects, param_isolation, return_isolated, .. }
                 if effects.is_empty() && !crate::ast::ParamIsolation::has_declared_contract(param_isolation)
                     && !return_isolated => Ty::Func {
+                param_mut: param_mut.clone(),
                 params: params.iter().map(|p| Self::ty_from_resolved_vars(p, vars)).collect(),
                 ret: Box::new(Self::ty_from_resolved_vars(ret, vars)),
             },
@@ -34843,7 +34855,8 @@ impl<'a> TypeCheckCtx<'a> {
             channel
                 .as_ref()
                 .map_or(true, |(s, _)| *s == ResolvedType::from_type_ref(&out)),
-            "Ф.4c: resolve_return diverged from build_recv_subst binding"
+            "Ф.4c: resolve_return diverged from build_recv_subst binding for {method}: solver={channel:?}, structural={:?}",
+            ResolvedType::from_type_ref(&out)
         );
         // [M-196.5-node-substs] Same channel/solver as the debug_assert above — write
         // node_substs ONLY when the return independently agrees with legacy `out` (mirrors
