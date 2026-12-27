@@ -16102,43 +16102,27 @@ impl<'a> TypeCheckCtx<'a> {
                                 e.span,
                             ));
                         }
-                        // Item 42 (split_index): scalar index READ `x[i]` on a KNOWN
-                        // user type that declares NO `index` overload at all passed
-                        // the checker and fell through to codegen, which stopped with
-                        // INTERNAL-PANIC `[E_CODEGEN_TYPE_UNKNOWN] Index element type
-                        // unknown for obj_ty="NovaValue_SplitIter"` — at the GENERATED
-                        // expression, with no source span (measured on the released
-                        // 0.1.0: `ro parts = text.split(","); ro first = parts[0]`).
-                        // Per D238 `a[key]` desugars to `a.@index(key)`; the builtin
-                        // doors (`[]T`/`[N]T` structural, `str` above, raw pointer
-                        // №367 above) are each handled on their own path, so a type
-                        // with zero `index` overloads has NOTHING to call and the
-                        // honest refusal belongs here, with a span — the same
-                        // check-in-the-checker placement Plan 284 chose for
-                        // E_SLICE_ROLE_UNSATISFIED ("a codegen-side error carries no
-                        // span"). Judge by SIGNATURE, the №1022 convention: fire only
-                        // when the method table knows the type at all (`known`),
-                        // so builtin/foreign types invisible to this table keep the
-                        // legacy path; and only on the READ form — an assignment
-                        // target goes through MutIndex/D240 on its own door.
+                        // D238 (#2685): a concrete record is known even if it
+                        // has no entry in the method table. Keep structural
+                        // arrays, pointers and unresolved generic receivers on
+                        // their own paths.
                         if !is_assign_target_top {
-                            if let Some(tname) = Self::typeref_named_base(&obj_tr) {
-                                // Skip the scope-alias names the `[]T` extension door
-                                // mints (`scope["@"]` stores "[]int" as a Named), the
-                                // `str` door above (would double-fire), and bare
-                                // generic params (`Named{T}` in a generic body — their
-                                // instantiations may implement `Index`).
-                                let named_slice_alias = matches!(&obj_tr,
-                                    TypeRef::Named { path, .. }
-                                        if path.len() == 1 && path[0].starts_with("[]"));
-                                if !named_slice_alias
+                            let receiver = self.method_receiver_identity(
+                                obj_tr.strip_modifiers(), "index",
+                            );
+                            if let TypeRef::Named { path, span, .. } = &receiver {
+                                let tname = path.last().map(String::as_str).unwrap_or_default();
+                                if !tname.starts_with("[]")
                                     && tname != "str"
                                     && !gs.contains_key(tname)
+                                    && array_elem_type(&receiver).is_none()
                                 {
-                                    let (known, has_index, _takes_range, _answers_end) =
-                                        self.t_slice_role_by_signature(tname);
-                                    if known && !has_index {
-                                        errors.push(Diagnostic::new(
+                                    let _decl = self.enter_receiver_decl_ty(Some(&receiver));
+                                    let (known, has_index, ..) = self.t_slice_role_by_signature(tname);
+                                    let is_record = self.type_decl_at_ref(tname, *span)
+                                        .is_some_and(|td| matches!(td.kind, TypeDeclKind::Record(_)));
+                                    if !has_index && (known || is_record) {
+                                        let message = if known {
                                             format!(
                                                 "[E_NO_INDEX_IMPL] `{tname}` does not implement \
                                                  `Index[int, V]` — `x[i]` desugars to \
@@ -16148,9 +16132,15 @@ impl<'a> TypeCheckCtx<'a> {
                                                  consumed by iteration, not by index: use \
                                                  `for part in text.split(sep)` (and push to a \
                                                  list if you need indexed access afterwards)."
-                                            ),
-                                            e.span,
-                                        ));
+                                            )
+                                        } else {
+                                            format!(
+                                                "[E_NO_INDEX_IMPL] `{}` declares no `@index` \
+                                                 overload for bracket reads (D238).",
+                                                typeref_display(&receiver),
+                                            )
+                                        };
+                                        errors.push(Diagnostic::new(message, e.span));
                                     }
                                 }
                             }
@@ -16951,6 +16941,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             ExprKind::ParallelFor { pattern, iter, body, elem_type } => {
                 self.f1_expr(iter, gs, scope, errors);
+                self.check_runtime_iteration_source(iter, gs, scope, errors);
                 if let Some(ann) = elem_type {
                     self.f1_check_for_elem(iter, ann, gs, scope, errors);
                 }
@@ -16969,6 +16960,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             ExprKind::For { pattern, iter, body, elem_type, iter_consume, .. } => {
                 self.f1_expr(iter, gs, scope, errors);
+                self.check_runtime_iteration_source(iter, gs, scope, errors);
                 // Plan 87 Ф.3: явная аннотация типа элемента — checked
                 // assertion против фактического типа элемента итератора.
                 if let Some(ann) = elem_type {
@@ -18450,6 +18442,60 @@ impl<'a> TypeCheckCtx<'a> {
                 self.f1_block(body, gs, scope, errors);
                 restore_scope_entries(scope, saved);
             }
+        }
+    }
+
+    /// D58 (#2684): static descriptor loops have already been expanded.
+    /// Check the type of the remaining runtime source, including ordinary
+    /// instance fields named `fields`.
+    fn check_runtime_iteration_source(
+        &self,
+        iter: &Expr,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let Some(ty) = self.infer_expr_type(iter, scope) else {
+            return;
+        };
+        let ty = ty.strip_modifiers();
+        let resolved = self.spell_through_aliases_in(ty, Some(ty.span().file_id));
+        let TypeRef::Named { path, span, .. } = &resolved else {
+            return;
+        };
+        let Some(name) = path.last().map(String::as_str) else {
+            return;
+        };
+        if gs.contains_key(name) || array_elem_type(&resolved).is_some() {
+            return;
+        }
+        let known = is_bare_scalar_primitive_name(name)
+            || self.type_decl_at_ref(name, *span).is_some_and(|td| {
+                matches!(td.kind, TypeDeclKind::Record(_) | TypeDeclKind::NamedTuple(_))
+            });
+        if !known {
+            return;
+        }
+        let has_iteration_method = ["next", "iter"].into_iter().any(|method| {
+            let receiver = self.method_receiver_identity(ty, method);
+            let _decl = self.enter_receiver_decl_ty(Some(&receiver));
+            Self::typeref_named_base(&receiver)
+                .and_then(|name| self.method_overloads(name, method))
+                .is_some_and(|methods| methods.iter().any(|decl| {
+                    decl.receiver.as_ref().is_some_and(|recv| {
+                        matches!(recv.kind, ReceiverKind::Instance)
+                    }) && decl.params.is_empty()
+                }))
+        });
+        if !has_iteration_method {
+            errors.push(Diagnostic::new(
+                format!(
+                    "[E_FOR_SOURCE_NOT_ITERABLE] `{}` has no runtime iteration method \
+                     `@iter()` or `@next()` (D58).",
+                    typeref_display(ty),
+                ),
+                iter.span,
+            ));
         }
     }
 

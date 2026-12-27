@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_NO_INDEX_IMPL
+module neg.reg2685_record_index
+
+type Task { count int }
+type Box[T] { item T }
+
+fn box() -> Box[int] => { item: 8 }
+
+fn main() Io -> () {
+    ro task = Task { count: 7 }
+    // nova:expect E_NO_INDEX_IMPL -- A plain record has no index getter.
+    println(task[0])
+    // nova:expect E_NO_INDEX_IMPL -- The same rule applies to specialized call results.
+    println(box()[0])
+}

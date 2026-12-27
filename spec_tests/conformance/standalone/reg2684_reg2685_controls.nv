@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT fields
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 8
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 9
+// EXPECT_STDOUT value
+// EXPECT_STDOUT 10
+// EXPECT_STDOUT 11
+module standalone.reg2684_reg2685_controls
+
+type Task { fields []int }
+type Indexed { value int }
+type Dictionary { entry str }
+fn fields(task Task) -> []int => task.fields
+fn Indexed @index(key int) -> int => @value + key
+
+fn Dictionary @index(key str) -> str => if key == "key" { @entry } else { "" }
+
+fn main() Io -> () {
+    ro task = Task { fields: [7, 8] }
+    for f in Task.fields { println(f.name) }
+    for f in task.type.fields { println(task[f][0]) }
+    for item in task.fields { if item == 8 { println(item) } }
+    for item in fields(task) { if item == 7 { println(item) } }
+    ro table = Indexed { value: 8 }
+    println(table[1])
+    ro dictionary = Dictionary { entry: "value" }
+    println(dictionary["key"])
+    mut items = [0]
+    items[0] = 10
+    println(items[0])
+    ro range = 11..12
+    for item in range { println(item) }
+}
