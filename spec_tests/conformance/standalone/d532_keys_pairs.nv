@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT keys-ok
+module standalone.d532_keys_pairs
+
+#attr(variant)
+type Badge {
+    wire str
+    code int = 1
+    hidden bool = false
+}
+
+type Event enum
+    | #badge(wire: "23") First
+    | #badge(code: 12, wire: "3") Second(str)
+    | #badge(code: 12, wire: "23") Third
+type Mirror alias Event
+type Other enum Left | Right
+fn validate[T](sample T) -> int {
+    T.variants.require_unique { |v| v.name }
+    1
+}
+fn main() Io {
+    Event.variants.require_unique { |v| (v.badge.code, v.badge.wire) }
+    Mirror.variants.require_unique { |v|
+        ro row = v.badge
+        (row.code, row.wire)
+    }
+    Other.variants.require_unique { |v| v.value }
+    println(validate(First))
+    println(validate(Left))
+    println("keys-ok")
+}

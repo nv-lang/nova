@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT keys-ok
+module standalone.d532_keys_generic
+
+type State[T] enum Waiting | Result(T)
+type Bucket { value int }
+type Report { variants Bucket }
+fn Bucket @require_unique(project fn(int) -> int) -> int => project(@value)
+fn main() Io {
+    State[int].variants.require_unique { |v| v.name }
+    State[str].variants.require_unique { |v| v.name }
+    ro report = Report { variants: Bucket { value: 3 } }
+    ro result = report.variants.require_unique { |value| value + 1 }
+    if result == 4 { println("keys-ok") }
+}

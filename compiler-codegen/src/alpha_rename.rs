@@ -793,23 +793,8 @@ impl<'t> Renamer<'t> {
     }
 
     fn check_pack_unique(&mut self, expr: &Expr, eval: &PackKeyEvaluator<'_>) -> bool {
-        use crate::const_fn_eval::ConstValue;
+        use crate::const_fn_eval::key_type;
         use crate::diag::Diagnostic;
-
-        fn key_type(value: &ConstValue) -> Option<String> {
-            match value {
-                ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Char(_) | ConstValue::Str(_) => {
-                    Some(value.type_name().into())
-                }
-                ConstValue::Variant(name, args) if args.is_empty() && name.starts_with('@') => {
-                    Some(name.rsplit_once(':')?.0.to_owned())
-                }
-                ConstValue::Tuple(values) => Some(format!(
-                    "({})", values.iter().map(key_type).collect::<Option<Vec<_>>>()?.join(","),
-                )),
-                _ => None,
-            }
-        }
 
         let ExprKind::Call { func, args, trailing } = &expr.kind else { return false };
         let ExprKind::Member { obj, name } = &func.kind else { return false };

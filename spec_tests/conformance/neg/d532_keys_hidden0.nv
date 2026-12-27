@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PACK_KEY_DUPLICATE
+module neg.d532_keys_hidden0
+
+#attr(variant)
+type Badge {
+    wire str
+    code int = 1
+    hidden bool = false
+}
+
+type State enum
+    | #badge(wire: "active", hidden: true) Internal
+    // nova:expect E_PACK_KEY_DUPLICATE -- Hidden and visible entries share a key before filtering.
+    | #badge(wire: "active", code: 1) Active
+fn main() {
+    State.variants.require_unique { |v| (v.badge.code, v.badge.wire) }
+}

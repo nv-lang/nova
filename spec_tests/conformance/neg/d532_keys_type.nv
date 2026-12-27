@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PACK_KEY_TYPE
+module neg.d532_keys_type
+
+type State enum
+    | Open
+    // nova:expect E_PACK_KEY_TYPE -- Each position has to yield the same key type.
+    | Closed
+fn main() {
+    State.variants.require_unique { |v| if v.name == "Open" { 1 } else { "closed" } }
+}

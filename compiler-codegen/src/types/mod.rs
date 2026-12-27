@@ -28898,6 +28898,26 @@ impl<'a> TypeCheckCtx<'a> {
         certain.then(|| typeref_display(found))
     }
 
+    fn register_key_variants(&self, ev: &mut crate::const_fn_eval::StaticEvaluator, file: crate::diag::FileId) {
+        let at = Span::with_file(0, 0, file);
+        let _file = self.enter_file(at.file_id);
+        let local_names = self.file_local_types.values().flat_map(|types| types.keys())
+            .chain(self.attr_type_aliases.get(&at.file_id).into_iter().flat_map(|aliases| aliases.keys()))
+            .collect::<HashSet<_>>();
+        for name in local_names {
+            if self.has_visible_module_value(name, at) { continue; }
+            if let Some(decl) = self.attribute_type_at(name, at) {
+                if let TypeDeclKind::Sum(variants) = &decl.kind {
+                    for variant in variants {
+                        if decl.generics.is_empty() && matches!(variant.kind, SumVariantKind::Unit) {
+                            ev.add_pack_variant(at, vec![name.clone(), variant.name.clone()], decl.span);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn specialize_static_pack_bodies(
         &self,
         module: &Module,
@@ -28932,23 +28952,7 @@ impl<'a> TypeCheckCtx<'a> {
                 ev
             });
             if key_files.borrow_mut().insert(expr.span.file_id) {
-                let at = Span::with_file(0, 0, expr.span.file_id);
-                let _file = self.enter_file(at.file_id);
-                let local_names = self.file_local_types.values().flat_map(|types| types.keys())
-                    .chain(self.attr_type_aliases.get(&at.file_id).into_iter().flat_map(|aliases| aliases.keys()))
-                    .collect::<HashSet<_>>();
-                for name in local_names {
-                    if self.has_visible_module_value(name, at) { continue; }
-                    if let Some(decl) = self.attribute_type_at(name, at) {
-                        if let TypeDeclKind::Sum(variants) = &decl.kind {
-                            for variant in variants {
-                                if decl.generics.is_empty() && matches!(variant.kind, SumVariantKind::Unit) {
-                                    ev.add_pack_variant(at, vec![name.clone(), variant.name.clone()], decl.span);
-                                }
-                            }
-                        }
-                    }
-                }
+                self.register_key_variants(ev, expr.span.file_id);
             }
             ev.eval_pack_key(expr, runtime_params)
         };

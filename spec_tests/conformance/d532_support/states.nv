@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module spec_tests.conformance.d532_support.states
+
+export type PublicState enum Waiting | Ready
+type LocalState enum Local
+
+fn verify_owner() {
+    LocalState.variants.require_unique { |v| v.name }
+}

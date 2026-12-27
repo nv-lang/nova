@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PACK_KEY_NOT_STATIC
+module neg.d532_keys_dynamic
+
+type State enum
+    // nova:expect E_PACK_KEY_NOT_STATIC -- A singleton still needs a static key.
+    | Ready
+fn verify(key str) {
+    State.variants.require_unique { |v| key }
+}
+fn main() { verify("dynamic") }

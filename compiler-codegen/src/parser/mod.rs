@@ -11912,6 +11912,12 @@ impl Parser {
                         let TokenKind::Ident(next_name) = &self.peek_at(1).kind else {
                             break;
                         };
+                        // Leave the final operation to the ordinary method-block parser.
+                        if next_name == "require_unique" && path.last().is_some_and(|s| s == "variants")
+                            && matches!(self.peek_at(2).kind, TokenKind::LBrace)
+                        {
+                            break;
+                        }
                         let next_upper = next_name
                             .chars()
                             .next()

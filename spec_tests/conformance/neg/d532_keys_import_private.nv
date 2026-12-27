@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_VARIANT_ITERATION_SOURCE
+module neg.d532_keys_import_private
+
+import spec_tests.conformance.d532_support.states.{LocalState}
+
+fn main() {
+    // nova:expect E_VARIANT_ITERATION_SOURCE -- The importing module cannot traverse this sum.
+    LocalState.variants.require_unique { |v| v.name }
+}

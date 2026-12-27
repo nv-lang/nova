@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_VARIANT_DESCRIPTOR_SCOPE
+module neg.d532_keys_nested
+
+type State enum Ready
+fn main() {
+    if true {
+        // nova:expect E_VARIANT_DESCRIPTOR_SCOPE -- The check belongs at function top level.
+        State.variants.require_unique { |v| v.name }
+    }
+}

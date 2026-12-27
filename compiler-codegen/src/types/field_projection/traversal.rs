@@ -158,12 +158,22 @@ pub(crate) fn lower(module: &mut Module) -> Result<bool, Vec<Diagnostic>> {
         errors: vec![],
         uses: Vec::new(),
         closure_depth: 0,
+        key_sites: Default::default(),
+        template_check: true,
         templates,
         instances: HashMap::new(),
         pending: vec![],
         subst: HashMap::new(),
         serial: 0,
     };
+    for item in &snapshot.items {
+        if let Item::Fn(template) = item {
+            if template_spans.contains(&template.span) {
+                item_walk(&mut pass, &mut Item::Fn(template.clone()));
+            }
+        }
+    }
+    pass.template_check = false;
     module
         .items
         .retain(|item| !matches!(item,Item::Fn(f) if template_spans.contains(&f.span)));
@@ -199,6 +209,7 @@ enum Step {
 }
 
 struct Binding {
+    key_sources: Option<Vec<(&'static str, Span)>>,
     step: Step,
     depth: usize,
     owner: Span,
@@ -214,6 +225,8 @@ struct Traversal<'c, 'm> {
     errors: Vec<Diagnostic>,
     uses: Vec<(crate::diag::FileId, String)>,
     closure_depth: usize,
+    key_sites: std::collections::HashSet<Span>,
+    template_check: bool,
     serial: usize,
     templates: HashMap<String, Vec<&'m FnDecl>>,
     instances: HashMap<(Span, String), String>,
@@ -383,6 +396,104 @@ impl<'c, 'm> Traversal<'c, 'm> {
         else {
             return false;
         };
+        self.expand_source(pattern, iter, body, false)
+    }
+
+    fn check_keys(&mut self, e: &mut Expr) -> bool {
+        let ExprKind::Call {
+            func,
+            args,
+            trailing,
+        } = &e.kind
+        else {
+            return false;
+        };
+        let ExprKind::Member { obj, name } = &func.kind else {
+            return false;
+        };
+        if name != "require_unique" {
+            return false;
+        }
+        let Some(TypeRef::Named { path, .. }) = variant_base(obj) else {
+            return false;
+        };
+        if path.first().is_some_and(|n| {
+            self.vars.contains_key(n) || self.ctx.has_visible_module_value(n, obj.span)
+        }) {
+            return false;
+        }
+        let bad =
+            |msg: &str| Diagnostic::new(format!("[E_VARIANT_DESCRIPTOR_SCOPE] {msg}"), e.span);
+        if !self.key_sites.contains(&e.span) || self.closure_depth != 0 {
+            self.errors.push(bad(
+                "variant key checks must be top-level function statements",
+            ));
+            return true;
+        }
+        let Some((param, body)) = (match args.as_slice() {
+            [CallArg::Item(Expr {
+                kind: ExprKind::ClosureLight { params, body },
+                ..
+            })] if trailing.is_none()
+                && params.len() == 1
+                && params[0].method_block
+                && params[0].name != "_" =>
+            {
+                Some((&params[0], body))
+            }
+            _ => None,
+        }) else {
+            self.errors
+                .push(bad("expected require_unique { |variant| key }"));
+            return true;
+        };
+        let mut block = match body {
+            ClosureBody::Expr(value) => Block {
+                stmts: vec![],
+                trailing: Some(value.clone()),
+                is_unsafe: false,
+                placement: None,
+                span: value.span,
+            },
+            ClosureBody::Block(b)
+                if !b.is_unsafe
+                    && b.placement.is_none()
+                    && b.trailing.is_some()
+                    && b.stmts.iter().all(crate::const_fn_eval::pack_key_local) =>
+            {
+                b.clone()
+            }
+            _ => {
+                self.errors
+                    .push(bad("expected immutable bindings followed by a static key"));
+                return true;
+            }
+        };
+        if self.template_check {
+            return true;
+        }
+        let mut pattern = Pattern::Ident {
+            name: param.name.clone(),
+            span: param.span,
+            is_mut: false,
+            is_consume: false,
+        };
+        if !self.expand_source(&mut pattern, &mut obj.clone(), &mut block, true) {
+            return false;
+        }
+        block.stmts.clear();
+        block.trailing = None;
+        e.kind = ExprKind::Block(block);
+        true
+    }
+
+    fn expand_source(
+        &mut self,
+        pattern: &mut Pattern,
+        iter: &mut Box<Expr>,
+        body: &mut Block,
+        unique: bool,
+    ) -> bool {
         let Some((base, instance)) = source(iter) else {
             return false;
         };
@@ -595,9 +706,27 @@ impl<'c, 'm> Traversal<'c, 'm> {
         let mut steps = Vec::new();
         self.serial += 1;
         let cursor = format!("__nova_field_step_{}", self.serial);
-        for (field, wire, kind) in entries {
+        if unique && entries.is_empty() {
+            return true;
+        }
+        let mut evaluator = unique.then(|| {
+            let mut evaluator = self.ctx.family_evaluator(span.file_id);
+            self.ctx.register_key_variants(&mut evaluator, span.file_id);
+            evaluator
+        });
+        let mut seen = HashMap::new();
+        let mut expected = None;
+        let runtime: Vec<_> = if unique {
+            self.vars.keys().cloned().collect()
+        } else {
+            vec![]
+        };
+        for (index, (field, wire, kind)) in entries.into_iter().enumerate() {
+            let declaration = field.span;
+            let prior = self.errors.len();
             let mut step = body.clone();
             self.bindings.push(Binding {
+                key_sources: unique.then(Vec::new),
                 depth: self.closure_depth,
                 owner,
 
@@ -617,13 +746,80 @@ impl<'c, 'm> Traversal<'c, 'm> {
                 step: kind,
             });
             self.block(&mut step);
-            self.bindings.pop();
+            let binding = self.bindings.pop().expect("active traversal step");
+            if let Some(ev) = &mut evaluator {
+                if self.errors.len() != prior {
+                    continue;
+                }
+                let at = step.trailing.as_ref().map_or(step.span, |t| t.span);
+                let projection = if step.stmts.is_empty() {
+                    *step.trailing.unwrap()
+                } else {
+                    Expr::new(ExprKind::Block(step), at)
+                };
+                let value = match ev.eval_pack_key(&projection, &runtime) {
+                    Ok(value) => value,
+                    Err(err) => {
+                        self.errors.push(
+                            Diagnostic::new(
+                                "[E_PACK_KEY_NOT_STATIC] cannot compute variant key",
+                                declaration,
+                            )
+                            .with_note_at(err.message, err.span),
+                        );
+                        continue;
+                    }
+                };
+                let Some(ty) = crate::const_fn_eval::key_type(&value) else {
+                    self.errors.push(
+                        Diagnostic::new(
+                            "[E_PACK_KEY_NOT_STATIC] unsupported variant key type",
+                            declaration,
+                        )
+                        .with_note_at("key computed here", at),
+                    );
+                    continue;
+                };
+                if *expected.get_or_insert_with(|| ty.clone()) != ty {
+                    self.errors.push(
+                        Diagnostic::new(
+                            "[E_PACK_KEY_TYPE] variant keys must have one type",
+                            declaration,
+                        )
+                        .with_note_at("key computed here", at),
+                    );
+                    continue;
+                }
+                let position = index + 1;
+                let sources = binding.key_sources.unwrap_or_default();
+                if let Some((first, original, earlier)) = seen.get(&value) {
+                    let mut error = Diagnostic::new(
+                        format!("[E_PACK_KEY_DUPLICATE] duplicate variant key at positions {first} and {position}"),
+                        declaration,
+                    )
+                    .with_note_at("first variant declared here", *original)
+                    .with_note_at("key computed here", at);
+                    let mut reported = std::collections::HashSet::new();
+                    for &(message, location) in sources.iter().chain(earlier) {
+                        if reported.insert(location) {
+                            error = error.with_note_at(message, location);
+                        }
+                    }
+                    self.errors.push(error);
+                } else {
+                    seen.insert(value, (position, declaration, sources));
+                }
+                continue;
+            }
             steps.push(MatchArm {
                 pattern: Pattern::Literal(Literal::Int(steps.len() as i64), span),
                 guard: None,
                 body: MatchArmBody::Block(step),
                 span,
             });
+        }
+        if unique {
+            return true;
         }
         let count = steps.len();
         // Keep the loop boundary for break/continue. Only the integer cursor
@@ -656,6 +852,17 @@ impl<'c, 'm> Traversal<'c, 'm> {
 
 impl Visit for Traversal<'_, '_> {
     fn fn_block(&mut self, f: &mut FnDecl) -> bool {
+        self.key_sites.clear();
+        if let FnBody::Block(b) = &f.body {
+            for stmt in &b.stmts {
+                if let Stmt::Expr(e) = stmt {
+                    self.key_sites.insert(e.span);
+                }
+            }
+            if let Some(e) = &b.trailing {
+                self.key_sites.insert(e.span);
+            }
+        }
         self.vars = f
             .params
             .iter()
@@ -731,6 +938,12 @@ impl Visit for Traversal<'_, '_> {
             crate::from_items::w_expr_children(self, e, Ctx::plain());
             self.closure_depth -= 1;
             return true;
+        }
+        if self.check_keys(e) {
+            return true;
+        }
+        if self.template_check {
+            return false;
         }
         self.specialize(e);
         if self.expand(e) {
@@ -875,6 +1088,52 @@ impl Visit for Traversal<'_, '_> {
                     return true;
                 }
                 Found::Value(v) => {
+                    // Preserve the actual application and default before replacing
+                    // a descriptor read with a span-local constant.
+                    if let Some(sources) = &mut b.key_sources {
+                        let is_var = |expr: &Expr| matches!(&expr.kind,ExprKind::Ident(n) if n==&b.descriptor.var);
+                        if let Some((obj, prop)) = member_of(e) {
+                            let access = if is_var(obj) {
+                                Some((prop, None))
+                            } else {
+                                member_of(obj)
+                                    .filter(|(root, _)| is_var(root))
+                                    .map(|(_, short)| (short, Some(prop)))
+                            };
+                            if let Some((short, member)) = access {
+                                let d = &b.descriptor;
+                                if let Some(attr) = self.ctx.family_attr_for_target(
+                                    "variant",
+                                    short,
+                                    d.var_span.file_id,
+                                    e.span,
+                                    &mut vec![],
+                                ) {
+                                    let app = d.field.attr_uses.iter().find(|u| {
+                                        self.ctx.family_use_is(u, attr.decl, d.field.span.file_id)
+                                    });
+                                    if let Some(a) = app {
+                                        sources.push(("attribute applied here", a.span));
+                                    }
+                                    if let (Some(field), TypeDeclKind::Record(fields)) =
+                                        (member, &attr.decl.kind)
+                                    {
+                                        if let Some(arg) = app.and_then(|a| {
+                                            a.args.iter().find(|arg| arg.name == field)
+                                        }) {
+                                            sources.push(("key input supplied here", arg.span));
+                                        } else if let Some(value) = fields
+                                            .iter()
+                                            .find(|f| f.name == field)
+                                            .and_then(|f| f.default.as_ref())
+                                        {
+                                            sources.push(("key input defaults here", value.span));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     *e = v;
                     return true;
                 }
@@ -896,5 +1155,89 @@ impl Visit for Traversal<'_, '_> {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_sum_with_key(key: &str) -> Module {
+        let source = format!(
+            "module empty_keys\ntype Empty enum Placeholder\nfn check(runtime int) {{\n    Empty.variants.require_unique {{ |v| {key} }}\n}}\n"
+        );
+        let mut module = crate::parser::parse(&source).expect("valid traversal syntax");
+        // Source syntax always supplies at least one variant. Keep the parsed
+        // operator on the real lowering path and supply an empty declaration.
+        let sum = module.items.iter_mut().find_map(|item| match item {
+            Item::Type(ty) if ty.name == "Empty" => Some(ty),
+            _ => None,
+        }).expect("sum declaration");
+        sum.kind = TypeDeclKind::Sum(vec![]);
+        module
+    }
+
+    fn external_empty_sum(exported: bool) -> Module {
+        let mut caller = crate::parser::parse_with_file_id(
+            "module client\nimport library.{Empty}\nfn check(runtime int) {\n    Empty.variants.require_unique { |v| runtime }\n}\n",
+            1,
+        ).expect("client syntax");
+        let library = crate::parser::parse_with_file_id(
+            "module library\nexport type Empty enum Placeholder\n",
+            2,
+        ).expect("library syntax");
+        let mut items_here = library.items.iter().cloned().collect::<Vec<_>>();
+        let Item::Type(sum) = &mut items_here[0] else { panic!("expected a sum") };
+        sum.kind = TypeDeclKind::Sum(vec![]);
+        sum.is_export = exported;
+
+        caller.peer_files = vec![
+            PeerFile {
+                path: "client.nv".into(),
+                file_id: 1,
+                imports: caller.imports.clone(),
+                items_here: caller.items.iter().cloned().collect(),
+                inactive_functions: Default::default(),
+                imported_item_names: ["Empty".to_owned()].into_iter().collect(),
+                is_entry_module: true,
+                module_name: caller.name.clone(),
+            },
+            PeerFile {
+                path: "library.nv".into(),
+                file_id: 2,
+                imports: library.imports,
+                items_here: items_here.clone(),
+                inactive_functions: Default::default(),
+                imported_item_names: Default::default(),
+                is_entry_module: false,
+                module_name: library.name,
+            },
+        ];
+        caller.items.extend(items_here);
+        caller
+    }
+
+    #[test]
+    fn d532_empty_sum_preserves_module_visibility() {
+        assert!(lower(&mut external_empty_sum(true)).expect("the exported sum is visible"));
+        let errors = lower(&mut external_empty_sum(false))
+            .expect_err("the private sum is unavailable even with no variants");
+        assert!(errors.iter().any(|e| e.message.contains("sum is not visible")), "{errors:?}");
+    }
+
+    #[test]
+    fn d532_empty_sum_checks_names_without_evaluating_key() {
+        let mut module = empty_sum_with_key("runtime");
+        assert!(lower(&mut module).expect("zero steps never evaluate the runtime key"));
+        let function = module.items.iter().find_map(|item| match item {
+            Item::Fn(f) => Some(f),
+            _ => None,
+        }).expect("check function");
+        let body = format!("{:?}", function.body);
+        assert!(!body.contains("require_unique"), "{body}");
+
+        let errors = lower(&mut empty_sum_with_key("unbound_key"))
+            .expect_err("zero steps must still resolve independent names");
+        assert!(errors.iter().any(|e| e.message.contains("unbound_key")), "{errors:?}");
     }
 }

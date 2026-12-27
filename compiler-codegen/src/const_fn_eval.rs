@@ -1713,6 +1713,21 @@ impl StaticEvaluator {
     }
 }
 
+pub(crate) fn key_type(value: &ConstValue) -> Option<String> {
+    match value {
+        ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Char(_) | ConstValue::Str(_) => {
+            Some(value.type_name().into())
+        }
+        ConstValue::Variant(name, args) if args.is_empty() && name.starts_with('@') => {
+            Some(name.rsplit_once(':')?.0.to_owned())
+        }
+        ConstValue::Tuple(values) => Some(format!(
+            "({})", values.iter().map(key_type).collect::<Option<Vec<_>>>()?.join(","),
+        )),
+        _ => None,
+    }
+}
+
 pub(crate) fn pack_key_local(stmt: &Stmt) -> bool {
     matches!(stmt, Stmt::Let(d) if !d.mutable && !d.consume && !d.is_ghost
         && d.thread_storage.is_none()
