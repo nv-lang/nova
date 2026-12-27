@@ -186,6 +186,7 @@ pub(super) struct Scope {
     handlers: Vec<(String, HandlerValue)>,
     active: Vec<Invocation>,
     requirement: Option<Rc<Cell<Requirement>>>,
+    in_handler_operation: bool,
     pub(super) placement: Placement,
 }
 
@@ -272,7 +273,7 @@ impl CapState {
     }
 
     pub(super) fn record_operation_effect(&self, effect: Effect) -> bool {
-        self.operation_scope.is_probing()
+        self.operation_scope.in_handler_operation
             && self
                 .operation_scope
                 .record(self.operation_effect(effect), false)
@@ -445,7 +446,7 @@ impl CapabilityCtx<'_> {
                 if !factory
                     .return_type
                     .as_ref()
-                    .is_some_and(|ty| self.is_handler_type(ty))
+                    .is_some_and(|ty| self.carries_operation_values(ty))
                     || factories.contains(&factory.span)
                 {
                     return HandlerValue::default();
@@ -460,7 +461,7 @@ impl CapabilityCtx<'_> {
                         .iter()
                         .zip(bindings.iter())
                         .filter_map(|(param, binding)| {
-                            if !self.is_handler_type(&param.ty) {
+                            if !self.carries_operation_values(&param.ty) {
                                 return None;
                             }
                             let argument = binding.supplied(args)?;
@@ -482,9 +483,10 @@ impl CapabilityCtx<'_> {
         }
     }
 
-    fn is_handler_type(&self, ty: &TypeRef) -> bool {
+    fn carries_operation_values(&self, ty: &TypeRef) -> bool {
         fn contains(ctx: &CapabilityCtx<'_>, ty: &TypeRef, seen: &mut Vec<String>) -> bool {
-            // A read-only view changes access, not the contracts of the fields.
+            // A callback can dispatch an operation, including through a captured
+            // handler. Its type alone does not establish that dispatch.
             if matches!(ty.strip_readonly(), TypeRef::Func { .. }) {
                 return true;
             }
@@ -659,6 +661,11 @@ impl CapabilityCtx<'_> {
             };
             let requirement =
                 self.probe_operation_requirements(state, origin, &[], |probe, discarded| {
+                    // Only executing a selected handler body makes physical
+                    // effects part of an operation contract. Relay probes
+                    // can discover such dispatch, but their ordinary calls
+                    // are judged separately by D493.
+                    probe.operation_scope.in_handler_operation = true;
                     probe.scopes = (*candidate.capture_scopes).clone();
                     match body {
                         Body::Expr(expr) | Body::Function(FnBody::Expr(expr)) => {
@@ -701,7 +708,7 @@ impl CapabilityCtx<'_> {
             .filter_map(|(binding, param)| {
                 let argument = binding.supplied(args)?;
                 let value = self.handler_operation_value(argument.expr(), state);
-                (value.known() && (!value.fields.is_empty() || self.is_handler_type(&param.ty)))
+                (value.known() && (!value.fields.is_empty() || self.carries_operation_values(&param.ty)))
                     .then(|| (param.name.clone(), value))
             })
             .collect();
