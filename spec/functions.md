@@ -660,6 +660,20 @@ A sum or `value` record requires an applicable equality method.
 [D183](decisions/02-types.md#current-d183) ·
 [D363](decisions/03-syntax.md#current-d363)
 
+For `f32` and `f64`, `@compare` uses IEEE 754 `totalOrder`, with a negative
+result for earlier encodings, a positive result for later encodings, and
+zero for identical encodings. It orders `-0` before `+0`. Positive NaNs
+follow positive infinity, with signaling before quiet and increasing payloads
+within each class. Negative NaNs precede negative infinity and reverse both
+NaN orderings. Explicit `@equal` uses IEEE arithmetic equality. Opposite
+signed zeros are equal and have equal hashes. Every NaN compares unequal
+under `@equal`, including to itself. These methods keep their respective
+semantics under `Compare` and `Equal` constraints. All six primitive comparison
+operators use IEEE arithmetic predicates, including in generic code
+instantiated with either float type. Only `!=` is true for a pair with a NaN.
+[D183](decisions/02-types.md#current-d183) ·
+[D363](decisions/03-syntax.md#current-d363)
+
 D109 provides `hash() -> u64` and `eq(other) -> bool` for `int`, `u8`, `char`, `bool` and `f64`.
 Except on `bool`, use `lt`, `le`, `gt` and `ge` with an operand of the same type.
 For strings, use `hash()`, `equal(other)` and `compare(other)` (D254).

@@ -47,6 +47,11 @@ the default available without `#impl(Measured)`. A direct call on the
 concrete type needs `#impl(Measured)` to obtain the default from the
 protocol. [D183](decisions/02-types.md#current-d183)
 
+For `f32` and `f64`, `Compare` orders IEEE 754 encodings using `totalOrder`.
+The explicit `Equal` method uses IEEE arithmetic equality. Its result
+can differ from testing the comparison result against zero.
+[D183](decisions/02-types.md#current-d183)
+
 For protocol and method names and when `E_PROTOCOL_RENAMED` applies, see [D237](decisions/02-types.md#current-d237).
 
 To check conformance at the type declaration, put one nonempty list

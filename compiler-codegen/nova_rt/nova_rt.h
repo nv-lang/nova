@@ -469,10 +469,15 @@ static inline nova_int nova_bool_hash(nova_bool v) {
      * на 2-value space). Простой identity. */
     return (nova_int)(uint64_t)(v != 0);
 }
+/* IEEE equality identifies the two signed zero encodings. */
+static inline uint64_t nova_f64_hash_bits(nova_f64 v) {
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof(bits));
+    return (bits & UINT64_C(0x7fffffffffffffff)) == 0 ? 0 : bits;
+}
 static inline nova_int nova_f64_hash(nova_f64 v) {
     nova_hash_seed_ensure_init();
-    uint64_t bits = 0;
-    memcpy(&bits, &v, sizeof(bits));
+    uint64_t bits = nova_f64_hash_bits(v);
     return (nova_int)nova_siphash13((const uint8_t*)&bits, sizeof(bits),
                                     nova_hash_seed_k0, nova_hash_seed_k1);
 }
