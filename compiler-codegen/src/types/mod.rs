@@ -31222,6 +31222,12 @@ impl<'a> TypeCheckCtx<'a> {
         let proto = |t: &TypeRef| -> Option<&'a TypeDecl> {
             let mut cur = t;
             for _ in 0..16 {
+                // Resolve the protocol under input views. The original
+                // parameter types still carry the modes checked below.
+                cur = peel(cur);
+                while let TypeRef::Mut(inner, _) = cur {
+                    cur = peel(inner);
+                }
                 let TypeRef::Named { path, .. } = cur else { return None };
                 let name = path.last()?;
                 match self.types_get_here(name) {

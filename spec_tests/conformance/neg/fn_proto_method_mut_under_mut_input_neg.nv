@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FN_PROTO_METHOD_MUT_MISMATCH
+module neg.fn_proto_method_mut_under_mut_input_neg
+
+type Readable protocol { @read() -> int }
+type Writable protocol { mut @read() -> int }
+type ReadAlias alias Readable
+type WriteAlias alias Writable
+
+fn takes(f fn(mut ReadAlias) -> int) -> () {}
+fn callee(mut x WriteAlias) -> int => x.read()
+
+fn main() {
+    // nova:expect E_FN_PROTO_METHOD_MUT_MISMATCH -- both fn inputs are mut, but the protocol receivers differ
+    takes(callee)
+}
