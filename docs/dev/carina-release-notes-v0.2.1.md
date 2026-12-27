@@ -30,21 +30,8 @@ reproducibility remains unverified.
 - The [generated C template](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/novac/src/emit_c/shell.tpl.c#L9772-L9779)
   now points errors in pseudo-terminal launch arguments and environment
   handling to the corresponding [`pty.nv` lines](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/std/src/os/pty.nv#L111-L115).
-  This is the only change under `novac/src` since 0.2.0.
-
-## Added
-
-- The [source distribution](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/nova-carina-0.2.1-src.tar.gz) adds
-  [Linux pseudo-terminal support](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/compiler-codegen/nova_rt/process.c#L1596)
-  to the runtime. The existing `Command.start_pty` API can start a
-  child with a controlling terminal, exchange input and output, resize
-  the terminal and deliver Ctrl-C. See the [interactive example](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/examples/os/pty_session.nv)
-  and [tests](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/std/src/os/pty/pty_test.nv). Windows continues to
-  use ConPTY. The macOS implementation remains unverified.
-- The tagged [`verify-seed` tool](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/scripts/tools/carina-gate.py#L29-L62)
-  checks the bootstrap archive's SHA-256, platform, compiler stage
-  and source revision against the supplied descriptor. Using Oracle
-  as a starting compiler requires explicit opt-in and a reason.
+  Only these two source locations changed under `novac/src`.
+  The parser, type checker and CLI are unchanged from 0.2.0.
 
 ## Known issues
 
@@ -63,8 +50,6 @@ reproducibility remains unverified.
   Carina executable (A). A emitted C and Clang compiled it into the
   published executable (B1). The build used Oracle GC headers and
   saved runtime libraries. The later check runs B1 directly.
-  The [CI checks at this tag](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/.github/workflows/nova-gate.yml)
-  still use Oracle.
 
 ## Artifacts
 
@@ -79,6 +64,10 @@ to one directory. Run `sha256sum -c SHA256SUMS` to verify all five files.
 |---|---:|---|
 | Published `novac.exe` (B1) | 3,663,360 | `824bf597f8f073c68961df8b824ef5d4e72c4b463c47b727a4e121716f6996f4` |
 | C emitted by A and reproduced by B1 | 13,250,302 | `25c5404f1e8e175652f19c9ca6cb03d29de82cee70a7cd9f4258c6724115c8a0` |
+
+To check the ZIP before using it, the [repository verification tool](https://github.com/nv-lang/nova/blob/carina-v0.2.1/scripts/tools/carina-gate.py#L29-L62)
+compares its hash, platform and source revision with the seed descriptor.
+This tool runs separately from `novac.exe`.
 
 To repeat the 2026-10-19 comparison, start Windows Command Prompt
 in the root of the pinned source tree. Put the extracted compiler

@@ -129,23 +129,12 @@ cancellable scopes, ownership transfer to child tasks and array spreads.
   `$env:NOVA_STD_PATH = Join-Path $PWD 'std/src'` in PowerShell.
 - Use `./novac check hello.nv` and `./novac emit hello.nv` on Linux
   or `.\novac.exe check hello.nv` and `.\novac.exe emit hello.nv` on
-  Windows. Supply one entry file per emission. Check the exit status
-  before compiling the output with a separate C toolchain.
-- Review effect declarations when adopting the new library. Printing
-  uses `Io`, network cleanup uses `Net` and child-process cleanup uses
-  `Proc`. Keep strict effect checks on Oracle.
+  Windows. [`emit` uses only the first entry file](https://github.com/nv-lang/nova/blob/carina-v0.2.3/novac/src/main.nv#L743-L755).
+  Invoke it once per entry and check the exit status before compiling
+  the resulting C with a separate toolchain.
 
 ### Changed
 
-- **Breaking:** The [Carina build driver](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/nova-driver/src/main.rs#L85-L101)
-  rejects `--strict-effects` before or after `build`. Previous versions
-  silently ignored it. The standalone `novac` compiler does not implement
-  strict effect checking.
-- **Breaking:** The bundled [prelude](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/prelude/runtime.nv#L80-L95)
-  declares `Io` on `print` and `println`. Cleanup methods for
-  [TCP](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/net/tcp.nv), [UDP](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/net/udp.nv),
-  [child processes](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/os/proc.nv) and [pseudo-terminals](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/os/pty.nv)
-  now declare their effects.
 - The [0.2.2 ZIP](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.2) combined selected
   changes with an older source base. Both 0.2.3 archives ship compilers
   built from [the release revision](https://github.com/nv-lang/nova/commit/c1f65b007f70863b4b35bff36d525a45aa04c7b1) through an intermediate
@@ -157,8 +146,7 @@ cancellable scopes, ownership transfer to child tasks and array spreads.
   matching timeout and receives [the thrown error](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/with_lambda/pos_7.nv).
   Execution resumes after the handler. Previously
   the handler could run twice and skip the following statement.
-- An [interrupted wait](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/concurrency/supervised_cancel_direct_body_test.nv)
-  stops the rest of the cancelled scope's body. A [value-returning scope](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/supervised_value/pos_1.nv)
+- A [value-returning scope](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/supervised_value/pos_1.nv)
   waits for child tasks before returning. [Effect handlers](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/fiber_tls/pos_1.nv)
   stay with their fiber when it resumes on another worker.
 - [Rebinding a name](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/rebind_cname/pos_1.nv) can read its previous
@@ -176,9 +164,11 @@ cancellable scopes, ownership transfer to child tasks and array spreads.
 - The Windows and Linux binaries now include features that were in the
   0.2.2 source tag but absent from its ZIP. [`novac emit --target-os`](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/src/main.nv#L574-L612)
   selects `windows`, `linux` or `macos` for conditional compilation.
+  The flag is valid only for `emit`. When omitted, Carina reads
+  `NOVA_TARGET_OS` and falls back to the host OS if it is unset.
   Carina also accepts [text-only backtick and tagged literals](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/spec_tests/conformance/standalone/carina_text_backtick_tag.nv).
 - [Supervised scopes](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/supervised_cancel/pos_1.nv) support cancellation
-  tokens and linked cancellation. A value-producing scope returns
+  tokens and linked cancellation. A scope with a cancellation token returns
   `Finished(value)` or `Aborted`. Timed scopes can supply an
   `on_timeout` closure.
 - [`spawn consume`](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/spawn_consume/pos_1.nv) moves one or more
@@ -195,14 +185,12 @@ cancellable scopes, ownership transfer to child tasks and array spreads.
   Annotate the array if its first element is `None`.
 - Carina compiles [`loop` with `break` and `continue`](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/loop_stmt/pos_1.nv)
   and [`()` in expression bodies](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/novac/fixtures/unit_expr_body/pos_1.nv).
-- The bundled library adds [`io.read_line`](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/io/core.nv#L186),
-  an optional [`fs.read` buffer size](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/fs/fs.nv#L440)
-  (8192 bytes by default), [fused multiply-add](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/math/fma.nv)
-  and [`StringBuilder.append` for `u64`](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/std/src/runtime/string_builder.nv).
-  Library declarations can cover more operations than Carina can emit.
 
 ### Known issues
 
+- The standalone compiler does not implement `--strict-effects`.
+  Use [Oracle](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10)
+  for strict checking of compatible sources.
 - The Windows Clang trial passed **65 of 118 examples**. The baseline
   was an Oracle-built Carina at [fd75b53e6](https://github.com/nv-lang/nova/commit/fd75b53e641ba805df03b049a347415101395dcf)
   with 63 passes. The two additional passes were [array spread](https://github.com/nv-lang/nova/blob/c1f65b007f70863b4b35bff36d525a45aa04c7b1/examples/basics/demo.nv)
@@ -225,8 +213,8 @@ cancellable scopes, ownership transfer to child tasks and array spreads.
 Carina 0.2.2 is a Windows x86_64 alpha. It fixes compiler crashes
 on anonymous records and adds support for simple C function declarations,
 standalone blocks and inclusive ranges. The published compiler combines
-selected changes with the 0.2.1 source base. The release tag also
-contains features outside the Windows binary.
+selected changes with the 0.2.1 source base. The six focused examples linked below
+were tested against that specific Windows build.
 
 ### Upgrading
 
@@ -259,12 +247,6 @@ $env:NOVA_STD_PATH = Join-Path $PWD 'std/src'
   without running Oracle. The [build manifest](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/doc/tasks/135-proverit-obedinennye-ispravleniya-0-3-na/evidence/seed-combined/MANIFEST.md)
   lists the files taken from the base revision and the changes applied
   to them. Its local candidate label predates publication.
-- The [tagged source](https://github.com/nv-lang/nova/commit/9a78d29d6f2c301032f849ad472b9acb5b956ddf) also includes
-  [target OS selection](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/spec_tests/conformance/standalone/cfg_target_os_item.nv),
-  [text-only backtick and tagged literals](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/spec_tests/conformance/standalone/carina_text_backtick_tag.nv)
-  and driver support for [dependencies](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/nova-driver/src/program.rs)
-  and [embedded files](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/nova-driver/src/embed_stage.rs).
-  These changes are outside the compiler backports listed for this ZIP.
 
 ### Fixed
 
@@ -295,10 +277,11 @@ $env:NOVA_STD_PATH = Join-Path $PWD 'std/src'
 
 ### Known issues
 
-- [Program emission](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/docs/plans/221.1-bug-sweep.md#L2374) can fail
-  with an internal error for a relative entry path when `NOVAC_SELF_PATH`
-  is set. The recorded workaround runs from the parent directory and
-  includes the source tree's directory name in the entry path.
+- The [compiler inputs](https://github.com/nv-lang/nova/blob/carina-v0.2.2/doc/tasks/135-proverit-obedinennye-ispravleniya-0-3-na/evidence/seed-combined/MANIFEST.md)
+  retain the 0.2.1 command parser. The Windows ZIP lacks the
+  [`--target-os` option](https://github.com/nv-lang/nova/blob/carina-v0.2.2/novac/src/main.nv#L574-L612) present in the tag.
+  For target selection and text-only backtick literals, use
+  [Carina 0.2.3](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.3).
 - The [six focused examples](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/doc/tasks/135-proverit-obedinennye-ispravleniya-0-3-na/evidence/probes-green.txt) that
   [failed on 0.2.1](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/doc/tasks/135-proverit-obedinennye-ispravleniya-0-3-na/evidence/probes-red.txt) all built and ran.
   In the [broader trial](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/doc/tasks/135-proverit-obedinennye-ispravleniya-0-3-na/evidence/table-118.tsv), 62 of 118 examples
@@ -306,9 +289,7 @@ $env:NOVA_STD_PATH = Join-Path $PWD 'std/src'
   records a modified driver for that trial. These figures do not establish
   compatibility with the unmodified driver or the full package collection.
 - This release ships no Linux executable or standalone `novac build`
-  or `novac test` command. The compiler build ran without Oracle, while
-  [repository CI](https://github.com/nv-lang/nova/blob/9a78d29d6f2c301032f849ad472b9acb5b956ddf/.github/workflows/nova-gate.yml) still used Oracle
-  for compatibility checks.
+  or `novac test` command.
 
 [Downloads and verification](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.2).
 
@@ -343,21 +324,8 @@ reproducibility remains unverified.
 - The [generated C template](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/novac/src/emit_c/shell.tpl.c#L9772-L9779)
   now points errors in pseudo-terminal launch arguments and environment
   handling to the corresponding [`pty.nv` lines](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/std/src/os/pty.nv#L111-L115).
-  This is the only change under `novac/src` since 0.2.0.
-
-### Added
-
-- The [source distribution](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/nova-carina-0.2.1-src.tar.gz) adds
-  [Linux pseudo-terminal support](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/compiler-codegen/nova_rt/process.c#L1596)
-  to the runtime. The existing `Command.start_pty` API can start a
-  child with a controlling terminal, exchange input and output, resize
-  the terminal and deliver Ctrl-C. See the [interactive example](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/examples/os/pty_session.nv)
-  and [tests](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/std/src/os/pty/pty_test.nv). Windows continues to
-  use ConPTY. The macOS implementation remains unverified.
-- The tagged [`verify-seed` tool](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/scripts/tools/carina-gate.py#L29-L62)
-  checks the bootstrap archive's SHA-256, platform, compiler stage
-  and source revision against the supplied descriptor. Using Oracle
-  as a starting compiler requires explicit opt-in and a reason.
+  Only these two source locations changed under `novac/src`.
+  The parser, type checker and CLI are unchanged from 0.2.0.
 
 ### Known issues
 
@@ -376,16 +344,15 @@ reproducibility remains unverified.
   Carina executable (A). A emitted C and Clang compiled it into the
   published executable (B1). The build used Oracle GC headers and
   saved runtime libraries. The later check runs B1 directly.
-  The [CI checks at this tag](https://github.com/nv-lang/nova/blob/ba173c19a0e8a8550a971b0db613f1805be4cfba/.github/workflows/nova-gate.yml)
-  still use Oracle.
 
 [Downloads and verification](https://github.com/nv-lang/nova/releases/tag/carina-v0.2.1).
 
 ## [0.2.0] - 2026-10-11
 
-Carina 0.2.0 is the first public alpha of the Nova compiler written in
-Nova. It can compile its own source, check Nova files and emit C.
-The published executable runs on Windows x86_64.
+Carina 0.2.0 is the first Windows x86_64 alpha of Nova's self-hosted
+compiler. The standalone `novac.exe` checks Nova source and emits C.
+Building an executable from that output requires a separate C toolchain
+and the Nova runtime.
 
 > **Verification warning.** Both archives match `SHA256SUMS`. The attached
 > bootstrap report was replaced on 2026-10-13 and fails that check.
@@ -394,14 +361,15 @@ The published executable runs on Windows x86_64.
 
 ### Added
 
-- **Self-hosting.** The [compiler source](https://github.com/nv-lang/nova/tree/99756a8867f913bd6156ed10accf8a20edea00d1/novac/src) includes the
-  lexer, parser, type checker and C backend. Carina can translate its own
-  source to C for the next compiler build. A native C toolchain compiles
-  and links the generated code.
+- **Self-hosting.** Carina can translate its [own source](https://github.com/nv-lang/nova/tree/carina-v0.2.0/novac/src)
+  into C for the next compiler build. The available bootstrap report
+  documents a separate reproduction. See the verification warning above.
 - **Batch checking.** [`novac check`](https://github.com/nv-lang/nova/blob/99756a8867f913bd6156ed10accf8a20edea00d1/novac/src/main.nv#L589-L616)
   accepts one or more files. By default it checks them separately and
   prints one JSON object per compiler diagnostic. Set `NOVAC_UNIT=1`
-  to group files in the same directory into a single module in argument order.
+  to check files from the same directory as one module. The first
+  file supplies the module declaration. Leave `NOVAC_UNIT` unset for
+  independent checks.
 - **Exit codes.** A [batch](https://github.com/nv-lang/nova/blob/99756a8867f913bd6156ed10accf8a20edea00d1/novac/src/main.nv#L39-L60) returns the
   highest status across its inputs. Code `0` means success, `1` means
   the compiler rejected the input and `2` covers usage errors, unreadable
@@ -411,7 +379,7 @@ The published executable runs on Windows x86_64.
   C to standard output for one entry file. Set `NOVAC_SELF_PATH` to the
   program source root to include modules reached through imports.
   Check the exit code before using redirected output as C source.
-- **Language support.** The tagged examples cover [generic functions](https://github.com/nv-lang/nova/blob/99756a8867f913bd6156ed10accf8a20edea00d1/novac/fixtures/generic_call/pos_1.nv),
+- **Language support.** The compiler fixtures cover [generic functions](https://github.com/nv-lang/nova/blob/99756a8867f913bd6156ed10accf8a20edea00d1/novac/fixtures/generic_call/pos_1.nv),
   [record variants](https://github.com/nv-lang/nova/blob/99756a8867f913bd6156ed10accf8a20edea00d1/novac/fixtures/record_variant/pos_1.nv),
   [matching on `Option` and `Result`](https://github.com/nv-lang/nova/blob/99756a8867f913bd6156ed10accf8a20edea00d1/novac/fixtures/match_applied_sum/pos_1.nv)
   and [iteration](https://github.com/nv-lang/nova/blob/99756a8867f913bd6156ed10accf8a20edea00d1/novac/fixtures/for_iter/pos_1.nv) over characters
@@ -432,10 +400,10 @@ The published executable runs on Windows x86_64.
   published executable has prefix `b3df4607`.
   The [release audit](https://github.com/nv-lang/nova/blob/bebfc335fbe2313c3ffa7e4fe5c8e0ed7e61d731/docs/plans/repro/1881-carina-receipt/REPORT.md) documents the discrepancy. Avoid using
   the replacement report to verify the original bootstrap.
-- Support for examples and external packages is incomplete. The
-  [known differences from Oracle](https://github.com/nv-lang/nova/blob/99756a8867f913bd6156ed10accf8a20edea00d1/novac/divergences.allow)
-  include vector capacity and ownership checks. Keep the compiler
-  and bundled standard library together.
+- Carina accepts a subset of Nova. The [compatibility list](https://github.com/nv-lang/nova/blob/carina-v0.2.0/novac/divergences.allow)
+  records differences in vector capacity and ownership checking.
+  Keep the compiler and its bundled standard library together.
+  A successful check alone does not establish that a package builds.
 - The [CLI](https://github.com/nv-lang/nova/blob/99756a8867f913bd6156ed10accf8a20edea00d1/novac/cli-divergences.allow) has no `novac build`
   command. Pass one entry file per `emit` invocation. Extra file
   arguments are ignored. This release has no Linux binary or Docker image.
