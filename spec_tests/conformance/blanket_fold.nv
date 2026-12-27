@@ -4,13 +4,8 @@ import std.collections.vec.{Vec}
 import std.prelude.collections.{Next}
 import std.collections.vec_iter.{FilterIter}
 
-// D246-амендмент ([M-ro-launder-via-mut-binding], Ф.2 migration, 2026-07-23):
-// `init` is now `mut` — the accumulator is genuinely in-out (the internal
-// `mut acc = init` rebinding + reassignment needs a mutable-content-view
-// source; a generic `A` cannot be statically proven value-safe, and the
-// STRICT norm applies uniformly). Callers passing a fresh rvalue such as
-// `0` or `false` are unaffected.
-fn gen[Next[T]] mut @bfold[A](mut init A, f fn(A, T) -> A) -> A {
+// The seed is a value; the callback replaces the independent accumulator.
+fn gen[Next[T]] mut @bfold[A Independent](init A, f fn(A, T) -> A) -> A {
     mut acc = init
     while true {
         match @next() {

@@ -28730,8 +28730,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     fn mono_method_param_is_inout(decl: &FnDecl, param: &Param, ty: &str) -> bool {
         Self::param_is_inout_ptr(param, ty)
             && matches!(&param.ty, TypeRef::Named { path, generics, .. }
-                if path.len() == 1 && generics.is_empty()
-                && decl.explicit_generics().iter().any(|g| g.name == path[0]))
+                if !generics.is_empty()
+                || (path.len() == 1 && decl.explicit_generics().iter().any(|g| g.name == path[0])))
     }
 
     fn register_mono_method_instance(
@@ -29030,8 +29030,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let inout = Self::mono_method_param_is_inout(fn_decl, p, &ty_c);
                 if inout {
                     self.ref_params.insert(p.name.clone(), ());
-                }
-                if inout || fn_decl.receiver.as_ref().is_some_and(|recv|
+                } else if fn_decl.receiver.as_ref().is_some_and(|recv|
                     self.method_byref_flag(&recv.type_name, &fn_decl.name, p_idx))
                 {
                     ty_c.push('*');
@@ -29058,7 +29057,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             Vec::new()
         };
         for (p, ty) in fn_decl.params.iter().zip(&param_c_tys) {
-            parts.push(format!("{} {}", ty, Self::mangle_field_name(&p.name)));
+            // The body sees the value via ref_params; only the C signature
+            // contains the extra pointer. Receiver lowering uses the value type.
+            let pointer = if self.ref_params.contains_key(&p.name) { "*" } else { "" };
+            parts.push(format!("{ty}{pointer} {}", Self::mangle_field_name(&p.name)));
         }
         // Plan 172.14 (sret/_out §2): mono `__sret`-вариант (детект по суффиксу
         // имени, поставлен register_mono_method_instance) — доп. параметр
@@ -43286,13 +43288,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 _ => continue,
             };
             let argument = Self::mono_arg_value(args.get(index)?);
-            let slot = match &param.ty {
-                TypeRef::Named { path, generics, .. } if path.len() == 1 && generics.is_empty() => &path[0],
-                _ => continue,
+            let specialized_slot = match &param.ty {
+                TypeRef::Named { path, generics, .. } if path.len() == 1 && generics.is_empty() =>
+                    self.node_substs.get(&id).and_then(|subst|
+                        subst.iter().find(|(name, _)| name == &path[0])),
+                _ => None,
             };
-            let ty = self.node_substs.get(&id)
-                .and_then(|subst| subst.iter().find(|(name, _)| name == slot))
-                .and_then(|(_, ty)| self.resolved_type_to_c(ty).ok())
+            let ty = specialized_slot.and_then(|(_, ty)| self.resolved_type_to_c(ty).ok())
                 .unwrap_or_else(|| self.infer_expr_c_type(argument));
             flags[index] = Self::mono_method_param_is_inout(decl, param, &ty);
         }

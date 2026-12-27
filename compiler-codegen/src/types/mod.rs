@@ -23285,23 +23285,26 @@ impl<'a> TypeCheckCtx<'a> {
                 }));
             }
         }
+        if let Some((param, element)) = callee.slice_binding(receiver_ty) {
+            subst.insert(param.name.clone(), element.clone());
+        }
+        if let Some(explicit) = explicit {
+            for (param, actual) in callee.explicit_generics().iter().zip(explicit) {
+                subst.insert(param.name.clone(), actual.clone());
+            }
+        }
+        for (param, binding) in callee.params.iter().zip(&bindings) {
+            if !independent && (!param.is_mut || param.consume) {
+                continue;
+            }
+            if let Some(actual) = binding.supplied(args).and_then(|arg|
+                self.infer_expr_type(arg.expr(), scope).or_else(||
+                    BoundCtx::infer_arg_ty(arg.expr(), scope)))
+            {
+                BoundCtx::bind_bound_operand(&param.ty, &callee.generics, actual, &mut subst);
+            }
+        }
         if independent {
-            if let Some((param, element)) = callee.slice_binding(receiver_ty) {
-                subst.insert(param.name.clone(), element.clone());
-            }
-            if let Some(explicit) = explicit {
-                for (param, actual) in callee.explicit_generics().iter().zip(explicit) {
-                    subst.insert(param.name.clone(), actual.clone());
-                }
-            }
-            for (param, binding) in callee.params.iter().zip(&bindings) {
-                if let Some(actual) = binding.supplied(args).and_then(|arg|
-                    self.infer_expr_type(arg.expr(), scope).or_else(||
-                        BoundCtx::infer_arg_ty(arg.expr(), scope)))
-                {
-                    BoundCtx::bind_bound_operand(&param.ty, &callee.generics, actual, &mut subst);
-                }
-            }
             // Validate the selected declaration even when the early bound
             // walk could not infer a chained receiver or a callback shape.
             let proof_scope: Vec<_> = gs.values().collect();

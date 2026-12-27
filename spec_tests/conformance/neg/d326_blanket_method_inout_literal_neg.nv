@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.d326_blanket_method_inout_literal_neg
+import std.collections.vec_iter
+
+fn gen[Next[T]] mut @update_seed[A](mut seed A, update fn(A, T) -> A) -> () {
+    match @next() {
+        Some(value) => { seed = update(seed, value) }
+        None => { return }
+    }
+}
+
+test "a chained blanket method needs an addressable seed" {
+    ro values = []int.of(1, 2, 3)
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- specialization makes the integer seed in-out
+    values.iter().filter{|x| x > 1}.update_seed(0, |seed, value| seed + value)
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- the boolean seed is also a value
+    values.iter().filter{|x| x > 1}.update_seed(false, |seed, value| seed || value == 2)
+}
