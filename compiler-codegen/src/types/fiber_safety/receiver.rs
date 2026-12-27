@@ -4,7 +4,7 @@
 //! including when the same caller invokes it again on other storage.
 
 use super::{
-    field_type_of, typeref_named_base, Collector, FnFacts, FnSafety, PassBCtx, Role, SeedCall, Site, Tag,
+    field_type_of, is_primitive_name, typeref_named_base, Collector, FnFacts, FnSafety, PassBCtx, Role, SeedCall, Site, Tag,
 };
 use crate::ast::{
     ArrayElem, AssignOp, CallArg, Expr, ExprId, ExprKind, FnBody, FnDecl, Item, Module, Pattern, ReceiverKind, Stmt, TypeRef,
@@ -13,6 +13,19 @@ use crate::diag::Span;
 use crate::types::lock_isolation::contracts::{std_allocation, std_copy};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+
+pub(super) struct Binding<'a> {
+    pub(super) name: String,
+    pub(super) scope: Span,
+    pub(super) init: Option<&'a Expr>,
+    pub(super) depth: usize,
+}
+
+impl Binding<'_> {
+    pub(super) fn shadow(name: &str, scope: Span) -> Self {
+        Self { name: name.to_owned(), scope, init: None, depth: 0 }
+    }
+}
 
 pub(super) const VIEW_READ: &str = "unguarded_view_read";
 
@@ -164,6 +177,7 @@ impl<'a> Library<'a> {
             let collector = match item {
                 Item::Fn(fd) => {
                     let mut collector = Collector::new(Some(fd));
+                    collector.storage_bindings = Some(Vec::new());
                     match &fd.body {
                         FnBody::Block(b) => collector.block(b, 0),
                         FnBody::Expr(e) => collector.expr(e, Role::Return, 0),
@@ -173,55 +187,57 @@ impl<'a> Library<'a> {
                 }
                 Item::Test(td) => {
                     let mut collector = Collector::new(None);
+                    collector.storage_bindings = Some(Vec::new());
                     collector.block(&td.body, 0);
                     collector
                 }
                 _ => continue,
             };
-            let mut candidates = HashMap::new();
-            for decl in &collector.frame.decls {
-                let origin = decl.init.filter(|_| !decl.mutable && decl.proj.is_empty())
-                    .and_then(call_producer)
-                    .and_then(|source| {
-                        if self.allocated(source) {
-                            Some(Storage::FreshBuffer)
-                        } else {
-                            self.resolved.get(&source.id).and_then(|span| functions.get(span))
-                                .filter(|fd| string_view(fd, self.module))
-                                .map(|_| Storage::StringBytes)
-                        }
-                    });
-                // A spelling shared with another binding is ambiguous here.
-                candidates.entry(decl.name.as_str())
-                    .and_modify(|candidate| *candidate = None)
-                    .or_insert(origin.map(|storage| (decl, storage)));
-            }
-            let mut uses: HashMap<&str, Vec<_>> = HashMap::new();
-            for usage in &collector.frame.uses {
-                if candidates.get(usage.name.as_str()).is_some_and(Option::is_some) {
-                    uses.entry(&usage.name).or_default().push(usage);
+            let bindings = collector.storage_bindings.as_deref().unwrap_or_default();
+            // Pattern and select bindings without a recorded lexical extent
+            // keep their spelling conservative until they have an extent.
+            let unscoped: HashSet<_> = collector.frame.decls.iter()
+                .filter(|decl| !decl.is_param && decl.init.is_none())
+                .map(|decl| decl.name.as_str())
+                .collect();
+            let mut names = HashMap::<&str, Vec<usize>>::new();
+            for (id, binding) in bindings.iter().enumerate() {
+                if !unscoped.contains(binding.name.as_str()) {
+                    names.entry(&binding.name).or_default().push(id);
                 }
+            }
+            let mut by_use = HashMap::new();
+            let mut uses = vec![Vec::new(); bindings.len()];
+            for usage in &collector.frame.uses {
+                let Some(ids) = names.get(usage.name.as_str()) else { continue };
+                let Some(id) = ids.iter().copied()
+                    .filter(|id| encloses(bindings[*id].scope, usage.span))
+                    .max_by_key(|id| bindings[*id].scope.start)
+                else { continue };
+                if usage.id.is_set() {
+                    by_use.insert(usage.id, id);
+                }
+                uses[id].push(usage);
             }
             for site in &collector.sites {
                 let Site::Call { func, .. } = site else { continue };
                 let ExprKind::Member { obj, .. } = &func.unwrap_turbofish().kind else { continue };
-                let ExprKind::Ident(name) = &obj.kind else { continue };
-                let Some(Some((decl, storage))) = candidates.get(name.as_str()) else { continue };
-                let Some(uses) = uses.get(name.as_str()) else { continue };
-                // A fresh writable buffer with a second use may already have
-                // escaped. Immutable string bytes can support repeated loads.
-                if *storage == Storage::FreshBuffer && uses.len() != 1 {
+                if !obj.id.is_set() || !matches!(obj.kind, ExprKind::Ident(_)) { continue; }
+                let Some(&id) = by_use.get(&obj.id) else { continue };
+                let binding = &bindings[id];
+                let Some(source) = binding.init.and_then(call_producer) else { continue };
+                if !uses[id].iter().all(|u| u.role == Role::Receiver && u.depth == binding.depth) {
                     continue;
                 }
-                if obj.id.is_set()
-                    && uses.iter().any(|u| u.span == obj.span)
-                    && uses.iter().all(|u| u.role == Role::Receiver && u.depth == decl.depth)
-                    && decl.init.is_some_and(|init| init.span.end <= obj.span.start)
-                    && collector.frame.scopes.iter()
-                        .filter(|s| encloses(**s, decl.span))
-                        .all(|s| encloses(*s, obj.span))
+                if self.allocated(source) {
+                    // A second use can expose a writable buffer.
+                    if uses[id].len() == 1 {
+                        self.local_storage.insert(obj.id, Storage::FreshBuffer);
+                    }
+                } else if self.resolved.get(&source.id).and_then(|span| functions.get(span))
+                    .is_some_and(|fd| string_view(fd, self.module))
                 {
-                    self.local_storage.insert(obj.id, *storage);
+                    self.local_storage.insert(obj.id, Storage::StringBytes);
                 }
             }
         }
@@ -334,6 +350,7 @@ pub(super) fn forwards_owned_slots(
     let Some(pack) = resolved.get(&result.id).and_then(|span| functions.get(span)) else { return false };
     if pack.receiver.as_ref().is_some_and(|r| r.kind != ReceiverKind::Static)
         || args.len() != pack.params.len()
+        || !pack.params.iter().all(|p| readonly_projection_input(&p.ty))
         || !args.iter().all(|arg| !arg.is_spread()
             && matches!(&arg.expr().kind, ExprKind::Ident(name) if slots.contains(name.as_str())))
     {
@@ -357,6 +374,18 @@ pub(super) fn forwards_owned_slots(
         };
         !field.is_spread && pack.params.iter().any(|p| p.name == source)
     })
+}
+
+// A record with a writable pointer can export the very access the
+// projection proof is meant to confine. Only forward scalar data and
+// read-only pointers to primitive elements through this proof.
+fn readonly_projection_input(ty: &TypeRef) -> bool {
+    let element = match ty {
+        TypeRef::Pointer(inner, _) => inner.as_ref(),
+        other => other,
+    };
+    matches!(element, TypeRef::Named { path, generics, .. }
+        if path.len() == 1 && generics.is_empty() && is_primitive_name(&path[0]))
 }
 
 // A direct projection only accesses a receiver slot, even if the

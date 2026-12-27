@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_CALL
+module neg.d446_local_receiver_pointer_record
+
+type Packet { ro address *mut u8 }
+fn Packet.pack(address *mut u8) -> Self => { address }
+
+unsafe fn []u8 consume @pack() -> Packet {
+    ro address = @ptr()
+    Packet.pack(address)
+}
+
+fn write_shared(input []u8) -> () {
+    unsafe {
+        ro packet = input.pack()
+        packet.address.write_at(0, 42 as u8)
+    }
+}
+
+fn check(input []u8) -> () {
+    supervised {
+        // nova:expect E_FIBER_UNSAFE_CALL -- a record still carries the writable alias
+        spawn { write_shared(input) }
+    }
+}

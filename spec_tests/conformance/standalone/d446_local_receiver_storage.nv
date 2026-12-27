@@ -20,11 +20,25 @@ fn read_fresh_byte() -> Option[u8] {
     bytes.get(0)
 }
 
+type ByteCount { ro bytes int }
+
+fn read_under_shadow(input []u8) -> Option[u8] {
+    ro bytes = Vec[u8].new(cap: 1)
+    ro count fn([]u8) -> int = |bytes| bytes.len()
+    ro holder = ByteCount { bytes: count(input) }
+    if true {
+        ro bytes = input
+        assert(bytes.len() == holder.bytes)
+    }
+    bytes.get(0)
+}
+
 fn check_storage() -> () {
     assert(buffer_text() == "a/b")
     assert("a-b-c".replace("-", "/") == "a/b/c")
     assert(read_local_byte("a") == Some(97 as u8))
     assert(read_fresh_byte() == None)
+    assert(read_under_shadow([42 as u8]) == None)
     match "HTTP://example.com/a".to_url() {
         Ok(url) => {
             assert(url.scheme == "http")

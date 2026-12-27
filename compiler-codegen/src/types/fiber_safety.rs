@@ -4055,6 +4055,7 @@ enum Role {
 struct Use {
     boundary: Option<&'static str>,
     name: String,
+    id: ExprId,
     span: Span,
     role: Role,
     /// How many closure-like bodies (a closure literal, a boundary body, a
@@ -4772,6 +4773,7 @@ fn forbid_refs<'t>(ty: &'t TypeRef, out: &mut Vec<(&'t TypeRef, &'t TypeRef)>) {
 struct Collector<'a> {
     frame: Frame<'a>,
     sites: Vec<Site<'a>>,
+    storage_bindings: Option<Vec<receiver::Binding<'a>>>,
     bd: Option<&'static str>,
     /// The `with` blocks open around the point being walked.
     withs_stack: Vec<WithId>,
@@ -4856,6 +4858,7 @@ impl<'a> Collector<'a> {
                 receiver_uses: Vec::new(),
             },
             sites: Vec::new(),
+            storage_bindings: None,
             // D172 offloads the entire function body to the blocking pool.
             bd: fd.filter(|f| f.blocking_attr).map(|_| "#thread(pool)"),
             withs_stack: Vec::new(),
@@ -4946,7 +4949,27 @@ impl<'a> Collector<'a> {
     fn block(&mut self, b: &'a Block, ic: usize) {
         self.frame.scopes.push(b.span);
         for s in &b.stmts {
+            let first = self.frame.decls.len();
             self.stmt(s, ic);
+            let Some(bindings) = &mut self.storage_bindings else { continue };
+            match s {
+                Stmt::Let(d) => {
+                    let scope = Span { start: d.value.span.end, ..b.span };
+                    for decl in &self.frame.decls[first..] {
+                        if decl.init.is_some_and(|init| std::ptr::eq(init, &d.value)) {
+                            let init = (!decl.mutable && decl.proj.is_empty()).then_some(&d.value);
+                            bindings.push(receiver::Binding { name: decl.name.clone(), scope, init, depth: ic });
+                        }
+                    }
+                }
+                Stmt::Const(d) => bindings.push(receiver::Binding::shadow(
+                    &d.name, Span { start: d.span.end, ..b.span },
+                )),
+                Stmt::ConsumeScope { result: Some(d), span, .. } => bindings.push(receiver::Binding::shadow(
+                    &d.name, Span { start: span.end, ..b.span },
+                )),
+                _ => {}
+            }
         }
         if let Some(t) = &b.trailing {
             // The trailing expression of the frame's own body is what the
@@ -5014,7 +5037,10 @@ impl<'a> Collector<'a> {
                 }
             }
             Stmt::Throw { value, .. } => self.throw_value(value, ic),
-            Stmt::Defer { body, .. } => self.expr(body, Role::Read, ic + 1),
+            Stmt::Defer { body, outcome_binding, .. } => {
+                self.shadow_storage(body.span, outcome_binding.iter().map(String::as_str));
+                self.expr(body, Role::Read, ic + 1);
+            }
             Stmt::ConsumeScope { binding, init, body, .. } => {
                 // The binding becomes visible at the opening brace, not
                 // after the full statement. Keep its extent in this block.
@@ -5029,6 +5055,7 @@ impl<'a> Collector<'a> {
                     depth: ic,
                     proj: Vec::new(),
                 });
+                self.shadow_storage(body.span, std::iter::once(binding.as_str()));
                 self.expr(init, Role::Read, ic);
                 self.block(body, ic);
             }
@@ -5040,7 +5067,14 @@ impl<'a> Collector<'a> {
         }
     }
 
+    fn shadow_storage(&mut self, scope: Span, names: impl Iterator<Item = &'a str>) {
+        if let Some(bindings) = &mut self.storage_bindings {
+            bindings.extend(names.map(|name| receiver::Binding::shadow(name, scope)));
+        }
+    }
+
     fn fn_sig_body(&mut self, sb: &'a FnSigBody, ic: usize) {
+        self.shadow_storage(sb.span, sb.params.iter().map(|p| p.name.as_str()));
         for p in &sb.params {
             forbid_refs(&p.ty, &mut self.forbids);
         }
@@ -5131,10 +5165,11 @@ impl<'a> Collector<'a> {
         }
         match &e.kind {
             ExprKind::Ident(name) => {
-                self.frame.uses.push(Use { name: name.clone(), span: e.span, role, depth: ic, boundary: self.bd });
+                self.frame.uses.push(Use { name: name.clone(), id: e.id, span: e.span, role, depth: ic, boundary: self.bd });
             }
             ExprKind::SelfAccess => self.frame.receiver_uses.push((e.span, self.bd.is_some())),
-            ExprKind::ClosureLight { body, .. } => {
+            ExprKind::ClosureLight { params, body } => {
+                self.shadow_storage(e.span, params.iter().map(|p| p.name.as_str()));
                 self.note_closure_expr(e, None, None, role);
                 match body {
                     ClosureBody::Expr(be) => self.expr(be, Role::Read, ic + 1),
@@ -5145,7 +5180,8 @@ impl<'a> Collector<'a> {
                 self.note_closure_expr(e, None, None, role);
                 self.fn_sig_body(sb, ic);
             }
-            ExprKind::Lambda { body, .. } => {
+            ExprKind::Lambda { params, body, .. } => {
+                self.shadow_storage(e.span, params.iter().map(|p| p.name.as_str()));
                 self.note_closure_expr(e, None, None, role);
                 self.expr(body, Role::Read, ic + 1);
             }
@@ -5168,6 +5204,11 @@ impl<'a> Collector<'a> {
                     closure.handler_operation = true;
                 }
                 for m in methods {
+                    let span = match &m.body {
+                        HandlerMethodBody::Expr(be) => be.span,
+                        HandlerMethodBody::Block(bb) => bb.span,
+                    };
+                    self.shadow_storage(span, m.params.iter().map(|p| p.name.as_str()));
                     match &m.body {
                         HandlerMethodBody::Expr(be) => self.expr(be, Role::Read, ic + 1),
                         HandlerMethodBody::Block(bb) => self.block(bb, ic + 1),
@@ -5176,6 +5217,11 @@ impl<'a> Collector<'a> {
             }
             ExprKind::ProtocolLit { methods, .. } => {
                 for m in methods {
+                    let span = match &m.body {
+                        HandlerMethodBody::Expr(be) => be.span,
+                        HandlerMethodBody::Block(bb) => bb.span,
+                    };
+                    self.shadow_storage(span, m.params.iter().map(|p| p.name.as_str()));
                     match &m.body {
                         HandlerMethodBody::Expr(be) => self.expr(be, Role::Read, ic + 1),
                         HandlerMethodBody::Block(bb) => self.block(bb, ic + 1),
@@ -5431,6 +5477,7 @@ impl<'a> Collector<'a> {
                     } else {
                         self.frame.uses.push(Use {
                             name: f.name.clone(),
+                            id: ExprId::UNSET,
                             span: f.span,
                             role: Role::Read,
                             depth: ic,
