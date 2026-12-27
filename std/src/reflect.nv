@@ -59,12 +59,45 @@ export type TypeShape enum
     | Ref(str)
     | Str
     | Int
-    | Float
     | Bool
     | Unit
     | indirect Arr(TypeShape)
     | indirect Opt(TypeShape)
     | Opaque(str)
+    | I8
+    | I16
+    | I32
+    | I64
+    | I128
+    | Uint
+    | U8
+    | U16
+    | U32
+    | U64
+    | U128
+    | F32
+    | F64
+
+/// Whether the shape describes a signed or unsigned integer.
+export fn TypeShape @is_integer() -> bool =>
+    match @ {
+        Int | I8 | I16 | I32 | I64 | I128 => true
+        Uint | U8 | U16 | U32 | U64 | U128 => true
+        _ => false
+    }
+
+/// The full representation width of a numeric shape in bits.
+export fn TypeShape @bits() -> Option[int] =>
+    match @ {
+        // D129/D130 give both machine integers the same width.
+        Int | Uint => Some(size_of[int]() * 8)
+        I8 | U8 => Some(8)
+        I16 | U16 => Some(16)
+        I32 | U32 | F32 => Some(32)
+        I64 | U64 | F64 => Some(64)
+        I128 | U128 => Some(128)
+        _ => None
+    }
 
 /// `.reflect()` — a STATIC method (describes the TYPE, independent of the value).
 /// The compiler synthesizes the body for record/sum types with an explicit `#impl(Reflect)`
@@ -96,47 +129,47 @@ export fn int.reflect() -> TypeShape => Int
 
 #unstable
 #impl(Reflect)
-export fn i8.reflect() -> TypeShape => Int
+export fn i8.reflect() -> TypeShape => I8
 
 #unstable
 #impl(Reflect)
-export fn i16.reflect() -> TypeShape => Int
+export fn i16.reflect() -> TypeShape => I16
 
 #unstable
 #impl(Reflect)
-export fn i32.reflect() -> TypeShape => Int
+export fn i32.reflect() -> TypeShape => I32
 
 #unstable
 #impl(Reflect)
-export fn i64.reflect() -> TypeShape => Int
+export fn i64.reflect() -> TypeShape => I64
 
 #unstable
 #impl(Reflect)
-export fn uint.reflect() -> TypeShape => Int
+export fn uint.reflect() -> TypeShape => Uint
 
 #unstable
 #impl(Reflect)
-export fn u8.reflect() -> TypeShape => Int
+export fn u8.reflect() -> TypeShape => U8
 
 #unstable
 #impl(Reflect)
-export fn u16.reflect() -> TypeShape => Int
+export fn u16.reflect() -> TypeShape => U16
 
 #unstable
 #impl(Reflect)
-export fn u32.reflect() -> TypeShape => Int
+export fn u32.reflect() -> TypeShape => U32
 
 #unstable
 #impl(Reflect)
-export fn u64.reflect() -> TypeShape => Int
+export fn u64.reflect() -> TypeShape => U64
 
 #unstable
 #impl(Reflect)
-export fn f32.reflect() -> TypeShape => Float
+export fn f32.reflect() -> TypeShape => F32
 
 #unstable
 #impl(Reflect)
-export fn f64.reflect() -> TypeShape => Float
+export fn f64.reflect() -> TypeShape => F64
 
 #unstable
 #impl(Reflect)

@@ -18462,6 +18462,8 @@ an explicit, opt-in escape hatch serde-style forward-compat APIs still need).
 ---
 
 ## D438 — `Reflect` protocol + `TypeShape` structural reflection (Plan 222.8 Ф.1, 2026-07-27) {#d438}
+<a name="current-d438"></a>
+<!-- feature: syntax; revised-by: -; revises: - -->
 
 **What.** A 9th built-in auto-derive protocol, `Reflect` (`std/src/reflect.nv`,
 `module std.reflect`), alongside Equal/Hash/Clone/Compare/Display/Debug/
@@ -18491,7 +18493,10 @@ export type TypeShape enum
     | Record(name str, fields [](str, TypeShape))
     | Sum(name str, repr SumRepr, variants [](str, TypeShape))
     | Ref(name str)
-    | Str | Int | Float | Bool | Unit
+    | Str | Bool | Unit
+    | Int | I8 | I16 | I32 | I64 | I128
+    | Uint | U8 | U16 | U32 | U64 | U128
+    | F32 | F64
     | Arr(items TypeShape)
     | Opt(inner TypeShape)
     | Opaque(name str)
@@ -18542,10 +18547,8 @@ Deserialize (D340/D341/D435) — reused, not duplicated:
 - **Field/variant-payload eligibility** — a NEW `check_field_eligibility_
   reflect` (mirrors `check_field_eligibility_serde`'s shape: bespoke
   `Option`/`Vec` recursion, a named type must provide an explicit
-  `.reflect()` or declare `#impl(Reflect)`) — narrower scalar set than
-  serde's (no wire-precision concern: every integer width maps uniformly to
-  `Int`, no widen/narrow split; `char`/`byte`/`i128`/`u128` excluded, same
-  reasoning as serde — no faithful `TypeShape` leaf for them). A nested type
+  `.reflect()` or declare `#impl(Reflect)`). Synthesis uses the same exact numeric leaves as
+  the primitive implementations. The scalar set excludes `char` and `byte`. A nested type
   without `Reflect` conformance is a typed `E_AUTO_DERIVE_FIELD_LACKS_
   PROTOCOL`, mirroring Serialize's identical diagnostic class (not an ICE,
   not a silent hole).
@@ -18586,14 +18589,36 @@ are expected to skip/omit `Opaque` fields from generated schemas.
 
 **Blanket implementations** (`std/src/reflect.nv`, `.nv` code, not compiler
 special-cases — same style as `Display`/`Debug`'s primitive blanket bodies
-in `prelude/protocols.nv`): `int`/`i8..i64`/`uint`/`u8..u64` → `Int`;
-`f32`/`f64` → `Float`; `bool` → `Bool`; `str` → `Str`; `fn []gen[T Reflect].
+in `prelude/protocols.nv`): each supported numeric primitive maps to its
+corresponding leaf (`int` → `Int`, `uint` → `Uint`, `i8` → `I8`, and so on); `bool` → `Bool`; `str` → `Str`; `fn []gen[T Reflect].
 reflect() -> TypeShape => Arr(T.reflect())`; `fn Option[T Reflect].reflect()
 -> TypeShape => Opt(T.reflect())`. These blankets are NOT invoked by the
 compiler's own record/sum synthesis path (which builds `Arr(..)`/`Opt(..)`
 directly inline for the same cycle-safety reason as above) — they exist for
 general/library code that wants a container's shape without going through
 auto-derive (e.g. `Vec[SomeType].reflect()` called directly).
+
+**Numeric shape queries (0.1.20).** `shape.is_integer() -> bool` is true
+for `Int`, `Uint`, and the fixed-width signed and unsigned integer leaves.
+`shape.bits() -> Option[int]` returns `Some(width)` for a numeric leaf and
+`None` for every other shape. Both methods are total and pure. The fixed-width
+leaves use the width in their name. `Int` and `Uint` use the respective
+primitive widths on the compilation target (D129/D130). The width is the full
+representation width in bits, including the sign bit where applicable.
+For a reflected numeric primitive `T`, the queries agree with `T.is_integer`
+and `Some(T.BITS)` when those static properties are available. For example,
+`u8.reflect().bits()` returns `Some(8)`.
+
+`I128` and `U128` describe 128-bit integer shapes in manually supplied
+metadata. Their presence in the enum does not introduce `i128` or `u128`
+primitives, their operators, ABI, or Reflect implementations.
+
+**Migration.** Rebuild the compiler, standard library and consumers together.
+The former `Float` leaf is replaced by `F32` and `F64`; `Int` now denotes
+only `int`. Extend exhaustive matches with all new leaves. Use
+`shape.is_integer()` where the old `Int` branch classified all integers.
+In manual Reflect implementations choose the leaf for the actual described
+type. Numeric descriptors carry no promise that a serializer supports them.
 
 **Scope boundary (explicit, Ф.1).** Tuple-typed FIELDS (`(A, B)` as a
 record field's own type, not a sum-variant payload) are NOT supported —

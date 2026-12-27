@@ -1,0 +1,95 @@
+// D438: synthesis uses the same exact leaves as direct reflection.
+module spec_tests.conformance
+
+import std.reflect.{Reflect, TypeShape}
+
+#impl(Reflect)
+type D438NumericRecord {
+    native_signed int
+    signed8 i8
+    signed16 i16
+    signed32 i32
+    signed64 i64
+    native_unsigned uint
+    unsigned8 u8
+    unsigned16 u16
+    unsigned32 u32
+    unsigned64 u64
+    single f32
+    double f64
+}
+
+#impl(Reflect)
+type D438NumericSum enum
+    | NoPayload
+    | Payload(Option[[]u8])
+
+test "derived record keeps every supported numeric leaf" {
+    match D438NumericRecord.reflect() {
+        Record(_, fields) => {
+            assert(fields.len() == 12)
+            ro (_, shape0) = fields[0]
+            match shape0 { Int => assert(true), _ => assert(false, "expected Int") }
+            ro (_, shape1) = fields[1]
+            match shape1 { I8 => assert(true), _ => assert(false, "expected I8") }
+            ro (_, shape2) = fields[2]
+            match shape2 { I16 => assert(true), _ => assert(false, "expected I16") }
+            ro (_, shape3) = fields[3]
+            match shape3 { I32 => assert(true), _ => assert(false, "expected I32") }
+            ro (_, shape4) = fields[4]
+            match shape4 { I64 => assert(true), _ => assert(false, "expected I64") }
+            ro (_, shape5) = fields[5]
+            match shape5 { Uint => assert(true), _ => assert(false, "expected Uint") }
+            ro (_, shape6) = fields[6]
+            match shape6 { U8 => assert(true), _ => assert(false, "expected U8") }
+            ro (_, shape7) = fields[7]
+            match shape7 { U16 => assert(true), _ => assert(false, "expected U16") }
+            ro (_, shape8) = fields[8]
+            match shape8 { U32 => assert(true), _ => assert(false, "expected U32") }
+            ro (_, shape9) = fields[9]
+            match shape9 { U64 => assert(true), _ => assert(false, "expected U64") }
+            ro (_, shape10) = fields[10]
+            match shape10 { F32 => assert(true), _ => assert(false, "expected F32") }
+            ro (_, shape11) = fields[11]
+            match shape11 { F64 => assert(true), _ => assert(false, "expected F64") }
+        }
+        _ => assert(false)
+    }
+}
+
+test "derived sum propagates exact leaves through nested containers" {
+    ro shape TypeShape = D438NumericSum.reflect()
+    assert(shape.bits().is_none())
+    match shape {
+        Sum(_, _, variants) => {
+            ro (_, unit) = variants[0]
+            match unit { Unit => assert(true), _ => assert(false) }
+            ro (_, payload) = variants[1]
+            match payload { Opt(Arr(U8)) => assert(true), _ => assert(false) }
+        }
+        _ => assert(false)
+    }
+}
+
+type D438SignedMetadata { value int }
+type D438UnsignedMetadata { value uint }
+
+fn D438SignedMetadata.reflect() -> TypeShape => TypeShape.I128
+fn D438UnsignedMetadata.reflect() -> TypeShape => TypeShape.U128
+
+#impl(Reflect)
+type D438ManualPayloads enum
+    | Signed(D438SignedMetadata)
+    | Unsigned(D438UnsignedMetadata)
+
+test "derived sum uses manual 128-bit metadata" {
+    match D438ManualPayloads.reflect() {
+        Sum(_, _, variants) => {
+            ro (_, signed) = variants[0]
+            ro (_, unsigned) = variants[1]
+            match signed { I128 => assert(true), _ => assert(false, "expected I128") }
+            match unsigned { U128 => assert(true), _ => assert(false, "expected U128") }
+        }
+        _ => assert(false)
+    }
+}
