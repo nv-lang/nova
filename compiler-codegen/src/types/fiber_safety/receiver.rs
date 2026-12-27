@@ -28,6 +28,7 @@ impl Binding<'_> {
 }
 
 pub(super) const VIEW_READ: &str = "unguarded_view_read";
+pub(super) const COPY_VIEW_READ: &str = "copy_view_read";
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum Storage {
@@ -40,11 +41,14 @@ enum Storage {
 pub(super) struct Edge {
     pub(super) target: Span,
     discharged_reason: Option<&'static str>,
+    independent_byte_copy: bool,
 }
 
 impl Edge {
     pub(super) fn proves_use(self, tag: &FnSafety) -> bool {
-        tag.tag == Tag::Unsafe && self.discharged_reason == Some(tag.reason)
+        tag.tag == Tag::Unsafe
+            && (self.discharged_reason == Some(tag.reason)
+                || (self.independent_byte_copy && tag.reason == COPY_VIEW_READ))
     }
 }
 
@@ -77,8 +81,9 @@ impl Results {
                 Storage::FreshBuffer => buffer_update(method, module) || vector_reader(method, module),
                 Storage::StringBytes => true,
             });
+        let independent_byte_copy = proof == Some(Storage::StringBytes) && std_copy(module, method).is_some();
         if id.is_set() {
-            if proof == Some(Storage::StringBytes) && std_copy(module, method).is_some() {
+            if independent_byte_copy {
                 self.0.insert(id, Storage::FreshBuffer);
             } else if library.records.contains(&method.span) {
                 self.0.insert(id, Storage::FreshRecord(Some(method.span)));
@@ -106,6 +111,7 @@ impl Results {
             .is_some_and(|factory| library.local_dispatch.contains(&(*factory, method.span)));
         Edge {
             target: method.span,
+            independent_byte_copy,
             discharged_reason: if local_dispatch { Some("unguarded_mutation") } else { discharged_reason },
         }
     }
@@ -498,6 +504,45 @@ pub(super) fn unguarded_reason(facts: &FnFacts) -> &'static str {
     } else {
         "unguarded_mutation"
     }
+}
+
+pub(super) fn copy_reads_only(fd: &FnDecl, facts: &FnFacts, module: &Module) -> bool {
+    !facts.cross_module_callee
+        && !facts.field_call_unresolved
+        && !facts.touches.is_empty()
+        && facts.touches.iter().all(|touch| touch.view_load)
+        && std_copy(module, fd).is_some()
+}
+
+// Prove the operations in addition to the receiver loads. Candidate callees
+// have no local violation, but all their dependencies must also be checked.
+// The copy itself still has its original unsafe tag during this walk.
+pub(super) fn copy_dependencies_safe(
+    copy: Span,
+    graph: &HashMap<Span, HashSet<Edge>>,
+    candidates: &HashMap<Span, &'static str>,
+    fixed: &HashMap<Span, FnSafety>,
+) -> bool {
+    let mut pending = vec![copy];
+    let mut checked = HashSet::new();
+    while let Some(caller) = pending.pop() {
+        if !checked.insert(caller) {
+            continue;
+        }
+        let Some(edges) = graph.get(&caller) else { return false; };
+        for edge in edges {
+            if let Some(tag) = fixed.get(&edge.target) {
+                if tag.tag != Tag::Safe && !edge.proves_use(tag) {
+                    return false;
+                }
+            } else if candidates.contains_key(&edge.target) {
+                pending.push(edge.target);
+            } else {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 // A return hidden inside a field initializer or an argument can bypass

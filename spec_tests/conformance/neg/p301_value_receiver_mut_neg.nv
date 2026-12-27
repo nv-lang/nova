@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.p301_value_receiver_mut_neg
+
+fn gen[T] mut @assign(mut value T) -> () { @ = value }
+
+fn reject_literal() {
+    mut number = 1
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- the specialized mut int parameter requires a writable place
+    number.assign(18)
+}

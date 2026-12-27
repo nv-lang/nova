@@ -71,3 +71,32 @@ fn reject_buffer(b Buffer) {
         spawn { ro _ = read_alias(b) }
     }
 }
+
+fn clone_then_resize(input []u8) -> []u8 => input.clone().resize(4, 0 as u8)
+fn clone_borrowed(b Borrow) -> []u8 => b.bytes().clone()
+
+fn mixed_clone(s str, input []u8) -> []u8 {
+    ro _ = s.bytes().clone()
+    input.clone()
+}
+
+fn clone_with_write(s str, sink Sink) -> []u8 {
+    ro out = s.bytes().clone()
+    poke(sink)
+    out
+}
+
+fn reject_cloned_buffer(input []u8, b Borrow, sink Sink) {
+    supervised {
+        spawn {
+            // nova:expect E_FIBER_UNSAFE_CALL -- cloning reads the source before its result can be resized
+            ro _ = clone_then_resize(input)
+            // nova:expect E_FIBER_UNSAFE_CALL -- the readonly view from a user conversion may have a writer
+            ro _ = clone_borrowed(b)
+            // nova:expect E_FIBER_UNSAFE_CALL -- proof for the string call cannot discharge the shared source
+            ro _ = mixed_clone("ab", input)
+            // nova:expect E_FIBER_UNSAFE_CALL -- a safe copy does not discharge an unrelated write
+            ro _ = clone_with_write("ab", sink)
+        }
+    }
+}

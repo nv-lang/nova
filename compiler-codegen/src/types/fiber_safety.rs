@@ -1373,6 +1373,7 @@ pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> Safety {
     let mut candidates: HashMap<Span, &'static str> = HashMap::new();
     let mut local_callees_of: HashMap<Span, HashSet<receiver::Edge>> = HashMap::new();
     let mut final_tag: HashMap<Span, FnSafety> = HashMap::new();
+    let mut copy_readers = Vec::new();
 
     for (&span, fd) in &fn_index {
         let receiver_type = fd.receiver.as_ref().map(|r| r.type_name.as_str());
@@ -1592,6 +1593,9 @@ pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> Safety {
             }
         }
         let facts = analyze_fn_body(fd, &ctx);
+        if receiver::copy_reads_only(fd, &facts, module) {
+            copy_readers.push(span);
+        }
         local_callees_of.insert(span, facts.local_callees.clone());
         match facts_to_intra(&facts) {
             Intra::Fixed(fs) => {
@@ -1599,6 +1603,16 @@ pub(super) fn run(module: &Module, checker: &super::TypeCheckCtx) -> Safety {
             }
             Intra::CandidateSafe(reason) => {
                 candidates.insert(span, reason);
+            }
+        }
+    }
+
+    // Keep the unsafe tag. Only an edge with a proven immutable byte
+    // source and an independent result can discharge this read.
+    for span in copy_readers {
+        if receiver::copy_dependencies_safe(span, &local_callees_of, &candidates, &final_tag) {
+            if let Some(tag) = final_tag.get_mut(&span) {
+                tag.reason = receiver::COPY_VIEW_READ;
             }
         }
     }
@@ -2727,7 +2741,7 @@ fn chain_terminal_reason(start: Span, tags: &HashMap<Span, FnSafety>) -> &'stati
 fn terminal_reason_text(reason: &str) -> &'static str {
     match reason {
         "unguarded_mutation" => "mutates reachable state with no live lock and no `#share`-verified type",
-        receiver::VIEW_READ => "reads reachable storage without proof of immutability or a live lock",
+        receiver::VIEW_READ | receiver::COPY_VIEW_READ => "reads reachable storage without proof of immutability or a live lock",
         "unguarded_mut_param" => "mutates a `mut` PARAMETER (not `@`) with no live lock and no `#share`/`consume`-verified type — whether this specific argument is exclusively-owned isn't decidable from the signature alone",
         "no_body" => "bottoms out in an external (no-body) fn — nothing to prove from",
         "generic" => "bottoms out in a generic fn with no safety bound on its type parameter",

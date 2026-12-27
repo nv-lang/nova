@@ -18,7 +18,8 @@ fn main() Io -> () {
     mut readings = [Reading { n: 0 }]
     readout.advance()
     meter.advance()
-    number.assign(18)
+    mut replacement = 18
+    number.assign(replacement)
     readings[0].advance()
     println("${readout.n} ${meter.n} ${number} ${readings[0].n}")
 }
