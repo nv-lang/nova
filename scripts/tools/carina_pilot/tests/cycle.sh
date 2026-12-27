@@ -17,9 +17,12 @@ printf 'base\n' > a
 printf 'base\n' > b
 mkdir -p novac/src/check
 echo seed > novac/src/check/typing.nv
-git add -- a b novac/src/check/typing.nv
+echo seed > novac/src/check/owner.nv
+echo seed > novac/src/check/other.nv
+echo seed > novac/src/check/only_test.nv
+git add -- a b novac/src/check/typing.nv novac/src/check/owner.nv novac/src/check/other.nv novac/src/check/only_test.nv
 printf 'Seed the isolated worker fixture\n' > ../message
-git -C "$PWD" commit -q -s -F ../message --only -- a b novac/src/check/typing.nv
+git -C "$PWD" commit -q -s -F ../message --only -- a b novac/src/check/typing.nv novac/src/check/owner.nv novac/src/check/other.nv novac/src/check/only_test.nv
 printf 'a\n' > ../plan/1.paths
 printf 'b\n' > ../plan/2.paths
 # The first line is the visible title; the second line must never reach progress.
@@ -96,7 +99,7 @@ spawn)
     case $tree in
         */managed.abcdefgh/run/*/try-1/review|*/managed.review-path/run/*/try-1/review|*/managed.blocked/run/*/try-1/review) expected="gpt-6.3-astra high" ;;
         */try-1/review|*/try-[12]/work) expected="gpt-6.2-sol low" ;;
-        */try-[23]/review|*/try-[3-6]/work|*/try-[234]/analysis) expected="gpt-6.3-astra low" ;;
+        */try-[23]/review|*/try-[3-6]/work|*/try-[12345]/analysis) expected="gpt-6.3-astra low" ;;
         */try-[4-6]/review) expected="gpt-6.3-astra high" ;;
         *) exit 2 ;;
     esac
@@ -106,9 +109,9 @@ spawn)
     if [[ $tree == */analysis ]]; then
         digest=$(sha256sum < "${tree%/*}/change.patch" | cut -d' ' -f1)
         prior=${tree%/analysis}
-        [[ $(grep -c '^Попытка [1-4], материалы' "$prompt") == "${prior##*try-}" ]]
+        [[ $(grep -c '^Попытка [1-5], материалы' "$prompt") == "${prior##*try-}" ]]
         verdict=SOLUTION
-        if [[ $CASE == blocked ]]; then verdict=REPLAN; fi
+        if [[ $CASE == blocked || $CASE == shared-module || $CASE == test-only ]]; then verdict=REPLAN; fi
         if [[ $CASE == bad-analysis ]]; then digest=stale; fi
         jq -nc --arg digest "$digest" --arg verdict "$verdict" '{
             digest:$digest, verdict:$verdict, blockers:"failure", cause:"ordering", canon:"D484",
@@ -123,12 +126,15 @@ spawn)
         if [[ $tree == */wave-2/* ]]; then grep -q 'gate feedback' "$prompt"; fi
         if [[ $CASE != no-delta ]]; then echo changed > "$tree/$path"; fi
         report=$(grep -o 'DONE [a-f0-9/]\+' "$prompt")
-        if [[ $CASE == reserve && $tree == */task-1/try-1/work ]]; then
+        if [[ $CASE =~ ^(reserve|auto-reserve|test-only|shared-module|scope-analysis)$ && $tree == */task-1/try-1/work ]]; then
             report=$'NEEDS_PATH novac/src/check/typing.nv  \ncheck feedback'
-        elif [[ $CASE == reserve && $tree == */task-1/try-2/work ]]; then
+        elif [[ $CASE =~ ^(reserve|auto-reserve)$ && $tree == */task-1/try-2/work ]]; then
             grep -Fxq novac/src/check/typing.nv "$prompt"
             grep -qx changed "$tree/a"
             echo verified > "$tree/novac/src/check/typing.nv"
+        elif [[ $CASE == scope-analysis && $tree == */task-1/try-2/work ]]; then
+            grep -q 'capture once' "$prompt"
+            grep -qx changed "$tree/a"
         fi
         if [[ $CASE == missing-path ]]; then report='NEEDS_PATH novac/src/lower/ir_cleanup.nv'; fi
         # silent*: the author finished with a report but never wrote the DONE line.
@@ -234,6 +240,47 @@ run_case() {
     git diff --quiet HEAD
     echo "PASS $CASE"
 }
+(
+    cp -a ../plan ../native-plan
+    plansrc=$sandbox/native-plan
+    printf '%s\ttest\tunit\n' "$sandbox/nova" > "$plansrc/1.check"
+    cat > ../nova <<'CHECK'
+#!/usr/bin/env bash
+set -eu
+grep -qx pinned compiler-codegen/nova_rt/libuv/include/uv.h
+obj=target/libuv-cache/0123456789abcdef/libuv.a
+if [[ $PWD == */try-1/* ]]; then
+    mkdir -p "${obj%/*}"
+    echo compiled > "$obj"
+    echo 'check feedback'
+    exit 1
+fi
+grep -qx compiled "$obj"
+echo reran
+CHECK
+    chmod +x ../nova
+    if "$pilot" --cycle "$plansrc" "$sandbox/no-runtime"; then exit 1; fi
+    test ! -e ../no-runtime/events
+    git clone -q --local . ../native-repo
+    cd ../native-repo
+    sub=compiler-codegen/nova_rt/libuv
+    git init -q "$sub"
+    mkdir "$sub/include"
+    echo pinned > "$sub/include/uv.h"
+    git -C "$sub" add -- include/uv.h
+    git -C "$sub" commit -q -s -F "$sandbox/message" --only -- include/uv.h
+    git add -- "$sub"
+    git -C "$PWD" commit -q -s -F "$sandbox/message" --only -- "$sub"
+    echo dirty > "$sub/include/uv.h"
+    CASE=warm-native "$pilot" --cycle "$plansrc" "$sandbox/warm-native" > ../warm-native.log
+    grep -Fxq $'next\tReadyForIntegrator' ../warm-native/decision
+    grep -Fxq dirty "$sub/include/uv.h"
+    echo pinned > "$sub/include/uv.h"
+    git diff --quiet HEAD
+    grep -Fxq reran ../warm-native/wave-1/task-1/try-2/check.log
+    test ! -e ../warm-native/wave-1/candidate/target/libuv-cache
+    echo 'PASS pinned runtime, warm retry and cold acceptance'
+)
 echo novac/src/check/typing.nv > ../plan/1.reserve
 run_case reserve ReadyForIntegrator 0
 grep -Fxq verified ../reserve/wave-1/candidate/novac/src/check/typing.nv
@@ -244,6 +291,22 @@ if CASE=reserve "$pilot" --cycle "$sandbox/plan" "$sandbox/overlap"; then exit 1
 test ! -e ../overlap/events
 rm ../plan/1.reserve ../plan/2.reserve
 echo 'PASS conflicting reserves rejected before dispatch'
+run_case scope-analysis ReadyForIntegrator 0
+test -s ../scope-analysis/wave-1/task-1/try-1/analysis.json
+test ! -e ../scope-analysis/wave-1/task-1/granted
+echo novac/src/check/only_test.nv >> ../plan/1.paths
+run_case test-only Replan 1
+test ! -e ../test-only/wave-1/task-1/granted
+echo novac/src/check/owner.nv >> ../plan/1.paths
+run_case auto-reserve ReadyForIntegrator 0
+grep -Fxq verified ../auto-reserve/wave-1/candidate/novac/src/check/typing.nv
+echo novac/src/check/other.nv >> ../plan/2.paths
+run_case shared-module Replan 1
+test -s ../shared-module/wave-1/task-1/deferred.tsv
+test ! -e ../shared-module/wave-1/task-1/granted
+test ! -e ../shared-module/wave-1/task-1/try-2
+printf 'a\n' > ../plan/1.paths
+printf 'b\n' > ../plan/2.paths
 run_case review-path Replan 1
 test -s ../review-path/wave-1/task-1/try-1/reviewer.report
 test ! -e ../review-path/wave-1/task-1/try-2

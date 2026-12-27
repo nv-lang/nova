@@ -255,10 +255,81 @@ fn pilot_display(text str, limit int, count int) -> str {
     result
 }
 
+/// Freeze disjoint module reserves before any author is launched. Historical
+/// and architecture runs may have siblings outside this plan.
+fn pilot_reserves(frozen str, base str, count int, assigned []str, reserved []str) Fs Os Io -> () {
+    mut modules = []str.new()
+    mut owners = []int.new()
+    for i in 1..(count+1) {
+        for path in table("${frozen}/${i}.paths") {
+            ro parts = path.split("/").collect()
+            if parts.len() != 4 || !path.starts_with("novac/src/") || !path.ends_with(".nv") ||
+                parts[2] == "" || parts[2].starts_with(".") { continue }
+            ro folder = "novac/src/${parts[2]}/"
+            mut known = false
+            for j in 0..modules.len() {
+                if modules[j] != folder { continue }
+                known = true
+                if owners[j] != i { owners[j] = 0 }
+            }
+            if !known { modules.push(folder); owners.push(i) }
+        }
+    }
+    for j in 0..modules.len() {
+        ro owner = owners[j]
+        if owner == 0 { continue }
+        ro entries = pilot_git(["ls-tree",base,"--",modules[j]])
+        ro anchors = table("${frozen}/${owner}.paths")
+        mut anchored = false
+        mut extra = []str.new()
+        for entry in entries.split("\n") {
+            if !entry.starts_with("100644 blob ") { continue }
+            ro fields = entry.split("\t").collect()
+            if fields.len() != 2 { continue }
+            ro path = fields[1]
+            if anchors.contains(path) && !path.ends_with("_test.nv") { anchored = true }
+            if !pilot_valid_path(path) || !path.starts_with(modules[j]) || path.contains("/.") ||
+                !path.ends_with(".nv") || path.contains("-") || assigned.contains(path) ||
+                reserved.contains(path) { continue }
+            extra.push(path)
+        }
+        if anchored && extra.len() > 0 {
+            ro file = "${frozen}/${owner}.reserve"
+            if present(file) && !source(file).ends_with("\n") { worker_append(file, "\n") }
+            worker_append(file, worker_lines(extra))
+        }
+    }
+}
+
+/// Resolve the gitlink before dispatch. A clone without submodules must not
+/// initiate an implicit network fetch during a targeted compiler check.
+fn pilot_runtime(commands str, frozen str, base str) Fs Os Io -> () {
+    for line in table(commands) {
+        ro args = line.split("\t").collect()
+        if !args.contains("test") && !args.contains("build") && !args.contains("test-build") { continue }
+        for arg in args {
+            if arg != "nova" && !arg.ends_with("/nova") { continue }
+            ro archive = "${frozen}/libuv.tar"
+            if present(archive) { return }
+            ro sub = "compiler-codegen/nova_rt/libuv"
+            ro rev = pilot_git(["rev-parse","--verify","${base}:${sub}"])
+            validate(pilot_git(["ls-tree",base,"--",sub]) == "160000 commit ${rev}\t${sub}", "libuv gitlink")
+            ro repo = worker_env("PILOT_REPO")
+            validate(pilot_git(["-C",sub,"rev-parse","--show-toplevel"]) == "${repo}/${sub}",
+                "Не инициализирован libuv. Задания не выданы.")
+            pilot_git(["-C",sub,"cat-file","-e","${rev}:include/uv.h"])
+            pilot_git(["-C",sub,"archive","--format=tar","--output=${archive}",rev])
+            pilot_save("${frozen}/libuv.sha256", pilot_digest(archive))
+            return
+        }
+    }
+}
+
 fn pilot_freeze(plan str, frozen str, base str) Fs Os Io -> int {
     pilot_mkdir(frozen)
     pilot_copy("${plan}/accept","${frozen}/accept")
     pilot_commands("${frozen}/accept")
+    pilot_runtime("${frozen}/accept", frozen, base)
     ro jobs = pilot_require("/usr/bin/find",[plan,"-maxdepth","1","-name","*.task","-printf","x"])
     ro count = jobs.byte_len()
     mut reserved = []str.new()
@@ -270,6 +341,7 @@ fn pilot_freeze(plan str, frozen str, base str) Fs Os Io -> int {
             pilot_copy("${plan}/${f}","${frozen}/${f}")
         }
         pilot_commands("${frozen}/${i}.check")
+        pilot_runtime("${frozen}/${i}.check", frozen, base)
         ro task = "${frozen}/${i}.task"
         pilot_require("/usr/bin/iconv",["-f","UTF-8","-t","UTF-8",task])
         pilot_save("${frozen}/${i}.title",pilot_display(source(task),120,1))
@@ -289,6 +361,9 @@ fn pilot_freeze(plan str, frozen str, base str) Fs Os Io -> int {
         }
     }
     for path in reserved { validate(!paths.contains(path),path) }
+    if !present("${plan}/history") && !present("${plan}/1.patch") && !present("${plan}/verify-only") {
+        pilot_reserves(frozen, base, count, paths, reserved)
+    }
     count
 }
 

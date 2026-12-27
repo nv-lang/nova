@@ -1,7 +1,7 @@
 # Machine: CarinaCycle
 
 - machine: CarinaCycle
-- revision: 17
+- revision: 18
 - alula_version: 0.35
 - language: en
 
@@ -138,6 +138,8 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 
 | Condition | Actions | To |
 |---|---|---|
+| status == 16 && attempt < 6 | attempt += 1<br>status = perform("analyze", slot, attempt, wave, astra, "low") | Analyzed |
+| status == 16 | status = perform("handoff", slot, attempt, wave, "", "") | Deferred |
 | status == 15 && attempt < 6 | status = perform("grant", slot, attempt, wave, "", "") | Granted |
 | status == 15 | status = perform("handoff", slot, attempt, wave, "", "") | Deferred |
 | else | | Deferred |
@@ -194,7 +196,7 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 |---|---|---|
 | status == 0 | | SelectAuthor |
 | status == 14 | status = perform("handoff", slot, attempt - 1, wave, "", "") | Deferred |
-| else | notice = "Не удалось подтвердить анализ перед пятой попыткой." | TransportFailure |
+| else | notice = "Не удалось подтвердить архитектурный разбор." | TransportFailure |
 
 ### SelectAuthor — fork
 

@@ -7,6 +7,6 @@
       "reviewed": true, "release": false, "repair": false,
       "elapsed_s": 447, "prior_build_s": 189, "prior_checks_s": 258
     }},
-    "expect": {"state":"Prepare","outcome":"answer:Prepare","data":{"result_code":0},"open":[],"sent":[]}
+    "expect": {"state":"Prepare","outcome":"answer:Prepare","data":{"result_code":0,"parallel":["P18"]},"open":[],"sent":[]}
   }]
 }

@@ -1,7 +1,7 @@
 # Machine: CarinaWorkload
 
 - machine: CarinaWorkload
-- revision: 5
+- revision: 6
 - alula_version: 0.35
 - language: en
 
@@ -76,7 +76,7 @@ batch_keys(keys []str) -> str => keys.fold("", |prior, k| if prior == "" { k } e
 | length(included) == 0 | notice = "В дереве нет проверенных классов. Сначала соберите партию." | Hold |
 | !covered(portfolio, included + queue.map{\|t\| t.key}) | notice = "Сверьте все ключи портфеля с проверенными классами и остатком. Пропуски и повторы запрещены." | Hold |
 | length(pending) == 0 | notice = "Нет совместимых задач без зависимости от нового компилятора. Готовим один комплект."<br>result_code = 0 | Prepare |
-| length(included) >= 4 && elapsed_s - prior_build_s >= prior_checks_s | notice = "Истекло время накопления. Передаём общее дерево на проверку комплекта."<br>result_code = 0 | Prepare |
+| length(included) >= 4 && elapsed_s - prior_build_s >= prior_checks_s | parallel = pending<br>notice = "Передаём проверенное дерево на подготовку комплекта. Пока идёт сборка, готовьте отдельно ${batch_keys(parallel)}. После замеров пересчитайте обе очереди."<br>result_code = 0 | Prepare |
 | else | notice = "Добавить ${batch_keys(pending)}. Совместимых задач ${length(pending)}. Прошло ${elapsed_s} с, предыдущая сборка ${prior_build_s} с, проверки ${prior_checks_s} с."<br>result_code = 3 | Gather |
 
 ### ReviewQueue — fork

@@ -127,16 +127,60 @@ fn worker_check(w PilotWorker) Fs Os Io -> int {
     worker_stage_result(worker_in_scratch(w, "check"))
 }
 
+fn worker_runtime(w PilotWorker, tree str) Fs Os Io -> () {
+    ro archive = "${w.plan}/libuv.tar"
+    if !present(archive) { return }
+    ro sub = "${tree}/compiler-codegen/nova_rt/libuv"
+    validate(present(sub, directory: true) && pilot_digest(archive) == source("${w.plan}/libuv.sha256"),
+        "libuv snapshot changed")
+    pilot_require("/usr/bin/tar", ["-xf", archive, "-C", sub])
+    validate(present("${sub}/include/uv.h"), "libuv archive incomplete")
+}
+
+/// Reuse only content-keyed native archives within one task. Every command
+/// still runs and final acceptance always starts with a cold checkout.
+fn worker_archives(w PilotWorker, tree str, save bool) Fs Os Io -> () {
+    if !present("${w.plan}/libuv.tar") { return }
+    ro local = "${tree}/target"
+    ro cache = "${w.task}/native-cache"
+    ro src = if save { local } else { cache }
+    ro dst = if save { cache } else { local }
+    if !present(src, directory: true) { return }
+    for folder in ["libuv-cache","rt-archive-cache"] {
+        ro dir = "${src}/${folder}"
+        if !present(dir, directory: true) { continue }
+        ro files = pilot_require("/usr/bin/find", [dir,"-mindepth","2","-maxdepth","2","-type","f","-printf","%P\n"])
+        for file in files.split("\n") {
+            ro parts = file.split("/").collect()
+            if parts.len() != 2 || parts[0].byte_len() != 16 ||
+                !["libuv.a","libnova_rt.a"].contains(parts[1]) { continue }
+            mut valid_key = true
+            for ch in parts[0] { if !"0123456789abcdef".contains(ch) { valid_key = false } }
+            if !valid_key { continue }
+            ro path = "${dir}/${file}"
+            if !save && (!present("${path}.digest") || pilot_digest(path) != source("${path}.digest")) { continue }
+            ro out = "${dst}/${folder}/${file}"
+            pilot_require("/usr/bin/mkdir", ["-p","--","${dst}/${folder}/${parts[0]}"])
+            pilot_copy(path, out)
+            if save { pilot_save("${out}.digest", pilot_digest(out)) }
+            else { worker_progress(w, "Повторно использую ${file}. Тесты запускаю заново.") }
+        }
+    }
+}
+
 fn worker_check_at(w PilotWorker, scratch str) Fs Os Io -> int {
     worker_checkout(w, scratch)
     worker_git_ok(scratch, ["apply", "--index", "--", "${w.dir}/change.patch"])
     ro index = worker_git_ok(scratch, ["write-tree"])
     ro log = "${w.dir}/check.log"
+    worker_runtime(w, scratch)
+    worker_archives(w, scratch, false)
     ro result = pilot_checks("${w.plan}/${w.slot}.check", scratch, log)
     worker_verify_receipt(w)
     validate(worker_git_ok(scratch, ["write-tree"]) == index && worker_git_ok(scratch, ["rev-parse", "HEAD"]).trim() == w.base,
         "check changed the index or base")
     worker_git_ok(scratch, ["diff", "--quiet"])
+    if result == 0 || result == 1 || result == 10 { worker_archives(w, scratch, true) }
     if result == 0 {
         pilot_copy("${w.dir}/author.receipt", "${w.dir}/passed")
         return 0
@@ -225,8 +269,15 @@ fn worker_defer(w PilotWorker) Fs Os Io -> int {
         paths.sort_by(|a, b| a.compare(b))
         pilot_save("${w.dir}/requested", worker_lines(paths))
         mut eligible = paths.len() > 0
+        mut analyzable = paths.len() > 0 && !present("${w.plan}/1.patch")
         for path in paths {
             worker_progress(w, "Запрошен путь ${pilot_display(path, 160, 1).trim_end()}")
+            if !pilot_valid_path(path) || !path.starts_with("novac/src/") || !path.ends_with(".nv") ||
+                path.contains("//") || path.contains("/.") || worker_exact("${w.task}/granted", path) ||
+                worker_exact("${w.plan}/${w.slot}.paths", path) ||
+                !worker_git_ok(w.repo, ["ls-tree", w.base, "--", path]).starts_with("100644 blob ") {
+                analyzable = false
+            }
             if !worker_exact("${w.plan}/${w.slot}.reserve", path) || worker_exact("${w.task}/granted", path) {
                 eligible = false
             }
@@ -234,6 +285,10 @@ fn worker_defer(w PilotWorker) Fs Os Io -> int {
         if eligible {
             pilot_copy(report, "${w.dir}/feedback")
             return 15
+        } else if analyzable {
+            pilot_copy(report, "${w.dir}/feedback")
+            worker_progress(w, "Запрос вне резерва. Проверяю решение в текущих границах до следующей попытки.")
+            return 16
         }
     }
     ro digest = pilot_digest("${w.dir}/change.patch")
@@ -275,6 +330,7 @@ fn worker_batch(w PilotWorker) Fs Os Io -> int {
         "accept" => {
             worker_progress(w, "Запускаю общую проверку")
             worker_candidate(w, candidate)
+            worker_runtime(w, candidate)
             ro result = pilot_checks("${w.plan}/accept", candidate, feedback)
             worker_candidate(w, candidate)
             ro msg = if result == 0 { "Общая проверка пройдена" } else { "Ошибка проверки (код ${result}). Журнал ${feedback}" }
