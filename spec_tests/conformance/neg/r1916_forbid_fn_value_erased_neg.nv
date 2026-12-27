@@ -1,9 +1,8 @@
-// EXPECT_COMPILE_ERROR forbidden by enclosing `forbid Counter` block (D63)
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
 //
-// Registry 221.1 №1916 (K1, P1): D63 compile-time half -- a call THROUGH A VALUE
-// inside a `forbid` block. A local bound to a named fn through an effect-free fn type: the bound VALUE does what `tick` does.
-// The value's static type states the effect; before the fix only a direct
-// named call was checked.
+// Pin both diagnostics on the original sequence: D448 rejects the binding,
+// and D63 still sees the known value at the call. A separate well-typed
+// binding proves that D63 works independently of the D448 rejection.
 
 module neg.r1916_forbid_fn_value_erased_neg
 
@@ -28,12 +27,21 @@ type Ticker protocol {
 fn Lamp @tk() Counter -> int =>
     Counter.next()
 
-fn via[T Ticker](v T) -> int => v.tk()
+fn via[T Ticker](v T) Counter -> int => v.tk()
 
 fn sandbox() -> int {
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- the pure slot excludes Counter before the call
     ro f fn() -> int = tick
     forbid Counter {
-        // nova:expect function `f` requires effect `Counter` -- the bound value is `tick`, whose body performs `Counter.next()` -- the `forbid` rule is D63 (registry 221.1 No. 1916, K1/P1)
+        // nova:expect function `f` requires effect `Counter` -- D63 still checks the known value after rejecting the binding
+        f()
+    }
+}
+
+fn sandbox_typed() Counter -> int {
+    ro f fn() Counter -> int = tick
+    forbid Counter {
+        // nova:expect function `f` requires effect `Counter` -- D63 rejects the typed value call independently of the pure slot
         f()
     }
 }

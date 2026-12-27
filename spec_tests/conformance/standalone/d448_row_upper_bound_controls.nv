@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// Positive controls for the closed and inferred function slots in D448/D497
+// and for calling admissible local function values in a D63 sandbox.
+module standalone.d448_row_upper_bound_controls
+
+type Counter effect { fn next() -> int }
+type Handler[E effects] fn() E -> ()
+
+fn run[E effects](f fn() E Io -> ()) E Io -> () => f()
+fn takes(f fn() Io Net -> int) Io Net -> int => f()
+fn pure_fn() -> () {}
+fn io_fn() Io -> () {}
+fn both() Io Db -> () {}
+fn callee() Io -> int => 20
+fn tick() Counter -> int => Counter.next()
+fn pure_count() -> int => 1
+
+fn call_pure() -> int {
+    ro f fn() -> int = pure_count
+    forbid Counter { f() }
+}
+
+fn call_disjoint() Counter -> int {
+    ro g fn() Counter -> int = tick
+    forbid Net { g() }
+}
+
+fn main() Io Db Net -> () {
+    run(pure_fn)
+    run(io_fn)
+    run(both)
+    run[Io Db](both)
+    ro h Handler[Io] = pure_fn
+    h()
+    ro a Handler[Io] = io_fn
+    a()
+    ro from_effect = with Counter = effect Counter {
+        next() -> int => 21
+    } {
+        call_disjoint()
+    }
+    println(takes(callee) + call_pure() + from_effect)
+}
