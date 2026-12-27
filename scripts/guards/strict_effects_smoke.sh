@@ -122,40 +122,48 @@ check_row_pins() {
     fail_count=$((fail_count + 1))
 }
 
-# This lane requires exactly one primary diagnostic at the given position,
-# or a clean check when severity is "none". Compare exit status independently.
+# Require the complete set of primary diagnostics. Each pin is line:column
+# with an optional =Effect to distinguish diagnostics at the same position.
 check_exact() {
-    local file="$1" mode="$2" severity="$3" position="${4:-}" code="${5:-}"
+    local file="$1" mode="$2" severity="$3" pins="${4:-}" code="${5:-}"
     local status=0 expected_status=0
     local -a flags=()
     if [ "$mode" = strict ]; then flags+=(--strict-effects); fi
     if [ "$severity" = error ]; then expected_status=1; fi
     nova_check "$file" "${flags[@]}" || status=$?
     if [ "$status" -eq "$expected_status" ] && awk \
-        -v file="$file" -v severity="$severity" -v pos="$position" -v code="$code" '
+        -v file="$file" -v severity="$severity" -v pins="$pins" -v code="$code" '
         BEGIN {
-            if (severity == "error") expected = "  " file ":" pos ": error: [" code "]"
-            if (severity == "warning") expected = "  warning: " file ":" pos ": [" code "]"
+            n = split(pins, positions, " ")
+            for (i = 1; i <= n; i++) {
+                split(positions[i], pin, "=")
+                where = file ":" pin[1] ": "
+                if (severity == "error") expected[i] = "  " where "error: [" code "]"
+                if (severity == "warning") expected[i] = "  warning: " where "[" code "]"
+                effect[i] = pin[2]
+            }
         }
         {
             gsub(/\\/, "/")
             sub(/\r$/, "")
-            if ($0 ~ /^  warning: .*:[0-9]+:[0-9]+: \[/ ||
-                $0 ~ /^  .*:[0-9]+:[0-9]+: error: /) {
-                count++
-                if (expected != "" && index($0, expected) == 1) matched++
+            if ($0 !~ /^  warning: .*:[0-9]+:[0-9]+: / &&
+                $0 !~ /^  .*:[0-9]+:[0-9]+: error: /) next
+            count++
+            for (i = 1; i <= n; i++) {
+                if (seen[i] || index($0, expected[i]) != 1) continue
+                if (effect[i] != "" && !index($0, "requires effect `" effect[i] "`")) continue
+                seen[i] = 1
+                matched++
+                break
             }
         }
-        END {
-            if (severity == "none") exit (count != 0)
-            exit (count != 1 || matched != 1)
-        }
+        END { exit (count != n || matched != n) }
     ' "$output"; then
         record_check "$mode" "$file"
-        echo "PASS  $file ($mode, $severity ${position:+at $position})"
+        echo "PASS  $file ($mode, $severity${pins:+ at $pins})"
         pass_count=$((pass_count + 1))
     else
-        echo "FAIL  $file ($mode, expected exit $expected_status and $severity $code at $position)"
+        echo "FAIL  $file ($mode, expected exit $expected_status and $severity $code at $pins)"
         cat "$output"
         fail_count=$((fail_count + 1))
     fi
@@ -252,7 +260,7 @@ check_pass "$alias_dir/leaf/carriers.nv" "alias carrier dependency (--strict-eff
 check_pass "$alias_dir/positive/control.nv" "alias carrier with both effects handled (no flag)"
 check_pass "$alias_dir/positive/control.nv" "alias carrier with both effects handled (--strict-effects)" --strict-effects
 check_exact "$alias_dir/negative/strict.nv" ordinary none
-check_exact "$alias_dir/negative/strict.nv" strict error 10:5 "$effect_code"
+check_exact "$alias_dir/negative/strict.nv" strict error "10:5=Db 15:5=Clock 18:29=Db 18:29=Clock" "$effect_code"
 check_exact "$alias_dir/nominal/nominal.nv" ordinary error 12:16 E7301
 check_exact "$alias_dir/nominal/nominal.nv" strict error 12:16 E7301
 
