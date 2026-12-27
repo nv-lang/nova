@@ -63366,11 +63366,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 (ty, m.to_string())
             }
-            // Статик-вызов `Type.method(args)` (голое имя типа — 2-сегментный
-            // Path). Mono-подстановку `T` НЕ резолвим здесь (generic static —
-            // редкий, отравлять не требуется: незнакомый ключ → None).
+            // A bound static call can name the receiver through a type
+            // parameter. Its C symbol belongs to the specialization, but the
+            // parameter ABI is keyed by the method's source declaration.
             ExprKind::Path(parts) if parts.len() == 2 => {
-                (parts[0].clone(), parts[1].clone())
+                let receiver = &parts[0];
+                let method = &parts[1];
+                if let Some(subst) = self.current_type_subst.get(receiver) {
+                    let receiver_c = self.subst_val_c(subst);
+                    let instances = self.generic_type_instance_info.borrow();
+                    if let Some((template, _)) = instances.get(receiver_c.trim_end_matches('*').trim()) {
+                        let declaration = self.generic_type_methods.get(template)?
+                            .iter()
+                            .find(|f| f.name == *method && f.receiver.as_ref().is_some_and(|r|
+                                matches!(r.kind, crate::ast::ReceiverKind::Static)))?;
+                        return self.synthesize_method_byref_args(
+                            &declaration.receiver.as_ref()?.type_name, method, args,
+                        );
+                    }
+                }
+                (self.subst_static_recv_name(receiver).unwrap_or_else(|| receiver.clone()), method.clone())
             }
             _ => return None,
         };
