@@ -227,28 +227,20 @@ export fn StringBuilder mut @write(bytes []u8) -> () { @buf.append(bytes) }
 
 // ─── Consume ───
 
-// Финализировать в str. После @into_str() StringBuilder consumed.
-// Zero-copy steal: reuse @buf data ptr напрямую (writes '\0' in-place
-// если cap > len, иначе alloc+copy fallback).
-// Infallible: UTF-8 invariant поддерживается append-методами.
-// `#coerce`: declares the implicit finalize-lane pair `StringBuilder → str`
-// (owning zero-cost MOVE, receiver disarmed at the insertion point; use-after
-// is a compile error — linearity).
-// [M-174.1-into-str-unchecked-legacy-array-codegen-gap] — ОБХОД СНЯТ 2026-08-20,
-// ЗАМЕРОМ, А НЕ ЧТЕНИЕМ. Обход стоял с плана 174.1: путь кражи буфера
-// (`@buf.into_str_unchecked()`) мискодогенился в этом `#no_prelude`-юните
-// (легаси-`NovaArray`, consume-method dispatch давал тело, возвращающее `int`
-// вместо `nova_str` — CC-FAIL), и дверь молча откатывалась на КОПИЮ
-// (`to_str_unchecked`). Причина исчезла: путь возвращён и прогнан —
-// `nova check std/src` канон (FAIL 26), `nova test std/src/runtime` PASS 5
-// FAIL 0, страж `check-std-test-baseline` без новых отказов, конформанс
-// PASS 827 FAIL 0. Это самая горячая финализация строк в std (csv, sql,
-// Vec-протоколы, интерполяция) — копия платилась на каждом вызове.
-// УРОК ДЛЯ СЛЕДУЮЩЕГО: обход, чья причина не проверяется, живёт дольше
-// причины. Пометка обхода обязана нести способ ПРОВЕРИТЬ, что он ещё нужен.
+// D179: copy live bytes only when the unused capacity meets both thresholds.
+// #coerce uses the same finalization policy and consumes the receiver.
 #coerce
 export fn StringBuilder consume @into_str() -> str {
-    ro result = unsafe { @buf.into_str_unchecked() }
+    ro len = @buf.len()
+    ro spare = @buf.cap() - len
+    // Integer division preserves the strict comparison without multiplying spare.
+    ro result = unsafe {
+        if spare >= 1024 && spare > len / 10 {
+            @buf.to_str_unchecked()
+        } else {
+            @buf.into_str_unchecked()
+        }
+    }
     consume @
     result
 }

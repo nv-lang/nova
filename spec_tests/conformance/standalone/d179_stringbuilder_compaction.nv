@@ -1,0 +1,50 @@
+// EXPECT_STDOUT StringBuilder compaction ok
+module standalone.d179_stringbuilder_compaction
+
+fn check_finalize(input str, cap int, copy bool)
+    requires cap >= input.byte_len()
+{
+    consume sb = StringBuilder.new(cap: cap)
+    sb.append(input)
+    assert(sb.cap() == cap)
+    ro tail = sb.spare()
+    ro before = unsafe { tail.offset(-input.byte_len()) } as int
+    ro allocations_before = Mem.alloc_count()
+    ro result = sb.into_str()
+    ro allocations = Mem.alloc_count() - allocations_before
+    assert(result.byte_len() == input.byte_len())
+    assert(result == input)
+    assert(((result.ptr() as int) != before) == copy)
+    assert(allocations == (if copy && !input.is_empty() { 1 } else { 0 }))
+}
+
+fn main() Io -> () {
+    check_finalize("", 1023, false)
+    check_finalize("", 1024, true)
+    check_finalize("é\0文😀", 10, false)
+    check_finalize("é\0文😀", 1033, false)
+    check_finalize("é\0文😀", 1034, true)
+
+    consume exact = StringBuilder.new(cap: 10241)
+    exact.append_repeat("a", 10240)
+    ro medium = exact.into_str()
+    check_finalize(medium, 11264, false)
+    check_finalize(medium, 11265, true)
+
+    consume large = StringBuilder.new(cap: 102401)
+    large.append_repeat("é", 51200)
+    ro long = large.into_str()
+    check_finalize(long, 102400, false)
+    check_finalize(long, 112640, false)
+    check_finalize(long, 199680, true)
+
+    consume implicit = StringBuilder.new(cap: 1028)
+    implicit.append("é\0!")
+    ro tail = implicit.spare()
+    ro before = unsafe { tail.offset(-4) } as int
+    ro finalized str = implicit
+    assert(finalized == "é\0!")
+    assert((finalized.ptr() as int) != before)
+
+    println("StringBuilder compaction ok")
+}
