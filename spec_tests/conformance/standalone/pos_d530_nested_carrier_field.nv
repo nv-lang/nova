@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.pos_d530_nested_carrier_field
+
+type Carrier[E effects] value { ro callback fn() E -> int }
+type Alias[E effects] alias Carrier[E]
+type Holder[E effects] value { ro inner Alias[E] }
+
+type Db effect { fn get() -> int }
+type Clock effect { fn tick() -> int }
+fn fetch() Db Clock -> int => Db.get() + Clock.tick()
+fn main() Io {
+    ro leaf Carrier[Db Clock] = { callback: fetch }
+    ro holder Holder[Db Clock] = { inner: leaf }
+    with Db = effect Db { get() -> int => 40 }, Clock = effect Clock { tick() -> int => 2 } {
+        println(holder.inner.callback())
+    }
+}

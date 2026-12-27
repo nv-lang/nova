@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_ATTR_ARGUMENT_TYPE
+module neg.neg_d520_wrong_enum_attribute
+
+type State enum Active | Idle
+type Other enum Active | Idle
+
+#attr(fn)
+type LocalState { ro value State }
+
+#local_state(value: Other.Active) // nova:expect E_ATTR_ARGUMENT_TYPE
+fn selected() -> int => 42

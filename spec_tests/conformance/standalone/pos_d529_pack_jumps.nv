@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT A
+// EXPECT_STDOUT AC
+// EXPECT_STDOUT AABBCC
+// EXPECT_STDOUT AAABBBCCC
+module standalone.pos_d529_pack_jumps
+extern "C" fn putchar(ch i32) Io -> i32
+
+fn a() Io -> () { putchar(65) }
+fn b() Io -> () { putchar(66) }
+fn c() Io -> () { putchar(67) }
+
+fn outer_break(funcs ...fn() Io -> ()) Io {
+    for (i, f) in funcs {
+        if i == 1 { break }
+        f()
+    }
+}
+
+fn outer_continue(funcs ...fn() Io -> ()) Io {
+    for (i, f) in funcs {
+        if i == 1 { continue }
+        f()
+    }
+}
+
+fn inner_break(funcs ...fn() Io -> ()) Io {
+    for f in funcs {
+        for j in 0..3 {
+            if j == 1 { break }
+            f()
+        }
+        f()
+    }
+}
+
+fn inner_continue(funcs ...fn() Io -> ()) Io {
+    for f in funcs {
+        for j in 0..3 {
+            if j == 1 { continue }
+            f()
+        }
+        f()
+    }
+}
+
+fn main() Io -> () {
+    outer_break(a, b, c)
+    putchar(10)
+    outer_continue(a, b, c)
+    putchar(10)
+    inner_break(a, b, c)
+    putchar(10)
+    inner_continue(a, b, c)
+    putchar(10)
+}

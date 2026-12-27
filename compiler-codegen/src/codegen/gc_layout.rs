@@ -1010,11 +1010,12 @@ mod tests {
     }
 
     fn unit_variant(name: &str) -> SumVariant {
-        SumVariant { indirect: false, name: name.to_string(), kind: SumVariantKind::Unit, discriminant: None, span: sp(), serde_attrs: Vec::new() , doc: None}
+        SumVariant { attr_uses: Vec::new(), indirect: false, name: name.to_string(), kind: SumVariantKind::Unit, discriminant: None, span: sp(), serde_attrs: Vec::new() , doc: None}
     }
 
     fn tuple_variant(name: &str, types: Vec<TypeRef>) -> SumVariant {
         SumVariant {
+            attr_uses: Vec::new(),
             indirect: false,
             name: name.to_string(),
             kind: SumVariantKind::Tuple(types),
@@ -1272,6 +1273,7 @@ mod tests {
             vec![
                 unit_variant("Dot"),
                 SumVariant {
+                    attr_uses: Vec::new(),
                     indirect: false,
                     name: "Seg".to_string(),
                     kind: SumVariantKind::Record(vec![

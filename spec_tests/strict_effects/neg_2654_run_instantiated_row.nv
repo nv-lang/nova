@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2654, case 3 (D530 step A, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A parameter typed by a wrapper over a function type instantiates the
+// callee's row variable with the argument's row: `run(timed)` makes `E` `Db`,
+// and the caller owes `Db` (D493 §2, D530 §1). The second function is a
+// control that already held: a slot with two independent rows.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2654_run_instantiated_row
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Handler[E effects] fn(int) E -> int
+
+fn run[E effects](h Handler[E]) E -> int {
+    h(1)
+}
+
+fn caller() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `run(timed)` instantiates `E` with the row of `timed`, and the caller declares no `Db` (D530 §1)
+    run(timed)
+}
+
+type Clock effect {
+    fn now() -> int
+}
+
+fn use_clock[E forbid Exclusive](call fn(int) E forbid Exclusive -> int) -> fn(int) E forbid Exclusive -> int {
+    fn(x int) E -> int {
+        Clock.now()
+        call(x)
+    }
+}
+
+fn through_slot() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the result's row is `Db` after the call, and the caller declares no `Db` (D493 §2)
+    use_clock(timed)(1)
+}

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PACK_KEY_TYPE
+module neg.neg_d529_unique_key_type
+
+fn first() -> int => 1
+fn second() -> int => 2
+
+fn inspect(funcs ...fn() -> int) {
+    funcs.require_unique { |f| if f.name == "first" { 1 } else { "second" } }
+}
+
+fn main() {
+    inspect(first, second) // nova:expect E_PACK_KEY_TYPE -- positions must use the same key type
+}

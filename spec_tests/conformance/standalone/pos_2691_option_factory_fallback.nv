@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 43
+// EXPECT_STDOUT 0
+module standalone.pos_2691_option_factory_fallback
+
+type Db effect { fn get() -> int }
+type Callback[E effects] fn() E -> int
+type Entry[E effects] value { ro fallback Option[Callback[E]] }
+
+fn wrap[E effects](handler Callback[E]) -> Callback[E] => fn() E -> int => handler()
+
+fn copy_entry[E effects](entry Entry[E], default Callback[E]) -> Entry[E] {
+    ro fallback = match entry.fallback {
+        Some(handler) => Some(wrap(handler))
+        None => Some(wrap(default))
+    }
+    { fallback }
+}
+
+fn invoke[E effects](entry Entry[E]) E -> int {
+    match entry.fallback {
+        Some(handler) => handler()
+        None => 0
+    }
+}
+
+fn read() Db -> int => Db.get()
+fn fallback() Db -> int => Db.get() + 1
+
+fn main() Io {
+    ro absent Entry[Db] = { fallback: None }
+    ro handler Callback[Db] = read
+    ro present Entry[Db] = { fallback: Some(handler) }
+    with Db = effect Db { get() -> int => 42 } {
+        println(invoke(copy_entry(present, fallback)))
+        println(invoke(copy_entry(absent, fallback)))
+        println(invoke(absent))
+    }
+}

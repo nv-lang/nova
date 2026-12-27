@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 135 109 101
+module standalone.d531_builder
+
+type Data { left int, right int }
+type Empty {}
+
+#from_items
+type Digits { n int }
+fn Digits.new(cap int = 0) -> Digits => { n: cap }
+fn Digits mut @push(x int) -> () { @n = @n * 10 + x }
+
+#from_items(Accumulator)
+type Total { n int }
+type Accumulator consume { n int }
+fn Accumulator.new(cap int = 0) -> Self => { n: cap }
+fn Accumulator mut @push(v int) -> () { @n += v }
+// nova:allow W_CONSUME_NAKED_NAME -- required builder method
+fn Accumulator consume @finish() -> Total {
+    ro n = 100 + @n
+    consume @
+    return Total { n }
+}
+fn digits(row Data) -> Digits {
+    for f in Data.fields { row[f] }
+}
+fn total(row Data) -> Total {
+    for f in row.type.fields { row[f] }
+}
+fn empty() -> Total {
+    for f in Empty.fields { 7 }
+}
+fn main() Io -> () {
+    ro row = Data { left: 3, right: 5 }
+    println("${digits(row).n} ${total(row).n} ${empty().n}")
+}

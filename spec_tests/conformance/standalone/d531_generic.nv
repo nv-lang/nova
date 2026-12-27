@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT title
+// EXPECT_STDOUT name
+module standalone.d531_generic
+
+type Task { title str }
+type Person { name str }
+type Controls[T] value {
+    for f in T { ro f str = f.name }
+}
+fn show[T](controls Controls[T]) Io -> () {
+    for f in controls.type.fields { println(controls[f]) }
+}
+fn main() Io -> () {
+    ro a Controls[Task] = Controls {}
+    ro b Controls[Person] = Controls {}
+    show(a)
+    show(b)
+}

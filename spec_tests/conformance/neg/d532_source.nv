@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_VARIANT_ITERATION_SOURCE
+module neg.d532_source
+
+type Event enum Empty | Message(str)
+type Task { title str }
+
+fn main() Io -> () {
+    // nova:expect E_VARIANT_ITERATION_SOURCE -- A record is not a sum.
+    for v in Task.variants { println(v.name) }
+}

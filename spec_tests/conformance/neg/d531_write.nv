@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_DESCRIPTOR_SCOPE
+module neg.d531_write
+
+type Task { title str }
+fn main() Io -> () {
+    mut task = Task { title: "old" }
+    for f in Task.fields {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- field traversal grants no write access
+        task[f] = "change"
+    }
+}

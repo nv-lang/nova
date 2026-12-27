@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+//
+// Registry 221.1 №2659 (conformance fixture, NEGATIVE, controls).
+// Four refusals that held before the fix and must hold after it: the result
+// of a call with its own type, an annotated local, a number where a function
+// is taken, and a number as an array parameter.
+module neg.neg_2659_controls
+
+fn meta() -> int => 73
+fn textual() -> str => "s"
+fn take(x int) -> int => x
+fn takefn(f fn() -> int) -> int => f()
+fn takearr(a []int) -> int => a.len()
+
+fn call_result() -> int {
+    // nova:expect E7301 -- `textual()` is a `str`
+    take(textual())
+}
+
+fn annotated_local() -> int {
+    // nova:expect E7301 -- an `int` annotation over a function value
+    ro y int = meta
+    y
+}
+
+fn scalar_into_fn() -> int {
+    // nova:expect E7301 -- a number where a function is taken
+    takefn(73)
+}
+
+fn scalar_into_array() -> int {
+    // nova:expect E7301 -- a number where an array is taken
+    takearr(73)
+}

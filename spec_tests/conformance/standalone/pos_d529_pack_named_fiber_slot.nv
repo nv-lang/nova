@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.pos_d529_pack_named_fiber_slot
+
+fn safe_call(f fn(int) forbid Exclusive SameThread MainThread -> int) -> int => f(40)
+
+fn through_pack(funcs ...fn(int) -> int) -> int {
+    for f in funcs {
+        return safe_call(f)
+    }
+    0
+}
+
+fn add_two(x int) -> int => x + 2
+fn main() Io { println(through_pack(add_two)) }

@@ -353,7 +353,7 @@ impl Info {
 // ── traversal context ───────────────────────────────────────────────────────
 
 #[derive(Clone, Copy)]
-struct Ctx {
+pub(crate) struct Ctx {
     /// the items body whose items the statements of this block are
     region: Option<usize>,
     /// inside an items body: `return` is rejected here
@@ -364,7 +364,7 @@ struct Ctx {
 }
 
 impl Ctx {
-    fn plain() -> Self {
+    pub(crate) fn plain() -> Self {
         Ctx { region: None, in_items: false, ordinary: false }
     }
     /// A nested expression of the same block: not a statement any more.
@@ -396,12 +396,14 @@ struct Cand {
     group: Option<usize>,
 }
 
-trait Visit {
+pub(crate) trait Visit {
     /// The block body of a named function. `true`: fully handled.
     fn fn_block(&mut self, f: &mut FnDecl) -> bool;
     fn protocol_block(&mut self, _proto: &str, _name: &str, _arity: usize, _block: &mut Block) -> bool { false }
     /// A binding declaration (an item or a statement). `true`: fully handled.
     fn let_decl(&mut self, d: &mut LetDecl) -> bool;
+    /// D532: lexical scope for local bindings that shadow descriptors.
+    fn pre_block(&mut self) {}
     /// Called after the statements and the result of a block were walked.
     fn post_block(&mut self, _b: &mut Block, _ctx: Ctx) {}
     /// `true`: the statement is fully handled.
@@ -893,7 +895,7 @@ impl<'a> Visit for Fix<'a> {
 
 // ── shared traversal ────────────────────────────────────────────────────────
 
-fn item_walk(v: &mut impl Visit, item: &mut Item) {
+pub(crate) fn item_walk(v: &mut impl Visit, item: &mut Item) {
     match item {
         Item::Fn(f) => {
             if v.fn_block(f) { return }
@@ -955,15 +957,20 @@ fn w_stmt(v: &mut impl Visit, s: &mut Stmt, ctx: Ctx) {
     }
 }
 
-fn w_block(v: &mut impl Visit, b: &mut Block, ctx: Ctx) {
+pub(crate) fn w_block(v: &mut impl Visit, b: &mut Block, ctx: Ctx) {
+    v.pre_block();
     let ctx = if b.is_unsafe { ctx.ordinary() } else { ctx };
     for s in b.stmts.iter_mut() { w_stmt(v, s, ctx) }
     if let Some(t) = b.trailing.as_mut() { w_expr(v, t, ctx) }
     v.post_block(b, ctx);
 }
 
-fn w_expr(v: &mut impl Visit, e: &mut Expr, ctx: Ctx) {
+pub(crate) fn w_expr(v: &mut impl Visit, e: &mut Expr, ctx: Ctx) {
     if v.expr(e) { return }
+    w_expr_children(v, e, ctx)
+}
+
+pub(crate) fn w_expr_children(v: &mut impl Visit, e: &mut Expr, ctx: Ctx) {
     let inner = ctx.inside();
     match &mut e.kind {
         ExprKind::MapLit { elems, .. } => for me in elems.iter_mut() {

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_DESCRIPTOR_SCOPE
+module neg.d531_type_args
+
+type Box[T] { content T }
+fn main() Io -> () {
+    ro a Box[int] = { content: 1 }
+    ro b Box[str] = { content: "other" }
+    for f in a.type.fields {
+        // nova:expect E_FIELD_DESCRIPTOR_SCOPE -- Box[str] is not the descriptor owner Box[int].
+        println(b[f])
+    }
+}

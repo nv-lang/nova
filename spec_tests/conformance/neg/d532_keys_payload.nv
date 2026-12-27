@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_VARIANT_VALUE_PAYLOAD
+module neg.d532_keys_payload
+
+type Event enum Idle | Message(str)
+fn main() {
+    // nova:expect E_VARIANT_VALUE_PAYLOAD -- Payload metadata cannot construct a value.
+    Event.variants.require_unique { |v| v.value }
+}

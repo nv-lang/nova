@@ -21,6 +21,7 @@
 //! `check_declared_attributes` judged -- merged by D520 §3, each default
 //! computed in the module that declares it.
 
+pub(crate) mod traversal;
 use super::attr_decls::attr_name_of;
 use std::rc::Rc;
 use super::*;
@@ -60,6 +61,7 @@ pub(super) fn instance_display(base: &str, args: &[TypeRef]) -> String {
 
 /// The field a descriptor stands for, with the arguments of its owner in place.
 struct Described {
+    target: &'static str,
     var: String,
     var_span: Span,
     field: RecordField,
@@ -163,6 +165,7 @@ impl<'a> TypeCheckCtx<'a> {
                                 rows.into_iter().find(|(name, _, _)| *name == field.name).map(|(_, _, wire)| wire)
                             });
                             let mut described = Described {
+                                target: "field",
                                 var: it.var.clone(),
                                 var_span: it.var_span,
                                 field,
@@ -975,7 +978,7 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// The attribute a name reaches from the module of the family. `None`
     /// when no attribute is declared under it; whether it may be read from
-    /// a field is judged by the reader (`family_attr_for_field`).
+    /// a field is judged by the reader (`family_attr_for_target`).
     fn family_attr_named(&self, snake: &str, here: crate::diag::FileId, at: Span, errors: &mut Vec<Diagnostic>) -> Option<SeenAttr<'a>> {
         let all = self.family_attrs(here);
         let found: Vec<&SeenAttr> = all.iter().filter(|a| attr_name_of(&a.visible) == snake).collect();
@@ -997,20 +1000,21 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// D520 §4 "Диагностики чтения": the target of the read is one the
     /// attribute is declared for.
-    fn family_attr_for_field(
+    fn family_attr_for_target(
         &self,
+        target: &str,
         snake: &str,
         here: crate::diag::FileId,
         at: Span,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<SeenAttr<'a>> {
         let one = self.family_attr_named(snake, here, at, errors)?;
-        if !one.targets.contains(&"field") {
+        if !one.targets.contains(&target) {
             self.family_push(
                 Diagnostic::new(
                     format!(
-                        "[E_ATTR_TARGET_MISMATCH] `#{snake}` is declared for {} and is read from a field (D520 §4).",
-                        one.targets.iter().filter(|t| **t != "field").map(|t| if *t == "fn" { "functions" } else { *t }).collect::<Vec<_>>().join(" and ")
+                        "[E_ATTR_TARGET_MISMATCH] `#{snake}` is declared for {} and is read from a {target} (D520 §4).",
+                        one.targets.iter().filter(|t| **t != target).map(|t| if *t == "fn" { "functions" } else { *t }).collect::<Vec<_>>().join(" and ")
                     ),
                     at,
                 ),
@@ -1072,7 +1076,7 @@ impl<'a> TypeCheckCtx<'a> {
             None => name,
         };
         let snake = attr_name_of(&name);
-        let attr = self.family_attr_for_field(&snake, here, at, errors)?;
+        let attr = self.family_attr_for_target(d.target, &snake, here, at, errors)?;
         // The type the name reaches is the attribute, whatever it is called.
         if !self.types_get_for_file(&name, here).is_some_and(|t| t.span == attr.decl.span) {
             self.family_push(
@@ -1205,7 +1209,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// out -- every read replaced by its value, the arguments of the family in
     /// place of its parameters. `live` false judges the forms only.
     fn family_subst_expr(&self, expr: &Expr, d: &mut Described, live: bool, errors: &mut Vec<Diagnostic>) -> Option<Expr> {
-        match self.family_descriptor(expr, d, live, errors) {
+        match self.family_descriptor(expr, d, live, false, errors) {
             Found::Value(v) => return Some(v),
             Found::Fault => return None,
             Found::Other => {}
@@ -1300,7 +1304,7 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// A read of the descriptor: the whole of `expr` is one form of D520 §4
     /// or of §5 of the decision, and its value is the expression it becomes.
-    fn family_descriptor(&self, expr: &Expr, d: &mut Described, live: bool, errors: &mut Vec<Diagnostic>) -> Found {
+    fn family_descriptor(&self, expr: &Expr, d: &mut Described, live: bool, in_function: bool, errors: &mut Vec<Diagnostic>) -> Found {
         let at = expr.span;
         let here = d.var_span.file_id;
         let is_var = |e: &Expr| matches!(&e.kind, ExprKind::Ident(n) if *n == d.var);
@@ -1351,7 +1355,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // §4: the short form of a single attribute, by the name
                     // the type is reached under.
                     short => {
-                        let Some(attr) = self.family_attr_for_field(short, here, at, errors) else { return Found::Fault };
+                        let Some(attr) = self.family_attr_for_target(d.target, short, here, at, errors) else { return Found::Fault };
                         if attr.repeatable {
                             return self.family_requires_all(d, &attr, at, errors);
                         }
@@ -1406,7 +1410,7 @@ impl<'a> TypeCheckCtx<'a> {
             // `v.<attr>.<field>`: a field of the value of the short form.
             if let Some((inner, short)) = member(obj) {
                 if is_var(inner) {
-                    let Some(attr) = self.family_attr_for_field(short, here, at, errors) else { return Found::Fault };
+                    let Some(attr) = self.family_attr_for_target(d.target, short, here, at, errors) else { return Found::Fault };
                     if attr.repeatable {
                         return self.family_requires_all(d, &attr, at, errors);
                     }
@@ -1480,6 +1484,30 @@ impl<'a> TypeCheckCtx<'a> {
                     // §4: never computes a default; `None` when not applied.
                     let Some(values) = self.family_attr_values(d, &attr, at, errors) else { return Found::Fault };
                     return match values.first() {
+                        // A bare None has no type argument. In a direct match the
+                        // payload arm must still be checked as A, even on a step
+                        // where the attribute is absent. Use the same typed binding
+                        // as handwritten Option[A] code. D525 still needs a literal.
+                        None if in_function => {
+                            let name = "__nova_absent_attribute".to_owned();
+                            let option = TypeRef::Named {
+                                path: vec!["Option".into()],
+                                generics: vec![TypeRef::Named {
+                                    path: vec![attr.visible.clone()], generics: vec![], span: at,
+                                }],
+                                span: at,
+                            };
+                            Found::Value(Expr::new(ExprKind::Block(Block {
+                                placement: None, is_unsafe: false, span: at,
+                                stmts: vec![Stmt::Let(LetDecl {
+                                    thread_storage: None, mutable: false, is_ghost: false, consume: false,
+                                    pattern: Pattern::Ident { name: name.clone(), span: at, is_mut: false, is_consume: false },
+                                    ty: Some(option), span: at,
+                                    value: Expr::new(ExprKind::Ident("None".into()), at),
+                                })],
+                                trailing: Some(Box::new(Expr::new(ExprKind::Ident(name), at))),
+                            }), at))
+                        }
                         None => Found::Value(Expr::new(ExprKind::Ident("None".to_string()), at)),
                         Some(record) => {
                             let inner = self.record_expr(&attr, record, at);

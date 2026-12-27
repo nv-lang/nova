@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT field
+// EXPECT_STDOUT index
+// EXPECT_STDOUT field
+// EXPECT_STDOUT field
+module standalone.d531_index
+
+type Task { title str }
+fn Task @index(i int) -> str => "index"
+fn fields(t Task) -> []str => [t.title]
+fn main() Io -> () {
+    ro task = Task { title: "field" }
+    for f in Task.fields { println(task[f]) }
+    ro f = 0
+    println(task[f])
+    ro xs = [task]
+    println(xs[f].title)
+    for v in fields(task) { println(v) }
+}

@@ -56,6 +56,26 @@ impl CEmitter {
                 }
             }
         }
+        // Generic free functions bypass ordinary forward declaration. A
+        // factory parameterized only by effects has a fixed closure ABI.
+        if let ExprKind::Ident(name) = &func.unwrap_turbofish().kind {
+            if !self.resolved_callee_is_concrete(name, Some(value.id)) {
+                if let Some(decl) = self.mono_fn_decl_for_call(value.span.file_id, name, Some(value.id)) {
+                    if !decl.generics.is_empty()
+                        && decl.generics.iter().all(|param| param.effects_bound || !param.forbid.is_empty())
+                    {
+                        if let Some(ret) = &decl.return_type {
+                            let previous = self.current_ref_file.replace(Some(decl.span.file_id));
+                            let sig = self.fn_value_sig_from_rt(&R::from_type_ref(ret));
+                            self.current_ref_file.set(previous);
+                            if sig.is_some() {
+                                return sig;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let name = match &func.unwrap_turbofish().kind {
             ExprKind::Ident(n) => n,
             ExprKind::Path(parts) if parts.len() == 1 => parts.first()?,

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT old
+// EXPECT_STDOUT new
+module standalone.d531_types_example
+
+type Task { title str }
+
+fn main() Io -> () {
+    ro before = Task { title: "old" }
+    ro after = Task { title: "new" }
+    for f in Task.fields {
+        println(before[f])
+        println(after[f])
+    }
+}

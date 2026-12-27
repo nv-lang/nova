@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 61
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 61
+module standalone.pos_d448_alias_fixed_effects
+
+import std.net.{Net}
+import std.time.duration.{Time}
+
+type Db effect { fn load() -> int }
+type Short alias fn() Db Io E -> int
+type Explicit[E effects] alias fn() Db Io E -> int
+type Fixed alias fn() Db Io -> int
+
+fn timed() Db Io Time -> int => Db.load()
+fn connected() Db Io Net -> int => Db.load() + 19
+
+fn main() Db Io Time Net {
+    ro st Short[Time] = timed
+    ro sn Short[Net] = connected
+    ro et Explicit[Time] = timed
+    ro en Explicit[Net] = connected
+    with Db = effect Db { load() -> int => 42 } {
+        println(st())
+        println(sn())
+        println(et())
+        println(en())
+    }
+}

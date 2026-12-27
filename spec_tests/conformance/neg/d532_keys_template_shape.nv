@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_VARIANT_DESCRIPTOR_SCOPE
+module neg.d532_keys_template_shape
+
+fn verify[T](sample T) {
+    // nova:expect E_VARIANT_DESCRIPTOR_SCOPE -- The block shape is checked without a specialization.
+    T.variants.require_unique { |v| mut key = v.name; key }
+}
+
+fn main() {}

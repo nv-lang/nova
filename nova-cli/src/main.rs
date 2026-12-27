@@ -2573,13 +2573,15 @@ fn check_one_file(path: &Path, verbose: bool, conv_lint: bool) -> CheckResult {
                             elapsed_ms: measure(t0),
                         };
                     }
-                    Err(nova_codegen::check_pipeline::PrepareError::FromItems(diags)) => {
+                    Err(nova_codegen::check_pipeline::PrepareError::FromItems(diags)
+                        | nova_codegen::check_pipeline::PrepareError::StaticPacks(diags)) => {
+                        let smap = build_source_map(&module, &src, path);
                         return CheckResult {
                             file: path.to_path_buf(),
                             error: Some(
                                 diags
                                     .iter()
-                                    .map(|d| d.render(&src, &path.to_string_lossy()))
+                                    .map(|d| d.render_with_map(&smap))
                                     .collect::<Vec<_>>()
                                     .join("\n"),
                             ),
@@ -5312,6 +5314,7 @@ fn cmd_build_oracle(
             nova_codegen::check_pipeline::PrepareError::Import(e) => e,
             nova_codegen::check_pipeline::PrepareError::FromItems(diags)
             // D511: rendered like embed diagnostics.
+            | nova_codegen::check_pipeline::PrepareError::StaticPacks(diags)
             | nova_codegen::check_pipeline::PrepareError::Embed(diags) => {
                 // [M-diag-dep-file-span-misattribution]: same file_id-aware
                 // fix as the type-check error path below — an `embed(...)`

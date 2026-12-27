@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT done
+module standalone.d531_private
+
+import spec_tests.conformance.d525_support.domain.{Vault}
+fn main() Io -> () {
+    for f in Vault.fields { println(f.name) }
+    println("done")
+}

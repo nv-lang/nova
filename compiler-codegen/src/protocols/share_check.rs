@@ -559,6 +559,7 @@ mod tests {
                 name: "E".to_string(),
                 kind: TypeDeclKind::Sum(vec![
                     SumVariant {
+                        attr_uses: Vec::new(),
                         indirect: false,
                         name: "A".into(),
                         kind: SumVariantKind::Unit,
@@ -568,6 +569,7 @@ mod tests {
                         doc: None,
                     },
                     SumVariant {
+                        attr_uses: Vec::new(),
                         indirect: false,
                         name: "B".into(),
                         kind: SumVariantKind::Tuple(vec![named("int")]),

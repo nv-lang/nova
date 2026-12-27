@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT caption
+// EXPECT_STDOUT missing
+module standalone.d532_attribute_read
+
+#attr(field, variant)
+type Badge { label str }
+
+type State enum
+    | #badge(label: "caption") Ready
+    | Pending
+
+fn main() Io -> () {
+    for v in State.variants {
+        match v.attrs[Badge] {
+            Some(data) => println(data.label)
+            None => println("missing")
+        }
+    }
+}

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2654 (D530 step A and step §2, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A method read through a value instantiates the row variable of the
+// receiver's own type by the receiver's type arguments: the refusal names
+// the effect after the substitution. Before D530 it named the variable `E`.
+// The last function forwards a protocol-constrained input of its own: the
+// row stays the caller's variable, and the caller does not declare it.
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2654_generic_impl_pure
+
+type Routes[E effects] protocol {
+    @dispatch(id int) E -> int
+}
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type StaticRoutes[E effects] value {
+    ro f fn(int) E -> int
+}
+
+#impl(Routes[E])
+fn StaticRoutes @dispatch(id int) E -> int => @f(id)
+
+fn routes(n int) -> gen[Routes[Db]] {
+    ro t StaticRoutes[Db] = { f: timed }
+    t
+}
+
+fn serve[E effects](r gen[Routes[E]]) E -> int => r.dispatch(2)
+
+fn via_impl() -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the receiver is `StaticRoutes[Db]`: the method's `E` is read as `Db`, and the caller declares none (D530 §2)
+    routes(3).dispatch(2)
+}
+
+fn via_proto_param(r Routes[Db]) -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the receiver is `Routes[Db]`: the method's `E` is read as `Db` (D530 §2)
+    r.dispatch(2)
+}
+
+fn forwards_own_input[E effects](r gen[Routes[E]]) -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `r` is this function's own protocol-constrained input: the row stays `E`, and this function does not declare it (D530 §1)
+    serve(r)
+}

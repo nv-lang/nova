@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Registry 221.1 №2654, case 6 (D530 step A, --strict-effects fixture, NEGATIVE).
+// Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
+// A local typed by an instantiated wrapper (`Handler[Db]`) carries its row:
+// `run(h)` instantiates `E` with `Db`, and the caller owes `Db` (D530 §1).
+// The control is a direct call of the same value, which already required
+// `Db` (D448).
+// Must compile CLEAN without --strict-effects. Must FAIL with it.
+
+module strict_effects.neg_2654_newtype_param_instantiated_row
+
+type Db effect {
+    fn load() -> int
+}
+
+fn timed(x int) Db -> int {
+    Db.load()
+    x
+}
+
+type Handler[E effects] fn(int) E -> int
+
+fn run[E effects](h Handler[E]) E -> int {
+    h(1)
+}
+
+fn caller() -> int {
+    ro h Handler[Db] = timed
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- `h` is typed `Handler[Db]`, so `run(h)` instantiates `E` with `Db`, and the caller declares none (D530 §1)
+    run(h)
+}
+
+fn control() -> int {
+    ro h Handler[Db] = timed
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- a direct call of the same value already required `Db` (D448)
+    h(1)
+}

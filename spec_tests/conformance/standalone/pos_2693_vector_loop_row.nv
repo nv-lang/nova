@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 84
+// EXPECT_STDOUT 91
+// EXPECT_STDOUT 7
+module standalone.pos_2693_vector_loop_row
+
+type Db effect { fn get() -> int }
+type Handler2693[E effects] fn() E -> int
+type Carrier2693[E effects] value { ro handler Handler2693[E] }
+type Alias2693[E effects] alias Carrier2693[E]
+
+fn invoke2693[E effects](carrier Carrier2693[E]) E -> int => carrier.handler()
+fn load2693() Db -> int => Db.get()
+fn pure2693() -> int => 7
+
+fn direct() Db -> int {
+    ro carrier Carrier2693[Db] = { handler: load2693 }
+    ro stated []Carrier2693[Db] = [carrier]
+    ro inferred = [carrier]
+    mut sum = 0
+    for value in stated { sum += invoke2693(value) }
+    for value in inferred { sum += invoke2693(value) }
+    sum
+}
+
+fn aliased() Db -> int {
+    ro carrier Alias2693[Db] = { handler: load2693 }
+    ro stated []Alias2693[Db] = [carrier]
+    ro inferred = [carrier]
+    ro value Carrier2693[()] = { handler: pure2693 }
+    mut sum = 0
+    for value in stated { sum += invoke2693(value) }
+    for value in inferred { sum += invoke2693(value) }
+    sum + value.handler()
+}
+
+fn empty_row() -> int {
+    ro value Carrier2693[Db] = { handler: load2693 }
+    ro pure Alias2693[()] = { handler: pure2693 }
+    ro values = [pure]
+    mut sum = 0
+    for value in values { sum += invoke2693(value) }
+    sum
+}
+
+fn main() Io {
+    with Db = effect Db { get() -> int => 42 } {
+        println(direct())
+        println(aliased())
+    }
+    println(empty_row())
+}

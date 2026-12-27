@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_VARIANT_VALUE_PAYLOAD
+module neg.d532_hidden_payload
+
+#attr(variant)
+type Menu { hidden bool = false }
+type Status enum
+    | #menu(hidden: true) Archived(str)
+    | Active
+
+fn main() Io -> () {
+    for v in Status.variants {
+        if !v.menu.hidden {
+            // nova:expect E_VARIANT_VALUE_PAYLOAD -- A runtime filter cannot supply the message required by Archived.
+            ro state = v.value
+        }
+    }
+}

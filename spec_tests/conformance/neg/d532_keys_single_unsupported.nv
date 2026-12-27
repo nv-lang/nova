@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PACK_KEY_NOT_STATIC
+module neg.d532_keys_single_unsupported
+
+type State enum
+    // nova:expect E_PACK_KEY_NOT_STATIC -- A singleton still needs a supported key type.
+    | Ready
+
+fn main() {
+    State.variants.require_unique { |v| 1.5 }
+}

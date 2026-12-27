@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module negative.strict
+
+import ../leaf.carriers.{Db, Clock, Chain2692 as Imported, invoke2692, table2692}
+
+fn invoke_alias[E effects](table Imported[int, E]) E -> int => invoke2692(table)
+
+fn missing_db() Clock -> int {
+    ro inferred = table2692()
+    invoke2692(inferred)
+}
+
+fn missing_clock() Db -> int {
+    ro explicit Imported[int, Db Clock] = table2692()
+    invoke_alias(explicit)
+}
+
+fn missing_both() -> int => invoke2692(table2692())
