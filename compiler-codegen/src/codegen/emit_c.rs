@@ -4288,6 +4288,15 @@ impl CEmitter {
         }
     }
 
+    fn mono_arg_value(arg: &CallArg) -> &Expr {
+        match &arg.expr().kind {
+            // Call lowering inserts this wrapper for the C ABI. Inference
+            // still uses the source value and its original checker ExprId.
+            ExprKind::RefArg(value) => value,
+            _ => arg.expr(),
+        }
+    }
+
     /// Plan 172.12 A1″ — channel RT for an argument expression: `resolved_types[ExprId]`
     /// (checker-annotated, D315), or `None` when the id is unset / the channel misses.
     fn channel_arg_rt(&self, expr: &crate::ast::Expr) -> Option<crate::types::ResolvedType> {
@@ -4311,7 +4320,7 @@ impl CEmitter {
         let mut slots: Vec<(String, Option<crate::types::ResolvedType>)> =
             slot_names.iter().map(|n| (n.clone(), None)).collect();
         for (param_ty, arg) in param_tys.zip(args.iter()) {
-            if let Some(rt) = self.channel_arg_rt(arg.expr()) {
+            if let Some(rt) = self.channel_arg_rt(Self::mono_arg_value(arg)) {
                 self.infer_type_param_binding_rt(param_ty, &rt, &mut slots);
             }
         }
@@ -26209,13 +26218,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // K = nova_int from the erased NovaArray_nova_int* runtime representation.
         for (param, arg) in fn_decl.params.iter().zip(args.iter()) {
             if !matches!(param.ty, crate::ast::TypeRef::Array(..)) {
-                let arg_c = self.infer_expr_c_type(arg.expr());
+                let arg_c = self.infer_expr_c_type(Self::mono_arg_value(arg));
                 self.infer_type_param_binding(&param.ty, &arg_c, &mut subst);
             }
         }
         for (param, arg) in fn_decl.params.iter().zip(args.iter()) {
             if matches!(param.ty, crate::ast::TypeRef::Array(..)) {
-                let arg_c = self.infer_expr_c_type(arg.expr());
+                let arg_c = self.infer_expr_c_type(Self::mono_arg_value(arg));
                 self.infer_type_param_binding(&param.ty, &arg_c, &mut subst);
             }
         }
@@ -26257,7 +26266,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Handles `body fn() Fail[E] -> T` where arg is `|| 42` → T = nova_int.
         for (param, arg) in fn_decl.params.iter().zip(args.iter()) {
             if let TypeRef::Func { params: fp, return_type: Some(ret_ty_ref), .. } = &param.ty {
-                let closure_ret_c = self.callback_result_c(arg.expr(), fp, &subst);
+                let closure_ret_c = self.callback_result_c(Self::mono_arg_value(arg), fp, &subst);
                 if !closure_ret_c.is_empty() {
                     self.infer_type_param_binding(ret_ty_ref.as_ref(), &closure_ret_c, &mut subst);
                 }
@@ -26272,7 +26281,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if let crate::ast::TypeRef::Array(inner, _) = &param.ty {
                 if let crate::ast::TypeRef::Func { return_type: Some(ret_ty_ref), .. } = inner.as_ref() {
                     // Find first closure-literal element of the array arg.
-                    let closure_ret_c: String = if let ExprKind::ArrayLit(elems) = &arg.expr().kind {
+                    let closure_ret_c: String = if let ExprKind::ArrayLit(elems) = &Self::mono_arg_value(arg).kind {
                         elems.iter().find_map(|e| {
                             let ArrayElem::Item(expr) = e else { return None; };
                             match &expr.kind {
@@ -26291,7 +26300,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 _ => None,
                             }
                         }).unwrap_or_default()
-                    } else if let ExprKind::Ident(name) = &arg.expr().kind {
+                    } else if let ExprKind::Ident(name) = &Self::mono_arg_value(arg).kind {
                         // Variable holding a []fn(...) -> T value — look up element sig.
                         self.array_param_fn_sigs.get(name)
                             .map(|(_, r)| r.clone())
@@ -26324,7 +26333,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // его чтобы infer within's T.
         for (param, arg) in fn_decl.params.iter().zip(args.iter()) {
             if let crate::ast::TypeRef::Func { return_type: Some(ret_ty_ref), .. } = &param.ty {
-                if let ExprKind::Ident(name) = &arg.expr().kind {
+                if let ExprKind::Ident(name) = &Self::mono_arg_value(arg).kind {
                     if let Some((_, ret_c)) = self.fn_param_sigs.get(name) {
                         if !ret_c.is_empty() && ret_c != "void*" && ret_c != "nova_unit" {
                             self.infer_type_param_binding(ret_ty_ref.as_ref(), ret_c, &mut subst);
@@ -26344,7 +26353,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if subst.iter().all(|(_, v)| v.is_some()) {
                 break;
             }
-            if let ExprKind::Ident(name) = &arg.expr().kind {
+            if let ExprKind::Ident(name) = &Self::mono_arg_value(arg).kind {
                 if let Some(decl_ref) = self.current_fn_param_typerefs.get(name).cloned() {
                     self.infer_type_param_binding_from_ref(&param.ty, &decl_ref, &mut subst);
                 }
@@ -26356,7 +26365,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         for (param, arg) in fn_decl.params.iter().zip(args.iter()) {
             if let crate::ast::TypeRef::Named { generics, .. } = &param.ty {
                 if generics.is_empty() { continue; }
-                let arg_c = self.infer_expr_c_type(arg.expr());
+                let arg_c = self.infer_expr_c_type(Self::mono_arg_value(arg));
                 let key = arg_c.trim_end_matches('*').trim().to_string();
                 let instance_args: Option<Vec<crate::types::ResolvedType>> = self.generic_type_instance_info
                     .borrow()
@@ -26529,7 +26538,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 _ => continue,
             };
             if effects.is_empty() { continue; }
-            let body_expr: Option<Expr> = match &arg.expr().kind {
+            let body_expr: Option<Expr> = match &Self::mono_arg_value(arg).kind {
                 ExprKind::ClosureLight { body, .. } => Some(match body {
                     crate::ast::ClosureBody::Expr(e) => (**e).clone(),
                     crate::ast::ClosureBody::Block(b) => Expr::new(
@@ -28577,6 +28586,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     /// Plan 48: register a monomorphized fn instance (add forward decl + worklist entry).
     /// Idempotent — safe to call multiple times with the same mono_name.
+    fn mono_fn_param_byref(&self, f: &FnDecl, index: usize, ty_c: &str) -> bool {
+        Self::param_is_inout_ptr(&f.params[index], ty_c) || self.free_fn_byref_flag(f, index)
+    }
+
     fn register_mono_instance(
         &mut self,
         fn_decl: &crate::ast::FnDecl,
@@ -28611,7 +28624,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         &format!("register_mono_instance `{}` param `{}`", fn_decl.name, p.name),
                         &e,
                     ));
-                if self.free_fn_byref_flag(fn_decl, p_idx) {
+                if self.mono_fn_param_byref(fn_decl, p_idx, &ty_c) {
                     ty_c.push('*');
                 }
                 ty_c
@@ -30448,11 +30461,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // [race-198 class-closure]: см. override_maps_scope_enter doc.
         let ovr_saved = self.override_maps_scope_enter();
         let saved_ref_params = std::mem::take(&mut self.ref_params);
-        for (index, param) in fn_decl.params.iter().enumerate() {
-            if self.free_fn_byref_flag(fn_decl, index) {
-                self.ref_params.insert(param.name.clone(), ());
-            }
-        }
         let r = self.emit_monomorphized_fn_scoped_inner(fn_decl, type_subst, mono_name);
         self.ref_params = saved_ref_params;
         self.override_maps_scope_exit(ovr_saved, r.is_ok());
@@ -30485,17 +30493,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // [M-generic-static-method-value-arg-addr-mismatch] fix (221.1 Ф.2
         // #26): DEFINITION-side twin of `register_mono_instance`'s identical
         // fix (this file) — see there for the full root-cause note.
-        let param_c_tys: Vec<String> = fn_decl.params.iter().enumerate()
-            .map(|(p_idx, p)| {
-                let mut ty_c = self.type_ref_to_c(&p.ty).map_err(|e| self.err_no_int_fallback(
-                    &format!("mono'd fn `{}` param `{}`", fn_decl.name, p.name),
-                    &e,
-                ))?;
-                if self.free_fn_byref_flag(fn_decl, p_idx) {
-                    ty_c.push('*');
-                }
-                Ok(ty_c)
-            })
+        let param_c_tys: Vec<String> = fn_decl.params.iter()
+            .map(|p| self.type_ref_to_c(&p.ty).map_err(|e| self.err_no_int_fallback(
+                &format!("mono'd fn `{}` param `{}`", fn_decl.name, p.name),
+                &e,
+            )))
             .collect::<Result<Vec<_>, String>>()?;
         // Plan 70 PhaseB2 (session 2): strict — emit_monomorphized_fn ret_c.
         let ret_c = match fn_decl.return_type.as_ref() {
@@ -30508,8 +30510,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let params_str = if fn_decl.params.is_empty() {
             "void".to_string()
         } else {
-            fn_decl.params.iter().zip(&param_c_tys)
-                .map(|(p, ty)| format!("{} {}", ty, Self::mangle_field_name(&p.name)))
+            fn_decl.params.iter().zip(&param_c_tys).enumerate()
+                .map(|(index, (p, ty))| {
+                    let pointer = if self.mono_fn_param_byref(fn_decl, index, ty) {
+                        self.ref_params.insert(p.name.clone(), ());
+                        "*"
+                    } else {
+                        ""
+                    };
+                    format!("{ty}{pointer} {}", Self::mangle_field_name(&p.name))
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -30548,7 +30558,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Register params in var_types with concrete C types
         let saved_var_types: Vec<(String, Option<String>)> = fn_decl.params.iter()
             .zip(&param_c_tys)
-            .map(|(p, ty)| (p.name.clone(), self.var_types.insert(p.name.clone(), ty.clone())))
+            .enumerate()
+            .map(|(index, (p, ty))| {
+                // In-out expressions read the value after dereferencing. Keep
+                // the existing ABI view for automatically borrowed ro values.
+                let body_type = if self.free_fn_byref_flag(fn_decl, index) {
+                    format!("{ty}*")
+                } else {
+                    ty.clone()
+                };
+                (p.name.clone(), self.var_types.insert(p.name.clone(), body_type))
+            })
             .collect();
         // [M-property-testing-rot]: expose the declared Nova TypeRefs of this
         // mono body's params so a NESTED generic call forwarding one of them
@@ -51181,8 +51201,27 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.mono_worklist_adopt_nominal(&mono_name, &nominal);
                         // Emit args WITHOUT boxing — concrete types
                         // For fn-typed params (closures): set up fn_param_sigs context
+                        // A bare type parameter can become a value only after
+                        // specialization, too late for the ordinary call-site
+                        // in-out flags. Use the same concrete ABI as the callee.
+                        let saved_subst = std::mem::replace(
+                            &mut self.current_type_subst,
+                            Self::subst_map_from_c_pairs(type_subst.iter().cloned()),
+                        );
+                        let inout: Vec<bool> = fn_decl.params.iter().map(|p| {
+                            p.is_mut && !p.consume
+                                && self.type_ref_to_c(&p.ty).is_ok_and(|ty| Self::param_is_inout_ptr(p, &ty))
+                        }).collect();
+                        self.current_type_subst = saved_subst;
                         let mut arg_strs = Vec::new();
-                        for (param_decl, a) in fn_decl.params.iter().zip(args.iter()) {
+                        for ((param_decl, a), inout) in fn_decl.params.iter().zip(args.iter()).zip(inout) {
+                            if inout && !matches!(a.expr().kind, ExprKind::RefArg(_)) {
+                                let place = a.expr().clone();
+                                let span = place.span;
+                                let byref = Expr::new(ExprKind::RefArg(Box::new(place)), span);
+                                arg_strs.push(self.emit_expr(&byref)?);
+                                continue;
+                            }
                             if let crate::ast::TypeRef::Func { params: fp, return_type, .. } = &param_decl.ty {
                                 // Temporarily set type subst for inner type resolution
                                 let a1pp_seed = self.subst_map_adopt_rt(&type_subst, &a1pp_slots);
