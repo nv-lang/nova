@@ -111,7 +111,16 @@
 - [ ] D498. Для NaN сохранить полезные биты и признак quiet/signaling при побитовых операциях. Проверить унарный минус, abs, copysign, signum на NaN, to_bits/from_bits, байтовые преобразования BE/LE/NE, чтение знака. Допускается только предусмотренное операцией изменение знака. Не вводить обязательную нормализацию арифметики, fast-math или неявную FMA.
 - [ ] Реализовать чистый метод значения `x.normalize_nan()` для f32 и f64. Любой NaN переводится в `f32.NAN` (0x7FC00000) или `f64.NAN` (0x7FF8000000000000) соответственно. Остальные значения сохраняются побитно, включая −0, обе бесконечности и субнормальные числа. Исходное значение не меняется. Проверить через to_bits оба знака NaN, разные полезные биты, повторное применение и совпадение свёртки с исполнением.
 
+#### Контрольные примеры числового API
+
+- [ ] D438. Для `shape = u8.reflect()` ожидать `TypeShape.U8`, `shape.is_integer() == u8.is_integer` и `shape.bits() == u8.BITS`. Проверить различие U8 и I64, F32 и F64. Сохранить Str, Bool, Unit и составные формы.
+- [ ] У f32 проверить BITS = 32, RADIX = 2, MANTISSA_DIGITS = 24, DIGITS = 6, EXPONENT_BITS = 8, FRACTION_BITS = 23, EXPONENT_BIAS = 127. MIN_EXP и MAX_EXP равны −125 и 128, MIN_10_EXP и MAX_10_EXP равны −37 и 38. EPSILON = 2⁻²³, MIN_POSITIVE = 2⁻¹²⁶, MIN_SUBNORMAL = 2⁻¹⁴⁹, MAX = (2 − 2⁻²³) × 2¹²⁷, MIN = −MAX. Проверять точные значения, без округления до печатных десятичных примеров.
+- [ ] Для `x = f32.from_bits(0x7FC01234)` ожидать `x.to_bits() == 0x7FC01234`, `(-x).to_bits() == 0xFFC01234`, `x.abs().to_bits() == 0x7FC01234` и `x.normalize_nan().to_bits() == 0x7FC00000`. Для арифметики правила D498 не требуют конкретной битовой формы NaN после `x + 1.0`.
+- [ ] Сохранить abs, sqrt, cbrt, floor, ceil, round, trunc, sin, cos, tan, atan2, exp, ln, log2, log10, is_nan, is_finite, is_infinite, to_bits, from_bits. Сверить min, max и clamp на NaN и ±0. Не вводить algebraic_add, algebraic_mul и mul_add_relaxed в обычный числовой API.
+
 ### Отдельные этапы и предложения
+
+- [ ] Для расширения библиотеки проверить `0.0 == -0.0`, но разные результаты is_sign_positive() и is_sign_negative() на этих значениях. Для `x.classify()` проверить все пять категорий. Предусмотреть to_be_bytes/from_be_bytes, to_le_bytes/from_le_bytes, to_ne_bytes/from_ne_bytes и mul_add с одним округлением поверх существующих fma и fma32.
 
 - Согласованное развитие числовой библиотеки отдельным этапом. Классификация через classify и FpCategory (Nan, Infinite, Zero, Subnormal, Normal), is_normal, is_subnormal, is_sign_positive, is_sign_negative, copysign, signum, next_up, next_down, total_cmp, round_ties_even, fract, recip, midpoint, exp_m1, ln_1p, преобразования байтов и единый интерфейс явной FMA. Проверить ±0 и семантику min/max для NaN. Специальные функции gamma, erf, erfc рассмотреть позже. Полное копирование API Rust в состав выпуска не входит.
 - D532 §4а — проект 34a471f42, эксперимент eb491ee16, журнал 44/44. `Status.variants.require_unique { |v| v.menu.wire }`, включая составные ключи. Предложено проверять скрытые в меню варианты в пределах видимости языка. Проверка пустого набора и решение о включении открыты.
