@@ -5645,6 +5645,31 @@ impl CEmitter {
         ))
     }
 
+    fn bare_effect_value_arity(&self, name: &str) -> Option<usize> {
+        self.generic_template(name).filter(|template| {
+            matches!(template.kind, crate::ast::TypeDeclKind::Record(_))
+                && matches!(template.allocation, crate::ast::AllocKind::Value)
+                && !template.generics.is_empty()
+                && template.generics.iter().all(|g| g.effects_bound || !g.forbid.is_empty())
+        }).map(|template| template.generics.len())
+    }
+
+    /// Ordinary methods on a bare effect carrier have the empty-row receiver.
+    /// Generic methods keep their erased receiver until they are specialized.
+    fn method_receiver_name(&self, recv: &crate::ast::Receiver) -> String {
+        if matches!(recv.kind, ReceiverKind::Instance)
+            && recv.generics.is_empty()
+            && self.bare_effect_value_arity(&recv.type_name).is_some()
+        {
+            if let Ok(value) = self.resolved_named_to_c(&recv.type_name, &[], &[]) {
+                if let Some(short) = value.strip_prefix("NovaValue_") {
+                    return short.to_owned();
+                }
+            }
+        }
+        recv.type_name.clone()
+    }
+
     fn resolved_named_to_c(
         &self,
         name: &str,
@@ -5677,13 +5702,8 @@ impl CEmitter {
         // Keep its C layout identical to the explicitly written Carrier[()].
         let empty_rows;
         let args = if args.is_empty() {
-            if let Some(template) = self.generic_template(&full).filter(|template| {
-                matches!(template.kind, crate::ast::TypeDeclKind::Record(_))
-                    && matches!(template.allocation, crate::ast::AllocKind::Value)
-                    && !template.generics.is_empty()
-                    && template.generics.iter().all(|g| g.effects_bound || !g.forbid.is_empty())
-            }) {
-                empty_rows = vec![crate::types::ResolvedType::Unit; template.generics.len()];
+            if let Some(arity) = self.bare_effect_value_arity(&full) {
+                empty_rows = vec![crate::types::ResolvedType::Unit; arity];
                 empty_rows.as_slice()
             } else {
                 args
@@ -9580,7 +9600,8 @@ impl CEmitter {
                     // intentional Cat B). Non-generic-recv: strict translation required.
                     // D66 and D183: Self can appear inside either half of the
                     // signature, including nested results such as Option[Self].
-                    let prev_receiver = self.current_receiver_type.replace(recv.type_name.clone());
+                    let receiver_name = self.method_receiver_name(recv);
+                    let prev_receiver = self.current_receiver_type.replace(receiver_name.clone());
                     self.sync_receiver_rt();
                     let param_c_types: Vec<String> = f.params.iter()
                         .map(|p| if is_generic_recv {
@@ -9597,7 +9618,7 @@ impl CEmitter {
                     let return_c_type = match &f.return_type {
                         Some(TypeRef::Named { path, .. }) if path.len() == 1 && path[0] == "Self" => {
                             // Plan 128 Ф.1: thread recv.mutable flag (Ф.2 consumes).
-                            self.self_ret_c(&recv.type_name, recv.mutable, f.returns_receiver)
+                            self.self_ret_c(&receiver_name, recv.mutable, f.returns_receiver)
                         }
                         Some(t) if is_generic_recv => {
                             self.erased_type_ref_c(&Some(t.clone()), &recv_type_params)
@@ -9617,7 +9638,9 @@ impl CEmitter {
                             let is_expr_like = matches!(&f.body, FnBody::Expr(_))
                                 || matches!(&f.body, FnBody::Block(b) if b.stmts.is_empty());
                             if is_expr_like && matches!(recv.kind, ReceiverKind::Instance) {
-                                let recv_c = self.receiver_c_type_for(&recv.type_name, recv.mutable, Self::recv_forced_ptr_decl(f));
+                                let recv_c = self.receiver_c_type_for(
+                                    &receiver_name, recv.mutable, Self::recv_forced_ptr_decl(f),
+                                );
                                 let prev_nova_self = self.var_types.insert("nova_self".into(), recv_c);
                                 let ret = self.return_type_c(f)
                                     .unwrap_or_else(|_| "nova_unit".into());
@@ -19448,7 +19471,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Set receiver type for Self resolution
         if let Some(recv) = &f.receiver {
-            self.current_receiver_type = Some(recv.type_name.clone());
+            self.current_receiver_type = Some(self.method_receiver_name(recv));
             self.sync_receiver_rt();
             // [M-static-selfreturn-value-mangle-conflict] (Plan 172.13): see
             // field doc — forward-decl side of the static/instance distinction.
@@ -22954,7 +22977,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(recv) = &f.receiver {
             if matches!(recv.kind, ReceiverKind::Instance) {
                 // Plan 128 Ф.1: thread recv.mutable (Ф.2 consumes).
-                parts.push(format!("{} nova_self", self.receiver_c_type_for(&recv.type_name, recv.mutable, Self::recv_forced_ptr_decl(f))));
+                let name = self.method_receiver_name(recv);
+                let carrier = self.receiver_c_type_for(&name, recv.mutable, Self::recv_forced_ptr_decl(f));
+                parts.push(format!("{carrier} nova_self"));
             }
         }
         for (p_idx, p) in f.params.iter().enumerate() {
@@ -31503,7 +31528,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Set receiver type FIRST so Self resolves correctly in return_type_c/params_c
         if let Some(recv) = &f.receiver {
-            self.current_receiver_type = Some(recv.type_name.clone());
+            self.current_receiver_type = Some(self.method_receiver_name(recv));
             self.sync_receiver_rt();
             // Plan 135 Ф.2: track whether current method has a mut receiver
             // so that SelfAccess call-sites can tiebreak __mut/__ro overloads.
@@ -31523,7 +31548,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // (line ~16191), after return_type_c is called. The definition then
             // conflicts with the forward decl if both used different paths.
             if matches!(recv.kind, ReceiverKind::Instance) {
-                let recv_c = self.receiver_c_type_for(&recv.type_name, recv.mutable, Self::recv_forced_ptr_decl(f));
+                let name = self.current_receiver_type.as_deref().unwrap_or(&recv.type_name);
+                let recv_c = self.receiver_c_type_for(name, recv.mutable, Self::recv_forced_ptr_decl(f));
                 self.var_types.insert("nova_self".into(), recv_c);
             }
         } else {
@@ -31716,7 +31742,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(recv) = &f.receiver {
             if matches!(recv.kind, ReceiverKind::Instance) {
                 // Plan 128 Ф.1: thread recv.mutable (Ф.2 consumes).
-                self.var_types.insert("nova_self".into(), self.receiver_c_type_for(&recv.type_name, recv.mutable, Self::recv_forced_ptr_decl(f)));
+                let name = self.current_receiver_type.as_deref().unwrap_or(&recv.type_name);
+                let recv_c = self.receiver_c_type_for(name, recv.mutable, Self::recv_forced_ptr_decl(f));
+                self.var_types.insert("nova_self".into(), recv_c);
             }
         }
         for p in &f.params {
