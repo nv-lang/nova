@@ -13752,6 +13752,27 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Some((ptys, rty))
     }
 
+    /// Emit a light callback with the parameter and result types of its slot.
+    fn emit_light_callback(&mut self, expr: &Expr, slot: &TypeRef) -> Result<Option<String>, String> {
+        let ExprKind::ClosureLight { params, body } = &expr.kind else { return Ok(None); };
+        let TypeRef::Func { params: inputs, return_type, span, .. } = slot else { return Ok(None); };
+        if params.len() != inputs.len() {
+            return Ok(None);
+        }
+        let params: Vec<_> = params.iter().zip(inputs)
+            .map(|(p, ty)| LambdaParam {
+                name: p.name.clone(), ty: Some(ty.clone()), span: p.span,
+            })
+            .collect();
+        let body = match body {
+            ClosureBody::Expr(expr) => (**expr).clone(),
+            ClosureBody::Block(block) => Expr::new(ExprKind::Block(block.clone()), block.span),
+        };
+        let unit = TypeRef::Unit(*span);
+        self.emit_lambda(&params, &body, None, Some(return_type.as_deref().unwrap_or(&unit)), expr.id)
+            .map(Some)
+    }
+
     /// [fix M-fn-newtype-return-position-broken, №53] Shared NovaClosBase
     /// dispatch for a fn-typed callee reached WITHOUT going through the
     /// `ExprKind::Ident` + `fn_param_sigs` fast path in `emit_call` (which
@@ -13789,11 +13810,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 continue;
             }
-            let value = self.emit_closure_argument(a, param_tys.get(i))?;
             let slot = match &shape {
                 Some(TypeRef::Func { params, .. }) => params.get(i).and_then(|t| self.resolve_fn_typeref(t)),
                 _ => None,
             };
+            if let Some(slot) = &slot {
+                if let Some(value) = self.emit_light_callback(a.expr(), slot)? {
+                    arg_strs.push(value);
+                    continue;
+                }
+            }
+            let value = self.emit_closure_argument(a, param_tys.get(i))?;
             arg_strs.push(match slot {
                 Some(slot) => self.adapt_callback_value(a.expr(), &slot, value),
                 None => value,
@@ -51698,27 +51725,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     continue;
                 }
             }
-            // The same declaration supplies the call target and the callback ABI.
-            // A bare name can denote several overloads or declarations in peer modules.
-            if let ExprKind::ClosureLight { params, body } = &a.expr().kind {
-                if let Some(TypeRef::Func { params: inputs, return_type, span, .. }) =
-                    self.hof_param_fn_sigs.get(&(func_c.clone(), arg_idx)).cloned()
-                {
-                    if params.len() == inputs.len() {
-                        let params: Vec<LambdaParam> = params.iter().zip(inputs)
-                            .map(|(p, ty)| LambdaParam {
-                                name: p.name.clone(), ty: Some(ty), span: p.span,
-                            })
-                            .collect();
-                        let body = match body {
-                            ClosureBody::Expr(expr) => (**expr).clone(),
-                            ClosureBody::Block(block) => Expr::new(ExprKind::Block(block.clone()), block.span),
-                        };
-                        let unit = TypeRef::Unit(span);
-                        let result = return_type.as_deref().unwrap_or(&unit);
-                        arg_strs.push(self.emit_lambda(&params, &body, None, Some(result), a.expr().id)?);
-                        continue;
-                    }
+            // The selected declaration supplies the callback ABI for this call.
+            if let Some(slot) = self.hof_param_fn_sigs.get(&(func_c.clone(), arg_idx)).cloned() {
+                if let Some(value) = self.emit_light_callback(a.expr(), &slot)? {
+                    arg_strs.push(value);
+                    continue;
                 }
             }
             let arg_ty = if is_option_or_result_ok_ctor || erased_variant_payload {

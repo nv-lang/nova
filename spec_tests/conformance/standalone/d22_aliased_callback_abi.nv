@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 251
+// EXPECT_STDOUT 252
+// EXPECT_STDOUT 253
+// EXPECT_STDOUT ab
+// EXPECT_STDOUT ac
+module standalone.d22_aliased_callback_abi
+
+fn apply(seed u8, callback fn(u8) -> u8) -> u8 => callback(seed)
+fn text(seed str, callback fn(str) -> str) -> str => callback(seed)
+
+fn main() Io -> () {
+    ro alias_apply = apply
+    println(apply(250, |x| { return x + 1 }))
+    println(alias_apply(250, |x| { return x + 2 }))
+    println(alias_apply(250) { |x| { return x + 3 } })
+
+    ro alias_text = text
+    println(text("a", |x| { return "${x}b" }))
+    println(alias_text("a", |x| { return "${x}c" }))
+}

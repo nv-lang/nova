@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d22_aliased_callback_result
+
+fn apply(seed u8, callback fn(u8) -> u8) -> u8 => callback(seed)
+
+fn mismatches() -> () {
+    ro alias_apply = apply
+    // nova:expect E7301 -- the direct callback must return a byte
+    // nova:expect E7301 -- the aliased callback independently must return a byte
+    ro direct = apply(250, |x| { return "bad" }); ro indirect = alias_apply(250, |x| { return "bad" })
+}
