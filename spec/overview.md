@@ -342,6 +342,7 @@ but the compiler knows their special meaning in certain contexts.
 | `Option[T]`, `Some`, `None` | sum type in the prelude | everywhere | [D26](decisions/08-runtime.md#current-d26) |
 | `Result[T, E]`, `Ok`, `Err` | sum type in the prelude | everywhere | [D26](decisions/08-runtime.md#current-d26) |
 | `Error` | record type in the prelude | for `throw err` | [D26](decisions/08-runtime.md#current-d26) |
+| `Clone` | protocol for independent deep copies | call `x.clone()` when the type implements `Clone` | [D26](decisions/08-runtime.md#current-d26) |
 | `RuntimeError` | sum type in the prelude | bottom-level runtime errors | [D26](decisions/08-runtime.md#current-d26) |
 | `RuntimeNoneError` | unit type in the prelude | thrown via `expr!!` on `Option` | [D85](decisions/04-effects.md#current-d85) |
 | `Effect[E, IRT]` | first-class type of a handler for effect `E` with interrupt-VAL type `IRT` (default `never` via D88); sugar `Effect[E]` ≡ `Effect[E, never]` | everywhere | [D61](decisions/04-effects.md#current-d61), [D87](decisions/04-effects.md#d87-effecte-irt--параметризация-handler-типом-interruptа), [D88](decisions/03-syntax.md#d88-default-значения-generic-параметров) |

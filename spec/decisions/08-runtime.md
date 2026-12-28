@@ -814,61 +814,22 @@ type` — это opaque marker, реализация в runtime (`nova_rt/`).
 закрыт REPLACED 2026-05-08). Причина split: text+binary mixed
 ломает `@into() -> str` infallible-семантику. См. Plan 04.
 
-#### `@clone()` — shallow по умолчанию (Plan 17 Ф.1)
+#### Глубокая копия по протоколу `Clone`
 
-Конвенция в Nova:
+Для типа, реализующего `Clone`, вызов `x.clone()` возвращает независимую
+копию того же типа по [D230](02-types.md#d230-new--clone-protocol-plan-126-ф1).
+Изменение вложенных данных в копии не должно менять оригинал и наоборот.
+Это правило действует и для явной реализации `@clone() -> Self`, и для
+метода, который компилятор строит по `#impl(Clone)`.
 
-> **`@clone() -> Self` — shallow copy.** Возвращает новый экземпляр с
-> тем же набором полей; managed-references (другие record'ы, массивы,
-> вложенные коллекции) после clone **разделяются** между оригиналом и
-> копией. Для глубокой копии — `@deep_clone()` (не в prelude,
-> определяется по необходимости вручную).
+При автоматическом выводе запись клонируется по полям. Для `[]T` и `Vec[T]`
+клонируются элементы, для `HashMap[K, V]` — ключи и значения, для `Set[T]` —
+элементы множества. Ограничения на типы задаёт D230. Например, изменение
+поля карточки в клоне `Vec[Card]` оставляет исходную карточку без изменений.
+`StringBuilder` и `WriteBuffer` получают независимые изменяемые буферы.
 
-**Что значит «shallow» для разных категорий:**
-
-- **Примитивы** (`int`, `f64`, `bool`, `char`, `u8`) — value semantics,
-  clone = тривиальная копия.
-- **`str`** — immutable, `s.clone()` возвращает тот же ptr (равноценно
-  присваиванию). Семантически независимая копия не нужна.
-- **Record** — копируются поля; managed-поля (вложенные record'ы,
-  массивы) — по ссылке.
-- **`[]T`** — копируется внутренний `(ptr, len, cap)`-storage в свежий
-  buffer (O(n) поверхностно), но элементы `T` — managed-references
-  share'аются если `T` сам не примитив.
-- **HashMap / Vec / Set / Queue (stdlib)** — копируется внутренний
-  storage, элементы и ключи — по ссылке.
-- **`StringBuilder`, `WriteBuffer`** — `@clone()` тут **deep** для
-  внутреннего byte-buffer'а, потому что **сам тип определён как
-  mutable accumulator с уникальным storage'ом** — shared buffer между
-  clone'ами = data race по семантике D26. Это **исключение из общего
-  shallow-правила**, обоснованное mutability-семантикой типа.
-
-**Когда писать `@deep_clone()`** — когда нужно гарантировать, что
-после clone никакая мутация одной копии не видна другой. Stdlib не
-вводит общий `@deep_clone()`-protocol; программист реализует на
-конкретном типе:
-
-```nova
-fn HashMap[K, V] @deep_clone() -> HashMap[str, []int] {
-    mut out = HashMap[str, []int].new()
-    for (k, v) in @ {
-        out.insert(k, v.clone())     // элементы клонируются shallow
-    }
-    out
-}
-```
-
-Прецедент: Rust `Clone` shallow по умолчанию, deep — руками. Java
-`Object.clone()` shallow, override для deep. Go — value semantics на
-структурах + reference semantics на slice/map (=shallow на assign).
-
-**Bootstrap status (2026-05-08):** только `StringBuilder.@clone()` и
-`WriteBuffer.@clone()` зарегистрированы как built-in (deep, через
-`Nova_*_clone` C-функции). Для record/коллекций программист пишет
-clone вручную.
-
-Подробно — Plan 17 Ф.1, [Q-clone-semantics](../open-questions.md#q-clone-semantics)
-(closed).
+Присваивание не вызывает `@clone()`. У копий ссылки на одну запись
+изменение этой записи видно через обе ссылки.
 
 `StringBuilder.@into() -> str` — **infallible** (UTF-8 invariant
 поддерживается каждым `@append`, который принимает только `str` или

@@ -331,6 +331,7 @@ Nova — компилируемый язык системного програм
 | `Option[T]`, `Some`, `None` | sum-тип в prelude | везде | [D26](decisions/08-runtime.md#current-d26) |
 | `Result[T, E]`, `Ok`, `Err` | sum-тип в prelude | везде | [D26](decisions/08-runtime.md#current-d26) |
 | `Error` | record-тип в prelude | для `throw err` | [D26](decisions/08-runtime.md#current-d26) |
+| `Clone` | протокол глубокой независимой копии | вызов `x.clone()` для типа с реализацией `Clone` | [D26](decisions/08-runtime.md#current-d26) |
 | `RuntimeError` | sum-тип в prelude | bottom-уровневые runtime-ошибки | [D26](decisions/08-runtime.md#current-d26) |
 | `RuntimeNoneError` | unit-тип в prelude | бросается через `expr!!` на `Option` | [D85](decisions/04-effects.md#current-d85) |
 | `Effect[E, IRT]` | first-class тип handler'а эффекта `E` с типом interrupt-VAL `IRT` (default `never` через D88); sugar `Effect[E]` ≡ `Effect[E, never]` | везде | [D61](decisions/04-effects.md#current-d61), [D87](decisions/04-effects.md#d87-effecte-irt--параметризация-handler-типом-interruptа), [D88](decisions/03-syntax.md#d88-default-значения-generic-параметров) |
