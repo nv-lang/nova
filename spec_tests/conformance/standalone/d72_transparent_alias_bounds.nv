@@ -1,0 +1,27 @@
+module standalone.d72_transparent_alias_bounds
+
+type Text alias str
+type Projection[T] protocol { @project() -> T }
+type Carrier[T] { item T }
+type View[T] alias Carrier[T]
+type ViewAgain[T] alias View[T]
+fn Carrier[T] @project() -> T => @item
+fn make_view[T](item T) -> ViewAgain[T] => { item }
+
+fn accepts_inline(value gen[Projection[Text]]) -> bool => true
+fn accepts_list[S Projection[str]](value S) -> bool => true
+
+type Wrapped[T] alias Option[T]
+type NestedSource[T] protocol { @nested() -> T }
+type NestedCarrier { item Text }
+fn NestedCarrier @nested() -> Wrapped[Text] => Some(@item)
+fn accepts_nested[S NestedSource[Option[str]]](value S) -> bool => true
+
+test "transparent aliases in protocol operands and method signatures" {
+    ro inferred = make_view[str]("hello")
+    ro annotated View[Text] = make_view[Text]("hello")
+    assert(accepts_inline(inferred))
+    assert(accepts_inline(make_view[str]("hello")))
+    assert(accepts_list(annotated))
+    assert(accepts_nested(NestedCarrier { item: "hello" }))
+}

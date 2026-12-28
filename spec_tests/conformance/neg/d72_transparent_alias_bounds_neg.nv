@@ -1,0 +1,21 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d72_transparent_alias_bounds_neg
+
+type Text alias str
+type Label str
+type Projection[T] protocol { @project() -> T }
+type Carrier[T] { item T }
+type View[T] alias Carrier[T]
+fn Carrier[T] @project() -> T => @item
+fn make_view[T](item T) -> View[T] => { item }
+
+fn accepts_inline(value gen[Projection[Text]]) -> bool => true
+fn accepts_list[S Projection[Text]](value S) -> bool => true
+fn check_newtype(value Carrier[Label]) -> bool {
+    accepts_list(value) // nova:expect E_BOUND_NOT_SATISFIED -- Label is nominal
+}
+fn main() -> () {
+    ro number View[int] = make_view[int](1)
+    ro named = accepts_list(number) // nova:expect E_BOUND_NOT_SATISFIED -- alias target yields int
+    ro anonymous = accepts_inline(make_view[int](2)) // nova:expect E_BOUND_NOT_SATISFIED -- factory alias yields int
+}

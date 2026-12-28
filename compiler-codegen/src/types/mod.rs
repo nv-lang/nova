@@ -40149,6 +40149,7 @@ struct BoundCtx<'a, 'sig> {
     /// checker cannot call into). Scanned local + peer files, same pattern
     /// as `impl_protocol_types`/`value_type_names` above.
     type_decls: HashMap<String, &'a TypeDecl>,
+    alias_names: HashSet<String>,
     /// №388 (Plan p386-bound-doors) supplement: `#coerce` (D429) receiver-type
     /// key -> declared output `TypeRef`, for the SAME `str -> bytes() -> []u8`
     /// bridge `str@bytes()` provides — `Contiguous[u8]` is satisfied by `[]u8`,
@@ -40328,15 +40329,22 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // №386 (Plan p386-bound-doors): name -> TypeDecl (local + peers), see
         // field doc on `type_decls`.
         let mut type_decls: HashMap<String, &'a TypeDecl> = HashMap::new();
+        let mut alias_names = HashSet::new();
         for item in &module.items {
             if let Item::Type(t) = item {
                 type_decls.insert(t.name.clone(), t);
+                if matches!(t.kind, TypeDeclKind::Alias(_)) {
+                    alias_names.insert(t.name.clone());
+                }
             }
         }
         for pf in &module.peer_files {
             for item in &pf.items_here {
                 if let Item::Type(t) = item {
                     type_decls.insert(t.name.clone(), t);
+                    if matches!(t.kind, TypeDeclKind::Alias(_)) {
+                        alias_names.insert(t.name.clone());
+                    }
                 }
             }
         }
@@ -40491,7 +40499,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 }
             }
         }
-        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), early_method_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), rejected_trailing_slots: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), early_method_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), rejected_trailing_slots: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, alias_names, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -41881,7 +41889,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             let mut unresolved_rows = HashSet::new();
             let before = unknown.len();
             for gp in &callee.generics {
-                let Some(concrete) = bindings.get(&gp.name).cloned() else { continue };
+                let Some(concrete) = bindings.get(&gp.name) else { continue };
+                let concrete = self.normalize_bound_type(concrete);
                 let carrier = match concrete.strip_modifiers() {
                     TypeRef::Named { path, .. } => path.last().map(String::as_str),
                     TypeRef::Array(..) => Some("Vec"),
@@ -41890,9 +41899,10 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 let Some(methods) = carrier.and_then(|n| self.sig.method_table.get(n)) else { continue };
                 for bound in &gp.bounds {
                     if !typeref_mentions_any(bound, &unknown) { continue; }
-                    let Some((td, required)) = self.protocol_specs.get(bound) else { continue };
+                    let bound = self.normalize_bound_type(&subst_typeref(bound, bindings));
+                    let Some((td, required)) = self.protocol_specs.get(&bound) else { continue };
                     for req in required {
-                        let args = protocol_arguments(td, &subst_typeref(bound, bindings));
+                        let args = protocol_arguments(td, &bound);
                         let expected = splice_row(&req.effects, &args);
                         let variable_names: HashSet<_> = expected.iter().filter_map(effect_name)
                             .filter(|name| row_vars.contains(name) && unknown.contains(name)).collect();
@@ -41908,9 +41918,9 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                             let pairs = req.params.iter().map(|p| &p.ty).zip(f.params.iter().map(|p| &p.ty))
                                 .chain(req.return_type.iter().zip(f.return_type.iter()));
                             for (expected, actual) in pairs {
-                                let pattern = subst_typeref(expected, &args);
+                                let pattern = self.normalize_bound_type(&subst_typeref(expected, &args));
                                 if typeref_mentions_any(&pattern, &unknown) {
-                                    let actual = subst_typeref(actual, &carrier_args);
+                                    let actual = self.normalize_bound_type(&subst_typeref(actual, &carrier_args));
                                     crate::const_fn_trampoline::unify_type(
                                         &pattern, &actual, &unknown, &mut inferred,
                                     ).ok()?;
@@ -41918,7 +41928,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                             }
                             if inferred.is_empty() && variable_names.is_empty() { return None; }
                             let resolved = args.iter().map(|(n, t)| (n.clone(), subst_typeref(t, &inferred))).collect();
-                            structural_method_matches(f, req, &concrete, &resolved)
+                            self.bound_method_matches(f, req, &concrete, &resolved)
                                 .then(|| (inferred, splice_row(&f.effects, &carrier_args)))
                         });
                         // Never select an overload by declaration order.
@@ -44008,7 +44018,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     /// (`[T protocol { method-sig* }]`) — методы проверяются «по месту»
     /// без регистрации в `protocol_specs`. Закрывает Plan 15
     /// `[P-15-anon-protocol-bound]`.
-    fn independent_type_decl(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
+    fn bound_type_decl(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
         let (name, qualifier) = path.split_last()?;
         let declarations = self.module.items.iter().chain(
             self.module.peer_files.iter().flat_map(|peer| peer.items_here.iter())
@@ -44035,6 +44045,67 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         candidates.all(|decl| decl.span == first.span).then_some(first)
     }
 
+    /// D52 aliases are transparent throughout a protocol signature.
+    fn normalize_bound_type(&self, ty: &TypeRef) -> TypeRef {
+        let mut ty = ty.clone();
+        self.unfold_bound_aliases(&mut ty, &mut Vec::new());
+        ty
+    }
+
+    fn unfold_bound_aliases(&self, ty: &mut TypeRef, active: &mut Vec<Span>) {
+        match ty {
+            TypeRef::Named { path, generics, span } => {
+                for arg in generics.iter_mut() {
+                    self.unfold_bound_aliases(arg, active);
+                }
+                if path.last().is_none_or(|name| !self.alias_names.contains(name)) { return; }
+                let Some(decl) = self.bound_type_decl(path, *span) else { return };
+                let TypeDeclKind::Alias(target) = &decl.kind else { return };
+                if decl.generics.len() != generics.len() || active.contains(&decl.span) {
+                    return;
+                }
+                let args = protocol_arguments(decl, ty);
+                *ty = subst_typeref(target, &args);
+                active.push(decl.span);
+                self.unfold_bound_aliases(ty, active);
+                active.pop();
+            }
+            TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _)
+            | TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _)
+            | TypeRef::Pointer(inner, _) | TypeRef::Uninit(inner, _) | TypeRef::Ref(inner, _) =>
+                self.unfold_bound_aliases(inner, active),
+            TypeRef::Tuple(items, _) => {
+                for item in items { self.unfold_bound_aliases(item, active); }
+            }
+            TypeRef::Func { params, return_type, effects, forbid, .. } => {
+                for item in params.iter_mut().chain(effects).chain(forbid) {
+                    self.unfold_bound_aliases(item, active);
+                }
+                if let Some(ret) = return_type { self.unfold_bound_aliases(ret, active); }
+            }
+            TypeRef::Protocol { methods, .. } => {
+                for method in methods {
+                    for param in &mut method.params {
+                        self.unfold_bound_aliases(&mut param.ty, active);
+                    }
+                    if let Some(ret) = &mut method.return_type { self.unfold_bound_aliases(ret, active); }
+                }
+            }
+            TypeRef::Unit(_) => {}
+        }
+    }
+
+    fn bound_method_matches(
+        &self, f: &FnDecl, req: &EffectMethod, concrete: &TypeRef,
+        protocol_args: &HashMap<String, TypeRef>,
+    ) -> bool {
+        structural_method_matches_with(f, req, concrete, protocol_args, |actual, expected, recv| {
+            type_refs_equiv_modulo_self(
+                &self.normalize_bound_type(actual), &self.normalize_bound_type(expected), recv,
+            )
+        })
+    }
+
     fn check_satisfaction(
         &self,
         concrete: &TypeRef,
@@ -44046,7 +44117,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     ) {
         if is_independent_bound(bound) {
             let scope = self.current_fn_gs.borrow();
-            let lookup = |path: &[String], at: Span| self.independent_type_decl(path, at);
+            let lookup = |path: &[String], at: Span| self.bound_type_decl(path, at);
             if !proves_independent(concrete, &lookup, &scope.values().collect::<Vec<_>>()) {
                 errors.push(Diagnostic::new(
                     format!("[E_BOUND_NOT_SATISFIED] type `{}` does not satisfy Independent (in call to {}).",
@@ -44056,6 +44127,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
             return;
         }
+        let concrete = &self.normalize_bound_type(concrete);
+        let bound = &self.normalize_bound_type(bound);
         // Plan 97 Ф.2: inline-protocol bound — методы прямо в TypeRef.
         if let TypeRef::Protocol { methods, .. } = bound {
             self.check_satisfaction_against_methods(
@@ -44388,7 +44461,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 concrete_methods.get(&req.name).is_some_and(|fns| {
                     let mut matches = fns.iter().filter(|f| {
                         self.sig.method_visible_at(f, span)
-                            && structural_method_matches(self.sig.declared_method(f), req, concrete, protocol_args)
+                            && self.bound_method_matches(self.sig.declared_method(f), req, concrete, protocol_args)
                     });
                     let Some(chosen) = matches.next() else { return false };
                     if req.is_static && matches.all(|other| other.span == chosen.span) {
@@ -44465,7 +44538,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 let coerced_methods = self.sig.method_table.get(&coerced_name).unwrap_or(&empty);
                 let all_found = required.iter().all(|req| {
                     coerced_methods.get(&req.name).map_or(false, |fns| {
-                        fns.iter().any(|f| structural_method_matches(self.sig.declared_method(f), req, coerced, protocol_args))
+                        fns.iter().any(|f| self.bound_method_matches(self.sig.declared_method(f), req, coerced, protocol_args))
                     })
                 });
                 if all_found {
@@ -49910,6 +49983,16 @@ fn structural_method_matches(
     concrete: &TypeRef,
     protocol_args: &HashMap<String, TypeRef>,
 ) -> bool {
+    structural_method_matches_with(f, req, concrete, protocol_args, type_refs_equiv_modulo_self)
+}
+
+fn structural_method_matches_with(
+    f: &FnDecl,
+    req: &EffectMethod,
+    concrete: &TypeRef,
+    protocol_args: &HashMap<String, TypeRef>,
+    compare: impl Fn(&TypeRef, &TypeRef, &str) -> bool,
+) -> bool {
     let Some(recv) = &f.receiver else { return false };
     if matches!(recv.kind, crate::ast::ReceiverKind::Static) != req.is_static
         || check_receiver_mut_match(f, req, "", "").is_some()
@@ -49928,7 +50011,7 @@ fn structural_method_matches(
             b = subst_typeref(expected, protocol_args);
             &b
         };
-        type_refs_equiv_modulo_self(actual, expected, receiver)
+        compare(actual, expected, receiver)
     };
     check_method_contract(f, req, matches_type).is_none()
 }
