@@ -116,6 +116,17 @@ signatures and folds with mutable accumulators.
   `normalize_nan()` when your format requires a canonical NaN bit
   pattern.
 
+- Check element types at calls to `items.clone()`. Both `[]T` and
+  `Vec[T]` require `T` to implement `Clone`. For a record containing
+  only strings, add `#impl(Clone)` to the record. A generic wrapper
+  that clones its element needs a bound such as `[T Clone]`.
+- Keep resource types out of effect rows. For example, write
+  `fn move_child(consume c Child) -> Child => c`. A second `Child`
+  before the arrow is interpreted as an effect and rejected.
+- Pass a writable binding to a `mut Option[T]` parameter. If the
+  argument is a temporary such as `Some(write)`, bind it to a local
+  `mut` variable first so the caller can observe the updated value.
+
 ## Changed
 
 - **Breaking:** Named attribute arguments and pointee access require
@@ -151,6 +162,16 @@ signatures and folds with mutable accumulators.
   execution. See [D179](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/08-runtime.md#current-d179) and [D492](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d492).
 
 ## Fixed
+
+- Derived `Clone` checks nested element bounds and follows transparent
+  aliases. Records with the same name in different modules use their
+  own clone methods. A cloned string shares its immutable byte buffer.
+- Generic newtypes keep their own methods when their payloads have
+  identical native representations. Reading or writing `.0` accesses
+  the payload directly.
+- Constructors and structural comparisons of specialized sums use
+  the selected sum's tags, including when another sum has a variant
+  with the same name.
 
 - Protocol bounds now check inferred factory results against the required
   method signatures. For example, an integer iterator cannot satisfy
@@ -201,6 +222,9 @@ signatures and folds with mutable accumulators.
 
 ## Known issues
 
+- Derived cloning can produce separate copies of an object reached
+  through two fields. If the copy needs to preserve that relationship,
+  implement `clone` explicitly and reuse the cloned object in both fields.
 - Source compatibility of the official locked dependency sets still
   needs verification. A package pinned to old attribute syntax can fail
   before C generation. Migrated local pins are useful for diagnosis.
