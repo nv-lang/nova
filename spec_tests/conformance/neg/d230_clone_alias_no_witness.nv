@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+module neg.d230_clone_alias_no_witness
+
+type Raw { mut n int }
+type RawAlias alias Raw
+type RawChain alias RawAlias
+
+#impl(Clone)
+type RawHolder { value RawChain } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+
+#impl(Clone)
+type Card { mut n int }
+
+type Wrapped Card
+type WrappedAlias alias Wrapped
+
+#impl(Clone)
+type WrappedHolder { value WrappedAlias } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL

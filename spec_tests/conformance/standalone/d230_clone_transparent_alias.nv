@@ -1,0 +1,32 @@
+// EXPECT_STDOUT 1 9 2 8 7 3 6
+module standalone.d230_clone_transparent_alias
+
+#impl(Clone)
+type Card { mut n int }
+
+type Label alias Card
+type Chain alias Label
+type Number alias int
+
+#impl(Clone)
+type Board { mut card Label, mut other Chain, number Number }
+
+#impl(Clone)
+type Wrap[T Clone] { mut item T }
+
+type Wrapped[T] alias Wrap[T]
+
+#impl(Clone)
+type Pocket { mut value Wrapped[Card] }
+
+fn main() Io -> () {
+    ro a = Board{ card: Card{ n: 1 }, other: Card{ n: 3 }, number: 7 }
+    mut b = a.clone()
+    b.card.n = 9
+    b.other.n = 6
+    ro inner Wrap[Card] = { item: Card{ n: 2 } }
+    ro c = Pocket{ value: inner }
+    mut d = c.clone()
+    d.value.item.n = 8
+    print("${a.card.n} ${b.card.n} ${c.value.item.n} ${d.value.item.n} ${b.number} ${a.other.n} ${b.other.n}")
+}

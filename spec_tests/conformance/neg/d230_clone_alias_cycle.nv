@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_AUTO_DERIVE_CYCLE
+module neg.d230_clone_alias_cycle
+
+type Children[T] alias []T
+
+#impl(Clone)
+type Node { children Children[Node] } // nova:expect E_AUTO_DERIVE_CYCLE

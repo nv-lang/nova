@@ -818,6 +818,10 @@ pub trait DeriveQuery {
     /// Lookup type declaration by name. None если type unknown.
     fn lookup_type(&self, name: &str) -> Option<&TypeDecl>;
 
+    fn clone_type(&self, ty: &TypeRef) -> Option<&TypeDecl> {
+        self.lookup_type(type_ref_name(ty)?)
+    }
+
     /// True если type `t` provides explicit method `@method_name`.
     fn type_provides_method(&self, t: &str, method_name: &str) -> bool;
 
@@ -994,7 +998,72 @@ fn has_clone_bound(param: &GenericParam) -> bool {
     param.bounds.iter().any(|bound| type_ref_name(bound) == Some(CLONE))
 }
 
+// D52 aliases carry the same Clone witness and deep-copy dependencies as
+// their target. Newtypes keep their own witness.
+fn expand_clone_aliases<Q: DeriveQuery>(
+    query: &Q,
+    ty: &TypeRef,
+    params: &[GenericParam],
+    active: &mut HashSet<(crate::diag::FileId, String)>,
+) -> Result<TypeRef, DeriveError> {
+    let expand = |ty, active: &mut _| expand_clone_aliases(query, ty, params, active);
+    Ok(match ty {
+        TypeRef::Named { path, generics, span } => {
+            if let [name] = path.as_slice() {
+                if generics.is_empty() && params.iter().any(|param| &param.name == name) {
+                    return Ok(ty.clone());
+                }
+            }
+            // Resolve actual arguments before marking the alias active:
+            // Alias[Alias[T]] is finite when Alias itself is acyclic.
+            let args = generics.iter().map(|arg| expand(arg, active))
+                .collect::<Result<Vec<_>, _>>()?;
+            if let Some(decl) = query.clone_type(ty) {
+                if let TypeDeclKind::Alias(target) = &decl.kind {
+                    if decl.generics.len() == args.len()
+                        && query.explicit_clone_methods(&decl.name).is_empty()
+                    {
+                        let key = (decl.span.file_id, decl.name.clone());
+                        if !active.insert(key.clone()) {
+                            return Err(DeriveError::Cycle {
+                                type_name: decl.name.clone(),
+                                protocol: CLONE.to_string(),
+                            });
+                        }
+                        let subst = decl.generics.iter().map(|param| param.name.clone())
+                            .zip(args).collect();
+                        let target = crate::types::subst_typeref(target, &subst);
+                        let result = expand(&target, active);
+                        active.remove(&key);
+                        return result;
+                    }
+                }
+            }
+            TypeRef::Named { path: path.clone(), generics: args, span: *span }
+        }
+        TypeRef::Array(elem, span) => TypeRef::Array(Box::new(expand(elem, active)?), *span),
+        TypeRef::FixedArray(n, elem, span) => {
+            TypeRef::FixedArray(*n, Box::new(expand(elem, active)?), *span)
+        }
+        TypeRef::Tuple(elems, span) => TypeRef::Tuple(
+            elems.iter().map(|elem| expand(elem, active)).collect::<Result<Vec<_>, _>>()?,
+            *span,
+        ),
+        TypeRef::Readonly(inner, span) => TypeRef::Readonly(Box::new(expand(inner, active)?), *span),
+        TypeRef::Mut(inner, span) => TypeRef::Mut(Box::new(expand(inner, active)?), *span),
+        TypeRef::Uninit(inner, span) => TypeRef::Uninit(Box::new(expand(inner, active)?), *span),
+        _ => ty.clone(),
+    })
+}
+
 fn check_clone_field<Q: DeriveQuery>(query: &Q, ty: &TypeRef, params: &[GenericParam]) -> bool {
+    let Ok(ty) = expand_clone_aliases(query, ty, params, &mut HashSet::new()) else {
+        return false;
+    };
+    check_expanded_clone_field(query, &ty, params)
+}
+
+fn check_expanded_clone_field<Q: DeriveQuery>(query: &Q, ty: &TypeRef, params: &[GenericParam]) -> bool {
     match ty.strip_modifiers() {
         TypeRef::Named { path, generics, .. } => {
             let Some(name) = path.last() else { return false; };
@@ -1013,20 +1082,20 @@ fn check_clone_field<Q: DeriveQuery>(query: &Q, ty: &TypeRef, params: &[GenericP
                     let Some(subst) = clone_receiver_subst(method, ty) else { return false; };
                     let recv = method.receiver.as_ref().expect("checked instance receiver");
                     recv.carrier_bounds.iter().chain(&method.generics).filter(|p| has_clone_bound(p))
-                        .all(|p| subst.get(&p.name).is_some_and(|arg| check_clone_field(query, arg, params)))
+                        .all(|p| subst.get(&p.name).is_some_and(|arg| check_expanded_clone_field(query, arg, params)))
                 });
             }
 
-            query.lookup_type(name).is_some_and(|decl| {
+            query.clone_type(ty).is_some_and(|decl| {
                 decl.impl_protocols.iter().any(|p| p == CLONE)
                     && decl.generics.len() == generics.len()
                     && decl.generics.iter().zip(generics).filter(|(p, _)| has_clone_bound(p))
-                        .all(|(_, arg)| check_clone_field(query, arg, params))
+                        .all(|(_, arg)| check_expanded_clone_field(query, arg, params))
             })
         }
         // D230 and D239: []T carries the same Clone requirement as Vec[T].
-        TypeRef::Array(elem, _) | TypeRef::FixedArray(_, elem, _) => check_clone_field(query, elem, params),
-        TypeRef::Tuple(elems, _) => elems.iter().all(|elem| check_clone_field(query, elem, params)),
+        TypeRef::Array(elem, _) | TypeRef::FixedArray(_, elem, _) => check_expanded_clone_field(query, elem, params),
+        TypeRef::Tuple(elems, _) => elems.iter().all(|elem| check_expanded_clone_field(query, elem, params)),
         TypeRef::Unit(_) => true,
         _ => false,
     }
@@ -1116,6 +1185,16 @@ fn collect_clone_dependencies<Q: DeriveQuery>(
     params: &[GenericParam],
     used: &mut HashSet<String>,
 ) -> Result<(), DeriveError> {
+    let ty = expand_clone_aliases(ctx.query, ty, params, &mut HashSet::new())?;
+    collect_expanded_clone_dependencies(ctx, &ty, params, used)
+}
+
+fn collect_expanded_clone_dependencies<Q: DeriveQuery>(
+    ctx: &mut AutoDeriveCtx<'_, Q>,
+    ty: &TypeRef,
+    params: &[GenericParam],
+    used: &mut HashSet<String>,
+) -> Result<(), DeriveError> {
     match ty.strip_modifiers() {
         TypeRef::Named { path, generics, .. } => {
             let Some(name) = path.last() else { return Ok(()); };
@@ -1129,12 +1208,12 @@ fn collect_clone_dependencies<Q: DeriveQuery>(
                 // walk and can provide a finite copy of a recursive type.
                 if matches!(name.as_str(), "Vec" | "Set" | "HashMap") {
                     for arg in generics {
-                        collect_clone_dependencies(ctx, arg, params, used)?;
+                        collect_expanded_clone_dependencies(ctx, arg, params, used)?;
                     }
                 }
                 return Ok(());
             }
-            let Some(target) = ctx.query.lookup_type(name) else { return Ok(()); };
+            let Some(target) = ctx.query.clone_type(ty) else { return Ok(()); };
             if !target.impl_protocols.iter().any(|proto| proto == CLONE) {
                 return Ok(());
             }
@@ -1146,16 +1225,16 @@ fn collect_clone_dependencies<Q: DeriveQuery>(
             let dependencies = dependencies?;
             for (param, arg) in target.generics.iter().zip(generics) {
                 if dependencies.contains(&param.name) {
-                    collect_clone_dependencies(ctx, arg, params, used)?;
+                    collect_expanded_clone_dependencies(ctx, arg, params, used)?;
                 }
             }
         }
         TypeRef::Array(elem, _) | TypeRef::FixedArray(_, elem, _) => {
-            collect_clone_dependencies(ctx, elem, params, used)?;
+            collect_expanded_clone_dependencies(ctx, elem, params, used)?;
         }
         TypeRef::Tuple(elems, _) => {
             for elem in elems {
-                collect_clone_dependencies(ctx, elem, params, used)?;
+                collect_expanded_clone_dependencies(ctx, elem, params, used)?;
             }
         }
         _ => {}
@@ -1685,16 +1764,20 @@ pub fn synthesize_clone<Q: DeriveQuery>(
     type_decl: &TypeDecl,
 ) -> Result<FnDecl, DeriveError> {
     clone_parameter_dependencies(ctx, type_decl)?;
+    let copies_directly = |ty: &TypeRef| {
+        expand_clone_aliases(ctx.query, ty, &type_decl.generics, &mut HashSet::new())
+            .is_ok_and(|ty| is_primitive_field(&ty))
+    };
     let body_expr = if let Some(fields) = iter_fields(type_decl) {
         if matches!(type_decl.kind, TypeDeclKind::NamedTuple(_)) {
-            synth_clone_named_tuple_body(&type_decl.name, &fields)
+            synth_clone_named_tuple_body(&type_decl.name, &fields, copies_directly)
         } else {
-            synth_clone_record_body(&type_decl.name, &fields)
+            synth_clone_record_body(&type_decl.name, &fields, copies_directly)
         }
     } else if let Some(variants) = iter_sum_variants(type_decl) {
         // Sum-type clone: match-arm-per-variant reconstruction (Plan 180 Ф.1).
         // [M-126-sum-clone-rich] CLOSED.
-        synth_clone_sum_body(variants)
+        synth_clone_sum_body(variants, copies_directly)
     } else {
         return Err(DeriveError::UnsupportedTypeKind {
             type_name: type_decl.name.clone(),
@@ -1724,8 +1807,8 @@ pub fn synthesize_clone<Q: DeriveQuery>(
 
 /// One field of a synthesized clone: `@f` for a primitive (built-in copy),
 /// `@f.clone()` otherwise.
-fn synth_clone_field(f: &DerivedField) -> Expr {
-    if is_primitive_field(&f.ty) {
+fn synth_clone_field(f: &DerivedField, copies_directly: impl Fn(&TypeRef) -> bool) -> Expr {
+    if copies_directly(&f.ty) {
         // Primitive: shallow copy via @field — no recursion.
         self_field(&f.name)
     } else {
@@ -1737,15 +1820,23 @@ fn synth_clone_field(f: &DerivedField) -> Expr {
 /// POSITIONAL constructor `T(a, b)` (D215/D102), not a record literal -- the
 /// record literal lowered a value type to a heap `Nova_T*` allocation
 /// (`use of undeclared identifier 'Nova_T'`).
-fn synth_clone_named_tuple_body(type_name: &str, fields: &[DerivedField]) -> Expr {
-    call(ident(type_name), fields.iter().map(synth_clone_field).collect())
+fn synth_clone_named_tuple_body(
+    type_name: &str,
+    fields: &[DerivedField],
+    copies_directly: impl Fn(&TypeRef) -> bool,
+) -> Expr {
+    call(ident(type_name), fields.iter().map(|field| synth_clone_field(field, &copies_directly)).collect())
 }
 
-fn synth_clone_record_body(type_name: &str, fields: &[DerivedField]) -> Expr {
+fn synth_clone_record_body(
+    type_name: &str,
+    fields: &[DerivedField],
+    copies_directly: impl Fn(&TypeRef) -> bool,
+) -> Expr {
     let lit_fields: Vec<RecordLitField> = fields
         .iter()
         .map(|f| {
-            let cloned = synth_clone_field(f);
+            let cloned = synth_clone_field(f, &copies_directly);
             RecordLitField {
                 name: f.name.clone(),
                 value: Some(cloned),
@@ -2272,7 +2363,7 @@ fn synth_hash_sum_body(variants: &[SumVariant]) -> Expr {
 
 /// Sum `@clone`: match-arm-per-variant reconstruction, payloads cloned
 /// (primitives shallow-copied, composites via `.clone()`).
-fn synth_clone_sum_body(variants: &[SumVariant]) -> Expr {
+fn synth_clone_sum_body(variants: &[SumVariant], copies_directly: impl Fn(&TypeRef) -> bool) -> Expr {
     if variants.is_empty() {
         return ex(ExprKind::SelfAccess);
     }
@@ -2283,7 +2374,7 @@ fn synth_clone_sum_body(variants: &[SumVariant]) -> Expr {
             let values: Vec<Expr> = binds
                 .iter()
                 .map(|(bind, ty)| {
-                    if is_primitive_field(ty) {
+                    if copies_directly(ty) {
                         ident(bind)
                     } else {
                         member_call(ident(bind), "clone", vec![])
