@@ -118,10 +118,14 @@ impl<'a> TypeCheckCtx<'a> {
                     spread_target,
                 })
             }
-            TypeDeclKind::Alias(TypeRef::Named { path, generics, .. })
-                if depth < 8 && td.generics.is_empty() =>
-            {
-                self.record_schema_of_type(path.last()?, generics, at, depth + 1)
+            TypeDeclKind::Alias(inner) if depth < 8 && args.len() == td.generics.len() => {
+                let subst = td.generics.iter().map(|param| param.name.clone())
+                    .zip(args.iter().cloned()).collect();
+                let expanded = subst_typeref(inner, &subst);
+                let TypeRef::Named { path, generics, span } = expanded.strip_modifiers() else {
+                    return None;
+                };
+                self.record_schema_of_type(path.last()?, generics, *span, depth + 1)
             }
             _ => None,
         }

@@ -23140,6 +23140,32 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
+    /// A generic alias has no struct or erased ABI of its own.
+    fn expand_generic_alias_ref(&self, ty: &TypeRef) -> Option<TypeRef> {
+        let mut expanded = None;
+        for _ in 0..16 {
+            let Some((decl, inner, args)) = (|| {
+                let TypeRef::Named { path, generics, .. } = expanded.as_ref().unwrap_or(ty) else {
+                    return None;
+                };
+                if generics.is_empty() {
+                    return None;
+                }
+                let decl = self.generic_template(&path.join("_"))?;
+                let crate::ast::TypeDeclKind::Alias(inner) = &decl.kind else {
+                    return None;
+                };
+                (decl.generics.len() == generics.len()).then_some((decl, inner, generics))
+            })() else {
+                return expanded;
+            };
+            let subst = decl.generics.iter().map(|param| param.name.clone())
+                .zip(args.iter().cloned()).collect();
+            expanded = Some(crate::types::subst_typeref(inner, &subst));
+        }
+        None
+    }
+
     /// Emit a type-erased version of a generic free function.
     /// Convert a TypeRef to C, erasing type parameters (in type_params set) to void*.
     /// Used for generic method emission where T→void*, []T→void*, Option[T]→NovaOpt_nova_int.
@@ -23148,6 +23174,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             None => return "nova_unit".into(),
             Some(t) => t,
         };
+        if let Some(expanded) = self.expand_generic_alias_ref(ty) {
+            return self.erased_type_ref_c(&Some(expanded), type_params);
+        }
         match ty {
             TypeRef::Named { path, generics, .. } => {
                 let name = path.join("_");
@@ -25370,6 +25399,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         ty: &crate::ast::TypeRef,
         subst: &[(String, Option<String>)],
     ) -> Option<String> {
+        if let Some(expanded) = self.expand_generic_alias_ref(ty) {
+            return self.value_aware_subst_to_ref(&expanded, subst)
+                .or_else(|| self.type_ref_to_c(&expanded).ok());
+        }
         use crate::ast::TypeRef;
         if let TypeRef::Pointer(inner, _) = ty {
             let pointee = match inner.as_ref() {
@@ -25678,6 +25711,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         ty: &crate::ast::TypeRef,
         subst: &[(String, Option<String>)],
     ) {
+        let expanded = self.expand_generic_alias_ref(ty);
+        let ty = expanded.as_ref().unwrap_or(ty);
         use crate::ast::TypeRef;
         match ty {
             TypeRef::Named { path, generics, .. } if !generics.is_empty() => {
@@ -29454,11 +29489,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             std::mem::replace(&mut self.current_body_fn_name, Some(fn_decl.name.clone()));
         let saved_expected = std::mem::replace(
             &mut self.expected_record_type,
-            fn_decl.return_type.as_ref().and_then(|t| {
-                if let crate::ast::TypeRef::Named { path, generics, .. } = t {
-                    if generics.is_empty() { Some(path.join("_")) } else { None }
-                } else { None }
-            }),
+            Self::debt_struct_name_from_c_type(&ret_c),
         );
         // Plan 140 cgfix ([M-138.2-flip-erased-base-body-mono]): emit the
         // `requires`/`ensures` contract pre/postamble in the MONO'd generic-
@@ -30804,11 +30835,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Set expected_record_type from fn return type (for anonymous record literals)
         let saved_expected = std::mem::replace(
             &mut self.expected_record_type,
-            fn_decl.return_type.as_ref().and_then(|t| {
-                if let crate::ast::TypeRef::Named { path, generics, .. } = t {
-                    if generics.is_empty() { Some(path.join("_")) } else { None }
-                } else { None }
-            }),
+            Self::debt_struct_name_from_c_type(&ret_c),
         );
         // Emit body
         let body_clone = fn_decl.body.clone();

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.neg_d52_specialized_alias_record_schema
+
+type Payload[T] value { ro item T }
+type PayloadView[T] alias Payload[T]
+type PayloadResult[T] alias PayloadView[T]
+
+fn make() -> PayloadResult[int] {
+    // nova:expect E7301 -- the instantiated schema requires an int in item
+    { item: "wrong" }
+}

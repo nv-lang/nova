@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7 11 13 17 7
+module standalone.pos_d52_specialized_alias_record
+
+type Layer[T] value { ro item T }
+type NumberLayer alias Layer[int]
+type ResultLayer[T] alias Layer[T]
+type ChainedResult[T] alias ResultLayer[T]
+type Stamp int
+type StampAlias alias Stamp
+
+fn Layer[T] @direct() -> NumberLayer => { item: 7 }
+fn Layer[T] @chained() -> ChainedResult[T] => { @item }
+fn wrapping[T](item T) -> ResultLayer[T] => { item }
+fn named[T](item T) -> Layer[T] => { item }
+fn nominal[T](item T) -> StampAlias => 17 as Stamp
+
+fn main() Io -> () {
+    ro input Layer[int] = { item: 11 }
+    ro output = input.direct().chained()
+    ro named_value = named(7)
+    ro stamp = nominal(0)
+    println("${named_value.item} ${input.chained().item} ${wrapping(13).item} ${stamp as int} ${output.item}")
+}
