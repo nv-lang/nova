@@ -254,7 +254,7 @@ fn map_audio(samples []f32, gain f32) -> []f32 =>
 
 | Проект | Что это | Выпущено |
 |---|---|---|
-| [nova-lsp](nova-lsp/) | Языковой сервер в поставке Oracle (`nova-lsp`) с расширением для VS Code | вместе с Oracle |
+| [nova-lsp](nova-lsp/) | Языковой сервер с расширением для VS Code. Готовый сервер входит только в архив Oracle для Windows. | вместе с Oracle |
 | [tree-sitter-nova](https://github.com/nv-lang/tree-sitter-nova) | Грамматика tree-sitter для Nova | [v0.1.0](https://github.com/nv-lang/tree-sitter-nova/tree/v0.1.0) |
 | [editors/](editors/) | Плагины подсветки синтаксиса для нескольких редакторов | вместе с репозиторием |
 | [nova-ui](https://github.com/nv-lang/nova-ui) | NovaUI — компоненты и инструменты для интерактивных интерфейсов на Nova | в разработке, тегов нет |

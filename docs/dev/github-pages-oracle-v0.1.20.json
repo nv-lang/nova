@@ -3,13 +3,13 @@
   "reviewed_by": "Codex",
   "about": "Nova — a programming language for the AI era. Algebraic effects make side effects visible in function signatures.",
   "pages": {
-    "README.md": "d4d1670d43b4b35755eb787f333c4c2fd9f4f4e4",
-    "README.ru.md": "094bcac845e234c385eb91a82e455afa39bb0f4f",
+    "README.md": "0c1eba3deb7948a9604083a02dcb417bae8071d9",
+    "README.ru.md": "5a28607861202015b47529e46a9008073c9264d6",
     "CONTRIBUTING.md": "134fe9365538bb7831e348b1ba1ba114bf4025ee",
     "LICENSE": "7c91e84b65d7ea9f7514c4f7854e5e2fb5e8b29c",
     "LICENSE-APACHE": "8874ec34daf669ef214c92f1c37133416fb01d26",
     "LICENSE-MIT": "46b2b11af12b389373233f19cbeb3d0ae24df007",
     "SECURITY.md": "64a5f571602cd54ece990266cf0718eaeea44d2f"
   },
-  "decision": "Local preview review. Updated both READMEs for the Oracle candidate, planned downloads, archive targets and installation steps. Checked the latest stable GitHub tags for all listed modules with git ls-remote and matched each link to its tag, including Alula v0.36.0. Reviewed the migration and private reporting guidance, Contributing, the three license files and Security. Verified About against the read-only GitHub repository response. Oracle release assets were outside this check."
+  "decision": "Local preview review. Updated both READMEs for the Oracle candidate, planned downloads, archive targets and installation steps. Checked the latest stable GitHub tags for all listed modules with git ls-remote and matched each link to its tag, including Alula v0.36.0. Reviewed the migration and private reporting guidance, Contributing, the three license files and Security. Verified About against the read-only GitHub repository response. Checked language server inclusion against all three packaging recipes. Built assets were outside this check."
 }

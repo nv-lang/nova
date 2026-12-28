@@ -255,7 +255,7 @@ See the [migration notes](docs/dev/oracle-release-notes-v0.1.20.md#upgrading).
 
 | Project | What it is | Released |
 |---|---|---|
-| [nova-lsp](nova-lsp/) | Language server shipped with Oracle (`nova-lsp`), with a VS Code extension | follows Oracle |
+| [nova-lsp](nova-lsp/) | Language server with a VS Code extension. Only the Windows Oracle archive includes the server binary. | follows Oracle |
 | [tree-sitter-nova](https://github.com/nv-lang/tree-sitter-nova) | Tree-sitter grammar for Nova | [v0.1.0](https://github.com/nv-lang/tree-sitter-nova/tree/v0.1.0) |
 | [editors/](editors/) | Syntax highlighting plugins for several editors | follows this repository |
 | [nova-ui](https://github.com/nv-lang/nova-ui) | NovaUI — components and tools for interactive interfaces in Nova | in development, no tagged release |
