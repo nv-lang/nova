@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+module standalone.p2676_closure_result
+
+fn invoke(f fn(int) -> int) -> int => f(0)
+fn read_text(f fn(str) -> str) -> str => f("correct")
+
+fn main() Io -> () {
+    println(invoke(|x| { return 7 }))
+    println(invoke(|x| { ro n = x + 7; n }))
+    println(invoke(|x| { if x == 0 { return 7 }; x }))
+    println(invoke(|x| {
+        ro text = read_text(|x| { return x })
+        ro other = fn() -> str { return text }
+        if other() == "correct" { return 7 }
+        x
+    }))
+}

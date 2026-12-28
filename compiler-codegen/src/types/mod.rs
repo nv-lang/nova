@@ -22899,7 +22899,7 @@ impl<'a> TypeCheckCtx<'a> {
                         // `Compat::CoerceConflict` surfacing below is gated to
                         // `generic_param`-only — the source-check must NOT
                         // depend on that gate).
-                        self.check_braced_argument(arg.expr(), &exp_ty, gs, &callee_gs, scope, errors);
+                        self.check_closure_argument(arg.expr(), &exp_ty, gs, &callee_gs, scope, errors);
                         self.check_addrof_mut_from_ro_source(arg.expr(), &exp_ty, scope, errors);
                         let tuple_input = matches!(exp_ty, TypeRef::Tuple(..))
                             && typeref_mentions_any(&param.ty, &callee_gs);
@@ -23001,6 +23001,58 @@ impl<'a> TypeCheckCtx<'a> {
                             _ => {}
                         }
                     }
+                }
+            }
+        }
+    }
+
+    fn check_closure_argument(
+        &self, value: &Expr, slot: &TypeRef, gs: &GenericScope, callee: &GenericScope,
+        scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
+    ) {
+        let ExprKind::ClosureLight { params, .. } = &value.kind else { return };
+        if params.first().is_some_and(|p| p.trailing_pipe.is_some()) {
+            self.check_braced_argument(value, slot, gs, callee, scope, errors);
+        } else {
+            self.check_light_closure_result(value, slot, gs, callee, scope, errors);
+        }
+    }
+
+    /// D22: an ordinary light callback takes its result type from its slot.
+    /// Check the exits in the callback's parameter scope even when no complete
+    /// function type could be inferred from its body.
+    fn check_light_closure_result(
+        &self, value: &Expr, slot: &TypeRef, gs: &GenericScope, callee: &GenericScope,
+        scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
+    ) {
+        let ExprKind::ClosureLight { params, body } = &value.kind else { return };
+        let Some(TypeRef::Func { params: inputs, return_type: Some(ret), .. }) =
+            self.peel_func_shape_depth(slot, 0)
+        else { return };
+        if params.len() != inputs.len() || matches!(ret.strip_modifiers(), TypeRef::Unit(_))
+            || typeref_mentions_any(&ret, callee)
+        {
+            return;
+        }
+        let mut local = scope.clone();
+        for (p, ty) in params.iter().zip(inputs) {
+            if p.name == "_" { continue; }
+            if typeref_mentions_any(&ty, callee) {
+                shadow_bound_names(std::slice::from_ref(&p.name), &mut local, p.span);
+            } else {
+                local.insert(p.name.clone(), ty);
+            }
+        }
+        match body {
+            ClosureBody::Expr(expr) => {
+                self.check_return_compat_in_expr(expr, &ret, gs, &local, errors);
+                self.check_return_compat_tail(expr, &ret, gs, &local, errors);
+            }
+            ClosureBody::Block(block) => {
+                let local = self.scope_with_block_lets(block, &local);
+                self.check_return_compat_in_block(block, &ret, gs, &local, errors);
+                if let Some(tail) = &block.trailing {
+                    self.check_return_compat_tail(tail, &ret, gs, &local, errors);
                 }
             }
         }
@@ -23179,7 +23231,7 @@ impl<'a> TypeCheckCtx<'a> {
                     errors.push(Diagnostic::new(msg.to_string(), arg_expr.span));
                 }
             }
-            self.check_braced_argument(arg_expr, param_ty, gs, gs, scope, errors);
+            self.check_closure_argument(arg_expr, param_ty, gs, gs, scope, errors);
             // №375 (window p375-ptr2): same source-check, fn-value call path.
             self.check_addrof_mut_from_ro_source(arg_expr, param_ty, scope, errors);
             match self.assignable(arg_expr, param_ty, gs, gs, scope) {
@@ -23924,12 +23976,12 @@ impl<'a> TypeCheckCtx<'a> {
                                 Self::check_trailing_labels(chosen, args, errors);
                             }
                             self.check_concrete_inline_option_args(chosen, args, gs, scope, errors);
-                            // D527: this overload path returns before the ordinary
-                            // argument loop. Judge the final positional slot here too.
-                            if let Some(arg) = args.last() {
-                                if let Some(slot) = chosen.params.get(args.len() - 1) {
-                                    let generics = fn_generic_scope(chosen);
-                                    self.check_braced_argument(arg.expr(), &slot.ty, gs, &generics, scope, errors);
+                            // This overload path returns before the ordinary argument loop.
+                            if let Ok(bindings) = crate::argbind::bind_call_args(&chosen.params, args) {
+                                let generics = fn_generic_scope(chosen);
+                                for (slot, binding) in chosen.params.iter().zip(bindings) {
+                                    let Some(arg) = binding.supplied(args) else { continue };
+                                    self.check_closure_argument(arg.expr(), &slot.ty, gs, &generics, scope, errors);
                                     if matches!(&arg.expr().kind, ExprKind::ClosureLight { params, .. }
                                         if params.first().is_some_and(|p| p.trailing_pipe.is_some()))
                                         && !typeref_mentions_any(&slot.ty, &generics)
@@ -25244,7 +25296,7 @@ impl<'a> TypeCheckCtx<'a> {
                 None => checked_ty,
             };
             self.check_specialized_mut_arg(param, checked_ty, arg.expr(), &callee_gs, gs, scope, errors);
-            self.check_braced_argument(arg.expr(), checked_ty, gs, &callee_gs, scope, errors);
+            self.check_closure_argument(arg.expr(), checked_ty, gs, &callee_gs, scope, errors);
             // D500: only after overload selection. A returned array has fresh
             // caller storage, so no sibling argument can invalidate its place;
             // a NAMED array (owner decision 2026-12-23) is valid in the enclosing
@@ -28214,6 +28266,7 @@ impl<'a> TypeCheckCtx<'a> {
             return;
         }
         assign_value::check_contextual_closure(value, ret, errors);
+        self.check_light_closure_result(value, ret, gs, &GenericScope::new(), scope, errors);
         // №2357 (D87): a handler literal returned as `Effect[E]` / `Effect[E, IRT]`.
         self.check_handler_factory(value, ret, scope, errors);
         // `-> ()` — значение тела не возвращается; о лишнем значении говорит

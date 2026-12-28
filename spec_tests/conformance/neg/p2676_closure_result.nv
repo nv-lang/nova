@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2676_closure_result
+
+fn invoke(f fn(int) -> int) -> int => f(0)
+fn factory(f fn(int) -> fn(int) -> int) -> int => f(0)(1)
+
+fn bad_return() -> int {
+    // nova:expect E7301 -- explicit return disagrees with the callback slot
+    invoke(|x| { return "bad" })
+}
+
+fn bad_tail() -> int {
+    // nova:expect E7301 -- the tail disagrees with the callback slot
+    invoke(|x| { "bad" })
+}
+
+fn bad_branch() -> int {
+    // nova:expect E7301 -- the valid tail does not excuse a bad early return
+    invoke(|x| { if x == 0 { return "bad" }; 7 })
+}
+
+fn bad_nested_call() -> int {
+    // nova:expect E7301 -- the inner call supplies its own callback result
+    invoke(|x| { return invoke(|y| { return "bad" }) })
+}
+
+fn bad_returned_closure() -> int {
+    // nova:expect E7301 -- the result of the inner closure is also contextual
+    factory(|x| { return |y| { return "bad" } })
+}
+
+fn typed_control() -> int {
+    // nova:expect E7301 -- an explicit result type rejects the same value
+    invoke(fn(x int) -> int { return "bad" })
+}
+
+fn bad_local_in_branch() -> int {
+    invoke(|x| {
+        if x == 0 {
+            ro bad = "bad"
+            // nova:expect E7301 -- use the type of the branch-local binding
+            return bad
+        }
+        7
+    })
+}
+
+type Callback alias fn(int) -> int
+type Receiver { seed int }
+fn Receiver @invoke(f Callback) -> int => f(@seed)
+
+fn bad_method(r Receiver) -> int {
+    // nova:expect E7301 -- the method slot is a callable alias
+    r.invoke(|x| { return "bad" })
+}
+
+fn bad_fn_value(call fn(Callback) -> int) -> int {
+    // nova:expect E7301 -- the callee is itself a function value
+    call(|x| { return "bad" })
+}
+
+fn overloaded(f fn(int) -> int, seed int) -> int => f(seed)
+fn overloaded(f fn(str) -> str, seed str) -> str => f(seed)
+
+fn bad_overload() -> int {
+    // nova:expect E7301 -- the selected overload supplies the first slot
+    overloaded(|x| { return "bad" }, 0)
+}
