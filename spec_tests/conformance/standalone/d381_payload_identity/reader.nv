@@ -1,0 +1,8 @@
+module d381_payload_identity.reader
+
+import ./producer.{fault}
+
+export fn read_code() -> int => match fault() {
+    D381PayloadYield(_) => 0
+    D381PayloadRefused(detail) => detail.code
+}

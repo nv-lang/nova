@@ -1,0 +1,7 @@
+module d381_payload_identity.producer
+
+export type D381Stamp { code int }
+export type D381Report[T] enum
+    | D381PayloadYield(T)
+    | D381PayloadRefused(D381Stamp)
+export fn fault() -> D381Report[str] => D381PayloadRefused(D381Stamp { code: 17 })

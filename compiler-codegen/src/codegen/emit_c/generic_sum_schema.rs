@@ -64,7 +64,23 @@ impl CEmitter {
             };
             let mut field_c = Vec::with_capacity(tys.len());
             for ty in tys {
-                let Ok(fc) = self.resolved_type_to_c(&subst_rt(&R::from_type_ref(ty), &subst)) else { return };
+                // Resolve names written in the payload before substitution
+                // erases their spans. Actual type arguments keep the caller's
+                // identity, while the template's names keep their own.
+                let payload = R::from_type_ref_with(ty, &|reference, name| {
+                    let crate::ast::TypeRef::Named { path, span, .. } = reference else {
+                        return None;
+                    };
+                    if path.len() != 1 || !self.colliding_type_names.contains(name) {
+                        return None;
+                    }
+                    if let Some(module) = self.type_ref_span_modules.get(span) {
+                        return Some(Self::lp_type_base(module, name));
+                    }
+                    let key = self.type_key_in(Some(span.file_id), name);
+                    (key != name).then_some(key)
+                });
+                let Ok(fc) = self.resolved_type_to_c(&subst_rt(&payload, &subst)) else { return };
                 field_c.push(fc);
             }
             schema.insert(v.name.clone(), field_c);

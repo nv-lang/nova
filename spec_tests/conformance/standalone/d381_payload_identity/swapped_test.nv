@@ -1,0 +1,14 @@
+// EXPECT_STDOUT payload-ok
+module d381_payload_identity.swapped_test
+
+import ./local.{local_code}
+import ./reader.{read_code}
+
+type D381Stamp { local_code int }
+
+fn main() Io -> () {
+    ro detail = D381Stamp { local_code: 3 }
+    assert(detail.local_code == local_code())
+    assert(read_code() == 17)
+    println("payload-ok")
+}

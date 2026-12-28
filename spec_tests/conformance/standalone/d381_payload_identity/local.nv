@@ -1,0 +1,3 @@
+module d381_payload_identity.local
+
+export fn local_code() -> int => 3
