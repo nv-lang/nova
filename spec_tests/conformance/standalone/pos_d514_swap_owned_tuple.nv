@@ -1,0 +1,10 @@
+// EXPECT_STDOUT text 7
+module standalone.pos_d514_swap_owned_tuple
+
+fn (T, U) @swap() -> (U, T) => ((@).1, (@).0)
+
+fn main() Io -> () {
+    ro pair = (7, "text")
+    ro swapped = pair.swap()
+    println("${swapped.0} ${swapped.1}")
+}

@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.neg_d514_bound_tuple_repeat
+
+fn second(x (T, T)) -> ro T => x.1
+
+fn caller(mixed (int, str)) Io -> () {
+    // nova:expect E7301 -- the existing tuple value has two different field types
+    println("${second(mixed)}")
+}
+
+fn main() Io -> () => caller((1, "wrong"))
