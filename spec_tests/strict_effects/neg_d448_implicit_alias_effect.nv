@@ -7,5 +7,5 @@ type Audit effect { fn read() -> int }
 type Func alias fn() Db Io E -> int
 fn run(f Func[Audit]) Db Io -> int {
     // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the implicit alias row substitutes Audit, and the caller only declares Db and Io
-    f() // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
+    f()
 }

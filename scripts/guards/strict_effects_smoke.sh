@@ -245,9 +245,9 @@ check_exact "$warning_2670" strict error 18:12=Db "$effect_code"
 membership="$FIXTURES_DIR/neg_d519_membership.nv"
 implicit_alias="$FIXTURES_DIR/neg_d448_implicit_alias_effect.nv"
 check_exact "$membership" ordinary none
-check_exact "$membership" strict error 13:5=Io "$effect_code"
+check_exact "$membership" strict error 14:5=Io "$effect_code"
 check_exact "$implicit_alias" ordinary none
-check_exact "$implicit_alias" strict error 8:5=Audit "$effect_code"
+check_exact "$implicit_alias" strict error 10:5=Audit "$effect_code"
 
 # No. 2689: dispatch through an optional handler preserves its effect row.
 check_pass "$FIXTURES_DIR/neg_2689_option_effect_handler.nv" "neg_2689_option_effect_handler.nv (no flag)"
@@ -260,7 +260,7 @@ check_pass "$alias_dir/leaf/carriers.nv" "alias carrier dependency (--strict-eff
 check_pass "$alias_dir/positive/control.nv" "alias carrier with both effects handled (no flag)"
 check_pass "$alias_dir/positive/control.nv" "alias carrier with both effects handled (--strict-effects)" --strict-effects
 check_exact "$alias_dir/negative/strict.nv" ordinary none
-check_exact "$alias_dir/negative/strict.nv" strict error "10:5=Db 15:5=Clock 18:29=Db 18:29=Clock" "$effect_code"
+check_exact "$alias_dir/negative/strict.nv" strict error "12:5=Db 18:5=Clock 23:29=Db 23:29=Clock" "$effect_code"
 check_exact "$alias_dir/nominal/nominal.nv" ordinary error 12:16 E7301
 check_exact "$alias_dir/nominal/nominal.nv" strict error 12:16 E7301
 
