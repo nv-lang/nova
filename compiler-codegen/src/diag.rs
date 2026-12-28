@@ -241,6 +241,31 @@ pub struct Diagnostic {
     pub span: Span,
     pub notes: Vec<Note>,
     pub suggestion: Option<Suggestion>,
+    pub(crate) independent_call_bound: Option<Box<IndependentCallBound>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum IndependentCallSite {
+    Numbered(crate::ast::ExprId),
+    Unnumbered(Span),
+}
+
+impl IndependentCallSite {
+    pub fn new(id: crate::ast::ExprId, callee: Span) -> Self {
+        if id.is_set() {
+            Self::Numbered(id)
+        } else {
+            Self::Unnumbered(callee)
+        }
+    }
+}
+
+/// The same requirement may be reported by multiple type-checking passes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct IndependentCallBound {
+    pub call: IndependentCallSite,
+    pub declaration: Span,
+    pub parameter: String,
 }
 
 impl Diagnostic {
@@ -250,6 +275,7 @@ impl Diagnostic {
             span,
             notes: Vec::new(),
             suggestion: None,
+            independent_call_bound: None,
         }
     }
 

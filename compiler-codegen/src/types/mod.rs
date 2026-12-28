@@ -6,7 +6,7 @@
 //! интерпретации (treewalk не требует всего).
 
 use crate::ast::*;
-use crate::diag::{Diagnostic, FileId, MAIN_FILE_ID, Span};
+use crate::diag::{Diagnostic, FileId, IndependentCallBound, IndependentCallSite, MAIN_FILE_ID, Span};
 use crate::parser::{impl_spec_base_name, impl_spec_args_text};
 use std::collections::{HashMap, HashSet};
 
@@ -2797,6 +2797,12 @@ fn check_module_impl(
             );
         }
     }
+
+    // Keep the first report of each Independent obligation across the early,
+    // selected-method and deferred bound checks.
+    let mut reported = HashSet::new();
+    errors.retain_mut(|error| error.independent_call_bound.take()
+        .is_none_or(|bound| reported.insert(bound)));
 
     // Return env + errors unconditionally; Result-returning public wrappers
     // convert (Ok/Err), while the lenient IDE entry point keeps the env.
@@ -22635,7 +22641,9 @@ impl<'a> TypeCheckCtx<'a> {
         if let Some(sp) = chosen_span {
             self.resolved_callees.borrow_mut().insert(call_id, sp);
             if let Some(callee) = overloads.iter().find(|f| f.span == sp) {
-                self.check_method_specialized_mut_args(callee, rt, args, explicit, gs, scope, errors);
+                self.check_method_specialized_mut_args(
+                    callee, rt, args, explicit, gs, scope, errors, IndependentCallSite::new(call_id, span),
+                );
             }
             if let Some(subst) = tuple_substs.get(&sp) {
                 if let Some(f) = overloads.iter().find(|o| o.span == sp) {
@@ -23508,6 +23516,7 @@ impl<'a> TypeCheckCtx<'a> {
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
+        call: IndependentCallSite,
     ) {
         self.check_explicit_effect_args(callee, explicit, gs, errors);
         let Some(receiver) = &callee.receiver else { return };
@@ -23571,15 +23580,13 @@ impl<'a> TypeCheckCtx<'a> {
                             &arg.ty, &callee.generics).as_deref() == Some(param.name.as_str()))
                         .and_then(|(binding, _)| binding.supplied(args))
                         .map_or(receiver_ty.span(), |arg| arg.expr().span);
-                    if !errors.iter().any(|error| error.span.file_id == span.file_id
-                        && error.span.start <= span.start && error.span.end >= span.end
-                        && error.message.contains("Independent"))
-                    {
-                        let found = actual.map(render_type_ref).unwrap_or_else(|| param.name.clone());
-                        errors.push(Diagnostic::new(format!(
-                            "[E_BOUND_NOT_SATISFIED] type `{found}` does not satisfy Independent (in call to {}).",
-                            callee.name), span));
-                    }
+                    let found = actual.map(render_type_ref).unwrap_or_else(|| param.name.clone());
+                    let mut diagnostic = Diagnostic::new(format!(
+                        "[E_BOUND_NOT_SATISFIED] type `{found}` does not satisfy Independent (in call to {}).",
+                        callee.name), span);
+                    diagnostic.independent_call_bound =
+                        Some(independent_call_bound(call, callee.span, param));
+                    errors.push(diagnostic);
                 }
             }
         }
@@ -24326,7 +24333,7 @@ impl<'a> TypeCheckCtx<'a> {
                             }
                             self.check_method_specialized_mut_args(
                                 callee, &ty, args, explicit_type_args.map(Vec::as_slice),
-                                gs, scope, errors,
+                                gs, scope, errors, IndependentCallSite::new(call_id, func.span),
                             );
                         }
                     }
@@ -40450,6 +40457,16 @@ impl crate::protocols::auto_derive::CloneBoundQueries for BoundCtx<'_, '_> {
     }
 }
 
+fn independent_call_bound(
+    call: IndependentCallSite, declaration: Span, parameter: &GenericParam,
+) -> Box<IndependentCallBound> {
+    Box::new(IndependentCallBound {
+        call,
+        declaration,
+        parameter: parameter.name.clone(),
+    })
+}
+
 pub(crate) struct BoundCtx<'a, 'sig> {
     module: &'a Module,
     bound_effect_rows: std::cell::RefCell<BoundEffectRows>,
@@ -42094,20 +42111,38 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         &self, gp: &GenericParam, bindings: &HashMap<String, TypeRef>,
         owner: &str, span: Span, errors: &mut Vec<Diagnostic>,
     ) {
+        self.check_parameter_bounds_with_origin(gp, bindings, owner, span, errors, None);
+    }
+
+    fn check_parameter_bounds_with_origin(
+        &self, gp: &GenericParam, bindings: &HashMap<String, TypeRef>,
+        owner: &str, span: Span, errors: &mut Vec<Diagnostic>,
+        origin: Option<(IndependentCallSite, Span)>,
+    ) {
         let Some(concrete) = bindings.get(&gp.name) else {
             if gp.bounds.iter().any(is_independent_bound) {
-                errors.push(Diagnostic::new(
+                let mut diagnostic = Diagnostic::new(
                     format!("[E_BOUND_NOT_SATISFIED] cannot prove Independent for `{}` (in call to {}).",
                         gp.name, owner),
                     span,
-                ));
+                );
+                diagnostic.independent_call_bound =
+                    origin.map(|(call, declaration)| independent_call_bound(call, declaration, gp));
+                errors.push(diagnostic);
             }
             return;
         };
         for bound in &gp.bounds {
+            let start = errors.len();
             self.check_satisfaction(
                 concrete, &subst_typeref(bound, bindings), &gp.name, owner, span, errors,
             );
+            if is_independent_bound(bound) {
+                for error in &mut errors[start..] {
+                    error.independent_call_bound =
+                        origin.map(|(call, declaration)| independent_call_bound(call, declaration, gp));
+                }
+            }
         }
     }
 
@@ -42422,7 +42457,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             });
             return;
         }
-        self.finish_call_bounds(callee, callee_name, call.id, call.span, bindings, errors);
+        let ExprKind::Call { func, .. } = &call.kind else { unreachable!("expected a call") };
+        self.finish_call_bounds(
+            callee, callee_name, call.id, call.span,
+            IndependentCallSite::new(call.id, func.span), bindings, errors,
+        );
     }
 
     /// D72 checks a method parameter even if it is only mentioned
@@ -42461,14 +42500,15 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
             self.current_fn_gs.replace(pending.scope);
             self.finish_call_bounds(
-                pending.callee, &pending.callee.name, pending.id, pending.span, pending.bindings, errors,
+                pending.callee, &pending.callee.name, pending.id, pending.span,
+                IndependentCallSite::Numbered(pending.id), pending.bindings, errors,
             );
         }
     }
 
     fn finish_call_bounds(
         &self, callee: &FnDecl, callee_name: &str, id: crate::ast::ExprId, span: Span,
-        mut bindings: HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
+        call: IndependentCallSite, mut bindings: HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
     ) {
         // Для каждого bounded generic — проверить.
         // Plan 101.3: multi-bound `[T A + B]` — ALL bounds должны быть
@@ -42478,14 +42518,15 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         let before = errors.len();
         self.infer_bound_arguments(callee, &mut bindings, &missing);
         self.check_gen_specialization(callee, &bindings, id, span, errors);
+        let origin = Some((call, callee.span));
         for gp in &callee.generics {
-            self.check_parameter_bounds(gp, &bindings, callee_name, span, errors);
+            self.check_parameter_bounds_with_origin(gp, &bindings, callee_name, span, errors, origin);
         }
         for carrier in callee.receiver.iter().flat_map(|r| r.carrier_bounds.iter()) {
             if carrier.bounds.iter().any(is_independent_bound) {
                 let mut check = carrier.clone();
                 check.bounds.retain(is_independent_bound);
-                self.check_parameter_bounds(&check, &bindings, callee_name, span, errors);
+                self.check_parameter_bounds_with_origin(&check, &bindings, callee_name, span, errors, origin);
             }
         }
         if errors.len() == before && id.is_set() {
