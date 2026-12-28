@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 1 9
+module standalone.d230_clone_bounded_type_parameter
+
+#impl(Clone)
+type Card { mut n int }
+
+#impl(Clone)
+type Wrap[T Clone] { mut item T }
+
+fn main() Io -> () {
+    ro a Wrap[Card] = { item: Card{ n: 1 } }
+    mut b = a.clone()
+    b.item.n = 9
+    print("${a.item.n} ${b.item.n}")
+}

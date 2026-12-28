@@ -984,6 +984,24 @@ pub fn check_field_eligibility<Q: DeriveQuery>(
     }
 }
 
+fn check_clone_field<Q: DeriveQuery>(query: &Q, ty: &TypeRef, params: &[GenericParam]) -> bool {
+    match ty.strip_modifiers() {
+        TypeRef::Named { path, generics, .. } if path.len() == 1 && generics.is_empty() => {
+            if let Some(param) = params.iter().find(|p| p.name == path[0]) {
+                return param.bounds.iter().any(|bound| type_ref_name(bound) == Some(CLONE));
+            }
+        }
+        TypeRef::Array(elem, _) | TypeRef::FixedArray(_, elem, _) => {
+            return check_clone_field(query, elem, params);
+        }
+        TypeRef::Tuple(elems, _) => {
+            return elems.iter().all(|elem| check_clone_field(query, elem, params));
+        }
+        _ => {}
+    }
+    check_field_eligibility(query, ty, CLONE, "clone")
+}
+
 /// Top-level synthesizer entry point — выбирает per-protocol synthesizer.
 ///
 /// **Pre-conditions:**
@@ -1045,6 +1063,8 @@ fn synthesize_method_inner<Q: DeriveQuery>(
                 check_field_eligibility_serde(_ctx.query, &f.ty, protocol, method_name)
             } else if is_reflect {
                 check_field_eligibility_reflect(_ctx.query, &f.ty, protocol, method_name)
+            } else if protocol == CLONE {
+                check_clone_field(_ctx.query, &f.ty, &type_decl.generics)
             } else {
                 check_field_eligibility(_ctx.query, &f.ty, protocol, method_name)
             };
@@ -1523,14 +1543,23 @@ pub fn synthesize_clone<Q: DeriveQuery>(
         });
     };
 
-    Ok(make_synth_method(
+    let mut method = make_synth_method(
         &type_decl.name,
         "clone",
         vec![],
         Some(type_ref_self()),
         FnBody::Expr(body_expr),
         type_decl.span.file_id,
-    ))
+    );
+    let receiver = method.receiver.as_mut().expect("synthesized instance method");
+    receiver.generics = type_decl.generics.iter().map(|param| TypeRef::Named {
+        path: vec![param.name.clone()],
+        generics: vec![],
+        span: param.span,
+    }).collect();
+    receiver.carrier_bounds = type_decl.generics.iter().filter(|param| !param.bounds.is_empty())
+        .cloned().collect();
+    Ok(method)
 }
 
 /// One field of a synthesized clone: `@f` for a primitive (built-in copy),
