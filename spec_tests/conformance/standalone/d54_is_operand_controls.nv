@@ -1,0 +1,27 @@
+// EXPECT_STDOUT is controls ok
+module standalone.d54_is_operand_controls
+
+type IsDynamic1067 alias any
+type IsOutcome1067 alias Result[int, str]
+type IsStatus1067 enum T | IsOther1067
+
+fn number(x IsDynamic1067) -> bool => x is int
+fn success(x IsOutcome1067) -> bool => x is Ok && x is Result.Ok
+
+// The same spelling can name a generic type and a visible variant.
+fn variant_value[T](x T) -> bool => T is IsStatus1067.T && !(T is IsOther1067)
+
+fn main() Io -> () {
+    assert(variant_value(1))
+    assert(number(7 as any))
+    assert(!number("text" as any))
+    assert(success(Ok(3)))
+    assert(!success(Err("text")))
+    ro r IsOutcome1067 = Ok(3)
+    if Ok(n) = r {
+        assert(n == 3)
+    } else {
+        assert(false)
+    }
+    println("is controls ok")
+}

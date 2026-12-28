@@ -11589,6 +11589,15 @@ impl Parser {
                 TokenKind::KwIs => {
                     self.bump();
                     let ty = self.parse_type()?;
+                    if matches!(&ty, TypeRef::Named { generics, .. } if generics.is_empty())
+                        && matches!(self.peek().kind, TokenKind::LParen)
+                    {
+                        return Err(Diagnostic::new(
+                            "[E_IS_VARIANT_BINDING] `is` does not bind variant fields (D54). \
+                             Use a pattern condition, for example `if Ok(n) = r { ... }`.",
+                            ty.span().merge(self.peek().span),
+                        ));
+                    }
                     let span = expr.span.merge(ty.span());
                     expr = Expr::new(ExprKind::Is(Box::new(expr), ty), span);
                 }

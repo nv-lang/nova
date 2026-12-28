@@ -9804,6 +9804,36 @@ impl<'a> TypeCheckCtx<'a> {
         self.select_type_decl_at(path, *span)
     }
 
+    /// Newtypes over sums are an open case in D54. Follow a newtype's
+    /// representation only to prove that it has no sum underneath.
+    fn is_definite_non_sum_operand(&self, mut head: TypeRef) -> bool {
+        let mut seen = HashSet::new();
+        loop {
+            let (path, args, span) = match head.strip_modifiers() {
+                TypeRef::Named { path, generics, span } => (path, generics, span),
+                TypeRef::Array(..) | TypeRef::FixedArray(..) | TypeRef::Tuple(..)
+                | TypeRef::Pointer(..) | TypeRef::Func { .. } | TypeRef::Unit(_) => return true,
+                _ => return false,
+            };
+            let Some(name) = path.last() else { return false };
+            let Some(decl) = self.select_type_decl_at(path, *span) else {
+                return path.len() == 1 && Self::is_primitive_type_name(name) && name != "any";
+            };
+            match &decl.kind {
+                TypeDeclKind::Record(_) | TypeDeclKind::NamedTuple(_) => return true,
+                TypeDeclKind::Newtype(inner)
+                    if decl.generics.len() == args.len() && seen.insert(decl.span) =>
+                {
+                    let subst = decl.generics.iter().zip(args)
+                        .map(|(param, arg)| (param.name.clone(), arg.clone()))
+                        .collect();
+                    head = self.is_type_head(subst_typeref(inner, &subst));
+                }
+                _ => return false,
+            }
+        }
+    }
+
     /// D54: an any operand uses a type test. A sum operand uses a variant
     /// test, and a written qualifier must resolve to that sum declaration.
     fn check_is_operand(
@@ -9814,18 +9844,49 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let Some(op_tr) = self.infer_expr_type(inner, scope) else { return };
-        if is_unknown_type(&op_tr)
-            || matches!(op_tr.strip_modifiers(),
-                TypeRef::Named { path, .. } if matches!(path.as_slice(), [name] if gs.contains_key(name)))
-        {
+        let Some(op_tr) = self.infer_expr_type(inner, scope) else {
+            if let ExprKind::Ident(name) = &inner.kind {
+                if gs.contains_key(name) && !scope.contains_key(name)
+                    && !scope.contains_key(&local_shadow_key(name))
+                {
+                    errors.push(Diagnostic::new(
+                        format!("[E7330] `{}` is a type parameter, not a value", name),
+                        inner.span,
+                    ));
+                }
+            }
+            return;
+        };
+        let non_any = || Diagnostic::new(
+            format!(
+                "[E_IS_NON_ANY] `is` работает только на `any` (runtime type-check, \
+                 D54 v1) и на sum-значениях (variant-check, D54 v2). Операнд типа \
+                 `{}` — не sum и не `any`: его тип известен статически, проверка \
+                 `is` бессмысленна. Уберите `is` или сравнивайте значение через \
+                 `==` / `match`.",
+                typeref_render(&op_tr)
+            ),
+            inner.span,
+        );
+        let type_parameter = |ty: &TypeRef| match ty.strip_modifiers() {
+            TypeRef::Named { path, .. } => match path.as_slice() {
+                [name] => gs.get(name),
+                _ => None,
+            },
+            _ => None,
+        };
+        let head = self.is_type_head(op_tr.clone());
+        if let Some(param) = type_parameter(&op_tr).or_else(|| type_parameter(&head)) {
+            if param.bounds.is_empty() {
+                errors.push(non_any());
+            }
             return;
         }
-        let head = self.is_type_head(op_tr.clone());
-        let TypeRef::Named { path, span, .. } = head.strip_modifiers() else { return };
-        let Some(base) = path.last() else { return };
-        if path.len() == 1 && (gs.contains_key(base) || base == "any") { return; }
-        let decl = self.select_type_decl_at(path, *span);
+        let decl = match head.strip_modifiers() {
+            TypeRef::Named { path, .. } if matches!(path.as_slice(), [name] if name == "any") => return,
+            TypeRef::Named { path, span, .. } => self.select_type_decl_at(path, *span),
+            _ => None,
+        };
         if let Some(sum @ TypeDecl { kind: TypeDeclKind::Sum(variants), .. }) = decl {
             let valid = match target {
                 TypeRef::Named { path, generics, span }
@@ -9851,22 +9912,8 @@ impl<'a> TypeCheckCtx<'a> {
             }
             return;
         }
-        let TypeRef::Named { path, .. } = &op_tr else { return };
-        let Some(base) = path.last() else { return };
-        let is_record = self.types_get_here(base).is_some_and(|td|
-            matches!(td.kind, TypeDeclKind::Record(_) | TypeDeclKind::NamedTuple(_)));
-        if is_record || Self::is_primitive_type_name(base) {
-            errors.push(Diagnostic::new(
-                format!(
-                    "[E_IS_NON_ANY] `is` работает только на `any` (runtime type-check, \
-                     D54 v1) и на sum-значениях (variant-check, D54 v2). Операнд типа \
-                     `{}` — не sum и не `any`: его тип известен статически, проверка \
-                     `is` бессмысленна. Уберите `is` или сравнивайте значение через \
-                     `==` / `match`.",
-                    typeref_render(&op_tr)
-                ),
-                inner.span,
-            ));
+        if self.is_definite_non_sum_operand(head) {
+            errors.push(non_any());
         }
     }
 

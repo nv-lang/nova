@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_IS_VARIANT_BINDING
+module neg.d54_is_variant_binding
+
+fn main() Io -> () {
+    ro r Result[int, str] = Ok(3)
+    if r is Ok(n) { println("${n}") } // nova:expect E_IS_VARIANT_BINDING
+}

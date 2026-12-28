@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR E7330
+module neg.d54_is_operand_type_parameter
+
+fn invalid[T](x T) -> bool => T is Option // nova:expect E7330
+fn main() -> () { ro _ = invalid(1) }
