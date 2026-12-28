@@ -690,3 +690,7 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 ### Полная проверка e4c67c149
 
 - [ ] Selectel, терминал term_v93ukczb2x. Проверены SHA256 bundle 25b16218e16084271a01881e6c1abcbfec58c0bee5e92442e761c78e9ee8dca2, HEAD e4c67c1491a369b90005e7bcccc58774e9ae37b0 и libuv 1cfa32ff59c076ffb6ed735bbc8c18361558661f. Запущена сборка Cargo --release --offline --locked. Затем nova test spec_tests std --full в Dev и Release с NOVA_MULTI_TU_LTO=full, Clang, 6 задач. Журналы в review-5e509974c/gate020 текущего потока.
+
+- [x] Сборка Cargo завершена. На Selectel после приёмки прежних серий три потока освободили 10 485 899 264 байта. Сохранены bundle, пробы и журналы.
+- [ ] В незавершённом Dev на e4c67c149 пять отказов. Два относятся к №2807, ещё три к slice_join_no_registration_neg, cancel_child_io_fs_waits_leave_body и №2808. Полная приёмка остаётся открытой.
+- [x] №2808. На Windows адресный прогон Clang прошёл 3/3 в Dev и 3/3 в Release Full LTO. Проверены исходная блокировка, прямой возврат захвата и удержание после синхронного вызова. Требуется повтор на Selectel.

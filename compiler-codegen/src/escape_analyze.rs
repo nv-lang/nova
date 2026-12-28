@@ -566,6 +566,31 @@ pub(crate) fn capture_names(expr: &Expr, names: &mut HashSet<String>) {
     }
 }
 
+// A direct callback invocation finishes in this frame. Returning, forwarding
+// or capturing the callback invalidates that proof, even if it is also called.
+fn callback_called_here(fd: &FnDecl, name: &str) -> bool {
+    if collect_escaped_idents(fd).contains(name) {
+        return false;
+    }
+    let mut reads = 0;
+    let mut calls = 0;
+    let mut captured = false;
+    crate::lints::conv_walk_fn(fd, &mut |_, _| {}, &mut |e, _| {
+        let mut names = HashSet::new();
+        capture_names(e, &mut names);
+        captured |= names.contains(name);
+        match &e.kind {
+            ExprKind::Ident(n) if n == name => reads += 1,
+            ExprKind::Call { func, .. } if matches!(&func.kind, ExprKind::Ident(n) if n == name) => calls += 1,
+            ExprKind::RecordLit { fields, .. } => {
+                captured |= fields.iter().any(|f| f.value.is_none() && f.name == name);
+            }
+            _ => {}
+        }
+    });
+    !captured && calls > 0 && reads == calls
+}
+
 pub(crate) fn analyze_inout_places(
     module: &Module,
     resolved_types: &HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
@@ -686,6 +711,19 @@ pub(crate) fn analyze_inout_places(
                     body.calls.push(InoutCall { callee, span: arg.span, root, stable });
                 };
                 if let Some(callee) = resolved_callees.get(&expr.id).and_then(|span| decls.get(span)) {
+                    if args.iter().any(|arg| matches!(arg.expr().kind,
+                        ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_))) {
+                        if let Ok(bindings) = crate::argbind::bind_call_args(&callee.params, args) {
+                            for (param, binding) in callee.params.iter().zip(bindings) {
+                                let (ArgBinding::Positional(i) | ArgBinding::Named(i)) = binding else { continue };
+                                let arg = args[i].expr();
+                                if matches!(arg.kind, ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. }
+                                    | ExprKind::ClosureFull(_)) && callback_called_here(callee, &param.name) {
+                                    inline_sites.insert(arg.span);
+                                }
+                            }
+                        }
+                    }
                     if !callee.params.iter().any(|p| p.is_mut && !p.consume) {
                         return;
                     }
