@@ -103,3 +103,62 @@ test "D85: a declared Result binding takes Ok(None) and a later Err" {
     assert(ds.len() == 0, messages(ds))
     assert(c.contains("struct NovaRes_NovaOpt_nova_int_Nova_Fault_p {"), c)
 }
+
+// Both modules declare the same brace variant. The imported body must keep
+// its own nominal error type through the payload and the enclosing Result.
+test "D29 D478: a handed Result constructor keeps the body's error type" {
+    ro app = "import std.probe.{probe}\ntype AppFault enum Failed { reason str }\nfn main() {\n ro r = probe(1)\n println(1)\n}\n"
+    ro lib = "module std.probe\nexport type ModuleFault enum Failed { reason str }\nexport type OtherFault enum Wrong { reason str }\n"
+    for variant in []str.of("Failed", "OtherFault.Wrong") {
+        mut texts = applied_sum_decls()
+        texts.push("${lib}export fn probe(n int) -> Result[int, ModuleFault] {\n if n > 0 { return Err(${variant} { reason: \"failure\" }) }\n Ok(n)\n}\n")
+        ro (ds, c) = compile_to_c_with(app, parse_decls(texts), described_bare(texts))
+        if variant == "Failed" {
+            assert(ds.len() == 0 && c != "", messages(ds))
+        } else {
+            assert(c == "" && messages(ds).contains("Result[int, OtherFault]"), messages(ds))
+            assert(messages(ds).contains("E7301"), messages(ds))
+        }
+    }
+}
+
+// Both handed bodies use the same bare variant name as the calling file.
+// The match-arm and direct returns mirror the SOCKS error translations.
+test "D29 D478 D405: two handed Result bodies keep their types across import and module orders" {
+    ro left_import = "import std.left.{left_probe}\n"
+    ro right_import = "import std.right.{right_probe}\n"
+    ro body = "type AppFault enum Failed { reason str }\nfn main() {\n ro a = left_probe(1)\n ro b = right_probe(2)\n println(1)\n}\n"
+    ro left = "module std.left\nexport type LeftFault enum Failed { reason str }\nexport fn left_probe(n int) -> Result[int, LeftFault] {\n if n > 0 { return Err(Failed { reason: \"left\" }) }\n Ok(n)\n}\n"
+    ro right_head = "module std.right\nexport type RightFault enum Failed { reason str }\nexport type InputFault enum Missing { reason str }\nexport fn right_probe(n int) -> Result[int, RightFault] {\n ro input Result[int, InputFault] = Err(InputFault.Missing { reason: \"input\" })\n"
+    for reverse in []bool.of(false, true) {
+        for variant in []str.of("Failed", "InputFault.Missing") {
+            ro right = "${right_head} ro value = match input {\n  Ok(v) => v\n  Err(e) => return Err(${variant} { reason: \"right\" })\n }\n Ok(value)\n}\n"
+            mut texts = applied_sum_decls()
+            if reverse {
+                texts.push(right)
+                texts.push(left)
+            } else {
+                texts.push(left)
+                texts.push(right)
+            }
+            for imports in []str.of("${left_import}${right_import}", "${right_import}${left_import}") {
+                ro app = "${imports}${body}"
+                ro (ds, c) = compile_to_c_with(app, parse_decls(texts), described_bare(texts))
+                if variant == "Failed" {
+                    assert(ds.len() == 0, messages(ds))
+                    assert(c.contains("struct NovaRes_nova_int_Nova_LeftFault_p {"), c)
+                    assert(c.contains("struct NovaRes_nova_int_Nova_RightFault_p {"), c)
+                    assert(c.contains("nova_make_NovaRes_nova_int_Nova_LeftFault_p_Err("), c)
+                    assert(c.contains("nova_make_NovaRes_nova_int_Nova_RightFault_p_Err("), c)
+                    assert(!c.contains("NovaRes_nova_int_Nova_AppFault_p"), c)
+                } else {
+                    assert(c == "" && ds.len() == 1, messages(ds))
+                    ro msg = messages(ds)
+                    assert(msg.contains("in the instance of `right_probe`"), msg)
+                    assert(msg.contains("Result[int, InputFault]") && msg.contains("Result[int, RightFault]"), msg)
+                    assert(msg.contains("E7301") && msg.contains("D405"), msg)
+                }
+            }
+        }
+    }
+}

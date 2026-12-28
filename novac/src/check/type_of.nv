@@ -634,32 +634,23 @@ fn type_of(e Node, ctx Ctx, scope Scope, chan CheckOut) -> TyId {
     }
     if k == NodeKind.RecordCtor {
         ro kids = branch_children(e)
-        // A contextual sum constructor and an anonymous record both carry the settled type.
+        // A settled constructor may carry a concrete sum instance.
         ro settled = chan.type_if_known(e.id_of())
-        // A record-form VARIANT's construction is a value of its SUM.
+        if is_ty(settled) { return settled }
+        // D66 and D478: the head was resolved by the checker in the body's scope.
+        // Consult it before any lookup in the caller's context.
+        ro head = chan.type_if_known(kids[0].id_of())
+        if is_ty(head) { return head }
         if Some(v) = ctor_head_variant(ctx, kids[0]) {
-            if is_ty(settled) { return settled }
             return ctx.variant_rows[raw_vrow(v)].sum_id
         } else {
             // A record's own name, or the anonymous form below.
         }
         if kids[0].kind_of() == NodeKind.Name {
-            // `Self { .. }` (D66, 1557) and a shared bare variant name (D478): the checker typed the head.
             ro nm = expr_leaf_name(kids[0])
-            if nm == SELF_TYPE || shared_variant_head(ctx, kids[0]) { return chan.type_if_known(kids[0].id_of()) }
+            if nm == SELF_TYPE || shared_variant_head(ctx, kids[0]) { return no_ty() }
             return ctx.ty_of_name_or_ice(nm)
         }
-        // Anonymous `{ ... }`: settled by its POSITION's expectation and
-        // RECORDED there (`@settle_anon_ctor`, binds.nv -- registry №1933,
-        // the №1484/№1705 wave). This door READS the recording, it does not
-        // re-derive it -- the same rule the Index/IfExpr/ArrayLit arms above
-        // state, for the same reason: the walk decided, and a second door
-        // re-deciding is how two answers drift apart. Silence is a position
-        // that named no type the subset can read (the boundary is said by
-        // name where the position owns a refusal) or a construction its own
-        // door refused; the ice below stands for a caller that asks about a
-        // construction no door ever settled.
-        if is_ty(settled) { return settled }
         // Anonymous `{ ...src, ... }`: the record type is the spread's.
         for c in kids {
             if c.kind_of() == NodeKind.CtorSpread {

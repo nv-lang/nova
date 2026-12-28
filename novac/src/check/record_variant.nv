@@ -157,21 +157,18 @@ fn shared_variant_head(ctx Ctx, head Node) -> bool {
 fn Checker @ctor_head_is_variant(head Node) -> bool =>
     ctor_head_variant(@ctx, head).is_some() || shared_variant_head(@ctx, head)
 
-/// A qualified or unique head answers by itself. A shared head gets the
-/// decision already recorded by `@report_if_ctor_variant_wrong`.
+/// A bare head uses the constructor type already supplied to the field judge.
 fn Checker @ctor_variant_judged(ctor Node, vtype TyId) -> VariantRow {
     ro head = branch_children(ctor)[0]
-    if Some(v) = ctor_head_variant(@ctx, head) { return v }
-    if !shared_variant_head(@ctx, head) { return no_vrow() }
-    variant_named_in(@ctx, leaf_text(branch_children(head)[0]), vtype)
+    if head.kind_of() != NodeKind.Name { return no_vrow() }
+    ro hk = branch_children(head)
+    if hk.len() == 3 { return ctor_head_variant(@ctx, head) ?? no_vrow() }
+    if hk.len() != 1 || !hk[0].is_ident() { return no_vrow() }
+    variant_named_in(@ctx, leaf_text(hk[0]), vtype)
 }
 
-/// The constructor-name door for a VARIANT head: true when the head was
-/// refused here. A bare name two sums declare is resolved by the position's
-/// expected type (D478 rule 2); without one, or with one naming neither sum,
-/// it is ambiguous and refused (rule 3) -- the call form's rule, registry
-/// #964. A qualified head whose sum has no such variant names nothing. Either
-/// way the refused construction goes no further.
+/// Resolve a bare head within the body's variant scope. D478 uses the
+/// expected type to disambiguate only among candidates in that scope.
 fn Checker mut @report_if_ctor_variant_wrong(kids []Node) -> bool {
     ro head = kids[0]
     ro hk = branch_children(head)
@@ -180,19 +177,19 @@ fn Checker mut @report_if_ctor_variant_wrong(kids []Node) -> bool {
         @reject_first_leaf_of(kids, QUALIFIED_CTOR_NO_VARIANT_MSG)
         return true
     }
-    if @variants_named_here(leaf_text(hk[0])).1 > 1 {
-        ro picked = variant_named_in(@ctx, leaf_text(hk[0]), @value_expect)
-        if !is_vrow(picked) {
-            @reject_first_leaf_of(kids, @ambiguous_variant(leaf_text(hk[0])))
+    ro name = leaf_text(hk[0])
+    ro (first, count) = @variants_named_here(name)
+    mut picked = first
+    if count > 1 {
+        picked = variant_named_in(@ctx, name, @value_expect)
+        if !is_vrow(picked) ||
+           !@same_variant_scope(@ctx.variant_rows[raw_vrow(first)].sum_id,
+                               @ctx.variant_rows[raw_vrow(picked)].sum_id) {
+            @reject_first_leaf_of(kids, @ambiguous_variant(name))
             return true
         }
-        // The position expects one of the sums: its choice is RECORDED on the
-        // head (the `Self { .. }` rule). `ctor_head_variant` still answers
-        // None for the name, so `type_of`'s constructor arm reads the head's
-        // recorded type, and `@ctor_variant_judged` names the variant of THAT
-        // sum when the construction is judged.
-        @chan.record_type(head.id_of(), @ctx.variant_rows[raw_vrow(picked)].sum_id)
     }
+    @chan.record_type(head.id_of(), @ctx.variant_rows[raw_vrow(picked)].sum_id)
     false
 }
 
