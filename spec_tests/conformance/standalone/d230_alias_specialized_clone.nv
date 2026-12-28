@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 1 9
+module standalone.d230_alias_specialized_clone
+
+type Box[T] { mut item T }
+fn Box[int] @clone() -> Self => { item: @item + 1 }
+type Named[T] alias Box[T]
+type AliasItem alias Named[int]
+#impl(Clone)
+type Holder { mut box AliasItem }
+fn main() Io -> () {
+    ro a = Holder { box: Box { item: 1 } }
+    mut b = a.clone()
+    assert(b.box.item == 2)
+    b.box.item = 9
+    println("${a.box.item} ${b.box.item}")
+}

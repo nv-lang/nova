@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+module neg.d230_alias_specialized_clone_wrong_arg
+
+type Box[T] { mut item T }
+fn Box[int] @clone() -> Self => { item: @item + 1 }
+type Named[T] alias Box[T]
+type AliasItem alias Named[str]
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- Box[int] cannot clone an alias of Box[str]
+// nova:expect E_IMPL_MISSING_METHODS -- no other implementation is available
+type Holder { mut box AliasItem }
