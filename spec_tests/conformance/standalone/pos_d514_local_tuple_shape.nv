@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 2 4 2
+module standalone.pos_d514_local_tuple_shape
+
+fn second(x (T, T)) -> ro T => x.1
+
+fn main() Io -> () {
+    ro pair = (1, 2)
+    ro nested = ((1, 2), (3, 4))
+    ro item = second(nested)
+    println("${second(pair)} ${item.1} ${second[int](pair)}")
+}

@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.neg_d514_literal_arity
+
+fn second(x (T, T)) -> ro T => x.1
+
+fn main() Io -> () {
+    // nova:expect E7301 -- inference cannot erase the declared arity
+    println("${second((1, 2, 3))}")
+}

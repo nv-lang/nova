@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.neg_d514_local_nested_repeat
+
+fn second(x (T, T)) -> ro T => x.1
+
+fn main() Io -> () {
+    ro pair = ((1, 2), (3, "bad"))
+    // nova:expect E7301 -- the two inner tuple types differ
+    println("${second(pair)}")
+}

@@ -1,0 +1,13 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.neg_d514_explicit_tuple_shape
+
+fn second(x (T, T)) -> ro T => x.1
+
+fn main() Io -> () {
+    ro wide = (1, 2, 3)
+    ro nested = ((1, 2), (3, "bad"))
+    // nova:expect E7301 -- explicit T still requires two fields
+    println("${second[int](wide)}")
+    // nova:expect E7301 -- explicit T fixes the shape of the inner tuples
+    println("${second[(int, int)](nested)}")
+}

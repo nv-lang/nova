@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.neg_d514_literal_nested_repeat
+
+fn second(x (T, T)) -> ro T => x.1
+
+fn main() Io -> () {
+    // nova:expect E7301 -- the inferred inner tuple type constrains both fields
+    println("${second(((1, 2), (3, "bad")))}")
+}

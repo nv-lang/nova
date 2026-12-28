@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.neg_d514_local_method_arity
+
+fn int @second(x (T, T)) -> ro T => x.1
+
+fn main() Io -> () {
+    ro n = 1
+    ro pair = (1, 2, 3)
+    // nova:expect E7301 -- the tuple shape disproves the call even without a binding for T
+    println("${n.second(pair)}")
+}

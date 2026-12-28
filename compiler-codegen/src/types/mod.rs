@@ -12156,7 +12156,7 @@ impl<'a> TypeCheckCtx<'a> {
                         })
                         // №2483: `ro c = Color.Blue` — см. `qualified_unit_variant_typeref`.
                         .or_else(|| self.qualified_unit_variant_typeref(&d.value, scope))
-                        .or_else(|| self.tuple_literal_receiver(&d.value, scope))
+                        .or_else(|| self.tuple_literal_type(&d.value, scope))
                         .map(|t| self.bind_call_result_generics(t, &d.value, scope))
                     {
                         Some(t) => {
@@ -22619,10 +22619,9 @@ impl<'a> TypeCheckCtx<'a> {
                         // depend on that gate).
                         self.check_braced_argument(arg.expr(), &exp_ty, gs, &callee_gs, scope, errors);
                         self.check_addrof_mut_from_ro_source(arg.expr(), &exp_ty, scope, errors);
-                        let compat = if matches!(exp_ty, TypeRef::Tuple(..))
-                            && typeref_mentions_any(&param.ty, &callee_gs)
-                            && !typeref_mentions_any(&exp_ty, &callee_gs)
-                        {
+                        let tuple_input = matches!(exp_ty, TypeRef::Tuple(..))
+                            && typeref_mentions_any(&param.ty, &callee_gs);
+                        let compat = if tuple_input {
                             self.assignable_tuple_input(arg.expr(), &exp_ty, gs, &callee_gs, scope)
                         } else {
                             self.assignable(arg.expr(), &exp_ty, gs, &callee_gs, scope)
@@ -22638,7 +22637,7 @@ impl<'a> TypeCheckCtx<'a> {
                         let generic_param = !bound_names.is_empty()
                             && typeref_mentions_any(&param.ty, &bound_names);
                         match compat {
-                            Compat::Bad { found } if generic_param
+                            Compat::Bad { found } if tuple_input || generic_param
                                 || self.infer_expr_type(arg.expr(), scope).is_some_and(|actual| {
                                     nested_rows::mismatch(self, &exp_ty, &actual, &callee_gs, gs)
                                 }) =>
@@ -24967,7 +24966,6 @@ impl<'a> TypeCheckCtx<'a> {
             }
             let arg_compat = if matches!(checked_ty, TypeRef::Tuple(..))
                 && typeref_mentions_any(&param.ty, &callee_gs)
-                && !typeref_mentions_any(checked_ty, &callee_gs)
             {
                 self.assignable_tuple_input(arg.expr(), checked_ty, gs, &callee_gs, scope)
             } else {
@@ -28930,26 +28928,38 @@ impl<'a> TypeCheckCtx<'a> {
             return self.assignable(expr, expected, expr_gs, exp_gs, scope);
         };
         if let ExprKind::TupleLit(values) = &expr.kind {
-            if values.len() == fields.len() {
-                for (value, field) in values.iter().zip(fields) {
-                    let result = self.assignable_tuple_input(value, field, expr_gs, exp_gs, scope);
-                    if !matches!(result, Compat::Ok | Compat::Unknown) {
-                        return result;
-                    }
-                }
-                return Compat::Ok;
+            if values.len() != fields.len() {
+                return Compat::Bad { found: format!("a {}-element tuple", values.len()) };
             }
+            for (value, field) in values.iter().zip(fields) {
+                let result = self.assignable_tuple_input(value, field, expr_gs, exp_gs, scope);
+                if !matches!(result, Compat::Ok | Compat::Unknown) {
+                    return result;
+                }
+            }
+            return Compat::Ok;
         }
         if let Some(actual) = self.infer_expr_type(expr, scope)
             .or_else(|| self.tuple_literal_type(expr, scope))
         {
             let actual = self.spell_through_aliases(&actual);
             let actual = actual.strip_readonly();
-            if !type_refs_equiv_modulo_self(expected, actual, "") {
+            if !Self::tuple_input_matches(expected, actual, exp_gs) {
                 return Compat::Bad { found: typeref_display(actual) };
             }
         }
         self.assignable(expr, expected, expr_gs, exp_gs, scope)
+    }
+
+    // A failed inference may leave a free parameter, but the tuple's arity
+    // and any already-bound fields still constrain the argument.
+    fn tuple_input_matches(expected: &TypeRef, actual: &TypeRef, gs: &GenericScope) -> bool {
+        if let TypeRef::Tuple(fields, _) = expected {
+            let TypeRef::Tuple(values, _) = actual else { return false };
+            return fields.len() == values.len() && fields.iter().zip(values)
+                .all(|(field, value)| Self::tuple_input_matches(field, value, gs));
+        }
+        typeref_mentions_any(expected, gs) || type_refs_equiv_modulo_self(expected, actual, "")
     }
 
     fn assignable(
