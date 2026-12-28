@@ -153,6 +153,7 @@ spawn)
         if [[ $CASE != no-delta ]]; then echo changed > "$tree/$path"; fi
         if [[ $CASE == arch-* ]]; then grep -q "capture once" "$prompt"; echo repaired >> "$tree/$path"; fi
         if [[ $CASE == arch-check3 && $tree == */try-3/work ]]; then echo corrected >> "$tree/$path"; fi
+        if [[ $CASE == arch-fix ]]; then echo regression > "$tree/control_test.nv"; fi
         report=$(grep -o 'DONE [a-f0-9/]\+' "$prompt")
         if [[ $CASE =~ ^(reserve|auto-reserve|test-only|shared-module|scope-analysis)$ && $tree == */task-1/try-1/work ]]; then
             report=$'NEEDS_PATH novac/src/check/typing.nv  \ncheck feedback'
@@ -189,6 +190,7 @@ spawn)
             mismatch:*) digest=stale ;;
         esac
         printf 'review feedback\n%s %s\n' "$verdict" "$digest" > "$PILOT_ROOT/$id"
+        if [[ $CASE == arch-fix && $verdict == REVISE ]]; then sed -i "1iBLOCKER D38.substitution.mutation-unverified" "$PILOT_ROOT/$id"; fi
         if [[ $CASE == recurring-review && $verdict == REVISE ]]; then sed -i '1iBLOCKER D38.substitution.type' "$PILOT_ROOT/$id"; fi
         if [[ $CASE == arch-guard && $tree == */try-2/review ]]; then printf "NEEDS_PATH scripts/guards/readers.baseline\nREVISE %s\n" "$digest" > "$PILOT_ROOT/$id"; fi
         if [[ $CASE == review-path ]]; then printf "NEEDS_PATH novac/src/sem/value_recv.nv\nREVISE %s\n" "$digest" > "$PILOT_ROOT/$id"; fi

@@ -167,7 +167,41 @@ fn worker_archives(w PilotWorker, tree str, save bool) Fs Os Io -> () {
     }
 }
 
+/// Supply a reviewer-requested control on the frozen base with only test
+/// changes. Its exit code is evidence for review, never a pass certificate.
+fn worker_control(w PilotWorker, tree str) Fs Os Io -> int {
+    if w.attempt < 2 { return 0 }
+    ro report = pilot_optional("${w.task}/try-${w.attempt - 1}/reviewer.report")
+    mut requested = false
+    for key in worker_blockers(report) {
+        if key.starts_with("key ") && key.ends_with(".mutation-unverified") { requested = true }
+    }
+    if !requested { return 0 }
+    worker_checkout(w, tree)
+    worker_git_ok(tree, ["apply","--index","--include=*_test.nv","--","${w.dir}/change.patch"])
+    ro files = worker_git_ok(tree, ["diff","--cached","--name-only"])
+    if files.trim() == "" { return 0 }
+    worker_progress(w, "Контроль до исправления на исходной базе. ${worker_title(w)}")
+    worker_runtime(w, tree)
+    worker_archives(w, tree, false)
+    ro index = worker_git_ok(tree, ["write-tree"])
+    ro log = "${w.dir}/control.log"
+    ro code = pilot_checks("${w.plan}/${w.slot}.check", tree, log)
+    worker_verify_receipt(w)
+    validate(worker_git_ok(tree, ["write-tree"]) == index && worker_git_ok(tree, ["rev-parse","HEAD"]).trim() == w.base, "control tree")
+    worker_git_ok(tree, ["diff","--quiet"])
+    if code != 0 && code != 1 && code != 10 { return 2 }
+    ro digest = pilot_digest("${w.dir}/change.patch")
+    pilot_save("${w.dir}/control.result", "base ${w.base}\npatch ${digest}\nexit ${code}\n${files}")
+    0
+}
+
 fn worker_check_at(w PilotWorker, scratch str) Fs Os Io -> int {
+    if worker_control(w, "${scratch}/control") != 0 { return 2 }
+    worker_check_full(w, "${scratch}/candidate")
+}
+
+fn worker_check_full(w PilotWorker, scratch str) Fs Os Io -> int {
     worker_checkout(w, scratch)
     worker_git_ok(scratch, ["apply", "--index", "--", "${w.dir}/change.patch"])
     ro index = worker_git_ok(scratch, ["write-tree"])

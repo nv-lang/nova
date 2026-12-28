@@ -21,6 +21,10 @@ fn worker_do_review(w PilotWorker) Fs Os Io -> int {
         prompt = "${prompt}Сверь изменение подхода с причиной исходного отказа. Косметические изменения отклони.\n${source("${w.plan}/rationale")}"
     }
     prompt = "${prompt}Журнал целевой проверки ${w.dir}/check.log\n"
+    if worker_nonempty("${w.dir}/control.result") {
+        ro evidence = source("${w.dir}/control.result")
+        prompt = "${prompt}Контроль с изменениями только *_test.nv до исправления. Сверь причину падения в ${w.dir}/control.log с требуемой мутацией. Один код отказа ничего не доказывает.\n${evidence}\n"
+    }
     if worker_nonempty("${w.dir}/solution.json") { prompt = "${prompt}${source("${w.dir}/solution.json")}" }
     pilot_save("${w.dir}/reviewer.prompt", "${prompt}Точная дельта с новыми файлами лежит в ${patch}. Дай замечания с путями и строками.\nЗакончить отдельной строкой APPROVE ${digest} либо REVISE ${digest}.\n")
     ro id = worker_submit(w, "reviewer", tree)

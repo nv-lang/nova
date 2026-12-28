@@ -157,7 +157,7 @@ fn pilot_architecture(a []str) Fs Os Io -> int {
     pilot_env("PILOT_PROJECT",env("project") ?? env("PILOT_PROJECT") ?? "")
     pilot_env("BB_THREAD_ID",env("thread") ?? env("BB_THREAD_ID") ?? "")
     pilot_log_file("${root}/operator.log","Передаю решение координатора на независимое ревью без повторной выдачи автору.")
-    if second {
+    ro rc = if second {
         validate(delivery_exclusive("${run}/check2.decision",source("${run}/decision").bytes(),true),"check2 receipt")
         if scope {
             ro task = "${run}/wave-1/task-1"
@@ -170,9 +170,8 @@ fn pilot_architecture(a []str) Fs Os Io -> int {
         pilot_env("PILOT_COUNT","1")
         pilot_env("PILOT_BASE",base)
         pilot_env("PILOT_CHECK2",run)
-        return pilot_finish_cycle(a[0],root,run,"architecture",1,base,base,"${root}/operator.log")
-    }
-    ro rc = pilot_cycle([a[0],"--cycle",ready,run])
+        pilot_finish_cycle(a[0],root,run,"architecture",1,base,base,"${root}/operator.log")
+    } else { pilot_cycle([a[0],"--cycle",ready,run]) }
     if rc != 0 && ["ReviewBlocked","Refused"].contains(pilot_field(source("${run}/decision"),"next")) {
         pilot_log_file("${root}/operator.log","Решение отклонено. Повтор и самосборка закрыты.")
         return 0

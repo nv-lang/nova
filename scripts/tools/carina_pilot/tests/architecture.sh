@@ -117,6 +117,7 @@ cmp "$rename/allowed/plan/1.paths" "$rename/allowed/wave-1/task-1/try-1/paths"
 echo 'PASS frozen rename requires both source and destination paths'
 cp "$plan/accept" "$plan/1.check"
 for CASE in arch-fix arch-repeat; do
+    if [[ $CASE == arch-fix ]]; then echo control_test.nv >> "$plan/1.paths"; fi
     previous=$sandbox/managed.$CASE
     mkdir -p "$previous/plan"
     cp "$plan/focus" "$previous/plan/"
@@ -133,6 +134,12 @@ for CASE in arch-fix arch-repeat; do
     if [[ $CASE == arch-fix ]]; then
         grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
         grep -Fxq repaired "$run/wave-1/candidate/a"
+        proof=$run/wave-1/task-1/try-2
+        grep -Fxq "exit 1" "$proof/control.result"
+        grep -Fxq control_test.nv "$proof/control.result"
+        ! grep -Fxq a "$proof/control.result"
+        grep -Fq "$proof/control.log" "$proof/reviewer.prompt"
+        echo a > "$plan/1.paths"
     else
         grep -Fxq $'next\tRefused' "$run/decision"
         test -s "$run/wave-1/task-1/deferred.tsv"
@@ -172,31 +179,41 @@ if [[ -n ${PILOT_TEST_PREVIOUS:-} ]]; then
 fi
 if [[ -n ${PILOT_TEST_CHECK2:-} ]]; then
     CASE=arch-check3
-    previous=$sandbox/managed.arch-check3
-    mkdir -p "$previous/plan"
-    cp "$plan/focus" "$previous/plan/"
-    cp "$plan/base" "$previous/"
-    cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
-    cat > "$sandbox/check3" <<'CHECK'
+    for verdict in pass blocked; do
+        previous=$sandbox/managed.arch-check3-$verdict
+        mkdir -p "$previous/plan"
+        cp "$plan/focus" "$previous/plan/"
+        cp "$plan/base" "$previous/"
+        cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
+        cat > "$sandbox/check3" <<'CHECK'
 #!/bin/bash
 if grep -qx corrected a; then exit 0; fi
 if grep -qx repaired a; then echo 'error: [E_SECOND]'; else echo 'error: [E_FIRST]'; fi
 exit 1
 CHECK
-    chmod +x "$sandbox/check3"
-    echo "$sandbox/check3" > "$plan/1.check"
-    "$PILOT_TEST_CHECK2" --architecture publish "$previous" "$plan"
-    "$PILOT_TEST_CHECK2" --architecture resume "$previous"
-    run=$previous/run
-    grep -Fxq $'next\tReviewBlocked' "$run/decision"
-    grep -Fxq $'attempt\t2' "$run/decision"
-    "$pilot" --architecture resume "$previous"
-    grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
-    test "$(grep -c '^analyze' "$run/events")" = 2
-    test "$(grep -c '^check' "$run/events")" = 3
-    test "$(grep -c '^review' "$run/events")" = 1
-    if "$pilot" --architecture resume "$previous"; then exit 1; fi
-    echo 'PASS distinct compiler error resumes at check 2 without a duplicate assignment'
+        if [[ $verdict == blocked ]]; then sed -i "/corrected/d" "$sandbox/check3"; fi
+        chmod +x "$sandbox/check3"
+        echo "$sandbox/check3" > "$plan/1.check"
+        "$PILOT_TEST_CHECK2" --architecture publish "$previous" "$plan"
+        "$PILOT_TEST_CHECK2" --architecture resume "$previous"
+        run=$previous/run
+        grep -Fxq $'next\tReviewBlocked' "$run/decision"
+        grep -Fxq $'attempt\t2' "$run/decision"
+        "$pilot" --architecture resume "$previous"
+        if [[ $verdict == blocked ]]; then
+            grep -Fxq $'next\tReviewBlocked' "$run/decision"
+            grep -Fxq $'attempt\t3' "$run/decision"
+            test ! -e "$previous/accepted"
+            echo "PASS recovered refusal closes build without a runner failure"
+            continue
+        fi
+        grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
+        test "$(grep -c '^analyze' "$run/events")" = 2
+        test "$(grep -c '^check' "$run/events")" = 3
+        test "$(grep -c '^review' "$run/events")" = 1
+        if "$pilot" --architecture resume "$previous"; then exit 1; fi
+        echo 'PASS distinct compiler error resumes at check 2 without a duplicate assignment'
+    done
 fi
 if [[ -n ${PILOT_TEST_CHECK2:-} ]]; then
     CASE=arch-guard
