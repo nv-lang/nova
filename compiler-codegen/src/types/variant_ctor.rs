@@ -289,7 +289,7 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// `ctor_read_by_expected`; `builtin` also reads a constructor of the
     /// prelude's sums (the nested-call record of №2599, which judges nothing).
-    fn ctor_read_by_expected_in<'e>(
+    pub(super) fn ctor_read_by_expected_in<'e>(
         &self,
         expr: &'e Expr,
         expected: &TypeRef,

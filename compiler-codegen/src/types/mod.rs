@@ -29135,6 +29135,7 @@ impl<'a> TypeCheckCtx<'a> {
     fn is_untyped_literal_container(
         &self,
         e: &Expr,
+        expected: &TypeRef,
         scope: &HashMap<String, TypeRef>,
     ) -> bool {
         match &e.kind {
@@ -29154,7 +29155,9 @@ impl<'a> TypeCheckCtx<'a> {
             // ctor and any non-literal payload stay judged.
             ExprKind::Call { func, args, .. } => {
                 matches!(&func.kind, ExprKind::Ident(_))
-                    && self.variant_ctor_use(e, scope).is_some()
+                    && self.variant_ctor_use(e, scope)
+                        .or_else(|| self.ctor_read_by_expected_in(e, expected, scope, true))
+                        .is_some()
                     && args.iter().all(|a| match a {
                         CallArg::Item(x) => matches!(
                             x.kind,
@@ -29220,7 +29223,7 @@ impl<'a> TypeCheckCtx<'a> {
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<String> {
-        if self.is_untyped_literal_container(expr, scope) {
+        if self.is_untyped_literal_container(expr, expected, scope) {
             return None;
         }
         let wrap_recorded = |e: &Expr| {
