@@ -186,6 +186,13 @@ impl Parser {
         }
     }
 
+    pub(super) fn collect_input_typevars(ty: &TypeRef, out: &mut Vec<(String, Span)>) {
+        // D514 only reserves single letters for implicit input declarations.
+        // The legacy carrier collector also recognizes two-letter names.
+        Self::collect_free_typevars(ty, out);
+        out.retain(|(name, _)| letter(name));
+    }
+
     pub(super) fn finish_inputs(
         &mut self,
         inputs: Inputs,
@@ -199,7 +206,7 @@ impl Parser {
         if let Some(recv) = receiver {
             match &recv.receiver_ty {
                 Some(ty @ (TypeRef::Tuple(..) | TypeRef::Array(..))) => {
-                    Self::collect_free_typevars(ty, &mut receiver_names);
+                    Self::collect_input_typevars(ty, &mut receiver_names);
                 }
                 None if letter(&recv.type_name) => {
                     receiver_names.push((recv.type_name.clone(), recv.span));

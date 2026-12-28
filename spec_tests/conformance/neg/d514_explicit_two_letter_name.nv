@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR E_GENERIC_NAME
+module neg.d514_explicit_two_letter_name
+
+// nova:expect E_GENERIC_NAME -- explicit type parameter names are single letters
+fn identity[RJ](value RJ) -> RJ => value

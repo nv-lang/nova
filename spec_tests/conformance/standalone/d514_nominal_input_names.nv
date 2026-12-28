@@ -1,0 +1,32 @@
+module standalone.d514_nominal_input_names
+
+type RJ enum
+    | Empty
+    | Number(int)
+
+type AA[T] alias Vec[T]
+
+fn append(value RJ) -> int {
+    mut values = []RJ.new()
+    values.push(value)
+    values.len()
+}
+
+fn append_all(items AA[RJ]) -> int {
+    mut values = []RJ.new()
+    for item in items { values.push(item) }
+    values.len()
+}
+
+fn explicit[T](value T) -> ro T => value
+fn inline(value gen[T]) -> ro T => value
+fn implicit(value T) -> ro T => value
+
+test "nominal acronym inputs and single-letter binders retain their identities" {
+    assert(append(Empty) == 1)
+    ro values []RJ = [Empty, Empty]
+    assert(append_all(values) == 2)
+    assert(explicit[int](3) == 3)
+    assert(inline("inline") == "inline")
+    assert(implicit(true))
+}

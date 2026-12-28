@@ -4867,7 +4867,7 @@ impl Parser {
         for param in &params {
             if param.is_static_pack {
                 let mut pack_names = Vec::new();
-                Self::collect_free_typevars(&param.ty, &mut pack_names);
+                Self::collect_input_typevars(&param.ty, &mut pack_names);
                 if let Some((name, span)) = pack_names.into_iter().find(|(name, _)| {
                     input_names.iter().any(|(input, _)| input == name)
                         && !fn_generics.iter().any(|generic| &generic.name == name)
@@ -4880,17 +4880,17 @@ impl Parser {
                 }
                 continue;
             }
-            Self::collect_free_typevars(&param.ty, &mut input_names);
+            Self::collect_input_typevars(&param.ty, &mut input_names);
             if let TypeRef::Func { effects, .. } = &param.ty {
                 for effect in effects {
-                    Self::collect_free_typevars(effect, &mut input_effects);
+                    Self::collect_input_typevars(effect, &mut input_effects);
                 }
             }
         }
         if let Some(TypeRef::Func { effects, .. }) = return_type.as_ref() {
             for effect in effects {
-                Self::collect_free_typevars(effect, &mut input_effects);
-                Self::collect_free_typevars(effect, &mut input_names);
+                Self::collect_input_typevars(effect, &mut input_effects);
+                Self::collect_input_typevars(effect, &mut input_names);
             }
         }
         self.finish_inputs(inputs, &mut fn_generics, receiver.as_ref(), input_names, &input_effects)?;

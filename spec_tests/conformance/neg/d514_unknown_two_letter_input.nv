@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_TYPE
+module neg.d514_unknown_two_letter_input
+
+// nova:expect E_UNKNOWN_TYPE -- a two-letter reference cannot introduce a parameter
+fn unresolved(value QQ) -> () {}
