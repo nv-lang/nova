@@ -45,7 +45,7 @@ const FIFO_PATH = "/tmp/nova_cz3_child_fifo"
 const WRITE_CHUNKS = 1024
 
 #cfg(!os.windows)
-fn mkfifo(path str) Command -> Command => Command.new("mkfifo").arg(path)
+fn mkfifo(path str) -> Command => Command.new("mkfifo").arg(path)
 
 fn read_waiter(ran AtomicBoolCell) Net -> () {
     consume lst = match TcpListener.bind(SocketAddr.loopback(0)) {
