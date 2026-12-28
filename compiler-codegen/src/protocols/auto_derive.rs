@@ -835,6 +835,7 @@ pub struct AutoDeriveCtx<'a, Q: DeriveQuery> {
     /// Synthesizer вызывает `mark_visiting` перед рекурсией; duplicate
     /// возвращает false → cycle.
     visited: HashSet<(String, String)>,
+    clone_dependencies: HashMap<(crate::diag::FileId, String), HashSet<String>>,
 }
 
 impl<'a, Q: DeriveQuery> AutoDeriveCtx<'a, Q> {
@@ -842,6 +843,7 @@ impl<'a, Q: DeriveQuery> AutoDeriveCtx<'a, Q> {
         Self {
             query,
             visited: HashSet::new(),
+            clone_dependencies: HashMap::new(),
         }
     }
 
@@ -1068,6 +1070,97 @@ fn clone_receiver_subst(method: &FnDecl, ty: &TypeRef) -> Option<HashMap<String,
         unify_type(&clone_receiver_shape(ret), &ty, &names, &mut subst).ok()?;
     }
     Some(subst)
+}
+
+// Return the type parameters which the synthesized body actually clones.
+// In particular, a phantom parameter does not introduce a dependency. A
+// declaration is removed from the active path before following the actual
+// arguments, so finite nesting like Wrap[Wrap[int]] is not a cycle.
+fn clone_parameter_dependencies<Q: DeriveQuery>(
+    ctx: &mut AutoDeriveCtx<'_, Q>,
+    decl: &TypeDecl,
+) -> Result<HashSet<String>, DeriveError> {
+    let key = (decl.span.file_id, decl.name.clone());
+    if let Some(used) = ctx.clone_dependencies.get(&key) {
+        return Ok(used.clone());
+    }
+    let mut used = HashSet::new();
+    if let Some(fields) = iter_fields(decl) {
+        for field in &fields {
+            collect_clone_dependencies(ctx, &field.ty, &decl.generics, &mut used)?;
+        }
+    } else if let Some(variants) = iter_sum_variants(decl) {
+        for variant in variants {
+            match &variant.kind {
+                SumVariantKind::Unit => {}
+                SumVariantKind::Tuple(types) => {
+                    for ty in types {
+                        collect_clone_dependencies(ctx, ty, &decl.generics, &mut used)?;
+                    }
+                }
+                SumVariantKind::Record(fields) => {
+                    for field in fields {
+                        collect_clone_dependencies(ctx, &field.ty, &decl.generics, &mut used)?;
+                    }
+                }
+            }
+        }
+    }
+    ctx.clone_dependencies.insert(key, used.clone());
+    Ok(used)
+}
+
+fn collect_clone_dependencies<Q: DeriveQuery>(
+    ctx: &mut AutoDeriveCtx<'_, Q>,
+    ty: &TypeRef,
+    params: &[GenericParam],
+    used: &mut HashSet<String>,
+) -> Result<(), DeriveError> {
+    match ty.strip_modifiers() {
+        TypeRef::Named { path, generics, .. } => {
+            let Some(name) = path.last() else { return Ok(()); };
+            if path.len() == 1 && generics.is_empty() && params.iter().any(|p| p.name == *name) {
+                used.insert(name.clone());
+                return Ok(());
+            }
+            if !ctx.query.explicit_clone_methods(name).is_empty() {
+                // In D230 the standard collection implementations clone their
+                // elements. Explicit user implementations end the synthesis
+                // walk and can provide a finite copy of a recursive type.
+                if matches!(name.as_str(), "Vec" | "Set" | "HashMap") {
+                    for arg in generics {
+                        collect_clone_dependencies(ctx, arg, params, used)?;
+                    }
+                }
+                return Ok(());
+            }
+            let Some(target) = ctx.query.lookup_type(name) else { return Ok(()); };
+            if !target.impl_protocols.iter().any(|proto| proto == CLONE) {
+                return Ok(());
+            }
+            if !ctx.mark_visiting(name, CLONE) {
+                return Err(DeriveError::Cycle { type_name: name.clone(), protocol: CLONE.to_string() });
+            }
+            let dependencies = clone_parameter_dependencies(ctx, target);
+            ctx.unmark_visiting(name, CLONE);
+            let dependencies = dependencies?;
+            for (param, arg) in target.generics.iter().zip(generics) {
+                if dependencies.contains(&param.name) {
+                    collect_clone_dependencies(ctx, arg, params, used)?;
+                }
+            }
+        }
+        TypeRef::Array(elem, _) | TypeRef::FixedArray(_, elem, _) => {
+            collect_clone_dependencies(ctx, elem, params, used)?;
+        }
+        TypeRef::Tuple(elems, _) => {
+            for elem in elems {
+                collect_clone_dependencies(ctx, elem, params, used)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Top-level synthesizer entry point — выбирает per-protocol synthesizer.
@@ -1588,9 +1681,10 @@ fn synth_hash_record_body(fields: &[DerivedField]) -> Expr {
 /// Sum-type → V1: returns @ itself (shallow copy для unit variants);
 /// rich clone — followup.
 pub fn synthesize_clone<Q: DeriveQuery>(
-    _ctx: &mut AutoDeriveCtx<'_, Q>,
+    ctx: &mut AutoDeriveCtx<'_, Q>,
     type_decl: &TypeDecl,
 ) -> Result<FnDecl, DeriveError> {
+    clone_parameter_dependencies(ctx, type_decl)?;
     let body_expr = if let Some(fields) = iter_fields(type_decl) {
         if matches!(type_decl.kind, TypeDeclKind::NamedTuple(_)) {
             synth_clone_named_tuple_body(&type_decl.name, &fields)

@@ -1,0 +1,22 @@
+// EXPECT_STDOUT 1 1 9 1
+module standalone.d230_clone_derived_diamond
+
+#impl(Clone)
+type Leaf { mut n int }
+
+#impl(Clone)
+type Left { mut child Leaf }
+
+#impl(Clone)
+type Right { mut child Leaf }
+
+#impl(Clone)
+type Root { mut left Left, mut right Right }
+
+fn main() Io -> () {
+    ro leaf = Leaf{ n: 1 }
+    ro a = Root{ left: Left{ child: leaf }, right: Right{ child: leaf } }
+    mut b = a.clone()
+    b.left.child.n = 9
+    print("${a.left.child.n} ${a.right.child.n} ${b.left.child.n} ${b.right.child.n}")
+}

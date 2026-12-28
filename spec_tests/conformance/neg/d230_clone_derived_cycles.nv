@@ -1,0 +1,23 @@
+// EXPECT_COMPILE_ERROR E_AUTO_DERIVE_CYCLE
+module neg.d230_clone_derived_cycles
+
+#impl(Clone)
+type Direct { mut children []Direct } // nova:expect E_AUTO_DERIVE_CYCLE
+
+#impl(Clone)
+type Left { mut right Right } // nova:expect E_AUTO_DERIVE_CYCLE
+
+#impl(Clone)
+type Right { mut left Left } // nova:expect E_AUTO_DERIVE_CYCLE
+
+#impl(Clone)
+type ViaVec { mut children Vec[ViaVec] } // nova:expect E_AUTO_DERIVE_CYCLE
+
+#impl(Clone)
+type Wrap[T Clone] { mut item T }
+
+#impl(Clone)
+type ViaWrap { mut item Wrap[ViaWrap] } // nova:expect E_AUTO_DERIVE_CYCLE
+
+#impl(Clone)
+type Bare { mut next Bare } // nova:expect E_AUTO_DERIVE_CYCLE

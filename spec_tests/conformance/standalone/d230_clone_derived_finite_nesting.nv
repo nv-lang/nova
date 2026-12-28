@@ -1,0 +1,32 @@
+// EXPECT_STDOUT 1 9 2 8
+module standalone.d230_clone_derived_finite_nesting
+
+#impl(Clone)
+type Card { mut n int }
+
+#impl(Clone)
+type Wrap[T Clone] { mut item T }
+
+#impl(Clone)
+type Root { mut item Wrap[Wrap[Card]] }
+
+#impl(Clone)
+type Node { mut children []Node }
+
+fn Node @clone() -> Self => { children: [] }
+
+#impl(Clone)
+type Tree { mut node Node, mut stamp Card }
+
+fn main() Io -> () {
+    ro inner Wrap[Card] = { item: Card{ n: 1 } }
+    ro outer Wrap[Wrap[Card]] = { item: inner }
+    ro a = Root{ item: outer }
+    mut b = a.clone()
+    b.item.item.item.n = 9
+
+    ro t = Tree{ node: Node{ children: [] }, stamp: Card{ n: 2 } }
+    mut c = t.clone()
+    c.stamp.n = 8
+    print("${a.item.item.item.n} ${b.item.item.item.n} ${t.stamp.n} ${c.stamp.n}")
+}
