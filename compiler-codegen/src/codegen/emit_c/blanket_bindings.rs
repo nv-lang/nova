@@ -1,19 +1,86 @@
 //! Receiver-bound substitutions and specialization of blanket method calls.
 
 use super::{impl_spec_base_name, CEmitter};
-use crate::ast::{CallArg, Expr, ExprId, FnDecl, GenericOrigin, TypeRef};
+use crate::ast::{CallArg, Expr, ExprId, FnDecl, GenericOrigin, ReceiverKind, TypeRef};
+use crate::types::ResolvedType;
 
 impl CEmitter {
+    /// Honor the checked declaration for a direct call, or the checked
+    /// protocol witness when a generic body materializes its receiver.
+    pub(super) fn emit_checked_blanket_call(
+        &mut self, obj: &Expr, name: &str, args: &[CallArg], id: ExprId,
+    ) -> Result<Option<String>, String> {
+        let chosen = self.resolved_callees.get(&id)
+            .and_then(|span| self.mono_method_decls_by_span.get(span))
+            .filter(|f| f.receiver.as_ref().is_some_and(|r| r.kind == ReceiverKind::Instance
+                && f.generics.iter().any(|g| g.name == r.type_name)));
+        let recv_ty = self.recv_c_type_materialized(obj).unwrap_or_default();
+        let witness = if chosen.is_none() {
+            self.materialized_blanket_witness(obj, name)
+        } else {
+            None
+        };
+        let decl = chosen.or_else(|| witness
+            .and_then(|w| self.mono_method_decls_by_span.get(&w.declaration)));
+        let Some(f) = decl.cloned() else { return Ok(None) };
+        let Some(receiver) = f.receiver.as_ref() else { return Ok(None) };
+        let extra = witness.map(|w| {
+            w.bindings.iter().filter(|(slot, _)| *slot != &receiver.type_name && *slot != "Self")
+                .map(|(name, ty)| self.type_ref_to_c(ty).map(|c| (name.clone(), c)))
+                .collect::<Result<Vec<_>, _>>()
+        }).transpose()?.unwrap_or_default();
+        self.emit_blanket_instance_with_bindings(&f, &receiver.type_name, obj, &recv_ty, args, id, extra)
+    }
+
+    fn materialized_blanket_witness(
+        &self, obj: &Expr, method: &str,
+    ) -> Option<&crate::types::BlanketBoundWitness> {
+        let witnesses = self.blanket_bound_witnesses.get(method)?;
+        let runtime = self.resolved_types.get(&obj.id)?;
+        let param = match runtime {
+            ResolvedType::TypeParam(name) => name,
+            ResolvedType::Named { name, args, .. } if args.is_empty() => name,
+            _ => return None,
+        };
+        let bounds = &self.current_fn_generics.iter().find(|g| &g.name == param)?.bounds;
+        let concrete = self.current_type_subst.get(param)?;
+        let mut applicable = witnesses.iter().filter(|w| bounds.iter().any(|bound| {
+            matches!(bound, TypeRef::Named { path, .. }
+                if path.last().is_some_and(|p| p == &w.protocol))
+        }) && (
+            &w.receiver == concrete || matches!(concrete, ResolvedType::Raw(c)
+                if self.resolved_type_to_c(&w.receiver).ok().as_ref() == Some(c)
+                    && match &w.receiver {
+                        ResolvedType::Named { name, .. } => !self.type_aliases.contains_key(name),
+                        _ => true,
+                    })
+        ));
+        let first = applicable.next()?;
+        applicable.all(|other| other.declaration == first.declaration).then_some(first)
+    }
+
     /// Share the receiver ABI for both checked and inferred blanket calls.
     pub(super) fn emit_blanket_instance(
         &mut self, f: &FnDecl, key: &str, obj: &Expr, obj_ty: &str, args: &[CallArg], id: ExprId,
+    ) -> Result<Option<String>, String> {
+        self.emit_blanket_instance_with_bindings(f, key, obj, obj_ty, args, id, Vec::new())
+    }
+
+    fn emit_blanket_instance_with_bindings(
+        &mut self, f: &FnDecl, key: &str, obj: &Expr, obj_ty: &str, args: &[CallArg], id: ExprId,
+        extra: Vec<(String, String)>,
     ) -> Result<Option<String>, String> {
         let concrete = obj_ty.trim_end_matches('*').trim();
         if concrete.is_empty() || concrete == "void" { return Ok(None); }
         let Some(recv) = &f.receiver else { return Ok(None) };
         // #2553: strip the pointer only in the symbol, never in the binding.
         let mut subst = vec![(key.to_string(), obj_ty.to_string())];
-        subst.extend(self.blanket_bound_elem_bindings(f, key, obj_ty, id));
+        subst.extend(extra);
+        for (name, ty) in self.blanket_bound_elem_bindings(f, key, obj_ty, id) {
+            if !subst.iter().any(|(slot, _)| slot == &name) {
+                subst.push((name, ty));
+            }
+        }
         let name = self.specialize_blanket_inputs(f, args, &mut subst, concrete, &f.name, id)?;
         self.register_mono_method_instance(f, subst, &name, key);
         let mut value = self.emit_expr(obj)?;

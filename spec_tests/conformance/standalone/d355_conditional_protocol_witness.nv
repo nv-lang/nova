@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d355_conditional_protocol_witness
+
+type Source protocol { @payload() -> int }
+type Render protocol { consume @render() -> int }
+type Widget value { ro n int }
+type Failure value { ro n int }
+
+#impl(Source)
+fn Widget @payload() -> int => @n
+#impl(Source)
+fn int @payload() -> int => @
+
+#impl(Source)
+fn str @payload() -> int => 91
+
+#impl(Render)
+fn str consume @render() -> int => 90
+
+#impl(Render)
+fn Failure consume @render() -> int => @n
+
+#impl(Render)
+fn Result[T Render, E Render] consume @render() -> int {
+    match @ { Ok(v) => v.render(), Err(e) => e.render() }
+}
+
+#impl(Render)
+fn gen[Source] consume @render() -> int => @payload()
+
+fn widget() -> Result[Widget, Failure] => Ok(Widget { n: 17 })
+fn count() -> Result[int, Failure] => Ok(42)
+fn text() -> Result[str, Failure] => Ok("text")
+fn explicit() -> Result[Failure, Failure] => Ok(Failure { n: 23 })
+
+test "direct and nested blanket protocol" {
+    assert(Widget { n: 13 }.render() == 13)
+    assert(12.render() == 12)
+    assert("text".render() == 90)
+    assert(text().render() == 90)
+    assert(explicit().render() == 23)
+    assert(widget().render() == 17)
+    assert(count().render() == 42)
+}
+
+type RenderReverse protocol { consume @render_reverse() -> int }
+
+#impl(RenderReverse)
+fn gen[Source] consume @render_reverse() -> int => @payload()
+
+#impl(RenderReverse)
+fn str consume @render_reverse() -> int => 90
+
+#impl(RenderReverse)
+fn Failure consume @render_reverse() -> int => @n
+
+#impl(RenderReverse)
+fn Result[T RenderReverse, E RenderReverse] consume @render_reverse() -> int {
+    match @ { Ok(v) => v.render_reverse(), Err(e) => e.render_reverse() }
+}
+
+test "blanket declared before Result is selected by receiver" {
+    assert(Widget { n: 13 }.render_reverse() == 13)
+    assert(12.render_reverse() == 12)
+    assert("text".render_reverse() == 90)
+    assert(text().render_reverse() == 90)
+    assert(widget().render_reverse() == 17)
+    assert(count().render_reverse() == 42)
+}

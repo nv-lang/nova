@@ -1045,6 +1045,15 @@ pub struct TupleBoundWitness {
     pub declaration: Span,
 }
 
+/// A visible D355 implementation chosen for a concrete protocol receiver.
+#[derive(Debug, Clone)]
+pub struct BlanketBoundWitness {
+    pub receiver: ResolvedType,
+    pub protocol: String,
+    pub declaration: Span,
+    pub bindings: HashMap<String, TypeRef>,
+}
+
 #[derive(Debug, Default)]
 pub struct ModuleEnv {
     /// D515. Representation templates keyed by declaration, never by name.
@@ -1170,6 +1179,7 @@ pub struct ModuleEnv {
     pub static_bound_calls: HashMap<ExprId, StaticBoundCall>,
     pub static_bound_witnesses: HashMap<Span, Vec<StaticBoundWitness>>,
     pub tuple_bound_witnesses: HashMap<String, Vec<TupleBoundWitness>>,
+    pub blanket_bound_witnesses: HashMap<String, Vec<BlanketBoundWitness>>,
     /// Call-site argument indices that must disarm cleanup under D446.
     pub lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
     /// Resolved synchronous Mutex calls and the spans of their literal bodies.
@@ -2073,6 +2083,7 @@ fn check_module_impl(
     let mut method_witnesses = bound_ctx.method_witnesses.into_inner();
     let mut static_bound_witnesses = bound_ctx.static_bound_witnesses.into_inner();
     let mut tuple_bound_witnesses = bound_ctx.tuple_bound_witnesses.into_inner();
+    let mut blanket_bound_witnesses = bound_ctx.blanket_bound_witnesses.into_inner();
     let mut pending_bounds = bound_ctx.pending_bounds.into_inner();
     let early_method_bounds = bound_ctx.early_method_bounds.into_inner();
 
@@ -2285,6 +2296,9 @@ fn check_module_impl(
         }
         for (method, witnesses) in bound_ctx.tuple_bound_witnesses.into_inner() {
             tuple_bound_witnesses.entry(method).or_default().extend(witnesses);
+        }
+        for (method, witnesses) in bound_ctx.blanket_bound_witnesses.into_inner() {
+            blanket_bound_witnesses.entry(method).or_default().extend(witnesses);
         }
     }
     // Capability checks consume the rows of the successful bound witnesses
@@ -2662,6 +2676,7 @@ fn check_module_impl(
     env.static_bound_calls = type_check_ctx.static_bound_calls.take();
     env.static_bound_witnesses = static_bound_witnesses;
     env.tuple_bound_witnesses = tuple_bound_witnesses;
+    env.blanket_bound_witnesses = blanket_bound_witnesses;
     // Plan 196.5 Stage-A: lift the per-call subst-value channel out of the checker (mirrors
     // resolved_callees above). ADDITIVE — not read by codegen yet.
     env.node_substs = type_check_ctx.node_substs.take();
@@ -40257,6 +40272,7 @@ struct BoundCtx<'a, 'sig> {
     bound_effect_rows: std::cell::RefCell<BoundEffectRows>,
     gen_method_results: std::cell::RefCell<HashMap<ExprId, ResolvedType>>,
     gen_blankets: HashMap<String, Vec<&'a FnDecl>>,
+    active_blanket_proofs: std::cell::RefCell<HashSet<(Span, String)>>,
     pending_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
     /// Calls whose receiver was available to the early bound walk.
     early_method_bounds: std::cell::RefCell<HashSet<(crate::ast::ExprId, Span)>>,
@@ -40266,6 +40282,7 @@ struct BoundCtx<'a, 'sig> {
     method_witnesses: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
     static_bound_witnesses: std::cell::RefCell<HashMap<Span, Vec<StaticBoundWitness>>>,
     tuple_bound_witnesses: std::cell::RefCell<HashMap<String, Vec<TupleBoundWitness>>>,
+    blanket_bound_witnesses: std::cell::RefCell<HashMap<String, Vec<BlanketBoundWitness>>>,
     /// Plan 15 D53 strict: только protocol-kind типов. Effect-kind
     /// сюда не попадает — effects не разрешены как D72 bounds.
     ///
@@ -40680,7 +40697,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 }
             }
         }
-        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), early_method_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), tuple_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), rejected_trailing_slots: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, alias_names, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, active_blanket_proofs: Default::default(), pending_bounds: Default::default(), early_method_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), tuple_bound_witnesses: Default::default(), blanket_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), rejected_trailing_slots: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, alias_names, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -44287,6 +44304,73 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         })
     }
 
+    /// D72/D285: use a visible blanket as a structural witness only after
+    /// checking its substituted signature and proving all its premises.
+    fn blanket_method_satisfies(
+        &self, concrete: &TypeRef, req: &EffectMethod,
+        protocol_args: &HashMap<String, TypeRef>, bound_name: Option<&str>, span: Span,
+    ) -> bool {
+        if req.is_static {
+            return false;
+        }
+        let Some(methods) = self.gen_blankets.get(&req.name) else { return false };
+        let matching: Vec<_> = methods.iter().copied().filter_map(|method| {
+            let receiver = blanket_receiver_param(method)?;
+            if receiver.bounds.is_empty() || !self.sig.method_visible_at(method, span) {
+                return None;
+            }
+            let key = (method.span, render_type_ref(concrete));
+            if !self.active_blanket_proofs.borrow_mut().insert(key.clone()) {
+                return None;
+            }
+            let mut bindings = HashMap::from([
+                (receiver.name.clone(), concrete.clone()),
+                ("Self".into(), concrete.clone()),
+            ]);
+            let missing = Self::missing_bound_arguments(method, &bindings);
+            self.infer_bound_arguments(method, &mut bindings, &missing);
+            let mut required_args = protocol_args.clone();
+            required_args.insert("Self".into(), concrete.clone());
+            let required_effects = splice_row(&req.effects, &required_args);
+            let matches = missing.iter().all(|slot| bindings.contains_key(slot))
+                && structural_method_matches_with(method, req, concrete, &required_args, |actual, expected, _| {
+                    let actual = self.normalize_bound_type(&subst_typeref(actual, &bindings));
+                    let expected = self.normalize_bound_type(&subst_typeref(expected, &required_args));
+                    typeref_equal(&actual, &expected)
+                })
+                && splice_row(&method.effects, &bindings).iter().all(|actual| {
+                    required_effects.iter().any(|expected| typeref_equal(expected, actual))
+                })
+                && method.generics.iter().all(|param| {
+                    let mut errors = Vec::new();
+                    self.check_parameter_bounds(param, &bindings, &method.name, span, &mut errors);
+                    errors.is_empty()
+                });
+            self.active_blanket_proofs.borrow_mut().remove(&key);
+            matches.then_some((method, bindings))
+        }).collect();
+        let chosen = match matching.as_slice() {
+            [one] => Some(one),
+            _ => direct_blanket_candidate(&matching.iter().map(|(f, _)| *f).collect::<Vec<_>>())
+                .and_then(|span| matching.iter().find(|(method, _)| method.span == span)),
+        };
+        let Some((method, bindings)) = chosen else { return false };
+        if let Some(protocol) = bound_name {
+            let receiver = ResolvedType::from_type_ref(concrete);
+            let mut by_method = self.blanket_bound_witnesses.borrow_mut();
+            let witnesses = by_method.entry(req.name.clone()).or_default();
+            if !witnesses.iter().any(|w| w.declaration == method.span
+                && w.protocol == protocol && w.receiver == receiver)
+            {
+                witnesses.push(BlanketBoundWitness {
+                    receiver, protocol: protocol.to_string(), declaration: method.span,
+                    bindings: bindings.clone(),
+                });
+            }
+        }
+        true
+    }
+
     fn check_satisfaction(
         &self,
         concrete: &TypeRef,
@@ -44669,6 +44753,21 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     true
                 })
             };
+            let found = found || (
+                !concrete_methods.get(&req.name).is_some_and(|methods| {
+                    methods.iter().any(|f| {
+                        if !self.sig.method_visible_at(f, span) {
+                            return false;
+                        }
+                        let f = self.sig.declared_method(f);
+                        let Some(receiver) = &f.receiver else { return false };
+                        let mut inputs_only = req.clone();
+                        inputs_only.return_type = f.return_type.as_ref()
+                            .map(|ty| subst_typeref(ty, &build_recv_subst(receiver, concrete)));
+                        self.bound_method_matches(f, &inputs_only, concrete, protocol_args)
+                    })
+                }) && self.blanket_method_satisfies(concrete, req, protocol_args, bound_name, span)
+            );
             if !found {
                 // Plan 91.8a.2 part 2 (D183 amendment) + №384 (Plan p383-bounds,
                 // единый вход): default body fallback. A protocol method with a

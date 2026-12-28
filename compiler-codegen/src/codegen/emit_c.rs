@@ -1447,6 +1447,7 @@ pub struct CEmitter {
     static_bound_calls: HashMap<crate::ast::ExprId, crate::types::StaticBoundCall>,
     static_bound_witnesses: HashMap<Span, Vec<crate::types::StaticBoundWitness>>,
     tuple_bound_witnesses: HashMap<String, Vec<crate::types::TupleBoundWitness>>,
+    blanket_bound_witnesses: HashMap<String, Vec<crate::types::BlanketBoundWitness>>,
     // D172 also applies when the public sync method wraps a private raw extern.
     sync_methods: HashMap<crate::diag::Span, (String, crate::ast::SyncClass)>,
     /// D500 direct arguments proven by the type checker.
@@ -3255,6 +3256,7 @@ impl CEmitter {
             static_bound_calls: Default::default(),
             static_bound_witnesses: Default::default(),
             tuple_bound_witnesses: Default::default(),
+            blanket_bound_witnesses: Default::default(),
             sync_methods: HashMap::new(),
             lock_transfer_calls: HashMap::new(),
             lock_synchronous_callbacks: HashMap::new(),
@@ -4072,6 +4074,7 @@ impl CEmitter {
         self.static_bound_calls.clone_from(&env.static_bound_calls);
         self.static_bound_witnesses.clone_from(&env.static_bound_witnesses);
         self.tuple_bound_witnesses.clone_from(&env.tuple_bound_witnesses);
+        self.blanket_bound_witnesses.clone_from(&env.blanket_bound_witnesses);
     }
 
     pub fn set_lock_codegen_facts(
@@ -29497,9 +29500,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 .map(|p| (p.name.clone(), p.ty.clone()))
                 .collect(),
         );
-        // №2364: the `[T P]` bounds travel with the substitution.
-        let saved_fn_generics = std::mem::replace(
-            &mut self.current_fn_generics, fn_decl.generics.clone());
+        // A monomorphized receiver carries its own declared bounds in addition
+        // to the method's parameters.
+        let mut generics = fn_decl.generics.clone();
+        if let Some(receiver) = &fn_decl.receiver {
+            generics.extend(receiver.carrier_bounds.iter().cloned());
+        }
+        let saved_fn_generics = std::mem::replace(&mut self.current_fn_generics, generics);
         let saved_bound_locals = std::mem::take(&mut self.bound_typed_locals);
         // Plan 280 E3 (D468): the body rule's parameter for THIS instantiation.
         // Set AND restored here: the mono paths have their own entry, so without
@@ -50049,6 +50056,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
                 // D514: a tuple receiver is the most specific form; it answers before any blanket.
                 if let Some(call) = self.emit_tuple_receiver_call(obj, method, args, call_id)? { return Ok(call); }
+                if let Some(call) = self.emit_checked_blanket_call(obj, method, args, call_id)? {
+                    return Ok(call);
+                }
                 // Plan 164 Ф.3: protocol-aware blanket dispatch. Before falling into the single-key fallback (last-wins),
                 // check whether any bare-typevar blanket in mono_method_decls matches this
                 // call site better than the registered concrete type would.

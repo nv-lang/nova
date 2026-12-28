@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d355_conditional_protocol_witness_neg
+
+type Source protocol { @payload() -> int }
+type Render protocol { consume @render() -> int }
+type Missing value { ro n int }
+type WrongResult value { ro n int }
+type Ready value { ro n int }
+
+fn WrongResult @payload() -> int => @n
+fn Ready @payload() -> int => @n
+fn WrongResult consume @render() -> bool => true
+
+#impl(Render)
+fn Result[T Render, E Render] consume @render() -> int {
+    match @ { Ok(v) => v.render(), Err(e) => e.render() }
+}
+
+#impl(Render)
+fn gen[Source] consume @render() -> int => @payload()
+
+type WrongShape protocol { consume @shape() -> int }
+fn gen[Source] consume @shape() -> bool => true
+fn require_shape[T WrongShape](_value T) -> int => 0
+
+type PureShape protocol { consume @effectful_shape() -> int }
+fn gen[Source] consume @effectful_shape() Io -> int => 0
+fn require_pure[T PureShape](_value T) -> int => 0
+
+type CycleFirst protocol { @first_cycle() -> int }
+type CycleSecond protocol { @second_cycle() -> int }
+fn gen[CycleSecond] @first_cycle() -> int => 1
+fn gen[CycleFirst] @second_cycle() -> int => 2
+fn require_first[T CycleFirst](_value T) -> int => 0
+
+fn unsatisfied() -> Result[Missing, Ready] => Ok(Missing { n: 1 })
+fn shadowed() -> Result[WrongResult, Ready] => Ok(WrongResult { n: 1 })
+
+fn rejected() {
+    // nova:expect E_BOUND_NOT_SATISFIED -- The blanket requires Source.
+    ro _ = unsatisfied().render()
+    // nova:expect E_BOUND_NOT_SATISFIED -- The applicable concrete method returns bool.
+    ro _ = shadowed().render()
+    // nova:expect E_BOUND_NOT_SATISFIED -- The blanket has an incompatible result.
+    ro _ = require_shape(Ready { n: 1 })
+    // nova:expect E_BOUND_NOT_SATISFIED -- The blanket requires an undeclared effect.
+    ro _ = require_pure(Ready { n: 1 })
+    // nova:expect E_BOUND_NOT_SATISFIED -- A cycle cannot establish either premise.
+    ro _ = require_first(Ready { n: 1 })
+}
