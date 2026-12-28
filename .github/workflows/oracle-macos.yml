@@ -114,6 +114,8 @@ jobs:
             test "$("$bin")" = 'Hello, Nova!'
           done
       - name: Exercise fibers, GC, channels, deadlines, TCP and files
+        env:
+          NOVA_MULTI_TU_LTO: full
         run: |
           set -euo pipefail
           cases=(

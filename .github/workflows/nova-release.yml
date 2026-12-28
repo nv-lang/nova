@@ -42,6 +42,8 @@ jobs:
       # Hard gate: every fixture must pass. `--timeout 150` bounds one
       # fixture; on a defect a run ends by TIMEOUT and the step is red.
       - name: Release-mode fixtures (registry 221.1 No.691)
+        env:
+          NOVA_MULTI_TU_LTO: full
         run: |
           for f in nvchan_select_cancel mutex_cancel_mask_handoff \
                    m_net2stream_split_close_refcount_uaf nvchan_select_pool \
