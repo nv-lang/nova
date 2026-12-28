@@ -12,8 +12,9 @@ type PilotOutput value {
 }
 
 /// Direct argv only. An interrupted child can never report success.
-fn pilot_capture(program str, argv []str) Os -> PilotOutput {
+fn pilot_capture(program str, argv []str, cwd str = "") Os -> PilotOutput {
     mut cmd = Command.new(program)
+    if cwd != "" { cmd.dir(delivery_path(cwd)) }
     for arg in argv { cmd.arg(arg) }
     with Proc = real_proc() {
         match cmd.output() {

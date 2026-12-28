@@ -375,7 +375,7 @@ fn pilot_freeze(plan str, frozen str, base str) Fs Os Io -> int {
         }
     }
     for path in reserved { validate(!paths.contains(path),path) }
-    if !present("${plan}/history") && !present("${plan}/1.patch") && !present("${plan}/verify-only") {
+    if (env("PILOT_INDEPENDENT") ?? "") == "" && !present("${plan}/history") && !present("${plan}/1.patch") && !present("${plan}/verify-only") {
         pilot_reserves(frozen, base, count, paths, reserved)
     }
     count
@@ -412,6 +412,19 @@ fn pilot_cycle(a []str) Fs Os Io -> int {
     pilot_env("PILOT_PARENT_LOG",log)
     ro frozen = "${root}/plan"
     ro count = pilot_freeze(plan,frozen,base)
+    ro queue_key = env("PILOT_INDEPENDENT") ?? ""
+    if queue_key != "" {
+        validate(independent_key(batch) == queue_key && count == 1 && base == one_line("${batch}/base") &&
+            !worker_exists("${plan}/history") && !worker_exists("${plan}/verify-only") && !worker_exists("${plan}/1.reserve"), "independent plan")
+        ro owner = parent.strip_suffix("/independent") ?? ""
+        validate(owner != "" && batch == "${parent}/${queue_key}" && base == one_line("${owner}/base") &&
+            !worker_exists("${owner}/stop") && !worker_exists("${owner}/accepted"), "queue owner")
+        for f in ["1.task","1.paths","1.check","accept"] {
+            validate(source("${frozen}/${f}") == source("${plan}/${f}"),"queue input changed")
+        }
+        log = "${owner}/operator.log"
+        pilot_env("PILOT_PARENT_LOG",log)
+    }
     pilot_env("PILOT_COUNT","${count}")
     ro architecture = env("PILOT_ARCHITECTURE") ?? ""
     ro verify = present("${plan}/verify-only")

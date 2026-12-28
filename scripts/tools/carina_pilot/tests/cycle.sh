@@ -75,6 +75,15 @@ set -euo pipefail
 [[ $1 == thread ]]
 cmd=$2
 shift 2
+if [[ $CASE == backlog ]]; then unset state; fi
+if [[ $CASE == backlog && ${1:-} == thr_testparent ]]; then
+    case $cmd in
+        show)
+            if [[ -s $selected/run/decision ]]; then touch "$previous/stop"; fi
+            echo '{"thread":{"status":"active","projectId":"proj_test"}}'; exit 0 ;;
+        output) echo busy; exit 0 ;;
+    esac
+fi
 if [[ $CASE == architecture && ${1:-} == thr_testparent ]]; then
     case $cmd in
         show)
@@ -264,6 +273,49 @@ run_case() {
     git diff --quiet HEAD
     echo "PASS $CASE"
 }
+if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
+    export CASE=backlog previous=$sandbox/managed.abcdefgh thread=thr_testparent
+    session=$sandbox/series.abcdefgh
+    mkdir -p "$session" "$previous/run/plan" "$previous/plan"
+    echo "$session" > "$sandbox/$thread.series"
+    echo "$previous" > "$session/current"
+    echo "$thread" > "$session/owner"
+    echo "$PWD" > "$session/repository"
+    echo "$session" > "$previous/sent"
+    echo "$thread" > "$previous/focus.owner"
+    git rev-parse HEAD > "$previous/base"
+    cp "$previous/base" "$previous/run/base"
+    printf 'next\tReviewBlocked\n' > "$previous/run/decision"
+    echo b > "$previous/run/plan/1.paths"
+    echo L113 > "$previous/plan/focus"
+    echo L113 > ../plan/focus
+    cp ../plan/1.check ../plan/accept
+    "$pilot" --delivery Queue "$previous" "$sandbox/plan"
+    export selected=$(echo "$previous"/independent/*)
+    echo b > ../plan/1.paths
+    "$pilot" --delivery Queue "$previous" "$sandbox/plan"
+    echo conflict > ../plan/1.task
+    echo a > ../plan/1.paths
+    "$pilot" --delivery Queue "$previous" "$sandbox/plan"
+    for job in "$previous"/independent/*; do
+        if grep -qx conflict "$job/plan/1.task"; then echo altered >> "$job/plan/1.task"; fi
+    done
+    timeout 35 flock -n -E 73 "$sandbox/managed.lock" "$pilot" --observe "$thread" "$sandbox" "$pilot" > "$sandbox/backlog.log"
+    grep -Fxq $'next\tReadyForIntegrator' "$selected/run/decision"
+    grep -Fxq $'next\tReviewBlocked' "$previous/run/decision"
+    test ! -e "$previous/accepted"
+    test "$(find "$previous/independent" -name claim | wc -l)" = 1
+    test "$(wc -l < "$selected/run/archives")" = 2
+    grep -q 'Oracle используй только' "$selected/run/wave-1/task-1/try-1/author.prompt"
+    grep -q "author thr_" "$previous/operator.log"
+    # A missing outcome after admission must not issue a second author.
+    mv "$selected/run" "$selected/interrupted"
+    mv "$previous/stop" "$previous/stopped"
+    previous="$previous" PILOT_JOB="${selected##*/}" "$pilot" --delivery Independent
+    test ! -e "$selected/run"
+    echo 'PASS independent work during blocked review'
+    exit 0
+fi
 if [[ -n ${PILOT_TEST_EXECUTOR:-} ]]; then
     export PILOT_EXECUTOR_CLI=$(realpath "$PILOT_TEST_EXECUTOR")
     test -x "$PILOT_EXECUTOR_CLI"

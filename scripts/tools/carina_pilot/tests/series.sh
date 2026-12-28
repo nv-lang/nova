@@ -110,6 +110,21 @@ check "$(write_facts 226 "")\ninput/decision\tNoDelta" "$out/runner" "" 2
 check "$(write_facts 226 "")\ninput/missing\tnew.nv" "$out/runner" Wait 0
 grep -q "new.nv" stdout || fail "missing path"
 echo "PASS blocked outcomes, missing and contradictory evidence"
+queued=$(write_facts 98 '' | grep -Ev '^(receipt|advanced|ancestor|covered|input/decision)')
+queued+=$'\ncovered\t0\ninput/source\tgit\ninput/independent\tready'
+for outcome in ReviewBlocked Refused Replan ReviewExhausted NoDelta TransportFailure BatchExhausted VerificationFailed; do
+    check "$queued\ninput/decision\t$outcome" "$out/runner" Independent 0
+done
+held="$queued\ninput/decision\tReviewBlocked"
+check "$held\ninput/review\tarchitecture" "$out/runner" Independent 0
+check "$queued\ninput/decision\tReplan\ninput/review\tarchitecture" "$out/runner" ResumeReview 0
+check "$(printf '%b' "$held" | sed 's/^idle.*/idle\t0/')" "$out/runner" Independent 0
+check "$(printf '%b' "$held" | sed 's/^stop.*/stop\t1/')" "$out/runner" Stop 0
+check "$(printf '%b' "$held" | sed 's/^once.*/once\t1/')" "$out/runner" Finish 0
+check "$held\ninput/accepted\tinvalid" "$out/runner" Wait 0
+check "$queued\ninput/decision\tUnknown" "$out/runner" Wait 0
+check "$queued\ninput/decision\tReadyForIntegrator" "$out/runner" Wait 0
+echo 'PASS independent queue, explicit stop and acceptance isolation'
 # A broken outcome guard would release a rejected cycle despite the receipt.
 cp machine exact
 sed -i '/^| decision != ""/d' machine
