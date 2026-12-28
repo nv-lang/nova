@@ -7369,6 +7369,7 @@ impl<'a> TypeCheckCtx<'a> {
             // с тем же именем.
             let already = entry.iter().any(|f| {
                 f.compiler_generated && f.name == fd_ref.name
+                    && (f.name != "clone" || f.span.file_id == fd_ref.span.file_id)
             });
             if !already {
                 entry.push(fd_ref);

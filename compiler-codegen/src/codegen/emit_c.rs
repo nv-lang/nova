@@ -47605,8 +47605,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         || (obj_ty.starts_with("NovaValue_") && !obj_ty.ends_with('*')))
                 {
                     let recv_nova = Self::debt_nova_type_name_from_c(&obj_ty);
-                    let has_user_clone = self.all_methods
-                        .contains(&(recv_nova.clone(), "clone".to_string()));
+                    let key = (self.recv_key_from_c(&obj_ty), method.to_string());
+                    let has_user_clone = if self.colliding_type_names.contains(&key.0) {
+                        // This bucket is keyed by the short name. Only a
+                        // method of the actual C receiver can displace the
+                        // identity fallback, just as in dispatch below.
+                        self.method_overloads.get(&key).is_some_and(|methods| {
+                            methods.iter().any(|sig| {
+                                sig.is_instance && self.nominal_method_matches_receiver(sig, &key.0, &obj_ty)
+                            })
+                        })
+                    } else {
+                        self.all_methods.contains(&(recv_nova.clone(), key.1))
+                    };
                     // Skip mono'd generic-instance receivers (Vec/HashMap/Set/…):
                     // they carry their own `@clone` via generic_type_methods and
                     // must fall through to the generic-method dispatch below.
@@ -48499,23 +48510,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             let candidates: Vec<MethodSig> = overloads.into_iter()
                                 .filter(|s| s.is_instance == want_instance)
                                 .collect();
-                            // №2494: a receiver type declared in two modules keeps
-                            // the candidates defined on THAT declaration -- the
-                            // receiver's C type carries the module, the candidate's
-                            // symbol carries its own. An unqualified receiver C
-                            // type, or no candidate under it, keeps the list as was.
+                            // D381: select the methods of the receiver's
+                            // declaration before considering its overloads.
                             let candidates = if want_instance
                                 && self.colliding_type_names.contains(rt.as_str())
-                                && obj_ty.starts_with("Nova_")
+                                && (obj_ty.starts_with("Nova_") || obj_ty.starts_with("NovaValue_"))
                             {
-                                let base = obj_ty.trim_start_matches("Nova_").trim_end_matches('*').to_string();
-                                let prefix = format!("Nova_{base}_");
-                                let mine: Vec<MethodSig> = candidates
-                                    .iter()
-                                    .filter(|s| s.c_name.starts_with(&prefix))
+                                let mine: Vec<MethodSig> = candidates.iter()
+                                    .filter(|s| self.nominal_method_matches_receiver(s, &rt, &obj_ty))
                                     .cloned()
                                     .collect();
-                                if mine.is_empty() { candidates } else { mine }
+                                if mine.is_empty() && method != "clone" { candidates } else { mine }
                             } else {
                                 candidates
                             };
@@ -62798,6 +62803,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         } else {
             checker_sum.to_string()
         }
+    }
+
+    /// Match the definition's D381 base against the receiver representation.
+    /// The bucket name alone is shared by all modules declaring this type.
+    fn nominal_method_matches_receiver(&self, sig: &MethodSig, name: &str, receiver_c: &str) -> bool {
+        sig.fn_span.is_some_and(|at| {
+            self.def_type_base(name, at.file_id) == Self::debt_strip_recv_c_prefix(receiver_c)
+        })
     }
 
     fn recv_key_from_c(&self, obj_ty: &str) -> String {

@@ -1,0 +1,9 @@
+module d230_nominal_clone.left
+
+export type Card { mut n int, tag u8 }
+fn Card @clone() -> Self => { @n, @tag }
+
+#impl(Clone)
+export type Pocket { mut card Card }
+
+export fn make_left(n int) -> Pocket => { card: Card{ n, tag: 17 } }

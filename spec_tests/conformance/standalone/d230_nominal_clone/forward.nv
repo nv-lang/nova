@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 1 9 2 8
+module d230_nominal_clone.forward
+
+import d230_nominal_clone.left
+import d230_nominal_clone.right
+
+#impl(Clone)
+type Shelf { mut first left.Pocket, mut second right.PocketRight }
+
+#impl(Clone)
+type Root { mut shelf Shelf }
+
+fn main() Io -> () {
+    ro a = Root{ shelf: Shelf{ first: left.make_left(1), second: right.make_right(2) } }
+    mut b = a.clone()
+    assert(b.shelf.first.card.tag == 17)
+    assert(b.shelf.second.card.label == "right")
+    b.shelf.first.card.n = 9
+    b.shelf.second.card.n = 8
+    print("${a.shelf.first.card.n} ${b.shelf.first.card.n} ${a.shelf.second.card.n} ${b.shelf.second.card.n}")
+}

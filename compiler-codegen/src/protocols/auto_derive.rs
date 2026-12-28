@@ -868,10 +868,10 @@ pub trait DeriveQuery {
 pub struct AutoDeriveCtx<'a, Q: DeriveQuery> {
     /// Backend query interface (TypeCheckCtx wrapper в production).
     pub query: &'a Q,
-    /// Visited pairs (type, protocol) — для cycle detection.
+    /// Active type declarations and protocols for cycle detection.
     /// Synthesizer вызывает `mark_visiting` перед рекурсией; duplicate
     /// возвращает false → cycle.
-    visited: HashSet<(String, String)>,
+    visited: HashSet<(crate::diag::FileId, String, String)>,
     clone_dependencies: HashMap<(crate::diag::FileId, String), HashSet<String>>,
 }
 
@@ -886,17 +886,17 @@ impl<'a, Q: DeriveQuery> AutoDeriveCtx<'a, Q> {
 
     /// Push (type, protocol) в visited set. Returns false if already visited
     /// (cycle detected).
-    pub fn mark_visiting(&mut self, type_name: &str, protocol: &str) -> bool {
-        self.visited.insert((type_name.to_string(), protocol.to_string()))
+    pub fn mark_visiting(&mut self, file_id: crate::diag::FileId, type_name: &str, protocol: &str) -> bool {
+        self.visited.insert((file_id, type_name.to_string(), protocol.to_string()))
     }
 
-    pub fn unmark_visiting(&mut self, type_name: &str, protocol: &str) {
-        self.visited.remove(&(type_name.to_string(), protocol.to_string()));
+    pub fn unmark_visiting(&mut self, file_id: crate::diag::FileId, type_name: &str, protocol: &str) {
+        self.visited.remove(&(file_id, type_name.to_string(), protocol.to_string()));
     }
 
     /// True если type+protocol уже в visited.
-    pub fn is_visiting(&self, type_name: &str, protocol: &str) -> bool {
-        self.visited.contains(&(type_name.to_string(), protocol.to_string()))
+    pub fn is_visiting(&self, file_id: crate::diag::FileId, type_name: &str, protocol: &str) -> bool {
+        self.visited.contains(&(file_id, type_name.to_string(), protocol.to_string()))
     }
 }
 
@@ -1286,11 +1286,11 @@ fn collect_expanded_clone_dependencies<Q: DeriveQuery>(
             if !target.impl_protocols.iter().any(|proto| proto == CLONE) {
                 return Ok(());
             }
-            if !ctx.mark_visiting(name, CLONE) {
+            if !ctx.mark_visiting(target.span.file_id, name, CLONE) {
                 return Err(DeriveError::Cycle { type_name: name.clone(), protocol: CLONE.to_string() });
             }
             let dependencies = clone_parameter_dependencies(ctx, target);
-            ctx.unmark_visiting(name, CLONE);
+            ctx.unmark_visiting(target.span.file_id, name, CLONE);
             let dependencies = dependencies?;
             for (param, arg) in target.generics.iter().zip(generics) {
                 if dependencies.contains(&param.name) {
@@ -1334,7 +1334,7 @@ pub fn synthesize_method<Q: DeriveQuery>(
     }
 
     // Cycle detection — попытка пометить visit'инг.
-    if !ctx.mark_visiting(&type_decl.name, protocol) {
+    if !ctx.mark_visiting(type_decl.span.file_id, &type_decl.name, protocol) {
         return Err(DeriveError::Cycle {
             type_name: type_decl.name.clone(),
             protocol: protocol.to_string(),
@@ -1347,7 +1347,7 @@ pub fn synthesize_method<Q: DeriveQuery>(
     // Field eligibility check up-front.
     let result = synthesize_method_inner(ctx, type_decl, protocol, method_name);
 
-    ctx.unmark_visiting(&type_decl.name, protocol);
+    ctx.unmark_visiting(type_decl.span.file_id, &type_decl.name, protocol);
     result
 }
 
@@ -3968,19 +3968,32 @@ pub fn inject_synthesized_methods_filtered<F: Fn(&str) -> bool>(
     let mut synthesized: Vec<FnDecl> = Vec::new();
     // Dedup guard: avoid re-injecting if this pass somehow runs twice, or two
     // protocols map to the same method name (they don't today, but be safe).
-    let mut already_injected: HashSet<(String, String)> = HashSet::new();
+    let mut already_injected = HashSet::new();
 
-    // Iterate over a snapshot of type decls (query owns clones).
-    let mut type_decls: Vec<TypeDecl> = query.types.values().cloned().collect();
-    // Deterministic order — stable codegen output.
-    type_decls.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut type_decls: Vec<_> = query.types.values().collect();
+    let mut included: HashSet<_> = type_decls.iter()
+        .map(|td| (td.span.file_id, td.name.as_str()))
+        .collect();
+    // The short-name table only retains one view of a namesake. Clone
+    // synthesis must visit all of its declarations, including imported peers.
+    type_decls.extend(module.items.iter()
+        .chain(module.peer_files.iter().flat_map(|peer| &peer.items_here))
+        .filter_map(|item| match item {
+            Item::Type(td) if td.impl_protocols.iter().any(|p| p == CLONE)
+                && included.insert((td.span.file_id, td.name.as_str())) => Some(td),
+            _ => None,
+        }));
+    type_decls.sort_by(|a, b| a.name.cmp(&b.name).then(a.span.file_id.cmp(&b.span.file_id)));
 
-    for td in &type_decls {
+    for td in type_decls {
         if td.impl_protocols.is_empty() {
             continue;
         }
         for proto_name in &td.impl_protocols {
             if !is_builtin_protocol(proto_name) {
+                continue;
+            }
+            if proto_name != CLONE && query.types.get(&td.name).is_some_and(|legacy| legacy.span != td.span) {
                 continue;
             }
             if !accept(proto_name) {
@@ -3993,7 +4006,7 @@ pub fn inject_synthesized_methods_filtered<F: Fn(&str) -> bool>(
             if query.has_derivation_override(td, method_name) {
                 continue;
             }
-            let key = (td.name.clone(), method_name.to_string());
+            let key = (td.span.file_id, td.name.as_str(), method_name);
             if already_injected.contains(&key) {
                 continue;
             }
@@ -4575,11 +4588,11 @@ mod tests {
     fn t04_cycle_detection_marks_visited() {
         let q = MockQuery::new();
         let mut ctx = AutoDeriveCtx::new(&q);
-        assert!(ctx.mark_visiting("A", "Clone"));
-        assert!(!ctx.mark_visiting("A", "Clone")); // duplicate
-        assert!(ctx.is_visiting("A", "Clone"));
-        ctx.unmark_visiting("A", "Clone");
-        assert!(!ctx.is_visiting("A", "Clone"));
+        assert!(ctx.mark_visiting(crate::diag::MAIN_FILE_ID, "A", "Clone"));
+        assert!(!ctx.mark_visiting(crate::diag::MAIN_FILE_ID, "A", "Clone")); // duplicate
+        assert!(ctx.is_visiting(crate::diag::MAIN_FILE_ID, "A", "Clone"));
+        ctx.unmark_visiting(crate::diag::MAIN_FILE_ID, "A", "Clone");
+        assert!(!ctx.is_visiting(crate::diag::MAIN_FILE_ID, "A", "Clone"));
     }
 
     // ─── T05: cycle detection — cross-protocol independence ──────────
@@ -4587,11 +4600,11 @@ mod tests {
     fn t05_cycle_detection_protocols_independent() {
         let q = MockQuery::new();
         let mut ctx = AutoDeriveCtx::new(&q);
-        assert!(ctx.mark_visiting("A", "Clone"));
+        assert!(ctx.mark_visiting(crate::diag::MAIN_FILE_ID, "A", "Clone"));
         // Different protocol — should NOT collide.
-        assert!(ctx.mark_visiting("A", "Equal"));
-        assert!(ctx.is_visiting("A", "Clone"));
-        assert!(ctx.is_visiting("A", "Equal"));
+        assert!(ctx.mark_visiting(crate::diag::MAIN_FILE_ID, "A", "Equal"));
+        assert!(ctx.is_visiting(crate::diag::MAIN_FILE_ID, "A", "Clone"));
+        assert!(ctx.is_visiting(crate::diag::MAIN_FILE_ID, "A", "Equal"));
     }
 
     // ─── T06: field eligibility — primitive passes ───────────────────

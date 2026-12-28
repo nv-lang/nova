@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 3 7 4 6
+module d230_nominal_clone.reverse_imports
+
+import d230_nominal_clone.right as rhs
+import d230_nominal_clone.left as lhs
+
+#impl(Clone)
+type Bundle { mut second rhs.PocketRight, mut first lhs.Pocket }
+
+fn main() Io -> () {
+    mut a = Bundle{ second: rhs.make_right(4), first: lhs.make_left(3) }
+    mut b = a.clone()
+    mut direct = a.second.card.clone()
+    a.second.card.n = 5
+    b.second.card.n = 6
+    assert(direct.n == 4)
+    assert(direct.label == "right")
+    b.first.card.n = 7
+    a.second.card.n = 4
+    print("${a.first.card.n} ${b.first.card.n} ${a.second.card.n} ${b.second.card.n}")
+}

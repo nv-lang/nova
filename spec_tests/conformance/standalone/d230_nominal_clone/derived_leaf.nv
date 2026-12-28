@@ -1,0 +1,6 @@
+module d230_nominal_clone.derived_leaf
+
+#impl(Clone)
+export type Card { mut n int }
+
+export fn make_leaf(n int) -> Card => { n }

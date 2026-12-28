@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 1 9 2 8
+module d230_nominal_clone.nested_derived
+
+import d230_nominal_clone.derived_branch as branch
+import d230_nominal_clone.derived_leaf as leaf
+
+#impl(Clone)
+type Shelf { mut first leaf.Card, mut second branch.Card }
+
+fn main() Io -> () {
+    ro a = Shelf{ first: leaf.make_leaf(1), second: branch.make_branch(2) }
+    mut b = a.clone()
+    b.first.n = 9
+    b.second.child.n = 8
+    print("${a.first.n} ${b.first.n} ${a.second.child.n} ${b.second.child.n}")
+}

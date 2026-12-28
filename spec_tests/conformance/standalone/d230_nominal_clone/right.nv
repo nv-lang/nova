@@ -1,0 +1,9 @@
+module d230_nominal_clone.right
+
+export type Card { label str, mut n int }
+export fn Card @clone() -> Self => { @label, @n }
+
+#impl(Clone)
+export type PocketRight { mut card Card }
+
+export fn make_right(n int) -> PocketRight => { card: Card{ label: "right", n } }
