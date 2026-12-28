@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_IS_SUM_VARIANT
+module d54_is_foreign_module.foreign_test
+
+import left.{Status as LeftStatus}
+import right.{Status as RightStatus}
+
+type ForeignAlias alias RightStatus
+
+fn foreign(x LeftStatus) -> bool => x is RightStatus.Shared // nova:expect E_IS_SUM_VARIANT
+fn foreign_alias(x LeftStatus) -> bool => x is ForeignAlias.Shared // nova:expect E_IS_SUM_VARIANT
+fn reversed(x RightStatus) -> bool => x is LeftStatus.Shared // nova:expect E_IS_SUM_VARIANT

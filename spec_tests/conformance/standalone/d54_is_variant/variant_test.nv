@@ -1,0 +1,29 @@
+// EXPECT_STDOUT variant checks ok
+module d54_is_variant.variant_test
+
+import left.{Status as LeftStatus}
+import right.{Status as RightStatus}
+
+type Maybe[T] alias Option[T]
+type Count alias Maybe[int]
+type LeftAlias alias LeftStatus
+
+fn option(x Count) -> bool => x is Some && x is Option.Some && x is Count.Some
+fn left_check(x LeftAlias) -> bool => x is Shared && x is LeftStatus.Shared && x is LeftAlias.Shared
+fn right_check(x RightStatus) -> bool => x is Shared && x is RightStatus.Shared
+fn result_check(x Result[int, str]) -> bool => x is Ok && x is Result.Ok
+fn type_check(x any) -> bool => x is int
+
+fn main() Io -> () {
+    assert(option(Some(1)))
+    assert(!option(None))
+    assert(left_check(LeftStatus.Shared))
+    assert(!left_check(LeftStatus.Other))
+    assert(right_check(RightStatus.Shared))
+    assert(!right_check(RightStatus.Other))
+    assert(result_check(Ok(7)))
+    assert(!result_check(Err("error")))
+    assert(type_check(1))
+    assert(!type_check("text"))
+    println("variant checks ok")
+}

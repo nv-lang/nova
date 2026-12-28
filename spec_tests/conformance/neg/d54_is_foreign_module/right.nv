@@ -1,0 +1,4 @@
+// no-marker: imported sibling declaration for the D54 variant check.
+module d54_is_foreign_module.right
+
+export type Status enum Shared | Other

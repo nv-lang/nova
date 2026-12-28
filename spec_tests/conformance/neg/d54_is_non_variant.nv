@@ -1,0 +1,6 @@
+// EXPECT_COMPILE_ERROR E_IS_SUM_VARIANT
+module neg.d54_is_non_variant
+
+fn primitive(x Option[int]) -> bool => x is int // nova:expect E_IS_SUM_VARIANT
+fn whole_sum(x Option[int]) -> bool => x is Option // nova:expect E_IS_SUM_VARIANT
+fn compound(x Option[int]) -> bool => x is []int // nova:expect E_IS_SUM_VARIANT

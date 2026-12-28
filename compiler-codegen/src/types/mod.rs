@@ -7075,6 +7075,10 @@ impl<'a> TypeCheckCtx<'a> {
         let Some(import) = self.import_alias_refs.get(&at).filter(|r| r.name == name) else {
             return self.types_get_for_file(name, at.file_id);
         };
+        self.imported_type_decl(name, import)
+    }
+
+    fn imported_type_decl(&self, name: &str, import: &crate::ast::ImportAliasRef) -> Option<&'a TypeDecl> {
         let modules = self.file_modules.borrow();
         let candidates = self.file_local_types.iter().filter_map(|(file, types)| {
             types.get(name).copied().map(|decl| (file, decl))
@@ -9762,41 +9766,95 @@ impl<'a> TypeCheckCtx<'a> {
         );
     }
 
-    /// Plan 174.3 (D54 §6): validate the operand of `x is T`. `is` is legal on
-    /// `any` (v1 — runtime type_id downcast) and on sum-values (v2 — variant
-    /// check). On a record or primitive operand it is a compile error: the type
-    /// is statically known, so the check is meaningless. Conservative — the
-    /// diagnostic fires ONLY when the operand type is confidently a concrete
-    /// non-`any`, non-sum type (unknown / generic-param / newtype / protocol /
-    /// tuple / func → permissive, so no false positive on legal code, §7).
+    /// Follow transparent aliases at their written references. A qualifier
+    /// names the sum declaration without supplying its type arguments.
+    fn is_type_head(&self, mut ty: TypeRef) -> TypeRef {
+        let mut seen = HashSet::new();
+        loop {
+            let TypeRef::Named { path, generics, span } = ty.strip_modifiers() else {
+                return ty;
+            };
+            let Some(decl) = self.select_type_decl_at(path, *span) else { return ty };
+            let TypeDeclKind::Alias(inner) = &decl.kind else { return ty };
+            if !seen.insert(decl.span)
+                || (!generics.is_empty() && generics.len() != decl.generics.len())
+            {
+                return ty;
+            }
+            let subst = decl.generics.iter().zip(generics)
+                .map(|(param, arg)| (param.name.clone(), arg.clone()))
+                .collect();
+            ty = subst_typeref(inner, &subst);
+        }
+    }
+
+    fn is_variant_owner(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
+        let import = match path {
+            [name] => self.attr_type_aliases.get(&at.file_id).and_then(|aliases| aliases.get(name)),
+            _ => None,
+        };
+        let owner = if let Some(import) = import {
+            self.imported_type_decl(&import.name, import)?
+        } else {
+            self.select_type_decl_at(path, at)?
+        };
+        let TypeDeclKind::Alias(inner) = &owner.kind else { return Some(owner) };
+        let head = self.is_type_head(inner.clone());
+        let TypeRef::Named { path, span, .. } = head.strip_modifiers() else { return None };
+        self.select_type_decl_at(path, *span)
+    }
+
+    /// D54: an any operand uses a type test. A sum operand uses a variant
+    /// test, and a written qualifier must resolve to that sum declaration.
     fn check_is_operand(
         &self,
         inner: &Expr,
-        _ty: &TypeRef,
+        target: &TypeRef,
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
         let Some(op_tr) = self.infer_expr_type(inner, scope) else { return };
-        // `any` (empty-protocol top-type) → OK (v1).
-        if is_unknown_type(&op_tr) { return; }
+        if is_unknown_type(&op_tr)
+            || matches!(op_tr.strip_modifiers(),
+                TypeRef::Named { path, .. } if matches!(path.as_slice(), [name] if gs.contains_key(name)))
+        {
+            return;
+        }
+        let head = self.is_type_head(op_tr.clone());
+        let TypeRef::Named { path, span, .. } = head.strip_modifiers() else { return };
+        let Some(base) = path.last() else { return };
+        if path.len() == 1 && (gs.contains_key(base) || base == "any") { return; }
+        let decl = self.select_type_decl_at(path, *span);
+        if let Some(sum @ TypeDecl { kind: TypeDeclKind::Sum(variants), .. }) = decl {
+            let valid = match target {
+                TypeRef::Named { path, generics, span }
+                    if generics.is_empty() && matches!(path.len(), 1 | 2) =>
+                {
+                    let (variant, qualifier) = path.split_last().unwrap();
+                    let owns_variant = variants.iter().any(|entry| &entry.name == variant);
+                    owns_variant && (qualifier.is_empty() || {
+                        self.is_variant_owner(qualifier, *span)
+                            .is_some_and(|owner| owner.span == sum.span)
+                    })
+                }
+                _ => false,
+            };
+            if !valid {
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_IS_SUM_VARIANT] `{}` is not a variant of sum type `{}` (D54).",
+                        typeref_render(target), typeref_render(&op_tr),
+                    ),
+                    target.span(),
+                ));
+            }
+            return;
+        }
         let TypeRef::Named { path, .. } = &op_tr else { return };
         let Some(base) = path.last() else { return };
-        // Generic type-parameter → unknown at this site → permissive.
-        if gs.contains_key(base) { return; }
-        // Prelude sum-types (variant check, v2) → OK.
-        if base == "Option" || base == "Result" || base == "any" { return; }
-        let is_record = match self.types_get_here(base) {
-            Some(td) => match &td.kind {
-                // Sum-typed operand (incl. enums) → OK (v2 variant check).
-                TypeDeclKind::Sum(_) => return,
-                TypeDeclKind::Record(_) | TypeDeclKind::NamedTuple(_) => true,
-                // newtype / protocol / alias / typeset / opaque / effect —
-                // conservatively skip (avoid false positives).
-                _ => false,
-            },
-            None => false,
-        };
+        let is_record = self.types_get_here(base).is_some_and(|td|
+            matches!(td.kind, TypeDeclKind::Record(_) | TypeDeclKind::NamedTuple(_)));
         if is_record || Self::is_primitive_type_name(base) {
             errors.push(Diagnostic::new(
                 format!(
@@ -15249,14 +15307,6 @@ impl<'a> TypeCheckCtx<'a> {
             }
             ExprKind::Is(inner, ty) => {
                 self.f1_expr(inner, gs, scope, errors);
-                // Plan 174.3 (D54 §6): `is` is defined only on `any` (v1 runtime
-                // type_id downcast) and on sum-values (v2 variant check). On a
-                // record / primitive operand it is a compile error — the type is
-                // statically known, so the check is meaningless. Clean diagnostic
-                // with code+span (not a downstream CC-FAIL). The `is` result stays
-                // `bool` (seeded by number_exprs). Conservative: fire ONLY when the
-                // operand type is confidently a concrete non-`any`, non-sum type
-                // (§7 — zero false positives on legal code).
                 self.check_is_operand(inner, ty, gs, scope, errors);
             }
             ExprKind::Binary { left, right, op } => {
