@@ -1,0 +1,15 @@
+module standalone.d514_concrete_blanket_receiver
+
+import std.collections.vec.{Vec}
+import std.prelude.collections.{Next}
+
+fn gen[Next[str]] mut @read_string() -> Option[str] => @next()
+fn gen[Next[T]] mut @has_element() -> bool => @next().is_some()
+
+test "concrete and inferred protocol arguments on blanket receivers" {
+    mut words = Vec[str].of("first", "second").iter()
+    assert(words.read_string() == Some("first"))
+    assert(words.has_element())
+    assert(Vec[int].of(42).iter().has_element())
+    assert(Vec[str].of("first").iter().read_string() == Some("first"))
+}

@@ -166,11 +166,20 @@ impl<'a> TypeCheckCtx<'a> {
             bindings: subst.clone(),
             static_receiver: (is_static && obj.id.is_set()).then_some(obj.id),
         });
-        if !f.generics.iter().any(|g| !g.bounds.is_empty()) { return; }
         let mut bindings = subst.clone();
         for (g, arg) in f.explicit_generics().iter().zip(explicit.unwrap_or_default()) {
             bindings.entry(g.name.clone()).or_insert_with(|| arg.clone());
         }
+        self.record_selected_method_bounds(f, call_id, span, &bindings, args, gs, scope);
+    }
+
+    pub(super) fn record_selected_method_bounds(
+        &self, f: &'a FnDecl, call_id: crate::ast::ExprId, span: Span,
+        bindings: &HashMap<String, TypeRef>, args: &[CallArg], gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+    ) {
+        if !call_id.is_set() || !f.generics.iter().any(|g| !g.bounds.is_empty()) { return; }
+        let mut bindings = bindings.clone();
         let mut operands = Vec::new();
         if let Ok(mapping) = crate::argbind::bind_call_args(&f.params, args) {
             for (p, binding) in f.params.iter().zip(mapping) {
@@ -184,7 +193,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
-        self.tuple_bounds.borrow_mut().push(PendingBounds {
+        self.selected_method_bounds.borrow_mut().push(PendingBounds {
             callee: f, id: call_id, span, bindings, operands, scope: gs.clone(),
         });
     }

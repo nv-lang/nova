@@ -1,0 +1,23 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d514_concrete_blanket_receiver_neg
+
+import std.collections.vec.{Vec}
+import std.prelude.collections.{Next}
+
+fn gen[Next[str]] mut @read_string() -> Option[str] => @next()
+
+type Pull[T] protocol { mut @pull() -> Option[T] }
+
+type PullCursor[T] { item T }
+fn PullCursor[T] mut @pull() -> Option[T] => Some(@item)
+fn PullCursor[T] @again() -> PullCursor[T] => @
+
+fn gen[Pull[str]] mut @read_text() -> Option[str] => @pull()
+
+fn main() -> () {
+    mut inferred = Vec[int].of(2).iter()
+    ro wrong_inferred = inferred.read_string() // nova:expect E_BOUND_NOT_SATISFIED
+    ro wrong_temporary = Vec[int].of(2).iter().read_string() // nova:expect E_BOUND_NOT_SATISFIED
+    ro number PullCursor[int] = { item: 1 }
+    ro wrong_custom_return = number.again().read_text() // nova:expect E_BOUND_NOT_SATISFIED
+}

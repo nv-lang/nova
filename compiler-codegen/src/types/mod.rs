@@ -2257,7 +2257,7 @@ fn check_module_impl(
     // the ones the check met in use.
     type_check_ctx.check_families(module, &mut errors);
     // Dependent operands and structural overloads need the full call type.
-    pending_bounds.extend(type_check_ctx.tuple_bounds.take());
+    pending_bounds.extend(type_check_ctx.selected_method_bounds.take());
     if !pending_bounds.is_empty() || !peer_bounds.is_empty() {
         let bound_ctx = BoundCtx::build(module, &sig);
         let types = type_check_ctx.resolved_types_buf.borrow();
@@ -5177,8 +5177,8 @@ struct TypeCheckCtx<'a> {
     /// declaration the checker chose and its receiver parameter bindings. The
     /// emitter lowers this choice; it does not rank the declarations again.
     tuple_call_choices: std::cell::RefCell<HashMap<crate::ast::ExprId, TupleCallChoice>>,
-    /// Bounds of the tuple declarations chosen after argument inference.
-    tuple_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
+    /// Bounds of methods chosen after receiver and argument inference.
+    selected_method_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
     /// D514: the tuple type a resolved tuple call results in, by call. The
     /// receiver type of a call chained on it, inside a generic body too, where
     /// the result names parameters rather than concrete types.
@@ -6386,7 +6386,7 @@ impl<'a> TypeCheckCtx<'a> {
             resolved_callees: std::cell::RefCell::new(HashMap::new()),
             static_bound_calls: Default::default(),
             tuple_call_choices: std::cell::RefCell::new(HashMap::new()),
-            tuple_bounds: Default::default(),
+            selected_method_bounds: Default::default(),
             tuple_call_results: std::cell::RefCell::new(HashMap::new()),
             lock_associations: HashMap::new(),
             stdlib_files: &module.stdlib_files,
@@ -7581,7 +7581,7 @@ impl<'a> TypeCheckCtx<'a> {
         // channel 2 misses these ids → falls to legacy (panics). Errors suppressed
         // (same functions already checked via module.items — no duplicate diagnostics).
         let peer_bounds = {
-            let start = self.tuple_bounds.borrow().len();
+            let start = self.selected_method_bounds.borrow().len();
             let mut peer_errors: Vec<crate::diag::Diagnostic> = Vec::new();
             for pf in &module.peer_files {
                 for item in &pf.items_here {
@@ -7604,7 +7604,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             // peer_errors intentionally discarded (duplicate of module.items check).
             self.pending_returns.borrow_mut().clear();
-            self.tuple_bounds.borrow_mut().split_off(start)
+            self.selected_method_bounds.borrow_mut().split_off(start)
         };
 
         // Plan 110.1.2 (D188 / D196): Cleanup[E] protocol satisfaction check.
@@ -22559,6 +22559,12 @@ impl<'a> TypeCheckCtx<'a> {
                             }
                         }
                     }
+                }
+                // The early bound walk cannot always infer a temporary or
+                // inferred local receiver. Check the concrete protocol arguments
+                // on the selected declaration using the typed receiver.
+                if !blankets.is_empty() && any_compat && blanket_has_concrete_protocol_arguments(f) {
+                    self.record_selected_method_bounds(f, call_id, span, &subst, args, gs, scope);
                 }
                 if let Ok(bindings) = crate::argbind::bind_call_args(&f.params, args) {
                     for (pi, binding) in bindings.iter().enumerate() {
@@ -39948,7 +39954,25 @@ impl<'a> BoundProtocols<'a> {
     }
 }
 
-/// A method argument whose type depends on typing an inner call's closure.
+/// A blanket over a protocol instance with fully specified type arguments.
+fn blanket_has_concrete_protocol_arguments(f: &FnDecl) -> bool {
+    let Some(receiver) = &f.receiver else { return false };
+    let Some(param) = f.generics.iter().find(|p| p.name == receiver.type_name) else {
+        return false;
+    };
+    param.bounds.iter().any(|bound| {
+        let TypeRef::Named { generics, .. } = bound else { return false };
+        if generics.is_empty() { return false; }
+        let mut names = HashSet::new();
+        for arg in generics {
+            TypeCheckCtx::collect_named_idents(arg, &mut names);
+        }
+        !names.iter().any(|name| f.generics.iter().any(|p| p.name == *name)
+            || (name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase()))
+    })
+}
+
+/// A bound check that needs the typed call or one of its operands.
 /// Keep the declaration and argument identities, never a cloned call tree.
 struct PendingBounds<'a> {
     callee: &'a FnDecl,
@@ -42262,6 +42286,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
         }
         let Some((callee, supplied)) = chosen else { return };
+        if call.id.is_set() && blanket_has_concrete_protocol_arguments(callee) {
+            // The typed overload pass checks this receiver after selecting
+            // the actual declaration, including receivers produced by calls.
+            return;
+        }
         // A nominal carrier can constrain a method bound even when its
         // parameters are absent from the method's own generic list.
         let mut bindings = callee.receiver.as_ref()

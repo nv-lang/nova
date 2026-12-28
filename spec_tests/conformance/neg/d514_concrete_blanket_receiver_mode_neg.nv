@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d514_concrete_blanket_receiver_mode_neg
+
+import std.collections.vec.{Vec, VecIter}
+import std.prelude.collections.{Next}
+
+fn gen[Next[str]] mut @read_string() -> Option[str] => @next()
+
+type Pull[T] protocol { mut @pull() -> Option[T] }
+type ReadOnlyPull { item str }
+fn ReadOnlyPull @pull() -> Option[str] => Some(@item)
+fn gen[Pull[str]] mut @read_text() -> Option[str] => @pull()
+
+fn main() -> () {
+    mut typed VecIter[int] = Vec[int].of(2).iter()
+    ro wrong_typed = typed.read_string() // nova:expect E_BOUND_NOT_SATISFIED
+    mut read_only = ReadOnlyPull { item: "x" }
+    ro wrong_mode = read_only.read_text() // nova:expect E_BOUND_NOT_SATISFIED
+}
