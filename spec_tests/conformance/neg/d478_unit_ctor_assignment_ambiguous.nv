@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_AMBIGUOUS_VARIANT
+module neg.d478_unit_ctor_assignment_ambiguous
+
+type Admission enum Open | Unknown
+type BatchState[T] enum Pending | Finished(T) | Unknown
+
+fn main() -> () {
+    mut state BatchState[str] = Pending
+    state = Unknown // nova:expect E_AMBIGUOUS_VARIANT
+}

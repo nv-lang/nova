@@ -1,0 +1,19 @@
+// EXPECT_STDOUT generic payload ok
+module standalone.d478_generic_payload_ctor_value
+
+type Evidence value { epoch int }
+type Outcome[T] enum Pending | Done(T) | Rejected(Evidence)
+
+fn report() -> Result[Outcome[str], str] {
+    mut value Outcome[str] = Pending
+    value = Rejected(Evidence { epoch: 19 })
+    Ok(value)
+}
+
+fn main() Io -> () {
+    match report().unwrap() {
+        Rejected(witness) => assert(witness.epoch == 19)
+        _ => assert(false)
+    }
+    println("generic payload ok")
+}

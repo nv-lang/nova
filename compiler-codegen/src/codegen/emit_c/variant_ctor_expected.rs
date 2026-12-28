@@ -30,6 +30,19 @@ use crate::ast::{ExprId, SumVariantKind, TypeDeclKind};
 use crate::types::ResolvedType;
 
 impl CEmitter {
+    /// Emit a unit variant of an already selected generic instance.
+    pub(super) fn generic_unit_ctor(&self, target: &str, name: &str) -> Option<String> {
+        let target = target.trim_end_matches('*');
+        let symbols = target.strip_prefix("NovaValue_")
+            .map_or_else(|| target.to_string(), |short| format!("Nova_{short}"));
+        let (base, _) = self.generic_type_instance_info.borrow().get(&symbols)?.clone();
+        let template = self.generic_template(&base)?;
+        let TypeDeclKind::Sum(variants) = &template.kind else { return None };
+        variants.iter().any(|variant| variant.name == name
+            && matches!(variant.kind, SumVariantKind::Unit))
+            .then(|| format!("nova_make_{symbols}_{name}()"))
+    }
+
     /// The GENERIC user sum instance the checker read for the constructor
     /// call `call_id` of the variant `variant` with `argc` payload values:
     /// (the template's base, the instance's type arguments as C types). `None`

@@ -2986,6 +2986,29 @@ impl Expr {
             .then_some((key, obj))
     }
 
+    /// The written instance in a qualified variant receiver. Without a
+    /// following call, the parser can represent the brackets as an index.
+    /// Callers must still prove that the base names a type, not a local.
+    pub(crate) fn written_generic_receiver(&self) -> Option<TypeRef> {
+        let ident_type = |expr: &Expr| match &expr.kind {
+            ExprKind::Ident(name) => Some(TypeRef::Named {
+                path: vec![name.clone()], generics: Vec::new(), span: expr.span,
+            }),
+            _ => None,
+        };
+        let (base, generics) = match &self.kind {
+            ExprKind::TurboFish { base, type_args } => (base, type_args.clone()),
+            ExprKind::Index { obj, index } => (obj, vec![ident_type(index)?]),
+            _ => return None,
+        };
+        let path = match &base.kind {
+            ExprKind::Ident(name) => vec![name.clone()],
+            ExprKind::Path(parts) => parts.clone(),
+            _ => return None,
+        };
+        Some(TypeRef::Named { path, generics, span: base.span })
+    }
+
     /// D38 turbofish: type_args — explicit hint для monomorphization, в bootstrap
     /// прозрачно. Возвращает inner base, разворачивая вложенные TurboFish; если
     /// expr — не TurboFish, возвращает себя.

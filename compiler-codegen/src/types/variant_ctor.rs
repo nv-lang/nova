@@ -148,6 +148,34 @@ impl<'a> TypeCheckCtx<'a> {
         Some(CtorUse { sum, variant, args })
     }
 
+    /// An explicitly qualified unit constructor has the instance it writes,
+    /// even when the value position expects a different instantiation.
+    pub(super) fn qualified_generic_unit_type(
+        &self, obj: &Expr, variant: &str, scope: &HashMap<String, TypeRef>,
+    ) -> Option<TypeRef> {
+        let written = obj.written_generic_receiver()?;
+        let TypeRef::Named { path, span, .. } = &written else { return None };
+        let head = path.first()?;
+        if scope.contains_key(head) || scope.contains_key(&local_shadow_key(head))
+            || self.has_visible_module_value(head, *span)
+        {
+            return None;
+        }
+        let (td, generics) = self.expected_sum_decl(&written, 0)?;
+        if is_prelude_sum(td) || td.generics.is_empty()
+            || td.assoc_consts.iter().any(|c| c.name == variant)
+        {
+            return None;
+        }
+        let TypeDeclKind::Sum(variants) = &td.kind else { return None };
+        if !variants.iter().any(|v| v.name == variant && matches!(v.kind, SumVariantKind::Unit)) {
+            return None;
+        }
+        let mut path = self.type_decl_module(td);
+        path.push(td.name.clone());
+        Some(TypeRef::Named { path, generics, span: td.span })
+    }
+
     /// The sum an expected type names, through plain aliases, with its type
     /// arguments (defaults filled in, D88). `None` for anything else.
     fn expected_sum_instance(&self, expected: &TypeRef, depth: u8) -> Option<(String, Vec<TypeRef>)> {
@@ -268,7 +296,11 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         builtin: bool,
     ) -> Option<CtorUse<'e>> {
-        let ExprKind::Call { func, args, .. } = &expr.kind else { return None };
+        let (func, args) = match &expr.kind {
+            ExprKind::Call { func, args, .. } => (&**func, Some(args.as_slice())),
+            ExprKind::Ident(_) => (expr, None),
+            _ => return None,
+        };
         let (variant, qualifier): (&String, Option<&String>) = match &func.kind {
             ExprKind::Ident(name) => (name, None),
             ExprKind::Path(parts) if parts.len() == 2 => (&parts[1], Some(&parts[0])),
@@ -300,17 +332,19 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let TypeDeclKind::Sum(variants) = &td.kind else { return None };
         let declared = variants.iter().find(|v| v.name == *variant)?;
-        if td.assoc_consts.iter().any(|value| &value.name == variant)
-            || !matches!(&declared.kind,
-                SumVariantKind::Tuple(fields) if fields.len() == args.len())
-            || !args.iter().all(|a| matches!(a, CallArg::Item(_)))
-        {
+        let matches_payload = match (&declared.kind, args) {
+            (SumVariantKind::Unit, None) => !td.generics.is_empty(),
+            (SumVariantKind::Tuple(fields), Some(args)) =>
+                fields.len() == args.len() && args.iter().all(|a| matches!(a, CallArg::Item(_))),
+            _ => false,
+        };
+        if td.assoc_consts.iter().any(|value| &value.name == variant) || !matches_payload {
             return None;
         }
         // The owner is named by its DECLARATION (`td.name`): the written name may
         // be an import's alias or a type alias, which `expected_sum_instance`
         // (through the same declaration) never answers.
-        Some(CtorUse { sum: td.name.clone(), variant: variant.clone(), args: Some(args) })
+        Some(CtorUse { sum: td.name.clone(), variant: variant.clone(), args })
     }
 
     /// Registry 221.1 №2599: the module path of the file DECLARING `td` (the
@@ -379,10 +413,8 @@ impl<'a> TypeCheckCtx<'a> {
         if let Some(args) = ctor.args {
             let verdict = self.payload_against_instance(
                 td, &variant.name, args, &targs, expr_gs, exp_gs, scope, read_by_expected);
-            // The instance is written for codegen only once the payload has
-            // been judged by it and nothing was refused. A builtin sum keeps
-            // its former emission (№2590): only a user sum's chain is written,
-            // and the call's own instance only where the expected one read it.
+            // Publish the checked user-sum instance for codegen, including
+            // constructors whose payload does not fix every type argument.
             if verdict.is_none() && (read_by_expected || !is_prelude_sum(td)) {
                 // A nested constructor whose name several sums share is read by
                 // ITS field's type here; the name-based doors cannot (№2599).
@@ -390,22 +422,22 @@ impl<'a> TypeCheckCtx<'a> {
                     if let Some(refused) = self.judge_ctor_chain(&frames, expr_gs, exp_gs, scope) {
                         return Some(refused);
                     }
-                    self.record_ctor_instance_chain(&frames, read_by_expected);
+                    self.record_ctor_instance_chain(&frames);
                 }
             }
             return verdict;
         }
         if targs.is_empty()
-            || !matches!(&expr.kind, ExprKind::Path(_) | ExprKind::Member { .. })
             || !matches!(variant.kind, SumVariantKind::Unit)
+            || is_prelude_sum(td) && matches!(&expr.kind, ExprKind::Ident(_))
         {
             return None;
         }
         if expr.id.is_set() {
-            // A qualified unit variant has no arguments from which to infer the instance.
+            // Unit variants cannot infer instance arguments from a payload.
             self.resolved_types_buf.borrow_mut().insert(expr.id, super::ResolvedType::Named {
                 name: sum.clone(),
-                module: Vec::new(),
+                module: self.type_decl_module(td),
                 args: targs.iter().map(super::ResolvedType::from_type_ref).collect(),
             });
             self.resolved_variant_ctors_buf.borrow_mut().insert(expr.id, (sum, index));
@@ -656,14 +688,10 @@ impl<'a> TypeCheckCtx<'a> {
     /// checker's verdict is the one that knows the position. An inner generic
     /// fn keeps its type parameters (`Pick[T, Result[T, Fault]]`) for codegen
     /// to specialize per instance. Never overwrites: an entry is written once,
-    /// by the innermost position. `top` -- whether the first frame's own
-    /// instance is written (`false` where the single-owner rule already named
-    /// it and codegen takes the sum itself).
-    fn record_ctor_instance_chain(&self, frames: &[CtorFrame<'_>], top: bool) {
-        for (index, frame) in frames.iter().enumerate() {
-            if index == 0 && !top {
-                continue;
-            }
+    /// by the innermost position. Even a name with one owner can need the
+    /// position to fix generic parameters absent from the payload.
+    fn record_ctor_instance_chain(&self, frames: &[CtorFrame<'_>]) {
+        for frame in frames {
             if frame.td.generics.is_empty() || !frame.expr.id.is_set() {
                 continue;
             }
@@ -1039,7 +1067,15 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        self.check_shared_variant_unqualified_in(value, scope, errors, 0);
+        self.check_shared_variant_unqualified_in(value, scope, errors, 0, false);
+    }
+
+    /// D478 does not count assignments as a declared expected position.
+    /// The binding's type still checks compatibility after selecting a constructor.
+    pub(super) fn check_shared_unit_assignment(
+        &self, value: &Expr, scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
+    ) {
+        self.check_shared_variant_unqualified_in(value, scope, errors, 0, true);
     }
 
     fn check_shared_variant_unqualified_in(
@@ -1048,13 +1084,14 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
         depth: u8,
+        assignment: bool,
     ) {
         if depth > 32 {
             return;
         }
         let (name, args) = match &value.kind {
             ExprKind::Ident(name) => (name, None),
-            ExprKind::Call { func, args, .. } => match &func.kind {
+            ExprKind::Call { func, args, .. } if !assignment => match &func.kind {
                 ExprKind::Ident(name) => (name, Some(args.as_slice())),
                 _ => return,
             },
@@ -1062,7 +1099,7 @@ impl<'a> TypeCheckCtx<'a> {
                 for item in items {
                     match item {
                         ArrayElem::Item(item) | ArrayElem::Spread(item) => {
-                            self.check_shared_variant_unqualified_in(item, scope, errors, depth + 1);
+                            self.check_shared_variant_unqualified_in(item, scope, errors, depth + 1, assignment);
                         }
                     }
                 }
@@ -1070,7 +1107,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             ExprKind::TupleLit(items) => {
                 for item in items {
-                    self.check_shared_variant_unqualified_in(item, scope, errors, depth + 1);
+                    self.check_shared_variant_unqualified_in(item, scope, errors, depth + 1, assignment);
                 }
                 return;
             }
@@ -1089,7 +1126,7 @@ impl<'a> TypeCheckCtx<'a> {
         // when it cannot supply the generic arguments (#1610). Keep the
         // declaration separate from the as-yet unknown instance type.
         if let [owner] = sums.as_slice() {
-            if args.is_none() && value.id.is_set() {
+            if !assignment && args.is_none() && value.id.is_set() {
                 if let TypeDeclKind::Sum(variants) = &owner.kind {
                     if let Some(idx) = variants.iter().position(|v| v.name == *name) {
                         self.resolved_variant_ctors_buf.borrow_mut()
@@ -1105,10 +1142,15 @@ impl<'a> TypeCheckCtx<'a> {
         // Sorted by visible_variant_sums, independent of declaration order.
         let names: Vec<&str> = sums.iter().map(|td| td.name.as_str()).collect();
         let qualified: Vec<String> = sums.iter().map(|td| format!("`{}.{}`", td.name, name)).collect();
+        let position = if assignment {
+            "this assignment is not a declared expected-type position"
+        } else {
+            "this binding has no declared type to choose by"
+        };
         errors.push(Diagnostic::new(
             format!(
                 "[E_AMBIGUOUS_VARIANT] variant name `{name}` is declared by more than one sum in scope ({}) \
-                 and this binding has no declared type to choose by: qualify it as `Type.Variant` -- {} (D478)",
+                 and {position}: qualify it as `Type.Variant` -- {} (D478)",
                 names.join(", "),
                 qualified.join(" or "),
             ),

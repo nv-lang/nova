@@ -32852,6 +32852,9 @@ impl<'a> TypeCheckCtx<'a> {
             // Generic records are excluded — field types may reference type params that the
             // bare Named{name} annotation cannot reproduce without generic mono args.
             ExprKind::Member { obj, name } => {
+                if let Some(ty) = self.qualified_generic_unit_type(obj, name, scope) {
+                    return Some(ty);
+                }
                 // D525 §2 item 5: a member of a specialization of a record family
                 // has the type the composition gives it. The declaration spells
                 // out no member to read a type off.

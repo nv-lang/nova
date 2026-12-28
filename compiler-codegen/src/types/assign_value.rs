@@ -35,6 +35,11 @@ impl<'a> TypeCheckCtx<'a> {
         // the record literal, never the call whose block could lack a result.
         let view = self.empty_brace_record_view(value);
         let value = view.as_ref().unwrap_or(value);
+        let before = errors.len();
+        self.check_shared_unit_assignment(value, scope, errors);
+        if errors.len() != before {
+            return;
+        }
         let Some(target_ty) = self.infer_expr_type(target, scope) else { return };
         check_contextual_closure(value, &target_ty, errors);
         self.check_addrof_mut_from_ro_source(value, &target_ty, scope, errors);

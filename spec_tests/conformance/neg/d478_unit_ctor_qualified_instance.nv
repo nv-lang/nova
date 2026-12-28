@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.d478_unit_ctor_qualified_instance
+
+type Admission enum Open | Unknown
+type BatchState[T] enum Pending | Finished(T) | Unknown
+
+fn main() -> () {
+    mut state BatchState[str] = Pending
+    state = BatchState[int].Unknown // nova:expect E7301
+}

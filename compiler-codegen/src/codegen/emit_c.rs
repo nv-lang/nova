@@ -38962,6 +38962,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // запускается. Когда записи НЕТ (дыры канала), поведение
                 // прежнее — откат работает, и это важно: правило судит только
                 // то, о чём чекер высказался.
+                if self.resolved_variant_ctors.contains_key(&expr.id) {
+                    if let Some(ctor) = self.resolved_types.get(&expr.id)
+                        .and_then(|ty| self.resolved_type_to_c(ty).ok())
+                        .and_then(|ty| self.generic_unit_ctor(&ty, name))
+                    {
+                        return Ok(ctor);
+                    }
+                }
                 if let Some((type_name, fields)) = self.unit_variant_owner(expr.id, name)
                     .or_else(|| self.debt_find_variant_ctx(name, Some(0))) {
                     if fields.is_empty() {
@@ -40614,35 +40622,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if let Some(none) = self.emit_resolved_qualified_none(expr.id) {
                     return Ok(none);
                 }
-                // №716: `Option[int].None` — безнагрузочный вариант, пришедший
-                // как `Member{Index}` (парсер откатил turbofish, потому что за
-                // `]` не последовала скобка). Снимаем квалификатор и эмитим как
-                // голый вариант — прежде здесь печаталось `((Option)[nv_int]->None)`.
-                if let Some(bare_ctor) = self.qualified_variant_ctor_as_bare(expr) {
-                    let receiver = match &obj.kind {
-                        ExprKind::TurboFish { base, type_args } => {
-                            if let ExprKind::Ident(base) = &base.kind {
-                                Some(TypeRef::Named { path: vec![base.clone()], generics: type_args.clone(), span: obj.span })
-                            } else { None }
-                        }
-                        ExprKind::Index { obj: base, index } => {
-                            if let (ExprKind::Ident(base), ExprKind::Ident(arg)) = (&base.kind, &index.kind) {
-                                Some(TypeRef::Named {
-                                    path: vec![base.clone()],
-                                    generics: vec![TypeRef::Named {
-                                        path: vec![arg.clone()], generics: Vec::new(), span: index.span,
-                                    }],
-                                    span: obj.span,
-                                })
-                            } else { None }
-                        }
-                        _ => None,
-                    };
-                    if let Some(target) = receiver.and_then(|ty| self.type_ref_to_c(&ty).ok()) {
-                        if let Some(ctor) = self.value_mono_unit_ctor(expr, &target) {
+                // A qualified unit variant keeps its written instance.
+                if let Some(ty) = obj.written_generic_receiver() {
+                    let is_type = matches!(&ty, TypeRef::Named { path, .. }
+                        if path.first().is_some_and(|head|
+                            !self.var_types.contains_key(head) && !self.module_value_tys.contains_key(head)));
+                    if is_type {
+                        if let Some(ctor) = self.type_ref_to_c(&ty).ok()
+                            .and_then(|target| self.generic_unit_ctor(&target, name))
+                        {
                             return Ok(ctor);
                         }
                     }
+                }
+                // The built-in sums keep their existing literal emission.
+                if let Some(bare_ctor) = self.qualified_variant_ctor_as_bare(expr) {
                     return self.emit_expr(&bare_ctor);
                 }
                 // Plan 11 Ф.4: method values (bound / unbound).

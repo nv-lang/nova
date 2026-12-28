@@ -1,0 +1,70 @@
+// EXPECT_STDOUT batch constructors ok
+module standalone.d478_generic_unit_ctor_swapped
+
+type Proof { prior_owner_epoch int, fenced_through_epoch int }
+type BatchState[T] enum Pending | Finished(T) | RefusedBeforeSend(Proof) | Unknown
+type Snapshot[T] { key int, state BatchState[T] }
+type Admission enum Reserved | Completed | Unknown | Conflict
+
+fn observe(key int) -> Result[Snapshot[str], str] {
+    mut state BatchState[str] = Pending
+    if key == 99 {
+        state = BatchState[str].Unknown
+    } else if key == 97 {
+        state = RefusedBeforeSend(Proof { prior_owner_epoch: 1, fenced_through_epoch: 1 })
+    } else {
+        state = Finished("accepted-0")
+    }
+    Ok(Snapshot { key, state })
+}
+
+fn classify(state BatchState[str]) -> int {
+    match state {
+        Finished(_) => 0
+        RefusedBeforeSend(_) => 97
+        Unknown => 99
+        Pending => -1
+    }
+}
+
+fn run_expected_result() -> BatchState[str] => Unknown
+
+fn assert_observation(row Snapshot[str], key int) -> () {
+    assert(row.key == key)
+    assert(classify(row.state) == key)
+    if key == 0 {
+        match row.state {
+            Finished(payload) => assert(payload == "accepted-0")
+            _ => assert(false)
+        }
+    }
+    if key == 97 {
+        match row.state {
+            RefusedBeforeSend(proof) => {
+                assert(proof.prior_owner_epoch == 1)
+                assert(proof.fenced_through_epoch == 1)
+            }
+            _ => assert(false)
+        }
+    }
+}
+
+fn main() Io -> () {
+    ro declared BatchState[str] = Unknown
+    assert(classify(declared) == 99)
+    assert(classify(Unknown) == 99)
+    assert(classify(run_expected_result()) == 99)
+    ro admission Admission = Admission.Unknown
+    match admission { Unknown => (), _ => assert(false) }
+
+    ro first = observe(0).unwrap()
+    assert_observation(first, 0)
+    ro second = observe(97).unwrap()
+    assert_observation(second, 97)
+    ro third = observe(99).unwrap()
+    assert_observation(third, 99)
+    assert_observation(first, 0)
+    assert_observation(second, 97)
+    assert_observation(third, 99)
+    println("batch constructors ok")
+}
