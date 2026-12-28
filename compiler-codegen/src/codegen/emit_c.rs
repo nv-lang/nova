@@ -5082,6 +5082,9 @@ impl CEmitter {
             if !self.record_schemas.contains_key(name)
                 && !self.sum_schemas.contains_key(name)
                 && !self.is_generic(name)
+                // Lowering a concrete application registers its instance
+                // before the worklist emits its record or sum schema.
+                && !self.generic_type_instance_info.borrow().contains_key(c.trim_end_matches('*'))
             {
                 return "nova_int".to_string();
             }
