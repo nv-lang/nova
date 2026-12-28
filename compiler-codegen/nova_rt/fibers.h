@@ -585,10 +585,13 @@ typedef struct NovaFiberQueue {
      *
      * Lifetime contract: incremented (ACQ_REL) before nova_driver_submit_job
      * in `_nova_cancel_via_driver`; decremented (RELEASE) at the end of
-     * `_nova_driver_handle_cancel_scope`. nova_supervised_run_impl spins
-     * on this counter == 0 before returning, so the stack frame stays alive
-     * until the driver has finished dereferencing scope fields. */
+     * `_nova_driver_handle_cancel_scope`. The owner waits for an ACQUIRE
+     * read of zero before returning, so the driver never sees a dead frame. */
     nova_atomic_int pending_driver_jobs;
+    /* Protected by the driver acknowledgement lock. One consumer owns
+     * the scope, either a parked fiber or a record in the owner pump. */
+    struct NovaDriverAckWait* driver_ack_wait;
+    int driver_ack_owner;
 
     /* Plan 174 (D349): scope deadline — absolute monotonic-clock nanoseconds
      * (uv_hrtime() epoch). 0 = no deadline. Set by codegen for
@@ -1087,6 +1090,8 @@ static inline void nova_scope_init(NovaFiberQueue* q) {
     q->armed_sleeps_head = NULL;  /* Plan 83.11 Ф.3 */
     nova_aint_init(&q->slot_lock, 0);  /* Plan 83.11 Ф.3.B: slot alloc spinlock */
     nova_aint_init(&q->pending_driver_jobs, 0);  /* Plan 83.11 §12.31 */
+    q->driver_ack_wait = NULL;
+    q->driver_ack_owner = 0;
     q->pre_cancels          = NULL;   /* [221.1 #2050] owner-side latch */
     q->pre_cancel_count     = 0;
     q->pre_cancel_cap       = 0;
@@ -4748,6 +4753,10 @@ static inline void _nova_idledump_thread_exit(void) {
  * join. The exit lines of the block drain the counter for the same reason
  * the tail does -- the frame must outlive the job. */
 static inline void nova_scope_drain_driver_jobs(NovaFiberQueue* q) {
+    if (_nova_on_worker_thread() && mco_running()) {
+        nova_driver_await_ack(q);
+        return;
+    }
     while (nova_aint_load(&q->pending_driver_jobs) > 0) {
         uv_run(nova_current_loop(), UV_RUN_NOWAIT);
         if (nova_aint_load(&q->pending_driver_jobs) > 0) {
@@ -6164,8 +6173,7 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
             st.cancel_job = cjob;
             nova_aint_inc(&cancel_scope->pending_driver_jobs);
             if (nova_driver_submit_job(cjob) != 0) {
-                (void)__atomic_fetch_sub(&cancel_scope->pending_driver_jobs, 1,
-                                         __ATOMIC_ACQ_REL);
+                nova_driver_rollback_ack(cancel_scope);
                 st.cancel_job = NULL;
                 free(cjob);
                 /* driver gone; stage = NEW, park predicate loops until
@@ -6240,7 +6248,7 @@ static inline void _nova_sleep_via_driver(NovaFiberQueue* scope, int slot,
  * Called from nova_cancel_token_cancel_reason after legacy cancel paths.
  *
  * Plan 83.11 §12.31: increment scope->pending_driver_jobs BEFORE submit so the
- * scope's stack frame is kept alive (via nova_supervised_run_impl spin-wait)
+ * scope's stack frame is kept alive by the acknowledgement fence
  * until the driver finishes dereferencing scope fields. ACQ_REL ordering on
  * the inc makes the increment observable before any thread sees the job in
  * the driver's queue (submit happens-after inc on this thread). */
@@ -6261,7 +6269,7 @@ static inline void _nova_cancel_via_driver(NovaFiberQueue* scope) {
         free(job);
         /* Submit failed → roll back the increment so main doesn't wait
          * for a job that will never be processed. */
-        (void)__atomic_fetch_sub(&scope->pending_driver_jobs, 1, __ATOMIC_ACQ_REL);
+        nova_driver_rollback_ack(scope);
     }
 }
 
@@ -6278,7 +6286,7 @@ static inline void _nova_cancel_via_driver(NovaFiberQueue* scope) {
  * Same lifetime contract as `_nova_cancel_via_driver`: increments
  * `scope->pending_driver_jobs` (here `scope` == the OWNER scope, an
  * ancestor frame still on the stack — its own `nova_supervised_run_impl`
- * spin-wait, or the fact that the root/main scope's frame lives for the
+ * acknowledgement fence, or the fact that the root/main scope's frame lives for the
  * whole program, keeps it alive until the driver thread decrements). */
 static inline void _nova_cancel_via_driver_slot(NovaFiberQueue* scope, int slot) {
     if (!nova_driver_is_started()) return;
@@ -6296,7 +6304,7 @@ static inline void _nova_cancel_via_driver_slot(NovaFiberQueue* scope, int slot)
     nova_aint_inc(&scope->pending_driver_jobs);
     if (nova_driver_submit_job(job) != 0) {
         free(job);
-        (void)__atomic_fetch_sub(&scope->pending_driver_jobs, 1, __ATOMIC_ACQ_REL);
+        nova_driver_rollback_ack(scope);
     }
 }
 

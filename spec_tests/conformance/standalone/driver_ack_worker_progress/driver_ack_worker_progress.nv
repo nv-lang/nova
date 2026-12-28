@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT driver acknowledgement permits worker progress
+// ENV NOVA_MAXPROCS=1
+//
+// The peer wakes the parked fence without completing the job. The fence
+// must re-park, then return only after the peer acknowledges the job.
+// Native waiting prevents the peer from ever running on the sole worker.
+
+module driver_ack_worker_progress.driver_ack_worker_progress
+
+extern "C" fn ack_probe_wait() -> int
+extern "C" fn ack_probe_step(acknowledge int) -> int
+extern "C" fn ack_probe_complete_first() -> int
+
+fn peer_step(acknowledge int) -> () {
+    mut result = ack_probe_step(acknowledge)
+    while result == 0 {
+        runtime.yield()
+        result = ack_probe_step(acknowledge)
+    }
+    if result != 1 { panic("driver ack: scope returned without acknowledgement") }
+}
+
+fn main() -> () {
+    supervised {
+        spawn {
+            if ack_probe_complete_first() != 0 { panic("driver ack: completed credit survived") }
+            if ack_probe_wait() != 0 { panic("driver ack: scope still owes a job") }
+        }
+        spawn {
+            peer_step(0)
+            peer_step(1)
+        }
+    }
+    println("driver acknowledgement permits worker progress")
+}

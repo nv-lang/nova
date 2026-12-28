@@ -601,6 +601,85 @@ static void _nova_driver_sleep_timer_cb(uv_timer_t* h) {
     uv_close((uv_handle_t*)&st->timer, _nova_driver_sleep_close_cb);
 }
 
+/* Serialize the zero transition with registration of the sole consumer.
+ * Main's acquire poll can retire the scope as soon as zero is published,
+ * so snapshot both destinations before the decrement. */
+static uv_once_t driver_ack_once = UV_ONCE_INIT;
+static uv_mutex_t driver_ack_mu;
+
+static void driver_ack_init(void) {
+    if (uv_mutex_init(&driver_ack_mu)) abort();
+}
+
+static void driver_ack_lock(void) {
+    uv_once(&driver_ack_once, driver_ack_init);
+    uv_mutex_lock(&driver_ack_mu);
+}
+
+static void driver_ack_unlock(void* lock) {
+    uv_mutex_unlock(lock);
+}
+
+typedef struct NovaDriverAckWait {
+    mco_coro* co;
+    NovaSpawnCtxBase* base;
+    NovaOwnerTicket ticket;
+} NovaDriverAckWait;
+
+static void driver_ack_complete(NovaFiberQueue* scope, bool rollback) {
+    driver_ack_lock();
+    NovaDriverAckWait wait = {0};
+    if (scope->driver_ack_wait) wait = *scope->driver_ack_wait;
+    int owner = scope->driver_ack_owner;
+    int32_t previous = rollback
+        ? __atomic_fetch_sub(&scope->pending_driver_jobs, 1, __ATOMIC_ACQ_REL)
+        : __atomic_fetch_sub(&scope->pending_driver_jobs, 1, __ATOMIC_RELEASE);
+    NovaSpawnCtxBase* base = NULL;
+    bool dispatch = previous == 1 && wait.co && !wait.ticket.generation
+                    && _nova_goready_elect(wait.co, &base);
+    driver_ack_unlock(&driver_ack_mu);
+    if (previous != 1) return;
+    if (dispatch) _nova_goready_dispatch(wait.co, base);
+    /* A local or pinned fiber can be driven by its owner. Validate its
+     * ticket before touching the park word, even if it has already run. */
+    if (wait.ticket.generation)
+        nova_owner_wake_published(wait.ticket, wait.co, wait.base);
+    if (owner) nova_owner_ready(owner, NULL);
+}
+
+void nova_driver_rollback_ack(NovaFiberQueue* scope) {
+    driver_ack_complete(scope, true);
+}
+
+void nova_driver_await_ack(NovaFiberQueue* scope) {
+    if (!nova_aint_load(&scope->pending_driver_jobs)) return;
+    mco_coro* co = mco_running();
+    NovaSpawnCtxBase* base = mco_get_user_data(co);
+    NovaDriverAckWait wait = {co, base, nova_owner_arm(nova_owner_generation(base))};
+    driver_ack_lock();
+    while (nova_aint_load(&scope->pending_driver_jobs) > 0) {
+        scope->driver_ack_wait = &wait;
+        /* Unlock only after parking. A completion that races descheduling
+         * either leaves the park token or wins the dispatch. Cancellation
+         * or another wake can only cause a recheck of the same fence. */
+        nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
+                                    driver_ack_unlock, &driver_ack_mu);
+        driver_ack_lock();
+    }
+    scope->driver_ack_wait = NULL;
+    driver_ack_unlock(&driver_ack_mu);
+    nova_owner_disarm(wait.ticket);
+}
+
+bool nova_driver_ack_or_notify(NovaFiberQueue* scope, int owner) {
+    if (!nova_aint_load(&scope->pending_driver_jobs)) return true;
+    driver_ack_lock();
+    bool done = nova_aint_load(&scope->pending_driver_jobs) == 0;
+    if (!done) scope->driver_ack_owner = owner;
+    driver_ack_unlock(&driver_ack_mu);
+    return done;
+}
+
 /* CANCEL_SCOPE job handler — driver thread. */
 static void _nova_driver_handle_cancel_scope(NovaFiberQueue* scope) {
     if (!scope) return;
@@ -626,11 +705,7 @@ static void _nova_driver_handle_cancel_scope(NovaFiberQueue* scope) {
         st = next;
     }
 
-    /* Plan 83.11 §12.31: signal completion. Main thread spins on this counter
-     * in nova_supervised_run_impl before returning, so the scope's stack frame
-     * stays alive until we are done dereferencing its fields. RELEASE
-     * synchronizes-with the main's ACQUIRE load. */
-    (void)__atomic_fetch_sub(&scope->pending_driver_jobs, 1, __ATOMIC_RELEASE);
+    driver_ack_complete(scope, false);
 }
 
 /* №2335: the spawn parent indexes CANCEL_SCOPE, but a nested body's
@@ -653,10 +728,10 @@ static void _nova_driver_handle_cancel_slot(NovaFiberQueue* scope, int slot) {
 
     /* Same lifetime contract as _handle_cancel_scope (§12.31): decrement
      * AFTER we're done dereferencing `scope`'s fields, so the submitter's
-     * spin-wait (nova_supervised_run_impl's own pending_driver_jobs loop,
+     * fence (nova_supervised_run_impl's pending_driver_jobs wait,
      * which every `supervised{}` frame — incl. the owner — runs before
      * returning) keeps the stack frame alive until here. */
-    (void)__atomic_fetch_sub(&scope->pending_driver_jobs, 1, __ATOMIC_RELEASE);
+    driver_ack_complete(scope, false);
 }
 
 /* CANCEL_TIMER job handler — driver thread. Single-timer cancel (для
@@ -689,7 +764,7 @@ static void _nova_driver_handle_cancel_timer(NovaSleepState* st,
     }
     /* The scope's frame is not dereferenced after this point. */
     if (scope) {
-        (void)__atomic_fetch_sub(&scope->pending_driver_jobs, 1, __ATOMIC_RELEASE);
+        driver_ack_complete(scope, false);
     }
     if (!live) return;
     int32_t expected = NOVA_SLEEP_DRV_ARMED;

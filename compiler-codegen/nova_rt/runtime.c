@@ -1432,12 +1432,14 @@ void nova_pin_cleaned(void) {
 struct NovaPlacement {
     NovaPlacement *next;
     NovaDedicatedCall *call;
+    bool awaiting_driver;
     NovaFiberQueue q;
 };
 
 static void owner_submit(int target, NovaDedicatedCall *call) {
     NovaPlacement *req = nova_alloc_uncollectable(sizeof(*req));
     req->call = call;
+    req->awaiting_driver = false;
     uv_mutex_lock(&owner_mu);
     NovaOwnerSlot *slot = owners;
     while (slot && slot->generation != target) slot = slot->next;
@@ -1498,8 +1500,14 @@ void nova_owner_pump(void) {
             continue;
         }
         NovaDedicatedCall *call = req->call;
-        nova_cancel_token_unbind(call->token);
-        nova_scope_drain_driver_jobs(q);
+        if (!req->awaiting_driver) {
+            nova_cancel_token_unbind(call->token);
+            req->awaiting_driver = true;
+        }
+        if (!nova_driver_ack_or_notify(q, slot->generation)) {
+            link = &req->next;
+            continue;
+        }
         nova_sched_drop_state(q);
         nova_scope_release_pre_cancel(q);
         if (q->ctx_pins) nova_free_uncollectable(q->ctx_pins);

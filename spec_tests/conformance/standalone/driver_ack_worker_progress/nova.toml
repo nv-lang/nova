@@ -1,0 +1,13 @@
+[package]
+name = "driver_ack_worker_progress"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "D466 driver acknowledgement parking and scope lifetime"
+
+[lib]
+src = "."
+
+[dependencies]
+
+[ffi]
+c_shims = ["ack_probe.c"]

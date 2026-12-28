@@ -95,6 +95,12 @@ extern NovaDriver _nova_driver;
  * Idempotent: second call is no-op. */
 void nova_driver_init(void);
 
+/* Scope lifetime fence (D466). The worker wait parks without delivering
+ * cancellation. A native owner pump defers cleanup and gets a notification. */
+void nova_driver_await_ack(struct NovaFiberQueue* scope);
+bool nova_driver_ack_or_notify(struct NovaFiberQueue* scope, int owner);
+void nova_driver_rollback_ack(struct NovaFiberQueue* scope);
+
 /* Stop driver thread — called from nova_runtime_shutdown BEFORE worker join.
  * Drains in-flight jobs, closes UV handles, joins thread. Idempotent. */
 void nova_driver_shutdown(void);
