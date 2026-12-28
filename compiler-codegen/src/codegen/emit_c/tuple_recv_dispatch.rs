@@ -55,9 +55,36 @@ impl super::CEmitter {
             .collect()
     }
 
-    pub(super) fn tuple_call_ret_c(&self, expr: &Expr, method: &str) -> Option<String> {
-        let (decl, choice) = self.checked_tuple_call(expr.id, method)?;
-        let concrete = crate::types::subst_typeref(decl.return_type.as_ref()?, &choice.bindings);
+    fn materialized_tuple_call(
+        &self, obj: &Expr, method: &str,
+    ) -> Result<Option<(&FnDecl, std::collections::HashMap<String, TypeRef>)>, String> {
+        // The call in a generic body was checked against its protocol.
+        // Specialization materializes the receiver; use its checked witness.
+        let Some(witnesses) = self.tuple_bound_witnesses.get(method) else { return Ok(None) };
+        if self.current_type_subst.is_empty() {
+            return Ok(None);
+        }
+        let Some(recv_c) = self.recv_c_type_materialized(obj) else { return Ok(None) };
+        let mut matching = witnesses.iter()
+            .filter(|w| self.type_ref_to_c(&w.receiver).ok().as_deref() == Some(&recv_c));
+        let Some(witness) = matching.next() else { return Ok(None) };
+        if matching.any(|other| other.declaration != witness.declaration) {
+            return Err(format!("Conflicting implementations of method `{method}` for tuple `{recv_c}`."));
+        }
+        let Some(decl) = self.mono_method_decls_by_span.get(&witness.declaration) else {
+            return Ok(None);
+        };
+        Ok(crate::types::tuple_receiver::tuple_receiver_subst(decl, &witness.receiver)
+            .map(|bindings| (decl, bindings)))
+    }
+
+    pub(super) fn tuple_call_ret_c(
+        &self, expr: &Expr, obj: &Expr, method: &str,
+    ) -> Option<String> {
+        let (decl, bindings) = self.checked_tuple_call(expr.id, method)
+            .map(|(decl, choice)| (decl, choice.bindings.clone()))
+            .or_else(|| self.materialized_tuple_call(obj, method).ok().flatten())?;
+        let concrete = crate::types::subst_typeref(decl.return_type.as_ref()?, &bindings);
         let c = self.type_ref_to_c(&concrete).ok()?;
         (!c.is_empty() && c != "void*").then_some(c)
     }
@@ -72,12 +99,15 @@ impl super::CEmitter {
         args: &[CallArg],
         call_id: ExprId,
     ) -> Result<Option<String>, String> {
-        let Some((decl, choice)) = self.checked_tuple_call(call_id, method) else {
-            return Ok(None);
-        };
+        let checked = self.checked_tuple_call(call_id, method)
+            .map(|(decl, choice)| (decl, choice.bindings.clone()));
+        let Some((decl, bindings)) = (match checked {
+            Some(choice) => Some(choice),
+            None => self.materialized_tuple_call(obj, method)?,
+        }) else { return Ok(None) };
         let decl = decl.clone();
         let statics = decl.receiver.as_ref().is_some_and(|r| r.kind == ReceiverKind::Static);
-        let subst = &choice.bindings;
+        let subst = &bindings;
         let Some(TypeRef::Tuple(elements, _)) = subst.get("Self") else { return Ok(None) };
         let mut elems = Vec::with_capacity(elements.len());
         for ty in elements {

@@ -1038,6 +1038,13 @@ pub struct StaticBoundWitness {
     pub declaration: Span,
 }
 
+/// A D514 declaration selected for a concrete receiver at a protocol boundary.
+#[derive(Debug, Clone)]
+pub struct TupleBoundWitness {
+    pub receiver: TypeRef,
+    pub declaration: Span,
+}
+
 #[derive(Debug, Default)]
 pub struct ModuleEnv {
     /// D515. Representation templates keyed by declaration, never by name.
@@ -1161,6 +1168,7 @@ pub struct ModuleEnv {
     pub resolved_callees: HashMap<crate::ast::ExprId, Span>,
     pub static_bound_calls: HashMap<ExprId, StaticBoundCall>,
     pub static_bound_witnesses: HashMap<Span, Vec<StaticBoundWitness>>,
+    pub tuple_bound_witnesses: HashMap<String, Vec<TupleBoundWitness>>,
     /// Call-site argument indices that must disarm cleanup under D446.
     pub lock_transfer_calls: HashMap<crate::ast::ExprId, HashSet<usize>>,
     /// Resolved synchronous Mutex calls and the spans of their literal bodies.
@@ -2063,6 +2071,7 @@ fn check_module_impl(
     let rejected_trailing_slots = bound_ctx.rejected_trailing_slots.into_inner();
     let mut method_witnesses = bound_ctx.method_witnesses.into_inner();
     let mut static_bound_witnesses = bound_ctx.static_bound_witnesses.into_inner();
+    let mut tuple_bound_witnesses = bound_ctx.tuple_bound_witnesses.into_inner();
     let mut pending_bounds = bound_ctx.pending_bounds.into_inner();
     let early_method_bounds = bound_ctx.early_method_bounds.into_inner();
 
@@ -2272,6 +2281,9 @@ fn check_module_impl(
         method_witnesses.extend(bound_ctx.method_witnesses.into_inner());
         for (requirement, witnesses) in bound_ctx.static_bound_witnesses.into_inner() {
             static_bound_witnesses.entry(requirement).or_default().extend(witnesses);
+        }
+        for (method, witnesses) in bound_ctx.tuple_bound_witnesses.into_inner() {
+            tuple_bound_witnesses.entry(method).or_default().extend(witnesses);
         }
     }
     // Capability checks consume the rows of the successful bound witnesses
@@ -2648,6 +2660,7 @@ fn check_module_impl(
     env.resolved_callees = type_check_ctx.resolved_callees.take();
     env.static_bound_calls = type_check_ctx.static_bound_calls.take();
     env.static_bound_witnesses = static_bound_witnesses;
+    env.tuple_bound_witnesses = tuple_bound_witnesses;
     // Plan 196.5 Stage-A: lift the per-call subst-value channel out of the checker (mirrors
     // resolved_callees above). ADDITIVE — not read by codegen yet.
     env.node_substs = type_check_ctx.node_substs.take();
@@ -40099,6 +40112,7 @@ struct BoundCtx<'a, 'sig> {
     rejected_trailing_slots: std::cell::RefCell<HashSet<crate::ast::ExprId>>,
     method_witnesses: std::cell::RefCell<HashMap<crate::ast::ExprId, Vec<(String, ResolvedType)>>>,
     static_bound_witnesses: std::cell::RefCell<HashMap<Span, Vec<StaticBoundWitness>>>,
+    tuple_bound_witnesses: std::cell::RefCell<HashMap<String, Vec<TupleBoundWitness>>>,
     /// Plan 15 D53 strict: только protocol-kind типов. Effect-kind
     /// сюда не попадает — effects не разрешены как D72 bounds.
     ///
@@ -40513,7 +40527,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 }
             }
         }
-        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), early_method_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), rejected_trailing_slots: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, alias_names, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), early_method_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), tuple_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), rejected_trailing_slots: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, alias_names, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -42503,7 +42517,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let Some(obj_ty) = Self::infer_arg_ty(obj, scope) else { return; };
+        let Some(obj_ty) = Self::infer_arg_ty(obj, scope).or_else(|| self.call_return_ty(obj)) else { return; };
         // [M-receiver-carrier-bound-self-passthrough] (found verifying this
         // very fix against `repro_param.nv`, Plan 138.2 self-in-param): a
         // receiver's declared type can carry a NESTED, unresolved `Self`
@@ -42534,7 +42548,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 _ => break,
             }
         }
-        let TypeRef::Named { path, .. } = peeled else { return; };
+        let peeled_canon = crate::const_fn_trampoline::canonicalize_array_to_vec(peeled);
+        let TypeRef::Named { path, .. } = &peeled_canon else { return; };
         let Some(base) = path.last() else { return; };
         let Some(methods_for_recv) = self.sig.method_table.get(base) else { return; };
         let Some(overloads) = methods_for_recv.get(method_name) else { return; };
@@ -42549,7 +42564,6 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }))
             .collect();
         if candidates.is_empty() { return; }
-        let peeled_canon = crate::const_fn_trampoline::canonicalize_array_to_vec(peeled);
         let mut any_shape_matched = false;
         let mut satisfied_any = false;
         let mut first_violation: Vec<Diagnostic> = Vec::new();
@@ -44262,7 +44276,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             // against the D440 accessor surface synthesized for the array's
             // OWN element type.
             TypeRef::FixedArray(..) => typeref_display(concrete),
-            // Tuple/Func — пока пропускаем (не обрабатываем составные T).
+            TypeRef::Tuple(..) => typeref_display(concrete),
             _ => return,
         };
         // [M-property-testing-rot] (Plan 172.13 батч 3), upgraded Plan 176 Ф.1
@@ -44369,7 +44383,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             // Handled explicitly: the D440 accessor surface is synthesized
             // for the array's OWN element type and every required method is
             // judged against it (fixed_array_bound_method_satisfies).
-            TypeRef::FixedArray(..) => typeref_display(concrete),
+            TypeRef::FixedArray(..) | TypeRef::Tuple(..) => typeref_display(concrete),
             _ => return,
         };
         // №388 (Plan p386-bound-doors): mirrors the identical fix in
@@ -44471,6 +44485,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         for req in required {
             let found = if is_fixed_array_concrete {
                 fixed_array_bound_method_satisfies(concrete, req, protocol_args)
+            } else if matches!(concrete, TypeRef::Tuple(..)) {
+                self.tuple_method_satisfies(concrete, req, protocol_args, span)
             } else {
                 concrete_methods.get(&req.name).is_some_and(|fns| {
                     let mut matches = fns.iter().filter(|f| {
@@ -50014,7 +50030,14 @@ fn structural_method_matches_with(
     {
         return false;
     }
-    let carrier_args = build_recv_subst(recv, concrete);
+    let carrier_args = tuple_receiver::tuple_receiver_subst(f, concrete)
+        .unwrap_or_else(|| build_recv_subst(recv, concrete));
+    let tuple_args = matches!(concrete, TypeRef::Tuple(..)).then(|| {
+        let mut args = protocol_args.clone();
+        args.insert("Self".into(), concrete.clone());
+        args
+    });
+    let required_args = tuple_args.as_ref().unwrap_or(protocol_args);
     let matches_type = |actual: &TypeRef, expected: &TypeRef, receiver: &str| {
         let a;
         let b;
@@ -50022,8 +50045,8 @@ fn structural_method_matches_with(
             a = subst_typeref(actual, &carrier_args);
             &a
         };
-        let expected = if protocol_args.is_empty() { expected } else {
-            b = subst_typeref(expected, protocol_args);
+        let expected = if required_args.is_empty() { expected } else {
+            b = subst_typeref(expected, required_args);
             &b
         };
         compare(actual, expected, receiver)

@@ -705,7 +705,7 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
             Item::Fn(f) if enabled && f.receiver.is_some() => {
                 // Method (monomorphic only — generic methods emit lazily via the
                 // mono worklist). Anchored to the type∧name intersection below.
-                if f.generics.is_empty() {
+                if f.generics.is_empty() && f.receiver.as_ref().is_none_or(|r| r.tuple_arity().is_none()) {
                     let ty = f.receiver.as_ref().unwrap().type_name.clone();
                     // Plan 209 Ф.2: embedded-type method — anchor the NAME half
                     // unconditionally (see doc above `embedded_type_names`).
@@ -714,8 +714,8 @@ fn compute_dead_decls_with(module: &Module, enabled: bool) -> DeadDecls {
                     }
                     methods.push((ty, f.name.clone(), refs));
                 } else {
-                    // Generic method: leave its refs as unconditional roots (it
-                    // is emitted on demand by the monomorphizer; be conservative).
+                    // Generic and tuple methods leave refs as unconditional roots (each
+                    // is emitted on demand by the monomorphizer).
                     worklist.extend(refs);
                 }
             }
@@ -1445,6 +1445,7 @@ pub struct CEmitter {
     resolved_callees: std::collections::HashMap<crate::ast::ExprId, crate::diag::Span>,
     static_bound_calls: HashMap<crate::ast::ExprId, crate::types::StaticBoundCall>,
     static_bound_witnesses: HashMap<Span, Vec<crate::types::StaticBoundWitness>>,
+    tuple_bound_witnesses: HashMap<String, Vec<crate::types::TupleBoundWitness>>,
     // D172 also applies when the public sync method wraps a private raw extern.
     sync_methods: HashMap<crate::diag::Span, (String, crate::ast::SyncClass)>,
     /// D500 direct arguments proven by the type checker.
@@ -3249,6 +3250,7 @@ impl CEmitter {
             resolved_callees: std::collections::HashMap::new(),
             static_bound_calls: Default::default(),
             static_bound_witnesses: Default::default(),
+            tuple_bound_witnesses: Default::default(),
             sync_methods: HashMap::new(),
             lock_transfer_calls: HashMap::new(),
             lock_synchronous_callbacks: HashMap::new(),
@@ -4060,6 +4062,7 @@ impl CEmitter {
     pub fn set_static_bound_facts(&mut self, env: &crate::types::ModuleEnv) {
         self.static_bound_calls.clone_from(&env.static_bound_calls);
         self.static_bound_witnesses.clone_from(&env.static_bound_witnesses);
+        self.tuple_bound_witnesses.clone_from(&env.tuple_bound_witnesses);
     }
 
     pub fn set_lock_codegen_facts(
@@ -9165,6 +9168,11 @@ impl CEmitter {
         // work — `self.emit_type_decl`/etc — after the closure is defined).
         let colliding_fn_names_snapshot: HashSet<String> = self.colliding_fn_names.clone();
         let should_skip_fn = |f: &FnDecl| -> bool {
+            // A tuple's table key is only its arity. Distinct receiver
+            // shapes are kept until the D514 declaration is selected.
+            if f.receiver.as_ref().is_some_and(|r| r.tuple_arity().is_some()) {
+                return false;
+            }
             // Plan 138.2 Ф.0c (D29 method-level shadow): skip emitting an
             // imported generic type's method when the user has redeclared that
             // type name with a different arity (e.g. `type Vec { x, y }` over
@@ -9232,6 +9240,7 @@ impl CEmitter {
         let is_dead_method = |f: &FnDecl| -> bool {
             match &f.receiver {
                 Some(r) if f.generics.is_empty()
+                    && r.tuple_arity().is_none()
                     && !matches!(f.body, crate::ast::FnBody::External) =>
                 {
                     dead_method_keys.contains(&(r.type_name.clone(), f.name.clone()))
@@ -19347,6 +19356,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     // ---- forward declarations ----
 
     fn emit_fn_forward_decl(&mut self, f: &FnDecl) -> Result<(), String> {
+        if f.generics.is_empty() && f.receiver.as_ref().is_some_and(|r| r.tuple_arity().is_some()) {
+            self.mono_method_decls_by_span.insert(f.span, f.clone());
+            return Ok(());
+        }
         // [M-sync-crossmodule…] (D381): lower this fn's signature in the context
         // of its OWN declaring file, so a colliding param/return type (`ErrorKind`
         // in std.io's `IoError.of`) resolves to its module-qualified base rather
@@ -31526,6 +31539,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn emit_fn_scoped_inner(&mut self, f: &FnDecl) -> Result<(), String> {
+        if f.receiver.as_ref().is_some_and(|r| r.tuple_arity().is_some()) {
+            return Ok(());
+        }
         // Plan 280 E3 (D468): the body rule's parameter for THIS function.
         // Restored by the caller's scope guard along with the other
         // current_fn_* state; computed here so every contract/assert emitted
@@ -50052,6 +50068,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
 
                 if let Some((type_name, is_instance)) = self.method_receivers.get(method).cloned() {
+                    if Self::parse_mono_tuple_elements(&obj_ty).is_some() {
+                        let (file, line, col) = self.loc_line_col_for_span_raw(obj.span);
+                        return Err(format!("{file}:{line}:{col}: error: [E_RECV_METHOD_MISMATCH] \
+                            no resolved declaration of method `{method}` for this tuple receiver"));
+                    }
                     // №2165: a slice receiver (`[]T`; C spelling `Nova_Vec____T` /
                     // `NovaArray_T`) dispatches to the slice registration
                     // (`[]T @m`), never to a same-named method that won the
@@ -64730,8 +64751,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// оба сайта теперь зовут этот хелпер.
     fn infer_call_ret_c(&self, expr: &Expr, func: &Expr, args: &[CallArg]) -> String {
         // D514: use the declaration chosen for the tuple receiver.
-        if let ExprKind::Member { name, .. } = &func.kind {
-            if let Some(ret_c) = self.tuple_call_ret_c(expr, name) { return ret_c; }
+        if let ExprKind::Member { obj, name } = &func.kind {
+            if let Some(ret_c) = self.tuple_call_ret_c(expr, obj, name) { return ret_c; }
         }
                     if let Some((_, ret_ty)) = self.returned_callback_sig(func) {
                         return ret_ty;

@@ -306,3 +306,60 @@ impl<'a> TypeCheckCtx<'a> {
         true
     }
 }
+
+impl BoundCtx<'_, '_> {
+    /// Structural tuples have no nominal declaration to supply protocol methods.
+    /// Only a visible D514 receiver declaration with the right contract can do so.
+    pub(super) fn tuple_method_satisfies(
+        &self,
+        concrete: &TypeRef,
+        req: &EffectMethod,
+        protocol_args: &HashMap<String, TypeRef>,
+        at: Span,
+    ) -> bool {
+        let Some(key) = tuple_receiver_key_of(concrete) else { return false };
+        let Some(methods) = self.sig.method_table.get(&key).and_then(|m| m.get(&req.name)) else {
+            return false;
+        };
+        let compatible: Vec<_> = methods.iter().copied().filter(|f| {
+            if !self.sig.method_visible_at(f, at)
+                || !structural_method_matches(self.sig.declared_method(f), req, concrete, protocol_args)
+            {
+                return false;
+            }
+            let Some(bindings) = tuple_receiver_subst(f, concrete) else { return false };
+            let allowed = splice_row(&req.effects, protocol_args);
+            if splice_row(&f.effects, &bindings).iter()
+                .any(|effect| !allowed.iter().any(|slot| typeref_equal(effect, slot)))
+            {
+                return false;
+            }
+            let mut violations = Vec::new();
+            for parameter in &f.generics {
+                self.check_parameter_bounds(parameter, &bindings, &f.name, at, &mut violations);
+            }
+            violations.is_empty()
+        }).collect();
+        let Some(chosen) = most_specific(&compatible) else { return false };
+        if req.is_static {
+            self.static_bound_witnesses.borrow_mut().entry(req.span).or_default().push(
+                StaticBoundWitness {
+                    declaration: chosen.span,
+                    receiver: concrete.clone(),
+                    protocol_args: protocol_args.clone(),
+                },
+            );
+            return true;
+        }
+        let mut witnesses = self.tuple_bound_witnesses.borrow_mut();
+        let witnesses = witnesses.entry(req.name.clone()).or_default();
+        if !witnesses.iter().any(|w| w.declaration == chosen.span
+            && typeref_equal(&w.receiver, concrete)) {
+            witnesses.push(TupleBoundWitness {
+                declaration: chosen.span,
+                receiver: concrete.clone(),
+            });
+        }
+        true
+    }
+}

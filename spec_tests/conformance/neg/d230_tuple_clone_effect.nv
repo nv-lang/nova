@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d230_tuple_clone_effect
+
+import std.collections.vec.{Vec}
+
+fn (int, int) @clone() Io -> Self {
+    println("clone")
+    (@0, @1)
+}
+
+fn main() -> () {
+    ro input = Vec[(int, int)].of((1, 2))
+    ro _ = input.clone() // nova:expect E_BOUND_NOT_SATISFIED
+}

@@ -1,0 +1,25 @@
+// EXPECT_STDOUT tuple clone ok
+module standalone.d230_tuple_clone_explicit
+
+import std.collections.vec.{Vec}
+
+fn (int, int) @clone() -> (int, int) => (@0, @1)
+
+type D230Decoy value { n int }
+fn D230Decoy @clone() -> D230Decoy => { @n }
+
+fn main() Io -> () {
+    ro pair = (11, 12)
+    assert(pair.clone() == pair)
+
+    mut original = Vec[(int, int)].of(pair)
+    mut copied = original.clone()
+    original.push((13, 14))
+    copied.push((21, 22))
+    assert(original[1] == (13, 14))
+    assert(copied[0] == pair && copied[1] == (21, 22))
+
+    ro decoy = D230Decoy{ n: 9 }
+    assert(decoy.clone().n == 9)
+    println("tuple clone ok")
+}

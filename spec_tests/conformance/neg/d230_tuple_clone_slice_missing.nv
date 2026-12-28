@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d230_tuple_clone_slice_missing
+
+type D230Decoy value { n int }
+fn D230Decoy @clone() -> D230Decoy => { @n }
+
+fn main() -> () {
+    ro input [](str, str) = [("left", "right")]
+    ro _ = input.clone() // nova:expect E_BOUND_NOT_SATISFIED
+}

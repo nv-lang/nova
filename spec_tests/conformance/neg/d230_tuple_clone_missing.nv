@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d230_tuple_clone_missing
+
+import std.collections.vec.{Vec}
+
+type D230Decoy value { n int }
+fn D230Decoy @clone() -> D230Decoy => { @n }
+
+fn main() -> () {
+    ro input = Vec[(int, int)].of((1, 2))
+    ro _ = input.clone() // nova:expect E_BOUND_NOT_SATISFIED
+}

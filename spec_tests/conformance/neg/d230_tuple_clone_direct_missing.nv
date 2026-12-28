@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E7320
+module neg.d230_tuple_clone_direct_missing
+
+type D230Decoy value { n int }
+fn D230Decoy @clone() -> D230Decoy => { @n }
+
+fn main() -> () {
+    ro pair = (1, 2)
+    ro _ = pair.clone() // nova:expect E7320
+}

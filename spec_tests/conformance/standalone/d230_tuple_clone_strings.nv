@@ -1,0 +1,15 @@
+// EXPECT_STDOUT string pairs cloned
+module standalone.d230_tuple_clone_strings
+import std.collections.vec.{Vec}
+fn (str, str) @clone() -> Self {
+    ro a = @0
+    ro b = @1
+    ("${a}", "${b}")
+}
+fn main() Io -> () {
+    ro pair = ("one", "two")
+    ro items = Vec[(str, str)].of(pair)
+    ro list = items.clone()
+    assert(list[0] == pair)
+    println("string pairs cloned")
+}
