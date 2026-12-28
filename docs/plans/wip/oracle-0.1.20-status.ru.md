@@ -446,7 +446,8 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 ## Canopus — D446 при кодировании запроса
 
 - [x] Интегратор подтвердил обе цепочки на Oracle 0.1.19 с Alula v0.37.0 и HTTP `ccc480a4`. Исходники Canopus соответствуют `756a23de84a3f9fcd0226e31367a616c96c0b81e`. Диагностика снята на `3423b1ac` с наложенными изменениями 0.37, SHA-256 lock `eaac01db0f2c45b810ee0bc1bf8347087db578b42e6aa17ea6d7948458a80f0a`. Оба входа, `stt_prober` (front.nv:1217:14) и `stt_poll_ready` (sttproc.nv:259:14), ведут через `stt_alive → stt_probe → RequestBuilder.send → apply_query → Url.encode_query → StringBuilder.into_str → []u8.into_str_unchecked`. Путь №2725 через `collect` здесь не задействован.
-- [ ] Проверить оба входа и сборку CLI на итоговом Oracle 0.1.20 с актуальными опубликованными зависимостями и включённым D446. Отдельная строгая проверка `apply_query` на Windows с HTTP `9d71eee1f` не покрывает этот граф.
+- Интегратор сохранил `canopus.log` с SHA-256 `f94e796a10220c488871fc75005c6cd4bb8a2d2aa1b920938e6e937af152557e`, `nova.lock.toml`, `base.sha`, `alula.sha` (`8ad4c72a`) и `SHA256SUMS` в `thr_wu78b7zkri/d446-apply-query.IzR8H1Zt` на Selectel.
+- [ ] Сначала сопоставить с `2ec4104c8` на сохранённом графе. Проверить оба входа и сборку CLI на итоговом Oracle 0.1.20 с актуальными опубликованными зависимостями и включённым D446. Отдельная строгая проверка `apply_query` на Windows с HTTP `9d71eee1f` не покрывает этот граф.
 
 ## Предварительная упаковка Linux после D514
 
