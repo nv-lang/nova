@@ -28,9 +28,9 @@ type Ticker protocol {
 fn Lamp @tk() Counter -> int =>
     Counter.next()
 
-fn via[T Ticker](v T) -> int => v.tk()
+fn via[T Ticker](v T) Counter -> int => v.tk()
 
-fn sandbox() -> int {
+fn sandbox() Counter -> int {
     ro f fn() Counter -> int = tick
     forbid Counter {
         // nova:expect function `f` requires effect `Counter` -- the fn type of the local declares `Counter` -- the `forbid` rule is D63 (registry 221.1 No. 1916, K1/P1)

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_FORBID_BOUND
+module neg.effect_row_forbid_audit_neg
+
+type Audit effect { fn record() -> int }
+type Db effect { fn get() -> int }
+type Handler[E forbid Audit] fn() E -> int
+
+fn run[E forbid Audit](callback fn() E -> int) E -> int => callback()
+fn record() Audit -> int => Audit.record()
+fn read() Db -> int => Db.get()
+
+fn accepted() Db -> int {
+    ro handler Handler[Db] = read
+    run[Db](handler)
+}
+
+fn rejected() Audit -> int {
+    // nova:expect E_EFFECT_ROW_FORBID_BOUND -- inferred Audit violates the declared bound
+    run(record)
+    // nova:expect E_EFFECT_ROW_FORBID_BOUND -- D448 permits Audit here, D493 forbids it
+    ro handler Handler[Audit] = record
+    handler()
+}
