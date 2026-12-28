@@ -44716,8 +44716,8 @@ struct CapabilityCtx<'a> {
     bound_effect_rows: BoundEffectRows,
     /// Plan 172.1 U.2.3.2: shared base signature registry — replaces the local
     /// `fn_decls`/`method_table` build (§0 single source). Read via
-    /// `self.sig.fn_decls` / `self.sig.method_table` (base only). D84 overload
-    /// semantics unchanged (capability check walks all overloads).
+    /// `self.sig.fn_decls` / `self.sig.method_table` (base only) when
+    /// the capability walk needs the conservative candidate set.
     sig: &'a crate::sig_registry::SigRegistry<'a>,
     /// Effect-type name registry (для distinguish'а effect-call vs ordinary).
     effect_decls: HashMap<String, &'a TypeDecl>,
@@ -46248,32 +46248,33 @@ impl<'a> CapabilityCtx<'a> {
                 self.check_raw_effect_op_declared(head, &path[1], state, e.span, errors);
             }
         }
-        // 2. Free-fn call: lookup callee.effects.
-        // D84: fn_decls — Vec<&FnDecl>. Без полного type-resolve в
-        // bound-checker'е невозможно выбрать конкретную overload —
-        // проверяем эффекты у **всех** overloads (consistent с тем что
-        // делает method_table-ветка ниже). False-positive если разные
-        // overloads имеют разные эффекты — в реальных API маловероятно
-        // (overloads обычно отличаются типом аргумента, не эффектами),
-        // но если случится — программист дисамбигуирует через cast.
+        // 2. Free-fn call. The strict check needs the effects of the
+        // declaration selected by type checking, including its module.
+        // Keep the existing conservative lookup for ordinary checks and
+        // for calls for which the type checker did not record a declaration.
         if path.len() == 1 {
-            // Registry 221.1 (129b): a LOCAL binding shadows a same-named
-            // global for every check, effects included. Without this a
-            // lambda/closure parameter `f` picked up the effect row of an
-            // unrelated top-level `f` from another module of the merged unit.
+            // Registry 221.1 (129b): local callable bindings shadow namesakes.
             let locally_bound = state.scopes.iter().rev().any(|s| s.contains_key(&path[0]));
             if !locally_bound {
-                if let Some(overloads) = self.sig.bare_fn_decls(&path[0], e.span) {
-                    for callee in overloads.iter() {
-                        // File-private decls of another file are invisible here.
-                        if callee.file_private && callee.span.file_id != e.span.file_id {
-                            continue;
-                        }
-                        // Registry 221.1 (129b): check only overloads that can
-                        // actually be called — a 0-arg call must not inherit
-                        // `Fs` from a 3-arg namesake in another module of the
-                        // merged unit.
-                        if !cap_call_arity_matches(callee, args) {
+                let selected = if crate::strict_effects::strict_effects_enabled() {
+                    self.selected_callees
+                        .and_then(|callees| callees.get(&e.id))
+                        .and_then(|span| self.declarations_by_span.get(span))
+                        .copied()
+                } else {
+                    None
+                };
+                let candidates = if selected.is_some() {
+                    Some(selected.as_slice())
+                } else {
+                    self.sig.bare_fn_decls(&path[0], e.span).map(Vec::as_slice)
+                };
+                if let Some(candidates) = candidates {
+                    for callee in candidates {
+                        if selected.is_none()
+                            && ((callee.file_private && callee.span.file_id != e.span.file_id)
+                                || !cap_call_arity_matches(callee, args))
+                        {
                             continue;
                         }
                         // Plan 279 Э1.д: a row VARIABLE in the callee's own row
