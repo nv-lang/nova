@@ -14514,7 +14514,11 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                     self.f4_check_value(a.expr(), scope, errors);
                 }
+                let mut checked_trailing_result = None;
                 if let Some(t) = trailing {
+                    if matches!(t, Trailing::Block(_)) {
+                        checked_trailing_result = self.trailing_results.borrow().get(&e.id).cloned();
+                    }
                     self.f1_nested_body(|| match t {
                         Trailing::Block(b) => self.f1_trailing_block(e.id, b, gs, scope, errors),
                         Trailing::LegacyBlockWithParams(tb) => self.f1_block(&tb.body, gs, scope, errors),
@@ -14533,7 +14537,8 @@ impl<'a> TypeCheckCtx<'a> {
                     braced_diagnostics.as_ref().map(|(pipe, _)| (*pipe, false)),
                 );
                 self.f1_check_call(
-                    func, args, trailing.as_ref(), gs, scope, errors, e.id, expected,
+                    func, args, trailing.as_ref().map(|t| (t, checked_trailing_result.as_ref())),
+                    gs, scope, errors, e.id, expected,
                 );
                 let checked_walk = self.braced_walk.replace(outer_walk);
                 if let Some((pipe, diagnostics)) = braced_diagnostics {
@@ -23740,7 +23745,7 @@ impl<'a> TypeCheckCtx<'a> {
         &self,
         func: &Expr,
         args: &[CallArg],
-        trailing: Option<&Trailing>,
+        trailing: Option<(&Trailing, Option<&TypeRef>)>,
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
@@ -23757,6 +23762,10 @@ impl<'a> TypeCheckCtx<'a> {
         // Consume the trailing form exactly once, including in qualified
         // calls with omitted defaults. In an overload family the winner
         // determines that name, so bind only the explicit prefix for now.
+        let (trailing, checked_trailing_result) = match trailing {
+            Some((trailing, result)) => (Some(trailing), result),
+            None => (None, None),
+        };
         let normalized = trailing.and_then(|t| self.trailing_named_args(func, args, t, scope));
         let (args, trailing) = match (normalized.as_deref(), trailing) {
             (Some(full), _) => (full, None),
@@ -25307,7 +25316,16 @@ impl<'a> TypeCheckCtx<'a> {
                 None => checked_ty,
             };
             self.check_specialized_mut_arg(param, checked_ty, arg.expr(), &callee_gs, gs, scope, errors);
-            self.check_closure_argument(arg.expr(), checked_ty, gs, &callee_gs, scope, errors);
+            // The synthesized argument uses the result already checked by the
+            // trailing-body walk, unless call substitution supplied a different one.
+            let checked_trailing_exits = normalized.is_some() && ai + 1 == args.len()
+                && checked_trailing_result.is_some_and(|checked| {
+                    matches!(self.peel_func_shape_depth(checked_ty, 0),
+                        Some(TypeRef::Func { return_type: Some(ret), .. }) if typeref_equal(&ret, checked))
+                });
+            if !checked_trailing_exits {
+                self.check_closure_argument(arg.expr(), checked_ty, gs, &callee_gs, scope, errors);
+            }
             // D500: only after overload selection. A returned array has fresh
             // caller storage, so no sibling argument can invalidate its place;
             // a NAMED array (owner decision 2026-12-23) is valid in the enclosing

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.trailing_exit_result_distinct
+
+fn text(task fn() -> str) -> str => task()
+fn choose[T](items []T, task fn() -> T) -> T => task()
+
+fn mismatches(items []str) -> () {
+    // nova:expect E7301 -- the first callback independently requires a string
+    // nova:expect E7301 -- the second callback also requires a string
+    ro first = text() { return 7 }; ro second = text() { return 7 }
+
+    // nova:expect E7301 -- the array argument binds T during call substitution
+    ro late = choose(items) { return 7 }
+}
