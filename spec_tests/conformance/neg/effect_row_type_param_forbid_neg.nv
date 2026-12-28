@@ -26,4 +26,10 @@ fn main() Io Db -> () {
     // nova:expect E_EFFECT_ROW_FORBID_BOUND -- `Db` is forbidden for `E`, `both` carries it (D493 §3)
     ro h Handler[Io] = both
     h()
+    // nova:expect E_EFFECT_ROW_FORBID_BOUND -- the closed row admits Db, but the bound forbids it
+    ro k Handler[Io Db] = both
+    k()
+    // nova:expect E_EFFECT_ROW_FORBID_BOUND -- the same bound applies to an explicitly typed closure
+    ro literal Handler[Io] = fn() Db -> () { () }
+    literal()
 }

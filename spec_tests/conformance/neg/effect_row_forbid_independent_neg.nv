@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+module neg.effect_row_forbid_independent_neg
+
+type Handler[E forbid Db] fn() E -> ()
+
+fn io_fn() Io -> () => ()
+
+fn check_slots() Io -> () {
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- Io is outside the empty slot and is not forbidden by the bound
+    ro empty Handler[()] = io_fn
+}

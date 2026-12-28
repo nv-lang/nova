@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 11
+// EXPECT_STDOUT 42
+module standalone.effect_row_forbid_independent_pos
+
+type Db effect { fn get() -> int }
+type Handler[E forbid Db] fn() E -> int
+
+fn run[E forbid Db](f fn() E -> int) E -> int => f()
+fn pure() -> int => 7
+fn read() Db -> int => Db.get()
+
+fn main() Io -> () {
+    ro allowed Handler[Io] = pure
+    forbid Db {
+        println(allowed())
+        println(run[Io](fn() -> int { 11 }))
+    }
+    with Db = effect Db { get() -> int => 42 } {
+        println(read())
+    }
+}

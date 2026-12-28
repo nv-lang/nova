@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR forbidden by enclosing
+module neg.effect_row_forbid_lexical_neg
+
+type Db effect { fn get() -> int }
+fn db_fn() Db -> int => Db.get()
+
+fn check_execution() Db -> int {
+    ro f fn() Db -> int = db_fn
+    forbid Db {
+        // nova:expect function `f` requires effect `Db` -- D63 checks execution even though D448 permits the binding
+        f()
+    }
+}

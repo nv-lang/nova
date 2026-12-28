@@ -31616,7 +31616,7 @@ impl<'a> TypeCheckCtx<'a> {
                 return Some(Compat::Bad { found: "closure with incompatible mutable parameter modes".into() });
             }
             if let ExprKind::ClosureFull(body) = &expr.kind {
-                return Self::closed_function_row_mismatch(exp_effects, &body.effects, exp_gs);
+                return Self::fn_slot_row_mismatch(exp_effects, &body.effects, exp_gs, extra_forbids);
             }
             return None;
         }
@@ -31732,9 +31732,15 @@ impl<'a> TypeCheckCtx<'a> {
             // unit-returning vs value-returning — a genuine, decidable mismatch.
             _ => return Some(Compat::Bad { found: found_display }),
         }
-        if let Some(mismatch) = Self::closed_function_row_mismatch(exp_effects, found_effects, exp_gs) {
-            return Some(mismatch);
-        }
+        Self::fn_slot_row_mismatch(exp_effects, found_effects, exp_gs, extra_forbids)
+    }
+
+    fn fn_slot_row_mismatch(
+        exp_effects: &[TypeRef],
+        found_effects: &[TypeRef],
+        exp_gs: &GenericScope,
+        extra_forbids: &[Vec<TypeRef>],
+    ) -> Option<Compat> {
         // D493 §3: `[E forbid …]` — the slot's row variable may not be
         // instantiated by a value carrying a forbidden effect. The contract
         // is checked on the ARGUMENT, not inside the callee.
@@ -31767,7 +31773,7 @@ impl<'a> TypeCheckCtx<'a> {
                 ),
             });
         }
-        None
+        Self::closed_function_row_mismatch(exp_effects, found_effects, exp_gs)
     }
 
     /// [M-checker-protocol-typed-arg-any-bypass] fix: does `type_name` provide every
@@ -50794,6 +50800,32 @@ mod static_pack_row_tests {
 
     fn effect(name: &str) -> TypeRef {
         TypeRef::Named { path: vec![name.into()], generics: vec![], span: Span::dummy() }
+    }
+
+    #[test]
+    fn d493_explicit_call_reports_both_closed_row_and_bound() {
+        let source = r#"module effect_bound_test
+type Db effect { fn get() -> int }
+type Audit effect { fn log() -> int }
+fn run[E forbid Db](f fn() E -> ()) E -> () => f()
+fn both() Audit Db -> () => ()
+fn probe() Audit Db -> () => run[Audit](both)
+"#;
+        let module = crate::parser::parse(source).expect("effect-bound source parses");
+        let Err(errors) = check_module(&module) else {
+            panic!("the explicit call violates two separate constraints");
+        };
+        let call = source.find("run[Audit](both)").unwrap();
+        let line = source[..call].bytes().filter(|&b| b == b'\n').count();
+        let mut codes = Vec::new();
+        for error in &errors {
+            assert_eq!(source[..error.span.start].bytes().filter(|&b| b == b'\n').count(), line);
+            assert!(error.message.contains("`Db`"), "{error:?}");
+            let (code, _) = error.message.split_once(']').expect("diagnostic code");
+            codes.push(code.trim_start_matches('['));
+        }
+        codes.sort_unstable();
+        assert_eq!(codes, ["E_EFFECT_ROW_FORBID_BOUND", "E_FN_EFFECT_ROW_MISSING"]);
     }
 
     #[test]
