@@ -1,0 +1,20 @@
+// EXPECT_COMPILE_ERROR E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+module neg.d230_clone_extra_bound
+
+type Key protocol { @key() -> int }
+
+#impl(Clone)
+type Card { mut n int }
+
+type Box[T] { mut item T }
+fn Box[T Clone + Key] @clone() -> Self => { item: @item.clone() }
+
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- Clone alone does not prove Key
+// nova:expect E_IMPL_MISSING_METHODS -- the invalid field prevents synthesizing Clone
+type MissingKey { mut field Box[Card] }
+
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- the caller binds Clone only
+// nova:expect E_IMPL_MISSING_METHODS -- the invalid field prevents synthesizing Clone
+type GenericMissingKey[T Clone] { mut field Box[T] }

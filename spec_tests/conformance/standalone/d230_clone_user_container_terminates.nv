@@ -1,0 +1,20 @@
+// EXPECT_EXIT 0
+#no_prelude
+module standalone.d230_clone_user_container_terminates
+
+type Clone protocol { @clone() -> Self }
+
+type Vec[T] { mut count int }
+fn Vec[T] @clone() -> Self => { @count }
+
+#impl(Clone)
+type Node { mut links Vec[Node] }
+
+fn main() -> () {
+    ro links Vec[Node] = { count: 1 }
+    ro a = Node{ links }
+    mut b = a.clone()
+    b.links.count = 9
+    assert(a.links.count == 1)
+    assert(b.links.count == 9)
+}

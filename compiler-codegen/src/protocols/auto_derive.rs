@@ -806,6 +806,15 @@ fn build_unknown_field_check(known: &[String]) -> Vec<Stmt> {
     ]
 }
 
+/// Scoped method and bound queries for Clone derivation.
+pub trait CloneBoundQueries {
+    fn bound_type_decl(&self, path: &[String], at: Span) -> Option<&TypeDecl>;
+    fn clone_methods(&self, ty: &TypeRef, at: Option<Span>) -> Vec<&FnDecl>;
+    fn proves_clone_prerequisite(
+        &self, concrete: &TypeRef, bound: &TypeRef, params: &[GenericParam], at: Span,
+    ) -> bool;
+}
+
 /// Trait providing query methods нужные synthesizer'у — позволяет
 /// auto_derive быть unit-testable без полного TypeCheckCtx.
 ///
@@ -818,15 +827,39 @@ pub trait DeriveQuery {
     /// Lookup type declaration by name. None если type unknown.
     fn lookup_type(&self, name: &str) -> Option<&TypeDecl>;
 
-    fn clone_type(&self, ty: &TypeRef) -> Option<&TypeDecl> {
-        self.lookup_type(type_ref_name(ty)?)
-    }
-
     /// True если type `t` provides explicit method `@method_name`.
     fn type_provides_method(&self, t: &str, method_name: &str) -> bool;
 
-    fn explicit_clone_methods(&self, _name: &str) -> Vec<&FnDecl> {
-        vec![]
+    fn clone_bounds(&self) -> Option<&dyn CloneBoundQueries> {
+        None
+    }
+
+    fn clone_type(&self, ty: &TypeRef) -> Option<&TypeDecl> {
+        let TypeRef::Named { path, span, .. } = ty.strip_modifiers() else { return None; };
+        match self.clone_bounds() {
+            Some(bounds) => bounds.bound_type_decl(path, *span),
+            None => self.lookup_type(path.last()?),
+        }
+    }
+
+    fn explicit_clone_methods(&self, ty: &TypeRef, at: Option<Span>) -> Vec<&FnDecl> {
+        self.clone_bounds().map_or_else(Vec::new, |bounds| {
+            bounds.clone_methods(ty, at).into_iter().filter(|method| !method.compiler_generated).collect()
+        })
+    }
+
+    fn has_derivation_override(&self, td: &TypeDecl, method: &str) -> bool {
+        if method == "clone" {
+            if let Some(bounds) = self.clone_bounds() {
+                let carrier = TypeRef::Named {
+                    path: vec![td.name.clone()],
+                    generics: vec![],
+                    span: td.span,
+                };
+                return !bounds.clone_methods(&carrier, None).is_empty();
+            }
+        }
+        self.type_provides_method(&td.name, method)
     }
 }
 
@@ -1021,7 +1054,7 @@ fn expand_clone_aliases<Q: DeriveQuery>(
             if let Some(decl) = query.clone_type(ty) {
                 if let TypeDeclKind::Alias(target) = &decl.kind {
                     if decl.generics.len() == args.len()
-                        && query.explicit_clone_methods(&decl.name).is_empty()
+                        && query.explicit_clone_methods(ty, Some(*span)).is_empty()
                     {
                         let key = (decl.span.file_id, decl.name.clone());
                         if !active.insert(key.clone()) {
@@ -1076,21 +1109,21 @@ fn check_expanded_clone_field<Q: DeriveQuery>(query: &Q, ty: &TypeRef, params: &
                 }
             }
 
-            let explicit = query.explicit_clone_methods(name);
-            if !explicit.is_empty() {
-                return explicit.iter().any(|method| {
-                    let Some(subst) = clone_receiver_subst(method, ty) else { return false; };
-                    let recv = method.receiver.as_ref().expect("checked instance receiver");
-                    recv.carrier_bounds.iter().chain(&method.generics).filter(|p| has_clone_bound(p))
-                        .all(|p| subst.get(&p.name).is_some_and(|arg| check_expanded_clone_field(query, arg, params)))
-                });
+            if !query.explicit_clone_methods(ty, None).is_empty() {
+                return applicable_clone_method(query, ty, params).is_some();
             }
 
             query.clone_type(ty).is_some_and(|decl| {
-                decl.impl_protocols.iter().any(|p| p == CLONE)
-                    && decl.generics.len() == generics.len()
-                    && decl.generics.iter().zip(generics).filter(|(p, _)| has_clone_bound(p))
-                        .all(|(_, arg)| check_expanded_clone_field(query, arg, params))
+                if !decl.impl_protocols.iter().any(|p| p == CLONE)
+                    || decl.generics.len() != generics.len()
+                {
+                    return false;
+                }
+                let subst = decl.generics.iter().zip(generics)
+                    .map(|(p, arg)| (p.name.clone(), arg.clone())).collect();
+                decl.generics.iter().zip(generics).all(|(p, arg)| {
+                    clone_parameter_satisfied(query, p, arg, &subst, params, ty.span())
+                })
             })
         }
         // D230 and D239: []T carries the same Clone requirement as Vec[T].
@@ -1099,6 +1132,45 @@ fn check_expanded_clone_field<Q: DeriveQuery>(query: &Q, ty: &TypeRef, params: &
         TypeRef::Unit(_) => true,
         _ => false,
     }
+}
+
+fn clone_method_parameters(method: &FnDecl) -> impl Iterator<Item = &GenericParam> {
+    method.receiver.iter().flat_map(|recv| &recv.carrier_bounds).chain(&method.generics)
+}
+
+fn applicable_clone_method<'a, Q: DeriveQuery>(
+    query: &'a Q,
+    ty: &TypeRef,
+    params: &[GenericParam],
+) -> Option<(&'a FnDecl, HashMap<String, TypeRef>)> {
+    query.explicit_clone_methods(ty, Some(ty.span())).into_iter().find_map(|method| {
+        let subst = clone_receiver_subst(method, ty)?;
+        clone_method_parameters(method).all(|p| {
+            subst.get(&p.name).is_some_and(|arg| {
+                clone_parameter_satisfied(query, p, arg, &subst, params, ty.span())
+            })
+        }).then_some((method, subst))
+    })
+}
+
+fn clone_parameter_satisfied<Q: DeriveQuery>(
+    query: &Q,
+    param: &GenericParam,
+    arg: &TypeRef,
+    subst: &HashMap<String, TypeRef>,
+    params: &[GenericParam],
+    at: Span,
+) -> bool {
+    param.bounds.iter().all(|bound| {
+        let bound = crate::types::subst_typeref(bound, subst);
+        if type_ref_name(&bound) == Some(CLONE) {
+            check_clone_field(query, arg, params)
+        } else {
+            query.clone_bounds().is_some_and(|ctx| {
+                ctx.proves_clone_prerequisite(arg, &bound, params, at)
+            })
+        }
+    })
 }
 
 // Method lookup has already selected the carrier name. Canonicalize that
@@ -1120,11 +1192,7 @@ fn clone_receiver_subst(method: &FnDecl, ty: &TypeRef) -> Option<HashMap<String,
     {
         return None;
     }
-    let names: HashSet<_> = recv.generics.iter().filter_map(|arg| match arg {
-        TypeRef::Named { path, generics, .. }
-            if path.len() == 1 && generics.is_empty() => Some(path[0].clone()),
-        _ => None,
-    }).collect();
+    let names = crate::types::receiver_type_variables(method, recv);
     let pattern = recv.receiver_ty.clone().unwrap_or_else(|| TypeRef::Named {
         path: vec![recv.type_name.clone()],
         generics: recv.generics.clone(),
@@ -1136,7 +1204,8 @@ fn clone_receiver_subst(method: &FnDecl, ty: &TypeRef) -> Option<HashMap<String,
     unify_type(&clone_receiver_shape(&pattern), &ty, &names, &mut subst).ok()?;
     let ret = method.return_type.as_ref()?;
     if type_ref_name(ret) != Some("Self") {
-        unify_type(&clone_receiver_shape(ret), &ty, &names, &mut subst).ok()?;
+        let ret = crate::types::subst_typeref(ret, &subst);
+        unify_type(&clone_receiver_shape(&ret), &ty, &HashSet::new(), &mut HashMap::new()).ok()?;
     }
     Some(subst)
 }
@@ -1202,13 +1271,13 @@ fn collect_expanded_clone_dependencies<Q: DeriveQuery>(
                 used.insert(name.clone());
                 return Ok(());
             }
-            if !ctx.query.explicit_clone_methods(name).is_empty() {
-                // In D230 the standard collection implementations clone their
-                // elements. Explicit user implementations end the synthesis
-                // walk and can provide a finite copy of a recursive type.
-                if matches!(name.as_str(), "Vec" | "Set" | "HashMap") {
-                    for arg in generics {
-                        collect_expanded_clone_dependencies(ctx, arg, params, used)?;
+            if let Some((method, subst)) = applicable_clone_method(ctx.query, ty, params) {
+                // A manual clone with no Clone prerequisites ends this path.
+                // Conditional methods carry dependencies on the arguments for
+                // which their selected signatures require Clone.
+                for param in clone_method_parameters(method).filter(|p| has_clone_bound(p)) {
+                    if let Some(arg) = subst.get(&param.name) {
+                        collect_clone_dependencies(ctx, arg, params, used)?;
                     }
                 }
                 return Ok(());
@@ -3812,26 +3881,22 @@ use crate::ast::{Item, Module};
 
 /// Query backend над `Module` — собирает типы + explicit-method coverage
 /// прямо из AST items (включая peer_files). Используется injection pass'ом.
-struct ModuleDeriveQuery {
+struct ModuleDeriveQuery<'a, 'sig> {
     types: std::collections::HashMap<String, TypeDecl>,
-    clone_types_by_file: HashMap<(crate::diag::FileId, String), TypeDecl>,
     /// (type_name, method_name) пары для explicit instance методов.
     methods: HashSet<(String, String)>,
-    clone_methods: HashMap<String, Vec<FnDecl>>,
+    clone_bounds: Option<crate::types::BoundCtx<'a, 'sig>>,
 }
 
-impl ModuleDeriveQuery {
-    fn build(module: &Module) -> Self {
+impl<'a, 'sig> ModuleDeriveQuery<'a, 'sig> {
+    fn build(module: &'a Module, sig: &'sig crate::sig_registry::SigRegistry<'a>) -> Self {
         let mut types = std::collections::HashMap::new();
-        let mut clone_types_by_file = HashMap::new();
         let mut methods = HashSet::new();
-        let mut clone_methods: HashMap<String, Vec<FnDecl>> = HashMap::new();
         let mut collect = |items: &[Item]| {
             for item in items {
                 match item {
                     Item::Type(td) => {
                         types.insert(td.name.clone(), td.clone());
-                        clone_types_by_file.insert((td.span.file_id, td.name.clone()), td.clone());
                     }
                     Item::Fn(fd) => {
                         if let Some(recv) = &fd.receiver {
@@ -3844,9 +3909,6 @@ impl ModuleDeriveQuery {
                             // ПОСЛЕ, и для single-run user-метод присутствует
                             // ДО synthesis-проверки.
                             methods.insert((recv.type_name.clone(), fd.name.clone()));
-                            if !fd.compiler_generated && fd.name.trim_start_matches('@') == "clone" {
-                                clone_methods.entry(recv.type_name.clone()).or_default().push(fd.clone());
-                            }
                         }
                     }
                     _ => {}
@@ -3857,35 +3919,20 @@ impl ModuleDeriveQuery {
         for pf in &module.peer_files {
             collect(&pf.items_here);
         }
-        Self { types, clone_types_by_file, methods, clone_methods }
+        Self { types, methods, clone_bounds: crate::types::BoundCtx::for_clone_derivation(module, sig) }
     }
 }
 
-impl DeriveQuery for ModuleDeriveQuery {
+impl DeriveQuery for ModuleDeriveQuery<'_, '_> {
     fn lookup_type(&self, name: &str) -> Option<&TypeDecl> {
         self.types.get(name)
     }
-    fn clone_type(&self, ty: &TypeRef) -> Option<&TypeDecl> {
-        let TypeRef::Named { path, span, .. } = ty.strip_modifiers() else {
-            return None;
-        };
-        let name = path.last()?;
-        // A private stdlib declaration with the same spelling does not
-        // replace a declaration in the field's own source file.
-        if path.len() == 1 {
-            if let Some(decl) = self.clone_types_by_file.get(&(span.file_id, name.clone())) {
-                return Some(decl);
-            }
-        }
-        self.lookup_type(name)
-    }
-
     fn type_provides_method(&self, t: &str, method_name: &str) -> bool {
         self.methods.contains(&(t.to_string(), method_name.to_string()))
     }
 
-    fn explicit_clone_methods(&self, name: &str) -> Vec<&FnDecl> {
-        self.clone_methods.get(name).into_iter().flatten().collect()
+    fn clone_bounds(&self) -> Option<&dyn CloneBoundQueries> {
+        self.clone_bounds.as_ref().map(|ctx| ctx as &dyn CloneBoundQueries)
     }
 }
 
@@ -3913,7 +3960,8 @@ pub fn inject_synthesized_methods_filtered<F: Fn(&str) -> bool>(
     module: &mut Module,
     accept: F,
 ) -> usize {
-    let query = ModuleDeriveQuery::build(module);
+    let sig = crate::sig_registry::SigRegistry::build_base(module);
+    let query = ModuleDeriveQuery::build(module, &sig);
 
     // Collect target (type_decl, protocol) pairs first — borrow of module
     // ends before we mutate module.items.
@@ -3942,7 +3990,7 @@ pub fn inject_synthesized_methods_filtered<F: Fn(&str) -> bool>(
                 continue;
             };
             // User-explicit method wins — never synthesize over it.
-            if query.type_provides_method(&td.name, method_name) {
+            if query.has_derivation_override(td, method_name) {
                 continue;
             }
             let key = (td.name.clone(), method_name.to_string());
@@ -3963,6 +4011,7 @@ pub fn inject_synthesized_methods_filtered<F: Fn(&str) -> bool>(
         }
     }
 
+    drop(query);
     let count = synthesized.len();
     for fd in synthesized {
         module.items.push(Item::Fn(fd));

@@ -1,0 +1,9 @@
+module d230_clone_witness_scope.public
+
+export type Card { mut n int }
+export fn Card @clone() -> Self => { @n }
+
+export type Wrap { mut n int }
+export fn Wrap @clone() -> Self => { @n }
+
+export type Key protocol { @key() -> int }

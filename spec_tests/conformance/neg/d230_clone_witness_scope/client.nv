@@ -1,0 +1,49 @@
+// EXPECT_COMPILE_ERROR E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+module d230_clone_witness_scope.client
+
+import d230_clone_witness_scope.hidden
+import d230_clone_witness_scope.public
+import d230_clone_witness_scope.plain
+
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- private method belongs to another module
+// nova:expect E_IMPL_MISSING_METHODS -- the invalid field prevents synthesizing Clone
+type PrivateWitness { mut field hidden.Card }
+
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- public.Card is a distinct declaration
+// nova:expect E_IMPL_MISSING_METHODS -- the invalid field prevents synthesizing Clone
+type ForeignNamesake { mut field plain.Card }
+
+#impl(Clone)
+type PublicWitness { mut field public.Card }
+
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- annotation does not export the overriding method
+// nova:expect E_IMPL_MISSING_METHODS -- the invalid field prevents synthesizing Clone
+type PrivateOverride { mut field hidden.Annotated }
+
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- public.Wrap does not override this declaration
+// nova:expect E_IMPL_MISSING_METHODS -- the invalid field prevents synthesizing Clone
+type Wrap { mut field plain.Card }
+
+type Key protocol { @key() -> int }
+type Box[T] { mut item T }
+fn Box[T Clone + Key] @clone() -> Self => { item: @item.clone() }
+
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- hidden.Card's Key method is unavailable for public.Card
+// nova:expect E_IMPL_MISSING_METHODS -- the invalid field prevents synthesizing Clone
+type QualifiedMissingKey { mut field Box[public.Card] }
+
+#impl(Clone)
+type Card { mut n int }
+
+type QualifiedBox[T] { mut item T }
+fn QualifiedBox[T Clone + public.Key] @clone() -> Self => { item: @item.clone() }
+
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- a qualified Key requirement still needs evidence
+// nova:expect E_IMPL_MISSING_METHODS -- the invalid field prevents synthesizing Clone
+type MissingQualifiedProtocol { mut field QualifiedBox[Card] }

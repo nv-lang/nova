@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_AUTO_DERIVE_CYCLE
+module neg.d230_clone_user_container_cycle
+
+type Envelope[T] { mut item T }
+fn Envelope[T Clone] @clone() -> Self => { item: @item.clone() }
+
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_CYCLE -- Envelope's selected method requires cloning Loop
+// nova:expect E_IMPL_MISSING_METHODS -- the invalid field prevents synthesizing Clone
+type Loop { mut envelope Envelope[Loop] }

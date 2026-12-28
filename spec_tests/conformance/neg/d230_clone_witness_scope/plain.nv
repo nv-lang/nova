@@ -1,0 +1,3 @@
+module d230_clone_witness_scope.plain
+
+export type Card { mut n int }

@@ -9797,7 +9797,7 @@ impl Parser {
     /// single-segment identifier (`T`, `U`, `K`, `V`, `E`, `TT`, …). Matches the
     /// existing convention used by the type-checker (`types/mod.rs`: carrier
     /// typevar detection `len <= 2 && all ascii-uppercase`).
-    fn ident_is_typevar(name: &str) -> bool {
+    pub(crate) fn ident_is_typevar(name: &str) -> bool {
         !name.is_empty()
             && name.len() <= 2
             && name.chars().all(|c| c.is_ascii_uppercase())

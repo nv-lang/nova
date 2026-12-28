@@ -4764,6 +4764,7 @@ struct UnitBlockReturns {
 }
 
 struct TypeCheckCtx<'a> {
+    clone_bounds: Option<BoundCtx<'a, 'a>>,
     pack_parameter_origins: Option<&'a HashMap<Span, HashMap<String, StaticPackDeclaration>>>,
     pack_caller: std::cell::Cell<Option<Span>>,
     /// Active only while inferring the implementation of a D515 declaration.
@@ -5654,15 +5655,24 @@ pub(crate) struct AutoDeriveQueryBridge<'ctx, 'module> {
 pub(crate) struct BuildTimeDeriveQuery<'a, 'b> {
     types: &'b HashMap<String, &'a TypeDecl>,
     method_table: &'b HashMap<String, HashMap<String, Vec<&'a FnDecl>>>,
+    clone_bounds: Option<&'b BoundCtx<'a, 'a>>,
 }
 
-fn explicit_clone_declarations<'a>(
+pub(crate) fn receiver_type_variables(method: &FnDecl, receiver: &Receiver) -> HashSet<String> {
+    receiver.generics.iter().filter_map(|arg| match arg {
+        TypeRef::Named { path, generics, .. }
+            if path.len() == 1 && generics.is_empty()
+                && crate::parser::Parser::ident_is_typevar(&path[0]) => Some(path[0].clone()),
+        _ => None,
+    }).chain(method.generics.iter().map(|param| param.name.clone())).collect()
+}
+
+fn clone_declarations<'a>(
     methods: Option<&HashMap<String, Vec<&'a FnDecl>>>,
 ) -> Vec<&'a FnDecl> {
     methods.into_iter().flatten()
         .filter(|(name, _)| name.trim_start_matches('@') == "clone")
         .flat_map(|(_, decls)| decls.iter().copied())
-        .filter(|decl| !decl.compiler_generated)
         .collect()
 }
 
@@ -5676,8 +5686,8 @@ impl<'a, 'b> crate::protocols::auto_derive::DeriveQuery for BuildTimeDeriveQuery
             m.keys().any(|k| k.trim_start_matches('@') == method_name)
         })
     }
-    fn explicit_clone_methods(&self, name: &str) -> Vec<&FnDecl> {
-        explicit_clone_declarations(self.method_table.get(name))
+    fn clone_bounds(&self) -> Option<&dyn crate::protocols::auto_derive::CloneBoundQueries> {
+        self.clone_bounds.map(|ctx| ctx as &dyn crate::protocols::auto_derive::CloneBoundQueries)
     }
 }
 
@@ -5691,8 +5701,8 @@ impl crate::protocols::auto_derive::DeriveQuery for AutoDeriveQueryBridge<'_, '_
     fn type_provides_method(&self, t: &str, method_name: &str) -> bool {
         self.ctx.t_provides_method(t, method_name)
     }
-    fn explicit_clone_methods(&self, name: &str) -> Vec<&FnDecl> {
-        explicit_clone_declarations(self.ctx.sig.methods_of(name))
+    fn clone_bounds(&self) -> Option<&dyn crate::protocols::auto_derive::CloneBoundQueries> {
+        self.ctx.clone_bounds.as_ref().map(|ctx| ctx as &dyn crate::protocols::auto_derive::CloneBoundQueries)
     }
 }
 
@@ -6004,8 +6014,9 @@ impl<'a> TypeCheckCtx<'a> {
         // coverage — synth is registered only where the user did not provide the method.
         let mut synth_methods: HashMap<String, HashMap<String, Vec<&'a FnDecl>>> =
             HashMap::new();
+        let clone_bounds = BoundCtx::for_clone_derivation(module, sig);
         Self::register_synthesized_methods(
-            module, synth_arena, &types, &sig.method_table, &mut synth_methods,
+            module, synth_arena, &types, &sig.method_table, clone_bounds.as_ref(), &mut synth_methods,
         );
 
         // Plan 138.2 Ф.0c (D29 method-level shadow): detect generic types that
@@ -6434,7 +6445,7 @@ impl<'a> TypeCheckCtx<'a> {
         let has_gen_requirements = module.items.iter().any(|item| matches!(item,
             Item::Type(TypeDecl { kind: TypeDeclKind::Protocol { methods, .. }, .. })
                 if methods.iter().any(|m| m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_some())));
-        TypeCheckCtx { pack_parameter_origins: None, pack_caller: std::cell::Cell::new(None), arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_pack_namespaces, file_fn_imports, channel_name_imports,
+        TypeCheckCtx { clone_bounds, pack_parameter_origins: None, pack_caller: std::cell::Cell::new(None), arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_pack_namespaces, file_fn_imports, channel_name_imports,
             attr_type_aliases: crate::import_alias::aliases_of_kind(module, crate::import_alias::AliasKind::Type), import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, file_method_table, methods_by_decl,
             current_recv_decl: std::cell::Cell::new(None), imported_modules,
@@ -7304,6 +7315,7 @@ impl<'a> TypeCheckCtx<'a> {
         synth_arena: &'a FnDeclArena,
         types: &HashMap<String, &'a TypeDecl>,
         base_methods: &HashMap<String, HashMap<String, Vec<&'a FnDecl>>>,
+        clone_bounds: Option<&BoundCtx<'a, 'a>>,
         synth_methods: &mut HashMap<String, HashMap<String, Vec<&'a FnDecl>>>,
     ) {
         use crate::protocols::auto_derive::DeriveQuery as _;
@@ -7315,7 +7327,7 @@ impl<'a> TypeCheckCtx<'a> {
         {
             // Local DeriveQuery over the already-built `types` + BASE `method_table`.
             // Decouples synthesis from the not-yet-constructed `TypeCheckCtx`.
-            let query = BuildTimeDeriveQuery { types, method_table: base_methods };
+            let query = BuildTimeDeriveQuery { types, method_table: base_methods, clone_bounds };
             for item in &module.items {
                 let Item::Type(td) = item else { continue; };
                 if td.impl_protocols.is_empty() { continue; }
@@ -7327,7 +7339,7 @@ impl<'a> TypeCheckCtx<'a> {
                         crate::protocols::auto_derive::builtin_protocol_method(proto_name)
                     else { continue; };
                     // User wins: skip if T already provides method explicitly.
-                    if query.type_provides_method(&td.name, method_name) {
+                    if query.has_derivation_override(td, method_name) {
                         continue;
                     }
                     let mut derive_ctx =
@@ -26599,27 +26611,37 @@ impl<'a> TypeCheckCtx<'a> {
                 crate::protocols::auto_derive::is_builtin_protocol(proto_base);
             let mut auto_derive_errors: Vec<crate::protocols::auto_derive::DeriveError> = Vec::new();
             for m in proto_methods {
-                let has_explicit = self.t_provides_method(&td.name, &m.name);
+                let implementation = if proto_base == "Clone" && m.name == "clone" {
+                    use crate::protocols::auto_derive::CloneBoundQueries as _;
+                    let carrier = TypeRef::Named {
+                        path: vec![td.name.clone()], generics: vec![], span: td.span,
+                    };
+                    self.clone_bounds.as_ref().and_then(|bounds| {
+                        bounds.clone_methods(&carrier, None).into_iter().next()
+                    }).or_else(|| {
+                        self.synth_methods.get(&td.name)?.get(&m.name)?.iter().copied()
+                            .find(|f| f.span.file_id == td.span.file_id)
+                    })
+                } else {
+                    self.find_method_decl(&td.name, &m.name)
+                };
                 let has_default = if let Some(body) = &m.default_body {
                     self.default_body_calls_satisfy_for(body, &td.name)
                 } else {
                     false
                 };
-                if has_explicit {
-                    // Compare signature. Find T's fn for method name.
-                    if let Some(t_method) = self.find_method_decl(&td.name, &m.name) {
-                        self.note_lock_slot_implementation(m, t_method.span);
-                        if let Some(reason) = check_signature_match_with_subst(self.sig.declared_method(t_method), m, &proto_arg_subst) {
-                            wrong_sig.push((
-                                m.name.clone(),
-                                render_method_sig(&m.name, &m.params, &m.return_type),
-                                reason,
-                            ));
-                        }
-                        // Plan 108.4 Ф.2: receiver mutability match check.
-                        if let Some(recv_err) = check_receiver_mut_match(t_method, m, proto_base, &td.name) {
-                            wrong_recv.push(recv_err);
-                        }
+                if let Some(t_method) = implementation {
+                    self.note_lock_slot_implementation(m, t_method.span);
+                    if let Some(reason) = check_signature_match_with_subst(self.sig.declared_method(t_method), m, &proto_arg_subst) {
+                        wrong_sig.push((
+                            m.name.clone(),
+                            render_method_sig(&m.name, &m.params, &m.return_type),
+                            reason,
+                        ));
+                    }
+                    // Plan 108.4 Ф.2: receiver mutability match check.
+                    if let Some(recv_err) = check_receiver_mut_match(t_method, m, proto_base, &td.name) {
+                        wrong_recv.push(recv_err);
                     }
                 } else if !has_default {
                     // Plan 126 Ф.4: попытка auto-derive перед reporting missing.
@@ -40374,7 +40396,60 @@ fn missing_fn_result(body: &FnBody, unit_ok: bool) -> Option<Span> {
 /// проверки "type T satisfies protocol P".
 type BoundEffectRows = HashMap<(ExprId, Span, String), Vec<TypeRef>>;
 
-struct BoundCtx<'a, 'sig> {
+impl crate::protocols::auto_derive::CloneBoundQueries for BoundCtx<'_, '_> {
+    fn bound_type_decl(&self, path: &[String], at: Span) -> Option<&TypeDecl> {
+        self.clone_carrier_decl(path, at)
+    }
+
+    fn clone_methods(&self, ty: &TypeRef, at: Option<Span>) -> Vec<&FnDecl> {
+        let TypeRef::Named { path, span, .. } = ty.strip_modifiers() else { return vec![]; };
+        let Some(carrier) = self.clone_carrier_decl(path, *span) else { return vec![]; };
+        clone_declarations(self.sig.methods_of(&carrier.name)).into_iter().filter(|f| {
+            at.is_none_or(|at| self.sig.method_visible_at(f, at))
+                && self.clone_carrier_decl(std::slice::from_ref(&carrier.name), f.span)
+                    .is_some_and(|decl| decl.span == carrier.span)
+        }).collect()
+    }
+
+    fn proves_clone_prerequisite(
+        &self, concrete: &TypeRef, bound: &TypeRef, params: &[GenericParam], at: Span,
+    ) -> bool {
+        let bound = self.normalize_bound_type(bound);
+        if !is_independent_bound(&bound) && !matches!(bound, TypeRef::Protocol { .. }) &&
+            self.protocol_specs.get(&bound).is_none() &&
+            !matches!(&bound, TypeRef::Named { path, .. }
+                if path.len() == 1 && self.type_sets.contains_key(&path[0]))
+        {
+            return false;
+        }
+        let scope = params.iter().map(|p| (p.name.clone(), p.clone())).collect();
+        let previous = self.current_fn_gs.replace(scope);
+        let mut errors = Vec::new();
+        let mut concrete = self.normalize_bound_type(concrete);
+        concrete = crate::const_fn_trampoline::canonicalize_array_to_vec(concrete.strip_modifiers());
+        let carrier = if let TypeRef::Named { path, generics, span } = &mut concrete {
+            let is_parameter = path.len() == 1 && generics.is_empty()
+                && params.iter().any(|p| p.name == path[0]);
+            let resolved = (!is_parameter).then(|| self.clone_carrier_decl(path, *span)).flatten();
+            // The common bound checker indexes by the short name. Keep the
+            // declaration separately so the bound cannot use a namesake.
+            if let Some(decl) = resolved {
+                *path = vec![decl.name.clone()];
+            } else if path.len() > 1 {
+                self.current_fn_gs.replace(previous);
+                return false;
+            }
+            resolved
+        } else {
+            None
+        };
+        self.check_satisfaction_for_declaration(&concrete, &bound, "T", "clone", at, carrier, &mut errors);
+        self.current_fn_gs.replace(previous);
+        errors.is_empty()
+    }
+}
+
+pub(crate) struct BoundCtx<'a, 'sig> {
     module: &'a Module,
     bound_effect_rows: std::cell::RefCell<BoundEffectRows>,
     gen_method_results: std::cell::RefCell<HashMap<ExprId, ResolvedType>>,
@@ -42698,17 +42773,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // treat `T` as a FIXED CONCRETE name and false-positive on EVERY
         // `fn[T]`-prefix method (vec.nv's 7 methods) — a verified regression
         // class, not hypothetical.
-        let mut generic_names: HashSet<String> = HashSet::new();
-        for g in &recv.generics {
-            if let TypeRef::Named { path, generics, .. } = g {
-                if path.len() == 1 && generics.is_empty() {
-                    generic_names.insert(path[0].clone());
-                }
-            }
-        }
-        for g in &callee.generics {
-            generic_names.insert(g.name.clone());
-        }
+        let generic_names = receiver_type_variables(callee, recv);
         // Plan 221.1 №88 (iii): canonicalize BOTH operands (D239, `[]T` ≡
         // `Vec[T]`) before unifying — `decl_ty` is already canonical (the
         // parser canonicalizes every carrier slot), but the call-site's
@@ -42850,17 +42915,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             // typevars via structural unify; skip this candidate (best-
             // effort, mirrors `check_receiver_shape_match`'s own bail).
             let Some(decl_ty) = &recv.receiver_ty else { continue; };
-            let mut generic_names: HashSet<String> = HashSet::new();
-            for g in &recv.generics {
-                if let TypeRef::Named { path, generics, .. } = g {
-                    if path.len() == 1 && generics.is_empty() {
-                        generic_names.insert(path[0].clone());
-                    }
-                }
-            }
-            for g in &f.generics {
-                generic_names.insert(g.name.clone());
-            }
+            let generic_names = receiver_type_variables(f, recv);
             let decl_ty_canon = crate::const_fn_trampoline::canonicalize_array_to_vec(decl_ty);
             let mut subst: HashMap<String, TypeRef> = HashMap::new();
             if crate::const_fn_trampoline::unify_type(&decl_ty_canon, &peeled_canon, &generic_names, &mut subst).is_err() {
@@ -44355,6 +44410,62 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     /// (`[T protocol { method-sig* }]`) — методы проверяются «по месту»
     /// без регистрации в `protocol_specs`. Закрывает Plan 15
     /// `[P-15-anon-protocol-bound]`.
+    pub(crate) fn for_clone_derivation(
+        module: &'a Module,
+        sig: &'sig crate::sig_registry::SigRegistry<'a>,
+    ) -> Option<Self> {
+        module.items.iter().chain(module.peer_files.iter().flat_map(|peer| &peer.items_here))
+            .any(|item| matches!(item, Item::Type(td) if td.impl_protocols.iter().any(|p| p == "Clone")))
+            .then(|| Self::build(module, sig))
+    }
+
+    fn clone_carrier_decl(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
+        let (name, qualifier) = path.split_last()?;
+        if qualifier.is_empty() {
+            if let Some(import) = self.module.import_alias_refs.get(&at).filter(|r| r.name == *name) {
+                let mut qualified = import.path.clone();
+                qualified.push(name.clone());
+                return self.bound_type_decl(&qualified, at);
+            }
+        }
+        let peer = self.module.peer_files.iter().find(|peer| peer.file_id == at.file_id);
+        if let Some(peer) = peer {
+            if qualifier.is_empty() {
+                if let Some(decl) = peer.items_here.iter().find_map(|item| match item {
+                    Item::Type(decl) if decl.name == *name => Some(decl),
+                    _ => None,
+                }) {
+                    return Some(decl);
+                }
+            }
+            for import in &peer.imports {
+                let matched = match qualifier {
+                    [] => import.items.as_ref().is_some_and(|items| items.iter().any(|item| {
+                        item.alias.as_ref().unwrap_or(&item.name) == name
+                    })),
+                    [head] => import.items.is_none()
+                        && import.alias.as_ref().or_else(|| import.path.last()) == Some(head),
+                    _ => false,
+                };
+                if matched {
+                    let mut qualified = import.path.clone();
+                    qualified.push(name.clone());
+                    if let Some(decl) = self.bound_type_decl(&qualified, at) {
+                        return Some(decl);
+                    }
+                }
+            }
+            if qualifier.is_empty() {
+                let mut local = peer.module_name.clone();
+                local.push(name.clone());
+                if let Some(decl) = self.bound_type_decl(&local, at) {
+                    return Some(decl);
+                }
+            }
+        }
+        self.bound_type_decl(path, at)
+    }
+
     fn bound_type_decl(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
         let (name, qualifier) = path.split_last()?;
         let declarations = self.module.items.iter().chain(
@@ -44519,6 +44630,19 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         span: Span,
         errors: &mut Vec<Diagnostic>,
     ) {
+        self.check_satisfaction_for_declaration(concrete, bound, type_param_name, fn_name, span, None, errors);
+    }
+
+    fn check_satisfaction_for_declaration(
+        &self,
+        concrete: &TypeRef,
+        bound: &TypeRef,
+        type_param_name: &str,
+        fn_name: &str,
+        span: Span,
+        carrier: Option<&TypeDecl>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
         if is_independent_bound(bound) {
             let scope = self.current_fn_gs.borrow();
             let lookup = |path: &[String], at: Span| self.bound_type_decl(path, at);
@@ -44543,13 +44667,18 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 type_param_name,
                 fn_name,
                 span,
+                carrier,
                 errors,
             );
             return;
         }
         let bound_name = match bound {
-            TypeRef::Named { path, .. } if path.len() == 1 => path[0].clone(),
-            _ => return, // complex bounds (Hashable[K], etc.) — отдельная задача
+            TypeRef::Named { path, .. }
+                if path.len() == 1 || self.protocol_specs.get(bound).is_some() =>
+            {
+                path.last().expect("resolved named bound").clone()
+            }
+            _ => return,
         };
         // Plan 15 D53 strict: bound должен быть protocol-kind. Если
         // имя зарегистрировано как effect-kind — это spec violation
@@ -44671,10 +44800,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // pre-fix blanket by-name skip silently accepted THAT case too —
         // verified regression via `nova check` on an unbounded forward).
         if let Some(gp) = self.current_fn_gs.borrow().get(&concrete_name) {
-            let covered = gp.bounds.iter().any(|b| {
-                let TypeRef::Named { path: bpath, .. } = b else { return false };
-                bpath.len() == 1 && self.generic_bound_covers(b, bound)
-            });
+            let covered = gp.bounds.iter().any(|b| self.generic_bound_covers(b, bound));
             if covered {
                 return;
             }
@@ -44729,6 +44855,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             type_param_name,
             fn_name,
             span,
+            carrier,
             errors,
         );
     }
@@ -44746,6 +44873,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         type_param_name: &str,
         fn_name: &str,
         span: Span,
+        carrier: Option<&TypeDecl>,
         errors: &mut Vec<Diagnostic>,
     ) {
         let concrete_name = match concrete {
@@ -44842,7 +44970,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     if blanket_for_all {
                         let mut elem_errors: Vec<Diagnostic> = Vec::new();
                         self.check_satisfaction_against_methods(
-                            &elem_ty, required, protocol_args, bound_name, type_param_name, fn_name, span,
+                            &elem_ty, required, protocol_args, bound_name, type_param_name, fn_name, span, None,
                             &mut elem_errors,
                         );
                         errors.extend(elem_errors);
@@ -44852,6 +44980,12 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
         }
         let empty: HashMap<String, Vec<&FnDecl>> = HashMap::new();
+        let method_on_carrier = |f: &FnDecl| {
+            carrier.is_none_or(|decl| {
+                self.clone_carrier_decl(std::slice::from_ref(&decl.name), f.span)
+                    .is_some_and(|owner| owner.span == decl.span)
+            })
+        };
         let concrete_methods = self.sig.method_table.get(&concrete_name).unwrap_or(&empty);
         // №2642: a fixed array has NO method_table entry (its display name keys
         // nothing) — its protocol surface is the synthesized D440 accessor pair,
@@ -44866,7 +45000,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             } else {
                 concrete_methods.get(&req.name).is_some_and(|fns| {
                     let mut matches = fns.iter().filter(|f| {
-                        self.sig.method_visible_at(f, span)
+                        self.sig.method_visible_at(f, span) && method_on_carrier(f)
                             && self.bound_method_matches(self.sig.declared_method(f), req, concrete, protocol_args)
                     });
                     let Some(chosen) = matches.next() else { return false };
@@ -44895,7 +45029,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             let found = found || (
                 !concrete_methods.get(&req.name).is_some_and(|methods| {
                     methods.iter().any(|f| {
-                        if !self.sig.method_visible_at(f, span) {
+                        if !self.sig.method_visible_at(f, span) || !method_on_carrier(f) {
                             return false;
                         }
                         let f = self.sig.declared_method(f);

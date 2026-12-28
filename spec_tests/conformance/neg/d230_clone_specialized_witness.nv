@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+module neg.d230_clone_specialized_witness
+
+type Box[T] { mut item T }
+fn Box[int] @clone() -> Self => { @item }
+
+#impl(Clone)
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- only Box[int] has Clone
+// nova:expect E_IMPL_MISSING_METHODS -- the invalid field prevents synthesizing Clone
+type WrongSpecialization { mut field Box[str] }

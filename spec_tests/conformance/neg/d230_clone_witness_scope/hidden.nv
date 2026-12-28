@@ -1,0 +1,13 @@
+module d230_clone_witness_scope.hidden
+
+export type Card { mut n int }
+fn Card @clone() -> Self => { @n }
+
+#impl(Clone)
+export type Local { mut field Card }
+
+#impl(Clone)
+export type Annotated { mut n int }
+fn Annotated @clone() -> Self => { @n }
+
+export fn Card @key() -> int => @n

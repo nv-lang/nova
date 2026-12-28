@@ -1,0 +1,12 @@
+// EXPECT_COMPILE_ERROR E_RECV_SHAPE_MISMATCH
+module neg.d230_clone_direct_specialization
+
+type Box[T] { mut item T }
+fn Box[int] @clone() -> Self => { item: @item + 1 }
+
+fn main() -> () {
+    ro a Box[str] = { item: "sample" }
+    // nova:expect E_RECV_SHAPE_MISMATCH -- Box[int] does not specialize Box[str]
+    ro b = a.clone()
+    assert(b.item == "sample")
+}

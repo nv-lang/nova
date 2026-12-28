@@ -1,0 +1,35 @@
+// EXPECT_STDOUT 1 9 2 8
+module standalone.d230_clone_witness_controls
+
+type Box[T] { mut item T }
+fn Box[int] @clone() -> Self => { item: @item + 1 }
+
+#impl(Clone)
+type Exact { mut field Box[int] }
+
+type Key protocol { @key() -> int }
+#impl(Clone)
+type Card { mut n int }
+fn Card @key() -> int => @n
+
+type Envelope[T] { mut item T }
+fn Envelope[T Clone + Key] @clone() -> Self => { item: @item.clone() }
+
+#impl(Clone)
+type Both[T Clone + Key] { mut field Envelope[T] }
+
+fn main() Io -> () {
+    ro box Box[int] = { item: 1 }
+    ro direct = box.clone()
+    assert(direct.item == 2)
+    ro a = Exact{ field: box }
+    mut b = a.clone()
+    assert(b.field.item == 2)
+    b.field.item = 9
+
+    ro envelope Envelope[Card] = { item: Card{ n: 2 } }
+    ro c Both[Card] = { field: envelope }
+    mut d = c.clone()
+    d.field.item.n = 8
+    print("${a.field.item} ${b.field.item} ${c.field.item.n} ${d.field.item.n}")
+}
