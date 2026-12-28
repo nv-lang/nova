@@ -5861,7 +5861,14 @@ mod tests {
                 ).unwrap();
                 let marked = dir.path().join("marked.nv");
                 let neighbor = dir.path().join("neighbor.nv");
-                let source = include_str!("../../spec_tests/strict_effects/neg_transitive_undeclared.nv");
+                // The corpus fixture opts into strict mode itself. Construct
+                // both controls from the same unmarked source, including its pins.
+                let source = include_str!("../../spec_tests/strict_effects/neg_transitive_undeclared.nv")
+                    .lines()
+                    .filter(|line| line.trim() != "// TEST_STRICT_EFFECTS")
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert!(!requests_strict_effects(&source));
                 let expect = "// EXPECT_COMPILE_ERROR E_UNDECLARED_TRANSITIVE_EFFECT";
                 std::fs::write(&marked, format!("// TEST_STRICT_EFFECTS\n{expect}\n{source}")).unwrap();
                 std::fs::write(
