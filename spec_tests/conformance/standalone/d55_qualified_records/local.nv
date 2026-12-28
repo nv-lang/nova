@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 1 9 2 8
+module d55_qualified_records.local
+
+import d55_qualified_records.left
+import d55_qualified_records.right as other
+
+fn make_rank() -> other.Marker => { rank: 9 }
+fn code(t other.Tiny) -> u8 => t.code
+
+fn main() Io -> () {
+    ro a left.Marker = { n: 1 }
+    ro b = make_rank()
+    ro c other.Tiny = { code: 2 }
+    ro d = code({ code: 8 })
+    print("${a.n} ${b.rank} ${c.code} ${d}")
+}

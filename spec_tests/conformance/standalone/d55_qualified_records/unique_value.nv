@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 1 7 11 13
+module d55_qualified_records.unique_value
+
+import d55_qualified_records.right as shapes
+
+fn make_entry() -> shapes.Entry => { n: 7 }
+fn read_tiny(item shapes.Tiny) -> u8 => item.code
+
+fn main() Io -> () {
+    ro a shapes.Entry = { n: 1 }
+    ro b = make_entry()
+    ro c shapes.Tiny = { code: 11 }
+    print("${a.n} ${b.n} ${c.code} ${read_tiny({ code: 13 })}")
+}

@@ -35,14 +35,14 @@ pub fn rewrite_type_aliases(module: &mut Module) {
     // when the file also declares the same bare name (#2630).
     let mut seen = HashSet::new();
     let mut duplicates = HashSet::new();
-    let mut aliases = HashSet::new();
+    let mut qualified_types = HashSet::new();
     for item in &module.items {
         if let Item::Type(t) = item {
             if !seen.insert(t.name.clone()) {
                 duplicates.insert(t.name.clone());
             }
-            if matches!(t.kind, TypeDeclKind::Alias(_)) {
-                aliases.insert(t.name.clone());
+            if matches!(t.kind, TypeDeclKind::Alias(_) | TypeDeclKind::Record(_)) {
+                qualified_types.insert(t.name.clone());
             }
         }
     }
@@ -110,7 +110,7 @@ pub fn rewrite_type_aliases(module: &mut Module) {
             }
         }
     }
-    duplicates.retain(|name| aliases.contains(name));
+    duplicates.retain(|name| qualified_types.contains(name));
     let mut qualifiers = HashMap::new();
     if !duplicates.is_empty() {
         for peer in &module.peer_files {
@@ -182,11 +182,15 @@ impl<'a> Rw<'a> {
 
     /// A type path: `U` or `facade.U` (the last segment names the type).
     fn type_path(&mut self, path: &mut [String], at: crate::diag::Span) {
-        if let [prefix, name] = path {
-            if self.duplicates.contains(name) {
-                if let Some(owner) = self.modules.and_then(|m| m.get(prefix)) {
+        if let Some((name, qualifier)) = path.split_last() {
+            if !qualifier.is_empty() && self.duplicates.contains(name) {
+                let owner = match qualifier {
+                    [prefix] => self.modules.and_then(|m| m.get(prefix)).cloned(),
+                    _ => Some(qualifier.to_vec()),
+                };
+                if let Some(owner) = owner {
                     self.refs.insert(at, ImportAliasRef {
-                        alias: prefix.clone(), name: name.clone(), path: owner.clone(),
+                        alias: qualifier.join("."), name: name.clone(), path: owner,
                     });
                     return;
                 }

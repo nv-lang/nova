@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 7 11 13
+module d55_qualified_records.reverse_imports
+
+import d55_qualified_records.right
+import d55_qualified_records.left as source
+
+type Pair { first source.Marker, second right.Marker }
+fn make_pair() -> Pair => { first: { n: 7 }, second: { rank: 11 } }
+fn accept(m right.Marker) -> int => m.rank
+
+fn main() Io -> () {
+    ro pair = make_pair()
+    print("${pair.first.n} ${pair.second.rank} ${accept({ rank: 13 })}")
+}

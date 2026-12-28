@@ -52997,7 +52997,9 @@ mod p2575_receiver_fallback_tests {
                 },
             );
         }
+        let mut type_refs = HashMap::new();
         let ann = MapLitAnnotator {
+            type_refs: &mut type_refs,
             ctx,
             fn_generics: HashSet::new(),
             var_types,
@@ -67607,7 +67609,9 @@ pub fn annotate_map_literals(module: &mut Module, env: &ModuleEnv) {
     // parameter by the header.
     crate::number_exprs::write_header_payloads(module, &env.header_payloads);
     let ctx = MapLitCtx::build(module);
+    let mut type_refs = std::mem::take(&mut module.import_alias_refs);
     let mut ann = MapLitAnnotator {
+        type_refs: &mut type_refs,
         ctx,
         fn_generics: HashSet::new(),
         var_types: HashMap::new(),
@@ -67629,12 +67633,14 @@ pub fn annotate_map_literals(module: &mut Module, env: &ModuleEnv) {
     for pf in &mut module.peer_files {
         ann.walk_items(&mut pf.items_here);
     }
+    module.import_alias_refs = type_refs;
 }
 
 /// Mutable AST walker для аннотации MapLit-узлов inferred K/V.
 struct MapLitAnnotator<'e> {
     /// Immutable type-таблицы (#from_fields, param-types).
     ctx: MapLitCtx,
+    type_refs: &'e mut HashMap<Span, crate::ast::ImportAliasRef>,
     /// Generic-параметры текущей функции — для permissive Hashable.
     fn_generics: HashSet<String>,
     /// Plan 52.x: типы let-биндингов и параметров текущего item'а.
@@ -68614,13 +68620,19 @@ impl MapLitAnnotator<'_> {
                 // record's name here, wherever the target comes from (an element of `[]T`, a branch tail of an
                 // `if`/if-let/`match`, ...): no emitter path had to hand it its target, and the named form builds
                 // in all of them. The checker already accepted the literal against this target.
-                if let TypeRef::Named { path, generics, .. } = exp {
-                    // #1533 -> #1545: the bare name is safe to write -- the emitter reads a named
-                    // record literal by KIND (`codegen/emit_c/type_by_role.rs`), so the prelude's
-                    // generic sum `Outcome[T]` is never taken for a program's record `Outcome`.
-                    if generics.is_empty() && !self.ctx.expected_is_from_fields(exp) && !fields.iter().any(|f| f.is_spread)
-                        && matches!(path.last().and_then(|n| self.ctx.wrap_types.get(n)), Some(TypeDeclKind::Record(_))) {
-                        *tn = Some(path.clone());
+                if let TypeRef::Named { path, generics, span } = exp {
+                    if generics.is_empty() && !self.ctx.expected_is_from_fields(exp) && !fields.iter().any(|f| f.is_spread) {
+                        if let Some(name) = path.last().filter(|n|
+                            matches!(self.ctx.wrap_types.get(*n), Some(TypeDeclKind::Record(_))))
+                        {
+                            // The constructor uses the record's name. Its reference carries
+                            // the declaration selected by the expected type independently of
+                            // the syntax used to qualify that type.
+                            *tn = Some(vec![name.clone()]);
+                            if let Some(owner) = self.type_refs.get(span).cloned() {
+                                self.type_refs.entry(e.span).or_insert(owner);
+                            }
+                        }
                     }
                 }
                 if self.ctx.expected_is_from_fields(exp) {

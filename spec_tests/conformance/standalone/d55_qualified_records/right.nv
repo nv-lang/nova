@@ -1,0 +1,7 @@
+module d55_qualified_records.right
+
+export type Marker { rank int }
+
+export type Tiny value { code u8 }
+
+export type Entry { n int }

@@ -1,0 +1,7 @@
+[package]
+name = "d55_qualified_records"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+
+[lib]
+src = "."
