@@ -5,11 +5,20 @@
 #
 # Build with the repository root as context and all submodules initialized.
 # The release uses the pinned Boehm collector with LARGE_CONFIG.
+# Bootstrap HTTPS with the public CA bundle from Docker's official curl image.
+FROM docker.io/library/buildpack-deps:bookworm-curl@sha256:cd11f7acb225fde8cc209fcd43d870a61a0a77cddaa7928c7f8a849ebf1c6387 AS apt-ca
+
 FROM ubuntu:22.04 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=bind,from=apt-ca,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/apt-bootstrap-ca.crt \
+    set -eu; \
+    sed -i -E 's#^(deb(-src)?[[:space:]]+)http://((archive|security)\.ubuntu\.com/ubuntu/)#\1https://\3#' /etc/apt/sources.list; \
+    set -- -o Acquire::https::CaInfo=/tmp/apt-bootstrap-ca.crt \
+        -o Acquire::https::Timeout=30 -o Acquire::Retries=2; \
+    apt-get "$@" -o APT::Update::Error-Mode=any update \
+    && apt-get "$@" install -y --no-install-recommends \
         clang \
         cmake \
         make \
@@ -50,7 +59,13 @@ FROM ubuntu:22.04 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=bind,from=apt-ca,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/apt-bootstrap-ca.crt \
+    set -eu; \
+    sed -i -E 's#^(deb(-src)?[[:space:]]+)http://((archive|security)\.ubuntu\.com/ubuntu/)#\1https://\3#' /etc/apt/sources.list; \
+    set -- -o Acquire::https::CaInfo=/tmp/apt-bootstrap-ca.crt \
+        -o Acquire::https::Timeout=30 -o Acquire::Retries=2; \
+    apt-get "$@" -o APT::Update::Error-Mode=any update \
+    && apt-get "$@" install -y --no-install-recommends \
         clang \
         cmake \
         make \
