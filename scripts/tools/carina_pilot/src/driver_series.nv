@@ -203,7 +203,7 @@ fn pilot_observe(a []str) Fs Os Io -> int {
                 ro same = one_line("${batch}/base") == pilot_git(["rev-parse","HEAD"])
                 ro before = (data == "" || (same && (pilot_unissued_check(batch) || pilot_second_check(batch)))) &&
                     !worker_exists("${batch}/run/wave-1/review-1-1.lock")
-                if before || (same && (pilot_guard_scope(batch) || pilot_changed_review(batch) || pilot_assertion_cursor(batch) > 0)) {
+                if before || (same && (pilot_guard_scope(batch) || pilot_changed_review(batch) || pilot_assertion_cursor(batch) > 0 || pilot_receipt_cursor(batch) > 0)) {
                     data = pilot_optional("${batch}/run-before-review/decision")
                     observed = observed || data != ""
                 }

@@ -242,6 +242,26 @@ if [[ -n ${PILOT_TEST_CHECK2:-} ]]; then
     done
 fi
 
+if [[ -n ${PILOT_TEST_DOT:-} ]]; then
+    CASE=arch-dot
+    previous=$sandbox/managed.arch-dot
+    mkdir -p "$previous/plan"
+    cp "$plan/focus" "$previous/plan/"
+    cp "$plan/base" "$previous/"
+    cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
+    cp "$plan/accept" "$plan/1.check"
+    "$PILOT_TEST_DOT" --architecture publish "$previous" "$plan"
+    "$PILOT_TEST_DOT" --architecture resume "$previous"
+    run=$previous/run
+    grep -Fxq $'next\tReviewBlocked' "$run/decision"
+    "$pilot" --architecture resume "$previous"
+    grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
+    test "$(grep -c '^confirm' "$run/events")" = 1
+    test "$(grep -c '^revise' "$run/events")" = 1
+    test "$(grep -c '^review' "$run/events")" = 2
+    if "$pilot" --architecture resume "$previous"; then exit 1; fi
+    echo "PASS legacy dotted receipt verified once"
+fi
 # A different blocker may continue from the archived second review.
 CASE=arch-new
 for mode in migration fresh; do

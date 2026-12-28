@@ -178,6 +178,7 @@ spawn)
         if [[ $CASE == missing-path ]]; then report='NEEDS_PATH novac/src/lower/ir_cleanup.nv'; fi
         # silent*: the author finished with a report but never wrote the DONE line.
         if [[ $CASE == silent* ]]; then report='Change complete, residual risks: none'; fi
+        if [[ $CASE == arch-dot ]]; then report=$(printf "report\n%s" "$(tail -1 "$prompt" | sed "s/^.*DONE /DONE /")"); fi
         if [[ $CASE == stale ]]; then report='DONE stale'; fi
         # forged: an explicit DONE that names another attempt must stop the batch.
         if [[ $CASE == forged ]]; then report='DONE 1/1/1/2'; fi
@@ -189,7 +190,7 @@ spawn)
         case "$CASE:$tree" in
             solve:*/resolution/*|same-resolution:*/resolution/*) verdict=APPROVE ;;
             solve:*|same-resolution:*) verdict=REVISE ;;
-            arch-new:*try-[12]/*|arch-guard:*try-1/*|arch-fix:*try-1/*|arch-repeat:*) verdict=REVISE ;;
+            arch-dot:*try-1/*|arch-new:*try-[12]/*|arch-guard:*try-1/*|arch-fix:*try-1/*|arch-repeat:*) verdict=REVISE ;;
             revise:*task-1/try-1/*|early:*task-1/try-1/*|blocked:*|bad-analysis:*|limit:*task-1/*|recurring-review:*task-1/try-[12]/*|downgrade:*|low-only:*) verdict=REVISE ;;
             same:*) id=$(cat "${tree%/*}/author.id") ;;
             swap:*) echo corrupted >> "$patch" ;;

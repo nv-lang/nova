@@ -100,7 +100,7 @@ fn worker_assign(w PilotWorker) Fs Os Io -> int {
         worker_git_ok(work, ["apply", "--", "${last}/task-${w.slot}/approved.patch"])
         prompt = "${prompt}Общая приёмка потребовала доработки. Прежняя правка применена. Устрани причину в своей области.\n${source("${last}/feedback")}"
     }
-    pilot_save("${w.dir}/author.prompt", "${prompt}\nОтчёт с результатом обязателен. Необязательный legacy-маркер: отдельной строкой DONE ${w.base}/${w.wave}/${w.slot}/${w.attempt}.\n")
+    pilot_save("${w.dir}/author.prompt", "${prompt}\nОтчёт с результатом обязателен. Необязательный legacy-маркер: отдельной строкой без точки\nDONE ${w.base}/${w.wave}/${w.slot}/${w.attempt}\n")
     worker_submit(w, "author", work)
     0
 }

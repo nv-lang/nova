@@ -1,7 +1,7 @@
 # Machine: CarinaArchitecture
 
 - machine: CarinaArchitecture
-- revision: 5
+- revision: 6
 - alula_version: 0.35
 - language: en
 
@@ -23,6 +23,7 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 | actual | str | "" | — |
 | attempt | int | 1 | — |
 | recovered | int | 0 | — |
+| receipt | int | 0 | — |
 | wave | int | 1 | — |
 | total | int | -1 | — |
 | status | int | -1 | — |
@@ -36,7 +37,7 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 
 | Actions | To |
 |---|---|
-| recovered = cursor("failed_check")<br>total = task_count()<br>expected = input_text("expected")<br>actual = input_text("actual") | Validate |
+| receipt = cursor("receipt")<br>recovered = cursor("failed_check")<br>total = task_count()<br>expected = input_text("expected")<br>actual = input_text("actual") | Validate |
 
 ### Validate — fork
 
@@ -44,6 +45,7 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 |---|---|---|
 | total != 1 \|\| expected == "" | notice = "Не удалось проверить план ревью." | InvalidPlan |
 | expected != actual | notice = "База измерения изменилась." | RevisionMismatch |
+| receipt >= 2 && receipt <= 6 | attempt = receipt<br>status = perform("confirm", 1, receipt, wave, "gpt-6.3-astra", "low") | RepairVerified |
 | recovered == 2 | attempt = 2<br>status = 10 | Checked |
 | recovered == 3 | attempt = 2<br>status = 16 | ScopeResult |
 | recovered >= 4 && recovered <= 6 | attempt = recovered - 1<br>status = perform("analyze", 1, recovered, wave, "gpt-6.3-astra", "low") | Diagnosed |

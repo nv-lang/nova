@@ -186,8 +186,11 @@ fn worker_review(w PilotWorker, digest str) Os Io -> str =>
 
 fn worker_judge(w PilotWorker, patch str) Fs Os Io -> int {
     ro size = pilot_require("/usr/bin/stat", ["-c", "%s", "--", patch])
+    ro marker = "DONE ${w.base}/${w.wave}/${w.slot}/${w.attempt}"
+    ro legacy = w.stage == "confirm" && pilot_dotted_marker(w.dir,marker)
+    ro expected = if legacy { "${marker}." } else { marker }
     ro decision = pilot_capture(w.binary, ["--receipt", "${w.home}/machines/receipt.alula.md", "${w.home}/registry/receipt.md",
-        "${w.dir}/author.report", "DONE ${w.base}/${w.wave}/${w.slot}/${w.attempt}", w.stage, size])
+        "${w.dir}/author.report", expected, w.stage, size])
     pilot_save("${w.dir}/${w.stage}.result", decision.body)
     if [0, 11, 12].contains(decision.code) { decision.code } else { 2 }
 }

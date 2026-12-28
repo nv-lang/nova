@@ -181,7 +181,8 @@ fn pilot_architecture(a []str) Fs Os Io -> int {
     if !saved { pilot_require("/usr/bin/mv",["-T","--",run,before]) }
     ro scope = saved && pilot_guard_scope(root)
     ro cursor = if saved { pilot_assertion_cursor(root) } else { 0 }
-    ro second = cursor > 0 || scope || (saved && (pilot_second_check(root) || pilot_changed_review(root)))
+    ro receipt = if saved { pilot_receipt_cursor(root) } else { 0 }
+    ro second = receipt > 0 || cursor > 0 || scope || (saved && (pilot_second_check(root) || pilot_changed_review(root)))
     if present(run,directory: true) && !second {
         validate(pilot_optional("${run}/decision") == "" && !worker_exists("${run}/wave-1/review-1-1.lock"),"review already issued")
         ro archive = pilot_require("/usr/bin/mktemp",["-d","${root}/interrupted.XXXXXXXX"])
@@ -192,7 +193,7 @@ fn pilot_architecture(a []str) Fs Os Io -> int {
     pilot_env("BB_THREAD_ID",env("thread") ?? env("BB_THREAD_ID") ?? "")
     pilot_log_file("${root}/operator.log","Передаю решение координатора на независимое ревью без повторной выдачи автору.")
     ro rc = if second {
-        ro ticket = if cursor > 0 { "assertion.decision" } else { "check2.decision" }
+        ro ticket = if receipt > 0 { "receipt.decision" } else if cursor > 0 { "assertion.decision" } else { "check2.decision" }
         validate(delivery_exclusive("${run}/${ticket}",source("${run}/decision").bytes(),true),"check2 receipt")
         if scope || pilot_field(source("${run}/decision"),"next") == "Refused" {
             ro task = "${run}/wave-1/task-1"
@@ -688,4 +689,27 @@ fn pilot_assertion_cursor(root str) Fs Os Io -> int {
         pilot_archived(dir,"author") != one_line("${dir}/author.id") ||
         !worker_new_assertion(task,n) { return 0 }
     n + 1
+}
+
+/// Only a legacy prompt literally ending in the dotted receipt can
+/// trigger a second read. Conflicting markers still fail CarinaReceipt.
+fn pilot_dotted_marker(dir str, marker str) Fs -> bool =>
+    pilot_optional("${dir}/author.prompt").trim_end().ends_with("отдельной строкой ${marker}.") &&
+    pilot_optional("${dir}/author.report").trim_end().ends_with("\n${marker}.")
+
+fn pilot_receipt_cursor(root str) Fs Os Io -> int {
+    ro run = "${root}/run"
+    ro decision = pilot_optional("${run}/decision")
+    ro n = pilot_field(decision,"attempt").to_int() ?? 0
+    if n < 2 || n > 6 || pilot_field(decision,"next") != "ReviewBlocked" ||
+        pilot_field(decision,"status") != "2" || worker_exists("${run}/receipt.decision") ||
+        !pilot_optional("${run}/events").ends_with("revise\t1\t${n}\t1\ncollect\t1\t${n}\t1\n") { return 0 }
+    ro dir = "${run}/wave-1/task-1/try-${n}"
+    ro base = one_line("${root}/base")
+    if !pilot_dotted_marker(dir,"DONE ${base}/1/1/${n}") || worker_exists("${dir}/reviewer.id") ||
+        worker_exists("${run}/wave-1/confirm-1-${n}.lock") || !worker_nonempty("${dir}/change.patch") ||
+        pilot_field(source("${dir}/collect.result"),"next") != "Block" ||
+        one_line("${run}/base") != base || pilot_manifest("${run}/plan") != source("${root}/architecture.ready/manifest") ||
+        one_line("${dir}/author.receipt") != "${one_line("${dir}/author.id")}\t${pilot_digest("${dir}/change.patch")}" { return 0 }
+    n
 }
