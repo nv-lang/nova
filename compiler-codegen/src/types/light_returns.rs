@@ -89,9 +89,8 @@ impl<'a> TypeCheckCtx<'a> {
             if let Some(pending) = self.unit_block_returns.take() {
                 errors.extend(pending.diagnostics);
             } else {
-                let local = self.scope_with_block_lets(b, scope);
-                self.check_return_compat_in_block(b, &ret, gs, &local, errors);
-                self.check_return_compat_tail_block(b, &ret, gs, &local, errors);
+                self.check_return_compat_in_block(b, &ret, gs, scope, errors);
+                self.check_return_compat_tail_block(b, &ret, gs, scope, errors);
             }
         } else if let Some(ty) = self.finish_light_returns(b, scope, gs, errors, true) {
             if let Some(ret) = Self::resolved_to_typeref(&ty, b.span).filter(|_| call.is_set()) {

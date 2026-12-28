@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2676_return_scope
+
+fn invoke(f fn(int) -> int) -> int => f(0)
+fn generic[T](seed T, f fn(int) -> T) -> T => f(0)
+fn overloaded(seed int, f fn(int) -> int) -> int => f(seed)
+fn overloaded(seed str, f fn(str) -> str) -> str => f(seed)
+
+fn bad_capture() -> int {
+    ro value str = "bad"
+    invoke(|x| {
+        if x == 0 {
+            // nova:expect E7301 -- the later declaration cannot hide the captured str
+            return value
+        }
+        ro value = 7
+        value
+    })
+}
+
+fn bad_nested() -> int {
+    invoke(|x| {
+        if x == 0 {
+            ro value = "bad"
+            if x == 0 {
+                // nova:expect E7301 -- use the earlier binding in the enclosing branch
+                return value
+            }
+            ro value = 7
+        }
+        7
+    })
+}
+
+fn bad_parameter() -> int {
+    ro value int = 0
+    invoke(|value| {
+        if value == 0 {
+            ro value = "bad"
+            // nova:expect E7301 -- the local str has already shadowed the parameter
+            return value
+        }
+        value
+    })
+}
+
+fn bad_generic() -> int {
+    ro value str = "bad"
+    generic[int](0, |x| {
+        // nova:expect E7301 -- the instantiated result is int
+        if x == 0 { return value }
+        ro value = 7
+        value
+    })
+}
+
+fn bad_overload() -> int {
+    ro value str = "bad"
+    overloaded(0, |x| {
+        // nova:expect E7301 -- the int overload binds the callback's result
+        if x == 0 { return value }
+        ro value = 7
+        value
+    })
+}

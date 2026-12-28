@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+module standalone.p2676_return_scope
+
+fn invoke(f fn(int) -> int) -> int => f(0)
+fn generic[T](seed T, f fn(int) -> T) -> T => f(0)
+fn overloaded(seed str, f fn(str) -> str) -> str => f(seed)
+fn overloaded(seed int, f fn(int) -> int) -> int => f(seed)
+
+fn main() Io -> () {
+    ro value int = 7
+    println(invoke(|x| {
+        if x == 0 { return value }
+        ro value = "later"
+        0
+    }))
+    ro nested_value str = "outside"
+    println(invoke(|x| {
+        if x == 0 {
+            ro nested_value int = 7
+            if x == 0 { return nested_value }
+            ro nested_value = "later"
+        }
+        0
+    }))
+    println(invoke(|x| {
+        if x == 0 {
+            ro x = "inner"
+        }
+        if x == 0 { return x + 7 }
+        ro x = "later"
+        0
+    }))
+    println(generic(0, |x| {
+        if x == 0 { return value }
+        ro value = "later"
+        0
+    }))
+    println(overloaded(0, |x| {
+        if x == 0 { return value }
+        ro value = "later"
+        0
+    }))
+}

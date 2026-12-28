@@ -11735,13 +11735,17 @@ impl<'a> TypeCheckCtx<'a> {
         b: &Block,
         scope: &HashMap<String, TypeRef>,
     ) -> HashMap<String, TypeRef> {
-        let mut s = scope.clone();
+        let mut local = scope.clone();
         for stmt in &b.stmts {
-            if let Stmt::Let(d) = stmt {
-                self.infer_block_local(d, &mut s);
-            }
+            self.add_block_let_to_scope(stmt, &mut local);
         }
-        s
+        local
+    }
+
+    fn add_block_let_to_scope(&self, stmt: &Stmt, scope: &mut HashMap<String, TypeRef>) {
+        if let Stmt::Let(d) = stmt {
+            self.infer_block_local(d, scope);
+        }
     }
 
     fn infer_block_local(&self, decl: &LetDecl, scope: &mut HashMap<String, TypeRef>) {
@@ -23049,11 +23053,8 @@ impl<'a> TypeCheckCtx<'a> {
                 self.check_return_compat_tail(expr, &ret, gs, &local, errors);
             }
             ClosureBody::Block(block) => {
-                let local = self.scope_with_block_lets(block, &local);
                 self.check_return_compat_in_block(block, &ret, gs, &local, errors);
-                if let Some(tail) = &block.trailing {
-                    self.check_return_compat_tail(tail, &ret, gs, &local, errors);
-                }
+                self.check_return_compat_tail_block(block, &ret, gs, &local, errors);
             }
         }
     }
@@ -23101,8 +23102,7 @@ impl<'a> TypeCheckCtx<'a> {
         self.f1_expr(value, callee, &mut local, errors);
         if let ClosureBody::Block(block) = body {
             if !matches!(ret.strip_modifiers(), TypeRef::Unit(_)) {
-                let with_lets = self.scope_with_block_lets(block, &local);
-                self.check_return_compat_in_block(block, ret, callee, &with_lets, errors);
+                self.check_return_compat_in_block(block, ret, callee, &local, errors);
             }
         }
         self.current_fn_return_ty.replace(outer_ret);
@@ -28608,11 +28608,15 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
+        // A return sees the bindings that precede it. Nested blocks start
+        // from that scope and keep their own declarations local.
+        let mut local = scope.clone();
         for s in &b.stmts {
-            self.check_return_compat_in_stmt(s, ret, gs, scope, errors);
+            self.check_return_compat_in_stmt(s, ret, gs, &local, errors);
+            self.add_block_let_to_scope(s, &mut local);
         }
         if let Some(t) = &b.trailing {
-            self.check_return_compat_in_expr(t, ret, gs, scope, errors);
+            self.check_return_compat_in_expr(t, ret, gs, &local, errors);
         }
     }
 
