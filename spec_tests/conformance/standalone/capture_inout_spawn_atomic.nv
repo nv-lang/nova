@@ -1,0 +1,29 @@
+// EXPECT_STDOUT c28 3 4 4 15 15
+module standalone.capture_inout_spawn_atomic
+
+import std.runtime.sync.{AtomicInt}
+fn g(mut cq AtomicInt) {
+    supervised {
+        spawn {
+            cq.fetch_add(3)
+        }
+    }
+}
+fn main() Io {
+    mut n = AtomicInt.new(0)
+    g(n)
+    ro before = n.load()
+    ro f = atomic_factory(n)
+    ro a = f()
+    ro b = n.load()
+    n.fetch_add(10)
+    ro c = f()
+    println("c28 ${before} ${a} ${b} ${c} ${n.load()}")
+}
+
+fn atomic_factory(mut n AtomicInt) -> fn() -> int {
+    || {
+        supervised { spawn { n.fetch_add(1) } }
+        n.load()
+    }
+}

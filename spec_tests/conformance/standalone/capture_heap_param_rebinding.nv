@@ -1,0 +1,19 @@
+// EXPECT_STDOUT 1 1 101 1
+module standalone.capture_heap_param_rebinding
+type Owner { mut n int }
+fn factory(mut obj Owner) -> fn() -> int {
+    || {
+        obj.n += 1
+        ro n = obj.n
+        obj = { n: 100 }
+        n
+    }
+}
+fn main() Io {
+    mut owner Owner = { n: 0 }
+    ro f = factory(owner)
+    ro a = f()
+    ro b = owner.n
+    ro c = f()
+    println("${a} ${b} ${c} ${owner.n}")
+}

@@ -1,0 +1,5 @@
+// EXPECT_COMPILE_ERROR E_REF_ESCAPE_CAPTURE
+module neg.capture_inout_explicit_ref_neg
+type Point value { mut n int }
+// nova:expect E_REF_ESCAPE_CAPTURE
+fn Point mut @capture() -> fn() -> int => || { @n += 1; @n }

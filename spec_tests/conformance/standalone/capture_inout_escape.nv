@@ -1,0 +1,48 @@
+// EXPECT_STDOUT 1 1 12 12 12 13 112 113 1 1 12 12
+module standalone.capture_inout_escape
+
+type Counter value { mut n int }
+type Owner value { mut counter Counter }
+type HeapCounter { mut n int }
+type Holder { ro next fn() -> int }
+
+fn factory(mut n int) -> fn() -> int {
+    ro bump = || { n += 1; n }
+    || bump()
+}
+fn forward1(mut n int) -> fn() -> int => factory(n)
+fn forward2(mut n int) -> fn() -> int => forward1(n)
+
+fn from_frame(seed int) -> Holder {
+    ro initial Counter = { n: seed }
+    mut owner Owner = { counter: initial }
+    ro step = forward2(owner.counter.n)
+    ro _ = step()
+    owner.counter.n += 10
+    { next: step }
+}
+
+fn main() Io {
+    mut n = 0
+    ro f = forward2(n)
+    ro a = f()
+    ro b = n
+    n += 10
+    ro c = f()
+    ro d = n
+
+    ro holder = from_frame(0)
+    ro other = from_frame(100)
+    ro e = holder.next()
+    ro g = holder.next()
+    ro x = other.next()
+    ro y = other.next()
+
+    mut heap HeapCounter = { n: 0 }
+    ro h = forward2(heap.n)
+    ro i = h()
+    ro j = heap.n
+    heap.n += 10
+    ro k = h()
+    println("${a} ${b} ${c} ${d} ${e} ${g} ${x} ${y} ${i} ${j} ${k} ${heap.n}")
+}

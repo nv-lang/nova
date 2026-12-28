@@ -4015,7 +4015,7 @@ fn conv_place_key(e: &Expr) -> Option<String> {
 
 /// Обход всех expr/stmt тела функции с флагом «внутри цикла».
 /// `on_stmt` / `on_expr` вызываются pre-order для каждого узла.
-fn conv_walk_fn(
+pub(crate) fn conv_walk_fn(
     f: &FnDecl,
     on_stmt: &mut dyn FnMut(&Stmt, bool),
     on_expr: &mut dyn FnMut(&Expr, bool),
@@ -4027,7 +4027,7 @@ fn conv_walk_fn(
     }
 }
 
-fn conv_walk_block(
+pub(crate) fn conv_walk_block(
     b: &Block,
     in_loop: bool,
     on_stmt: &mut dyn FnMut(&Stmt, bool),
@@ -4088,7 +4088,7 @@ fn conv_walk_stmt(
     }
 }
 
-fn conv_walk_expr(
+pub(crate) fn conv_walk_expr(
     e: &Expr,
     in_loop: bool,
     on_stmt: &mut dyn FnMut(&Stmt, bool),
@@ -4109,7 +4109,9 @@ fn conv_walk_expr(
             conv_walk_expr(a, in_loop, on_stmt, on_expr);
             conv_walk_expr(b, in_loop, on_stmt, on_expr);
         }
-        ExprKind::Member { obj, .. } => conv_walk_expr(obj, in_loop, on_stmt, on_expr),
+        ExprKind::Member { obj, .. } | ExprKind::PtrDeref { obj, .. } => {
+            conv_walk_expr(obj, in_loop, on_stmt, on_expr);
+        }
         ExprKind::Index { obj, index } => {
             conv_walk_expr(obj, in_loop, on_stmt, on_expr);
             conv_walk_expr(index, in_loop, on_stmt, on_expr);
@@ -4146,8 +4148,11 @@ fn conv_walk_expr(
                 }
             }
         }
-        ExprKind::IfLet { scrutinee, then, else_, .. } => {
+        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
             conv_walk_expr(scrutinee, in_loop, on_stmt, on_expr);
+            if let Some(g) = guard {
+                conv_walk_expr(g, in_loop, on_stmt, on_expr);
+            }
             conv_walk_block(then, in_loop, on_stmt, on_expr);
             if let Some(eb) = else_ {
                 match eb {
@@ -4195,9 +4200,14 @@ fn conv_walk_expr(
             }
         }
         ExprKind::MapLit { elems, .. } => {
-            for (k, v) in crate::ast::MapElem::cloned_pairs(elems).iter() {
-                conv_walk_expr(k, in_loop, on_stmt, on_expr);
-                conv_walk_expr(v, in_loop, on_stmt, on_expr);
+            for entry in elems {
+                match entry {
+                    crate::ast::MapElem::Pair(key, value) => {
+                        conv_walk_expr(key, in_loop, on_stmt, on_expr);
+                        conv_walk_expr(value, in_loop, on_stmt, on_expr);
+                    }
+                    crate::ast::MapElem::Spread(expr) => conv_walk_expr(expr, in_loop, on_stmt, on_expr),
+                }
             }
         }
         ExprKind::TupleLit(items) => {
@@ -4251,12 +4261,35 @@ fn conv_walk_expr(
             }
             conv_walk_block(body, in_loop, on_stmt, on_expr);
         }
-        ExprKind::With { bindings: _, body } => conv_walk_block(body, in_loop, on_stmt, on_expr),
+        ExprKind::With { bindings, body } => {
+            for binding in bindings {
+                conv_walk_expr(&binding.handler, in_loop, on_stmt, on_expr);
+            }
+            conv_walk_block(body, in_loop, on_stmt, on_expr);
+        }
+        ExprKind::HandlerLit { methods, .. } | ExprKind::ProtocolLit { methods, .. } => {
+            for method in methods {
+                match &method.body {
+                    crate::ast::HandlerMethodBody::Expr(e) =>
+                        conv_walk_expr(e, in_loop, on_stmt, on_expr),
+                    crate::ast::HandlerMethodBody::Block(b) =>
+                        conv_walk_block(b, in_loop, on_stmt, on_expr),
+                }
+            }
+        }
         ExprKind::Forbid { body, .. } | ExprKind::Realtime { body, .. } => {
             conv_walk_block(body, in_loop, on_stmt, on_expr)
         }
         ExprKind::Select { arms } => {
             for arm in arms {
+                match &arm.op {
+                    crate::ast::SelectOp::Recv { chan, .. } => conv_walk_expr(chan, in_loop, on_stmt, on_expr),
+                    crate::ast::SelectOp::Send { chan, value } => {
+                        conv_walk_expr(chan, in_loop, on_stmt, on_expr);
+                        conv_walk_expr(value, in_loop, on_stmt, on_expr);
+                    }
+                    crate::ast::SelectOp::Default => {}
+                }
                 if let Some(g) = &arm.guard {
                     conv_walk_expr(g, in_loop, on_stmt, on_expr);
                 }
@@ -4271,7 +4304,13 @@ fn conv_walk_expr(
                 conv_walk_expr(x, in_loop, on_stmt, on_expr);
             }
         }
-        ExprKind::Interrupt(Some(x)) => conv_walk_expr(x, in_loop, on_stmt, on_expr),
+        ExprKind::Forall { range, body, .. } | ExprKind::Exists { range, body, .. } => {
+            conv_walk_expr(range, in_loop, on_stmt, on_expr);
+            conv_walk_expr(body, in_loop, on_stmt, on_expr);
+        }
+        ExprKind::Interrupt(Some(x)) | ExprKind::CoalesceReturnFallback(Some(x)) => {
+            conv_walk_expr(x, in_loop, on_stmt, on_expr);
+        }
         _ => {}
     }
 }

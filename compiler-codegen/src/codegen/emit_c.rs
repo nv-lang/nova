@@ -2580,6 +2580,8 @@ pub struct CEmitter {
     /// escape для конкретного local. None until analysis runs (test
     /// scenarios constructing CEmitter directly).
     escape_result: Option<crate::escape_analyze::EscapeResult>,
+    /// D326 R8: declarations whose locations a callee can retain.
+    boxed_inout_locals: HashSet<crate::diag::Span>,
     /// Plan 127 Ф.3: fn-id key for current emission scope (matches
     /// `escape_analyze::fn_id` convention — bare name for free fn,
     /// `<recv_type>::<name>` for method). Set/cleared by emit_fn at
@@ -3492,6 +3494,7 @@ impl CEmitter {
             // Plan 127 Ф.2: escape analysis result populated на emit_module
             // entry. None при direct construction (unit tests).
             escape_result: None,
+            boxed_inout_locals: HashSet::new(),
             literal_stack_bytes: 0,
             std_vec_access: None,
             current_fn_id: None,
@@ -6318,6 +6321,9 @@ impl CEmitter {
         // (AllocKind::ValueHeapPromoted). WITH the checker channel: shape-only
         // analysis missed five of the six RHS forms (#450, dangling stack ptr).
         self.escape_result = Some(crate::escape_analyze::analyze_module_with_types(module, &self.resolved_types, &self.resolved_callees));
+        self.boxed_inout_locals = crate::escape_analyze::analyze_inout_places(
+            module, &self.resolved_types, &self.resolved_callees,
+        ).boxed;
         // D488: the tail-call classification reads the callee's declaration.
         // A function that returns nothing bigger than a scalar has no buffer
         // to write into, so only a named type or a slice is collected.
@@ -14825,7 +14831,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // sharing a captured var's bare name (the exact class of bug the
         // macro approach required a separate mangling workaround for).
         let free_var_is_mut: Vec<bool> = all_captures.iter()
-            .map(|(name, _)| self.var_mutable.contains(name))
+            .map(|(name, _)| self.var_mutable.contains(name) || self.mut_param_names.contains(name)
+                || self.var_boxed.contains_key(name))
             .collect();
         let mangled_field = |name: &str| format!("_nv_fv_{}_{}", handler_id, name);
         let capture_ptr_tys: Vec<String> = all_captures.iter()
@@ -14906,7 +14913,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 //     storage changed.
                 let handler_escapes = self.current_fn_return_ty.as_deref()
                     .map_or(false, |t| t.starts_with("NovaVtable_"));
-                let field_val = if handler_escapes {
+                let field_val = if self.ref_params.contains_key(cap_name) && self.mut_param_names.contains(cap_name) {
+                    Self::mangle_field_name(cap_name)
+                } else if handler_escapes || self.mut_param_names.contains(cap_name) {
                     self.capture_box(cap_name, &cap_ty, false) // #1559: declared at the function top
                 } else if let Some(boxed) = self.var_boxed.get(cap_name) {
                     // #1421: in an op body / closure the name is a capture: its address is the body's box;
@@ -15188,7 +15197,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // name from the enclosing fn or a PREVIOUS op's body iteration
             // never leaks in, and so THIS op's captures don't leak to the
             // next op's body. Restored below alongside var_types/fail_e_map.
-            let saved_var_boxed = std::mem::take(&mut self.var_boxed); let saved_ref_params = std::mem::take(&mut self.ref_params); // #1498: an outer by-ref param is a captured COPY here, as in a closure body
+            let saved_var_boxed = std::mem::take(&mut self.var_boxed);
+            let saved_ref_params = std::mem::take(&mut self.ref_params);
 
             // Unpack context: expose captured variables so body code can use
             // them directly — common closure-capture path (no `#define`):
@@ -16019,7 +16029,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // qualified `const` are module values too, #1399).
             if !self.is_capture(body.span.file_id, &name) { continue; }
             if let Some(ty) = self.var_types.get(&name).cloned() {
-                let is_mut = self.var_mutable.contains(&name);
+                let is_mut = self.is_mut_capture(&name);
                 // Registry 221.1 №2047: a consume-binding init is a move, not an alias.
                 let by_value = !is_mut || moved_captures.contains(&name);
                 captures.push((name, ty, by_value));
@@ -16095,7 +16105,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 else { format!("(*_c->{})", cap) }                       // *T
             } else if outer_is_ref_param {
                 format!("(*{})", cap)                                    // by-pointer param → deref for the value
-            } else if let Some(bx) = self.eager_box_ptr(&cap_raw) {
+            } else if let Some(bx) = self.active_capture_box(&cap_raw) {
                 format!("(*{bx})")                                       // №2058: local boxed at its declaration
             } else {
                 cap.clone()                                              // local var
@@ -16105,7 +16115,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 else { format!("_c->{}", cap) }                          // already a pointer
             } else if outer_is_ref_param {
                 cap.clone()                                              // by-pointer param — already the address
-            } else if let Some(bx) = self.eager_box_ptr(&cap_raw) {
+            } else if let Some(bx) = self.active_capture_box(&cap_raw) {
                 bx                                                      // №2058: local boxed at its declaration
             } else {
                 format!("&{}", cap)                                      // local var address
@@ -18094,7 +18104,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // One rule for every nested body (`is_capture`, #1399).
             if !self.is_capture(body.span.file_id, &name) { continue; }
             if let Some(ty) = self.var_types.get(&name).cloned() {
-                let is_mut = self.var_mutable.contains(&name);
+                let is_mut = self.is_mut_capture(&name);
                 let by_value = !is_mut;
                 captures.push((name, ty, by_value));
             }
@@ -18132,21 +18142,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 .map(|s| s.contains(cap)).unwrap_or(false);
             let outer_by_value = self.current_spawn_capture_by_value.as_ref()
                 .map(|s| s.contains(cap)).unwrap_or(false);
-            let cap_raw = cap.clone(); // №2058: the Nova name, for the eager-box lookup
+            let outer_is_ref_param = self.ref_params.contains_key(cap);
+            let cap_raw = cap.clone();
             let cap = &Self::mangle_field_name(cap); // #1440: through the door, as the spawn ctx above
             let access_outer = if is_outer_cap {
                 if outer_by_value { format!("_c->{}", cap) }
                 else { format!("(*_c->{})", cap) }
-            } else if let Some(bx) = self.eager_box_ptr(&cap_raw) {
-                format!("(*{bx})") // №2058: local boxed at its declaration
+            } else if outer_is_ref_param {
+                format!("(*{cap})")
+            } else if let Some(bx) = self.active_capture_box(&cap_raw) {
+                format!("(*{bx})")
             } else {
                 cap.clone()
             };
             let address_outer = if is_outer_cap {
                 if outer_by_value { format!("&_c->{}", cap) }
                 else { format!("_c->{}", cap) }
-            } else if let Some(bx) = self.eager_box_ptr(&cap_raw) {
-                bx // №2058: local boxed at its declaration
+            } else if outer_is_ref_param {
+                cap.clone()
+            } else if let Some(bx) = self.active_capture_box(&cap_raw) {
+                bx
             } else {
                 format!("&{}", cap)
             };
@@ -28979,8 +28994,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // эмиссия дренится ЛЕНИВО из середины чужих тел — scoping обязателен.
         let ovr_saved = self.override_maps_scope_enter();
         let saved_ref_params = std::mem::take(&mut self.ref_params);
+        let saved_mut_param_names = std::mem::replace(
+            &mut self.mut_param_names,
+            fn_decl.params.iter().filter(|p| p.is_mut && !p.consume)
+                .map(|p| p.name.clone()).collect(),
+        );
         let r = self.emit_monomorphized_method_scoped_inner(
             fn_decl, type_subst, mono_name, recv_type);
+        self.mut_param_names = saved_mut_param_names;
         self.ref_params = saved_ref_params;
         self.override_maps_scope_exit(ovr_saved, r.is_ok());
         r
@@ -30545,7 +30566,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // [race-198 class-closure]: см. override_maps_scope_enter doc.
         let ovr_saved = self.override_maps_scope_enter();
         let saved_ref_params = std::mem::take(&mut self.ref_params);
+        let saved_mut_param_names = std::mem::replace(
+            &mut self.mut_param_names,
+            fn_decl.params.iter().filter(|p| p.is_mut && !p.consume)
+                .map(|p| p.name.clone()).collect(),
+        );
         let r = self.emit_monomorphized_fn_scoped_inner(fn_decl, type_subst, mono_name);
+        self.mut_param_names = saved_mut_param_names;
         self.ref_params = saved_ref_params;
         self.override_maps_scope_exit(ovr_saved, r.is_ok());
         r
@@ -31766,20 +31793,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if Self::param_is_inout_ptr(p, &ty_c) {
                     self.ref_params.insert(p.name.clone(), ());
                 }
-                // Plan 248 (wave 3, third mega-CU regression,
-                // [M-detach-capture-mut-param-not-in-var-mutable]): register in
-                // the NARROW `mut_param_names` set (below), NOT the general
-                // `var_mutable` — see that field's own doc for why: a broad
-                // `var_mutable.insert` here was tried first and reverted, because
-                // `var_mutable` also drives OTHER, unrelated capture decisions
-                // (e.g. handler-literal capture, ~line 12395: "immutable scalar
-                // (function param / let) → by-value snapshot... critical for
-                // factory pattern where the literal escapes the fn — a stack-
-                // local pointer would be dangling") that DELIBERATELY treat a
-                // captured PARAM as by-value specifically to avoid a dangling
-                // pointer once the function returns — flipping that for EVERY
-                // `var_mutable` consumer risked trading the detach/mut-param bug
-                // for a handler-literal dangling-pointer regression elsewhere.
+                // Capture lowering needs the declared mode in addition to
+                // the C pointer ABI, which also includes large read-onlys.
                 self.mut_param_names.insert(p.name.clone());
             } else if self.sum_param_byref(f.span, p_idx) || (f.receiver.is_none() && self.free_fn_byref_flag(f, p_idx)) {
                 // Plan 172.14 Ф.1: большой ro value-struct параметр — by-ref
@@ -36509,13 +36524,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         ty_c, binding_c, ty_c, ty_c
                     ));
                     self.line(&format!("*{} = {};", binding_c, val));
-                } else if is_hoisted {
-                    self.line(&format!("{} = {};", binding_c, val));
                 } else {
-                    self.line(&format!("{} {} = {};", ty_c, binding_c, val));
-                    // Registry 221.1 №2058: a detach-captured `mut` local is
-                    // boxed here, at its declaration (detach_eager.rs).
-                    self.detach_eager_box(&binding, &ty_c);
+                    if is_hoisted {
+                        self.line(&format!("{} = {};", binding_c, val));
+                    } else {
+                        self.line(&format!("{} {} = {};", ty_c, binding_c, val));
+                    }
+                    // Allocate one location at the declaration, before any
+                    // access or forwarding of its address.
+                    let inout = self.boxed_inout_locals.contains(&decl.span);
+                    if !self.promoted_value_record_locals.contains(&binding) && (inout || !is_hoisted) {
+                        self.box_captured_local(&binding, &ty_c, inout);
+                    }
                 }
                 // Plan 11 Ф.4: RHS — method value `obj.@method` или `Type.@method`.
                 // Регистрируем binding в fn_param_sigs так чтобы `f(args)` работало.
@@ -38565,6 +38585,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
             _ => self.emit_expr(expr),
         }
+    }
+
+    fn is_mut_capture(&self, name: &str) -> bool {
+        self.var_mutable.contains(name) || self.mut_param_names.contains(name)
+            || self.var_boxed.contains_key(name) || self.spawn_capture_box_ptr(name).is_some()
+    }
+
+    /// The current address of a slot already captured by reference.
+    fn active_capture_box(&self, name: &str) -> Option<String> {
+        let address = self.var_boxed.get(name)?;
+        Some(match self.lazy_box_fallback.get(address) {
+            Some(original) => format!("({address} ? {address} : {original})"),
+            None => address.clone(),
+        })
     }
 
     /// Plan 48 Ф.4 ([M-spawn-closure-capture-mono]): if `name` is captured by
@@ -59813,7 +59847,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // unconditionally, not merely a narrow patch for this one call site.
         let free_var_is_mut: Vec<bool> = free_vars.iter()
             .map(|(n, ty)| n != RECEIVER_CAPTURE
-                && (self.var_mutable.contains(n) || self.ref_params.contains_key(n)
+                && (self.var_mutable.contains(n) || self.mut_param_names.contains(n)
+                    || self.ref_params.contains_key(n) || self.var_boxed.contains_key(n)
                     || Self::is_value_struct_ptr(ty)))
             .collect();
         let free_var_is_ref_param_src: Vec<bool> = free_vars.iter()
@@ -59947,6 +59982,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // `ref_params` is checked earlier in the match arm and pre-empted
         // it). Scoped exactly like `var_boxed` above: the lambda body
         // establishes its own by-pointer parameters and restores the outer set.
+        let saved_mut_param_names = std::mem::replace(
+            &mut self.mut_param_names,
+            params.iter().filter(|p| matches!(p.ty, Some(TypeRef::Mut(..))))
+                .map(|p| p.name.clone()).collect(),
+        );
         let saved_ref_params = std::mem::take(&mut self.ref_params);
         for ((param, abi), value) in params.iter().zip(&abi_types).zip(&param_c_tys) {
             if abi != value {
@@ -60081,6 +60121,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.var_boxed = saved_var_boxed;
         self.detach_box_hoist = saved_box_hoist;
         // Restore caller-scope ref_params (see the `std::mem::take` above).
+        self.mut_param_names = saved_mut_param_names;
         self.ref_params = saved_ref_params;
         self.swap_exit_scopes(saved_exits);
         self.lambda_impls.push_str(&impl_str);
@@ -60126,7 +60167,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if *is_mut {
                 // #1559: declared at the function top, allocated here (capture_box.rs);
                 // an earlier closure's box is reused, all closures over the var share it.
-                let box_var = self.capture_box(name, box_ty, *is_ref_param_src);
+                let box_var = if self.ref_params.contains_key(name) && self.mut_param_names.contains(name) {
+                    Self::mangle_field_name(name)
+                } else {
+                    self.capture_box(name, box_ty, *is_ref_param_src)
+                };
                 // Env stores the box pointer — safe even if closure escapes scope.
                 self.line(&format!("{}->{} = {};", env_tmp, field, box_var));
             } else {

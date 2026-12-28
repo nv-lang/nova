@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_MUT_CAPTURE_UNSTABLE
+module neg.capture_inout_unstable_projection_neg
+type Inner { mut n int }
+type Outer { mut inner Inner }
+fn factory(mut n int) -> fn() -> int => || { n += 1; n }
+fn main() {
+    ro initial Inner = { n: 0 }
+    mut v Outer = { inner: initial }
+    // nova:expect E_MUT_CAPTURE_UNSTABLE
+    ro f = factory(v.inner.n)
+    ro replacement Inner = { n: 4 }
+    v.inner = replacement
+    ro _ = f()
+}

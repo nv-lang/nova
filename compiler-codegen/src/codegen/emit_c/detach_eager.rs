@@ -12,7 +12,7 @@
 //!
 //! Now: before a function body is emitted, `eager_names` names the mutable
 //! locals a `detach` in that body captures; the `Stmt::Let` that declares one
-//! boxes it at once (`detach_eager_box`), and the detach site finds the box in
+//! boxes it at once (`box_captured_local`), and the detach site finds the box in
 //! `var_boxed` and shares it. Every parent access, before or after the site,
 //! goes through the one cell. The lazy site allocation stays for the locals
 //! this pass does not name.
@@ -51,7 +51,7 @@ use crate::ast::{
 use std::collections::{HashMap, HashSet};
 
 /// The mutable locals a `detach` in `block` captures -- the names
-/// `detach_eager_box` boxes at their declaration.
+/// `box_captured_local` boxes at their declaration.
 pub(super) fn eager_names(block: &Block) -> HashSet<String> {
     let mut walk = Walk { detach: Vec::new(), foreign: HashSet::new(), count: HashMap::new(), lets: HashSet::new() };
     for stmt in &block.stmts { walk.stmt(stmt); }
@@ -370,8 +370,8 @@ impl CEmitter {
     /// №2058: box the freshly declared mutable local `name` (C type `ty`) when
     /// `eager_names` named it. Called right after its declaration line: the
     /// local holds the value, the box copies it. Returns whether a box was made.
-    pub(super) fn detach_eager_box(&mut self, name: &str, ty: &str) -> bool {
-        if !self.eager_detach_boxes.contains(name) || self.var_boxed.contains_key(name) {
+    pub(super) fn box_captured_local(&mut self, name: &str, ty: &str, inout: bool) -> bool {
+        if !(inout || self.eager_detach_boxes.contains(name)) || self.var_boxed.contains_key(name) {
             return false;
         }
         let bv = format!("_nova_ebox_{}", self.fresh_tmp());

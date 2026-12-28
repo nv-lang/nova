@@ -2666,6 +2666,11 @@ fn check_module_impl(
     // it OVER the number_exprs seed (main.rs / test_runner).
     env.resolved_types = type_check_ctx.resolved_types_buf.take();
     env.resolved_types.extend(type_check_ctx.gen_method_results.drain());
+    if errors.is_empty() {
+        errors.extend(crate::escape_analyze::analyze_inout_places(
+            module, &env.resolved_types, &env.resolved_callees,
+        ).errors);
+    }
     env.select_endpoints = type_check_ctx.select_endpoints_buf.take();
     env.trailing_results = type_check_ctx.trailing_results.take();
     // №279: lift the pattern-variant resolved-sum-name channel (mirrors resolved_types).

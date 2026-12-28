@@ -1,0 +1,17 @@
+// EXPECT_STDOUT 1 1 12 12
+module standalone.capture_inout_handler
+type Tick effect { fn next() -> int }
+fn use_twice(mut n int) -> int {
+    with Tick = effect Tick { next() -> int { n += 1; n } } {
+        ro a = Tick.next()
+        ro observed = n
+        n += 10
+        ro b = Tick.next()
+        a * 10000 + observed * 100 + b
+    }
+}
+fn main() Io {
+    mut n = 0
+    ro v = use_twice(n)
+    println("${v / 10000} ${v / 100 % 100} ${v % 100} ${n}")
+}

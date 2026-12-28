@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.capture_inout_moving_element_neg
+fn factory(mut n int) -> fn() -> int => || { n += 1; n }
+fn main() Io {
+    mut v = Vec[int].of(0)
+    // nova:expect E_MUT_ARG_NOT_MUTABLE
+    ro f = factory(v[0])
+    ro a = f()
+    ro b = v[0]
+    ro before = v.cap()
+    for i in 0..1024 { v.push(i) }
+    assert(v.cap() > before)
+    v[0] += 10
+    ro c = f()
+    println("${a} ${b} ${c} ${v[0]}")
+}
