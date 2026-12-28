@@ -2323,6 +2323,8 @@ pub struct CEmitter {
     /// (generic and non-generic) in `emit_fn_forward_decl`.
     // #1616: per declaration (span), every free fn of the name -- see `param_convention.rs`.
     free_fn_inout_params: HashMap<String, Vec<(Span, Vec<bool>)>>,
+    /// Concrete method in-out ABI, keyed by the declaration selected by the checker.
+    concrete_method_inout: HashMap<Span, (Vec<Param>, Vec<bool>)>,
     /// Plan 172.14 Ф.1: C-имя value-struct'а (`NovaValue_X`/`NovaTuple_X`) →
     /// УПОРЯДОЧЕННЫЙ список C-типов его полей. Заполняется при эмиссии
     /// typedef'ов (`emit_value_record_type`/`emit_named_tuple_type`) — до
@@ -3430,6 +3432,7 @@ impl CEmitter {
             current_emit_file_id: None,
             mono_fn_decls: HashMap::new(), generic_overloads: Default::default(),
             free_fn_inout_params: HashMap::new(),
+            concrete_method_inout: HashMap::new(),
             value_struct_field_tys: HashMap::new(),
             value_record_fields: HashMap::new(),
             free_fn_byref_params: HashMap::new(),
@@ -19375,15 +19378,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // inject the address-of (`synthesize_inout_refargs`). Only when at least
         // one param qualifies (keeps the map sparse).
         if f.receiver.is_none() {
-            let flags: Vec<bool> = f.params.iter().map(|p| {
-                let ty_c = if let Some((box_ty, _, _)) = self.protocol_box_c_type_for(&p.ty) {
-                    box_ty
-                } else {
-                    self.type_ref_to_c(&p.ty).unwrap_or_default()
-                };
-                Self::param_is_inout_ptr(p, &ty_c)
-            }).collect();
-            self.record_free_fn_inout(f, flags); // #1616: by declaration, not by name
+            self.record_free_fn_inout(f, self.inout_param_flags(f)); // #1616: by declaration, not by name
         }
         // D82: external fn — forward decl не нужен (реализация в nova_rt/*.h
         // уже включена через preamble #include).
@@ -19629,6 +19624,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         let params = self.params_c(f)?;
+        if f.receiver.is_some() && f.params.iter().any(|p| p.is_mut && !p.consume) {
+            let flags = self.inout_param_flags(f);
+            if flags.iter().any(|flag| *flag) {
+                self.concrete_method_inout.insert(f.span, (f.params.clone(), flags));
+            }
+        }
         let mangled = self.mangle_fn(f);
         // Register return type so call sites can infer print helper
         self.var_types.insert(format!("fn_ret_{}", f.name), ret.clone());
@@ -23097,11 +23098,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Plan 72 P3-B: a protocol-typed parameter (`x Iter[int]`) lowers
             // to the `NovaBox_*` fat pointer so the callee can dispatch via the
             // vtable — mirrors the protocol-return-type lowering.
-            let mut ty_c = if let Some((box_ty, _, _)) = self.protocol_box_c_type_for(&p.ty) {
-                box_ty
-            } else {
-                self.type_ref_to_c(&p.ty)?
-            };
+            let mut ty_c = self.param_value_c_type(p)?;
             // Plan 172.5 (D326 R5): a `mut ref` parameter is lowered to a C
             // pointer (`T*`) — the callee receives the caller's storage address
             // so writes land in the caller. Body uses auto-deref (`ref_params`).
@@ -23136,6 +23133,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             parts.push(format!("{} {}", ty_c, Self::mangle_field_name(&p.name)));
         }
         Ok(parts)
+    }
+
+    fn param_value_c_type(&self, param: &Param) -> Result<String, String> {
+        if let Some((box_ty, _, _)) = self.protocol_box_c_type_for(&param.ty) {
+            Ok(box_ty)
+        } else {
+            self.type_ref_to_c(&param.ty)
+        }
+    }
+
+    fn inout_param_flags(&self, decl: &FnDecl) -> Vec<bool> {
+        decl.params.iter().map(|param| {
+            param.is_mut && !param.consume
+                && self.param_value_c_type(param).is_ok_and(|ty| Self::param_is_inout_ptr(param, &ty))
+        }).collect()
     }
 
     fn params_c(&self, f: &FnDecl) -> Result<String, String> {
@@ -31892,12 +31904,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Plan 184 Р10: a value/primitive `mut x T` param is by-pointer
                 // in-out; its body reads/writes auto-deref (`name` → `(*name)`).
                 // Compute the param C type exactly as `params_c` does.
-                let ty_c = if let Some((box_ty, _, _)) = self.protocol_box_c_type_for(&p.ty) {
-                    box_ty
-                } else {
-                    self.type_ref_to_c(&p.ty).unwrap_or_default()
-                };
-                if Self::param_is_inout_ptr(p, &ty_c) {
+                if self.param_value_c_type(p).is_ok_and(|ty| Self::param_is_inout_ptr(p, &ty)) {
                     self.ref_params.insert(p.name.clone(), ());
                 }
                 // Capture lowering needs the declared mode in addition to
@@ -43485,25 +43492,37 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             },
             _ => None,
         };
-        let decl = bound.or_else(|| {
-            let span = self.resolved_callees.get(&id)?;
-            self.mono_method_decls_by_span.get(span).or_else(||
-                self.generic_type_methods.values().flatten().find(|f| f.span == *span))
-        })?;
-        if !decl.params.iter().any(|p| p.is_mut && !p.consume) {
+        use crate::argbind::ArgBinding;
+        // A bound static call can resolve to the protocol slot before specialization.
+        // Prefer its selected implementation over the unspecialized declaration.
+        let span = self.resolved_callees.get(&id);
+        let concrete = if bound.is_some() { None } else {
+            span.and_then(|site| self.concrete_method_inout.get(site))
+        };
+        let generic = bound.or_else(|| {
+            let site = span?;
+            self.mono_method_decls_by_span.get(site).or_else(||
+                self.generic_type_methods.values().flatten().find(|f| f.span == *site))
+        });
+        let params = concrete.map(|(params, _)| params.as_slice())
+            .or_else(|| generic.map(|decl| decl.params.as_slice()))?;
+        if !params.iter().any(|p| p.is_mut && !p.consume) {
             return None;
         }
-        let bindings = crate::argbind::bind_call_args(&decl.params, args).ok()?;
+        let bindings = crate::argbind::bind_call_args(params, args).ok()?;
         let mut flags = vec![false; args.len()];
-        for (param, binding) in decl.params.iter().zip(bindings) {
+        for (slot, (param, binding)) in params.iter().zip(bindings).enumerate() {
             if !param.is_mut || param.consume {
                 continue;
             }
-            use crate::argbind::ArgBinding;
             let index = match binding {
                 ArgBinding::Positional(i) | ArgBinding::Named(i) => i,
                 _ => continue,
             };
+            if let Some((_, concrete_flags)) = concrete {
+                flags[index] = concrete_flags[slot];
+                continue;
+            }
             let argument = Self::mono_arg_value(args.get(index)?);
             let specialized_slot = match &param.ty {
                 TypeRef::Named { path, generics, .. } if path.len() == 1 && generics.is_empty() =>
@@ -43513,7 +43532,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             };
             let ty = specialized_slot.and_then(|(_, ty)| self.resolved_type_to_c(ty).ok())
                 .unwrap_or_else(|| self.infer_expr_c_type(argument));
-            flags[index] = Self::mono_method_param_is_inout(decl, param, &ty);
+            flags[index] = Self::mono_method_param_is_inout(generic?, param, &ty);
         }
         flags.iter().any(|flag| *flag).then_some(flags)
     }

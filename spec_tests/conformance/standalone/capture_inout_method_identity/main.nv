@@ -1,0 +1,33 @@
+// EXPECT_STDOUT 2 2 14 14 103 100 103 110 16 103
+module capture_inout_method_identity.main
+import ./left.{Left}
+import ./right.{Right}
+type Inner { mut n int }
+type Owner { mut inner Inner }
+type Pair { ro left fn() -> int, ro right fn() -> int }
+fn scopes() Io -> Pair {
+    ro a Left = { bias: 2 }
+    ro b Right = { bias: 3 }
+    mut n = 0
+    ro left = a.make(n)
+    ro first = left()
+    ro seen = n
+    n += 10
+    ro next = left()
+    print("${first} ${seen} ${next} ${n} ")
+    ro cell Inner = { n: 100 }
+    mut owner Owner = { inner: cell }
+    ro right = b.make(owner.inner.n)
+    ro other = right()
+    ro read = owner.inner.n
+    owner.inner.n += 10
+    ro again = right()
+    print("${other} ${read} ${again} ${owner.inner.n} ")
+    { left, right }
+}
+fn main() Io {
+    ro pair = scopes()
+    ro a = pair.left()
+    ro b = pair.right()
+    println("${a} ${b}")
+}

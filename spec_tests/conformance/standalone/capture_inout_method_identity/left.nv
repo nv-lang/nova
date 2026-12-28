@@ -1,0 +1,7 @@
+// no-marker: imported by main.nv.
+module capture_inout_method_identity.left
+export type Left { ro bias int }
+export fn Left @make(mut n int) -> fn() -> int {
+    ro bias = @bias
+    || { n += bias; n }
+}

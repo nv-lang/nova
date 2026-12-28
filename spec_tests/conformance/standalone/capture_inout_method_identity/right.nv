@@ -1,0 +1,7 @@
+// no-marker: imported by main.nv.
+module capture_inout_method_identity.right
+export type Right { ro bias int }
+export fn Right @make(n int) -> fn() -> int {
+    ro snapshot = n + @bias
+    || snapshot
+}
