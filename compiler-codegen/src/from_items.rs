@@ -788,6 +788,12 @@ impl<'a> Fix<'a> {
     /// whatever it became).
     fn resolve(&mut self, e: &mut Expr) -> bool {
         let Some(c) = self.cand(e.id) else { return false };
+        // A with statement in an items region opens an ordinary body.
+        // The body's tail determines the with value in expression position.
+        // Its own statements are checked by the walk of that ordinary body.
+        if c.group.is_some() && matches!(e.kind, ExprKind::With { .. }) {
+            return false;
+        }
         // D511 §5: a statement in an ordinary scope, and the scope
         // itself, cannot contribute to the enclosing collection. In
         // particular a unit block has no type name, just like an open
