@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FOR_SOURCE_NOT_ITERABLE
+module neg.reg2684_destructured_iteration
+
+type HeaderBag value { values [](int, int) }
+fn HeaderBag @iter() -> [](int, int) => @values
+
+type Payload[T] value { headers T }
+type Response alias Payload[HeaderBag]
+
+fn serialize(response Response) -> () {
+    ro headers = [1]
+    {
+        ro { headers, .. } = response
+        // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- The shadowing field requires an explicit iter call.
+        for pair in headers { ro _ = pair }
+    }
+    for value in headers { ro _ = value }
+}

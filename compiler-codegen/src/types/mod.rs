@@ -11544,13 +11544,11 @@ impl<'a> TypeCheckCtx<'a> {
         let mut snapshot: Vec<(String, Option<TypeRef>)> = Vec::new();
         for s in &b.stmts {
             if let Stmt::Let(d) = s {
-                if let Some(name) = pattern_simple_name(&d.pattern) {
-                    snapshot.push((name.clone(), scope.get(&name).cloned()));
-                }
-                // #1657: the shadow of an untyped local ends with its block.
                 let mut names = Vec::new();
                 consume_pattern_names(&d.pattern, &mut names);
                 for n in names {
+                    snapshot.push((n.clone(), scope.get(&n).cloned()));
+                    // #1657: the shadow of an untyped local ends with its block.
                     let k = local_shadow_key(&n);
                     let prev = scope.get(&k).cloned();
                     snapshot.push((k, prev));
@@ -12388,18 +12386,8 @@ impl<'a> TypeCheckCtx<'a> {
                     consume_pattern_names(&d.pattern, &mut bound);
                     // The block restores these keys (`f1_block` snapshot).
                     let _ = shadow_bound_names(&bound, scope, d.value.span);
-                    // Plan 221.1 №286/№143 (окно p-chan): the RECORD-destructure
-                    // spelling of the SAME `Channel.new` binding — `ro { tx, rx }
-                    // = Channel[T].new(n)` / renamed `{ tx: sender, rx: receiver }`
-                    // — is actually the MORE common form in this repo's existing
-                    // Channel fixtures (`channel_elem_type_word_safe.nv`,
-                    // `neg/channel_elem_str_payload_neg.nv`). The main checker
-                    // pass has NO general `Pattern::Record` destructure-typing
-                    // branch at all (a wider, pre-existing gap, not Channel-
-                    // specific) — mirror the Tuple-branch fix above, keyed by
-                    // FIELD NAME ("tx"/"rx") rather than position so a renamed
-                    // destructure (`{ tx: sender, rx: receiver }`) still binds
-                    // the RIGHT capability type to the RIGHT local name.
+                    // Channel.new's intrinsic result supplies its two field
+                    // types outside the ordinary record declaration table.
                     if let Some(TypeRef::Named { generics, .. }) = channel_pair {
                         for f in fields {
                             let base = match f.name.as_str() {
@@ -12422,15 +12410,11 @@ impl<'a> TypeCheckCtx<'a> {
                             }
                         }
                     } else {
-                        // #2523: D411 binds the same callable fields as a match arm.
-                        // Preserve the signature on the local so calls use the
-                        // resolved callee type even after renaming a field.
+                        // Use the scrutinee's field types just as a match arm does.
                         let instantiated = self.callable_container_type(&d.value);
                         let record = d.ty.as_ref().or(instantiated.as_ref()).or(scrut_ty.as_ref());
                         for (name, ty) in self.match_arm_bindings(&d.pattern, record) {
-                            if self.resolve_fn_newtype_typeref(&ty).is_some() {
-                                scope.insert(name, ty);
-                            }
+                            scope.insert(name, ty);
                         }
                     }
                 } else {
@@ -18575,14 +18559,14 @@ impl<'a> TypeCheckCtx<'a> {
         }
 
         let source = self.method_receiver_identity(ty, "iter");
-        let iterator = match self.iteration_method(&source, "iter", false, iter.span) {
+        let (iterator, via_iter) = match self.iteration_method(&source, "iter", false, iter.span) {
             Ok(Some(method)) => {
                 let Some(result) = self.iteration_method_result(&source, method) else {
                     return;
                 };
-                result
+                (result, true)
             }
-            Ok(None) => ty.clone(),
+            Ok(None) => (ty.clone(), false),
             Err(()) => {
                 errors.push(Diagnostic::new(format!(
                     "[E_FOR_SOURCE_NOT_ITERABLE] `{}` has no visible `@iter()` (D58).",
@@ -18594,6 +18578,7 @@ impl<'a> TypeCheckCtx<'a> {
         if Self::typeref_named_base(&iterator).is_some_and(|name| gs.contains_key(name)) {
             return;
         }
+        let iterator_type = typeref_display(&iterator);
         let iterator = self.method_receiver_identity(iterator.strip_modifiers(), "next");
         let next = self.iteration_method(&iterator, "next", true, iter.span);
         if let Ok(Some(method)) = next {
@@ -18607,12 +18592,16 @@ impl<'a> TypeCheckCtx<'a> {
                 return;
             }
         }
-        errors.push(Diagnostic::new(
+        let source_type = typeref_display(ty);
+        let reason = if via_iter {
             format!(
-                "[E_FOR_SOURCE_NOT_ITERABLE] runtime iteration over `{}` requires a visible \
-                 `mut @next() -> Option[T]` on iterator type `{}` (D58).",
-                typeref_display(ty), typeref_display(&iterator),
-            ),
+                "`{source_type}.@iter()` returns `{iterator_type}`, which has no visible compatible `mut @next() -> Option[T]`",
+            )
+        } else {
+            format!("`{source_type}` has neither a visible `@iter()` nor a compatible `mut @next() -> Option[T]`")
+        };
+        errors.push(Diagnostic::new(
+            format!("[E_FOR_SOURCE_NOT_ITERABLE] {reason} (D58)."),
             iter.span,
         ));
     }
@@ -19546,9 +19535,10 @@ impl<'a> TypeCheckCtx<'a> {
             // field types from the scrutinee's declaration, the same rule the
             // tuple-variant arm above applies to the single payload.
             Pattern::Record { type_path, fields, .. } => {
-                if let TypeRef::Named { path: sp, generics, .. } = st {
-                    let sum_name = sp.last().map(|s| s.as_str()).unwrap_or("");
-                    let Some(td) = self.types_get_here(sum_name) else { return out };
+                let st = st.strip_modifiers();
+                let st = self.spell_through_aliases_in(st, Some(st.span().file_id));
+                if let TypeRef::Named { path, generics, span, .. } = &st {
+                    let Some(td) = self.type_decl_by_reference(path, *span) else { return out };
                     let declared: Option<&Vec<RecordField>> = match &td.kind {
                         TypeDeclKind::Record(fs) => Some(fs),
                         TypeDeclKind::Sum(variants) => {
