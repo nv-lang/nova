@@ -667,8 +667,9 @@ In Oracle 0.1.20 a closed function slot bounds the effects of the
 supplied value from above. A pure value fits a Db slot, and a Db value
 does not fit a pure slot. A fresh row variable in a function type binds
 the remaining effects. Multiple constraints on a shared inferred row
-are combined. Under D493, an explicit row bound such as `[E forbid Db]`
-rejects a supplied function with statically known `Db`, even when the row
+are combined. Under D493, an explicit row bound `[E forbid X]`
+rejects a supplied function with statically known `X` (for example,
+`[E forbid Db]` rejects a function with `Db`), even when the row
 is written explicitly or appears in a callable type argument. This bound
 and the D448 upper bound are separate requirements. The D63 lexical block
 still checks execution in its scope. Fiber marker checks still use D493.
