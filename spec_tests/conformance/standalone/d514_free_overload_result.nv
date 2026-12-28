@@ -1,0 +1,22 @@
+module standalone.d514_free_overload_result
+
+type Projection[T] protocol { @project() -> T }
+type Carrier[T] { item T }
+fn Carrier[T] @project() -> T => @item
+fn carrier[T](item T) -> Carrier[T] => { item }
+
+fn route(value gen[Projection[str]], selector int) -> bool => true
+fn route(value Carrier[int], selector bool) -> int => 91
+
+fn read(value Carrier[int], selector bool) -> int => 73
+fn read[S Projection[str]](value S, selector int) -> bool => true
+
+test "argument selection supplies the result of a protocol-bounded overload" {
+    ro direct bool = route(carrier[str]("hello"), 0)
+    ro word = carrier[str]("hello")
+    ro local = read(word, 0)
+    assert(direct)
+    assert(local)
+    assert(route(carrier[int](1), false) == 91)
+    assert(read(carrier[int](1), false) == 73)
+}

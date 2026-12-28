@@ -1,0 +1,19 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d514_free_overload_bound_neg
+
+type Projection[T] protocol { @project() -> T }
+type Carrier[T] { item T }
+fn Carrier[T] @project() -> T => @item
+fn carrier[T](item T) -> Carrier[T] => { item }
+
+fn route(value gen[Projection[str]], selector int) -> bool => true
+fn route(value Carrier[int], selector bool) -> int => 91
+
+fn read(value Carrier[int], selector bool) -> int => 73
+fn read[S Projection[str]](value S, selector int) -> bool => true
+
+fn main() -> () {
+    ro direct bool = route(carrier[int](1), 0) // nova:expect E_BOUND_NOT_SATISFIED -- selected protocol requires str
+    ro number = carrier[int](1)
+    ro local bool = read(number, 0) // nova:expect E_BOUND_NOT_SATISFIED -- selected protocol requires str
+}

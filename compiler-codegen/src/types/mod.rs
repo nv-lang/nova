@@ -15002,23 +15002,20 @@ impl<'a> TypeCheckCtx<'a> {
                                     },
                                 );
                             } else if let Some(overloads) = self.visible_free_fns(func.span, fname) {
-                                // Q1/static-return producer: bare free-fn call
-                                // (`name(args)`) — channel the callee's OWN DECLARED
-                                // return type directly, mirroring legacy `user_fn_sigs`
-                                // (emit_c.rs B10f_user_fn_sigs doc: "registered ONLY
-                                // for non-generic free fns — the authoritative source
-                                // for a bare call's return type"). Gated: exactly ONE
-                                // arity-matching overload (same single-candidate
-                                // discipline as the free-fn-turbofish Producer D above)
-                                // and NO generics (a generic free fn's return may
-                                // depend on inferred/turbofish type-args — that is
-                                // Producer D's/B10j's job, not this plain declared-
-                                // return producer) — an ambiguous or generic callee is
-                                // honestly left to legacy.
-                                let arity_matches: Vec<&&FnDecl> = overloads.iter()
-                                    .filter(|f| f.generics.is_empty() && f.params.len() == args.len())
-                                    .collect();
-                                if let [callee] = arity_matches.as_slice() {
+                                // Reuse overload resolution before falling back to arity.
+                                // A generic overload can win even when it shares its arity
+                                // with just one non-generic declaration.
+                                let selected = self.resolved_callees.borrow().get(&e.id).copied();
+                                let callee = if let Some(span) = selected {
+                                    overloads.iter().find(|f| f.span == span)
+                                } else {
+                                    let mut matches = overloads.iter().filter(|f| f.params.len() == args.len());
+                                    match (matches.next(), matches.next()) {
+                                        (Some(callee), None) => Some(callee),
+                                        _ => None,
+                                    }
+                                };
+                                if let Some(callee) = callee.filter(|f| f.generics.is_empty()) {
                                     let rt = match &callee.return_type {
                                         Some(ret_tr) if !typeref_mentions_any(ret_tr, gs) => {
                                             Some(ResolvedType::from_type_ref(ret_tr))
@@ -15040,7 +15037,7 @@ impl<'a> TypeCheckCtx<'a> {
                                         },
                                     };
                                     if let Some(rt) = rt {
-                                        self.resolved_types_buf.borrow_mut().insert(e.id, rt);
+                                        self.resolved_types_buf.borrow_mut().entry(e.id).or_insert(rt);
                                     }
                                 }
                             }
