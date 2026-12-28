@@ -39527,10 +39527,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 Ok(parts.join("_"))
             }
 
-            // D38 turbofish: type_args — explicit hint для monomorphization;
-            // bootstrap monomorphizes по call-site / receiver-type, поэтому
-            // type_args не нужны на этом этапе. Делегируем в base.
-            ExprKind::TurboFish { base, .. } => self.emit_expr(base),
+            ExprKind::TurboFish { base, .. } => match self.emit_specialized_fn_value(expr)? {
+                Some(value) => Ok(value),
+                None => self.emit_expr(base),
+            },
 
             ExprKind::Binary { op, left, right } => {
                 // Infer types before emitting (emit_expr may add temporaries)
@@ -42526,6 +42526,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
             ExprKind::Index { obj, index } => {
+                if let Some(value) = self.emit_specialized_fn_value(expr)? {
+                    return Ok(value);
+                }
                 let obj_ty = self.infer_expr_c_type(obj);
                 // Plan 174.5 Ф.3 (retraction, §3/§9, D216 amend): `p[i]` (read
                 // OR write — `Stmt::Assign`'s target-fallback `let tgt =
@@ -43497,6 +43500,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             _ => return None,
         };
         Some((name, type_args))
+    }
+
+    /// Calls and first-class specializations share the same native instance.
+    fn register_free_mono_target(
+        &mut self,
+        decl: &FnDecl,
+        subst: &[(String, String)],
+        slots: &[(String, Option<crate::types::ResolvedType>)],
+    ) -> String {
+        let nominal = self.mono_nominal_slots(subst, slots);
+        let target = Self::compute_mono_name_nominal(&self.mono_fn_base_c_name(decl), subst, &nominal);
+        self.register_mono_instance(decl, subst.to_vec(), &target);
+        self.mono_worklist_adopt_nominal(&target, &nominal);
+        target
     }
 
     fn mono_inout_flags(&mut self, callee: &FnDecl, subst: &[(String, String)]) -> Vec<bool> {
@@ -51539,7 +51556,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Ф.0: resolve type args
                 match self.resolve_mono_type_args_ch(&fn_decl, turbofish_type_refs, args, call_id) {
                     Ok(type_subst) => {
-                        let base_c_name = self.mono_fn_base_c_name(&fn_decl);
                         // Plan 172.12 A1″: structural RT seed (byte-identity-guarded) for
                         // the inner-subst — the call `args` carry `ExprId` → channel RT.
                         let a1pp_names: Vec<String> =
@@ -51547,12 +51563,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let mut a1pp_slots = self.rt_slots_from_call(
                             call_id, fn_decl.params.iter().map(|p| &p.ty), args, &a1pp_names);
                         self.rt_slots_seed_turbofish(&mut a1pp_slots, turbofish_type_refs);
-                        // #895: a newtype slot keys the instance by the Nova type (mono_nominal.rs).
-                        let nominal = self.mono_nominal_slots(&type_subst, &a1pp_slots);
-                        let mono_name = Self::compute_mono_name_nominal(&base_c_name, &type_subst, &nominal);
-                        // Register instance (forward decl + worklist)
-                        self.register_mono_instance(&fn_decl.clone(), type_subst.clone(), &mono_name.clone());
-                        self.mono_worklist_adopt_nominal(&mono_name, &nominal);
+                        let mono_name = self.register_free_mono_target(&fn_decl, &type_subst, &a1pp_slots);
                         // Emit args WITHOUT boxing — concrete types
                         // For fn-typed params (closures): set up fn_param_sigs context
                         // A bare type parameter can become a value only after

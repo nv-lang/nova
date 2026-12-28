@@ -22,8 +22,7 @@
 //! (written by `types/fn_visibility.rs`) for its thunk, target and signature.
 
 use super::{CEmitter, MethodSig};
-use crate::ast::FnDecl;
-use crate::ast::ExprId;
+use crate::ast::{Expr, ExprId, ExprKind, FnDecl};
 use crate::diag::Span;
 
 impl CEmitter {
@@ -165,6 +164,57 @@ impl CEmitter {
                 }
             }
         }
+        let byref: Vec<_> = self.callee_byref_flags(fn_name, ident).unwrap_or_default()
+            .into_iter().map(|(_, flag)| flag).collect();
+        Some(self.emit_free_fn_thunk(&target, &param_c_tys, &ret_c_ty, &byref))
+    }
+
+    pub(super) fn emit_specialized_fn_value(&mut self, expr: &Expr) -> Result<Option<String>, String> {
+        if !self.resolved_callees.contains_key(&expr.id) {
+            return Ok(None);
+        }
+        let Some((base, type_args)) = expr.written_specialization() else { return Ok(None); };
+        let name = match &base.kind {
+            ExprKind::Ident(name) | ExprKind::Member { name, .. } => name,
+            ExprKind::Path(parts) if parts.len() == 2 => &parts[1],
+            _ => return Ok(None),
+        };
+        let Some(decl) = self.mono_fn_decl_for_call(expr.span.file_id, name, Some(expr.id)) else {
+            return Ok(None);
+        };
+        let subst = self.resolve_mono_type_args_ch(&decl, &type_args, &[], expr.id)?;
+        let names: Vec<_> = decl.generics.iter().map(|param| param.name.clone()).collect();
+        let mut slots = self.rt_slots_from_call(expr.id, decl.params.iter().map(|p| &p.ty), &[], &names);
+        self.rt_slots_seed_turbofish(&mut slots, &type_args);
+        let target = self.register_free_mono_target(&decl, &subst, &slots);
+
+        let concrete = self.subst_map_adopt_rt(&subst, &slots);
+        let saved = std::mem::replace(&mut self.current_type_subst, concrete);
+        let signature = (|| {
+            let mut types = Vec::new();
+            let mut byref = Vec::new();
+            for (index, param) in decl.params.iter().enumerate() {
+                let mut ty = self.type_ref_to_c(&param.ty)?;
+                byref.push(self.mono_fn_param_byref(&decl, index, &ty));
+                if Self::param_is_inout_ptr(param, &ty) {
+                    ty.push('*');
+                }
+                types.push(ty);
+            }
+            Ok::<_, String>((types, self.mono_fn_return_c(&decl)?, byref))
+        })();
+        self.current_type_subst = saved;
+        let (params, result, byref) = signature?;
+        Ok(Some(self.emit_free_fn_thunk(&target, &params, &result, &byref)))
+    }
+
+    fn emit_free_fn_thunk(
+        &mut self,
+        target: &str,
+        param_c_tys: &[String],
+        ret_c_ty: &str,
+        byref: &[bool],
+    ) -> String {
         let thunk_name = format!("{}_thunk", target);
         if self.emitted_fn_thunks.insert(thunk_name.clone()) {
             let mut params = vec!["void* _env".to_string()];
@@ -175,10 +225,8 @@ impl CEmitter {
             let storage = self.top_level_storage();
             self.lambda_forward_decls
                 .push_str(&format!("{}{} {}({});\n", storage, ret_c_ty, thunk_name, params_str));
-            let byref = self.callee_byref_flags(fn_name, ident);
             let call_args: Vec<String> = param_c_tys.iter().enumerate().map(|(i, ty)| {
-                let target_byref = byref.as_ref().and_then(|flags| flags.get(i))
-                    .is_some_and(|(_, flag)| *flag);
+                let target_byref = byref.get(i).copied().unwrap_or(false);
                 if self.closure_param_byref(ty) && !target_byref {
                     format!("(*p{i})")
                 } else {
@@ -195,12 +243,12 @@ impl CEmitter {
             self.lambda_impls.push_str(&impl_buf);
         }
         let abi_types: Vec<_> = param_c_tys.iter().map(|ty| self.closure_param_c(ty)).collect();
-        let clos_struct = Self::clos_struct_name(&abi_types, &ret_c_ty);
-        let clos_fn_ty = Self::clos_fn_ty(&abi_types, &ret_c_ty);
+        let clos_struct = Self::clos_struct_name(&abi_types, ret_c_ty);
+        let clos_fn_ty = Self::clos_fn_ty(&abi_types, ret_c_ty);
         let clos_tmp = self.fresh_tmp();
         self.line(&format!("{}* {} = ({}*)nova_alloc(sizeof({}));", clos_struct, clos_tmp, clos_struct, clos_struct));
         self.line(&format!("{}->fn = ({})({});", clos_tmp, clos_fn_ty, thunk_name));
         self.line(&format!("{}->env = (void*)0;", clos_tmp));
-        Some(format!("(void*)({})", clos_tmp))
+        format!("(void*)({})", clos_tmp)
     }
 }

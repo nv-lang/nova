@@ -2986,21 +2986,26 @@ impl Expr {
             .then_some((key, obj))
     }
 
-    /// The written instance in a qualified variant receiver. Without a
-    /// following call, the parser can represent the brackets as an index.
-    /// Callers must still prove that the base names a type, not a local.
-    pub(crate) fn written_generic_receiver(&self) -> Option<TypeRef> {
-        let ident_type = |expr: &Expr| match &expr.kind {
-            ExprKind::Ident(name) => Some(TypeRef::Named {
-                path: vec![name.clone()], generics: Vec::new(), span: expr.span,
-            }),
+    /// Without a following call, a single written type argument can be parsed
+    /// as an index. The caller must resolve the base before treating it as generic.
+    pub(crate) fn written_specialization(&self) -> Option<(&Expr, Vec<TypeRef>)> {
+        match &self.kind {
+            ExprKind::TurboFish { base, type_args } => Some((base, type_args.clone())),
+            ExprKind::Index { obj, index } => {
+                let ExprKind::Ident(name) = &index.kind else { return None };
+                let ty = TypeRef::Named {
+                    path: vec![name.clone()], generics: Vec::new(), span: index.span,
+                };
+                Some((obj, vec![ty]))
+            }
             _ => None,
-        };
-        let (base, generics) = match &self.kind {
-            ExprKind::TurboFish { base, type_args } => (base, type_args.clone()),
-            ExprKind::Index { obj, index } => (obj, vec![ident_type(index)?]),
-            _ => return None,
-        };
+        }
+    }
+
+    /// The written instance in a qualified variant receiver. Callers must
+    /// prove that the base names a type.
+    pub(crate) fn written_generic_receiver(&self) -> Option<TypeRef> {
+        let (base, generics) = self.written_specialization()?;
         let path = match &base.kind {
             ExprKind::Ident(name) => vec![name.clone()],
             ExprKind::Path(parts) => parts.clone(),

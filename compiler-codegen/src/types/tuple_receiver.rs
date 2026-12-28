@@ -170,10 +170,10 @@ impl<'a> TypeCheckCtx<'a> {
         for (g, arg) in f.explicit_generics().iter().zip(explicit.unwrap_or_default()) {
             bindings.entry(g.name.clone()).or_insert_with(|| arg.clone());
         }
-        self.record_selected_method_bounds(f, call_id, span, &bindings, args, gs, scope);
+        self.record_selected_bounds(f, call_id, span, &bindings, args, gs, scope);
     }
 
-    pub(super) fn record_selected_method_bounds(
+    pub(super) fn record_selected_bounds(
         &self, f: &'a FnDecl, call_id: crate::ast::ExprId, span: Span,
         bindings: &HashMap<String, TypeRef>, args: &[CallArg], gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
@@ -193,7 +193,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
-        self.selected_method_bounds.borrow_mut().push(PendingBounds {
+        self.selected_bounds.borrow_mut().push(PendingBounds {
             callee: f, id: call_id, span, bindings, operands, scope: gs.clone(),
         });
     }

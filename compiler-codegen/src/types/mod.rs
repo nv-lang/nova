@@ -2279,7 +2279,7 @@ fn check_module_impl(
     // the ones the check met in use.
     type_check_ctx.check_families(module, &mut errors);
     // Dependent operands and structural overloads need the full call type.
-    pending_bounds.extend(type_check_ctx.selected_method_bounds.take().into_iter()
+    pending_bounds.extend(type_check_ctx.selected_bounds.take().into_iter()
         .filter(|pending| !early_method_bounds.contains(&(pending.id, pending.callee.span))));
     if !pending_bounds.is_empty() || !peer_bounds.is_empty() {
         let bound_ctx = BoundCtx::build(module, &sig);
@@ -5264,8 +5264,8 @@ struct TypeCheckCtx<'a> {
     /// declaration the checker chose and its receiver parameter bindings. The
     /// emitter lowers this choice; it does not rank the declarations again.
     tuple_call_choices: std::cell::RefCell<HashMap<crate::ast::ExprId, TupleCallChoice>>,
-    /// Bounds of methods chosen after receiver and argument inference.
-    selected_method_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
+    /// Bounds of methods and function specializations selected by F1.
+    selected_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
     /// D514: the tuple type a resolved tuple call results in, by call. The
     /// receiver type of a call chained on it, inside a generic body too, where
     /// the result names parameters rather than concrete types.
@@ -6501,7 +6501,7 @@ impl<'a> TypeCheckCtx<'a> {
             resolved_callees: std::cell::RefCell::new(HashMap::new()),
             static_bound_calls: Default::default(),
             tuple_call_choices: std::cell::RefCell::new(HashMap::new()),
-            selected_method_bounds: Default::default(),
+            selected_bounds: Default::default(),
             tuple_call_results: std::cell::RefCell::new(HashMap::new()),
             lock_associations: HashMap::new(),
             stdlib_files: &module.stdlib_files,
@@ -7703,7 +7703,7 @@ impl<'a> TypeCheckCtx<'a> {
         // channel 2 misses these ids → falls to legacy (panics). Errors suppressed
         // (same functions already checked via module.items — no duplicate diagnostics).
         let peer_bounds = {
-            let start = self.selected_method_bounds.borrow().len();
+            let start = self.selected_bounds.borrow().len();
             let mut peer_errors: Vec<crate::diag::Diagnostic> = Vec::new();
             for pf in &module.peer_files {
                 for item in &pf.items_here {
@@ -7726,7 +7726,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             // peer_errors intentionally discarded (duplicate of module.items check).
             self.pending_returns.borrow_mut().clear();
-            self.selected_method_bounds.borrow_mut().split_off(start)
+            self.selected_bounds.borrow_mut().split_off(start)
         };
 
         // Plan 110.1.2 (D188 / D196): Cleanup[E] protocol satisfaction check.
@@ -15335,7 +15335,10 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             ExprKind::TurboFish { base, .. } => {
-                self.f1_expr(base, gs, scope, errors)
+                if !self.in_call_func.get() && self.check_function_specialization(e, gs, scope, errors) {
+                    return;
+                }
+                self.f1_expr(base, gs, scope, errors);
             }
             // Plan 172.5 (D326 R4): call-site `ref <place>` — transparent for
             // the type-annotation walk; the place's own type flows through. A
@@ -16169,6 +16172,9 @@ impl<'a> TypeCheckCtx<'a> {
                 // `ExprKind::Unary` arm (see `assign_target_top`'s field
                 // doc and that arm's comment for the full rationale).
                 let is_assign_target_top = self.assign_target_top.replace(false);
+                if !is_assign_target_top && self.check_function_specialization(e, gs, scope, errors) {
+                    return;
+                }
                 // Plan 284 F.2a (D470): a Range index requires the SLICE ROLE —
                 // `@index(r Range)` AND `@end_index() -> int` — and the refusal
                 // belongs HERE, not in codegen. Two measured reasons. A
@@ -22849,7 +22855,7 @@ impl<'a> TypeCheckCtx<'a> {
                 if !blankets.is_empty() && any_compat
                     && blanket_receiver_param(f).is_some_and(has_parameterized_bound)
                 {
-                    self.record_selected_method_bounds(f, call_id, span, &subst, args, gs, scope);
+                    self.record_selected_bounds(f, call_id, span, &subst, args, gs, scope);
                 }
                 if let Ok(bindings) = crate::argbind::bind_call_args(&f.params, args) {
                     for (pi, binding) in bindings.iter().enumerate() {
@@ -30104,13 +30110,74 @@ impl<'a> TypeCheckCtx<'a> {
             ExprKind::TurboFish { base, type_args } => (base.as_ref(), type_args.as_slice()),
             _ => (expr, &[][..]),
         };
-        let candidates = if let ExprKind::Ident(name) = &reference.kind {
+        if let ExprKind::Ident(name) = &reference.kind {
             if let Some(decl) = self.pack_caller.get()
                 .and_then(|caller| self.pack_parameter_origins?.get(&caller))
                 .and_then(|params| params.get(name))
             {
                 return Some((scope.get(name)?.clone(), decl.clone()));
             }
+        }
+        let decl = self.named_function_decl(reference, type_args, scope)?;
+        let bindings: HashMap<_, _> = decl.explicit_generics().iter().zip(type_args)
+            .map(|(param, ty)| (param.name.clone(), ty.clone())).collect();
+        let signature = Self::free_value_type(decl, decl.span);
+        Some((
+            subst_typeref(&signature, &bindings),
+            StaticPackDeclaration { span: decl.span, type_args: type_args.to_vec() },
+        ))
+    }
+
+    fn check_function_specialization(
+        &self,
+        expr: &Expr,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) -> bool {
+        let Some((base, args)) = expr.written_specialization() else { return false };
+        let Some(decl) = self.named_function_decl(base, &args, scope) else { return false };
+        if !expr.id.is_set() {
+            return false;
+        }
+        let bindings = decl.explicit_generics().iter().zip(&args)
+            .map(|(param, ty)| (param.name.clone(), ty.clone())).collect();
+        let signature = subst_typeref(&Self::free_value_type(decl, decl.span), &bindings);
+        let first = self.resolved_callees.borrow_mut().insert(expr.id, decl.span).is_none();
+        self.resolved_types_buf.borrow_mut().insert(
+            expr.id, Self::mark_type_params(ResolvedType::from_type_ref(&signature), gs),
+        );
+        if matches!(expr.kind, ExprKind::Index { .. }) {
+            for (param, arg) in decl.explicit_generics().iter().zip(&args) {
+                if is_row_var(param) {
+                    self.walk_effect_ref_payloads(arg, gs, errors);
+                } else {
+                    self.walk_typeref(arg, gs, errors);
+                }
+            }
+        }
+        self.check_explicit_effect_args(decl, Some(&args), gs, errors);
+        if first {
+            self.record_selected_bounds(decl, expr.id, expr.span, &bindings, &[], gs, scope);
+        }
+        true
+    }
+
+    fn resolved_function_specialization(&self, expr: &Expr) -> Option<TypeRef> {
+        let span = self.resolved_callees.borrow().get(&expr.id).copied()?;
+        let resolved = self.resolved_types_buf.borrow();
+        let signature @ ResolvedType::Func { .. } = resolved.get(&expr.id)? else { return None };
+        Self::callable_payload_type(signature, span)
+    }
+
+    /// Select the visible declaration of a fully specialized function value.
+    fn named_function_decl(
+        &self,
+        reference: &Expr,
+        type_args: &[TypeRef],
+        scope: &HashMap<String, TypeRef>,
+    ) -> Option<&'a FnDecl> {
+        let candidates = if let ExprKind::Ident(name) = &reference.kind {
             if scope.contains_key(name) || scope.contains_key(&local_shadow_key(name))
                 || self.has_visible_module_value(name, reference.span)
             {
@@ -30161,13 +30228,7 @@ impl<'a> TypeCheckCtx<'a> {
         {
             return None;
         }
-        let bindings: HashMap<_, _> = decl.explicit_generics().iter().zip(type_args)
-            .map(|(param, ty)| (param.name.clone(), ty.clone())).collect();
-        let signature = Self::free_value_type(decl, decl.span);
-        Some((
-            subst_typeref(&signature, &bindings),
-            StaticPackDeclaration { span: decl.span, type_args: type_args.to_vec() },
-        ))
+        Some(*decl)
     }
 
     fn static_pack_function_row(&self, ty: &TypeRef) -> Option<Vec<TypeRef>> {
@@ -32696,6 +32757,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         match &expr.kind {
+            ExprKind::TurboFish { .. } => self.resolved_function_specialization(expr),
             ExprKind::ClosureFull(_) | ExprKind::ClosureLight { .. } => {
                 self.closure_literal_fn_typeref(expr, scope)
             }
@@ -34323,6 +34385,9 @@ impl<'a> TypeCheckCtx<'a> {
             // (f1_expr handles primitives via resolved_types_buf; this covers non-primitive
             // and user-defined @index which f1_expr does not annotate).
             ExprKind::Index { obj, index } => {
+                if let Some(signature) = self.resolved_function_specialization(expr) {
+                    return Some(signature);
+                }
                 let obj_tr = self.infer_expr_type(obj, scope)?;
                 // Range index: slice result = same type as obj.
                 // [M-fixed-array-value-semantics] (172.14, чинит регрессию

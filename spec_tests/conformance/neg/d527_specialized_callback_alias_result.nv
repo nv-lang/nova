@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_TRAILING_CLOSURE_SIGNATURE
+module neg.d527_specialized_callback_alias_result
+
+fn apply[T](seed T, callback fn(T) -> T) -> T => callback(seed)
+
+fn mismatches() -> () {
+    ro bytes = apply[u8]
+    // nova:expect E_TRAILING_CLOSURE_SIGNATURE -- the direct callback must result in a byte
+    // nova:expect E_TRAILING_CLOSURE_SIGNATURE -- the aliased callback independently must result in a byte
+    ro direct = apply[u8](250) { |x| "bad" }; ro indirect = bytes(250) { |x| "bad" }
+
+    // nova:expect E_TRAILING_CLOSURE_SIGNATURE -- the specialized slot requires one parameter
+    ro wrong_arity = bytes(250) { |x, y| x }
+
+    // nova:expect E7301 -- an explicit return still belongs to the callback's result slot
+    ro wrong_return = bytes(250) { |x| if x == 0 { return "bad" }; x }
+}

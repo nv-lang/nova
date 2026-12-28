@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 251
+// EXPECT_STDOUT 252
+// EXPECT_STDOUT 253
+// EXPECT_STDOUT ab
+// EXPECT_STDOUT ac
+module standalone.d527_specialized_callback_alias
+
+fn apply[T](seed T, callback fn(T) -> T) -> T => callback(seed)
+
+fn indexing() -> int {
+    ro apply = [4, 5]
+    ro index = 1
+    return apply[index]
+}
+
+fn main() Io -> () {
+    ro bytes = apply[u8]
+    ro strings = apply[str]
+    ro forward = bytes
+
+    println(apply[u8](250) { |x| { return x + 1 } })
+    println(bytes(250) { |x| { return x + 2 } })
+    println(forward(250, |x| { return x + 3 }))
+    println(apply[str]("a") { |x| "${x}b" })
+    println(strings("a") { |x| "${x}c" })
+    assert(indexing() == 5)
+}
