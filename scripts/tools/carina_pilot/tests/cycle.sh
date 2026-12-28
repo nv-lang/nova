@@ -280,12 +280,13 @@ CHECK
         chmod +x ../nova
         printf 'git\tdiff\t--check\tHEAD\n%s\tcheck\n' "$sandbox/nova" > ../profile/plan/accept
         export PILOT_EXECUTOR_NOVA_HOME="$sandbox/cache"
+        export NOVA_HOME="$sandbox/unrelated-cache"
         rc=0
         "$pilot" --cycle "$sandbox/profile/plan" "$sandbox/profile/run" > profile.log || rc=$?
         cd "$sandbox"
         log=profile/run/verify.log
         grant=$log.process-2/grant.json
-        jq -e --arg home "$sandbox/cache" '.env=={NOVA_HOME:$home}' "$grant"
+        jq -e --arg home "$sandbox/cache" '.env=={set:{NOVA_HOME:$home}}' "$grant"
         jq -e 'has("env")|not' "$log.process-2/input.json"
         jq -e 'has("env")|not' "$log.process-1/grant.json"
         grep -Fq "$(sha256sum < "$grant" | cut -d' ' -f1)" "$log.process-2/executor.toml"

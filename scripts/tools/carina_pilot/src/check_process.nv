@@ -26,7 +26,7 @@ fn executor_check(cli str, cwd str, fields []str, dir str) Fs Os Io -> Option[Pi
             fields[1] == "--targeted" && fields[2].starts_with("/") && fields[2].ends_with("/nova")
         if direct || targeted {
             if !cache.starts_with("/") || !present(cache, directory: true) { return None }
-            profile = ",\"env\":{\"NOVA_HOME\":${handoff_quote(cache)}}"
+            profile = ",\"env\":{\"set\":{\"NOVA_HOME\":${handoff_quote(cache)}}}"
         }
     }
     ro grant = "{${body},\"lifetime\":\"foreground\"${profile}}"
