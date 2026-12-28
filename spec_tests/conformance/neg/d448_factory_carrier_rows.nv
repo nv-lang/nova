@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d448_factory_carrier_rows
+
+type Audit effect { fn tick() -> int }
+type Clock effect { fn tick() -> int }
+type Handler[E effects] fn(int) E -> int
+type Layer[E effects] value { ro wrap fn(Handler[E]) -> Handler[E] }
+
+fn audit() -> Layer[Audit] => { wrap: fn(h Handler[Audit]) -> Handler[Audit] => h }
+fn clock(_tag int) -> Layer[Clock] => { wrap: fn(h Handler[Clock]) -> Handler[Clock] => h }
+fn Layer[E effects] @then(inner Layer[E]) -> Layer[E] => { wrap: inner.wrap }
+fn fixed(outer Layer[Audit], inner Layer[Audit]) -> Layer[Audit] => { wrap: inner.wrap }
+fn common[E effects](outer Layer[E], inner Layer[E]) -> Layer[E] => { wrap: inner.wrap }
+
+fn probe() -> () {
+    // nova:expect E7301 -- A factory receiving a literal still returns a concrete carrier.
+    ro _ = audit().then(clock(0))
+    // nova:expect E7301 -- A zero-argument factory is still a function.
+    ro _ = clock(0).then(audit())
+    // nova:expect E7301 -- Shared by the free-function argument path.
+    ro _ = fixed(audit(), clock(0))
+    // nova:expect E7301 -- Recursion through the carrier does not widen its invariant row.
+    ro _ = common(audit(), clock(0))
+}

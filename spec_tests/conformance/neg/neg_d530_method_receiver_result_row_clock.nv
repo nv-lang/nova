@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR forbidden by enclosing `forbid Clock` block (D63)
+module neg.neg_d530_method_receiver_result_row_clock
+
+type Clock effect { fn tick() -> int }
+type Layer[E effects] value { ro read fn() E -> int }
+
+fn Layer[E effects] @then(inner Layer[E]) -> Layer[E] => { read: inner.read }
+
+fn probe(layer Layer[Clock]) Clock -> int {
+    ro result = layer.then(layer)
+    forbid Clock { result.read() }
+}

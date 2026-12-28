@@ -29132,7 +29132,11 @@ impl<'a> TypeCheckCtx<'a> {
     /// by D55 (`[1, 2, 3]` into `[]u8` is a coercion position, registry p1532
     /// fixture) — the mono door must not fire there. A TYPED source (a bound
     /// slice, a spread) is the reinterpretation class and still fires.
-    fn is_untyped_literal_container(e: &Expr) -> bool {
+    fn is_untyped_literal_container(
+        &self,
+        e: &Expr,
+        scope: &HashMap<String, TypeRef>,
+    ) -> bool {
         match &e.kind {
             ExprKind::ArrayLit(elems) => !elems.is_empty()
                 && elems.iter().all(|el| match el {
@@ -29149,8 +29153,8 @@ impl<'a> TypeCheckCtx<'a> {
             // element. `None` (no args) is vacuously all-literal. A dotted
             // ctor and any non-literal payload stay judged.
             ExprKind::Call { func, args, .. } => {
-                let bare_ctor = matches!(&func.kind, ExprKind::Ident(_));
-                bare_ctor
+                matches!(&func.kind, ExprKind::Ident(_))
+                    && self.variant_ctor_use(e, scope).is_some()
                     && args.iter().all(|a| match a {
                         CallArg::Item(x) => matches!(
                             x.kind,
@@ -29216,7 +29220,7 @@ impl<'a> TypeCheckCtx<'a> {
         exp_gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
     ) -> Option<String> {
-        if Self::is_untyped_literal_container(expr) {
+        if self.is_untyped_literal_container(expr, scope) {
             return None;
         }
         let wrap_recorded = |e: &Expr| {
@@ -46801,21 +46805,48 @@ impl<'a> CapabilityCtx<'a> {
         let ExprKind::Call { func, args, .. } = &call.kind else { return None };
         let fd = self.static_callee_decl(call, state)?;
         let result = self.sig.declared_method(fd).return_type.as_ref()?;
+        let mut receiver_rows = HashMap::new();
+        if let (Some(receiver), ExprKind::Member { obj, .. }) =
+            (&fd.receiver, &func.unwrap_turbofish().kind)
+        {
+            if matches!(receiver.kind, ReceiverKind::Instance) {
+                if let Some(ty) = self.declared_value_type(obj, state) {
+                    let ty = self.expand_row_carrier_alias(ty.gen_result_bound().unwrap_or(&ty));
+                    if let Some((path, args)) = named_parts(&ty) {
+                        if path.last() == Some(&receiver.type_name) {
+                            if let Some(decl) = self.type_decls.get(&receiver.type_name) {
+                                // D530: a carrier's declaration identifies its effect
+                                // slots, even when the method's receiver omits the bounds.
+                                for ((parameter, formal), actual) in decl.generics.iter()
+                                    .zip(&receiver.generics).zip(args)
+                                {
+                                    if is_row_var(parameter) && row_of_type_arg(actual).is_some() {
+                                        if let Some(name) = effect_name(formal) {
+                                            receiver_rows.insert(name, actual.clone());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let rows: HashSet<_> = fd.generics.iter().filter(|g| is_row_var(g))
             .map(|g| g.name.clone()).collect();
-        let needed: HashSet<_> = rows.iter().filter(|name| {
+        let needed: HashSet<_> = rows.iter().filter(|name| !receiver_rows.contains_key(*name)).filter(|name| {
             type_ref_contains(result, &|ty| effect_named(ty, name))
         }).cloned().collect();
         let has_pack = fd.params.iter().any(|p| p.is_static_pack);
         if needed.is_empty() && !has_pack {
             // Ordinary generic result inference belongs to the type checker.
             return (!type_ref_contains(result, &|ty| {
-                fd.generics.iter().any(|formal| effect_named(ty, &formal.name))
-            })).then(|| result.clone());
+                fd.generics.iter().any(|formal| !receiver_rows.contains_key(&formal.name) && effect_named(ty, &formal.name))
+            })).then(|| subst_typeref(result, &receiver_rows));
         }
         let bindings = crate::argbind::bind_call_args(&fd.params, args).ok()?;
-        let subst = self.result_row_substitutions(fd, func, args, state, &bindings, &rows, needed)?;
-        let result = subst_typeref(result, &subst);
+        receiver_rows.extend(self.result_row_substitutions(fd, func, args, state, &bindings, &rows, needed)?);
+        let result = subst_typeref(result, &receiver_rows);
         substitute_pack_projections(&result, &fd.params, args, &bindings, |arg| {
             self.pack_argument_effect_row(arg, state)
         })
