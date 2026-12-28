@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT normal tail
+// EXPECT_STDOUT nested recovery tail
+// EXPECT_STDOUT throwing tail
+// EXPECT_STDOUT paths ok
+module standalone.r2668_with_result_paths
+
+fn observed(label str, value int) Io -> int {
+    println(label)
+    value
+}
+
+fn conditional(caught bool) Io -> int {
+    with Fail[int] = |e| { interrupt e } {
+        if caught { throw 7 }
+        observed("normal tail", 11)
+    }
+}
+
+fn nested() Io -> int {
+    with Fail[int] = |e| { interrupt e } {
+        with Fail[str] = |_e| { interrupt () } { throw "recovered" }
+        observed("nested recovery tail", 9)
+    }
+}
+
+fn unreachable_tail() Io -> int {
+    println("unreachable tail")
+    assert(false)
+    0
+}
+
+fn unconditional(first bool) Io -> str {
+    ro result = with Fail[str] = |s| { interrupt s } {
+        if first { throw "left" } else { throw "right" }
+        unreachable_tail()
+    }
+    result
+}
+
+fn throwing_tail(first bool) Io -> int {
+    with Fail[int] = |e| { interrupt e } {
+        if first { throw observed("throwing tail", 13) } else { throw 17 }
+    }
+}
+
+fn main() Io -> () {
+    // The effectful tail runs once on normal fallthrough and once after
+    // nested recovery. Any invocation on an exit path changes the output.
+    assert(conditional(false) == 11)
+    assert(conditional(true) == 7)
+    assert(nested() == 9)
+    assert(unconditional(true) == "left")
+    assert(unconditional(false) == "right")
+    assert(throwing_tail(true) == 13)
+    assert(throwing_tail(false) == 17)
+    println("paths ok")
+}

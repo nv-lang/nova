@@ -14016,7 +14016,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     /// A divergent `with` body supplies no value for the result slot. Use
     /// the interrupt type published by the checker for this expression.
-    fn checked_with_interrupt_type(&self, id: ExprId) -> Option<String> {
+    fn checked_with_interrupt_type(&self, id: ExprId, body: &Block) -> Option<String> {
+        if !crate::types::with_body_exits(body) {
+            return None;
+        }
         self.resolved_types.get(&id).and_then(|ty| self.resolved_type_to_c(ty).ok())
     }
 
@@ -14312,7 +14315,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // handler interrupt-VAL type — это semantically тип W (D61 §10).
         // Probe handler-лямбды на interrupt VAL — fallback тип W (D61 §10)
         // когда trailing отсутствует ИЛИ divergent (см. ниже).
-        let checked_interrupt_type = self.checked_with_interrupt_type(id);
+        let checked_interrupt_type = self.checked_with_interrupt_type(id, body);
         let trail_ty = checked_interrupt_type.clone().unwrap_or_else(|| match &body.trailing {
             // A divergent trailing (`throw` / `interrupt` / panic) infers as
             // `Nova_never*` — which is NOT a real C type. The with-block's value
@@ -69547,7 +69550,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Inline handler-лямбда (D31) — body содержит `interrupt VAL` —
                 // ищем рекурсивно.
                 ExprKind::With { bindings, body } => {
-                    if let Some(ty) = self.checked_with_interrupt_type(expr.id) {
+                    if let Some(ty) = self.checked_with_interrupt_type(expr.id, body) {
                         return ty;
                     }
                     if let Some(trailing) = &body.trailing {
@@ -72168,6 +72171,35 @@ fn take_vr_typedefs_held_by_value(
     held
 }
 
+
+#[cfg(test)]
+mod unresolved_overload_regression {
+    use super::{CEmitter, FnBody, Item};
+
+    #[test]
+    #[should_panic(expected = "[E_CODEGEN_TYPE_UNKNOWN] call `pick`: 2 same-name free fns")]
+    fn refuses_same_arity_returns_without_a_checked_target() {
+        crate::testing::on_compiler_stack(|| {
+            let module = crate::parser::parse("fn probe() => pick(true)\n")
+                .expect("parse the call handed to the emitter");
+            let Some(Item::Fn(probe)) = module.items.iter().next() else {
+                panic!("expected the probe function");
+            };
+            let FnBody::Expr(call) = &probe.body else {
+                panic!("expected a call expression");
+            };
+            let mut emitter = CEmitter::new();
+            // Both overloads have been registered, but the checker supplied no
+            // applicable target. The last registered signature must not win.
+            emitter.free_fn_ret_by_arity.insert(
+                "pick".into(),
+                vec![(1, "nova_int".into()), (1, "nova_bool".into())],
+            );
+            emitter.user_fn_sigs.insert("pick".into(), (vec!["nova_str".into()], "nova_bool".into()));
+            emitter.infer_expr_c_type(call);
+        });
+    }
+}
 
 #[cfg(test)]
 mod defer_emission_regression {

@@ -17380,8 +17380,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // of the `throw`s in its block; the guard puts the function's row back.
                 let _header_payload = self.enter_header_fail_payload(bindings);
                 let body_type = self.f1_block_inner(body, gs, scope, errors, true);
-                let body_diverges = body_type.as_ref()
-                    .is_some_and(|ty| type_ref_is_never(&self.spell_through_aliases(ty)));
+                let body_diverges = with_body_exits(body);
                 let result = self.check_with_result(bindings, body_type, scope, errors);
                 if let Some(result) = result.filter(|_| e.id.is_set()) {
                     // The emitter needs the checker-selected interrupt slot
@@ -54350,7 +54349,14 @@ fn block_diverges(b: &Block) -> bool { block_exits(b, ExitProof::Any) }
 /// A divergent branch has no successor. Only explicit returns already
 /// checked every outer D133 obligation at its actual point of transfer.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ExitProof { Any, Return }
+enum ExitProof { Any, Return, WithBody }
+
+/// The ordinary path of a `with` cannot supply a value. A throw caught
+/// here lands in the fail/interrupt frame, outside the ordinary path.
+/// In particular, a nested `with` can recover and a call can return.
+pub(crate) fn with_body_exits(body: &Block) -> bool {
+    block_exits(body, ExitProof::WithBody)
+}
 
 fn remaining_block_exit(b: &Block) -> Option<Span> {
     (!block_exits(b, ExitProof::Return)).then_some(b.span)
@@ -54359,7 +54365,8 @@ fn remaining_block_exit(b: &Block) -> Option<Span> {
 fn expr_exits(e: &Expr, exits: ExitProof) -> bool {
     match &e.kind {
         // Direct exit-control.
-        ExprKind::Interrupt(_) | ExprKind::Throw(_) => exits == ExitProof::Any,
+        ExprKind::Interrupt(_) => exits == ExitProof::Any,
+        ExprKind::Throw(_) => exits != ExitProof::Return,
         // panic(...) / exit(...) — never-returning builtins (D13).
         ExprKind::Call { func, .. } => {
             if let ExprKind::Ident(name) = &func.kind {
@@ -54386,7 +54393,7 @@ fn expr_exits(e: &Expr, exits: ExitProof) -> bool {
                 }
         }
         ExprKind::Match { arms, .. } => {
-            !arms.is_empty()
+            exits != ExitProof::WithBody && !arms.is_empty()
                 && arms.iter().all(|a| match &a.body {
                     MatchArmBody::Expr(ex) => expr_exits(ex, exits),
                     MatchArmBody::Block(b) => block_exits(b, exits),
@@ -54404,7 +54411,11 @@ fn block_exits(b: &Block, exits: ExitProof) -> bool {
     // Сначала проверим: есть ли в block.stmts unconditional throw/return/etc
     // на верхнем уровне? Это early-diverge.
     for s in &b.stmts {
-        if stmt_exits(s, ExitProof::Any) {
+        if exits == ExitProof::WithBody {
+            if stmt_exits(s, exits) {
+                return true;
+            }
+        } else if stmt_exits(s, ExitProof::Any) {
             return exits == ExitProof::Any || stmt_exits(s, exits);
         }
     }
@@ -54418,7 +54429,7 @@ fn block_exits(b: &Block, exits: ExitProof) -> bool {
 fn stmt_exits(s: &Stmt, exits: ExitProof) -> bool {
     match s {
         Stmt::Return { .. } => true,
-        Stmt::Throw { .. } => exits == ExitProof::Any,
+        Stmt::Throw { .. } => exits != ExitProof::Return,
         Stmt::Expr(e) => expr_exits(e, exits),
         // №714: `return X` / `throw X` ВНУТРИ consume-блока возвращает из
         // ОБЪЕМЛЮЩЕЙ функции — разворачивание D188 оставляет тело обычным
@@ -54428,7 +54439,7 @@ fn stmt_exits(s: &Stmt, exits: ExitProof) -> bool {
         // значение законно уходит через `return` изнутри блока.
         Stmt::ConsumeScope { body, .. } => block_exits(body, exits),
         // D25: neither edge reaches the block's value position.
-        Stmt::Break { .. } | Stmt::Continue(_) => exits == ExitProof::Any,
+        Stmt::Break { .. } | Stmt::Continue(_) => exits != ExitProof::Return,
         _ => false,
     }
 }

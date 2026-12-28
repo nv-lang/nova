@@ -478,7 +478,7 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     pub(super) fn with_body_type(&self, body: &Block, scope: &HashMap<String, TypeRef>) -> Option<TypeRef> {
-        if block_diverges(body) {
+        if with_body_exits(body) {
             return Some(prim_ref("never", body.span));
         }
         match body.trailing.as_deref() {
