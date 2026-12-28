@@ -4,4 +4,6 @@ module neg.d230_clone_alias_cycle
 type Children[T] alias []T
 
 #impl(Clone)
-type Node { children Children[Node] } // nova:expect E_AUTO_DERIVE_CYCLE
+// nova:expect E_AUTO_DERIVE_CYCLE -- the alias preserves the target's Clone obligations
+// nova:expect E_IMPL_MISSING_METHODS -- no Clone method can be synthesized
+type Node { children Children[Node] }

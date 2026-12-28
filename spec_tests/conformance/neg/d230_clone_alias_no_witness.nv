@@ -6,7 +6,9 @@ type RawAlias alias Raw
 type RawChain alias RawAlias
 
 #impl(Clone)
-type RawHolder { value RawChain } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- the alias preserves the target's Clone obligations
+// nova:expect E_IMPL_MISSING_METHODS -- no Clone method can be synthesized
+type RawHolder { value RawChain }
 
 #impl(Clone)
 type Card { mut n int }
@@ -15,4 +17,6 @@ type Wrapped Card
 type WrappedAlias alias Wrapped
 
 #impl(Clone)
-type WrappedHolder { value WrappedAlias } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- the alias preserves the target's Clone obligations
+// nova:expect E_IMPL_MISSING_METHODS -- no Clone method can be synthesized
+type WrappedHolder { value WrappedAlias }
