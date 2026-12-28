@@ -1,0 +1,16 @@
+// EXPECT_COMPILE_ERROR D133-not-consumed
+module neg.d180_newtype_unconsumed_2771
+
+type Ticket2771 consume { id int }
+fn Ticket2771 consume @close() -> () { consume @ }
+type Box2771 Ticket2771
+fn Box2771 consume @done() -> () { consume @ }
+type Silent2771 Ticket2771
+
+fn missing_call() -> () { // nova:expect D133-not-consumed
+    consume boxed = Box2771(Ticket2771 { id: 1 })
+}
+
+fn no_consume_method() -> () { // nova:expect D133-not-consumed
+    consume boxed = Silent2771(Ticket2771 { id: 1 })
+}

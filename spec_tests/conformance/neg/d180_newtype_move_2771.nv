@@ -1,0 +1,28 @@
+// EXPECT_COMPILE_ERROR D180
+module neg.d180_newtype_move_2771
+
+type Ticket2771 consume { id int }
+fn Ticket2771 consume @close() -> () { consume @ }
+type Box2771 Ticket2771
+fn Box2771 consume @done() -> () { consume @ }
+type AliasBox2771 alias Box2771
+type GenericBox2771[T consume] Ticket2771
+fn GenericBox2771[T consume] consume @done() -> () { consume @ }
+
+fn alias_binding() -> () {
+    consume boxed = Box2771(Ticket2771 { id: 1 })
+    ro view = boxed // nova:expect E_VIEW_BINDING_FORBIDDEN
+    view.done()
+}
+
+fn repeated() -> () {
+    consume boxed AliasBox2771 = Box2771(Ticket2771 { id: 1 })
+    boxed.done()
+    boxed.done() // nova:expect D131
+}
+
+fn repeated_generic() -> () {
+    consume boxed = GenericBox2771[Ticket2771](Ticket2771 { id: 1 })
+    boxed.done()
+    boxed.done() // nova:expect D131
+}

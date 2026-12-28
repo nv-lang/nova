@@ -12305,6 +12305,17 @@ impl<'a> TypeCheckCtx<'a> {
                                     }
                                 }
                             }
+                            // The consume pass also needs the inferred nominal
+                            // result of calls such as `Wrapper[Token](value)`.
+                            if d.ty.is_none() && d.value.id.is_set()
+                                && matches!(d.value.kind, ExprKind::Call { .. })
+                                && matches!(&t, TypeRef::Named { path, span, .. }
+                                    if self.select_type_decl_at(path, *span).is_some_and(|td|
+                                        matches!(td.kind, TypeDeclKind::Newtype(_) | TypeDeclKind::Alias(_))))
+                            {
+                                self.resolved_types_buf.borrow_mut().entry(d.value.id)
+                                    .or_insert_with(|| Self::mark_type_params(ResolvedType::from_type_ref(&t), gs));
+                            }
                             scope.insert(name, t);
                         }
                         // #1657: still a local -- it shadows every outer name.
@@ -54431,6 +54442,8 @@ impl<'a> LinearityRegistry<'a> {
                             };
                             Self::combine_consume_level(acc, v_level)
                         }),
+                    TypeDeclKind::Newtype(inner) | TypeDeclKind::Alias(inner) =>
+                        self.type_consume_level_v(inner, module, visited),
                     _ => None,
                 };
                 visited.remove(&td.span);
@@ -56758,7 +56771,8 @@ impl<'a> ConsumeCtx<'a> {
         if matches!(decl.value.kind, ExprKind::Loop { .. }) {
             return self.infer_let_type_ref(decl).as_ref().and_then(TypeCheckCtx::typeref_to_name);
         }
-        self.infer_value_type(&decl.value)
+        self.infer_value_type(&decl.value).or_else(||
+            self.resolved_nominal_value_type(&decl.value).as_ref().and_then(TypeCheckCtx::typeref_to_name))
     }
 
     /// №325 Ш.2 (D156-амендмент 2026-08-04, план 246 шаг B): full `TypeRef`
@@ -56794,6 +56808,18 @@ impl<'a> ConsumeCtx<'a> {
             return TypeCheckCtx::resolved_to_typeref(self.resolved_types.get(&decl.value.id)?, decl.value.span);
         }
         turbofish_ctor_type_ref(&decl.value)
+            .or_else(|| self.resolved_nominal_value_type(&decl.value))
+    }
+
+    fn resolved_nominal_value_type(&self, value: &Expr) -> Option<TypeRef> {
+        let resolved = self.resolved_types.get(&value.id)?;
+        let ResolvedType::Named { name, .. } = resolved else { return None };
+        let decl = self.module.items.first_type_decl(name)?;
+        if !matches!(decl.kind, TypeDeclKind::Newtype(_) | TypeDeclKind::Alias(_)) {
+            return None;
+        }
+        ResolvedType::resolved_to_typeref(resolved, value.span)
+            .filter(|ty| self.lin_reg.type_is_consume(ty, self.module))
     }
 
     /// #1326 (nested tail): the value is a call whose declared return is a
@@ -57265,9 +57291,25 @@ impl<'a> ConsumeCtx<'a> {
     /// Имя consume-метода для receiver-типа? (тип берётся по
     /// каноническому имени alias-класса).
     fn is_consume_method(&self, recv_var: &str, method: &str) -> bool {
-        self.var_types.get(&self.canonical(recv_var))
-            .map(|ty| self.recv_takes_consuming_form(ty, method, recv_var))
-            .unwrap_or(false)
+        let Some(mut ty) = self.var_types.get(&self.canonical(recv_var)).map(String::as_str) else {
+            return false;
+        };
+        let mut visited = HashSet::new();
+        loop {
+            let key = (ty.to_string(), method.to_string());
+            if self.reg.methods.contains(&key) || self.reg.method_recv_shapes.contains_key(&key) {
+                return self.recv_takes_consuming_form(ty, method, recv_var);
+            }
+            if !visited.insert(ty) {
+                return false;
+            }
+            let Some(TypeDecl { kind: TypeDeclKind::Alias(target), .. }) =
+                self.module.items.first_type_decl(ty)
+            else { return false };
+            let TypeRef::Named { path, .. } = target.strip_modifiers() else { return false };
+            let Some(name) = path.last() else { return false };
+            ty = name;
+        }
     }
 
     /// Registry 221.1 #1334: the ONE place the consume pass asks "does this

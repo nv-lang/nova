@@ -1,0 +1,55 @@
+// EXPECT_COMPILE_ERROR E_CONSUME_KEYWORD_MISSING
+module neg.d180_newtype_binding_2771
+
+type Ticket2771 consume { id int }
+fn Ticket2771 consume @close() -> () { consume @ }
+type Box2771 Ticket2771
+fn Box2771 consume @done() -> () { consume @ }
+type GenericBox2771[T consume] Ticket2771
+fn GenericBox2771[T consume] consume @done() -> () { consume @ }
+type AliasBox2771 alias Box2771
+
+fn inferred() -> () {
+    ro boxed = Box2771(Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    boxed.done()
+}
+
+fn mutable_binding() -> () {
+    mut boxed = Box2771(Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    boxed.done()
+}
+
+fn generic_inferred() -> () {
+    ro boxed = GenericBox2771[Ticket2771](Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    boxed.done()
+}
+
+fn annotated() -> () {
+    ro boxed Box2771 = Box2771(Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    boxed.done()
+}
+
+fn generic_annotated() -> () {
+    ro boxed GenericBox2771[Ticket2771] = GenericBox2771[Ticket2771](Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    boxed.done()
+}
+
+fn alias_annotation() -> () {
+    ro boxed AliasBox2771 = Box2771(Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    boxed.done()
+}
+
+fn inferred_alias() -> () {
+    ro boxed = AliasBox2771(Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    boxed.done()
+}
+
+fn direct() -> () {
+    ro ticket = Ticket2771 { id: 1 } // nova:expect E_CONSUME_KEYWORD_MISSING
+    ticket.close()
+}
+
+fn generic_owned() -> () {
+    consume boxed = GenericBox2771[Ticket2771](Ticket2771 { id: 1 })
+    boxed.done()
+}

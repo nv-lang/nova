@@ -1,0 +1,22 @@
+// EXPECT_STDOUT newtype ownership ok
+module standalone.d180_newtype_owned_2771
+
+type Ticket2771 consume { id int }
+fn Ticket2771 consume @close() -> () { consume @ }
+type Box2771 Ticket2771
+fn Box2771 consume @done() -> () { consume @ }
+type AliasBox2771 alias Box2771
+type Plain2771 int
+
+fn main() Io -> () {
+    consume ticket = Ticket2771 { id: 1 }
+    ticket.close()
+    consume boxed = Box2771(Ticket2771 { id: 2 })
+    consume moved = boxed
+    moved.done()
+    consume alias_boxed AliasBox2771 = Box2771(Ticket2771 { id: 4 })
+    alias_boxed.done()
+    ro plain = Plain2771(5)
+    assert((plain as int) == 5)
+    println("newtype ownership ok")
+}
