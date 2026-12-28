@@ -1,0 +1,14 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d38_independent_distinct_neg
+
+fn require_pair[A Independent, B Independent](a A, b B) -> () {}
+fn require_one[A Independent](a A) -> () {}
+
+fn forward_pair[T](value T) -> () {
+    // nova:expect E_BOUND_NOT_SATISFIED -- first type parameter lacks evidence
+    // nova:expect E_BOUND_NOT_SATISFIED -- second parameter independently lacks evidence
+    require_pair[T, T](value, value)
+    // nova:expect E_BOUND_NOT_SATISFIED -- first call has no proof
+    // nova:expect E_BOUND_NOT_SATISFIED -- the second call must also be diagnosed
+    require_one[T](value); require_one[T](value)
+}
