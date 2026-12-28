@@ -3814,6 +3814,7 @@ use crate::ast::{Item, Module};
 /// прямо из AST items (включая peer_files). Используется injection pass'ом.
 struct ModuleDeriveQuery {
     types: std::collections::HashMap<String, TypeDecl>,
+    clone_types_by_file: HashMap<(crate::diag::FileId, String), TypeDecl>,
     /// (type_name, method_name) пары для explicit instance методов.
     methods: HashSet<(String, String)>,
     clone_methods: HashMap<String, Vec<FnDecl>>,
@@ -3822,6 +3823,7 @@ struct ModuleDeriveQuery {
 impl ModuleDeriveQuery {
     fn build(module: &Module) -> Self {
         let mut types = std::collections::HashMap::new();
+        let mut clone_types_by_file = HashMap::new();
         let mut methods = HashSet::new();
         let mut clone_methods: HashMap<String, Vec<FnDecl>> = HashMap::new();
         let mut collect = |items: &[Item]| {
@@ -3829,6 +3831,7 @@ impl ModuleDeriveQuery {
                 match item {
                     Item::Type(td) => {
                         types.insert(td.name.clone(), td.clone());
+                        clone_types_by_file.insert((td.span.file_id, td.name.clone()), td.clone());
                     }
                     Item::Fn(fd) => {
                         if let Some(recv) = &fd.receiver {
@@ -3854,7 +3857,7 @@ impl ModuleDeriveQuery {
         for pf in &module.peer_files {
             collect(&pf.items_here);
         }
-        Self { types, methods, clone_methods }
+        Self { types, clone_types_by_file, methods, clone_methods }
     }
 }
 
@@ -3862,6 +3865,21 @@ impl DeriveQuery for ModuleDeriveQuery {
     fn lookup_type(&self, name: &str) -> Option<&TypeDecl> {
         self.types.get(name)
     }
+    fn clone_type(&self, ty: &TypeRef) -> Option<&TypeDecl> {
+        let TypeRef::Named { path, span, .. } = ty.strip_modifiers() else {
+            return None;
+        };
+        let name = path.last()?;
+        // A private stdlib declaration with the same spelling does not
+        // replace a declaration in the field's own source file.
+        if path.len() == 1 {
+            if let Some(decl) = self.clone_types_by_file.get(&(span.file_id, name.clone())) {
+                return Some(decl);
+            }
+        }
+        self.lookup_type(name)
+    }
+
     fn type_provides_method(&self, t: &str, method_name: &str) -> bool {
         self.methods.contains(&(t.to_string(), method_name.to_string()))
     }
