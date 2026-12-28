@@ -651,6 +651,7 @@ impl CEmitter {
         // through `emit_early_exit_cleanup`, like any block's.
         self.defer_scopes.push(DeferScope {
             lookup_only: false,
+            supervised_leave: None,
             with_leave: None,
             forbid_prev: None,
             block_id,

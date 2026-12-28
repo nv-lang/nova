@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nested supervised exits released both tokens
+module standalone.d75_nested_exit_rebind
+
+fn leave(tok CancelToken, early bool) -> int {
+    supervised(cancel: tok) {
+        tok.cancel()
+        if early {
+            return 7
+        }
+    }
+    9
+}
+
+fn leave_nested(outer CancelToken, inner CancelToken) -> int {
+    supervised(cancel: outer) {
+        supervised(cancel: inner) {
+            inner.cancel()
+            return 7
+        }
+    }
+    9
+}
+
+fn leave_alternate(tok CancelToken, first bool) -> int {
+    supervised(cancel: tok) {
+        tok.cancel()
+        if first {
+            return 7
+        }
+        return 8
+    }
+    9
+}
+
+fn leave_loop(tok CancelToken) -> int {
+    for i in 0..2 {
+        supervised(cancel: tok) {
+            for j in 0..2 {
+                if j == 0 {
+                    continue
+                }
+                break
+            }
+            tok.cancel()
+            if i == 0 {
+                continue
+            }
+            return 0
+        }
+    }
+    9
+}
+
+fn main() {
+    supervised {
+        spawn {
+            ro tok = CancelToken.new()
+            assert(leave(tok, true) == 7)
+            assert(leave(tok, false) == 9)
+
+            ro outer = CancelToken.new()
+            ro inner = CancelToken.new()
+            assert(leave_nested(outer, inner) == 7)
+            assert(leave(outer, false) == 9)
+            assert(leave(inner, false) == 9)
+            ro alternate = CancelToken.new()
+            assert(leave_alternate(alternate, false) == 8)
+            assert(leave(alternate, false) == 9)
+            assert(leave_loop(CancelToken.new()) == 9)
+            println("nested supervised exits released both tokens")
+        }
+    }
+}

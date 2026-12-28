@@ -2279,13 +2279,6 @@ pub struct CEmitter {
     loop_scope_floor: Vec<usize>,
     // D485: a valued break is legal only for the nearest loop expression.
     loop_results: Vec<(String, String)>,
-    /// [221.1 #2050 / #2032] Bodies of `supervised(cancel:/timeout:/
-    /// deadline:)` blocks that are open right now, outermost first. The
-    /// block's exit code (token unbind, early-deadline disarm, pre-cancel
-    /// latch release, its guard frame) is emitted after the body and before
-    /// the join; an early exit from the body (`return`, `?`, a `break`/
-    /// `continue` to a loop OUTSIDE the block) used to skip all of it.
-    sup_exits: Vec<SupExit>,
     /// The visible binding's C box pointer. A block restores only names
     /// declared inside it so captures of outer locals survive block exit.
     pub(crate) var_boxed: HashMap<String, String>,
@@ -2961,6 +2954,8 @@ struct DeferScope {
     /// A defer being emitted can consume owners from the cleanup walk.
     /// This view carries their flags but owns no C frames to unwind (#2526).
     lookup_only: bool,
+    /// Early-exit epilogue for an open supervised body, below its defers.
+    supervised_leave: Option<Vec<String>>,
     /// #1402: `Some` = not a defer block but an open `with` body; every exit
     /// path leaves it through `emit_with_leave` (no entries, no frames here).
     with_leave: Option<WithLeave>,
@@ -2996,20 +2991,6 @@ struct DeferScope {
     /// `true` if this scope is loop-body (diagnostic; break/continue walk
     /// down to `loop_scope_floor`).
     is_loop_body: bool,
-}
-
-/// [221.1 #2050 / #2032] one open `supervised(cancel:/timeout:/deadline:)`
-/// body. `loop_depth` is `loop_scope_floor.len()` when the block was
-/// entered: an early exit leaves the block exactly when it leaves every
-/// loop opened since (`return` always; `break`/`continue` to a loop
-/// outside the block). `lines` run after the defers of the scopes being
-/// left, innermost block first.
-struct SupExit {
-    /// The block's emission id: a `break`/`continue` out of the body may
-    /// already have consumed the entry before the body finishes.
-    id: usize,
-    loop_depth: usize,
-    lines: Vec<String>,
 }
 
 /// #1402: what leaving one `with` block takes -- see `emit_with_leave`.
@@ -3405,7 +3386,6 @@ impl CEmitter {
             zero_on_move_types: HashMap::new(),
             loop_scope_floor: Vec::new(),
             loop_results: Vec::new(),
-            sup_exits: Vec::new(),
             var_boxed: HashMap::new(),
             capture_scopes: Vec::new(),
             lazy_detach_boxes: std::collections::HashSet::new(),
@@ -17260,20 +17240,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Activate scope: spawn inside body routes into queue.
         let prev = std::mem::replace(&mut self.current_scope_queue, Some(queue_var.clone()));
 
-        // Emit body statements with defer scope (supervised body can contain defer).
-        // Plan 173.1 Ф.1: trailing expression is deferred — evaluated AFTER
-        // `nova_supervised_run` below (post-join), not here. Statements still run
-        // eagerly (they're what enqueue `spawn`s in the first place).
-        let block_id = self.enter_defer_scope(body, false);
-        // [221.1 #2050 / #2032] A `return`/`?` inside the body leaves the
-        // block without reaching ANY of its exit code below: the token
-        // stayed bound, the early-deadline timer stayed armed, and (№2050)
-        // the pre-cancel latch stayed counted on the owner's slot — the
-        // next `sleep` of the same coroutine returned at once (measured).
-        // The exit lines, for the early-exit paths to run after the body's
-        // defers. Frames: the on_timeout frame and the body guard were
-        // pushed before the body's own defer frames, so they are on top
-        // once those are popped.
+        // The guard is outside the body's defers. Record its epilogue at
+        // the same depth so early exits pop frames in lexical LIFO order.
         if need_body_guard {
             let mut exit_lines: Vec<String> = Vec::new();
             exit_lines.push(format!("nova_scope_disarm_early_deadline({});", early_dl_var));
@@ -17288,16 +17256,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if on_timeout_frame.is_some() {
                 exit_lines.push("nova_fail_pop();".to_string());
             }
-            self.sup_exits.push(SupExit {
-                id,
-                loop_depth: self.loop_scope_floor.len(),
-                lines: exit_lines,
+            self.defer_scopes.push(DeferScope {
+                supervised_leave: Some(exit_lines),
+                ..Default::default()
             });
         }
+        let block_id = self.enter_defer_scope(body, false);
         self.emit_stmts_direct(body)?;
-        if need_body_guard && self.sup_exits.last().map_or(false, |e| e.id == id) {
-            self.sup_exits.pop();
-        }
         // The trailing is the last statement of the body, before the join
         // (D414, variant B). Of a non-unit type it is stored in the scope's
         // result variable and yielded after the join; of a unit type it runs
@@ -17315,6 +17280,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         self.leave_defer_scope(block_id);
+        if need_body_guard {
+            self.defer_scopes.pop();
+        }
         if cancel_tok_var.is_some() {
             self.indent -= 1;
             self.line("}");
@@ -31560,7 +31528,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     ) -> (
         HashMap<String, String>,
         HashMap<String, String>,
-        (Vec<DeferScope>, Vec<usize>, Vec<SupExit>),
+        (Vec<DeferScope>, Vec<usize>),
         LocalBindings,
     ) {
         (
@@ -31593,7 +31561,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         saved: (
             HashMap<String, String>,
             HashMap<String, String>,
-            (Vec<DeferScope>, Vec<usize>, Vec<SupExit>),
+            (Vec<DeferScope>, Vec<usize>),
             LocalBindings,
         ),
         emitted_ok: bool,
@@ -34204,6 +34172,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("}");
         self.defer_scopes.push(DeferScope {
             lookup_only: false,
+            supervised_leave: None,
             block_id,
             entries,
             next_idx: 0,
@@ -34359,34 +34328,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("}");
     }
 
-    /// [221.1 #2050 / #2032] Does an early exit need cleanup code at all,
-    /// and with what supervised-exit depth. `None` for `return`/`?` (every
-    /// open scope is left); `Some(floor)` for `break`/`continue`, where a
-    /// `supervised(cancel:/timeout:/deadline:)` body is left only when the
-    /// loop it targets lies outside it. `None` back = a plain exit.
-    fn needs_exit_cleanup(&self, loop_floor: Option<usize>) -> Option<usize> {
-        if let Some(floor) = loop_floor {
-            let depth = self.loop_scope_floor.last().copied().unwrap_or(0);
-            if self.defer_scopes.len() > floor {
-                return Some(depth);
-            }
-            return if self.sup_exits.iter().any(|e| e.loop_depth >= depth) { Some(depth) } else { None };
-        }
-        if self.defer_scopes.is_empty() && self.sup_exits.is_empty() { None } else { Some(0) }
-    }
-
     /// Cleanup for an early exit (return/break/continue/`?`): leaves every open
     /// scope above `floor`, innermost first -- `return` passes 0 (all of them),
     /// break/continue the nearest loop's `loop_scope_floor`. Defer flags are
     /// DEACTIVATED (`= 0`) and frames marked popped so the scope's own
     /// leave/landing code cannot run them again; a `with` body is left
     /// through `emit_with_leave`, the same door as its fall-through (#1402).
-    fn emit_early_exit_cleanup(&mut self, floor: usize, sup_min_depth: Option<usize>) {
+    fn emit_early_exit_cleanup(&mut self, floor: usize) {
         // Taken out of self so &mut-methods can run inside the loop.
         let scopes = std::mem::take(&mut self.defer_scopes);
         for depth in (floor..scopes.len()).rev() {
             let scope = &scopes[depth];
             if scope.lookup_only { continue; }
+            if let Some(lines) = &scope.supervised_leave {
+                for line in lines {
+                    self.line(line);
+                }
+                continue;
+            }
             if let Some(w) = &scope.with_leave {
                 self.emit_with_leave(w);
                 self.emit_forbid_restore(scope.forbid_prev.as_deref());
@@ -34437,34 +34396,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Scopes stay on the stack: only leave_defer_scope pops them.
         self.defer_scopes = scopes;
-        // [221.1 #2050 / #2032] `supervised(cancel:/timeout:/deadline:)`
-        // bodies being left by this exit. Their frames were pushed BEFORE
-        // the defer frames just popped, so they are on top now; their exit
-        // lines are the block's own, the same ones the fall-through path
-        // runs, minus the join.
-        if let Some(min_depth) = sup_min_depth {
-            let mut kept = Vec::new();
-            for exit in std::mem::take(&mut self.sup_exits) {
-                if exit.loop_depth >= min_depth {
-                    for l in &exit.lines { self.line(l); }
-                } else {
-                    kept.push(exit);
-                }
-            }
-            self.sup_exits = kept;
-        }
     }
 
     /// #1402: a nested C function (lambda, handler op) opens with no exit
     /// scopes -- its `return` leaves its own, never the enclosing function's.
     fn swap_exit_scopes(
         &mut self,
-        to: (Vec<DeferScope>, Vec<usize>, Vec<SupExit>),
-    ) -> (Vec<DeferScope>, Vec<usize>, Vec<SupExit>) {
+        to: (Vec<DeferScope>, Vec<usize>),
+    ) -> (Vec<DeferScope>, Vec<usize>) {
         (
             std::mem::replace(&mut self.defer_scopes, to.0),
             std::mem::replace(&mut self.loop_scope_floor, to.1),
-            std::mem::replace(&mut self.sup_exits, to.2),
         )
     }
 
@@ -34475,18 +34417,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(label) = self.contracts_post_label.clone() {
             self.line(&format!("if ({}) {{ {}_nova_result = {};", cond, head, ret));
             self.indent += 1;
-            if self.needs_exit_cleanup(None).is_some() { self.emit_early_exit_cleanup(0, Some(0)); }
+            if !self.defer_scopes.is_empty() { self.emit_early_exit_cleanup(0); }
             self.line(&format!("goto {}; }}", label));
             self.indent -= 1;
             return;
         }
-        if self.needs_exit_cleanup(None).is_none() {
+        if self.defer_scopes.is_empty() {
             self.line(&format!("if ({}) {{ {}return {}; }}", cond, head, ret));
             return;
         }
         self.line(&format!("if ({}) {{ {}", cond, head));
         self.indent += 1;
-        self.emit_early_exit_cleanup(0, Some(0));
+        self.emit_early_exit_cleanup(0);
         self.line(&format!("return {};", ret));
         self.indent -= 1;
         self.line("}");
@@ -35181,6 +35123,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("}");
         self.defer_scopes.push(DeferScope {
             lookup_only: false,
+            supervised_leave: None,
             block_id,
             entries: vec![DeferEntry {
                 active_var: active.clone(),
@@ -37672,11 +37615,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // Contracts mode: stash в _nova_result, defer cleanup,
                         // потом goto. Если defers пустой — просто assign + goto.
                         self.line(&format!("_nova_result = {};", val));
-                        if self.needs_exit_cleanup(None).is_some() {
-                            self.emit_early_exit_cleanup(0, Some(0));
+                        if !self.defer_scopes.is_empty() {
+                            self.emit_early_exit_cleanup(0);
                         }
                         self.line(&format!("goto {};", label));
-                    } else if self.needs_exit_cleanup(None).is_none() {
+                    } else if self.defer_scopes.is_empty() {
                         self.line(&format!("return {};", val));
                     } else {
                         // Stash result in a tmp so defer bodies can't see
@@ -37685,19 +37628,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // Plan 59: mono'd tuple type mismatch — field-wise copy.
                         let val_ty = self.return_stash_source_type(v, &ret_ty);
                         self.emit_tuple_return_stash(&ret_ty, &tmp, &val, &val_ty);
-                        self.emit_early_exit_cleanup(0, Some(0));
+                        self.emit_early_exit_cleanup(0);
                         self.line(&format!("return {};", tmp));
                     }
                 } else {
                     if let Some(label) = post_label {
                         // Contracts mode unit-return.
-                        if self.needs_exit_cleanup(None).is_some() {
-                            self.emit_early_exit_cleanup(0, Some(0));
+                        if !self.defer_scopes.is_empty() {
+                            self.emit_early_exit_cleanup(0);
                         }
                         self.line(&format!("goto {};", label));
                     } else {
-                        if self.needs_exit_cleanup(None).is_some() {
-                            self.emit_early_exit_cleanup(0, Some(0));
+                        if !self.defer_scopes.is_empty() {
+                            self.emit_early_exit_cleanup(0);
                         }
                         self.line("return NOVA_UNIT;");
                     }
@@ -37728,9 +37671,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Leave exactly the scopes opened inside the nearest loop body
                 // (`loop_scope_floor`), `with` bodies included (#1402).
                 let floor = self.loop_scope_floor.last().copied().unwrap_or(0);
-                if let Some(sup) = self.needs_exit_cleanup(Some(floor)) {
-                    self.emit_early_exit_cleanup(floor, Some(sup));
-                }
+                self.emit_early_exit_cleanup(floor);
                 self.line(if matches!(stmt, Stmt::Break { .. }) { "break;" } else { "continue;" });
             }
             Stmt::Throw { value, span } => {
