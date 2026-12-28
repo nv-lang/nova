@@ -1082,6 +1082,7 @@ pub struct ModuleEnv {
     /// (`infer_expr_c_type`, §0/§1). Part 2 seeds LITERALS via `number_exprs`; the
     /// checker annotates the rest in U.4.2+.
     pub resolved_types: HashMap<crate::ast::ExprId, ResolvedType>,
+    pub newtype_projections: HashSet<crate::ast::ExprId>,
     pub select_endpoints: HashMap<crate::ast::ExprId, CheckedSelectEndpoint>,
     /// D43 blocks have no expression ID. Keep their result by enclosing call.
     pub trailing_results: HashMap<crate::ast::ExprId, TypeRef>,
@@ -2719,6 +2720,7 @@ fn check_module_impl(
     env.fixed_views = type_check_ctx.fixed_views.take();
     env.array_clones = type_check_ctx.array_clones.take();
     env.coerce_sites = type_check_ctx.coerce_sites_buf.take();
+    env.newtype_projections = type_check_ctx.newtype_projections.take();
     // Plan 104.10 Ф.2 (D379): lift the opt-in IDE per-expression type map. Empty unless
     // `record_expr_types` was set (i.e. via check_module_with_expr_types) — zero-overhead
     // guarantee for the normal compile path.
@@ -5304,6 +5306,7 @@ struct TypeCheckCtx<'a> {
     array_clones: std::cell::RefCell<HashMap<crate::ast::ExprId, (TypeRef, TypeRef)>>,
     /// Registry 221.1 #1451/#1452: lifted into `ModuleEnv.coerce_sites` (see there).
     coerce_sites_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, coerce_door::CoerceSite>>,
+    newtype_projections: std::cell::RefCell<HashSet<crate::ast::ExprId>>,
     /// Registry 221.1 #1451/#1452: >0 while `assignable` is asked speculatively
     /// (overload filtering) -- a probe must not leave a coercion in the channel.
     coerce_probe_depth: std::cell::Cell<u32>,
@@ -6459,6 +6462,7 @@ impl<'a> TypeCheckCtx<'a> {
             view_binding_names: std::cell::RefCell::new(std::collections::HashSet::new()),
             view_binding_fn_names: std::cell::RefCell::new(std::collections::HashSet::new()),
             coerce_sites_buf: std::cell::RefCell::new(HashMap::new()),
+            newtype_projections: std::cell::RefCell::new(HashSet::new()),
             coerce_probe_depth: std::cell::Cell::new(0),
             unsafe_gated_casts: std::cell::RefCell::new(HashMap::new()),
             generic_static_safety: Default::default(),
@@ -15963,6 +15967,12 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 let is_call_func = self.in_call_func.replace(false);
                 self.f1_expr(obj, gs, scope, errors);
+                if e.id.is_set() && name == "0"
+                    && self.infer_expr_type(obj, scope)
+                        .is_some_and(|ty| self.newtype_projection(&ty).is_some())
+                {
+                    self.newtype_projections.borrow_mut().insert(e.id);
+                }
                 // Project the checked receiver. Before its walk, a generic call
                 // may provide only the uninstantiated declaration of its result.
                 if e.id.is_set() {
@@ -28964,6 +28974,19 @@ impl<'a> TypeCheckCtx<'a> {
         self.spell_through_aliases_in(tr, None)
     }
 
+    /// D214: the single stored value of a newtype has the underlying ABI.
+    /// A positional tuple declaration keeps its indexed component access.
+    fn newtype_projection(&self, ty: &TypeRef) -> Option<TypeRef> {
+        let target = self.spell_through_aliases(ty.strip_modifiers());
+        let TypeRef::Named { path, span, generics } = target else { return None };
+        let decl = self.type_decl_by_reference(&path, span)?;
+        let TypeDeclKind::Newtype(inner) = &decl.kind else { return None };
+        if matches!(inner, TypeRef::Tuple(..)) || decl.generics.len() != generics.len() {
+            return None;
+        }
+        Some(inner.clone())
+    }
+
     /// №2586 (221.1): the type a method call on `recv` is declared on, for the
     /// member pass. Plan 279 P31, as `check_instance_overload` reads it: the
     /// alias's own method of that name wins; only a call it does not declare is
@@ -33103,6 +33126,11 @@ impl<'a> TypeCheckCtx<'a> {
                             generics: generics.clone(),
                             span: expr.span,
                         });
+                    }
+                }
+                if name == "0" {
+                    if let Some(inner) = self.newtype_projection(&obj_tr) {
+                        return Some(inner);
                     }
                 }
                 // 172.1.2: позиционное tuple-поле `t.0` / `t.1` — элемент кортежа.
@@ -51529,6 +51557,7 @@ fn trial() -> int => example({supplied})
         emitter.set_resolved_callees(&env.resolved_callees);
         emitter.set_static_bound_facts(&env);
         emitter.set_resolved_types(&env.resolved_types);
+        emitter.set_newtype_projections(&env.newtype_projections);
         let (c, _) = emitter.emit_module(&module).expect("generate native C");
 
         let cg_include = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

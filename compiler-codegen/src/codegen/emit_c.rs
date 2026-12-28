@@ -1429,6 +1429,7 @@ pub struct CEmitter {
     /// authoritative type source; release-`dead_code` allowed in the interim.)
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     resolved_types: std::collections::HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
+    newtype_projections: HashSet<crate::ast::ExprId>,
     select_endpoints: std::collections::HashMap<crate::ast::ExprId, crate::types::CheckedSelectEndpoint>,
     trailing_results: std::collections::HashMap<crate::ast::ExprId, TypeRef>,
     pattern_variant_types: std::collections::HashMap<Span, String>, // №279: pattern span → sum name
@@ -3244,6 +3245,7 @@ impl CEmitter {
             proven_index_sites: std::collections::HashSet::new(),
             proven_index_sites_contract: std::collections::HashSet::new(),
             resolved_types: std::collections::HashMap::new(),
+            newtype_projections: HashSet::new(),
             select_endpoints: std::collections::HashMap::new(),
             trailing_results: Default::default(),
             pattern_variant_types: std::collections::HashMap::new(),
@@ -4036,6 +4038,10 @@ impl CEmitter {
         m: &std::collections::HashMap<crate::ast::ExprId, crate::types::ResolvedType>,
     ) {
         self.resolved_types = m.clone();
+    }
+
+    pub fn set_newtype_projections(&mut self, projections: &HashSet<crate::ast::ExprId>) {
+        self.newtype_projections.clone_from(projections);
     }
 
     pub fn set_trailing_results(&mut self, results: &std::collections::HashMap<crate::ast::ExprId, TypeRef>) {
@@ -40829,6 +40835,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
                 let o = self.emit_expr(obj)?;
+                if self.newtype_projections.contains(&expr.id) {
+                    return Ok(o);
+                }
                 // Tuple field access: t.0 → t.f0, t.1 → t.f1, etc.
                 if name.chars().all(|c| c.is_ascii_digit()) {
                     let idx: usize = name.parse().unwrap_or(0);
@@ -64198,7 +64207,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     fn c_type_is_inout_ptr(ty_c: &str) -> bool {
         ty_c != "nova_unit"
             && !ty_c.ends_with('*')
-            && Self::is_value_type(ty_c)
+            // Inline Option and its newtypes carry a value under D488.
+            && (Self::is_value_type(ty_c) || ty_c.starts_with("NovaOpt_"))
     }
 
     /// Plan 184 (Р13/Р14): encode a parameter's passing mode as an overload-axis

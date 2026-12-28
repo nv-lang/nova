@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d214_newtype_payload_projection
+
+type HeapRecord { n int }
+type Plain HeapRecord
+type Box[T] HeapRecord
+type Maybe Option[int]
+type TaggedMaybe[T] Option[int]
+
+fn HeapRecord @read() -> int => @n
+fn HeapRecord mut @set(n int) { @n = n }
+
+fn set_by_field(mut b Box[HeapRecord]) -> () { b.0.n = 5 }
+fn set_plain_by_field(mut b Plain) -> () { b.0.n = 7 }
+fn read_by_field(b Box[HeapRecord]) -> int => b.0.n
+fn read_by_method(b Plain) -> int => b.0.read()
+fn cast_record(b Plain) -> HeapRecord => b as HeapRecord
+fn cast_option(b Maybe) -> Option[int] => b as Option[int]
+fn set_option(mut b TaggedMaybe[int]) -> () { b.0 = Some(12) }
+fn clear_option(mut b Option[int]) -> () { b = None }
+
+test "heap newtype projection preserves fields and the method receiver" {
+    ro record = HeapRecord { n: 1 }
+    mut b = Box[HeapRecord](record)
+    set_by_field(b)
+    assert(read_by_field(b) == 5)
+    assert(b.0.read() == 5)
+    b.0.set(6)
+    assert(record.n == 6)
+
+    mut plain = Plain(HeapRecord { n: 2 })
+    set_plain_by_field(plain)
+    assert(read_by_method(plain) == 7)
+    assert(cast_record(plain).n == 7)
+    assert((b as HeapRecord).n == 6)
+}
+
+test "Option projection preserves Some and None and can be assigned" {
+    mut plain = Maybe(Some(8))
+    assert((plain.0 ?? 0) == 8)
+    plain.0 = None
+    assert((plain.0 ?? 9) == 9)
+    assert((cast_option(plain) ?? 10) == 10)
+
+    mut tagged = TaggedMaybe[int](Some(11))
+    assert((tagged.0 ?? 0) == 11)
+    set_option(tagged)
+    assert((tagged.0 ?? 0) == 12)
+    assert(((tagged as Option[int]) ?? 0) == 12)
+
+    mut raw Option[int] = Some(13)
+    clear_option(raw)
+    assert((raw ?? 14) == 14)
+}
+
+test "positional tuples still select their components" {
+    ro pair = (13, 14)
+    assert(pair.0 == 13)
+    assert(pair.1 == 14)
+}

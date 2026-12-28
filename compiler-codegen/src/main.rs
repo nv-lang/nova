@@ -550,6 +550,7 @@ fn cmd_compile(path: &PathBuf, output: Option<&std::path::Path>, annotate_source
     emitter.set_proven_index_sites_contract(&module_env.proven_index_sites_contract);
     // Plan 172.1 U.4.1: feed per-Expr resolved-type annotations to the emitter.
     emitter.set_resolved_types(&module_env.resolved_types);
+    emitter.set_newtype_projections(&module_env.newtype_projections);
     emitter.set_select_endpoints(&module_env.select_endpoints);
     emitter.set_trailing_results(&module_env.trailing_results);
     emitter.set_value_sum_plan(value_sum_plan);
