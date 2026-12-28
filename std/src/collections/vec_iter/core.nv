@@ -96,6 +96,7 @@ import std.collections.vec.{Vec, VecIter}
 import std.collections.set.{Set}
 import std.prelude.collections.{Next, Iter}
 import std.runtime.raw_mem.{RawMem}
+import std.runtime.string_builder.{StringBuilder}
 // `is_ascii_ws` — the ONE definition of the byte class `AsciiWhitespaceIter`
 // splits on, imported rather than copied: `runtime.string` already scans with
 // it (`@trim*`, the retired eager `@split_ascii_whitespace` body), and a second
@@ -706,6 +707,24 @@ export fn gen[Next[T]] mut @all(pred fn(T) -> bool) -> bool {
 // These cover MapIter, FilterIter, FilterMapIter (and any future adapter)
 // in a single definition. The codegen now substitutes T in Vec[T] / Option[T]
 // / T-params at monomorphization time.
+
+/// Drain a string iterator, inserting `separator` between consecutive items.
+/// Empty input returns an empty string. Empty items retain their positions.
+export fn gen[Next[str]] mut @join(separator str) -> str {
+    consume builder = StringBuilder.new()
+    mut first = true
+    while true {
+        match @next() {
+            Some(part) => {
+                if !first { builder.append(separator) }
+                builder.append(part)
+                first = false
+            }
+            None => break
+        }
+    }
+    builder.into_str()
+}
 
 /// Collect all elements into a new `Vec[T]`.
 export fn gen[Next[T]] mut @collect() -> Vec[T] {

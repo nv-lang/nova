@@ -1,0 +1,38 @@
+module standalone.iterator_string_join
+
+import std.collections.vec.{Vec}
+import std.collections.vec_iter
+import std.collections.vec_lazy
+
+test "join drains a VecIter and preserves empty items" {
+    assert(Vec[str].new().iter().join("·") == "")
+    assert(Vec[str].of("é").iter().join("·") == "é")
+    assert(Vec[str].of("").iter().join("·") == "")
+    mut cursor = Vec[str].of("", "é", "", "猫", "").iter()
+    assert(cursor.join("·") == "·é··猫·")
+    assert(cursor.join("·") == "")
+    assert(Vec[str].of("é", "", "猫").iter().join("") == "é猫")
+}
+
+test "join drives a map and filter chain in order" {
+    ro items = Vec[int].of(3, 0, 1, 2)
+    assert(items.iter().map(fn(n int) -> str => "${n}").filter(fn(part str) -> bool => part != "0").join("/") == "3/1/2")
+    assert(items.iter().map(fn(n int) -> str => "${n}").filter(fn(part str) -> bool => part == "9").join("/") == "")
+    assert(items.iter().map(fn(n int) -> str => "${n}").filter(fn(part str) -> bool => part == "1").join("/") == "1")
+}
+
+test "join evaluates the boxed map once per input" {
+    mut calls = 0
+    ro items = Vec[int].of(3, 1, 2)
+    mut cursor = items.lazy().map(fn(n int) -> str {
+        calls += 1
+        "${n}"
+    })
+    assert(calls == 0)
+    assert(cursor.join("→") == "3→1→2")
+    assert(calls == 3)
+    assert(cursor.join("→") == "")
+    assert(calls == 3)
+    assert(Vec[int].new().lazy().map(fn(n int) -> str => "${n}").join("/") == "")
+    assert(Vec[int].of(7).lazy().map(fn(n int) -> str => "${n}").join("/") == "7")
+}
