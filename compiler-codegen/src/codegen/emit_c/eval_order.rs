@@ -265,7 +265,7 @@ impl super::CEmitter {
     fn ordered_call_inout_flags(
         &mut self, func: &Expr, args: &[CallArg], call_id: crate::ast::ExprId,
     ) -> Option<Vec<bool>> {
-        if let Some(flags) = self.method_call_inout_flags(args, call_id) {
+        if let Some(flags) = self.method_call_inout_flags(func, args, call_id) {
             return Some(flags);
         }
         if let Some((name, type_args)) = self.mono_free_call(func, call_id) {

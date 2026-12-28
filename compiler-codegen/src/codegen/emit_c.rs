@@ -43435,12 +43435,54 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         flags
     }
 
+    /// Find the static specialization beneath a receiver type parameter.
+    fn bound_static_mono_decl(&self, receiver: &str, method: &str, id: ExprId) -> Option<&FnDecl> {
+        let concrete = self.subst_static_recv_name(receiver)?;
+        let key = (concrete, method.to_string());
+        let matches_key = |decl: &&FnDecl| {
+            decl.name == method && decl.receiver.as_ref().is_some_and(|recv| {
+                matches!(recv.kind, ReceiverKind::Static) && decl.receiver_key(recv) == key.0
+            })
+        };
+        let candidate = self.mono_method_decls.get(&key).filter(matches_key);
+        if let Some(span) = self.subst_c(receiver)
+            .and_then(|ty| self.static_bound_declaration(id, &ty))
+        {
+            // Derivation can emit more than one declaration at a synthetic
+            // span. Keep the concrete receiver and method in the identity.
+            return candidate.filter(|decl| decl.span == span)
+                .or_else(|| self.mono_method_decls_by_span.get(&span).filter(matches_key));
+        }
+        let overloads = self.method_overloads.get(&key)?;
+        let mut static_methods = overloads.iter().filter(|sig| !sig.is_instance);
+        let sig = static_methods.next()?;
+        if sig.c_name.starts_with("__mono_method__") && static_methods.next().is_none() {
+            candidate
+        } else {
+            None
+        }
+    }
+
     /// The checked generic method's concrete mutable slots use the same
     /// in-out ABI during operand staging and final call emission.
-    fn method_call_inout_flags(&self, args: &[CallArg], id: ExprId) -> Option<Vec<bool>> {
-        let span = self.resolved_callees.get(&id)?;
-        let decl = self.mono_method_decls_by_span.get(span).or_else(||
-            self.generic_type_methods.values().flatten().find(|f| f.span == *span))?;
+    fn method_call_inout_flags(&self, func: &Expr, args: &[CallArg], id: ExprId) -> Option<Vec<bool>> {
+        let base = match &func.kind {
+            ExprKind::TurboFish { base, .. } => base.as_ref(),
+            _ => func,
+        };
+        let bound = match &base.kind {
+            ExprKind::Path(path) if path.len() == 2 => self.bound_static_mono_decl(&path[0], &path[1], id),
+            ExprKind::Member { obj, name } => match &obj.kind {
+                ExprKind::Ident(receiver) => self.bound_static_mono_decl(receiver, name, id),
+                _ => None,
+            },
+            _ => None,
+        };
+        let decl = bound.or_else(|| {
+            let span = self.resolved_callees.get(&id)?;
+            self.mono_method_decls_by_span.get(span).or_else(||
+                self.generic_type_methods.values().flatten().find(|f| f.span == *span))
+        })?;
         if !decl.params.iter().any(|p| p.is_mut && !p.consume) {
             return None;
         }
@@ -43488,7 +43530,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             _ => return None,
         };
         // #1616: the conventions of the declaration this call resolved to.
-        let method_inout = self.method_call_inout_flags(args, call_id);
+        let method_inout = self.method_call_inout_flags(func, args, call_id);
         let inout_owned = self.callee_inout_flags(name, call_id);
         let inout_flags: Option<&Vec<bool>> = inout_owned.as_ref();
         // Plan 172.14 Ф.1: большие ro value-struct параметры — тоже by-pointer
@@ -51048,7 +51090,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             // линковщик как undefined symbol.
                             if static_overloads.iter().any(|c| c.c_name.starts_with("__mono_method__")) {
                                 let recv_key = (recv_seg.clone(), method_name.clone());
-                                if let Some(fn_decl) = self.mono_method_decls.get(&recv_key).cloned() {
+                                if let Some(fn_decl) = self.bound_static_mono_decl(&parts[0], method_name, call_id)
+                                    .or_else(|| self.mono_method_decls.get(&recv_key)).cloned()
+                                {
                                     // [M-rawmem-typed-copy-wrappers] was: silent
                                     // `unwrap_or_else(|_| ... "nova_str")` — masked
                                     // genuine inference failures (e.g. a `*T`-only

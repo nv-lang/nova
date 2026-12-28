@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d488_bound_static_inout
+
+type Stepper protocol {
+    mut @step() -> int
+}
+
+type Readable protocol {
+    .read[S Stepper](mut source S, offset int) -> Self
+}
+
+type Small value { n int }
+fn Small mut @step() -> int {
+    @n = @n + 1
+    @n
+}
+
+type Output value { ro n int }
+#impl(Readable)
+fn Output.read[S Stepper](mut source S, offset int) -> Output => { n: source.step() + offset }
+
+fn offset() -> int => 1
+fn read_bound[T Readable](mut source Small) -> T => T.read(source, offset())
+
+test "concrete mutation across a bounded static call" {
+    mut source Small = { n: 40 }
+    ro result = read_bound[Output](source)
+    assert(result.n == 42)
+    assert(source.n == 41)
+}
+
+type OverloadedOutput value { ro n int }
+#impl(Readable)
+fn OverloadedOutput.read[S Stepper](mut source S, offset int) -> OverloadedOutput =>
+    { n: source.step() + offset }
+fn OverloadedOutput.read[S Stepper](source S, offset int) -> OverloadedOutput =>
+    { n: offset }
+
+test "the protocol chooses the mutable overload on the concrete receiver" {
+    mut source Small = { n: 10 }
+    ro result = read_bound[OverloadedOutput](source)
+    assert(result.n == 12)
+    assert(source.n == 11)
+}
