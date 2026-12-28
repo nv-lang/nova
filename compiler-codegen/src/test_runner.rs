@@ -408,7 +408,7 @@ pub use nova_driver_support::native_build::*;
 
 mod module_cache;
 
-/// Release optimization for the module build, selected via NOVA_MULTI_TU_LTO.
+/// Optimization shared by the object compile and final link of a multi-TU build.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum MultiTuLto {
     Full,
@@ -417,14 +417,40 @@ enum MultiTuLto {
 }
 
 impl MultiTuLto {
-    fn from_env() -> Self {
-        match std::env::var("NOVA_MULTI_TU_LTO").ok().as_deref().map(|v| v.trim().to_ascii_lowercase()) {
-            Some(v) if v == "thin" => MultiTuLto::Thin,
-            Some(v) if v == "none" || v == "off" => MultiTuLto::None,
-            Some(v) if v == "full" => MultiTuLto::Full,
-            _ => MultiTuLto::Thin,
+    fn select(mode: Mode, is_gcc: bool, value: Option<&str>) -> Self {
+        if matches!(mode, Mode::Dev) {
+            return Self::None;
+        }
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("none" | "off") => Self::None,
+            Some("full") => Self::Full,
+            _ if is_gcc => Self::Full,
+            _ => Self::Thin,
         }
     }
+
+    fn flag(self) -> Option<&'static str> {
+        match self {
+            Self::Full => Some("-flto"),
+            Self::Thin => Some("-flto=thin"),
+            Self::None => None,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn clang_can_find_lld(compiler: &Path, env: &[(OsString, OsString)], timeout: Duration) -> bool {
+    let mut probe = Command::new(compiler);
+    if !env.is_empty() {
+        probe.env_clear().envs(env.iter().cloned());
+    }
+    // Ask the driver so its own installation directory and search path count.
+    probe.arg("-print-prog-name=ld.lld");
+    run_with_timeout(probe, timeout).is_ok_and(|output| {
+        output.status.is_some_and(|status| status.success())
+            && std::str::from_utf8(&output.stdout)
+                .is_ok_and(|path| path.trim() != "ld.lld" && Path::new(path.trim()).is_file())
+    })
 }
 
 /// Worker count of the multi-TU compile pool: env `NOVA_MULTI_TU_JOBS`
@@ -448,7 +474,7 @@ pub fn compile_multi_tu_to_exe(
     let sources: Vec<_> = parts.iter().enumerate()
         .map(|(index, source)| (format!("{stem}_part{index}.c"), source.as_str()))
         .collect();
-    compile_translation_units(tc, opts, common_h, &sources, MultiTuLto::Full, None, timeout)
+    compile_translation_units(tc, opts, common_h, &sources, None, timeout)
 }
 
 /// Object storage belongs to the build driver. The native compiler supplies
@@ -471,7 +497,7 @@ pub fn compile_program_modules_to_exe(
     let sources: Vec<_> = output.modules.iter()
         .map(|(module, source)| (format!("module-{module}.c"), source.as_str()))
         .collect();
-    compile_translation_units(tc, opts, &output.common_h, &sources, MultiTuLto::from_env(), cache, timeout)
+    compile_translation_units(tc, opts, &output.common_h, &sources, cache, timeout)
 }
 
 fn compile_translation_units(
@@ -479,7 +505,6 @@ fn compile_translation_units(
     opts: &BuildOpts,
     common_h: &str,
     sources: &[(String, &str)],
-    lto: MultiTuLto,
     cache: Option<ModuleObjectCache<'_>>,
     timeout: Duration,
 ) -> anyhow::Result<PathBuf> {
@@ -533,7 +558,7 @@ fn compile_translation_units(
         .and_then(|repo_root| {
             detect_or_build_rt_archive_with_effect(opts.rt_dir, repo_root, tc, opts, effect_arg.clone())
         });
-    let lto = if is_gcc && lto == MultiTuLto::Thin { MultiTuLto::Full } else { lto };
+    let lto = MultiTuLto::select(opts.mode, is_gcc, std::env::var("NOVA_MULTI_TU_LTO").ok().as_deref());
     let nthreads = multi_tu_jobs();
 
     let march = march_flag();
@@ -576,10 +601,8 @@ fn compile_translation_units(
         }
         Mode::Release => {
             flags.push("-O3".into());
-            match lto {
-                MultiTuLto::Full => flags.push("-flto".into()),
-                MultiTuLto::Thin => flags.push("-flto=thin".into()),
-                MultiTuLto::None => {}
+            if let Some(flag) = lto.flag() {
+                flags.push(flag.into());
             }
             flags.push(format!("-march={}", march));
             flags.push("-DNDEBUG".into());
@@ -597,10 +620,6 @@ fn compile_translation_units(
     flags.push("-ffp-contract=off".into());
     flags.push("-ffunction-sections".into());
     flags.push("-fdata-sections".into());
-    #[cfg(target_os = "windows")]
-    if !is_gcc && matches!(opts.mode, Mode::Release) {
-        flags.push("-fuse-ld=lld".into());
-    }
     #[cfg(target_os = "windows")]
     flags.push("-Wl,/stack:0x1000000".into());
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -749,6 +768,7 @@ fn compile_translation_units(
     // ---- parallel compile: a shared work QUEUE over `nthreads` workers
     // (task 377; was a static contiguous partition, which idled cores
     // whenever chunk costs were uneven — parts differ by whole seconds).
+    #[cfg(target_os = "linux")]
     let link_threads = nthreads.min((jobs.len() + cached_objects.len()).max(1));
     let nthreads = nthreads.min(jobs.len());
     let _t_compile = crate::perf_timer::PerfTimer::new("c-compile-parts");
@@ -855,12 +875,16 @@ fn compile_translation_units(
             link.arg(f);
         }
     }
-    if lto == MultiTuLto::Thin && !is_gcc && !cfg!(target_os = "macos") {
-        // Apple ld handles ThinLTO without the ELF lld driver flags.
-        // ThinLTO's backend runs inside the linker: `lld --threads=N` is
-        // what spreads it over cores (GNU ld runs it single-threaded).
+    #[cfg(target_os = "linux")]
+    if lto == MultiTuLto::Thin && clang_can_find_lld(&compiler, &env, timeout) {
         link.arg("-fuse-ld=lld");
         link.arg(format!("-Wl,--threads={link_threads}"));
+    }
+    // Apple ld uses its native LTO support. Clang targeting MSVC needs
+    // lld-link for LLVM bitcode, with its own COFF driver options.
+    #[cfg(target_os = "windows")]
+    if !is_gcc && lto != MultiTuLto::None {
+        link.arg("-fuse-ld=lld");
     }
     link.arg("-o").arg(opts.exe_file);
     // Objects first, THEN the archive (same order as `build_command`): a
