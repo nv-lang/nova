@@ -1,0 +1,69 @@
+module standalone.d326_inline_option_places
+
+type Payload { value int }
+type Holder { slot Option[Payload] }
+type Worker { id int }
+
+fn clear(mut value Option[Payload]) -> () { value = None }
+fn forward(mut value Option[Payload]) -> () { clear(value) }
+fn Worker @clear(mut value Option[Payload]) -> () { value = None }
+fn overwrite_heap(mut value Payload) -> int {
+    value.value = 7
+    value.value
+}
+
+test "D326 inline Option writes through mutable places" {
+    mut value Option[Payload] = Some(Payload { value: 1 })
+    forward(value)
+    assert(value.is_none())
+
+    mut holder = Holder { slot: Some(Payload { value: 2 }) }
+    mut worker = Worker { id: 1 }
+    worker.clear(holder.slot)
+    assert(holder.slot.is_none())
+}
+
+test "D326 a temporary heap handle still supplies a mutable object" {
+    assert(overwrite_heap(Payload { value: 4 }) == 7)
+}
+
+type Order { log int }
+
+fn Order mut @record(digit int) -> int {
+    @log = @log * 10 + digit
+    digit
+}
+
+fn Order mut @record_and_set(mut holder Holder, digit int) -> int {
+    ro result = @record(digit)
+    holder.slot = Some(Payload { value: digit })
+    result
+}
+
+fn update_in_order(first int, mut value Option[Payload], last int) -> int {
+    assert((value ?? Payload { value: 0 }).value == 3)
+    value = None
+    first * 10 + last
+}
+
+test "D326 evaluates the operands once in order and writes to the original Option field" {
+    mut order = Order { log: 0 }
+    mut holder = Holder { slot: Some(Payload { value: 0 }) }
+    assert(update_in_order(order.record_and_set(holder, 1), holder.slot, order.record_and_set(holder, 3)) == 13)
+    assert(order.log == 13)
+    assert(holder.slot.is_none())
+}
+
+fn produce() -> Option[int] => Some(7)
+
+fn change(mut value Option[int]) -> int {
+    ro before = value ?? 0
+    value = Some(8)
+    before
+}
+
+test "D326 a scalar Option uses the caller's slot" {
+    mut value = produce()
+    assert(change(value) == 7)
+    assert((value ?? 0) == 8)
+}

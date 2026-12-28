@@ -1,0 +1,36 @@
+// EXPECT_COMPILE_ERROR E_MUT_ARG_NOT_MUTABLE
+module neg.d326_inline_option_temporary_neg
+
+type Payload { value int }
+type MaybePayload alias Option[Payload]
+type Wrapped MaybePayload
+type Worker { id int }
+
+fn make_payload() -> Option[Payload] => Some(Payload { value: 1 })
+fn clear(mut value Option[Payload]) -> () { value = None }
+fn clear_alias(mut value MaybePayload) -> () { value = None }
+fn clear_wrapper(mut value Wrapped) -> () { value.0 = None }
+fn Worker @clear(mut value Option[Payload]) -> () { value = None }
+
+fn produce() -> Option[int] => Some(7)
+fn change(mut value Option[int]) -> () { value = Some(8) }
+
+fn invalid_calls(mut worker Worker) -> () {
+    change(produce()) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    clear(make_payload()) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    clear(Some(Payload { value: 2 })) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    clear(None) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    clear_alias(make_payload()) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    clear_wrapper(Wrapped(make_payload())) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    worker.clear(make_payload()) // nova:expect E_MUT_ARG_NOT_MUTABLE
+}
+
+fn choose(mut value Option[int], mode bool) -> () { value = None }
+fn choose(mut value Option[int], mode str) -> () { value = None }
+fn Worker @choose(mut value Option[int], mode bool) -> () { value = None }
+fn Worker @choose(mut value Option[int], mode str) -> () { value = None }
+
+fn invalid_overloaded_calls(mut worker Worker) -> () {
+    choose(produce(), true) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    worker.choose(produce(), true) // nova:expect E_MUT_ARG_NOT_MUTABLE
+}

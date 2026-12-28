@@ -2056,6 +2056,9 @@ fn collect_module_heap_types(m: &Module) -> std::collections::HashSet<String> {
 }
 
 fn mut_param_ty_is_surely_heap(ty: &TypeRef, module_heap: &std::collections::HashSet<String>) -> bool {
+    if crate::types::is_inline_option_type(ty) {
+        return false;
+    }
     match ty {
         TypeRef::Array(..) => true,
         TypeRef::Named { path, .. } if path.len() == 1 => {

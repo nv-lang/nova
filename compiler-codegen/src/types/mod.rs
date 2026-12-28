@@ -4253,6 +4253,47 @@ fn proves_independent<'a>(
     prove(ty, lookup, &scope, &mut HashSet::new())
 }
 
+pub(crate) fn is_inline_option_type(ty: &TypeRef) -> bool {
+    matches!(ty.strip_modifiers(), TypeRef::Named { path, generics, .. }
+        if generics.len() == 1 && matches!(path.as_slice(), [name] if name == "Option"))
+}
+
+/// The C ABI of the built-in Option is inline, including the
+/// null-pointer-optimized representation of a heap payload.
+fn has_inline_option_storage<'a>(
+    ty: &TypeRef,
+    lookup: impl Fn(&[String], Span) -> Option<&'a TypeDecl>,
+) -> bool {
+    fn check<'a>(
+        ty: &TypeRef,
+        lookup: &impl Fn(&[String], Span) -> Option<&'a TypeDecl>,
+        visited: &mut HashSet<Span>,
+    ) -> bool {
+        let TypeRef::Named { path, generics, span } = ty.strip_modifiers() else {
+            return false;
+        };
+        if is_inline_option_type(ty) {
+            return true;
+        }
+        let Some(decl) = lookup(path, *span) else { return false };
+        let carrier = match &decl.kind {
+            TypeDeclKind::Alias(carrier) | TypeDeclKind::Newtype(carrier) => carrier,
+            _ => return false,
+        };
+        if decl.generics.len() != generics.len() || !visited.insert(decl.span) {
+            return false;
+        }
+        if decl.generics.is_empty() {
+            check(carrier, lookup, visited)
+        } else {
+            let instantiated = subst_typeref(carrier, &protocol_arguments(decl, ty.strip_modifiers()));
+            check(&instantiated, lookup, visited)
+        }
+    }
+
+    check(ty, &lookup, &mut HashSet::new())
+}
+
 /// String-name sibling of `is_fully_stack_value`, for call-sites that only
 /// carry a resolved type-NAME (`ConsumeCtx.var_types`) plus a precomputed
 /// `stack_value_type_names` set (`ConsumeRegistry`, built once per module —
@@ -23057,7 +23098,7 @@ impl<'a> TypeCheckCtx<'a> {
             let arg_expr = arg.expr();
             if let TypeRef::Mut(inner, _) = param_ty {
                 let inout = self.specialized_mut_inout_type(inner);
-                let addressable = !inout || BoundCtx::check_mut_inout_arg(arg_expr, errors);
+                let addressable = !inout || BoundCtx::check_mut_inout_arg(arg_expr, scope, errors);
                 if addressable && self.is_through_ro_binding(arg_expr)
                     && !Self::assign_root_ident(arg_expr).is_some_and(|name|
                         self.consume_binding_names.borrow().contains(name))
@@ -23346,6 +23387,9 @@ impl<'a> TypeCheckCtx<'a> {
     /// D326 P3: classify the storage of a concrete parameter, following
     /// aliases and newtypes to the representation of their carrier.
     fn specialized_mut_inout_type<'t>(&'t self, mut ty: &'t TypeRef) -> bool {
+        if has_inline_option_storage(ty, |path, span| self.select_type_decl_at(path, span)) {
+            return true;
+        }
         let mut visited = HashSet::new();
         loop {
             match ty.strip_modifiers() {
@@ -23380,16 +23424,24 @@ impl<'a> TypeCheckCtx<'a> {
         arg: &Expr,
         callee_gs: &GenericScope,
         gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        if !param.is_mut || param.consume
-            || !typeref_mentions_any(&param.ty, callee_gs)
-            || typeref_mentions_any(checked_ty, gs)
-            || !self.specialized_mut_inout_type(checked_ty)
+        if !param.is_mut || param.consume {
+            return;
+        }
+        // A selected overload can carry a concrete inline Option even when
+        // the earlier argument-binding pass did not have a unique callee.
+        let inline_option = has_inline_option_storage(checked_ty,
+            |path, span| self.select_type_decl_at(path, span));
+        if !inline_option
+            && (!typeref_mentions_any(&param.ty, callee_gs)
+                || typeref_mentions_any(checked_ty, gs)
+                || !self.specialized_mut_inout_type(checked_ty))
         {
             return;
         }
-        if BoundCtx::check_mut_inout_arg(arg, errors) && self.is_through_ro_binding(arg)
+        if BoundCtx::check_mut_inout_arg(arg, scope, errors) && self.is_through_ro_binding(arg)
             && !Self::assign_root_ident(arg).is_some_and(|name|
                 self.consume_binding_names.borrow().contains(name))
         {
@@ -23397,6 +23449,24 @@ impl<'a> TypeCheckCtx<'a> {
                 "[E_MUT_ARG_NOT_MUTABLE] an in-out argument must be a mutable place".to_string(),
                 arg.span,
             ));
+        }
+    }
+
+    fn check_concrete_inline_option_args(
+        &self,
+        callee: &FnDecl,
+        args: &[CallArg],
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let Ok(bindings) = crate::argbind::bind_call_args(&callee.params, args) else { return };
+        let no_substitution = GenericScope::default();
+        for (param, binding) in callee.params.iter().zip(&bindings) {
+            if let Some(arg) = binding.supplied(args) {
+                self.check_specialized_mut_arg(param, &param.ty, arg.expr(),
+                    &no_substitution, gs, scope, errors);
+            }
         }
     }
 
@@ -23419,6 +23489,7 @@ impl<'a> TypeCheckCtx<'a> {
         }
         let callee_gs = fn_generic_scope(callee);
         if callee_gs.is_empty() {
+            self.check_concrete_inline_option_args(callee, args, gs, scope, errors);
             return;
         }
         let Ok(bindings) = crate::argbind::bind_call_args(&callee.params, args) else { return };
@@ -23488,7 +23559,7 @@ impl<'a> TypeCheckCtx<'a> {
                 let concrete = subst_typeref(&param.ty, &subst);
                 let specialized = !typeref_mentions_any(&concrete, &callee_gs);
                 if specialized {
-                    self.check_specialized_mut_arg(param, &concrete, arg.expr(), &callee_gs, gs, errors);
+                    self.check_specialized_mut_arg(param, &concrete, arg.expr(), &callee_gs, gs, scope, errors);
                 }
                 // Readonly binding rules apply to the selected mutable parameter
                 // even if its final layout is deferred to specialization.
@@ -23785,6 +23856,7 @@ impl<'a> TypeCheckCtx<'a> {
                             if trailing.is_some() {
                                 Self::check_trailing_labels(chosen, args, errors);
                             }
+                            self.check_concrete_inline_option_args(chosen, args, gs, scope, errors);
                             // D527: this overload path returns before the ordinary
                             // argument loop. Judge the final positional slot here too.
                             if let Some(arg) = args.last() {
@@ -23816,6 +23888,25 @@ impl<'a> TypeCheckCtx<'a> {
                                             .insert(call_id, ret_ty.span());
                                     }
                                 }
+                            }
+                        } else if errors.len() == before_choice {
+                            // Even when exact overload selection is deferred to C
+                            // lowering, a requirement shared by every applicable
+                            // candidate can be checked here.
+                            let mut checks = compat.iter().map(|candidate| {
+                                let mut pending = Vec::new();
+                                self.check_concrete_inline_option_args(candidate, args, gs, scope, &mut pending);
+                                pending
+                            });
+                            if let Some(mut common) = checks.next() {
+                                for candidate_errors in checks {
+                                    common.retain(|error| candidate_errors.iter().any(|other|
+                                        other.span == error.span && other.message == error.message));
+                                    if common.is_empty() {
+                                        break;
+                                    }
+                                }
+                                errors.extend(common);
                             }
                         }
                         return;
@@ -25085,7 +25176,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 None => checked_ty,
             };
-            self.check_specialized_mut_arg(param, checked_ty, arg.expr(), &callee_gs, gs, errors);
+            self.check_specialized_mut_arg(param, checked_ty, arg.expr(), &callee_gs, gs, scope, errors);
             self.check_braced_argument(arg.expr(), checked_ty, gs, &callee_gs, scope, errors);
             // D500: only after overload selection. A returned array has fresh
             // caller storage, so no sibling argument can invalidate its place;
@@ -43247,7 +43338,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 // Plan 172.5 (D326): validate `ref` passing-mode — call-site
                 // marker ⟺ `mut ref` param, arg addressability + mutability,
                 // and same-call alias exclusivity (E_REF_ALIAS_OVERLAP).
-                self.check_ref_arg_modes(effective_params, args, &bindings, errors);
+                self.check_ref_arg_modes(effective_params, args, &bindings, scope, errors);
             }
         }
     }
@@ -43270,9 +43361,14 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         params: &[Param],
         args: &[CallArg],
         bindings: &[crate::argbind::ArgBinding],
+        scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
         use crate::argbind::ArgBinding;
+        if !params.iter().any(|param| param.is_mut && !param.consume) {
+            return;
+        }
+
         // Collect the places of `mut ref` args for the overlap relation.
         let mut mut_ref_places: Vec<(RefPlace, crate::diag::Span)> = Vec::new();
         // Plan 184 (Р12): places of NON-mut value-typed args в этом же вызове —
@@ -43297,7 +43393,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 && !param.consume
                 && self.param_ty_is_inout_value(&param.ty)
             {
-                if Self::check_mut_inout_arg(arg_expr, errors) {
+                if Self::check_mut_inout_arg(arg_expr, scope, errors) {
                     if let Some(place) = RefPlace::of(arg_expr) {
                         mut_ref_places.push((place, arg_expr.span));
                     }
@@ -43373,6 +43469,12 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     /// mutability constraint on the argument). Mirrors the codegen predicate
     /// `EmitC::param_is_inout_ptr` so checker and codegen agree.
     fn param_ty_is_inout_value(&self, ty: &TypeRef) -> bool {
+        if has_inline_option_storage(ty, |path, span| {
+            self.type_decls.get(path.last()?)?;
+            self.bound_type_decl(path, span)
+        }) {
+            return true;
+        }
         match ty {
             TypeRef::Named { path, .. } if path.len() == 1 => {
                 let n = path[0].as_str();
@@ -43401,9 +43503,25 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
     /// Returns `true` if the argument is a valid mutable in-out place.
     fn check_mut_inout_arg(
         arg: &Expr,
+        scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) -> bool {
-        match crate::ast::addr_of_chain_root(&arg.kind) {
+        use crate::ast::AddrChainRoot;
+        // The built-in nullary constructor has identifier syntax (D478).
+        // A lexical binding of the same name still denotes its own place.
+        let is_none_value = match &arg.kind {
+            ExprKind::Ident(name) => name == "None" && !scope.contains_key(name),
+            ExprKind::Path(parts) => matches!(parts.as_slice(),
+                [owner, variant] if owner == "Option" && variant == "None"
+                    && !scope.contains_key(owner)),
+            ExprKind::Member { obj, name } if name == "None" =>
+                matches!(&obj.kind, ExprKind::Ident(owner)
+                    if owner == "Option" && !scope.contains_key(owner)),
+            _ => false,
+        };
+        let root = if is_none_value { AddrChainRoot::Rvalue }
+            else { crate::ast::addr_of_chain_root(&arg.kind) };
+        match root {
             crate::ast::AddrChainRoot::Lvalue(_root) => {
                 // Addressable lvalue (named binding / `@` / field path). The `ro`
                 // vs `mut` binding distinction lives in `TypeCheckCtx`, not
@@ -43421,6 +43539,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
             crate::ast::AddrChainRoot::IndexInChain
             | crate::ast::AddrChainRoot::Rvalue => {
+                if errors.iter().any(|error| error.span == arg.span
+                    && error.message.starts_with("[E_MUT_ARG_NOT_MUTABLE]"))
+                {
+                    return false;
+                }
                 errors.push(Diagnostic::new(
                     "[E_MUT_ARG_NOT_MUTABLE] аргумент связан с `mut`-параметром (in-out по \
                      значению, Plan 184 Р10) — требуется адресуемое изменяемое место \
