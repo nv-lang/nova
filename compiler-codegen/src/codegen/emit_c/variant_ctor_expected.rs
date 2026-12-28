@@ -35,6 +35,10 @@ impl CEmitter {
         let target = target.trim_end_matches('*');
         let symbols = target.strip_prefix("NovaValue_")
             .map_or_else(|| target.to_string(), |short| format!("Nova_{short}"));
+        // Erased method bodies have no constructor for a symbolic instance (#2811).
+        if self.debt_mangled_has_nested_placeholder(&symbols) {
+            return None;
+        }
         let (base, _) = self.generic_type_instance_info.borrow().get(&symbols)?.clone();
         let template = self.generic_template(&base)?;
         let TypeDeclKind::Sum(variants) = &template.kind else { return None };
