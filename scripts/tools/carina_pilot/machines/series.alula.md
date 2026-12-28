@@ -1,7 +1,7 @@
 # Machine: CarinaSeries
 
 - machine: CarinaSeries
-- revision: 8
+- revision: 9
 - alula_version: 0.35
 - language: en
 
@@ -98,6 +98,9 @@ bit(n int) -> bool => n == 0 || n == 1
 |---|---|---|
 | review == "architecture" && source_kind == "git" && ready == 1 && accepted == "" && covered == 0 && missing == "" && (decision == "Replan" \|\| decision == "ReviewExhausted") | | ResumeReview |
 | review == "external" | | Review |
+| decision == "ReviewBlocked" | notice = "ReviewBlocked. Проверка прервана. Координатор сверяет run/decision и журнал этапа до новой выдачи. Самосборка закрыта." | Wait |
+| decision == "Refused" | notice = "Refused. Решение отклонено. Координатору переданы замечания в deferred.tsv. Повтор прежней дельты закрыт." | Wait |
+| decision == "Replan" | notice = "Replan. Жду исправленный план architecture.ready на прежнем SHA. Замечания сохранены в deferred.tsv." | Wait |
 | decision == "NoDelta" | notice = "Пауза. Исполнитель сдал отчёт без изменений. Новых заданий не выдаю." | Wait |
 | decision == "BatchExhausted" | notice = "Обе попытки объединения исчерпаны. Итог партии — BatchExhausted." | Wait |
 | decision != "" && decision != "ReadyForIntegrator" | notice = "Пауза. Партия не принята. Причина и этап указаны в журнале партии." | Wait |

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Integration test with a local bb double. No network or real thread allocation.
 set -euo pipefail
+unset BB_CLI PILOT_EXECUTOR_CLI
 here=$(cd "$(dirname "$0")/.." && pwd)
 pilot=$(realpath "${1:?pilot}")
 mkdir "${2:?new session scratch directory}"
@@ -20,9 +21,12 @@ echo seed > novac/src/check/typing.nv
 echo seed > novac/src/check/owner.nv
 echo seed > novac/src/check/other.nv
 echo seed > novac/src/check/only_test.nv
-git add -- a b novac/src/check/typing.nv novac/src/check/owner.nv novac/src/check/other.nv novac/src/check/only_test.nv
+mkdir -p docs/plans scripts/guards
+echo seed > docs/plans/221.1-bug-sweep.md
+echo seed > scripts/guards/readers.baseline
+git add -- a b novac/src/check/typing.nv novac/src/check/owner.nv novac/src/check/other.nv novac/src/check/only_test.nv docs/plans/221.1-bug-sweep.md scripts/guards/readers.baseline
 printf 'Seed the isolated worker fixture\n' > ../message
-git -C "$PWD" commit -q -s -F ../message --only -- a b novac/src/check/typing.nv novac/src/check/owner.nv novac/src/check/other.nv novac/src/check/only_test.nv
+git -C "$PWD" commit -q -s -F ../message --only -- a b novac/src/check/typing.nv novac/src/check/owner.nv novac/src/check/other.nv novac/src/check/only_test.nv docs/plans/221.1-bug-sweep.md scripts/guards/readers.baseline
 printf 'a\n' > ../plan/1.paths
 printf 'b\n' > ../plan/2.paths
 # The first line is the visible title; the second line must never reach progress.
@@ -90,13 +94,23 @@ spawn)
             --model) model=$2 ;;
             --reasoning-level) effort=$2 ;;
             --prompt-file) prompt=$2 ;;
+            --title) title=$2 ;;
         esac
         shift
     done
+    if [[ $CASE == guard-request ]]; then
+        case $tree in
+            */task-1/try-1/work) [[ $title == "SOCKS D405 · автор 1" ]] ;;
+            */task-1/try-1/analysis) [[ $title == "SOCKS D405 · разбор 2" ]] ;;
+            */task-1/try-2/review) [[ $title == "SOCKS D405 · ревью 2" ]] ;;
+        esac
+    fi
     grep -q 'Не задавай вопросов владельцу' "$prompt"
     grep -q 'NEEDS_PATH путь' "$prompt"
     id=thr_$(printf '%s' "$tree" | sha256sum | cut -c1-16)
     case $tree in
+        */managed.arch-*/run/*/try-[12]/review) expected="gpt-6.3-astra high" ;;
+        */managed.arch-*/run/*/try-2/work) expected="gpt-6.3-astra low" ;;
         */managed.abcdefgh/run/*/try-1/review|*/managed.review-path/run/*/try-1/review|*/managed.blocked/run/*/try-1/review) expected="gpt-6.3-astra high" ;;
         */try-1/review|*/try-[12]/work) expected="gpt-6.2-sol low" ;;
         */try-[23]/review|*/try-[3-6]/work|*/try-[12345]/analysis) expected="gpt-6.3-astra low" ;;
@@ -125,6 +139,7 @@ spawn)
         if [[ $tree == */try-2/* ]]; then grep -Eq '(check|review) feedback' "$prompt"; fi
         if [[ $tree == */wave-2/* ]]; then grep -q 'gate feedback' "$prompt"; fi
         if [[ $CASE != no-delta ]]; then echo changed > "$tree/$path"; fi
+        if [[ $CASE == arch-* ]]; then grep -q "capture once" "$prompt"; echo repaired >> "$tree/$path"; fi
         report=$(grep -o 'DONE [a-f0-9/]\+' "$prompt")
         if [[ $CASE =~ ^(reserve|auto-reserve|test-only|shared-module|scope-analysis)$ && $tree == */task-1/try-1/work ]]; then
             report=$'NEEDS_PATH novac/src/check/typing.nv  \ncheck feedback'
@@ -135,6 +150,12 @@ spawn)
         elif [[ $CASE == scope-analysis && $tree == */task-1/try-2/work ]]; then
             grep -q 'capture once' "$prompt"
             grep -qx changed "$tree/a"
+        fi
+        if [[ $tree == */task-1/try-1/work ]]; then
+            case $CASE in
+                guard-request) report=$'NEEDS_PATH scripts/guards/readers.baseline\ncheck feedback' ;;
+                registry-request) report=$'NEEDS_PATH docs/plans/221.1-bug-sweep.md\ncheck feedback' ;;
+            esac
         fi
         if [[ $CASE == missing-path ]]; then report='NEEDS_PATH novac/src/lower/ir_cleanup.nv'; fi
         # silent*: the author finished with a report but never wrote the DONE line.
@@ -148,6 +169,7 @@ spawn)
         digest=$(sha256sum < "$patch" | cut -d' ' -f1)
         verdict=APPROVE
         case "$CASE:$tree" in
+            arch-fix:*try-1/*|arch-repeat:*) verdict=REVISE ;;
             revise:*task-1/try-1/*|early:*task-1/try-1/*|blocked:*|bad-analysis:*|limit:*task-1/*|recurring-review:*task-1/try-[12]/*|downgrade:*|low-only:*) verdict=REVISE ;;
             same:*) id=$(cat "${tree%/*}/author.id") ;;
             swap:*) echo corrupted >> "$patch" ;;
@@ -164,6 +186,8 @@ spawn)
     fi
     if [[ $CASE == extra && $tree == */review ]]; then echo keep > "$tree/unexpected"; fi
     echo "$tree" > "$PILOT_ROOT/$id.path"
+    if [[ -n ${PILOT_TEST_EXECUTOR:-} ]]; then echo "$id" >> "$PILOT_ROOT/effects"; fi
+    if [[ $CASE == agent-lost ]]; then exit 1; fi
     jq -nc --arg id "$id" '{id:$id}'
     ;;
 wait)
@@ -240,6 +264,27 @@ run_case() {
     git diff --quiet HEAD
     echo "PASS $CASE"
 }
+if [[ -n ${PILOT_TEST_EXECUTOR:-} ]]; then
+    export PILOT_EXECUTOR_CLI=$(realpath "$PILOT_TEST_EXECUTOR")
+    test -x "$PILOT_EXECUTOR_CLI"
+    printf '/usr/bin/grep\t-qx\tchanged\ta\n' > ../plan/1.check
+    printf '/usr/bin/grep\t-qx\tchanged\tb\n' > ../plan/2.check
+    printf 'git\tdiff\t--cached\t--check\n' > ../plan/accept
+    run_case happy ReadyForIntegrator 0
+    [[ $(wc -l < ../happy/effects) == 4 ]]
+    [[ $(find ../happy -name completed | wc -l) == 4 ]]
+    [[ $(find ../happy -name grant.json | wc -l) == 3 ]]
+    run_case agent-lost TransportFailure 2
+    [[ $(wc -l < ../agent-lost/effects) == 1 ]]
+    cd ../agent-lost/wave-1/task-1/try-1/author.agent
+    test -s issued
+    test ! -e receipt
+    code=0
+    "$PILOT_EXECUTOR_CLI" resume "pilot-$(sha256sum <agent.json | cut -d' ' -f1)" || code=$?
+    [[ $code == 3 && $(wc -l < "$sandbox/agent-lost/effects") == 1 ]]
+    echo 'PASS no repeated spawn after lost receipt'
+    exit 0
+fi
 (
     cp -a ../plan ../native-plan
     plansrc=$sandbox/native-plan
@@ -291,6 +336,17 @@ if CASE=reserve "$pilot" --cycle "$sandbox/plan" "$sandbox/overlap"; then exit 1
 test ! -e ../overlap/events
 rm ../plan/1.reserve ../plan/2.reserve
 echo 'PASS conflicting reserves rejected before dispatch'
+cp ../plan/1.task ../original-task
+printf "SOCKS D405 — проверить возврат\nPrivate details\n" > ../plan/1.task
+for case_name in guard-request registry-request; do
+    run_case "$case_name" ReadyForIntegrator 0
+    task_root=../$case_name/wave-1/task-1
+    test -s "$task_root/try-1/solution.json"
+    test ! -e "$task_root/granted"
+    grep -Fxq seed "../$case_name/wave-1/candidate/scripts/guards/readers.baseline"
+    grep -Fxq seed "../$case_name/wave-1/candidate/docs/plans/221.1-bug-sweep.md"
+done
+mv ../original-task ../plan/1.task
 run_case scope-analysis ReadyForIntegrator 0
 test -s ../scope-analysis/wave-1/task-1/try-1/analysis.json
 test ! -e ../scope-analysis/wave-1/task-1/granted

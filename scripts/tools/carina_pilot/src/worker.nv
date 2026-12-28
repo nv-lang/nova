@@ -74,13 +74,24 @@ fn worker_git_ok(tree str, argv []str) Os Io -> str {
     out.body
 }
 
+/// Use the frozen task heading only. Keep the role visible in narrow BB lists.
+fn worker_bb_title(w PilotWorker, role str, attempt int) Fs Os Io -> str {
+    ro label = if role == "reviewer" { "ревью" } else if role == "analyst" { "разбор" } else { "автор" }
+    ro heading = worker_title(w).split(" — ").collect()[0].trim()
+    ro short = pilot_display(heading, 32, 1).trim()
+    ro topic = if short == "" { "Задача ${w.slot}" } else { short }
+    "${topic} · ${label} ${attempt}"
+}
+
 fn worker_submit(w PilotWorker, role str, tree str, visible_attempt int = 0) Fs Os Io -> str {
     validate(w.model != "" && w.effort != "", "worker model and effort")
     ro attempt = if visible_attempt > 0 { visible_attempt } else { w.attempt }
-    ro out = pilot_capture("bb", ["thread", "spawn", "--project", worker_env("PILOT_PROJECT"),
+    ro argv = []str.of("thread", "spawn", "--project", worker_env("PILOT_PROJECT"),
         "--machine", "selectel", "--environment", tree, "--parent-self", "--parent-notifications", "stuck",
         "--provider", "acp-codex-davidanderson-selectel", "--model", w.model, "--reasoning-level", w.effort,
-        "--title", "Pilot ${w.wave}/${w.slot}/${attempt} ${role}", "--prompt-file", "${w.dir}/${role}.prompt", "--json"])
+        "--title", worker_bb_title(w, role, attempt), "--prompt-file", "${w.dir}/${role}.prompt", "--json")
+    ro cli = env("PILOT_EXECUTOR_CLI") ?? ""
+    ro out = if cli == "" { pilot_capture("bb", argv) } else { pilot_agent(w, role, argv, cli) }
     pilot_save("${w.dir}/${role}.json", out.body)
     validate(out.code == 0, "spawn ${role}: ${out.errors}")
     ro id = pilot_get(pilot_json(out.body), "id").str() ?? ""

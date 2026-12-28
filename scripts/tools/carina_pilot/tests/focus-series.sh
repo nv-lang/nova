@@ -99,6 +99,28 @@ if "$pilot" --focus snapshot; then exit 1; fi
 printf 'qualified\t18\nnext\tPackageGatePassed\n' > previous/packages.decision
 check release Completed
 grep -Fq 'Linux и Windows' release/focus.message
+# A long list must be serialized exactly before the host rejects duplicate inputs.
+awk 'BEGIN { for (i=1; i<=4096; ++i) printf "next\tGate%04d\n", i }' > previous/native.decision
+awk -F '\t' '$1=="input/native_gate" {
+    for (i=1; i<=4096; ++i) printf "input/native_gate\tGate%04d\n", i
+    next
+} {print}' release/focus.facts > long.expected
+root=$home/long_next
+mkdir "$root"
+if "$pilot" --focus snapshot; then exit 1; fi
+cmp long.expected "$root/focus.facts"
+test ! -e "$root/focus.required"
+# Reject a duplicate count in the middle of package evidence, after collecting gates.
+printf 'qualified\t4\nqualified\t5\nP06\nnext\tRegression\n' > previous/packages.decision
+root=$home/mid_refusal
+mkdir "$root"
+rc=0
+"$pilot" --focus snapshot || rc=$?
+test "$rc" = 2
+test -s "$root/focus.verified"
+test ! -e "$root/focus.facts"
+test ! -e "$root/focus.decision"
+echo 'PASS ordered long next list and rejection before facts publication'
 rm previous/accepted previous/native.decision previous/packages.decision
 echo 'PASS package repair, regression, incomplete receipt and release gates'
 echo "PASS native priority on restart and after emit, unknown key refused"

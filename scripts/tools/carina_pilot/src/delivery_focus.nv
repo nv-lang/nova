@@ -231,8 +231,8 @@ fn delivery_focus(a []str, pilot str) Fs Os Io -> int {
         None => return 2
     }
     if !delivery_exclusive("${root}/focus.verified", verified.bytes(), false) { return 2 }
-    consume facts = StringBuilder.new()
-    facts.append(focus_fact("pinned", pinned))
+    mut fragments = []str.new()
+    fragments.push(focus_fact("pinned", pinned))
     mut seen = []str.new()
     for line in verified.split("\n") {
         ro fields = line.split("\t").collect()
@@ -240,32 +240,34 @@ fn delivery_focus(a []str, pilot str) Fs Os Io -> int {
             (fields[1] == "0" || fields[1] == "1") {
             if seen.contains(fields[0]) { return 2 }
             seen.push(fields[0])
-            facts.append("${line}\n")
+            fragments.push("${line}\n")
         }
     }
     if seen.len() != 3 { return 2 }
-    if key != "" { facts.append("input/key\t${key}\ninput/file\t${file}\n") }
-    if cause != "" { facts.append("input/cause\t${cause}\n") }
+    if key != "" { fragments.push("input/key\t${key}\ninput/file\t${file}\n") }
+    if cause != "" { fragments.push("input/cause\t${cause}\n") }
     ro native = "${home}/${thread}.native"
     if try_exists(delivery_path(native)) == Ok(true) {
         ro native_key = delivery_chomp(source(native))
         ro path = focus_path(here, native_key)
         if path == "" { return 2 }
-        facts.append("input/native_key\t${native_key}\ninput/native_path\t${path}\n")
+        fragments.push("input/native_key\t${native_key}\ninput/native_path\t${path}\n")
     }
     if previous.starts_with("/") && focus_nonempty("${previous}/accepted") && focus_nonempty("${previous}/native.decision") {
         for line in source("${previous}/native.decision").split("\n") {
             ro fields = line.split("\t").collect()
-            if fields.len() == 2 && fields[0] == "next" { facts.append("input/native_gate\t${fields[1]}\n") }
+            if fields.len() == 2 && fields[0] == "next" { fragments.push("input/native_gate\t${fields[1]}\n") }
         }
         if try_exists(delivery_path("${previous}/packages.decision")) == Ok(true) {
             match focus_package_facts(here, previous) {
-                Some(extra) => { facts.append(extra) }
+                Some(extra) => { fragments.push(extra) }
                 None => return 2
             }
         }
     }
-    facts.append("input/owner\t${thread}\n")
+    fragments.push("input/owner\t${thread}\n")
+    consume facts = StringBuilder.new()
+    for fragment in fragments { facts.append(fragment) }
     if !delivery_exclusive("${root}/focus.facts", facts.into_str().bytes(), false) { return 2 }
     ro command = Command.new(pilot).args(["--publish", "${here}/machines/focus.alula.md", "${here}/registry/focus.md",
         "${root}/focus.facts", "required", "${root}/focus.required", "message", "${root}/focus.message", "owner", "${root}/focus.owner"])

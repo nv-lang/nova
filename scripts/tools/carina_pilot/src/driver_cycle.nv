@@ -144,9 +144,23 @@ fn pilot_commands(file str) Fs Os Io -> []str {
 }
 
 fn pilot_checks(file str, cwd str, log str) Fs Os Io -> int {
+    ro cli = env("PILOT_EXECUTOR_CLI") ?? ""
+    mut ordinal = 0
     mut data = ""
     for line in pilot_commands(file) {
         ro fields = line.split("\t").collect()
+        if cli != "" {
+            ordinal += 1
+            match executor_check(cli, cwd, fields, "${log}.process-${ordinal}") {
+                None => { pilot_save(log, "${data}Unknown process result for ${fields[0]}\n"); return 2 }
+                Some(out) => {
+                    data = "${data}${out.body}${out.errors}"
+                    pilot_save(log, data)
+                    if out.code != 0 { return out.code }
+                }
+            }
+            continue
+        }
         mut cmd = Command.new("/usr/bin/timeout")
         cmd.arg("1200").args(fields).dir(Path.from_bytes(cwd.bytes()))
         ro result = with Proc = real_proc() { cmd.output() }

@@ -61,7 +61,13 @@ for CASE in review-path blocked; do
     if [[ $CASE == review-path ]]; then grep -Fxq novac/src/sem/value_recv.nv "$task/try-1/requested"; fi
     if "$pilot" --architecture resume "$previous"; then exit 1; fi
     test "$(grep -c "^review" "$previous/run/events")" = 1
-    test "$(wc -l < "$previous/run/archives")" = 1
+    if [[ $CASE == blocked ]]; then
+        test -s "$task/try-1/analysis.json"
+        test ! -e "$task/try-2/work"
+        test "$(wc -l < "$previous/run/archives")" = 2
+    else
+        test "$(wc -l < "$previous/run/archives")" = 1
+    fi
     test ! -e "$previous/run/wave-1/candidate.patch"
     echo "PASS architecture $CASE handed off once"
 done
@@ -106,3 +112,29 @@ freeze_rename allowed
 test -s "$rename/allowed/wave-1/task-1/try-1/author.receipt"
 cmp "$rename/allowed/plan/1.paths" "$rename/allowed/wave-1/task-1/try-1/paths"
 echo 'PASS frozen rename requires both source and destination paths'
+cp "$plan/accept" "$plan/1.check"
+for CASE in arch-fix arch-repeat; do
+    previous=$sandbox/managed.$CASE
+    mkdir -p "$previous/plan"
+    cp "$plan/focus" "$previous/plan/"
+    cp "$plan/base" "$previous/"
+    cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
+    "$pilot" --architecture publish "$previous" "$plan"
+    "$pilot" --architecture resume "$previous"
+    run=$previous/run
+    test "$(grep -c '^analyze' "$run/events")" = 1
+    test "$(grep -c '^revise' "$run/events")" = 1
+    test "$(grep -c '^review' "$run/events")" = 2
+    test "$(grep -c '^check' "$run/events")" = 2
+    test ! -e "$previous/accepted"
+    if [[ $CASE == arch-fix ]]; then
+        grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
+        grep -Fxq repaired "$run/wave-1/candidate/a"
+    else
+        grep -Fxq $'next\tRefused' "$run/decision"
+        test -s "$run/wave-1/task-1/deferred.tsv"
+        test ! -e "$run/wave-1/candidate.patch"
+    fi
+    if "$pilot" --architecture resume "$previous"; then exit 1; fi
+    echo "PASS bounded $CASE"
+done

@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.encoding.hex.{Hex}
+import std.crypto.sha256.{Sha256}
+import std.fs.{Fs}
+
+/// Each check gets its own immutable authority, even for equal command lines.
+fn executor_check(cli str, cwd str, fields []str, dir str) Fs Os Io -> Option[PilotOutput] {
+    if !delivery_executable(cli) || !delivery_make_dir(dir) { return None }
+    ro home = pilot_home(worker_env("PILOT_BIN"))
+    ro program = if fields[0] == "git" { "/usr/bin/git" } else { fields[0] }
+    if !delivery_executable(program) { return None }
+    mut args = []str.new()
+    for arg in fields[1..] { args.push(handoff_quote(arg)) }
+    ro body = "\"program\":${handoff_quote(program)},\"folder\":${handoff_quote(cwd)},\"argv\":[${args.join(",")}],\"stdin\":\"\""
+    ro grant = "{${body},\"lifetime\":\"foreground\"}"
+    ro hash = Sha256.hash_str(grant.bytes())
+    ro id = "check-${Sha256.hash_str(dir.bytes())}"
+    ro config = "authority = ${handoff_quote(dir)}\ngrant_sha256 = \"${hash}\"\ntimeout_ms = 1200000\nstdout_limit = 65536\nstderr_limit = 65536\n"
+    if !handoff_pin("${dir}/grant.json", grant) || !handoff_pin("${dir}/input.json", "{${body}}") ||
+        !handoff_pin("${dir}/machine.md", source("${home}/machines/check-process.alula.md")) ||
+        !handoff_pin("${dir}/registry.md", source("${home}/registry/check-process.md")) ||
+        !handoff_pin("${dir}/executor.toml", config) || Fs.fsync_dir(dir.bytes()) != 0 { return None }
+    if handoff_in(dir, cli, ["prepare", "machine.md", "--id", id, "--registry", "registry.md",
+        "--config", "executor.toml", "--input", "input.json"])? != "" { return None }
+    ro output = handoff_in(dir, cli, ["resume", id])?
+    ro line = output.strip_prefix("instance ${id}\nfinished Done\n")?.strip_suffix("\n")?
+    ro parts = line.split(":").collect()
+    if parts.len() != 3 { return None }
+    ro code = parts[0].to_int().ok()?
+    if code < 0 || code > 255 { return None }
+    Some(PilotOutput { code, body: Hex.decode(parts[1]).ok()?.to_str_lossy(), errors: Hex.decode(parts[2]).ok()?.to_str_lossy() })
+}

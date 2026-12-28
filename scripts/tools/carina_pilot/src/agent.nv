@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.crypto.sha256.{Sha256}
+import std.encoding.hex.{Hex}
+import std.fs.{Fs}
+import std.net.{Net, TcpListener, TcpStream, SocketAddr, real_net}
+import std.time.duration
+import std.os.{Command, Stdio, Signal, real_proc}
+import std.io.{read_to_end}
+
+type PilotGrant value {
+    folder str
+    program str
+    argv []str
+    fingerprint str
+    request str
+}
+
+/// No command is accepted from the socket. Only the exact frozen local request
+/// may cross the admission point, and lookup never starts a process.
+fn agent_receipt(g PilotGrant, head str, body str) Fs Os Io -> Option[str] {
+    ro key = pilot_get(pilot_json(body), "key").str() ?? ""
+    ro mark = "${g.folder}/issued"
+    ro result = "${g.folder}/receipt"
+    if head == "POST /agent/run HTTP/1.1" {
+        if key.byte_len() != 64 || !full_oid(key) { return None }
+        ro expected = "{\"key\":\"${key}\",\"digest\":\"${g.fingerprint}\",\"request\":${g.request}}"
+        ro frozen = source("${g.folder}/manifest")
+        if !frozen.ends_with("\n${Sha256.hash_str(source("${g.folder}/prompt").bytes())}") ||
+            (pilot_get(pilot_json(g.request), "input").str() ?? "") != Sha256.hash_str(frozen.bytes()) { return None }
+        if body != expected || source("${g.folder}/agent.json") != g.request { return None }
+        if !delivery_exclusive(mark, key.bytes(), true) || Fs.fsync_dir(g.folder.bytes()) != 0 { return None }
+        ro out = pilot_capture(g.program, g.argv)
+        if out.code != 0 { return None }
+        ro thread = pilot_get(pilot_json(out.body), "id").str() ?? ""
+        if !pilot_valid_id(thread, "thr_") { return None }
+        ro answer = "{\"key\":\"${key}\",\"digest\":\"${g.fingerprint}\",\"answer\":\"${thread}\"}"
+        if !delivery_exclusive(result, answer.bytes(), true) || Fs.fsync_dir(g.folder.bytes()) != 0 { return None }
+        return Some(answer)
+    }
+    if !present(mark) || !present(result) || head != "GET /agent/result/${source(mark)} HTTP/1.1" { return None }
+    Some(source(result))
+}
+
+fn agent_read(g PilotGrant, mut socket TcpStream) Net Fs Os Io -> Option[str] {
+    mut raw = ""
+    while raw.byte_len() < 8192 {
+        ro chunk = socket.read_bytes(8192 - raw.byte_len()).ok()?
+        if chunk.len() == 0 { return None }
+        raw = "${raw}${chunk.to_str().ok()?}"
+        ro parts = raw.split("\r\n\r\n").collect()
+        if parts.len() == 1 { continue }
+        if parts.len() != 2 { return None }
+        ro lines = parts[0].split("\r\n").collect()
+        mut size = -1
+        for line in lines {
+            ro pair = line.split(":").collect()
+            if pair[0] == "Content-Length" || pair[0] == "content-length" {
+                if size != -1 || pair.len() != 2 { return None }
+                size = pair[1].trim().to_int().ok()?
+                if size < 0 || size > 1024 { return None }
+            }
+        }
+        if lines[0].starts_with("GET ") && size == -1 { size = 0 }
+        if parts[1].byte_len() < size { continue }
+        if parts[1].byte_len() != size { return None }
+        return agent_receipt(g, lines[0], parts[1])
+    }
+    None
+}
+
+fn agent_serve(g PilotGrant, mut listener TcpListener) Fs Os Io Net -> () {
+    consume socket = match listener.accept() {
+        Ok(consume client) => client
+        Err(_) => return
+    }
+    ro body = agent_read(g, socket) ?? ""
+    ro status = if body == "" { "404 Not Found" } else { "200 OK" }
+    ro _ = socket.write_all("HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${body.byte_len()}\r\n\r\n${body}".bytes())
+    socket.close()
+}
+
+fn agent_execute(g PilotGrant, cli str, home str) Fs Os Io Net -> Option[str] {
+    ro dir = g.folder
+    ro id = "pilot-${g.fingerprint}"
+    ro saved = pilot_optional("${dir}/port")
+    ro port = if saved == "" { 0 } else { saved.to_int().ok()? }
+    consume listener = match TcpListener.bind(SocketAddr.loopback(port)) {
+        Ok(consume bound) => bound
+        Err(_) => return None
+    }
+    ro actual = listener.local_port()
+    ro agent_config = "agent_port = ${actual}\nagent_authority = ${handoff_quote(dir)}\nagent_grant_sha256 = \"${g.fingerprint}\"\n"
+    ro files = "{\"root\":${handoff_quote(dir)},\"calls\":[{\"op\":\"ReadIt\",\"fields\":{\"name\":\"manifest\",\"offset\":0,\"limit\":65536}}]}"
+    ro config = "${agent_config}files_authority = ${handoff_quote(dir)}\nfiles_grant_sha256 = \"${Sha256.hash_str(files.bytes())}\"\n"
+    if !handoff_pin("${dir}/files.json", files) { return None }
+    if !handoff_pin("${dir}/port", "${actual}") || !handoff_pin("${dir}/executor.toml", config) ||
+        !handoff_pin("${dir}/machine.md", source("${home}/machines/agent.alula.md")) ||
+        !handoff_pin("${dir}/registry.md", source("${home}/registry/agent.md")) ||
+        !handoff_pin("${dir}/agent.json", g.request) || Fs.fsync_dir(dir.bytes()) != 0 { return None }
+    if handoff_in(dir, cli, ["prepare", "machine.md", "--id", id, "--registry", "registry.md",
+        "--config", "executor.toml", "--input", "input.json"])? != "" { return None }
+    mut outcome = with Proc = real_proc() { agent_resume(g, cli, id, listener) }
+    // Resume only a recorded effect. The issued fence forbids a second spawn.
+    if outcome == "" && present("${dir}/issued") && present("${dir}/receipt") {
+        outcome = with Proc = real_proc() { agent_resume(g, cli, id, listener) }
+    }
+    listener.close()
+    if outcome == "" { return None }
+    if !handoff_pin("${dir}/completed", outcome) { return None }
+    ro thread = pilot_get(pilot_json(pilot_optional("${dir}/receipt")), "answer").str()?
+    if !pilot_valid_id(thread, "thr_") || pilot_optional("${dir}/completed") != "instance ${id}\nfinished Done\n${thread}\n" { return None }
+    Some(thread)
+}
+
+fn pilot_agent(w PilotWorker, role str, argv []str, cli str) Fs Os Io -> PilotOutput {
+    ro dir = "${w.dir}/${role}.agent"
+    ro bb = delivery_bb()
+    validate(delivery_executable(cli) && bb != "", "agent executables")
+    validate(present(dir, directory: true) || delivery_make_dir(dir), "agent directory")
+    ro prompt = source("${w.dir}/${role}.prompt")
+    validate(handoff_pin("${dir}/prompt", prompt), "agent prompt")
+    mut args = []str.new()
+    mut manifest = "${handoff_quote(bb)}\n${handoff_quote(worker_env("BB_THREAD_ID"))}\n"
+    for arg in argv {
+        ro value = if arg == "${w.dir}/${role}.prompt" { "${dir}/prompt" } else { arg }
+        args.push(value)
+        manifest = "${manifest}${handoff_quote(value)}\n"
+    }
+    manifest = "${manifest}${Sha256.hash_str(prompt.bytes())}"
+    ro digest = Sha256.hash_str(manifest.bytes())
+    ro request = "{\"instruction\":\"PilotSpawn\",\"input\":\"${digest}\"}"
+    validate(manifest.byte_len() < 65536 && handoff_pin("${dir}/manifest", manifest) && handoff_pin("${dir}/input.json", "{\"digest\":\"${digest}\",\"manifest\":\"${Hex.encode(manifest.bytes())}\"}") &&
+        Fs.fsync_dir(w.dir.bytes()) == 0, "agent intent")
+    ro grant = PilotGrant { folder: dir, program: bb, argv: args, fingerprint: Sha256.hash_str(request.bytes()), request }
+    ro id = with Net = real_net() { agent_execute(grant, cli, w.home) } ?? ""
+    if id == "" { return PilotOutput { code: 3, body: "", errors: "Unknown: inspect ${dir}" } }
+    PilotOutput { code: 0, body: "{\"id\":\"${id}\"}", errors: "" }
+}
+
+fn agent_resume(g PilotGrant, cli str, id str, mut listener TcpListener) Fs Os Io Net Proc -> str {
+    mut cmd = Command.new(cli)
+    cmd.args(["resume", id]).dir(delivery_path(g.folder)).stdout(Stdio.Piped).stderr(Stdio.Inherit)
+    consume child = match cmd.start() {
+        Ok(consume started) => started
+        Err(_) => return ""
+    }
+    consume stdout = match child.take_stdout() {
+        Some(consume pipe) => pipe
+        None => return ""
+    }
+    ro _ = with Fail[TimeoutError] = |_e| { interrupt false } {
+        supervised(timeout: 12.to_seconds()) { agent_serve(g, listener) }
+        true
+    }
+    match child.wait_timeout(6.to_seconds()) {
+        Ok(Some(st)) => if st.code != 0 || st.sig != 0 { return "" }
+        _ => {
+            ro _ = child.kill(Signal.Kill)
+            ro _ = child.wait()
+            return ""
+        }
+    }
+    match read_to_end(stdout) {
+        Ok(bytes) => bytes.to_str_lossy()
+        Err(_) => ""
+    }
+}

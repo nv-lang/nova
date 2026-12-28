@@ -98,6 +98,10 @@ for proof in receipt advanced ancestor covered ready; do
     check "$(write_facts 226 '' | sed "/^$proof[[:space:]]/s/1$/0/")" "$out/runner" Wait 0
 done
 echo 'PASS each independent acceptance fact is required'
+for verdict in ReviewBlocked Refused Replan; do
+    check "$(write_facts 226 "" | sed "s/ReadyForIntegrator/$verdict/")" "$out/runner" Wait 0
+    grep -Fq "$verdict." stdout || fail "missing notice for $verdict"
+done
 for verdict in NoDelta TransportFailure BatchExhausted Unknown; do
     check "$(write_facts 226 "" | sed "s/ReadyForIntegrator/$verdict/")" "$out/runner" Wait 0
 done

@@ -269,10 +269,14 @@ fn worker_defer(w PilotWorker) Fs Os Io -> int {
         paths.sort_by(|a, b| a.compare(b))
         pilot_save("${w.dir}/requested", worker_lines(paths))
         mut eligible = paths.len() > 0
-        mut analyzable = paths.len() > 0 && !present("${w.plan}/1.patch")
+        mut analyzable = paths.len() > 0 && worker_nonempty("${w.dir}/change.patch") && !present("${w.plan}/1.patch")
         for path in paths {
             worker_progress(w, "Запрошен путь ${pilot_display(path, 160, 1).trim_end()}")
-            if !pilot_valid_path(path) || !path.starts_with("novac/src/") || !path.ends_with(".nv") ||
+            // Analysis may find an in-scope fix. Only frozen reserves confer write access.
+            ro module_path = path.starts_with("novac/src/") && path.ends_with(".nv")
+            ro shared = path == "docs/plans/221.1-bug-sweep.md" ||
+                (path.starts_with("scripts/guards/") && path.ends_with(".baseline"))
+            if !pilot_valid_path(path) || (!module_path && !shared) ||
                 path.contains("//") || path.contains("/.") || worker_exact("${w.task}/granted", path) ||
                 worker_exact("${w.plan}/${w.slot}.paths", path) ||
                 !worker_git_ok(w.repo, ["ls-tree", w.base, "--", path]).starts_with("100644 blob ") {

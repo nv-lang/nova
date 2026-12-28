@@ -71,7 +71,7 @@ fn worker_analyze(w PilotWorker) Fs Os Io -> int {
         ro tree = worker_tree(prior, "analyst")
         worker_checkout(prior, tree)
         worker_git_ok(tree, ["apply", "--", patch])
-        mut prompt = "${worker_brief(w)}Независимый анализ перед следующей попыткой. Файлы не меняй. Изучи все возвраты и патчи.\n"
+        mut prompt = "${worker_brief(w)}Независимый анализ перед следующей попыткой. Не меняй стражи и baseline. Для общего реестра оставь текст записи координатору в recommendations. Файлы не меняй. Изучи все возвраты и патчи.\n"
         for i in 1..w.attempt {
             ro dir = "${w.task}/try-${i}"
             prompt = "${prompt}Попытка ${i}, материалы ${dir}\n${source("${dir}/feedback")}\n"

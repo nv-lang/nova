@@ -1,7 +1,7 @@
 # Machine: CarinaArchitecture
 
 - machine: CarinaArchitecture
-- revision: 2
+- revision: 3
 - alula_version: 0.35
 - language: en
 
@@ -21,6 +21,7 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 | notice | str | "" | — |
 | expected | str | "" | — |
 | actual | str | "" | — |
+| attempt | int | 1 | — |
 | wave | int | 1 | — |
 | total | int | -1 | — |
 | status | int | -1 | — |
@@ -42,36 +43,36 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 |---|---|---|
 | total != 1 \|\| expected == "" | notice = "Не удалось проверить план ревью." | InvalidPlan |
 | expected != actual | notice = "База измерения изменилась." | RevisionMismatch |
-| else | status = perform("freeze", 1, 1, wave, "", "") | Frozen |
+| else | status = perform("freeze", 1, attempt, wave, "", "") | Frozen |
 
 ### Frozen — fork
 
 | Condition | Actions | To |
 |---|---|---|
 | status != 0 | notice = "Проверка остановлена на этапе freeze." | ReviewBlocked |
-| else | status = perform("check", 1, 1, wave, "", "") | Checked |
+| else | status = perform("check", 1, attempt, wave, "", "") | Checked |
 
 ### Checked — fork
 
 | Condition | Actions | To |
 |---|---|---|
 | status != 0 | notice = "Проверка остановлена на этапе check." | ReviewBlocked |
-| else | status = perform("review", 1, 1, wave, "gpt-6.3-astra", "high") | Reviewed |
+| else | status = perform("review", 1, attempt, wave, "gpt-6.3-astra", "high") | Reviewed |
 
 ### Reviewed — fork
 
 | Condition | Actions | To |
 |---|---|---|
-| status == 14 | status = perform("scope", 1, 1, wave, "", "") | ScopeResult |
-| status == 10 | status = perform("retire", 1, 1, wave, "", "") | Rejected |
+| status == 14 | status = perform("scope", 1, attempt, wave, "", "") | ScopeResult |
+| status == 10 | status = perform("retire", 1, attempt, wave, "", "") | Rejected |
 | status != 0 | notice = "Проверка остановлена на этапе review." | ReviewBlocked |
-| else | status = perform("retire", 1, 1, wave, "", "") | Retired |
+| else | status = perform("retire", 1, attempt, wave, "", "") | Retired |
 
 ### ScopeResult — fork
 
 | Condition | Actions | To |
 |---|---|---|
-| status == 15 | status = perform("handoff", 1, 1, wave, "", "") | Deferred |
+| status == 15 | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
 | else | | Deferred |
 
 ### Rejected — fork
@@ -79,7 +80,38 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 | Condition | Actions | To |
 |---|---|---|
 | status != 0 | notice = "Не удалось завершить ревью. Проверьте retire.log." | ReviewBlocked |
-| else | status = perform("handoff", 1, 1, wave, "", "") | Deferred |
+| attempt == 1 | status = perform("analyze", 1, 2, wave, "gpt-6.3-astra", "low") | Diagnosed |
+| else | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
+
+### Diagnosed — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status == 14 | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
+| status != 0 | notice = "Не подтверждён разбор отказа. Сборка закрыта." | ReviewBlocked |
+| else | attempt += 1<br>status = perform("revise", 1, attempt, wave, "gpt-6.3-astra", "low") | RepairIssued |
+
+### RepairIssued — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status != 0 | notice = "Не подтверждена выдача доработки." | ReviewBlocked |
+| else | status = perform("collect", 1, attempt, wave, "gpt-6.3-astra", "low") | RepairReceived |
+
+### RepairReceived — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status == 11 | status = perform("confirm", 1, attempt, wave, "gpt-6.3-astra", "low") | RepairVerified |
+| else | | RepairVerified |
+
+### RepairVerified — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status == 14 | status = perform("scope", 1, attempt, wave, "", "") | ScopeResult |
+| status != 0 | notice = "Не подтверждена исправленная дельта." | ReviewBlocked |
+| else | status = perform("check", 1, attempt, wave, "", "") | Checked |
 
 ### Deferred — fork
 
@@ -93,28 +125,28 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 | Condition | Actions | To |
 |---|---|---|
 | status != 0 | notice = "Проверка остановлена на этапе retire." | ReviewBlocked |
-| else | status = perform("prepare", 1, 1, wave, "", "") | Prepared |
+| else | status = perform("prepare", 1, attempt, wave, "", "") | Prepared |
 
 ### Prepared — fork
 
 | Condition | Actions | To |
 |---|---|---|
 | status != 0 | notice = "Проверка остановлена на этапе prepare." | ReviewBlocked |
-| else | status = perform("apply", 1, 1, wave, "", "") | Applied |
+| else | status = perform("apply", 1, attempt, wave, "", "") | Applied |
 
 ### Applied — fork
 
 | Condition | Actions | To |
 |---|---|---|
 | status != 0 | notice = "Проверка остановлена на этапе apply." | ReviewBlocked |
-| else | status = perform("seal", 1, 1, wave, "", "") | Sealed |
+| else | status = perform("seal", 1, attempt, wave, "", "") | Sealed |
 
 ### Sealed — fork
 
 | Condition | Actions | To |
 |---|---|---|
 | status != 0 | notice = "Проверка остановлена на этапе seal." | ReviewBlocked |
-| else | status = perform("accept", 1, 1, wave, "", "") | Accepted |
+| else | status = perform("accept", 1, attempt, wave, "", "") | Accepted |
 
 ### Accepted — fork
 
