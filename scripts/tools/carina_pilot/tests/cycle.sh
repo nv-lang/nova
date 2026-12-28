@@ -118,6 +118,7 @@ spawn)
     grep -q 'NEEDS_PATH путь' "$prompt"
     id=thr_$(printf '%s' "$tree" | sha256sum | cut -c1-16)
     case $tree in
+        */resolution/run/*/try-1/analysis) expected="gpt-6.3-astra high" ;;
         */resolution/run/*/review) expected="gpt-6.3-astra high" ;;
         */resolution/run/*/work) expected="gpt-6.3-astra low" ;;
         */managed.arch-*/run/*/try-[1-6]/review) expected="gpt-6.3-astra high" ;;
@@ -138,9 +139,11 @@ spawn)
         verdict=SOLUTION
         if [[ $CASE == blocked || $CASE == shared-module || $CASE == test-only ]]; then verdict=REPLAN; fi
         if [[ $CASE == bad-analysis ]]; then digest=stale; fi
-        jq -nc --arg digest "$digest" --arg verdict "$verdict" '{
+        strategy="capture once"
+        if [[ ( $CASE == arch-change || $CASE == arch-six ) && $tree == */resolution/* ]]; then strategy="capture once by index"; fi
+        jq -nc --arg digest "$digest" --arg strategy "$strategy" --arg verdict "$verdict" '{
             digest:$digest, verdict:$verdict, blockers:"failure", cause:"ordering", canon:"D484",
-            industry:"JLS 15.12", recommendations:"temporaries", solution:"capture once",
+            industry:"JLS 15.12", recommendations:"temporaries", solution:$strategy,
             test:"redirect holder", negative:"readonly mutation", mutation:"remove capture", advantage:"deterministic order"}' > "$PILOT_ROOT/$id"
     elif [[ $tree == */work ]]; then
         if [[ $tree == */try-[56]/work ]]; then grep -q 'capture once' "$prompt"; fi
@@ -154,6 +157,8 @@ spawn)
         if [[ $tree == */wave-2/* ]]; then grep -q 'gate feedback' "$prompt"; fi
         if [[ $CASE != no-delta ]]; then echo changed > "$tree/$path"; fi
         if [[ $CASE == arch-* ]]; then grep -q "capture once" "$prompt"; echo repaired >> "$tree/$path"; fi
+        if [[ $CASE == arch-six ]]; then echo "${tree%/work}" >> "$tree/$path"; fi
+        if [[ ( $CASE == arch-change || $CASE == arch-six ) && $tree == */resolution/* ]]; then echo alternate >> "$tree/$path"; fi
         if [[ $CASE == solve && $tree == */resolution/run/*/work ]]; then grep -q "capture once" "$prompt"; echo resolved >> "$tree/$path"; fi
         if [[ ( $CASE == arch-check3 || $CASE == arch-new ) && $tree == */try-3/work ]]; then echo corrected >> "$tree/$path"; fi
         if [[ $CASE == arch-new && $tree == */try-4/work ]]; then echo fourth >> "$tree/$path"; fi
@@ -188,15 +193,16 @@ spawn)
         digest=$(sha256sum < "$patch" | cut -d' ' -f1)
         verdict=APPROVE
         case "$CASE:$tree" in
-            solve:*/resolution/*|same-resolution:*/resolution/*) verdict=APPROVE ;;
+            solve:*/resolution/*|arch-six:*/resolution/*|arch-change:*/resolution/*|same-resolution:*/resolution/*) verdict=APPROVE ;;
             solve:*|same-resolution:*) verdict=REVISE ;;
-            arch-dot:*try-1/*|arch-new:*try-[12]/*|arch-guard:*try-1/*|arch-fix:*try-1/*|arch-repeat:*) verdict=REVISE ;;
+            arch-dot:*try-1/*|arch-new:*try-[12]/*|arch-guard:*try-1/*|arch-fix:*try-1/*|arch-repeat:*|arch-six:*|arch-change:*) verdict=REVISE ;;
             revise:*task-1/try-1/*|early:*task-1/try-1/*|blocked:*|bad-analysis:*|limit:*task-1/*|recurring-review:*task-1/try-[12]/*|downgrade:*|low-only:*) verdict=REVISE ;;
             same:*) id=$(cat "${tree%/*}/author.id") ;;
             swap:*) echo corrupted >> "$patch" ;;
             mismatch:*) digest=stale ;;
         esac
         printf 'review feedback\n%s %s\n' "$verdict" "$digest" > "$PILOT_ROOT/$id"
+        if [[ $CASE == arch-six && $verdict == REVISE ]]; then sed -i "1iBLOCKER D99.${tree%/review}" "$PILOT_ROOT/$id"; fi
         if [[ $CASE == arch-new && $verdict == REVISE ]]; then
             cause=first
             if [[ $tree == */try-2/* ]]; then cause=second; fi

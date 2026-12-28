@@ -193,24 +193,47 @@ fn independent_resolve(binary str, batch str) Fs Os Io -> int {
     ro run = "${batch}/run"
     ro out = "${batch}/resolution"
     ro decision = pilot_optional("${run}/decision")
+    ro research = pilot_field(decision,"research") == "1"
+    ro state = pilot_field(decision,"next")
     if !batch.starts_with("/") || worker_exists(out) || worker_exists("${batch}/stop") ||
-        worker_exists("${batch}/accepted") || worker_exists("${batch}/architecture.ready") ||
+        worker_exists("${batch}/accepted") ||
         !worker_nonempty("${batch}/focus.owner") || !worker_nonempty("${batch}/base") ||
-        pilot_field(decision,"next") != "Replan" || pilot_field(decision,"total") != "1" ||
-        pilot_field(decision,"deferred") != "1" || pilot_field(decision,"wave") != "1" { return 0 }
+        pilot_field(decision,"total") != "1" || pilot_field(decision,"wave") != "1" { return 0 }
+    if !research && (state != "Replan" || pilot_field(decision,"deferred") != "1" ||
+        worker_exists("${batch}/architecture.ready")) { return 0 }
     ro base = one_line("${batch}/base")
     ro owner = one_line("${batch}/focus.owner")
     if base != pilot_git(["rev-parse","HEAD"]) || base != one_line("${run}/base") ||
         owner != worker_env("BB_THREAD_ID") || !pilot_valid_id(owner,"thr_") { return 0 }
     ro task = "${run}/wave-1/task-1"
-    ro fields = one_line("${task}/deferred.tsv").split("\t").collect()
-    if fields.len() != 5 || fields[0] != base || fields[1] != "1" || fields[3] != "handoff" { return 0 }
-    ro n = fields[2].to_int() ?? 0
-    if n < 1 || n > 6 || fields[2] != pilot_field(decision,"attempt") { return 0 }
+    ro n = pilot_field(decision,"attempt").to_int() ?? 0
+    if n < 1 || n > 6 { return 0 }
     ro prior = "${task}/try-${n}"
     if !worker_nonempty("${prior}/feedback") || worker_nonempty("${prior}/requested") ||
-        !worker_nonempty("${prior}/change.patch") || pilot_digest("${prior}/change.patch") != fields[4] { return 0 }
+        !worker_nonempty("${prior}/change.patch") { return 0 }
+    ro digest = pilot_digest("${prior}/change.patch")
+    if state != "ReviewBlocked" && pilot_optional("${task}/deferred.tsv").trim_end() !=
+        "${base}\t1\t${n}\thandoff\t${digest}" { return 0 }
     mut ids = []str.new()
+    if research {
+        ro frozen = "${run}/plan"
+        if n < 2 || !worker_nonempty("${frozen}/manifest") ||
+            pilot_manifest(frozen) != source("${frozen}/manifest") ||
+            source("${task}/try-1/change.patch") != source("${frozen}/1.patch") { return 0 }
+        ro receipt = source("${prior}/author.receipt")
+        if state == "Refused" {
+            ro report = pilot_optional("${prior}/reviewer.report")
+            if pilot_field(decision,"status") != "0" || report != source("${prior}/feedback") ||
+                !report.trim_end().ends_with("REVISE ${digest}") || pilot_optional("${prior}/passed") != receipt ||
+                !worker_nonempty("${prior}/reviewer.id") { return 0 }
+        } else {
+            ro status = pilot_field(decision,"status")
+            if state != "ReviewBlocked" || status != (if n == 6 { "0" } else { "10" }) ||
+                worker_exists("${prior}/reviewer.id") || pilot_optional("${prior}/failed") != receipt ||
+                !worker_nonempty("${prior}/check.log") { return 0 }
+        }
+        if worker_nonempty("${frozen}/prior.identities") { ids = table("${frozen}/prior.identities") }
+    }
     mut history = []str.new()
     if worker_nonempty("${run}/plan/history") { history = table("${run}/plan/history") }
     for i in 1..(n+1) {
@@ -221,8 +244,13 @@ fn independent_resolve(binary str, batch str) Fs Os Io -> int {
             validate(one_line("${archive}/../../../base") == base &&
                 source("${dir}/author.receipt") == source("${archive}/author.receipt"),"history identity")
         }
-        ro author = pilot_archived(archive,"author")
+        ro author = if research && i == 1 { owner } else { pilot_archived(archive,"author") }
         validate(one_line("${dir}/author.receipt") == "${author}\t${pilot_digest(patch)}","prior receipt")
+        if research && worker_nonempty("${dir}/analysis.json") {
+            ro analysis = pilot_json(source("${dir}/analysis.json"))
+            ro solution = (pilot_get(analysis,"solution").str() ?? "").trim()
+            if solution != "" { ids.push("strategy ${Sha256.hash_str(solution.bytes())}") }
+        }
         if worker_nonempty("${dir}/reviewer.id") {
             validate(pilot_archived(archive,"reviewer") == one_line("${dir}/reviewer.id"),"reviewer identity")
         }

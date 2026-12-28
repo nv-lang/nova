@@ -665,7 +665,8 @@ fn pilot_finish_cycle(binary str, batch str, root str, machine str, count int, e
     if present("${batch}/independent",directory: true) && root == "${batch}/run" {
         validate(independent_drain(binary,batch) == 0,"lane queue")
     }
-    if machine == "cycle" && root == "${batch}/run" && pilot_field(result.body,"next") == "Replan" {
+    if root == "${batch}/run" && ((machine == "cycle" && pilot_field(result.body,"next") == "Replan") ||
+        (machine == "architecture" && pilot_field(result.body,"research") == "1")) {
         validate(independent_resolve(binary,batch) == 0,"architecture resolution")
     }
     result.code

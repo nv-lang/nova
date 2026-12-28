@@ -116,20 +116,24 @@ test -s "$rename/allowed/wave-1/task-1/try-1/author.receipt"
 cmp "$rename/allowed/plan/1.paths" "$rename/allowed/wave-1/task-1/try-1/paths"
 echo 'PASS frozen rename requires both source and destination paths'
 cp "$plan/accept" "$plan/1.check"
-for CASE in arch-fix arch-repeat; do
+for CASE in arch-fix arch-repeat arch-change arch-six; do
     if [[ $CASE == arch-fix ]]; then echo control_test.nv >> "$plan/1.paths"; fi
     previous=$sandbox/managed.$CASE
     mkdir -p "$previous/plan"
     cp "$plan/focus" "$previous/plan/"
     cp "$plan/base" "$previous/"
+    if [[ $CASE != arch-fix ]]; then echo thr_testparent > "$previous/focus.owner"; fi
     cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
     "$pilot" --architecture publish "$previous" "$plan"
     "$pilot" --architecture resume "$previous"
     run=$previous/run
-    test "$(grep -c '^analyze' "$run/events")" = 1
-    test "$(grep -c '^revise' "$run/events")" = 1
-    test "$(grep -c '^review' "$run/events")" = 2
-    test "$(grep -c '^check' "$run/events")" = 2
+    attempts=2
+    if [[ $CASE == arch-six ]]; then attempts=6; fi
+    retries=$((attempts-1))
+    test "$(grep -c '^analyze' "$run/events")" = "$retries"
+    test "$(grep -c '^revise' "$run/events")" = "$retries"
+    test "$(grep -c '^review' "$run/events")" = "$attempts"
+    test "$(grep -c '^check' "$run/events")" = "$attempts"
     test ! -e "$previous/accepted"
     if [[ $CASE == arch-fix ]]; then
         grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
@@ -143,6 +147,18 @@ for CASE in arch-fix arch-repeat; do
     else
         grep -Fxq $'next\tRefused' "$run/decision"
         test -s "$run/wave-1/task-1/deferred.tsv"
+        child=$previous/resolution/run
+        test "$(grep -c "^analyze" "$child/events")" = 1
+        if [[ $CASE == arch-repeat ]]; then
+            test ! -e "$child/wave-1/task-1/try-2/author.id"
+            grep -Fxq $'next\tRefused' "$child/decision"
+        else
+            grep -Fxq $'next\tReadyForIntegrator' "$child/decision"
+            grep -qx alternate "$child/wave-1/candidate/a"
+        fi
+        cp "$child/events" "$previous/proof"
+        "$pilot" --delivery Resolve "$previous"
+        cmp "$child/events" "$previous/proof"
         test ! -e "$run/wave-1/candidate.patch"
     fi
     if "$pilot" --architecture resume "$previous"; then exit 1; fi
@@ -294,6 +310,7 @@ for mode in fresh repeat migration; do
     mkdir -p "$previous/plan"
     cp "$plan/focus" "$previous/plan/"
     cp "$plan/base" "$previous/"
+    if [[ $mode == repeat ]]; then echo thr_testparent > "$previous/focus.owner"; fi
     cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
     cat > "$sandbox/assertion" <<'CHECK'
 #!/bin/bash
@@ -315,6 +332,8 @@ CHECK
     "$pilot" --architecture resume "$previous"
     grep -Fxq $'attempt\t4' "$run/decision"
     if [[ $mode == repeat ]]; then
+        grep -Fxq $'next\tRefused' "$previous/resolution/run/decision"
+        test ! -e "$previous/resolution/run/wave-1/task-1/try-2/author.id"
         grep -Fxq $'next\tReviewBlocked' "$run/decision"
     else
         grep -Fxq $'next\tReadyForIntegrator' "$run/decision"

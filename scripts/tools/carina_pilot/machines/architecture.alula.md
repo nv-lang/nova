@@ -1,7 +1,7 @@
 # Machine: CarinaArchitecture
 
 - machine: CarinaArchitecture
-- revision: 6
+- revision: 7
 - alula_version: 0.35
 - language: en
 
@@ -24,6 +24,7 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 | attempt | int | 1 | — |
 | recovered | int | 0 | — |
 | receipt | int | 0 | — |
+| research | int | 0 | — |
 | wave | int | 1 | — |
 | total | int | -1 | — |
 | status | int | -1 | — |
@@ -55,7 +56,7 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 
 | Condition | Actions | To |
 |---|---|---|
-| status == 18 | status = perform("analyze", 1, 2, wave, "gpt-6.3-astra", "low") | Diagnosed |
+| status == 18 | status = perform("analyze", 1, 2, wave, "gpt-6.3-astra", "high") | Diagnosed |
 | status != 0 | notice = "Проверка остановлена на этапе freeze." | ReviewBlocked |
 | else | status = perform("check", 1, attempt, wave, "", "") | Checked |
 
@@ -72,7 +73,8 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 
 | Condition | Actions | To |
 |---|---|---|
-| status != 0 \|\| attempt >= 6 | notice = "Проверка отклонена. Сборка закрыта." | ReviewBlocked |
+| status != 0 | notice = "Не подтверждено завершение проверки. Сборка закрыта." | ReviewBlocked |
+| attempt >= 6 | research = 1<br>notice = "Шесть попыток исчерпаны. Передаю результаты на архитектурный разбор." | ReviewBlocked |
 | else | status = perform("compare", 1, attempt + 1, wave, "", "") | CompareCheck |
 
 ### CompareCheck — fork
@@ -80,7 +82,8 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 | Condition | Actions | To |
 |---|---|---|
 | status == 17 | status = perform("analyze", 1, attempt + 1, wave, "gpt-6.3-astra", "low") | Diagnosed |
-| else | notice = "Нет новой подтверждённой причины. Сборка закрыта." | ReviewBlocked |
+| status == 10 | research = 1<br>notice = "Повтор причины. Требуется другая стратегия." | ReviewBlocked |
+| else | notice = "Не удалось сверить причины возврата." | ReviewBlocked |
 
 ### Reviewed — fork
 
@@ -115,14 +118,14 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 | status != 0 | notice = "Не удалось завершить ревью. Проверьте retire.log." | ReviewBlocked |
 | attempt == 1 | status = perform("analyze", 1, 2, wave, "gpt-6.3-astra", "low") | Diagnosed |
 | attempt < 6 | status = perform("compare", 1, attempt + 1, wave, "", "") | CompareReview |
-| else | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
+| else | research = 1<br>status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
 
 ### CompareReview — fork
 
 | Condition | Actions | To |
 |---|---|---|
 | status == 17 | status = perform("analyze", 1, attempt + 1, wave, "gpt-6.3-astra", "low") | Diagnosed |
-| status == 10 | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
+| status == 10 | research = 1<br>status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
 | else | notice = "Не удалось сверить причины возврата." | ReviewBlocked |
 
 ### Diagnosed — fork
