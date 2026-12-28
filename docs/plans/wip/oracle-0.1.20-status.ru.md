@@ -553,6 +553,8 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 
 - [ ] Сверены diff и логи диагностической копии `43140a93` на `1ab87b5da`. После уточнения типов Router и Middleware целевые auth_test и middleware_test прошли strict check с предупреждениями. В doc_samples_test вместо прежних отказов E7301 остаются пять требований Log в net/serve.nv (589, 594, 603, 640) и middleware/log.nv (99). Нативный прогон остаётся открытым.
 
+- [ ] Проверены SHA256 патча Log (`e9010f8d…`), diff и журналы Polaris на `6e51c8aa5`. В Dev и Release по 9 тестов access-log прошли. При создании и регистрации записей нет, после запроса обработчик вызывающего получает одну точную строку. В full-strict-after.log 57 PASS, 3 FAIL, 3640 предупреждений. Требований Log среди ошибок нет. Два файла отклонены по D493 (recover500_smoke:95 и ws_upgrade_hijack_smoke:98). Третий отказ в serdejson_repro_test при импорте http.serdejson, D524 на serdejson.nv:36:15. Сверить фактическую ревизию HTTP и выполнить независимый полный прогон.
+
 ## D54 — проверка оператора `is`
 
 - [ ] Windows Oracle 0.1.20 на линии `45fe9ab54`. Из семи изолированных проверок три положительных контроля прошли. Пропущены четыре отказа для `Option[int]` с `Result.Ok` и `int` справа, а также `x is Option` и `T is Option` при вызове с числом. Проверить №1587, №2769 и границы №1067 до генерации C. План 303 отдельно.
