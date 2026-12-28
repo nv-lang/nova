@@ -1,3 +1,4 @@
+// TEST_STRICT_EFFECTS
 // Plan 279 Э1.д (--strict-effects fixture, NEGATIVE). Diagnostic:
 // E_UNDECLARED_TRANSITIVE_EFFECT. Must compile CLEAN without
 // --strict-effects. Must FAIL with it: an instantiated row variable is
@@ -19,5 +20,6 @@ fn io_fn() Io -> () {
 }
 
 fn turbo() -> () {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the explicit row argument instantiates run with Io
     run[Io](io_fn)
 }

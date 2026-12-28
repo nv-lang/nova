@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
 module strict_effects.neg_d448_implicit_alias_effect
 
 type Db effect { fn load() -> int }
 type Audit effect { fn read() -> int }
 type Func alias fn() Db Io E -> int
 fn run(f Func[Audit]) Db Io -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the implicit alias row substitutes Audit, and the caller only declares Db and Io
     f() // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT
 }

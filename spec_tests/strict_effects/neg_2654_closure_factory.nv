@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
 // Registry 221.1 №2654, forms a1 / a5 / g4 / v7 (D530, --strict-effects fixture, NEGATIVE).
 // Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
 // Factories of closures: the declared result names a row the caller owes,

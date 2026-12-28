@@ -1,3 +1,4 @@
+// TEST_STRICT_EFFECTS
 // Plan 197 / Registry 221.1 №1917 (--strict-effects fixture, NEGATIVE).
 // Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
 // Must compile CLEAN without --strict-effects. Must FAIL with it: a call
@@ -30,5 +31,6 @@ fn Lamp @tk() Counter -> int =>
 
 fn caller() -> int {
     ro f fn() Counter -> int = tick
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the local function value retains Counter from tick
     f()
 }

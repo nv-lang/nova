@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
 module strict_effects.neg_2693_vector_loop_row
 
 type Db effect { fn get() -> int }
@@ -15,7 +16,9 @@ fn direct() -> int {
     ro stated []Carrier2693[Db] = [carrier]
     ro inferred = [carrier]
     mut sum = 0
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the explicitly typed vector supplies Db through its loop binding
     for value in stated { sum += invoke2693(value) }
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the inferred vector supplies Db through its loop binding
     for value in inferred { sum += invoke2693(value) }
     sum
 }
@@ -26,7 +29,9 @@ fn aliased() -> int {
     ro inferred = [carrier]
     ro value Carrier2693[()] = { handler: pure2693 }
     mut sum = 0
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the explicitly typed vector of alias values supplies Db through its loop binding
     for value in stated { sum += invoke2693(value) }
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the inferred vector of alias values supplies Db through its loop binding
     for value in inferred { sum += invoke2693(value) }
     sum + invoke2693(value)
 }

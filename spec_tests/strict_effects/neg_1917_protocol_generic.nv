@@ -1,3 +1,4 @@
+// TEST_STRICT_EFFECTS
 // Plan 197 / Registry 221.1 №1917 (--strict-effects fixture, NEGATIVE).
 // Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
 // Must compile CLEAN without --strict-effects. Must FAIL with it: a protocol
@@ -28,9 +29,11 @@ fn Lamp @tk() Counter -> int =>
     Counter.next()
 
 fn caller_proto(p Ticker) -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the protocol-typed receiver's method requires Counter
     p.tk()
 }
 
 fn caller_generic[T Ticker](v T) -> int {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the protocol bound on the generic receiver supplies Counter
     v.tk()
 }

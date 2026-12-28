@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
 // D521 section 4 item 1 (--strict-effects fixture, NEGATIVE).
 // Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
 // A finite chain of 40 records, each a field of the default of the previous

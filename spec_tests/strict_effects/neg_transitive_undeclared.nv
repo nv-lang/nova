@@ -1,3 +1,4 @@
+// TEST_STRICT_EFFECTS
 // Plan 197 (--strict-effects fixture, NEGATIVE — the (b) repro from the
 // Plan 197 brief).
 // Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
@@ -17,6 +18,7 @@ fn tick() Counter -> int =>
     Counter.next()
 
 fn caller_bad() -> int =>
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- tick requires Counter, and caller_bad neither declares nor handles it
     tick()
 
 fn main() {
@@ -24,6 +26,7 @@ fn main() {
         next() -> int => 1
     } {
         ro a = caller_bad()
+        // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- println requires Io, and main neither declares nor handles it
         println(a)
     }
 }

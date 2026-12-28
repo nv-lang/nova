@@ -1,3 +1,4 @@
+// TEST_STRICT_EFFECTS
 // D432 (amendment of 2026-08-04), --strict-effects fixture, NEGATIVE.
 // Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
 // Must compile CLEAN without --strict-effects. Must FAIL with it: the body of
@@ -15,5 +16,6 @@ export fn Lamp consume @close() Io -> () {
 }
 
 export fn Lamp consume @cleanup(_outcome ScopeOutcome) -> () {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- close requires Io, and cleanup declares no effects
     @close()
 }

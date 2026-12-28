@@ -1,3 +1,4 @@
+// TEST_STRICT_EFFECTS
 // Plan 197 / Registry 221.1 №1917 (--strict-effects fixture, NEGATIVE).
 // Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
 // Must compile CLEAN without --strict-effects. Must FAIL with it: an instance
@@ -29,5 +30,6 @@ fn Lamp @tk() Counter -> int =>
 
 fn caller() -> () {
     ro l = Lamp { on: false }
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the method of the value receiver requires Io
     l.emit()
 }

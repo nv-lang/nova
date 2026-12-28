@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
 // Registry 221.1 №2657 (D497 item 5 / D530, --strict-effects fixture, NEGATIVE).
 // Diagnostic: E_UNDECLARED_TRANSITIVE_EFFECT.
 // The row variable is written and matches the value, so the literal passes;

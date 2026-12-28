@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
 module negative.strict
 
 import ../leaf.carriers.{Db, Clock, Chain2692 as Imported, invoke2692, table2692}
@@ -7,12 +8,16 @@ fn invoke_alias[E effects](table Imported[int, E]) E -> int => invoke2692(table)
 
 fn missing_db() Clock -> int {
     ro inferred = table2692()
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the inferred imported carrier requires Db, and the caller only declares Clock
     invoke2692(inferred)
 }
 
 fn missing_clock() Db -> int {
     ro explicit Imported[int, Db Clock] = table2692()
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the explicit imported carrier requires Clock, and the caller only declares Db
     invoke_alias(explicit)
 }
 
+// nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the inferred carrier requires Db, and the caller declares no effects
+// nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the inferred carrier also requires Clock, and the caller declares no effects
 fn missing_both() -> int => invoke2692(table2692())
