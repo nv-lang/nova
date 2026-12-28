@@ -6008,6 +6008,7 @@ impl Parser {
                             origin: crate::ast::GenericOrigin::List,
                             name: effect_name.clone(),
                             bounds: Vec::new(),
+                            bound_type_parameters: Vec::new(),
                             default: None,
                             consume_bound: false,
                             span: *span,
@@ -9568,6 +9569,7 @@ impl Parser {
                             origin: crate::ast::GenericOrigin::List,
                             name: tv,
                             bounds: Vec::new(),
+                            bound_type_parameters: Vec::new(),
                             default: None,
                             consume_bound: false,
                             span: tv_span,
@@ -9602,6 +9604,7 @@ impl Parser {
                             origin: crate::ast::GenericOrigin::List,
                             name: tv,
                             bounds: Vec::new(),
+                            bound_type_parameters: Vec::new(),
                             default: None,
                             consume_bound: false,
                             span: tv_span,
@@ -9668,6 +9671,7 @@ impl Parser {
             // (T satisfies каждый bound). Семантически equivalent
             // `protocol { use A  use B  use C }`. №300: то же самое
             // после `consume` — `[T consume Hash + Equal]`.
+            let first_bound_use = self.type_uses.len();
             let mut bounds: Vec<TypeRef> = Vec::new();
             if !matches!(
                 self.peek().kind,
@@ -9680,6 +9684,7 @@ impl Parser {
                     bounds.push(self.parse_type()?);
                 }
             }
+            let bound_type_parameters = self.bound_type_parameters_since(first_bound_use);
             // Plan 19, C10 (D88): default-значение generic'а через `=`.
             // Грамматика: `name [bound (+ bound)*] [= default]`.
             let default = if self.eat(&TokenKind::Eq).is_some() {
@@ -9696,6 +9701,7 @@ impl Parser {
                 origin: crate::ast::GenericOrigin::List,
                 name,
                 bounds,
+                bound_type_parameters,
                 default,
                 consume_bound,
                 effects_bound,

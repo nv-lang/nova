@@ -1174,6 +1174,8 @@ pub struct GenericParam {
     /// Plan 101.3: список bound'ов (conjunction). Пустой = unbounded.
     /// Один = `[T Bound]` (D72 legacy). Несколько = `[T A + B]`.
     pub bounds: Vec<TypeRef>,
+    /// Type-parameter references parsed in the bounds of this parameter.
+    pub bound_type_parameters: Vec<String>,
     /// Plan 19 C10 (D88): default-значение generic-параметра.
     /// Используется когда вызывающий код не указал T явно и
     /// inference из аргументов не дал результат. Для `[T = f64]`
@@ -1203,7 +1205,7 @@ impl GenericParam {
 
     /// Helper для legacy кода: если bound не нужен.
     pub fn unbounded(name: String, span: Span) -> Self {
-        Self { origin: GenericOrigin::List, name, bounds: Vec::new(), default: None, span, consume_bound: false, effects_bound: false, forbid: Vec::new() }
+        Self { origin: GenericOrigin::List, name, bounds: Vec::new(), bound_type_parameters: Vec::new(), default: None, span, consume_bound: false, effects_bound: false, forbid: Vec::new() }
     }
 
     /// Plan 101.3 helper: первый bound (legacy single-bound API).

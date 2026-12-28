@@ -2700,6 +2700,7 @@ fn make_serde_method(
             origin: crate::ast::GenericOrigin::List,
             name: generic_name.to_string(),
             bounds: vec![type_ref_named(bound_name)],
+            bound_type_parameters: Vec::new(),
             default: None,
             span: fn_span,
             consume_bound: false,

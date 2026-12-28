@@ -1,0 +1,31 @@
+module standalone.d514_protocol_bound_inferred_operand
+
+type Converter[T] protocol { @convert() -> T }
+type Carrier[T] { item T }
+fn Carrier[T] @convert() -> T => @item
+fn make_carrier[T](item T) -> Carrier[T] => { item }
+
+fn accepts_inline(value gen[Converter[str]]) -> bool => true
+fn accepts_list[S Converter[str]](value S) -> bool => true
+
+type Exchange[A, B] protocol { @exchange(value A) -> B }
+type Echo[T] { item T }
+fn Echo[T] @exchange(value T) -> int => 7
+fn make_echo[T](item T) -> Echo[T] => { item }
+
+fn gen[Exchange[str, R]] @accepts_mixed() -> bool => true
+fn accepts_mixed_input(value gen[Exchange[str, R]]) -> bool => true
+fn accepts_inferred_input(value gen[Exchange[A, B]]) -> bool => true
+fn gen[Exchange[A, B]] @accepts_inferred() -> bool => true
+
+test "inferred operands satisfy fixed, mixed and inferred protocol arguments" {
+    ro word = make_carrier[str]("hello")
+    assert(accepts_inline(word))
+    assert(accepts_list(word))
+    assert(accepts_inline(make_carrier[str]("hello")))
+    assert(accepts_list(make_carrier[str]("hello")))
+    assert(accepts_mixed_input(make_echo[str]("hello")))
+    assert(make_echo[str]("hello").accepts_mixed())
+    assert(make_echo[int](1).accepts_inferred())
+    assert(accepts_inferred_input(make_echo[int](1)))
+}

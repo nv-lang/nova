@@ -2064,6 +2064,7 @@ fn check_module_impl(
     let mut method_witnesses = bound_ctx.method_witnesses.into_inner();
     let mut static_bound_witnesses = bound_ctx.static_bound_witnesses.into_inner();
     let mut pending_bounds = bound_ctx.pending_bounds.into_inner();
+    let early_method_bounds = bound_ctx.early_method_bounds.into_inner();
 
     let mut bound_effect_rows = bound_ctx.bound_effect_rows.into_inner();
 
@@ -2257,7 +2258,8 @@ fn check_module_impl(
     // the ones the check met in use.
     type_check_ctx.check_families(module, &mut errors);
     // Dependent operands and structural overloads need the full call type.
-    pending_bounds.extend(type_check_ctx.selected_method_bounds.take());
+    pending_bounds.extend(type_check_ctx.selected_method_bounds.take().into_iter()
+        .filter(|pending| !early_method_bounds.contains(&(pending.id, pending.callee.span))));
     if !pending_bounds.is_empty() || !peer_bounds.is_empty() {
         let bound_ctx = BoundCtx::build(module, &sig);
         let types = type_check_ctx.resolved_types_buf.borrow();
@@ -22561,9 +22563,11 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
                 // The early bound walk cannot always infer a temporary or
-                // inferred local receiver. Check the concrete protocol arguments
+                // inferred local receiver. Check the protocol arguments
                 // on the selected declaration using the typed receiver.
-                if !blankets.is_empty() && any_compat && blanket_has_concrete_protocol_arguments(f) {
+                if !blankets.is_empty() && any_compat
+                    && blanket_receiver_param(f).is_some_and(has_parameterized_bound)
+                {
                     self.record_selected_method_bounds(f, call_id, span, &subst, args, gs, scope);
                 }
                 if let Ok(bindings) = crate::argbind::bind_call_args(&f.params, args) {
@@ -39954,21 +39958,25 @@ impl<'a> BoundProtocols<'a> {
     }
 }
 
-/// A blanket over a protocol instance with fully specified type arguments.
-fn blanket_has_concrete_protocol_arguments(f: &FnDecl) -> bool {
-    let Some(receiver) = &f.receiver else { return false };
-    let Some(param) = f.generics.iter().find(|p| p.name == receiver.type_name) else {
-        return false;
-    };
+fn blanket_receiver_param(f: &FnDecl) -> Option<&GenericParam> {
+    let recv = f.receiver.as_ref()?;
+    f.generics.iter().find(|p| p.name == recv.type_name)
+}
+
+fn has_parameterized_bound(param: &GenericParam) -> bool {
+    param.bounds.iter().any(|bound| {
+        matches!(bound, TypeRef::Named { generics, .. } if !generics.is_empty())
+    })
+}
+
+/// A blanket with a protocol argument that is constrained by its spelling.
+fn blanket_has_fixed_protocol_arguments(f: &FnDecl) -> bool {
+    let Some(param) = blanket_receiver_param(f) else { return false };
     param.bounds.iter().any(|bound| {
         let TypeRef::Named { generics, .. } = bound else { return false };
-        if generics.is_empty() { return false; }
-        let mut names = HashSet::new();
-        for arg in generics {
-            TypeCheckCtx::collect_named_idents(arg, &mut names);
-        }
-        !names.iter().any(|name| f.generics.iter().any(|p| p.name == *name)
-            || (name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase()))
+        generics.iter().any(|arg| !matches!(arg, TypeRef::Named { path, generics, .. }
+            if generics.is_empty() && path.len() == 1
+                && param.bound_type_parameters.contains(&path[0])))
     })
 }
 
@@ -40070,6 +40078,8 @@ struct BoundCtx<'a, 'sig> {
     gen_method_results: std::cell::RefCell<HashMap<ExprId, ResolvedType>>,
     gen_blankets: HashMap<String, Vec<&'a FnDecl>>,
     pending_bounds: std::cell::RefCell<Vec<PendingBounds<'a>>>,
+    /// Calls whose receiver was available to the early bound walk.
+    early_method_bounds: std::cell::RefCell<HashSet<(crate::ast::ExprId, Span)>>,
     method_arity_errors: std::cell::RefCell<HashMap<crate::ast::ExprId, usize>>,
     trailing_results: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     rejected_trailing_slots: std::cell::RefCell<HashSet<crate::ast::ExprId>>,
@@ -40481,7 +40491,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 }
             }
         }
-        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), rejected_trailing_slots: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
+        BoundCtx { module, bound_effect_rows: Default::default(), gen_method_results: Default::default(), gen_blankets, pending_bounds: Default::default(), early_method_bounds: Default::default(), method_witnesses: Default::default(), static_bound_witnesses: Default::default(), method_arity_errors: Default::default(), trailing_results: Default::default(), rejected_trailing_slots: Default::default(), protocol_specs, effect_decls, sig, sum_variant_names, type_defining_modules, type_method_map, type_sets, impl_protocol_types, value_type_names, type_decls, coerce_output, fn_type_names, current_fn_gs: std::cell::RefCell::new(HashMap::new()), current_recv_ty: std::cell::RefCell::new(None) }
     }
 
     /// Plan 162 Ф.3: returns true iff method_name on type type_name is inherent
@@ -41843,24 +41853,13 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         let mut missing: Vec<_> = callee.generics.iter()
             .filter(|g| !bindings.contains_key(&g.name))
             .map(|g| g.name.clone()).collect();
-        if callee.generics.iter().any(|g| g.origin == GenericOrigin::Receiver) {
-            let mut names = HashSet::new();
-            for bound in callee.generics.iter().flat_map(|g| &g.bounds) {
-                if let TypeRef::Named { generics, .. } = bound {
-                    for arg in generics {
-                        TypeCheckCtx::collect_named_idents(arg, &mut names);
-                    }
-                }
-            }
-            // D30 reserves single uppercase letters for parameters. A
-            // concrete type mentioned in a bound is never inferred here.
-            let mut introduced: Vec<_> = names.into_iter()
-                .filter(|n| n.as_bytes().len() == 1 && n.as_bytes()[0].is_ascii_uppercase())
-                .filter(|n| !bindings.contains_key(n) && !missing.contains(n))
-                .collect();
-            introduced.sort_unstable();
-            missing.extend(introduced);
-        }
+        let mut introduced: Vec<_> = callee.generics.iter()
+            .flat_map(|g| g.bound_type_parameters.iter())
+            .filter(|n| !bindings.contains_key(*n) && !missing.contains(n))
+            .cloned().collect();
+        introduced.sort_unstable();
+        introduced.dedup();
+        missing.extend(introduced);
         missing
     }
 
@@ -42015,10 +42014,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                     let arg_ty = self.bound_operand_type(arg_expr, scope);
                     if let Some(arg_ty) = arg_ty {
                         bindings.insert(t_name, arg_ty);
-                    } else if callee.receiver.is_some() && call.id.is_set() && arg_expr.id.is_set()
-                        && matches!(arg_expr.kind, ExprKind::Call { .. } | ExprKind::Ident(_))
-                        && callee.generics.iter().any(|g| g.name == t_name && g.bounds.iter().any(|b|
-                            matches!(b, TypeRef::Named { generics, .. } if !generics.is_empty())))
+                    } else if call.id.is_set() && arg_expr.id.is_set()
+                        && callee.generics.iter().any(|g| g.name == t_name && has_parameterized_bound(g))
                     {
                         operands.push((&param.ty, arg_expr.id));
                     }
@@ -42286,7 +42283,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             }
         }
         let Some((callee, supplied)) = chosen else { return };
-        if call.id.is_set() && blanket_has_concrete_protocol_arguments(callee) {
+        if call.id.is_set() && blanket_has_fixed_protocol_arguments(callee) {
             // The typed overload pass checks this receiver after selecting
             // the actual declaration, including receivers produced by calls.
             return;
@@ -42307,6 +42304,9 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         }
         if let Some(slice) = tuple_receiver::slice_receiver_subst(callee, peeled) {
             bindings.extend(slice);
+        }
+        if call.id.is_set() && blanket_receiver_param(callee).is_some_and(has_parameterized_bound) {
+            self.early_method_bounds.borrow_mut().insert((call.id, callee.span));
         }
         self.check_generic_bounds_for_call(
             callee, method_name, type_args, args, &supplied, bindings, call, scope, errors,

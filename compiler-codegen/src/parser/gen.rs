@@ -140,6 +140,7 @@ impl Parser {
     }
 
     pub(super) fn gen_input(&mut self, inputs: &mut Inputs) -> Result<(String, Span), Diagnostic> {
+        let first_bound_use = self.type_uses.len();
         let (span, name, bounds) = self.gen_head(false)?;
         let anonymous = name.is_none();
         let name = name.unwrap_or_else(|| Self::anonymous_gen_name(inputs.vars.len(), &bounds));
@@ -150,8 +151,17 @@ impl Parser {
             GenericOrigin::NamedInput
         };
         var.bounds = bounds;
+        var.bound_type_parameters = self.bound_type_parameters_since(first_bound_use);
         inputs.vars.push(var);
         Ok((name, span))
+    }
+
+    pub(super) fn bound_type_parameters_since(&self, first_use: usize) -> Vec<String> {
+        let mut names: Vec<_> = self.type_uses[first_use..].iter()
+            .map(|&(name, _)| char::from(name).to_string()).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     pub(super) fn parse_decl_result(&mut self) -> Result<TypeRef, Diagnostic> {

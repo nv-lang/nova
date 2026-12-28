@@ -1,0 +1,36 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.d514_protocol_bound_inferred_operand_neg
+
+type Converter[T] protocol { @convert() -> T }
+type Carrier[T] { item T }
+fn Carrier[T] @convert() -> T => @item
+fn make_carrier[T](item T) -> Carrier[T] => { item }
+
+fn accepts_inline(value gen[Converter[str]]) -> bool => true
+fn accepts_list[S Converter[str]](value S) -> bool => true
+
+type Exchange[A, B] protocol { @exchange(value A) -> B }
+type Echo[T] { item T }
+fn Echo[T] @exchange(value T) -> int => 7
+fn make_echo[T](item T) -> Echo[T] => { item }
+
+fn gen[Exchange[str, R]] @accepts_mixed() -> bool => true
+fn accepts_mixed_input(value gen[Exchange[str, R]]) -> bool => true
+
+type Reader[T] protocol { mut @read() -> T }
+type ReadOnlyCarrier[T] { item T }
+fn ReadOnlyCarrier[T] @read() -> T => @item
+fn make_readonly[T](item T) -> ReadOnlyCarrier[T] => { item }
+fn gen[Reader[T]] mut @check_mode() -> bool => true
+
+fn main() -> () {
+    ro number = make_carrier[int](1)
+    ro inline_local = accepts_inline(number) // nova:expect E_BOUND_NOT_SATISFIED -- inferred operand yields int
+    ro list_local = accepts_list(number) // nova:expect E_BOUND_NOT_SATISFIED -- inferred operand yields int
+    ro inline_call = accepts_inline(make_carrier[int](1)) // nova:expect E_BOUND_NOT_SATISFIED -- factory yields Carrier[int]
+    ro list_call = accepts_list(make_carrier[int](1)) // nova:expect E_BOUND_NOT_SATISFIED -- factory yields Carrier[int]
+    ro mixed_input = accepts_mixed_input(make_echo[int](1)) // nova:expect E_BOUND_NOT_SATISFIED -- fixed input is str
+    mut readonly_carrier = make_readonly[int](1)
+    ro inferred_mode = readonly_carrier.check_mode() // nova:expect E_BOUND_NOT_SATISFIED -- protocol requires mut
+    ro mixed = make_echo[int](1).accepts_mixed() // nova:expect E_BOUND_NOT_SATISFIED -- fixed input is str
+}
