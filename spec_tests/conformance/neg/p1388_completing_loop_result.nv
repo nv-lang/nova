@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_MISSING_RETURN
+// A completing loop cannot supply the Result on the fallthrough path.
+module neg.p1388_completing_loop_result
+
+fn tail_while(stop bool) -> Result[int, str] {
+    if stop { return Ok(1) }
+    // nova:expect E_MISSING_RETURN -- the loop may run zero times
+    while stop { }
+}
+
+fn tail_loop(stop bool) -> Result[int, str] {
+    if stop { return Ok(1) }
+    // nova:expect E7301 -- a bare break produces unit
+    loop { break }
+}
