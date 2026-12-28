@@ -1,0 +1,13 @@
+// EXPECT_STDOUT generic consume ok
+module standalone.d180_generic_newtype_method_single
+
+type Ticket consume { id int }
+fn Ticket consume @close() -> () { consume @ }
+type Box[T consume] Ticket
+fn Box[T consume] consume @done() -> () { consume @ }
+
+fn main() Io -> () {
+    consume boxed = Box[Ticket](Ticket { id: 1 })
+    boxed.done()
+    println("generic consume ok")
+}

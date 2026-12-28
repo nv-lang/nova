@@ -1,0 +1,16 @@
+// EXPECT_STDOUT generic newtype tag methods ok
+module standalone.d52_generic_newtype_tag_method
+
+type Box[T] int
+type Crate[T] int
+
+fn Box[T] @tag() -> int => 1
+fn Crate[T] @tag() -> int => 3
+
+fn main() Io -> () {
+    ro a Box[int] = Box[int](7)
+    ro b = Crate[str](8)
+    assert(a.tag() == 1)
+    assert(b.tag() == 3)
+    println("generic newtype tag methods ok")
+}

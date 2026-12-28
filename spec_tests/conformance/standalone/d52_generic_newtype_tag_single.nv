@@ -1,0 +1,10 @@
+// EXPECT_STDOUT 1
+module standalone.d52_generic_newtype_tag_single
+
+type Box[T] int
+fn Box[T] @tag() -> int => 1
+
+fn main() Io -> () {
+    ro a Box[int] = Box[int](7)
+    println(a.tag())
+}

@@ -21904,6 +21904,18 @@ impl<'a> TypeCheckCtx<'a> {
                 _ => break,
             }
         }
+        // A transparent alias can hide the nominal generic newtype from
+        // codegen, whose C receiver has the representation of the inner type.
+        if let TypeRef::Named { path, generics, span: ty_span } = rt {
+            if obj.id.is_set() && !generics.is_empty()
+                && self.select_type_decl_at(path, *ty_span)
+                    .is_some_and(|decl| matches!(decl.kind, TypeDeclKind::Newtype(_)))
+            {
+                self.resolved_types_buf.borrow_mut().insert(
+                    obj.id, Self::mark_type_params(ResolvedType::from_type_ref(rt), gs),
+                );
+            }
+        }
         // Record the chosen declaration for codegen, including overloads
         // and aliases. A visibility-only check leaves name-based dispatch
         // free to pick an unrelated method with the same spelling.

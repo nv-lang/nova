@@ -1,0 +1,38 @@
+// EXPECT_STDOUT generic newtype methods ok
+module standalone.d180_generic_newtype_method
+
+type EarlyTicket consume { id int }
+type EarlyBox[T consume] EarlyTicket
+fn EarlyBox[T consume] consume @done() -> int {
+    consume @
+    return 11
+}
+fn EarlyTicket consume @done() -> int {
+    consume @
+    return 12
+}
+
+type LateTicket consume { id int }
+type LateBox[T consume] LateTicket
+fn LateTicket consume @done() -> int {
+    consume @
+    return 21
+}
+fn LateBox[T consume] consume @done() -> int {
+    consume @
+    return 22
+}
+type LateAlias alias LateBox[LateTicket]
+
+fn main() Io -> () {
+    consume early = EarlyBox[EarlyTicket](EarlyTicket { id: 1 })
+    assert(early.done() == 11)
+    consume early_ticket = EarlyTicket { id: 2 }
+    assert(early_ticket.done() == 12)
+
+    consume late_ticket = LateTicket { id: 3 }
+    assert(late_ticket.done() == 21)
+    consume late LateAlias = LateBox[LateTicket](LateTicket { id: 4 })
+    assert(late.done() == 22)
+    println("generic newtype methods ok")
+}

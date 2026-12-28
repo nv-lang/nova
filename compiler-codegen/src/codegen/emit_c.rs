@@ -4878,7 +4878,8 @@ impl CEmitter {
     /// leaves those unchanged); `.or_insert` so a pre-existing `Self` binding wins.
     fn debt_bind_self_for_mono_recv(&mut self, recv_type: &str) {
         if recv_type.contains("____") {
-            let self_c = self.value_aware_generic_c_type(&format!("Nova_{}*", recv_type));
+            let self_c = self.generic_newtype_receiver_storage(recv_type)
+                .unwrap_or_else(|| self.value_aware_generic_c_type(&format!("Nova_{}*", recv_type)));
             self.current_type_subst.entry("Self".to_string()).or_insert_with(|| Self::lift_c_name(self_c));
         }
     }
@@ -22766,6 +22767,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// #1598: `forced_ptr` -- the receiver stays a pointer although not `mut @`
     /// (`-> @`, `consume @`; see `value_abi::recv_forced_ptr_decl`).
     fn receiver_c_type_for(&self, type_name: &str, recv_mutable: bool, forced_ptr: bool) -> String {
+        if let Some(storage) = self.generic_newtype_receiver_storage(type_name) {
+            let by_ref = (Self::is_value_struct_val(&storage)
+                && !self.recv_by_copy(&storage, recv_mutable || forced_ptr))
+                || (Self::is_primitive_mut_recv_base(&storage) && recv_mutable);
+            return if by_ref { format!("{storage}*") } else { storage };
+        }
         match type_name {
             // Plan 172.1-K1 (int-de-collapse): a primitive receiver lowers through the SINGLE
             // scalar source `primitive_name_to_c` — the SAME leaf `resolved_type_to_c` uses
@@ -48243,6 +48250,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // `.try_into()` are now ordinary method names, resolved below
                 // exactly like any other user-defined method call.
 
+                let nominal_newtype = self.generic_newtype_method_receiver(obj);
+
                 // 5. User-defined method call: `obj.method(args)` → `Nova_T_method_name(obj, args)`
                 //    or static: `TypeName.method(args)` → `Nova_T_static_name(args)`
                 //    Detect by checking method_receivers map populated at module-scan time.
@@ -48288,7 +48297,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             None
                         }
                     };
-                    if let Some(rt) = recv_type_name {
+                    if let Some(rt) = recv_type_name.filter(|_| nominal_newtype.is_none()) {
                         // №2610/D483, channel-first (U.4.3 c2.2 precedent): the
                         // checker resolved THIS call site and recorded the chosen
                         // FnDecl span in `resolved_callees`. The C receiver type
@@ -49258,6 +49267,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             nova_recv_vec_cast = Some(format!("{}*", vec_mangled));
                             rt_trimmed = format!("Vec____{}", elem);
                         }
+                    }
+                    if let Some(nominal) = nominal_newtype {
+                        rt_trimmed = nominal;
+                        nova_recv_vec_cast = None;
                     }
                     // generic_type_instance_info keys have "Nova_" prefix; rt_trimmed doesn't.
                     let instance_opt: Option<(String, Vec<crate::types::ResolvedType>)> =
@@ -64616,6 +64629,48 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// None = «ресивер не типизирован здесь» (модульный namespace `runtime.init`,
     /// pre-pass до регистрации локала) → side-channel неприменим, БЕЗ захода в
     /// P67-LEGACY Ident-пробу. Не-Ident формы — обычный infer (как раньше).
+    fn generic_newtype_receiver_storage(&self, receiver: &str) -> Option<String> {
+        let instances = self.generic_type_instance_info.borrow();
+        let (base, _) = instances.get(&format!("Nova_{receiver}"))?;
+        let decl = self.generic_template(base)?;
+        if matches!(decl.kind, crate::ast::TypeDeclKind::Newtype(_))
+            && !Self::debt_is_runtime_backed_newtype(&decl.name)
+        {
+            return self.type_aliases.get(base).cloned();
+        }
+        None
+    }
+
+    // A phantom generic newtype shares its inner C layout, but its methods
+    // belong to the nominal specialization selected by the checker.
+    fn generic_newtype_method_receiver(&self, obj: &Expr) -> Option<String> {
+        use crate::types::ResolvedType;
+        let ResolvedType::Named { name, module, args } = self.resolved_types.get(&obj.id)? else {
+            return None;
+        };
+        if args.is_empty() {
+            return None;
+        }
+        let base = if !module.is_empty() && self.generic_colliding_names.contains(name) {
+            Self::lp_type_base(module, name)
+        } else {
+            name.clone()
+        };
+        let base = self.generic_key(&base)?;
+        let decl = self.generic_type_templates.get(&base)?;
+        if !matches!(decl.kind, crate::ast::TypeDeclKind::Newtype(_))
+            || Self::debt_is_runtime_backed_newtype(&decl.name)
+        {
+            return None;
+        }
+        let lowered = args.iter().map(|arg| self.resolved_type_to_c(arg))
+            .collect::<Result<Vec<_>, _>>().ok()?;
+        let symbol = self.compute_generic_type_c_name(&base, &lowered);
+        self.generic_type_instance_info.borrow_mut().entry(symbol.clone())
+            .or_insert_with(|| (base, Self::args_lift(&lowered)));
+        Some(Self::debt_strip_nova_prefix(&symbol).to_owned())
+    }
+
     fn recv_c_type_materialized(&self, obj: &Expr) -> Option<String> {
         match &obj.kind {
             // U.1.3b Gap A: explicit `self` — ресивер (C-параметр nova_self).
@@ -65181,22 +65236,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             }
                             ExprKind::Member { obj, name } => {
                                 // Static (obj=Ident("T")) or instance.
-                                match &obj.kind {
-                                    ExprKind::Ident(n) if n == "Self" => {
+                                match (self.generic_newtype_method_receiver(obj), &obj.kind) {
+                                    (Some(nominal), _) => {
+                                        Some((nominal, name.clone(), true, self.is_obj_mutable(obj)))
+                                    }
+                                    (None, ExprKind::Ident(n)) if n == "Self" => {
                                         if let Some(r) = &self.current_receiver_type {
                                             Some((r.clone(), name.clone(), false, false))
                                         } else {
                                             None
                                         }
                                     }
-                                    ExprKind::Ident(n) if self.method_overload_types.contains(n) => {
+                                    (None, ExprKind::Ident(n)) if self.method_overload_types.contains(n) => {
                                         Some((n.clone(), name.clone(), false, false))
                                     }
                                     // [M-172.1-d174] phase-safe: Ident-ресивер без
                                     // материализованного типа (модульный namespace
                                     // `runtime.init(2)`) → method-overload lookup
                                     // неприменим; name-keyed specials дальше отработают.
-                                    ExprKind::Ident(_)
+                                    (None, ExprKind::Ident(_))
                                         if self.recv_c_type_materialized(obj).is_none() =>
                                     {
                                         None
@@ -65396,9 +65454,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             // the concrete instance ("Stack____nova_str"). Look up return type
                             // from generic_type_methods + template substitution.
                             {
-                                let info = self.generic_type_instance_info.borrow();
-                                let instance_opt = info.get(&format!("Nova_{}", rt)).cloned();
-                                drop(info);
+                                let instance_opt = self.generic_type_instance_info.borrow()
+                                    .get(&format!("Nova_{rt}")).cloned();
                                 if let Some((base_name, type_args_rt)) = instance_opt {
                                     self.icr_trace("B07_generic_type_instance_method");
                                     // A1‴: registry args carry `ResolvedType` — lower once to C-names for this block.
