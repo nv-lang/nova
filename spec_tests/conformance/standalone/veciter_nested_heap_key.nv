@@ -1,0 +1,14 @@
+// EXPECT_STDOUT heap key: va
+module spec_tests.conformance.standalone.veciter_nested_heap_key
+import std.collections.hash_map.{HashMap}
+
+#impl(Equal + Hash)
+type Key { name str, number int }
+
+fn main() Io -> () {
+    mut values = HashMap[Key, str].new()
+    values.insert(Key { name: "one", number: 1 }, "va")
+    ro value = values.get(Key { name: "one", number: 1 }).unwrap()
+    assert(value == "va")
+    println("heap key: va")
+}

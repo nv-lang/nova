@@ -64548,6 +64548,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// reference an undefined struct); the concrete instance is produced at the
     /// monomorphized call-site instead.
     fn debt_mangled_has_nested_placeholder(&self, mangled: &str) -> bool {
+        // A registered instance preserves argument boundaries and separates
+        // each argument's pointers from those of the containing instance.
+        if let Some(short) = Self::debt_struct_name_from_c_type(mangled) {
+            let args = self.generic_type_instance_info.borrow()
+                .get(&format!("Nova_{short}")).map(|(_, args)| args.clone());
+            if let Some(args) = args {
+                return args.iter().any(|arg| {
+                    let c = self.arg_c(arg);
+                    let c = c.trim_end_matches('*').trim();
+                    c.len() < mangled.len() && self.debt_mangled_has_nested_placeholder(c)
+                });
+            }
+        }
         // Walk each `Nova_`-prefixed segment. Segments are delimited by the
         // mangle separators (`_` runs); a type-param token is a short bare
         // identifier (no further `____` nesting) that is unknown to every
@@ -70206,6 +70219,34 @@ mod c_literal_tests {
         assert!(!generated.as_bytes().contains(&0));
         assert!(generated.contains(&format!(r#"{symbol}_buf[] = "a\0007b";"#)));
         assert!(generated.contains(".len = 4"));
+    }
+}
+
+#[cfg(test)]
+mod nested_generic_placeholder_tests {
+    use super::CEmitter;
+
+    #[test]
+    fn registered_arguments_distinguish_heap_leaves_from_type_parameters() {
+        // A debug CEmitter exceeds the default Rust test thread stack.
+        std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
+            let mut emitter = CEmitter::new();
+            emitter.record_schemas.insert("Card".into(), Default::default());
+            let candidate = |leaf: &str| {
+                let vec = format!("Nova_Vec____{leaf}_p");
+                let pair = format!("Nova_Pair____{vec}_p__nova_int");
+                emitter.generic_type_instance_info.borrow_mut().insert(
+                    vec.clone(), ("Vec".into(), CEmitter::args_lift(&[format!("{leaf}*")])),
+                );
+                emitter.generic_type_instance_info.borrow_mut().insert(
+                    pair.clone(), ("Pair".into(), CEmitter::args_lift(&[format!("{vec}*"), "nova_int".into()])),
+                );
+                pair
+            };
+
+            assert!(!emitter.debt_mangled_has_nested_placeholder(&candidate("Nova_Card")));
+            assert!(emitter.debt_mangled_has_nested_placeholder(&candidate("Nova_T")));
+        }).unwrap().join().unwrap();
     }
 }
 

@@ -1,0 +1,18 @@
+// EXPECT_STDOUT nested cursor: 23
+module spec_tests.conformance.standalone.veciter_nested_heap_cursor
+
+import std.collections.vec.{Vec}
+
+type Cell { mut n int }
+type Layer[T] { item T }
+
+fn main() Io -> () {
+    mut items = Vec[Layer[Layer[Cell]]].new()
+    ro inner Layer[Cell] = { item: Cell { n: 23 } }
+    ro outer Layer[Layer[Cell]] = { item: inner }
+    items.push(outer)
+    mut cursor = items.iter()
+    ro layer = cursor.next().unwrap()
+    assert(layer.item.item.n == 23)
+    println("nested cursor: 23")
+}

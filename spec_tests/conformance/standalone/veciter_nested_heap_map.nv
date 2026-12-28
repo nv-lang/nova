@@ -1,0 +1,15 @@
+// EXPECT_STDOUT nested map: 17
+module spec_tests.conformance.standalone.veciter_nested_heap_map
+
+import std.collections.hash_map.{HashMap}
+
+type Card { mut n int }
+
+fn main() Io -> () {
+    mut values = HashMap[int, []Card].new()
+    values.insert(0, [Card { n: 17 }])
+    assert(values.len() == 1)
+    ro cards = values.get(0).unwrap()
+    assert(cards[0].n == 17)
+    println("nested map: 17")
+}
