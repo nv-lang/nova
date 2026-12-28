@@ -35,6 +35,7 @@
 #include <signal.h>
 #include <errno.h>
 #ifdef _WIN32
+#  include "eventloop.h"
 #  include <windows.h>
 #  include <tlhelp32.h>
 #  include <winternl.h>
@@ -842,7 +843,7 @@ static int _pty_open_pipe(NovaProcPipe*, uv_file);
 
 static VOID CALLBACK _pc_group_ready(PVOID arg, BOOLEAN expired) {
     (void)expired;
-    uv_async_send((uv_async_t*)arg);
+    (void)nova_wake_signal((uv_async_t*)arg);
 }
 
 static void _pc_group_exit(uv_async_t* notify) {
