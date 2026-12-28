@@ -397,6 +397,20 @@ impl CEmitter {
     /// only a package root can consume one leading segment. A suffix alone
     /// does not establish that the receiver belongs to that package.
     pub(super) fn qualified_generic_key(&self, module: &[String], name: &str) -> Option<String> {
+        if let [prefix] = module {
+            if let Some(paths) = self.ref_file()
+                .and_then(|file| self.generic_import_namespaces.get(&file))
+                .and_then(|imports| imports.get(prefix))
+            {
+                let mut keys = paths.iter().filter_map(|path| self.generic_key_for_module(path, name));
+                let key = keys.next()?;
+                return keys.all(|other| other == key).then_some(key);
+            }
+        }
+        self.generic_key_for_module(module, name)
+    }
+
+    fn generic_key_for_module(&self, module: &[String], name: &str) -> Option<String> {
         let exact = Self::lp_type_base(module, name);
         if self.generic_type_templates.contains_key(&exact) {
             return Some(exact);

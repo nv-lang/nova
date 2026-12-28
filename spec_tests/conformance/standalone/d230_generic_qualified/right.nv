@@ -1,0 +1,3 @@
+module d230_generic_qualified.right
+export type Card[T Clone] { mut n T }
+export fn make(n int) -> Card[int] => { n }

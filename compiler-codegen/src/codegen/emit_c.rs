@@ -1117,6 +1117,8 @@ pub struct CEmitter {
     /// GENERIC template. Their template tables are keyed by identity
     /// (`type_identity.rs`), not by the simple name.
     generic_colliding_names: HashSet<String>,
+    // Whole-module imports, scoped to the file that wrote the qualifier.
+    generic_import_namespaces: HashMap<crate::diag::FileId, HashMap<String, Vec<Vec<String>>>>,
     /// Loaded std files, including installations without a package manifest.
     generic_std_files: HashSet<crate::diag::FileId>,
     /// Registry 221.1 (plan 279 P27): the names a NEWTYPE or ALIAS over a fn
@@ -3196,6 +3198,7 @@ impl CEmitter {
             sum_schemas: HashMap::new(),
             colliding_type_names: HashSet::new(),
             generic_colliding_names: HashSet::new(),
+            generic_import_namespaces: HashMap::new(),
             generic_std_files: HashSet::new(),
             fn_shaped_colliding_names: HashSet::new(),
             type_ref_span_modules: HashMap::new(),
@@ -7073,6 +7076,15 @@ impl CEmitter {
             // distinct modules (the entire existing corpus).
             for pf in &module.peer_files {
                 self.emit_file_module.insert(pf.file_id, effective_modpath(pf));
+                for import in pf.imports.iter().filter(|import| import.items.is_none()) {
+                    if let Some(prefix) = import.alias.as_ref().or_else(|| import.path.last()) {
+                        let paths = self.generic_import_namespaces.entry(pf.file_id)
+                            .or_default().entry(prefix.clone()).or_default();
+                        if !paths.contains(&import.path) {
+                            paths.push(import.path.clone());
+                        }
+                    }
+                }
             }
             // name → set of DEFINING modules (distinct module paths declaring a
             // non-generic type of that simple name).

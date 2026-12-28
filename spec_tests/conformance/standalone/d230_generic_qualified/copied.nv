@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 1 9 2 8
+module d230_generic_qualified.copied
+import d230_generic_qualified.right_clone as rhs
+import d230_generic_qualified.left_clone as lhs
+
+#impl(Clone)
+type Holder { mut a lhs.Card[int], mut b rhs.Card[int] }
+
+fn main() Io -> () {
+    ro original = Holder { a: lhs.make(1), b: rhs.make(2) }
+    mut copy = original.clone()
+    copy.a.n = 9
+    copy.b.n = 8
+    print("${original.a.n} ${copy.a.n} ${original.b.n} ${copy.b.n}")
+}
