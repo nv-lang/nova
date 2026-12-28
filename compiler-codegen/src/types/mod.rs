@@ -11117,6 +11117,11 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     fn f1_check_fn(&self, fd: &FnDecl, errors: &mut Vec<Diagnostic>) {
+        // A D529 template binds a static pack, not a local of its element
+        // type. Its specialized body is checked after pack loops are expanded.
+        if self.discover_static_packs && fd.params.last().is_some_and(|p| p.is_static_pack) {
+            return;
+        }
         // W6 (№705): тело функции целиком лежит в одном файле — входим в него
         // на время проверки, чтобы разрешение одноимённых типов ниже
         // шло по импортам ИМЕННО этого файла. Страж снимает его на

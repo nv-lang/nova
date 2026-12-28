@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 12
+module standalone.pos_d529_callable_pack_iteration
+
+type Handler[E effects] fn(int) E -> int
+fn first(x int) -> int => x + 1
+fn second(x int) -> int => x + 2
+
+fn unused(funcs ...Handler[E]) {
+    for f in funcs { ro _ = f }
+}
+
+fn total(funcs ...Handler[E]) -> int {
+    mut total = 0
+    for (index, f) in funcs { total += f(index) }
+    {
+        ro funcs = [8]
+        for x in funcs { total += x }
+    }
+    total
+}
+
+fn main() Io -> () => println(total(first, second))

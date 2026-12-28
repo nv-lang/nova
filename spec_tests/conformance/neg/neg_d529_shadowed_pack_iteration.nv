@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FOR_SOURCE_NOT_ITERABLE
+module neg.neg_d529_shadowed_pack_iteration
+
+fn verify(funcs ...int) {
+    for f in funcs { ro _ = f }
+    {
+        ro funcs = 1
+        // nova:expect E_FOR_SOURCE_NOT_ITERABLE -- The shadowing local is a runtime value.
+        for f in funcs { ro _ = f }
+    }
+}
+
+fn main() -> () => verify(1)
