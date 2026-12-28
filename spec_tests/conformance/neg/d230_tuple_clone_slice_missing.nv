@@ -6,5 +6,6 @@ fn D230Decoy @clone() -> D230Decoy => { @n }
 
 fn main() -> () {
     ro input [](str, str) = [("left", "right")]
-    ro _ = input.clone() // nova:expect E_BOUND_NOT_SATISFIED
+    // nova:expect E_BOUND_NOT_SATISFIED -- the element lacks a matching Clone implementation
+    ro _ = input.clone()
 }

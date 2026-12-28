@@ -16,13 +16,20 @@ fn produce() -> Option[int] => Some(7)
 fn change(mut value Option[int]) -> () { value = Some(8) }
 
 fn invalid_calls(mut worker Worker) -> () {
-    change(produce()) // nova:expect E_MUT_ARG_NOT_MUTABLE
-    clear(make_payload()) // nova:expect E_MUT_ARG_NOT_MUTABLE
-    clear(Some(Payload { value: 2 })) // nova:expect E_MUT_ARG_NOT_MUTABLE
-    clear(None) // nova:expect E_MUT_ARG_NOT_MUTABLE
-    clear_alias(make_payload()) // nova:expect E_MUT_ARG_NOT_MUTABLE
-    clear_wrapper(Wrapped(make_payload())) // nova:expect E_MUT_ARG_NOT_MUTABLE
-    worker.clear(make_payload()) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- in-out requires a writable place
+    change(produce())
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- in-out requires a writable place
+    clear(make_payload())
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- in-out requires a writable place
+    clear(Some(Payload { value: 2 }))
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- in-out requires a writable place
+    clear(None)
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- in-out requires a writable place
+    clear_alias(make_payload())
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- in-out requires a writable place
+    clear_wrapper(Wrapped(make_payload()))
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- in-out requires a writable place
+    worker.clear(make_payload())
 }
 
 fn choose(mut value Option[int], mode bool) -> () { value = None }
@@ -31,6 +38,8 @@ fn Worker @choose(mut value Option[int], mode bool) -> () { value = None }
 fn Worker @choose(mut value Option[int], mode str) -> () { value = None }
 
 fn invalid_overloaded_calls(mut worker Worker) -> () {
-    choose(produce(), true) // nova:expect E_MUT_ARG_NOT_MUTABLE
-    worker.choose(produce(), true) // nova:expect E_MUT_ARG_NOT_MUTABLE
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- in-out requires a writable place
+    choose(produce(), true)
+    // nova:expect E_MUT_ARG_NOT_MUTABLE -- in-out requires a writable place
+    worker.choose(produce(), true)
 }

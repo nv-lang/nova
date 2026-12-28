@@ -6,5 +6,6 @@ type BatchState[T] enum Pending | Finished(T) | Unknown
 
 fn main() -> () {
     mut state BatchState[str] = Pending
-    state = Unknown // nova:expect E_AMBIGUOUS_VARIANT
+    // nova:expect E_AMBIGUOUS_VARIANT -- assignment cannot disambiguate the variant
+    state = Unknown
 }

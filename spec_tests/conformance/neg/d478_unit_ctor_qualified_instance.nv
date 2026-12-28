@@ -6,5 +6,6 @@ type BatchState[T] enum Pending | Finished(T) | Unknown
 
 fn main() -> () {
     mut state BatchState[str] = Pending
-    state = BatchState[int].Unknown // nova:expect E7301
+    // nova:expect E7301 -- the constructor has a different specialization
+    state = BatchState[int].Unknown
 }

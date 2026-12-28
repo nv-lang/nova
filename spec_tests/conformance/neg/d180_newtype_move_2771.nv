@@ -11,18 +11,21 @@ fn GenericBox2771[T consume] consume @done() -> () { consume @ }
 
 fn alias_binding() -> () {
     consume boxed = Box2771(Ticket2771 { id: 1 })
-    ro view = boxed // nova:expect E_VIEW_BINDING_FORBIDDEN
+    // nova:expect E_VIEW_BINDING_FORBIDDEN -- a view cannot bind this resource
+    ro view = boxed
     view.done()
 }
 
 fn repeated() -> () {
     consume boxed AliasBox2771 = Box2771(Ticket2771 { id: 1 })
     boxed.done()
-    boxed.done() // nova:expect D131
+    // nova:expect D131 -- ownership has already moved
+    boxed.done()
 }
 
 fn repeated_generic() -> () {
     consume boxed = GenericBox2771[Ticket2771](Ticket2771 { id: 1 })
     boxed.done()
-    boxed.done() // nova:expect D131
+    // nova:expect D131 -- ownership has already moved
+    boxed.done()
 }

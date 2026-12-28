@@ -6,6 +6,9 @@ import right.{Status as RightStatus}
 
 type ForeignAlias alias RightStatus
 
-fn foreign(x LeftStatus) -> bool => x is RightStatus.Shared // nova:expect E_IS_SUM_VARIANT
-fn foreign_alias(x LeftStatus) -> bool => x is ForeignAlias.Shared // nova:expect E_IS_SUM_VARIANT
-fn reversed(x RightStatus) -> bool => x is LeftStatus.Shared // nova:expect E_IS_SUM_VARIANT
+// nova:expect E_IS_SUM_VARIANT -- the variant must belong to the operand sum
+fn foreign(x LeftStatus) -> bool => x is RightStatus.Shared
+// nova:expect E_IS_SUM_VARIANT -- the variant must belong to the operand sum
+fn foreign_alias(x LeftStatus) -> bool => x is ForeignAlias.Shared
+// nova:expect E_IS_SUM_VARIANT -- the variant must belong to the operand sum
+fn reversed(x RightStatus) -> bool => x is LeftStatus.Shared

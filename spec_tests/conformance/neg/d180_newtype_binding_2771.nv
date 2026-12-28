@@ -10,42 +10,50 @@ fn GenericBox2771[T consume] consume @done() -> () { consume @ }
 type AliasBox2771 alias Box2771
 
 fn inferred() -> () {
-    ro boxed = Box2771(Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    // nova:expect E_CONSUME_KEYWORD_MISSING -- linear wrappers require consume
+    ro boxed = Box2771(Ticket2771 { id: 1 })
     boxed.done()
 }
 
 fn mutable_binding() -> () {
-    mut boxed = Box2771(Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    // nova:expect E_CONSUME_KEYWORD_MISSING -- linear wrappers require consume
+    mut boxed = Box2771(Ticket2771 { id: 1 })
     boxed.done()
 }
 
 fn generic_inferred() -> () {
-    ro boxed = GenericBox2771[Ticket2771](Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    // nova:expect E_CONSUME_KEYWORD_MISSING -- linear wrappers require consume
+    ro boxed = GenericBox2771[Ticket2771](Ticket2771 { id: 1 })
     boxed.done()
 }
 
 fn annotated() -> () {
-    ro boxed Box2771 = Box2771(Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    // nova:expect E_CONSUME_KEYWORD_MISSING -- linear wrappers require consume
+    ro boxed Box2771 = Box2771(Ticket2771 { id: 1 })
     boxed.done()
 }
 
 fn generic_annotated() -> () {
-    ro boxed GenericBox2771[Ticket2771] = GenericBox2771[Ticket2771](Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    // nova:expect E_CONSUME_KEYWORD_MISSING -- linear wrappers require consume
+    ro boxed GenericBox2771[Ticket2771] = GenericBox2771[Ticket2771](Ticket2771 { id: 1 })
     boxed.done()
 }
 
 fn alias_annotation() -> () {
-    ro boxed AliasBox2771 = Box2771(Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    // nova:expect E_CONSUME_KEYWORD_MISSING -- linear wrappers require consume
+    ro boxed AliasBox2771 = Box2771(Ticket2771 { id: 1 })
     boxed.done()
 }
 
 fn inferred_alias() -> () {
-    ro boxed = AliasBox2771(Ticket2771 { id: 1 }) // nova:expect E_CONSUME_KEYWORD_MISSING
+    // nova:expect E_CONSUME_KEYWORD_MISSING -- linear wrappers require consume
+    ro boxed = AliasBox2771(Ticket2771 { id: 1 })
     boxed.done()
 }
 
 fn direct() -> () {
-    ro ticket = Ticket2771 { id: 1 } // nova:expect E_CONSUME_KEYWORD_MISSING
+    // nova:expect E_CONSUME_KEYWORD_MISSING -- linear wrappers require consume
+    ro ticket = Ticket2771 { id: 1 }
     ticket.close()
 }
 

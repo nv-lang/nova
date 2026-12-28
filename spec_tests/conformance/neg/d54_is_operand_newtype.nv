@@ -7,6 +7,9 @@ type CountAgain CountAlias
 type Data { value int }
 type WrappedData Data
 
-fn scalar(x Count) -> bool => x is int // nova:expect E_IS_NON_ANY
-fn nested(x CountAgain) -> bool => x is int // nova:expect E_IS_NON_ANY
-fn record(x WrappedData) -> bool => x is Data // nova:expect E_IS_NON_ANY
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn scalar(x Count) -> bool => x is int
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn nested(x CountAgain) -> bool => x is int
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn record(x WrappedData) -> bool => x is Data

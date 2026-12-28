@@ -6,5 +6,6 @@ import ./wire.{make_wire}
 type D180Parcel { local_code int }
 
 fn main() -> () {
-    ro wire = make_wire() // nova:expect E_CONSUME_KEYWORD_MISSING -- the factory returns the imported nominal type
+    // nova:expect E_CONSUME_KEYWORD_MISSING -- the factory returns the imported nominal type
+    ro wire = make_wire()
 }

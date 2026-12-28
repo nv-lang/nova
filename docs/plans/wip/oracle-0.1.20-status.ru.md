@@ -694,3 +694,4 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 - [x] Сборка Cargo завершена. На Selectel после приёмки прежних серий три потока освободили 10 485 899 264 байта. Сохранены bundle, пробы и журналы.
 - [ ] В незавершённом Dev на e4c67c149 пять отказов. Два относятся к №2807, ещё три к slice_join_no_registration_neg, cancel_child_io_fs_waits_leave_body и №2808. Полная приёмка остаётся открытой.
 - [x] №2808. На Windows адресный прогон Clang прошёл 3/3 в Dev и 3/3 в Release Full LTO. Проверены исходная блокировка, прямой возврат захвата и удержание после синхронного вызова. Требуется повтор на Selectel.
+- [x] В 22 новых отрицательных фикстурах перенесены 54 метки nova:expect на самостоятельные строки с причиной. Windows strict Dev и Release по 22/22. В контрольной копии неверный код E_IS_NON_ANY вместо E_IS_VARIANT_BINDING дал NEG-WRONG-LINE на строке 7.

@@ -1,6 +1,9 @@
 // EXPECT_COMPILE_ERROR E_IS_SUM_VARIANT
 module neg.d54_is_foreign_variant
 
-fn foreign(x Option[int]) -> bool => x is Result.Ok // nova:expect E_IS_SUM_VARIANT
-fn missing(x Option[int]) -> bool => x is Ok // nova:expect E_IS_SUM_VARIANT
-fn unknown_owner(x Option[int]) -> bool => x is Missing.Some // nova:expect E_IS_SUM_VARIANT
+// nova:expect E_IS_SUM_VARIANT -- the variant must belong to the operand sum
+fn foreign(x Option[int]) -> bool => x is Result.Ok
+// nova:expect E_IS_SUM_VARIANT -- the variant must belong to the operand sum
+fn missing(x Option[int]) -> bool => x is Ok
+// nova:expect E_IS_SUM_VARIANT -- the variant must belong to the operand sum
+fn unknown_owner(x Option[int]) -> bool => x is Missing.Some

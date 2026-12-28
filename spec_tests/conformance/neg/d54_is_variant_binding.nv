@@ -3,5 +3,6 @@ module neg.d54_is_variant_binding
 
 fn main() Io -> () {
     ro r Result[int, str] = Ok(3)
-    if r is Ok(n) { println("${n}") } // nova:expect E_IS_VARIANT_BINDING
+    // nova:expect E_IS_VARIANT_BINDING -- is cannot bind a payload
+    if r is Ok(n) { println("${n}") }
 }

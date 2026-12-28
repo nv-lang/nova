@@ -3,8 +3,13 @@ module neg.d54_is_operand_structural
 
 type IntSlice alias []int
 
-fn slice(x []int) -> bool => x is int // nova:expect E_IS_NON_ANY
-fn tuple(x (int, str)) -> bool => x is int // nova:expect E_IS_NON_ANY
-fn pointer(x *int) -> bool => x is int // nova:expect E_IS_NON_ANY
-fn pointer_to_sum(x *Option[int]) -> bool => x is Some // nova:expect E_IS_NON_ANY
-fn alias_slice(x IntSlice) -> bool => x is int // nova:expect E_IS_NON_ANY
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn slice(x []int) -> bool => x is int
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn tuple(x (int, str)) -> bool => x is int
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn pointer(x *int) -> bool => x is int
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn pointer_to_sum(x *Option[int]) -> bool => x is Some
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn alias_slice(x IntSlice) -> bool => x is int

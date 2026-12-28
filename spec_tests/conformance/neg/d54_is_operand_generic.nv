@@ -3,9 +3,12 @@ module neg.d54_is_operand_generic
 
 type IsIdentity1067[V] alias V
 
-fn invalid[T](x T) -> bool => x is int // nova:expect E_IS_NON_ANY
-fn invalid_sum_name[T](x T) -> bool => x is Option // nova:expect E_IS_NON_ANY
-fn invalid_alias[T](x IsIdentity1067[T]) -> bool => x is int // nova:expect E_IS_NON_ANY
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn invalid[T](x T) -> bool => x is int
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn invalid_sum_name[T](x T) -> bool => x is Option
+// nova:expect E_IS_NON_ANY -- the operand is neither any nor a sum
+fn invalid_alias[T](x IsIdentity1067[T]) -> bool => x is int
 fn main() -> () {
     ro _ = invalid(1)
     ro _ = invalid_sum_name(1)

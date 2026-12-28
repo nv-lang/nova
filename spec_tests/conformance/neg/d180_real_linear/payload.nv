@@ -7,7 +7,8 @@ type D180Parcel { local_code int }
 
 fn main() -> () {
     match make_result() {
-        Ok(parcel) => assert(parcel.id == 20) // nova:expect E_CONSUME_PATTERN_REQUIRED -- the payload is the imported linear type
+        // nova:expect E_CONSUME_PATTERN_REQUIRED -- the payload is the imported linear type
+        Ok(parcel) => assert(parcel.id == 20)
         Err(_) => assert(false)
     }
 }

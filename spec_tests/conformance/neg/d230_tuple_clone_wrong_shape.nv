@@ -9,5 +9,6 @@ fn (str, str) @clone() -> (str, str) => (@0, @1)
 
 fn main() -> () {
     ro input = Vec[(int, int)].of((1, 2))
-    ro _ = input.clone() // nova:expect E_BOUND_NOT_SATISFIED
+    // nova:expect E_BOUND_NOT_SATISFIED -- the element lacks a matching Clone implementation
+    ro _ = input.clone()
 }

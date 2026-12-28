@@ -7,10 +7,12 @@ type Box2771 Ticket2771
 fn Box2771 consume @done() -> () { consume @ }
 type Silent2771 Ticket2771
 
-fn missing_call() -> () { // nova:expect D133-not-consumed
+// nova:expect D133-not-consumed -- the binding still owns its resource
+fn missing_call() -> () {
     consume boxed = Box2771(Ticket2771 { id: 1 })
 }
 
-fn no_consume_method() -> () { // nova:expect D133-not-consumed
+// nova:expect D133-not-consumed -- the binding still owns its resource
+fn no_consume_method() -> () {
     consume boxed = Silent2771(Ticket2771 { id: 1 })
 }
