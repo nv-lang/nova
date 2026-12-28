@@ -1,7 +1,7 @@
 # Machine: CarinaArchitecture
 
 - machine: CarinaArchitecture
-- revision: 4
+- revision: 5
 - alula_version: 0.35
 - language: en
 
@@ -46,12 +46,14 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 | expected != actual | notice = "База измерения изменилась." | RevisionMismatch |
 | recovered == 2 | attempt = 2<br>status = 10 | Checked |
 | recovered == 3 | attempt = 2<br>status = 16 | ScopeResult |
+| recovered >= 4 && recovered <= 6 | attempt = recovered - 1<br>status = perform("analyze", 1, recovered, wave, "gpt-6.3-astra", "low") | Diagnosed |
 | else | status = perform("freeze", 1, attempt, wave, "", "") | Frozen |
 
 ### Frozen — fork
 
 | Condition | Actions | To |
 |---|---|---|
+| status == 18 | status = perform("analyze", 1, 2, wave, "gpt-6.3-astra", "low") | Diagnosed |
 | status != 0 | notice = "Проверка остановлена на этапе freeze." | ReviewBlocked |
 | else | status = perform("check", 1, attempt, wave, "", "") | Checked |
 
@@ -93,8 +95,16 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 |---|---|---|
 | status == 16 && attempt < 6 | status = perform("analyze", 1, attempt + 1, wave, "gpt-6.3-astra", "low") | Diagnosed |
 | status == 16 | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
+| status == 15 && attempt < 6 | status = perform("grant", 1, attempt, wave, "", "") | Granted |
 | status == 15 | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
 | else | | Deferred |
+
+### Granted — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status == 0 | status = perform("analyze", 1, attempt + 1, wave, "gpt-6.3-astra", "low") | Diagnosed |
+| else | notice = "Не удалось закрепить дополнительные пути." | ReviewBlocked |
 
 ### Rejected — fork
 
@@ -102,7 +112,16 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 |---|---|---|
 | status != 0 | notice = "Не удалось завершить ревью. Проверьте retire.log." | ReviewBlocked |
 | attempt == 1 | status = perform("analyze", 1, 2, wave, "gpt-6.3-astra", "low") | Diagnosed |
+| attempt < 6 | status = perform("compare", 1, attempt + 1, wave, "", "") | CompareReview |
 | else | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
+
+### CompareReview — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status == 17 | status = perform("analyze", 1, attempt + 1, wave, "gpt-6.3-astra", "low") | Diagnosed |
+| status == 10 | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
+| else | notice = "Не удалось сверить причины возврата." | ReviewBlocked |
 
 ### Diagnosed — fork
 

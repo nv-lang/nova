@@ -241,3 +241,101 @@ if [[ -n ${PILOT_TEST_CHECK2:-} ]]; then
         echo "PASS guard remains read-only during $mode"
     done
 fi
+
+# A different blocker may continue from the archived second review.
+CASE=arch-new
+for mode in migration fresh; do
+    if [[ $mode == migration && -z ${PILOT_TEST_PRIOR:-} ]]; then continue; fi
+    previous=$sandbox/managed.arch-new-$mode
+    mkdir -p "$previous/plan"
+    cp "$plan/focus" "$previous/plan/"
+    cp "$plan/base" "$previous/"
+    cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
+    cp "$plan/accept" "$plan/1.check"
+    "$pilot" --architecture publish "$previous" "$plan"
+    run=$previous/run
+    if [[ $mode == migration ]]; then
+        "$PILOT_TEST_PRIOR" --architecture resume "$previous"
+        grep -Fxq $'next\tRefused' "$run/decision"
+    fi
+    "$pilot" --architecture resume "$previous"
+    grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
+    test "$(grep -c '^analyze' "$run/events")" = 2
+    test "$(grep -c '^review' "$run/events")" = 3
+    test ! -e "$run/wave-1/task-1/granted"
+    cmp "$plan/1.paths" "$run/plan/1.paths"
+    grep -qx seed "$run/wave-1/candidate/scripts/guards/readers.baseline"
+    if "$pilot" --architecture resume "$previous"; then exit 1; fi
+    echo "PASS new blocker resumes exactly once during $mode"
+done
+for mode in fresh repeat migration; do
+    if [[ $mode == migration && -z ${PILOT_TEST_ASSERTION:-} ]]; then continue; fi
+    previous=$sandbox/managed.arch-runtime-$mode
+    mkdir -p "$previous/plan"
+    cp "$plan/focus" "$previous/plan/"
+    cp "$plan/base" "$previous/"
+    cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
+    cat > "$sandbox/assertion" <<'CHECK'
+#!/bin/bash
+if grep -qx fourth a; then exit 0; fi
+if grep -qx corrected a || grep -qx fourth a; then
+    echo "RUN-FAIL       parse_test  #   FAIL: recovery — test.nv:$(wc -l < a): assert failed"
+    exit 1
+fi
+CHECK
+    if [[ $mode == repeat ]]; then sed -i '/then exit 0/d' "$sandbox/assertion"; fi
+    chmod +x "$sandbox/assertion"
+    echo "$sandbox/assertion" > "$plan/1.check"
+    "$pilot" --architecture publish "$previous" "$plan"
+    run=$previous/run
+    if [[ $mode == migration ]]; then
+        "$PILOT_TEST_ASSERTION" --architecture resume "$previous"
+        grep -Fxq $'next\tReviewBlocked' "$run/decision"
+    fi
+    "$pilot" --architecture resume "$previous"
+    grep -Fxq $'attempt\t4' "$run/decision"
+    if [[ $mode == repeat ]]; then
+        grep -Fxq $'next\tReviewBlocked' "$run/decision"
+    else
+        grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
+    fi
+    test "$(grep -c '^analyze' "$run/events")" = 3
+    if "$pilot" --architecture resume "$previous"; then exit 1; fi
+    echo "PASS runtime failure $mode"
+done
+# A sealed rejection must cause a genuinely new plan, never another regular
+# author retry or an approval of the rejected patch.
+for CASE in solve same-resolution; do
+    outer=$sandbox/managed.$CASE
+    job=$outer/detached
+    mkdir -p "$job/plan"
+    echo thr_testparent > "$job/focus.owner"
+    cp "$job/focus.owner" "$outer/focus.owner"
+    echo local > "$outer/sent"
+    echo initial > "$outer/operator.log"
+    git rev-parse HEAD > "$job/base"
+    cp "$job/base" "$outer/base"
+    cp "$plan"/{1.paths,1.task,focus,accept} "$job/plan/"
+    cp "$plan/accept" "$job/plan/1.check"
+    rc=0
+    "$pilot" --cycle "$job/plan" "$job/run" || rc=$?
+    test "$rc" = 1
+    grep -Fxq $'next\tReplan' "$job/run/decision"
+    grep -Fxq $'attempt\t6' "$job/run/decision"
+    auto=$job/resolution/run
+    if [[ $CASE == solve ]]; then
+        grep -Fxq $'next\tReadyForIntegrator' "$auto/decision"
+        grep -qx resolved "$auto/wave-1/candidate/a"
+    else
+        grep -Fxq $'next\tReviewBlocked' "$auto/decision"
+        test ! -e "$auto/wave-1/candidate.patch"
+        test -s "$auto/wave-1/task-1/try-2/author.archive.json"
+        test ! -e "$auto/wave-1/task-1/try-2/work"
+    fi
+    grep -q "Отдельный цикл" "$outer/operator.log"
+    cp "$auto/events" "$job/original"
+    "$pilot" --delivery Resolve "$job"
+    cmp "$auto/events" "$job/original"
+    test ! -e "$job/accepted"
+    echo "PASS auto-resolution $CASE"
+done

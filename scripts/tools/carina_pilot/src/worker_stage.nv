@@ -3,6 +3,7 @@ module carina_pilot.main
 
 import std.text
 import std.fs.{Fs, File, Path}
+import std.os.{env}
 
 fn worker_append(path str, data str) Fs Os Io -> () {
     match File.append(Path.from_bytes(path.bytes())) {
@@ -60,6 +61,11 @@ fn worker_freeze_at(w PilotWorker, scratch str, patch str) Fs Os Io -> int {
     validate(pilot_valid_id(id, "thr_"), "coordinator thread id")
     put_line("${w.dir}/author.id", id)
     put_line("${w.dir}/author.receipt", worker_receipt(w, patch))
+    if worker_nonempty("${w.plan}/prior.feedback") {
+        pilot_copy("${w.plan}/prior.feedback", "${w.dir}/feedback")
+        worker_progress(w, "Сохранённая дельта отклонена. До новой выдачи нужен независимый разбор.")
+        return 18
+    }
     worker_progress(w, "Проверяю архитектурное решение координатора перед независимым ревью")
     0
 }
@@ -117,6 +123,15 @@ fn worker_collect(w PilotWorker) Fs Os Io -> int {
     if worker_needs(source("${w.dir}/author.report")) { return 14 }
     ro result = worker_judge(w, patch)
     if confirm && result == 0 { pilot_copy(receipt, "${w.dir}/confirmed") }
+    if result == 0 && worker_nonempty("${w.plan}/prior.identities") {
+        ro identity = pilot_patch_identity(patch)
+        validate(full_oid(identity), "revision identity")
+        if table("${w.plan}/prior.identities").contains(identity) {
+            worker_progress(w, "Уже отклонённая дельта. Повтор проверки закрыт.")
+            validate(worker_retire(w,"duplicate"),"duplicate retirement")
+            return 12
+        }
+    }
     result
 }
 
@@ -266,6 +281,7 @@ fn worker_compare(w PilotWorker) Fs Os Io -> int {
     ro prior = "${w.task}/try-${w.attempt - 1}"
     validate(worker_nonempty("${first}/feedback") && worker_nonempty("${prior}/feedback"), "prior feedback")
     if present("${w.plan}/manifest") && present("${prior}/failed") {
+        if worker_new_assertion(w.task,w.attempt - 1) { return 17 }
         mut known = []str.new()
         for i in 1..w.attempt {
             ro dir = "${w.task}/try-${i}"
@@ -279,6 +295,18 @@ fn worker_compare(w PilotWorker) Fs Os Io -> int {
                 if !code.starts_with("E") || known.contains(code) { continue }
                 if dir == prior && known.len() > 0 { return 17 }
                 if dir != prior { known.push("${code}") }
+            }
+        }
+        return 10
+    }
+    if present("${w.plan}/manifest") {
+        mut known = []str.new()
+        for i in 1..w.attempt {
+            ro dir = "${w.task}/try-${i}"
+            for key in worker_blockers(source("${dir}/feedback")) {
+                if !key.starts_with("key ") { continue }
+                if dir == prior && !known.contains(key) { return 17 }
+                known.push(key)
             }
         }
         return 10
@@ -297,7 +325,7 @@ fn worker_grant(w PilotWorker) Fs Os Io -> int {
     ro requested = source("${w.dir}/requested")
     validate(requested != "", "requested paths")
     for path in (requested.strip_suffix("\n") ?? requested).split("\n") {
-        validate(worker_exact("${w.plan}/${w.slot}.reserve", path), "unreserved path")
+        validate(worker_exact("${w.plan}/${w.slot}.reserve", path) || worker_exact("${w.dir}/additional.reserve",path), "unreserved path")
     }
     worker_append("${w.task}/granted", requested)
     worker_progress(w, "Проверенные пути добавлены. Продолжаю с сохранённой правкой в том же слоте.")
@@ -336,6 +364,19 @@ fn worker_defer(w PilotWorker) Fs Os Io -> int {
             }
             if !worker_exact("${w.plan}/${w.slot}.reserve", path) || worker_exact("${w.task}/granted", path) {
                 eligible = false
+            }
+        }
+        if !eligible && paths.len() > 0 && w.slot == 1 && w.wave == 1 && w.attempt < 6 {
+            ro key = env("PILOT_INDEPENDENT") ?? ""
+            if key.byte_len() == 64 && full_oid(key) {
+                if Some(owner) = w.root.strip_suffix("/independent/${key}/run") {
+                    ro rc = pilot_capture("/usr/bin/flock",["${owner}/independent.lock",w.binary,"--delivery","Extend",owner,key,"${w.dir}/requested"])
+                    validate(rc.code == 0 || rc.code == 4,"scope claim ${rc.errors}")
+                    if rc.code == 0 {
+                        pilot_copy("${w.dir}/requested","${w.dir}/additional.reserve")
+                        eligible = true
+                    }
+                }
             }
         }
         if eligible {
@@ -432,4 +473,30 @@ fn worker_scratch_stage(w PilotWorker, kind str, mode str, role str, scratch str
         }
         _ => 2
     }
+}
+
+/// Runtime assertions are identified by suite and test name, never by
+/// the changing source position or the value in the failure message.
+fn worker_new_assertion(task str, n int) Fs Os Io -> bool {
+    mut known = []str.new()
+    for i in 1..(n + 1) {
+        ro dir = "${task}/try-${i}"
+        if !worker_nonempty("${dir}/failed") { continue }
+        ro receipt = source("${dir}/failed")
+        if receipt != source("${dir}/author.receipt") ||
+            one_line("${dir}/failed") != "${one_line("${dir}/author.id")}\t${pilot_digest("${dir}/change.patch")}" { return false }
+        for line in source("${dir}/check.log").split("\n") {
+            if !line.starts_with("RUN-FAIL ") { continue }
+            ro parts = line.split("#").collect()
+            if parts.len() != 2 { continue }
+            if Some(failure_text) = parts[1].trim().strip_prefix("FAIL: ") {
+                ro names = failure_text.split(" — ").collect()
+                if names.len() < 2 || names[0] == "" { continue }
+                ro key = "${parts[0].trim()} ${names[0]}"
+                if i == n && !known.contains(key) { return true }
+                known.push(key)
+            }
+        }
+    }
+    false
 }

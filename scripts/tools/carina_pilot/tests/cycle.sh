@@ -118,6 +118,8 @@ spawn)
     grep -q 'NEEDS_PATH путь' "$prompt"
     id=thr_$(printf '%s' "$tree" | sha256sum | cut -c1-16)
     case $tree in
+        */resolution/run/*/review) expected="gpt-6.3-astra high" ;;
+        */resolution/run/*/work) expected="gpt-6.3-astra low" ;;
         */managed.arch-*/run/*/try-[1-6]/review) expected="gpt-6.3-astra high" ;;
         */managed.arch-*/run/*/try-2/work) expected="gpt-6.3-astra low" ;;
         */managed.abcdefgh/run/*/try-1/review|*/managed.review-path/run/*/try-1/review|*/managed.blocked/run/*/try-1/review) expected="gpt-6.3-astra high" ;;
@@ -152,7 +154,9 @@ spawn)
         if [[ $tree == */wave-2/* ]]; then grep -q 'gate feedback' "$prompt"; fi
         if [[ $CASE != no-delta ]]; then echo changed > "$tree/$path"; fi
         if [[ $CASE == arch-* ]]; then grep -q "capture once" "$prompt"; echo repaired >> "$tree/$path"; fi
-        if [[ $CASE == arch-check3 && $tree == */try-3/work ]]; then echo corrected >> "$tree/$path"; fi
+        if [[ $CASE == solve && $tree == */resolution/run/*/work ]]; then grep -q "capture once" "$prompt"; echo resolved >> "$tree/$path"; fi
+        if [[ ( $CASE == arch-check3 || $CASE == arch-new ) && $tree == */try-3/work ]]; then echo corrected >> "$tree/$path"; fi
+        if [[ $CASE == arch-new && $tree == */try-4/work ]]; then echo fourth >> "$tree/$path"; fi
         if [[ $CASE == arch-fix ]]; then echo regression > "$tree/control_test.nv"; fi
         report=$(grep -o 'DONE [a-f0-9/]\+' "$prompt")
         if [[ $CASE =~ ^(reserve|auto-reserve|test-only|shared-module|scope-analysis)$ && $tree == */task-1/try-1/work ]]; then
@@ -183,13 +187,20 @@ spawn)
         digest=$(sha256sum < "$patch" | cut -d' ' -f1)
         verdict=APPROVE
         case "$CASE:$tree" in
-            arch-guard:*try-1/*|arch-fix:*try-1/*|arch-repeat:*) verdict=REVISE ;;
+            solve:*/resolution/*|same-resolution:*/resolution/*) verdict=APPROVE ;;
+            solve:*|same-resolution:*) verdict=REVISE ;;
+            arch-new:*try-[12]/*|arch-guard:*try-1/*|arch-fix:*try-1/*|arch-repeat:*) verdict=REVISE ;;
             revise:*task-1/try-1/*|early:*task-1/try-1/*|blocked:*|bad-analysis:*|limit:*task-1/*|recurring-review:*task-1/try-[12]/*|downgrade:*|low-only:*) verdict=REVISE ;;
             same:*) id=$(cat "${tree%/*}/author.id") ;;
             swap:*) echo corrupted >> "$patch" ;;
             mismatch:*) digest=stale ;;
         esac
         printf 'review feedback\n%s %s\n' "$verdict" "$digest" > "$PILOT_ROOT/$id"
+        if [[ $CASE == arch-new && $verdict == REVISE ]]; then
+            cause=first
+            if [[ $tree == */try-2/* ]]; then cause=second; fi
+            sed -i "1iBLOCKER D467.$cause" "$PILOT_ROOT/$id"
+        fi
         if [[ $CASE == arch-fix && $verdict == REVISE ]]; then sed -i "1iBLOCKER D38.substitution.mutation-unverified" "$PILOT_ROOT/$id"; fi
         if [[ $CASE == recurring-review && $verdict == REVISE ]]; then sed -i '1iBLOCKER D38.substitution.type' "$PILOT_ROOT/$id"; fi
         if [[ $CASE == arch-guard && $tree == */try-2/review ]]; then printf "NEEDS_PATH scripts/guards/readers.baseline\nREVISE %s\n" "$digest" > "$PILOT_ROOT/$id"; fi
@@ -312,6 +323,10 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     cp "$previous/base" "$previous/run/base"
     printf 'next\tReviewBlocked\n' > "$previous/run/decision"
     echo b > "$previous/run/plan/1.paths"
+    if [[ ${PILOT_TEST_EXTEND:-} == 1 ]]; then
+        echo novac/src/check/owner.nv >> ../plan/1.paths
+        echo novac/src/check/other.nv >> "$previous/run/plan/1.paths"
+    fi
     echo L113 > "$previous/plan/focus"
     echo L113 > ../plan/focus
     cp ../plan/1.check ../plan/accept
@@ -352,6 +367,24 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     test "$(wc -l < "$selected/run/archives")" = 2
     grep -q 'Oracle используй только' "$selected/run/wave-1/task-1/try-1/author.prompt"
     grep -q "author thr_" "$previous/operator.log"
+    if [[ ${PILOT_TEST_EXTEND:-} == 1 ]]; then
+        mv "$previous/stop" "$previous/stopped.scope"
+        mv "$selected/run/decision" "$selected/finished.scope"
+        request=$selected/run/wave-1/task-1/try-1/requested
+        for path in novac/src/check/other.nv novac/src/parse/file.nv scripts/guards/readers.baseline novac/src/check/../outside.nv; do
+            printf "%s\n" novac/src/check/fresh.nv "$path" > "$request"
+            rc=0
+            "$pilot" --delivery Extend "$previous" "${selected##*/}" "$request" || rc=$?
+            test "$rc" = 4
+            if grep -qx novac/src/check/fresh.nv "$selected/claim"; then exit 1; fi
+        done
+        echo novac/src/check/fresh.nv > "$request"
+        "$pilot" --delivery Extend "$previous" "${selected##*/}" "$request"
+        grep -qx novac/src/check/fresh.nv "$selected/claim"
+        mv "$selected/finished.scope" "$selected/run/decision"
+        mv "$previous/stopped.scope" "$previous/stop"
+        echo "PASS checked scope and conflicting file"
+    fi
     # A missing outcome after admission must not issue a second author.
     mv "$selected/run" "$selected/interrupted"
     mv "$previous/stop" "$previous/stopped"

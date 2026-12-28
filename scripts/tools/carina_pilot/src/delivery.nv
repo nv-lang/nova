@@ -169,6 +169,9 @@ fn delivery_cli(a []str) Fs Os Io -> int {
             validate(independent_publish(a[3],a[4]) == 0,"lane plan")
             independent_drain(a[0],a[3])
         } else { 2 }
+        "Claim" => if a.len() == 5 { independent_claim(a[3],a[4]) } else { 2 }
+        "Extend" => if a.len() == 6 { independent_extend(a[3],a[4],a[5]) } else { 2 }
+        "Resolve" => if a.len() == 4 { independent_resolve(a[0],a[3]) } else { 2 }
         "Drain" => if a.len() == 4 { independent_drain(a[0],a[3]) } else { 2 }
         "Independent" => independent_run(pilot,worker_env("previous"),worker_env("PILOT_JOB"))
         "ResumeReview" => delivery_exec(Command.new(pilot).args(["--architecture", "resume", env("previous") ?? ""]))

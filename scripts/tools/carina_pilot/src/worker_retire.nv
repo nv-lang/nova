@@ -11,6 +11,11 @@ fn worker_checked_retire(w PilotWorker, mode str) Fs Os Io -> []str {
         "retirement attempt directory")
     validate(one_line("${w.root}/base") == w.base, "retirement base")
     worker_verify_receipt(w)
+    if mode == "duplicate" {
+        validate(worker_exact("${w.plan}/prior.identities",pilot_patch_identity("${w.dir}/change.patch")) &&
+            !worker_exists("${w.dir}/reviewer.id"),"rejected patch identity")
+        return ["author"]
+    }
     if mode == "analyst" {
         validate(worker_nonempty("${w.dir}/analysis.json"), "analyst verdict")
         return ["analyst"]

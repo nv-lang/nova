@@ -26,7 +26,9 @@ fn pilot_arch_files() -> []str =>
 
 fn pilot_manifest(dir str) Fs Os Io -> str {
     mut data = ""
-    for f in pilot_arch_files() {
+    mut files = pilot_arch_files()
+    if present("${dir}/prior.feedback") { files.append(["prior.feedback","prior.identities"]) }
+    for f in files {
         ro path = "${dir}/${f}"
         validate(present(path) && source(path) != "",path)
         data = "${data}${pilot_digest(path)}  ${f}\n"
@@ -100,6 +102,37 @@ fn pilot_guard_scope(root str) Fs Os Io -> bool {
         pilot_manifest("${run}/plan") == source("${root}/architecture.ready/manifest")
 }
 
+/// Revision four deferred the second review even when its cause was new.
+fn pilot_changed_review(root str) Fs Os Io -> bool {
+    ro run = "${root}/run"
+    ro task = "${run}/wave-1/task-1"
+    ro dir = "${task}/try-2"
+    ro decision = pilot_optional("${run}/decision")
+    if pilot_field(decision,"next") != "Refused" || pilot_field(decision,"attempt") != "2" ||
+        worker_exists("${run}/check2.decision") || worker_exists("${task}/try-3") ||
+        pilot_optional("${run}/events") != "freeze\t1\t1\t1\ncheck\t1\t1\t1\nreview\t1\t1\t1\nretire\t1\t1\t1\nanalyze\t1\t2\t1\nrevise\t1\t2\t1\ncollect\t1\t2\t1\ncheck\t1\t2\t1\nreview\t1\t2\t1\nretire\t1\t2\t1\nhandoff\t1\t2\t1\n" { return false }
+    ro digest = pilot_digest("${dir}/change.patch")
+    ro base = one_line("${root}/base")
+    if one_line("${run}/base") != base || one_line("${task}/deferred.tsv") != "${base}\t1\t2\thandoff\t${digest}" ||
+        pilot_manifest("${run}/plan") != source("${root}/architecture.ready/manifest") { return false }
+    for i in 1..3 {
+        ro prior = "${task}/try-${i}"
+        ro hash = pilot_digest("${prior}/change.patch")
+        ro report = source("${prior}/reviewer.report")
+        if source("${prior}/feedback") != report || !report.trim_end().ends_with("REVISE ${hash}") ||
+            !worker_nonempty("${prior}/reviewer.archive.json") ||
+            pilot_archived(prior,"reviewer") == one_line("${prior}/author.id") ||
+            one_line("${prior}/passed") != "${one_line("${prior}/author.id")}\t${hash}" ||
+            source("${prior}/passed") != source("${prior}/author.receipt") { return false }
+    }
+    if !worker_nonempty("${dir}/author.archive.json") || pilot_archived(dir,"author") != one_line("${dir}/author.id") { return false }
+    ro known = worker_blockers(source("${task}/try-1/feedback"))
+    for key in worker_blockers(source("${dir}/feedback")) {
+        if key.starts_with("key ") && !known.contains(key) { return true }
+    }
+    false
+}
+
 fn pilot_architecture(a []str) Fs Os Io -> int {
     validate(a.len() >= 4 && a[3].starts_with("/"),"architecture batch")
     ro root = a[3]
@@ -147,7 +180,8 @@ fn pilot_architecture(a []str) Fs Os Io -> int {
     }
     if !saved { pilot_require("/usr/bin/mv",["-T","--",run,before]) }
     ro scope = saved && pilot_guard_scope(root)
-    ro second = scope || (saved && pilot_second_check(root))
+    ro cursor = if saved { pilot_assertion_cursor(root) } else { 0 }
+    ro second = cursor > 0 || scope || (saved && (pilot_second_check(root) || pilot_changed_review(root)))
     if present(run,directory: true) && !second {
         validate(pilot_optional("${run}/decision") == "" && !worker_exists("${run}/wave-1/review-1-1.lock"),"review already issued")
         ro archive = pilot_require("/usr/bin/mktemp",["-d","${root}/interrupted.XXXXXXXX"])
@@ -158,8 +192,9 @@ fn pilot_architecture(a []str) Fs Os Io -> int {
     pilot_env("BB_THREAD_ID",env("thread") ?? env("BB_THREAD_ID") ?? "")
     pilot_log_file("${root}/operator.log","Передаю решение координатора на независимое ревью без повторной выдачи автору.")
     ro rc = if second {
-        validate(delivery_exclusive("${run}/check2.decision",source("${run}/decision").bytes(),true),"check2 receipt")
-        if scope {
+        ro ticket = if cursor > 0 { "assertion.decision" } else { "check2.decision" }
+        validate(delivery_exclusive("${run}/${ticket}",source("${run}/decision").bytes(),true),"check2 receipt")
+        if scope || pilot_field(source("${run}/decision"),"next") == "Refused" {
             ro task = "${run}/wave-1/task-1"
             pilot_copy("${task}/try-2/reviewer.report","${task}/try-2/feedback")
             pilot_require("/usr/bin/mv",["-T","--","${task}/deferred.tsv","${run}/scope-before-analysis.tsv"])
@@ -170,6 +205,8 @@ fn pilot_architecture(a []str) Fs Os Io -> int {
         pilot_env("PILOT_COUNT","1")
         pilot_env("PILOT_BASE",base)
         pilot_env("PILOT_CHECK2",run)
+        pilot_env("PILOT_ASSERTION_NEXT","${cursor}")
+        pilot_env("PILOT_SERIES_LOG",pilot_series_log(root))
         pilot_finish_cycle(a[0],root,run,"architecture",1,base,base,"${root}/operator.log")
     } else { pilot_cycle([a[0],"--cycle",ready,run]) }
     if rc != 0 && ["ReviewBlocked","Refused"].contains(pilot_field(source("${run}/decision"),"next")) {
@@ -417,6 +454,17 @@ fn pilot_runtime(commands str, frozen str, base str) Fs Os Io -> () {
             ro rev = pilot_git(["rev-parse","--verify","${base}:${sub}"])
             validate(pilot_git(["ls-tree",base,"--",sub]) == "160000 commit ${rev}\t${sub}", "libuv gitlink")
             ro repo = worker_env("PILOT_REPO")
+            if Some(parent) = frozen.strip_suffix("/resolution/run/plan") {
+                ro prior = "${parent}/run/plan"
+                if present("${prior}/libuv.tar") {
+                    validate(one_line("${parent}/run/base") == base, "resolution base")
+                    pilot_copy("${prior}/libuv.tar",archive)
+                    ro digest = pilot_digest(archive)
+                    validate(digest == source("${prior}/libuv.sha256") && pilot_patch_identity(archive,archive: true) == rev,"resolution runtime")
+                    pilot_save("${frozen}/libuv.sha256",digest)
+                    return
+                }
+            }
             ro key = env("PILOT_INDEPENDENT") ?? ""
             if full_oid(key) {
                 if Some(owner) = frozen.strip_suffix("/independent/${key}/run/plan") {
@@ -485,6 +533,24 @@ fn pilot_freeze(plan str, frozen str, base str) Fs Os Io -> int {
     count
 }
 
+/// Detached workers keep their local log and also report to the enclosing
+/// series of the same owner. No evidence is inherited across revisions.
+fn pilot_series_log(batch str) Fs Os Io -> str {
+    ro owner = env("BB_THREAD_ID") ?? ""
+    if !pilot_valid_id(owner,"thr_") || batch.contains("/../") { return "" }
+    mut path = ""
+    for part in batch.split("/") {
+        if part == "" { continue }
+        path = "${path}/${part}"
+        if !part.starts_with("managed.") || path == batch { continue }
+        if worker_nonempty("${path}/sent") && worker_nonempty("${path}/focus.owner") &&
+            one_line("${path}/focus.owner") == owner && worker_nonempty("${path}/operator.log") {
+            return "${path}/operator.log"
+        }
+    }
+    ""
+}
+
 fn pilot_cycle(a []str) Fs Os Io -> int {
     ro here = pilot_home(a[0])
     ro binary = "${here}/target/pilot"
@@ -514,6 +580,7 @@ fn pilot_cycle(a []str) Fs Os Io -> int {
         log = "${parent}/operator.log"
     }
     pilot_env("PILOT_PARENT_LOG",log)
+    pilot_env("PILOT_SERIES_LOG",pilot_series_log(batch))
     ro frozen = "${root}/plan"
     ro count = pilot_freeze(plan,frozen,base)
     ro queue_key = env("PILOT_INDEPENDENT") ?? ""
@@ -567,6 +634,9 @@ fn pilot_cycle(a []str) Fs Os Io -> int {
     if architecture != "" {
         validate(plan == architecture && count == 1 && !verify,"architecture mode")
         for f in ["1.patch","rationale","manifest","base","focus","overview"] { pilot_copy("${plan}/${f}","${frozen}/${f}") }
+        if present("${plan}/prior.feedback") {
+            for f in ["prior.feedback","prior.identities"] { pilot_copy("${plan}/${f}","${frozen}/${f}") }
+        }
         validate(pilot_manifest(frozen) == source("${frozen}/manifest"),"architecture manifest")
         expected = one_line("${frozen}/base")
     }
@@ -587,8 +657,35 @@ fn pilot_finish_cycle(binary str, batch str, root str, machine str, count int, e
     pilot_save("${root}/summary","${summary}\n")
     println(summary)
     if log != "" { pilot_log_file(log,summary) }
+    ro series = env("PILOT_SERIES_LOG") ?? ""
+    if series != "" && series != log {
+        pilot_log_file(series,"Отдельный цикл ${base}. ${summary}\nМатериалы ${root}")
+    }
     if present("${batch}/independent",directory: true) && root == "${batch}/run" {
         validate(independent_drain(binary,batch) == 0,"lane queue")
     }
+    if machine == "cycle" && root == "${batch}/run" && pilot_field(result.body,"next") == "Replan" {
+        validate(independent_resolve(binary,batch) == 0,"architecture resolution")
+    }
     result.code
+}
+
+/// A closed comparison may be revisited after upgrading the classifier.
+/// Never replay an issued assignment or credit a failed check as a review.
+fn pilot_assertion_cursor(root str) Fs Os Io -> int {
+    ro run = "${root}/run"
+    ro decision = pilot_optional("${run}/decision")
+    ro n = pilot_field(decision,"attempt").to_int() ?? 0
+    if n < 3 || n >= 6 || pilot_field(decision,"next") != "ReviewBlocked" ||
+        pilot_field(decision,"status") != "10" || worker_exists("${run}/assertion.decision") { return 0 }
+    ro task = "${run}/wave-1/task-1"
+    ro dir = "${task}/try-${n}"
+    if worker_exists("${task}/try-${n+1}") || worker_exists("${dir}/reviewer.id") ||
+        !worker_nonempty("${dir}/author.archive.json") || !worker_nonempty("${dir}/feedback") ||
+        !pilot_optional("${run}/events").ends_with("check\t1\t${n}\t1\nretire\t1\t${n}\t1\ncompare\t1\t${n+1}\t1\n") ||
+        source("${run}/base") != source("${root}/base") ||
+        pilot_manifest("${run}/plan") != source("${root}/architecture.ready/manifest") ||
+        pilot_archived(dir,"author") != one_line("${dir}/author.id") ||
+        !worker_new_assertion(task,n) { return 0 }
+    n + 1
 }

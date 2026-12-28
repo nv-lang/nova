@@ -310,7 +310,9 @@ fn main() Os Fs Io -> () {
                 }
                 host.world_put("count", Int(count))
                 ro recovery = env("PILOT_CHECK2") ?? ""
-                if recovery != "" && recovery == (env("PILOT_ROOT") ?? "") && present("${recovery}/check2.decision") {
+                if recovery != "" && recovery == (env("PILOT_ROOT") ?? "") && present("${recovery}/assertion.decision") {
+                    host.world_put("cursor/failed_check", Int((env("PILOT_ASSERTION_NEXT") ?? "").to_int() ?? 0))
+                } else if recovery != "" && recovery == (env("PILOT_ROOT") ?? "") && present("${recovery}/check2.decision") {
                     ro scope = present("${recovery}/scope-before-analysis.tsv")
                     host.world_put("cursor/failed_check", Int(if scope { 3 } else { 2 }))
                 }

@@ -81,12 +81,66 @@ fn independent_next(batch str) Fs Os Io -> str {
     ""
 }
 
-fn independent_run(pilot str, batch str, key str) Fs Os Io -> int {
-    if key == "" || independent_next(batch) != key { return 0 }
+fn independent_claim(batch str, key str) Fs Os Io -> int {
+    if key == "" || independent_next(batch) != key { return 4 }
     ro dir = "${batch}/independent/${key}"
     if one_line("${dir}/focus.owner") != worker_env("thread") { return 2 }
-    if !delivery_exclusive("${dir}/claim",source("${dir}/plan/1.paths").bytes(),true) { return 0 }
+    if !delivery_exclusive("${dir}/claim",source("${dir}/plan/1.paths").bytes(),true) { return 4 }
     validate(Fs.fsync_dir(dir.bytes()) == 0, "queue claim")
+    0
+}
+
+/// Called under the same queue lock as initial admission. Reserve only
+/// siblings of approved production modules and tracked negative fixtures.
+fn independent_extend(batch str, key str, request str) Fs Os Io -> int {
+    ro queue = "${batch}/independent"
+    ro dir = "${queue}/${key}"
+    if key.byte_len() != 64 || !full_oid(key) || independent_key(dir) != key ||
+        !request.starts_with("${dir}/run/wave-1/task-1/try-") || request.contains("..") ||
+        worker_exists("${dir}/run/decision") || worker_exists("${dir}/accepted") || worker_exists("${dir}/stop") ||
+        !request.ends_with("/requested") || worker_exists("${batch}/stop") ||
+        worker_exists("${batch}/accepted") || one_line("${dir}/focus.owner") != worker_env("BB_THREAD_ID") { return 4 }
+    ro base = one_line("${dir}/base")
+    if base != pilot_git(["rev-parse","HEAD"]) || base != one_line("${batch}/base") { return 4 }
+    mut taken = table("${dir}/claim")
+    for file in pilot_require("/usr/bin/find",["${batch}/run/plan","-maxdepth","1","-name","*.paths","-o","-name","*.reserve"]).split("\n") {
+        if file != "" { taken.append(table(file)) }
+    }
+    for other in pilot_require("/usr/bin/find",[queue,"-mindepth","1","-maxdepth","1","-type","d","-printf","%f\\n"]).split("\n") {
+        if other.byte_len() != 64 || !full_oid(other) || other == key { continue }
+        taken.append(table("${queue}/${other}/plan/1.paths"))
+        if present("${queue}/${other}/claim") { taken.append(table("${queue}/${other}/claim")) }
+    }
+    mut extra = []str.new()
+    for path in table(request) {
+        if !pilot_valid_path(path) || path.contains("/.") || path.contains("//") ||
+            !path.ends_with(".nv") || path.split("/").collect().len() != 4 { return 4 }
+        if worker_exact("${dir}/run/plan/1.reserve",path) { continue }
+        if taken.contains(path) { return 4 }
+        ro folder = pilot_require("/usr/bin/dirname",[path])
+        mut anchored = false
+        for original in table("${dir}/plan/1.paths") {
+            if original.starts_with("${folder}/") && original.starts_with("novac/src/") &&
+                !original.ends_with("_test.nv") && original.ends_with(".nv") &&
+                pilot_git(["ls-tree",base,"--",original]).starts_with("100644 blob ") { anchored = true }
+            if original.starts_with("novac/fixtures/") && path.starts_with("novac/fixtures/") { anchored = true }
+        }
+        ro entry = pilot_git(["ls-tree",base,"--",path])
+        if !anchored || (entry == "" && !path.starts_with("novac/src/")) ||
+            (entry != "" && !entry.starts_with("100644 blob ")) { return 4 }
+        extra.push(path)
+    }
+    if extra.len() == 0 { return 4 }
+    pilot_save("${dir}/claim", "${source("${dir}/claim").trim_end()}\n${worker_lines(extra)}")
+    validate(Fs.fsync_dir(dir.bytes()) == 0,"extended claim")
+    0
+}
+
+fn independent_run(pilot str, batch str, key str) Fs Os Io -> int {
+    ro claim = pilot_capture("/usr/bin/flock",["${batch}/independent.lock",pilot,"--delivery","Claim",batch,key])
+    if claim.code == 4 { return 0 }
+    validate(claim.code == 0,"independent claim ${claim.errors}")
+    ro dir = "${batch}/independent/${key}"
     ro log = "${batch}/operator.log"
     pilot_log_file(log,"Запускаю независимую задачу ${pilot_display(source("${dir}/plan/1.task"),100,1).trim()}. Журнал ${dir}/run/progress")
     pilot_env("PILOT_PROJECT",worker_env("project"))
@@ -131,4 +185,83 @@ fn independent_drain(binary str, batch str) Fs Os Io -> int {
         if !worker_exists("${batch}/independent/${key}/claim") { return 2 }
     }
     0
+}
+
+/// Resolve a sealed, single-slot rejection once. The rejected run stays
+/// immutable. A new plan inherits only the frozen commands and file scope.
+fn independent_resolve(binary str, batch str) Fs Os Io -> int {
+    ro run = "${batch}/run"
+    ro out = "${batch}/resolution"
+    ro decision = pilot_optional("${run}/decision")
+    if !batch.starts_with("/") || worker_exists(out) || worker_exists("${batch}/stop") ||
+        worker_exists("${batch}/accepted") || worker_exists("${batch}/architecture.ready") ||
+        !worker_nonempty("${batch}/focus.owner") || !worker_nonempty("${batch}/base") ||
+        pilot_field(decision,"next") != "Replan" || pilot_field(decision,"total") != "1" ||
+        pilot_field(decision,"deferred") != "1" || pilot_field(decision,"wave") != "1" { return 0 }
+    ro base = one_line("${batch}/base")
+    ro owner = one_line("${batch}/focus.owner")
+    if base != pilot_git(["rev-parse","HEAD"]) || base != one_line("${run}/base") ||
+        owner != worker_env("BB_THREAD_ID") || !pilot_valid_id(owner,"thr_") { return 0 }
+    ro task = "${run}/wave-1/task-1"
+    ro fields = one_line("${task}/deferred.tsv").split("\t").collect()
+    if fields.len() != 5 || fields[0] != base || fields[1] != "1" || fields[3] != "handoff" { return 0 }
+    ro n = fields[2].to_int() ?? 0
+    if n < 1 || n > 6 || fields[2] != pilot_field(decision,"attempt") { return 0 }
+    ro prior = "${task}/try-${n}"
+    if !worker_nonempty("${prior}/feedback") || worker_nonempty("${prior}/requested") ||
+        !worker_nonempty("${prior}/change.patch") || pilot_digest("${prior}/change.patch") != fields[4] { return 0 }
+    mut ids = []str.new()
+    mut history = []str.new()
+    if worker_nonempty("${run}/plan/history") { history = table("${run}/plan/history") }
+    for i in 1..(n+1) {
+        ro dir = "${task}/try-${i}"
+        ro patch = "${dir}/change.patch"
+        ro archive = if i <= history.len() { history[i - 1] } else { dir }
+        if archive != dir {
+            validate(one_line("${archive}/../../../base") == base &&
+                source("${dir}/author.receipt") == source("${archive}/author.receipt"),"history identity")
+        }
+        ro author = pilot_archived(archive,"author")
+        validate(one_line("${dir}/author.receipt") == "${author}\t${pilot_digest(patch)}","prior receipt")
+        if worker_nonempty("${dir}/reviewer.id") {
+            validate(pilot_archived(archive,"reviewer") == one_line("${dir}/reviewer.id"),"reviewer identity")
+        }
+        if worker_nonempty(patch) {
+            ro id = pilot_patch_identity(patch)
+            validate(full_oid(id),"prior patch")
+            ids.push(id)
+        }
+    }
+    ro plan = "${out}/plan"
+    if !delivery_exclusive("${batch}/resolution.claim",decision.bytes(),true) { return 0 }
+    validate(Fs.fsync_dir(batch.bytes()) == 0,"resolution claim")
+    pilot_mkdir(out)
+    pilot_mkdir(plan)
+    for f in ["focus.owner","base"] { pilot_copy("${batch}/${f}","${out}/${f}") }
+    for f in ["focus","1.task","1.paths","1.check","accept"] {
+        pilot_copy("${run}/plan/${f}","${plan}/${f}")
+    }
+    if worker_nonempty("${task}/granted") {
+        for path in table("${task}/granted") {
+            validate(worker_exact("${run}/plan/1.reserve",path) || worker_exact("${batch}/claim",path),"prior grant")
+            pilot_save("${plan}/1.paths","${source("${plan}/1.paths").trim_end()}\n${path}\n")
+        }
+    }
+    pilot_copy("${run}/base","${plan}/base")
+    pilot_copy("${prior}/change.patch","${plan}/1.patch")
+    pilot_copy("${prior}/feedback","${plan}/prior.feedback")
+    pilot_save("${plan}/prior.identities",worker_lines(ids))
+    pilot_save("${plan}/overview","Разбор отказа на исходной базе. Сборка закрыта до личной приёмки.\n")
+    pilot_save("${plan}/rationale","Прежний подход исчерпан. Сверь все ${n} попыток в ${task}. Нужен другой способ по канону, без повторения отклонённых правок.\n")
+    worker_append("${plan}/1.task","\n${source("${plan}/rationale")}")
+    pilot_save("${plan}/manifest",pilot_manifest(plan))
+    ro log = "${batch}/operator.log"
+    pilot_log_file(log,"Replan. Запускаю отдельный архитектурный разбор. Журнал ${out}/run/progress")
+    pilot_env("PILOT_ARCHITECTURE",plan)
+    pilot_env("PILOT_INDEPENDENT","")
+    ro result = pilot_capture(binary,["--cycle",plan,"${out}/run"])
+    pilot_save("${out}/runner.log","${result.body}${result.errors}")
+    ro next = pilot_field(pilot_optional("${out}/run/decision"),"next")
+    pilot_log_file(log,"Итог архитектурного разбора ${next}. Исходная партия сохранена.")
+    if ["ReadyForIntegrator","ReviewBlocked","Refused"].contains(next) { 0 } else { 2 }
 }

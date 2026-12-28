@@ -44,6 +44,10 @@ fn worker_logging(w PilotWorker, msg str) Fs Os Io -> () {
     if Some(parent) = env("PILOT_PARENT_LOG") {
         if parent != "" { pilot_log_file(parent, line) }
     }
+    ro series = env("PILOT_SERIES_LOG") ?? ""
+    if series != "" && series != (env("PILOT_PARENT_LOG") ?? "") {
+        pilot_log_file(series, line)
+    }
     mut out = stderr()
     out.write("${line}\n".bytes())
 }
