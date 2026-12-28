@@ -12,14 +12,10 @@
 //! - `SatResult::Sat(Model)` извлекает значения **только** для vars
 //!   объявленных через `declare_var` — record/string sub-fields пока
 //!   не recovered (V8 для полноценного strings/FP).
-//! - Timeout — через `Z3_global_param_set("timeout", "<ms>")` перед
-//!   `Z3_solver_check`. Per-solver params поддержаны но в pipeline
-//!   мы сейчас используем дефолт `2000ms` из `VerificationPipeline`.
-//!
-//! Все Z3 операции safe-wrapped в этом файле; unsafe — только при
-//! пересечении FFI границы. Memory-leak'ов нет потому что `Drop` для
-//! `Z3Backend` идёт по всем сохранённым refs (vars, assertions) и
-//! `dec_ref` их.
+//! - Per-solver timeout via `Z3_solver_set_params`.
+//! - The backend retains ASTs across solver scopes because its declaration
+//!   caches can still refer to them after a pop. Drop releases the references
+//!   before deleting the context.
 
 #![cfg(feature = "z3-backend")]
 
@@ -71,8 +67,6 @@ pub struct Z3Backend {
     bool_sort: ffi::Z3_sort,
     str_sort: ffi::Z3_sort,
     /// Rounding mode RNE (round nearest, ties to even) — default для FP ops.
-    /// FP sort'ы (f32/f64) запрашиваются свежо через Z3_mk_fpa_sort_32/64 каждый раз
-    /// (Z3 hash-cons'ит их, overhead минимальный, зато нет проблем с pointer validity).
     rne: ffi::Z3_ast,
     /// Declared variables: name → (Z3_ast, sort).
     vars: HashMap<String, (ffi::Z3_ast, SortRef)>,
@@ -124,13 +118,15 @@ impl Z3Backend {
             // Перехватываем Z3 API ошибки (sort mismatch и т.д.) вместо abort().
             ffi::Z3_set_error_handler(ctx, Some(z3_error_handler));
 
+            // In an RC context, another AST constructor can release the
+            // previous result. Retain each sort before creating the next AST.
             let int_sort = ffi::Z3_mk_int_sort(ctx);
+            ffi::Z3_inc_ref(ctx, ffi::Z3_sort_to_ast(ctx, int_sort));
             let bool_sort = ffi::Z3_mk_bool_sort(ctx);
+            ffi::Z3_inc_ref(ctx, ffi::Z3_sort_to_ast(ctx, bool_sort));
             let str_sort = ffi::Z3_mk_string_sort(ctx);
+            ffi::Z3_inc_ref(ctx, ffi::Z3_sort_to_ast(ctx, str_sort));
             let rne = ffi::Z3_mk_fpa_round_nearest_ties_to_even(ctx);
-            ffi::Z3_inc_ref(ctx, int_sort);
-            ffi::Z3_inc_ref(ctx, bool_sort);
-            ffi::Z3_inc_ref(ctx, str_sort);
             ffi::Z3_inc_ref(ctx, rne);
 
             let solver = ffi::Z3_mk_solver(ctx);
@@ -144,6 +140,7 @@ impl Z3Backend {
             let timeout_sym = ffi::Z3_mk_string_symbol(ctx, timeout_key.as_ptr());
             ffi::Z3_params_set_uint(ctx, params, timeout_sym, timeout_ms);
             ffi::Z3_solver_set_params(ctx, solver, params);
+            ffi::Z3_params_dec_ref(ctx, params);
 
             Self {
                 ctx,
@@ -163,38 +160,33 @@ impl Z3Backend {
     }
 
     fn track(&mut self, ast: ffi::Z3_ast) -> ffi::Z3_ast {
-        unsafe { ffi::Z3_inc_ref(self.ctx, ast); }
-        self.refs.push(ast);
+        if !ast.is_null() {
+            unsafe { ffi::Z3_inc_ref(self.ctx, ast); }
+            self.refs.push(ast);
+        }
         ast
     }
 
     fn sort_for(&mut self, sort: &SortRef) -> ffi::Z3_sort {
-        match sort {
-            SortRef::Int => self.int_sort,
-            SortRef::Bool => self.bool_sort,
-            SortRef::Str => self.str_sort,
-            SortRef::F32 => unsafe { ffi::Z3_mk_fpa_sort_32(self.ctx) },
-            SortRef::F64 => unsafe { ffi::Z3_mk_fpa_sort_64(self.ctx) },
-            SortRef::BitVec { width, .. } => unsafe { ffi::Z3_mk_bv_sort(self.ctx, *width) },
-            SortRef::Named(name) => {
-                // Plan 33.1 trivial backend wraps record-types as
-                // uninterpreted; для Z3 делаем то же — uninterpreted
-                // sort, equality-only reasoning. Z3 internally hash-cons'ит
-                // одинаковые symbol+arity, поэтому повторные вызовы для
-                // одного name дают тот же sort node.
-                //
-                // SAFETY: контекст живой пока self живой; CString не
-                // переживает scope, но FFI копирует строку себе.
-                unsafe {
-                    let nm = CString::new(name.as_str())
+        unsafe {
+            let sort = match sort {
+                SortRef::Int => return self.int_sort,
+                SortRef::Bool => return self.bool_sort,
+                SortRef::Str => return self.str_sort,
+                SortRef::F32 => ffi::Z3_mk_fpa_sort_32(self.ctx),
+                SortRef::F64 => ffi::Z3_mk_fpa_sort_64(self.ctx),
+                SortRef::BitVec { width, .. } => ffi::Z3_mk_bv_sort(self.ctx, *width),
+                SortRef::Named(name) => {
+                    let name = CString::new(name.as_str())
                         .unwrap_or_else(|_| CString::new("opaque").unwrap());
-                    let sym = ffi::Z3_mk_string_symbol(self.ctx, nm.as_ptr());
-                    let s = ffi::Z3_mk_uninterpreted_sort(self.ctx, sym);
-                    ffi::Z3_inc_ref(self.ctx, s);
-                    self.refs.push(s);
-                    s
+                    let symbol = ffi::Z3_mk_string_symbol(self.ctx, name.as_ptr());
+                    ffi::Z3_mk_uninterpreted_sort(self.ctx, symbol)
                 }
+            };
+            if !sort.is_null() {
+                self.track(ffi::Z3_sort_to_ast(self.ctx, sort));
             }
+            sort
         }
     }
 
@@ -240,19 +232,19 @@ impl Z3Backend {
             }
             SmtTerm::F32Lit(bits) => {
                 let v = f32::from_bits(*bits);
-                let f32_sort = ffi::Z3_mk_fpa_sort_32(self.ctx);
+                let f32_sort = self.sort_for(&SortRef::F32);
                 let ast = ffi::Z3_mk_fpa_numeral_float(self.ctx, v, f32_sort);
                 Ok(self.track(ast))
             }
             SmtTerm::F64Lit(bits) => {
                 let v = f64::from_bits(*bits);
-                let f64_sort = ffi::Z3_mk_fpa_sort_64(self.ctx);
+                let f64_sort = self.sort_for(&SortRef::F64);
                 let ast = ffi::Z3_mk_fpa_numeral_double(self.ctx, v, f64_sort);
                 Ok(self.track(ast))
             }
             // Plan 33.7: bit-vector literal.
             SmtTerm::BitVecLit(v, w) => {
-                let bv_sort = ffi::Z3_mk_bv_sort(self.ctx, *w);
+                let bv_sort = self.sort_for(&SortRef::BitVec { width: *w, signed: false });
                 let ast = ffi::Z3_mk_unsigned_int64(self.ctx, *v, bv_sort);
                 Ok(self.track(ast))
             }
@@ -310,8 +302,7 @@ impl Z3Backend {
                 // (собранные encode.rs::collect_triggers). Каждый pattern —
                 // Vec<SmtTerm>, переводим в Z3_pattern через Z3_mk_pattern.
                 // Если patterns пустые — Z3 использует heuristic.
-                // Z3_pattern is *mut c_void (no separate alias in our ffi).
-                let mut z3_patterns: Vec<*mut std::ffi::c_void> = Vec::new();
+                let mut z3_patterns = Vec::new();
                 for pat_terms in patterns {
                     if pat_terms.is_empty() { continue; }
                     let mut term_asts: Vec<ffi::Z3_ast> = Vec::with_capacity(pat_terms.len());
@@ -328,6 +319,10 @@ impl Z3Backend {
                             term_asts.len() as c_uint,
                             term_asts.as_ptr(),
                         );
+                        if z3_pat.is_null() {
+                            break;
+                        }
+                        self.track(ffi::Z3_pattern_to_ast(self.ctx, z3_pat));
                         z3_patterns.push(z3_pat);
                     }
                 }
@@ -338,6 +333,7 @@ impl Z3Backend {
                         None => { self.vars.remove(&bname); }
                     }
                 }
+                check_z3_error()?;
                 let num_patterns = z3_patterns.len() as c_uint;
                 let pat_ptr = if z3_patterns.is_empty() {
                     ptr::null()
@@ -350,7 +346,7 @@ impl Z3Backend {
                     bound_apps.len() as c_uint,
                     bound_apps.as_ptr(),
                     num_patterns,
-                    pat_ptr as *const *mut std::ffi::c_void,
+                    pat_ptr,
                     body_ast,
                 );
                 Ok(self.track(forall_ast))
@@ -455,14 +451,14 @@ impl Z3Backend {
             ("bvugt", &[x, y]) => ffi::Z3_mk_bvugt(ctx, x, y),
             ("bvuge", &[x, y]) => ffi::Z3_mk_bvuge(ctx, x, y),
             // Overflow predicates (для #nooverflow VC).
-            ("bvadd_no_overflow_s", &[x, y]) => ffi::Z3_mk_bvadd_no_overflow(ctx, x, y, 1),
-            ("bvadd_no_overflow_u", &[x, y]) => ffi::Z3_mk_bvadd_no_overflow(ctx, x, y, 0),
+            ("bvadd_no_overflow_s", &[x, y]) => ffi::Z3_mk_bvadd_no_overflow(ctx, x, y, true),
+            ("bvadd_no_overflow_u", &[x, y]) => ffi::Z3_mk_bvadd_no_overflow(ctx, x, y, false),
             ("bvadd_no_underflow",  &[x, y]) => ffi::Z3_mk_bvadd_no_underflow(ctx, x, y),
             ("bvsub_no_overflow",   &[x, y]) => ffi::Z3_mk_bvsub_no_overflow(ctx, x, y),
-            ("bvsub_no_underflow_s",&[x, y]) => ffi::Z3_mk_bvsub_no_underflow(ctx, x, y, 1),
-            ("bvsub_no_underflow_u",&[x, y]) => ffi::Z3_mk_bvsub_no_underflow(ctx, x, y, 0),
-            ("bvmul_no_overflow_s", &[x, y]) => ffi::Z3_mk_bvmul_no_overflow(ctx, x, y, 1),
-            ("bvmul_no_overflow_u", &[x, y]) => ffi::Z3_mk_bvmul_no_overflow(ctx, x, y, 0),
+            ("bvsub_no_underflow_s",&[x, y]) => ffi::Z3_mk_bvsub_no_underflow(ctx, x, y, true),
+            ("bvsub_no_underflow_u",&[x, y]) => ffi::Z3_mk_bvsub_no_underflow(ctx, x, y, false),
+            ("bvmul_no_overflow_s", &[x, y]) => ffi::Z3_mk_bvmul_no_overflow(ctx, x, y, true),
+            ("bvmul_no_overflow_u", &[x, y]) => ffi::Z3_mk_bvmul_no_overflow(ctx, x, y, false),
 
             // Plan 33.7 V2: BV cast-resize. Op-строка несёт числовой
             // параметр: "zero_extend N" / "sign_extend N" / "extract H L".
@@ -584,8 +580,7 @@ impl Z3Backend {
                 domain.as_ptr(),
                 int_sort,
             );
-            ffi::Z3_inc_ref(self.ctx, d);
-            self.refs.push(d);
+            self.track(ffi::Z3_func_decl_to_ast(self.ctx, d));
             self.func_decls.insert(name.to_string(), (d, SortRef::Int));
             d
         };
@@ -605,12 +600,12 @@ impl Z3Backend {
                 // Только user-declared vars (skip uf__/_old_* — служебные).
                 if name.starts_with("uf__") { continue; }
                 let mut out: ffi::Z3_ast = ptr::null_mut();
-                let ok = ffi::Z3_model_eval(self.ctx, m, *ast, /* completion */ 1, &mut out);
-                if ok == 0 || out.is_null() { continue; }
+                let ok = ffi::Z3_model_eval(self.ctx, m, *ast, /* completion */ true, &mut out);
+                if !ok || out.is_null() { continue; }
                 let val = match sort {
                     SortRef::Int => {
                         let mut iv: i64 = 0;
-                        if ffi::Z3_get_numeral_int64(self.ctx, out, &mut iv) != 0 {
+                        if ffi::Z3_get_numeral_int64(self.ctx, out, &mut iv) {
                             ModelValue::Int(iv)
                         } else {
                             ModelValue::Unknown
@@ -636,7 +631,7 @@ impl Z3Backend {
                     // Plan 33.7: BitVec — попытаться извлечь как int64.
                     SortRef::BitVec { .. } => {
                         let mut iv: i64 = 0;
-                        if ffi::Z3_get_numeral_int64(self.ctx, out, &mut iv) != 0 {
+                        if ffi::Z3_get_numeral_int64(self.ctx, out, &mut iv) {
                             ModelValue::Int(iv)
                         } else {
                             ModelValue::Unknown
@@ -658,9 +653,9 @@ impl Drop for Z3Backend {
             for r in self.refs.drain(..) {
                 ffi::Z3_dec_ref(self.ctx, r);
             }
-            ffi::Z3_dec_ref(self.ctx, self.int_sort);
-            ffi::Z3_dec_ref(self.ctx, self.bool_sort);
-            ffi::Z3_dec_ref(self.ctx, self.str_sort);
+            ffi::Z3_dec_ref(self.ctx, ffi::Z3_sort_to_ast(self.ctx, self.int_sort));
+            ffi::Z3_dec_ref(self.ctx, ffi::Z3_sort_to_ast(self.ctx, self.bool_sort));
+            ffi::Z3_dec_ref(self.ctx, ffi::Z3_sort_to_ast(self.ctx, self.str_sort));
             ffi::Z3_dec_ref(self.ctx, self.rne);
             ffi::Z3_solver_dec_ref(self.ctx, self.solver);
             ffi::Z3_del_context(self.ctx);
@@ -693,10 +688,7 @@ impl SmtBackend for Z3Backend {
                 domain.as_ptr(),
                 range,
             );
-            // Refcounted-context: inc_ref на func_decl чтобы Z3 не GC'нул
-            // его до Drop. (Z3_func_decl — это alias Z3_ast, ref-mgmt тот же.)
-            ffi::Z3_inc_ref(self.ctx, d);
-            self.refs.push(d);
+            self.track(ffi::Z3_func_decl_to_ast(self.ctx, d));
             self.func_decls.insert(name.to_string(), (d, return_sort));
         }
     }
@@ -806,6 +798,39 @@ impl SmtBackend for Z3Backend {
 mod tests {
     use super::*;
     use super::super::try_prove;
+
+    #[test]
+    fn z3_repeated_contexts_keep_sorts_and_patterns_alive() {
+        let bits = SortRef::BitVec { width: 17, signed: false };
+        let sorts = [bits.clone(), SortRef::F32, SortRef::F64, SortRef::Str];
+        let binders = vec![
+            ("x".into(), bits),
+            ("y".into(), SortRef::F32),
+            ("z".into(), SortRef::F64),
+            ("s".into(), SortRef::Str),
+        ];
+        let args = ["x", "y", "z", "s"].map(|name| SmtTerm::Var(name.into()));
+        let left = SmtTerm::App("_view_left".into(), args.to_vec());
+        let right = SmtTerm::App("_view_right".into(), args.to_vec());
+        let equation = SmtTerm::eq(left.clone(), right.clone());
+        let axiom = SmtTerm::Forall(
+            binders.clone(),
+            vec![vec![left], vec![right]],
+            Box::new(equation.clone()),
+        );
+
+        for iteration in 0..32 {
+            let mut backend = Z3Backend::new(2000);
+            backend.declare_function("_view_left", &sorts, SortRef::Int);
+            backend.declare_function("_view_right", &sorts, SortRef::Int);
+            for (name, sort) in &binders {
+                backend.declare_var(name, sort.clone());
+            }
+            backend.assert(Assertion { formula: axiom.clone(), label: None });
+            let result = try_prove(&mut backend, equation.clone());
+            assert!(matches!(result, SatResult::Unsat(_)), "iteration {iteration}: {result:?}");
+        }
+    }
 
     #[test]
     fn z3_proves_reflexive() {

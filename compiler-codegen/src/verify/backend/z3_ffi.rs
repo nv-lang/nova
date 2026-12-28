@@ -20,9 +20,10 @@ pub type Z3_config = *mut c_void;
 pub type Z3_context = *mut c_void;
 pub type Z3_symbol = *mut c_void;
 pub type Z3_ast = *mut c_void;
-pub type Z3_sort = Z3_ast; // в C API — это alias
-pub type Z3_func_decl = Z3_ast;
-pub type Z3_app = Z3_ast;
+pub type Z3_sort = *mut c_void;
+pub type Z3_func_decl = *mut c_void;
+pub type Z3_app = *mut c_void;
+pub type Z3_pattern = *mut c_void;
 pub type Z3_solver = *mut c_void;
 pub type Z3_model = *mut c_void;
 pub type Z3_ast_vector = *mut c_void;
@@ -33,12 +34,8 @@ pub const Z3_L_FALSE: c_int = -1;
 pub const Z3_L_UNDEF: c_int = 0;
 pub const Z3_L_TRUE: c_int = 1;
 
-// Z3_bool — typedef int. true = 1, false = 0.
-
-// SAFETY: extern "C" — must match Z3 ABI exactly. Don't reorder, don't
-// drop `extern "C"`. Все эти декларации проверяются линкером — если
-// libz3 build из vcpkg имеет другие сигнатуры, linker error будет
-// громким.
+// Keep these signatures in sync with z3_api.h. The linker resolves symbol
+// names and cannot validate the parameter or return types.
 extern "C" {
     // Configuration & context.
     pub fn Z3_mk_config() -> Z3_config;
@@ -53,6 +50,7 @@ extern "C" {
     pub fn Z3_global_param_set(param_id: Z3_string, param_value: Z3_string);
 
     // Sorts.
+    pub fn Z3_sort_to_ast(c: Z3_context, s: Z3_sort) -> Z3_ast;
     pub fn Z3_mk_int_sort(c: Z3_context) -> Z3_sort;
     pub fn Z3_mk_bool_sort(c: Z3_context) -> Z3_sort;
     pub fn Z3_mk_string_sort(c: Z3_context) -> Z3_sort;
@@ -120,10 +118,10 @@ extern "C" {
         c: Z3_context,
         m: Z3_model,
         t: Z3_ast,
-        model_completion: c_int,
+        model_completion: bool,
         v: *mut Z3_ast,
-    ) -> c_int;
-    pub fn Z3_get_numeral_int64(c: Z3_context, v: Z3_ast, i: *mut i64) -> c_int;
+    ) -> bool;
+    pub fn Z3_get_numeral_int64(c: Z3_context, v: Z3_ast, i: *mut i64) -> bool;
     pub fn Z3_get_bool_value(c: Z3_context, a: Z3_ast) -> c_int;
 
     // AST inspection (для extract counterexample).
@@ -142,7 +140,7 @@ extern "C" {
         num_bound: c_uint,
         bound: *const Z3_app,
         num_patterns: c_uint,
-        patterns: *const *mut c_void, // Z3_pattern*; pустой массив
+        patterns: *const Z3_pattern,
         body: Z3_ast,
     ) -> Z3_ast;
 
@@ -158,13 +156,15 @@ extern "C" {
         c: Z3_context,
         num_patterns: c_uint,
         terms: *const Z3_ast,
-    ) -> *mut c_void; // Z3_pattern
+    ) -> Z3_pattern;
+    pub fn Z3_pattern_to_ast(c: Z3_context, p: Z3_pattern) -> Z3_ast;
 
     // Plan 33.3 Ф.9: real uninterpreted function declarations для
     // pure_view ops. Без них Z3_mk_const с pointer-keyed именами даёт
     // soundness-баг (alpha-rename binder'а ломает axiom propagation).
     //
     // Z3_mk_func_decl: декларирует UF `name : domain[0] × ... × domain[n-1] → range`.
+    pub fn Z3_func_decl_to_ast(c: Z3_context, d: Z3_func_decl) -> Z3_ast;
     pub fn Z3_mk_func_decl(
         c: Z3_context,
         s: Z3_symbol,
@@ -301,11 +301,11 @@ extern "C" {
 
     // Overflow predicates: возвращают Bool — «нет переполнения при операции».
     // is_signed: 1 = signed, 0 = unsigned.
-    pub fn Z3_mk_bvadd_no_overflow(c: Z3_context, t1: Z3_ast, t2: Z3_ast, is_signed: c_int) -> Z3_ast;
+    pub fn Z3_mk_bvadd_no_overflow(c: Z3_context, t1: Z3_ast, t2: Z3_ast, is_signed: bool) -> Z3_ast;
     pub fn Z3_mk_bvadd_no_underflow(c: Z3_context, t1: Z3_ast, t2: Z3_ast) -> Z3_ast;
     pub fn Z3_mk_bvsub_no_overflow(c: Z3_context, t1: Z3_ast, t2: Z3_ast) -> Z3_ast;
-    pub fn Z3_mk_bvsub_no_underflow(c: Z3_context, t1: Z3_ast, t2: Z3_ast, is_signed: c_int) -> Z3_ast;
-    pub fn Z3_mk_bvmul_no_overflow(c: Z3_context, t1: Z3_ast, t2: Z3_ast, is_signed: c_int) -> Z3_ast;
+    pub fn Z3_mk_bvsub_no_underflow(c: Z3_context, t1: Z3_ast, t2: Z3_ast, is_signed: bool) -> Z3_ast;
+    pub fn Z3_mk_bvmul_no_overflow(c: Z3_context, t1: Z3_ast, t2: Z3_ast, is_signed: bool) -> Z3_ast;
 
     // Resize (Plan 33.7 V2): cast между BV-ширинами.
     // zero_ext/sign_ext: расширение на `i` дополнительных бит (нулями / знаком).
