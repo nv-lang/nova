@@ -171,6 +171,14 @@ pub fn marker_body(line: &str) -> Option<&str> {
     Some(line.trim_start().strip_prefix("//")?.trim_start())
 }
 
+/// Enable strict effects for the compilation rooted at this entry file.
+fn requests_strict_effects(src: &str) -> bool {
+    src.lines()
+        .take(30)
+        .filter_map(marker_body)
+        .any(|body| body.trim_end() == "TEST_STRICT_EFFECTS")
+}
+
 /// Require detached fibers to finish within exit grace for this test process.
 fn expects_detached_finish(src: &str) -> bool {
     src.lines()
@@ -1735,10 +1743,12 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // through the same `Err(String)` channel as an ordinary compile error,
     // instead of killing the whole batch (see `catch_unit_panic` doc above).
     let codegen_result = catch_unit_panic(std::panic::AssertUnwindSafe(|| {
-        codegen_to_c(
-            opts.nv_file, &src, opts.mono_depth, contracts_mode, opts.repo, opts.stdlib_dir,
-            opts.tmp_dir, multi_tu_capable(opts.toolchain),
-        )
+        crate::strict_effects::with_test_strict_effects(requests_strict_effects(&src), || {
+            codegen_to_c(
+                opts.nv_file, &src, opts.mono_depth, contracts_mode, opts.repo, opts.stdlib_dir,
+                opts.tmp_dir, multi_tu_capable(opts.toolchain),
+            )
+        })
     }));
     let codegen_warnings: Vec<String> = match &codegen_result {
         Ok((ws, _, _, _)) => ws.clone(),
@@ -5782,6 +5792,127 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn test_strict_effects_marker_is_a_whole_header_line() {
+        use super::requests_strict_effects;
+
+        assert!(requests_strict_effects("  // TEST_STRICT_EFFECTS  \r\n"));
+        assert!(!requests_strict_effects("// See TEST_STRICT_EFFECTS"));
+        assert!(!requests_strict_effects("// TEST_STRICT_EFFECTS extra"));
+        assert!(!requests_strict_effects("fn f() => 1 // TEST_STRICT_EFFECTS"));
+        let header = "// comment\n".repeat(29);
+        assert!(requests_strict_effects(&format!("{header}// TEST_STRICT_EFFECTS")));
+        assert!(!requests_strict_effects(&format!("{header}\n// TEST_STRICT_EFFECTS")));
+    }
+
+    #[test]
+    fn test_strict_effects_scope_is_thread_local_and_unwind_safe() {
+        use crate::strict_effects::{strict_effects_enabled, with_test_strict_effects};
+        use std::sync::Barrier;
+
+        let default = strict_effects_enabled();
+        let barrier = Barrier::new(2);
+        let concurrent = std::thread::scope(|scope| {
+            let other = scope.spawn(|| {
+                barrier.wait();
+                let enabled = with_test_strict_effects(false, strict_effects_enabled);
+                barrier.wait();
+                enabled
+            });
+            with_test_strict_effects(true, || {
+                barrier.wait();
+                barrier.wait();
+                assert!(strict_effects_enabled());
+                assert!(with_test_strict_effects(false, strict_effects_enabled));
+
+                let panicked = std::panic::catch_unwind(|| {
+                    with_test_strict_effects(true, || panic!("nested compilation panic"));
+                });
+                assert!(panicked.is_err());
+                assert!(strict_effects_enabled());
+            });
+            other.join().unwrap()
+        });
+        assert_eq!(concurrent, default);
+        assert_eq!(strict_effects_enabled(), default);
+
+        let panicked = std::panic::catch_unwind(|| {
+            with_test_strict_effects(true, || panic!("compilation panic"));
+        });
+        assert!(panicked.is_err());
+        assert_eq!(strict_effects_enabled(), default);
+    }
+
+    #[test]
+    fn test_strict_effects_runner_restores_mode_after_a_diagnostic() {
+        // Match the stack used by run_all's codegen workers.
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                use super::*;
+                use crate::strict_effects::strict_effects_enabled;
+
+                let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+                let stdlib_dir = crate::manifest::resolve_std_path(repo);
+                let dir = TempSubdir::new(
+                    std::env::temp_dir().join(format!("nova_test_strict_effects_{}", std::process::id())),
+                    false,
+                ).unwrap();
+                let marked = dir.path().join("marked.nv");
+                let neighbor = dir.path().join("neighbor.nv");
+                let source = include_str!("../../spec_tests/strict_effects/neg_transitive_undeclared.nv");
+                let expect = "// EXPECT_COMPILE_ERROR E_UNDECLARED_TRANSITIVE_EFFECT";
+                std::fs::write(&marked, format!("// TEST_STRICT_EFFECTS\n{expect}\n{source}")).unwrap();
+                std::fs::write(
+                    &neighbor,
+                    format!("{expect}\n{}", source.replace(
+                        "module strict_effects.neg_transitive_undeclared", "module neighbor",
+                    )),
+                ).unwrap();
+
+                // Both outcomes are decided before invoking a native toolchain.
+                let toolchain = Toolchain::Gcc { gcc: "unused".into() };
+                let run = |nv_file: &Path| run_one(&TestBuildOpts {
+                    nv_file,
+                    toolchain: &toolchain,
+                    mode: Mode::Dev,
+                    cg_include: dir.path(),
+                    rt_dir: dir.path(),
+                    tmp_dir: dir.path(),
+                    display: "strict effects unit test",
+                    keep_artifacts: false,
+                    libuv: None,
+                    timeout: Duration::from_secs(60),
+                    gc_kind: GcKind::default(),
+                    verbosity: Verbosity::Normal,
+                    mono_depth: None,
+                    maxprocs_budget: None,
+                    contracts_mode: ast::ContractsMode::Checked,
+                    repo,
+                    stdlib_dir: &stdlib_dir,
+                }, &mut (0, 0));
+
+                let default = strict_effects_enabled();
+                let marked_outcome = run(&marked);
+                assert!(matches!(marked_outcome, Outcome::Pass { .. }), "{marked_outcome:?}");
+                let neighbor_outcome = run(&neighbor);
+                if default {
+                    assert!(matches!(neighbor_outcome, Outcome::Pass { .. }), "{neighbor_outcome:?}");
+                } else {
+                    assert!(matches!(
+                        neighbor_outcome,
+                        Outcome::Fail {
+                            stage: Stage::Expectation { mismatch: ExpectMismatch::NoCompileError { .. } },
+                            ..
+                        }
+                    ), "{neighbor_outcome:?}");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn consecutive_pins_require_both_errors_on_the_following_line() {

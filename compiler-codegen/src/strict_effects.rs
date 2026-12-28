@@ -41,13 +41,6 @@
 //! substitutable, and the obligations are checked where the value is called.
 //! Its module part lived here (`check_effect_erasure`) and is deleted.
 
-/// Env-var escape hatch — same idiom as `NOVA_FIELD_CACHE*` (`field_cache.rs`
-/// `from_env_or_default`) and the CLI's `--no-field-cache` family
-/// (`nova-cli/src/main.rs`). `nova-cli` sets `NOVA_STRICT_EFFECTS=1` before
-/// dispatch when `--strict-effects` is passed; read here at check-time so
-/// that NEITHER the ~99 `check_module*` call-sites across the workspace need a
-/// new parameter threaded through (§0 "no drive-by refactors" — this flag is
-/// experimental and may be retracted).
 // ── Plan 279 Э2 (D493 §1): effect → class, the ONE table ──────────────────────
 //
 // Three classes, one criterion — is there a handler (`docs/plans/279`, section
@@ -142,7 +135,33 @@ mod classify_tests {
     }
 }
 
+thread_local! {
+    static TEST_STRICT_EFFECTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Enable strict effects for synchronous test compilation on the current thread.
+/// Restore the enclosing setting even if compilation unwinds.
+pub(crate) fn with_test_strict_effects<T>(enabled: bool, compile: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_STRICT_EFFECTS.set(self.0);
+        }
+    }
+
+    let previous = TEST_STRICT_EFFECTS.get();
+    let _restore = Restore(previous);
+    TEST_STRICT_EFFECTS.set(previous || enabled);
+    compile()
+}
+
+/// The CLI flag sets the process default before dispatch. Test compilation
+/// can additionally enable the same checks for the current worker.
 pub fn strict_effects_enabled() -> bool {
+    if TEST_STRICT_EFFECTS.get() {
+        return true;
+    }
     match std::env::var("NOVA_STRICT_EFFECTS") {
         Ok(v) => v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"),
         Err(_) => false,
