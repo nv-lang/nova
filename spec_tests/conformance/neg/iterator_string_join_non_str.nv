@@ -6,6 +6,8 @@ import std.collections.vec_lazy
 
 fn main() -> () {
     ro items = Vec[int].of(1, 2)
-    ro direct = items.iter().join(",") // nova:expect E_BOUND_NOT_SATISFIED -- VecIter yields int
-    ro boxed = items.lazy().map{|n| n + 1}.join(",") // nova:expect E_BOUND_NOT_SATISFIED -- BoxIter yields int
+    // nova:expect E_BOUND_NOT_SATISFIED -- VecIter[int] yields int instead of str
+    ro direct = items.iter().join(",")
+    // nova:expect E_BOUND_NOT_SATISFIED -- BoxIter[int] yields int instead of str
+    ro boxed = items.lazy().map{|n| n + 1}.join(",")
 }

@@ -1,0 +1,18 @@
+// EXPECT_COMPILE_ERROR [E7320]
+//
+// #2165: a method registered for an unrelated receiver must not
+// satisfy a call on an []int returned by another call.
+module neg.slice_foreign_method_no_registration_neg
+
+type ForeignReceiver value {
+    ro marker int
+}
+
+fn ForeignReceiver @foreign_slice_label(separator str) -> str => separator
+
+fn make_ints() -> []int => [1, 2, 3]
+
+fn probe() -> () {
+    // nova:expect E7320 -- foreign_slice_label is registered only for ForeignReceiver
+    ro label = make_ints().foreign_slice_label(",")
+}
