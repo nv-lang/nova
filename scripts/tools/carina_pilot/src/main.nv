@@ -5,7 +5,7 @@ import std.text
 import std.io.{real_io}
 import std.encoding.json.{Json, JsonValue}
 import std.fs.{Fs, Path, read}
-import std.os.{args, exit_process, Command, real_os, real_proc}
+import std.os.{args, env, exit_process, Command, real_os, real_proc}
 import alula.machine.{Value, Int, Null, List, RecordField, make_record, load_host}
 import alula.machine_text.{translate_report}
 import alula.machine_run.{alula_step, load_alula_machine}
@@ -309,6 +309,11 @@ fn main() Os Fs Io -> () {
                     host.world_put("input/actual", Text(a[6]))
                 }
                 host.world_put("count", Int(count))
+                ro recovery = env("PILOT_CHECK2") ?? ""
+                if recovery != "" && recovery == (env("PILOT_ROOT") ?? "") && present("${recovery}/check2.decision") {
+                    ro scope = present("${recovery}/scope-before-analysis.tsv")
+                    host.world_put("cursor/failed_check", Int(if scope { 3 } else { 2 }))
+                }
                 host.bind_volatile("task_count", read_count)
                 host.bind_volatile("cursor", read_cursor)
                 host.bind_acting("perform", invoke)

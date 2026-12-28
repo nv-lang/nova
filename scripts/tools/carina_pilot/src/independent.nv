@@ -98,5 +98,37 @@ fn independent_run(pilot str, batch str, key str) Fs Os Io -> int {
     ro rc = result.code
     ro outcome = pilot_field(pilot_optional("${dir}/run/decision"),"next")
     pilot_log_file(log,"Независимая задача ${key}, код ${rc}, итог ${outcome}. Основная партия и её приёмка сохранены.")
+    if outcome == "" {
+        pilot_log_file(log,"Нет решения цикла. Проверьте ${dir}/runner.log. Бронь сохранена.")
+        return 2
+    }
+    0
+}
+
+/// Detached lanes have no series observer. Feed their terminal receipt to
+/// CarinaSeries without ever allowing Start, Next or acceptance dispatch.
+fn independent_drain(binary str, batch str) Fs Os Io -> int {
+    if !present("${batch}/independent",directory: true) { return 0 }
+    ro owner = worker_env("BB_THREAD_ID")
+    validate(owner == one_line("${batch}/focus.owner"),"lane owner")
+    pilot_env("thread",owner)
+    pilot_env("project",worker_env("PILOT_PROJECT"))
+    pilot_env("PILOT_ARCHITECTURE","")
+    while true {
+        ro key = independent_next(batch)
+        if key == "" { return 0 }
+        ro decision = pilot_field(pilot_optional("${batch}/run/decision"),"next")
+        if decision == "" { return 0 }
+        validate(!decision.contains("\n") && !decision.contains("\t"),"lane decision")
+        ro input = "${batch}/independent/${key}/lane.facts"
+        mut facts = "input/source\tgit\ninitial\t0\nidle\t0\nfailed\t0\nstop\t0\nonce\t0\nobserved\t1\nready\t1\ncovered\t0\n"
+        if present("${batch}/architecture.ready",directory: true) { facts = "${facts}input/review\tarchitecture\n" }
+        pilot_save(input,"${facts}input/decision\t${decision}\ninput/independent\tready\n")
+        ro response = pilot_control(binary,"series",input)
+        if pilot_field(response,"next") != "Independent" { return 0 }
+        ro rc = independent_run(binary,batch,key)
+        if rc != 0 { return rc }
+        if !worker_exists("${batch}/independent/${key}/claim") { return 2 }
+    }
     0
 }

@@ -73,7 +73,8 @@ for CASE in review-path blocked; do
 done
 CASE=architecture
 # A failed targeted check must never allocate a reviewer.
-previous=$sandbox/managed.negative
+CASE=arch-negative
+previous=$sandbox/managed.arch-negative
 mkdir -p "$previous/plan"
 cp "$plan/focus" "$previous/plan/"
 cp "$plan/base" "$previous/"
@@ -83,6 +84,8 @@ printf "false\n" > "$plan/1.check"
 "$pilot" --architecture resume "$previous"
 grep -Fxq $'next\tReviewBlocked' "$previous/run/decision"
 if grep -Eq '^(review|prepare)' "$previous/run/events"; then exit 1; fi
+test "$(grep -c "^analyze" "$previous/run/events")" = 1
+test "$(grep -c "^check" "$previous/run/events")" = 2
 echo 'PASS architecture failed check blocks review and integration'
 
 # A pure rename removes a path as well as adding a path. Git's legacy
@@ -138,3 +141,86 @@ for CASE in arch-fix arch-repeat; do
     if "$pilot" --architecture resume "$previous"; then exit 1; fi
     echo "PASS bounded $CASE"
 done
+
+# A v3 pre-review check has no analyst, author retry or review to duplicate.
+if [[ -n ${PILOT_TEST_PREVIOUS:-} ]]; then
+    CASE=arch-check
+    previous=$sandbox/managed.arch-check
+    mkdir -p "$previous/plan"
+    cp "$plan/focus" "$previous/plan/"
+    cp "$plan/base" "$previous/"
+    cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
+    printf 'grep\t-qx\trepaired\ta\n' > "$plan/1.check"
+    "$PILOT_TEST_PREVIOUS" --architecture publish "$previous" "$plan"
+    "$PILOT_TEST_PREVIOUS" --architecture resume "$previous"
+    run=$previous/run
+    grep -Fxq $'next\tReviewBlocked' "$run/decision"
+    test "$(wc -l < "$run/events")" = 2
+    cp "$run/events" "$previous/events.before"
+    echo extra >> "$run/events"
+    if "$pilot" --architecture resume "$previous"; then exit 1; fi
+    test ! -e "$previous/check-before-analysis"
+    cp "$previous/events.before" "$run/events"
+    env -u project -u thread "$pilot" --architecture resume "$previous"
+    cmp "$previous/events.before" "$previous/check-before-analysis/events"
+    grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
+    for phase in analyze revise review; do test "$(grep -c "^$phase" "$run/events")" = 1; done
+    test "$(grep -c '^check' "$run/events")" = 2
+    if "$pilot" --architecture resume "$previous"; then exit 1; fi
+    test ! -e "$previous/accepted"
+    echo 'PASS migrate confirmed failed check exactly once'
+fi
+if [[ -n ${PILOT_TEST_CHECK2:-} ]]; then
+    CASE=arch-check3
+    previous=$sandbox/managed.arch-check3
+    mkdir -p "$previous/plan"
+    cp "$plan/focus" "$previous/plan/"
+    cp "$plan/base" "$previous/"
+    cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
+    cat > "$sandbox/check3" <<'CHECK'
+#!/bin/bash
+if grep -qx corrected a; then exit 0; fi
+if grep -qx repaired a; then echo 'error: [E_SECOND]'; else echo 'error: [E_FIRST]'; fi
+exit 1
+CHECK
+    chmod +x "$sandbox/check3"
+    echo "$sandbox/check3" > "$plan/1.check"
+    "$PILOT_TEST_CHECK2" --architecture publish "$previous" "$plan"
+    "$PILOT_TEST_CHECK2" --architecture resume "$previous"
+    run=$previous/run
+    grep -Fxq $'next\tReviewBlocked' "$run/decision"
+    grep -Fxq $'attempt\t2' "$run/decision"
+    "$pilot" --architecture resume "$previous"
+    grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
+    test "$(grep -c '^analyze' "$run/events")" = 2
+    test "$(grep -c '^check' "$run/events")" = 3
+    test "$(grep -c '^review' "$run/events")" = 1
+    if "$pilot" --architecture resume "$previous"; then exit 1; fi
+    echo 'PASS distinct compiler error resumes at check 2 without a duplicate assignment'
+fi
+if [[ -n ${PILOT_TEST_CHECK2:-} ]]; then
+    CASE=arch-guard
+    for mode in migration fresh; do
+        previous=$sandbox/managed.arch-guard-$mode
+        mkdir -p "$previous/plan"
+        cp "$plan/focus" "$previous/plan/"
+        cp "$plan/base" "$previous/"
+        cp -a "$sandbox/managed.abcdefgh/run-before-review" "$previous/run"
+        cp "$plan/accept" "$plan/1.check"
+        "$pilot" --architecture publish "$previous" "$plan"
+        run=$previous/run
+        if [[ $mode == migration ]]; then
+            "$PILOT_TEST_CHECK2" --architecture resume "$previous"
+            grep -Fxq $'next\tRefused' "$run/decision"
+        fi
+        "$pilot" --architecture resume "$previous"
+        grep -Fxq $'next\tReadyForIntegrator' "$run/decision"
+        test "$(grep -c '^analyze' "$run/events")" = 2
+        test "$(grep -c '^review' "$run/events")" = 3
+        test ! -e "$run/wave-1/task-1/granted"
+        cmp "$plan/1.paths" "$run/plan/1.paths"
+        grep -qx seed "$run/wave-1/candidate/scripts/guards/readers.baseline"
+        if "$pilot" --architecture resume "$previous"; then exit 1; fi
+        echo "PASS guard remains read-only during $mode"
+    done
+fi

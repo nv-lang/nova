@@ -33,8 +33,7 @@ fn worker_dispatch(w PilotWorker) Fs Os Io -> int {
         "analyze" => worker_analyze(w)
         "review" => worker_do_review(w)
         "retire" => {
-            worker_retire(w, "")
-            0
+            if !worker_retire(w, "") && present("${w.plan}/manifest") { 2 } else { 0 }
         }
         "prepare" | "apply" | "seal" | "accept" => worker_batch(w)
         _ => 2
@@ -232,6 +231,24 @@ fn worker_compare(w PilotWorker) Fs Os Io -> int {
     ro first = "${w.task}/try-${w.attempt - 2}"
     ro prior = "${w.task}/try-${w.attempt - 1}"
     validate(worker_nonempty("${first}/feedback") && worker_nonempty("${prior}/feedback"), "prior feedback")
+    if present("${w.plan}/manifest") && present("${prior}/failed") {
+        mut known = []str.new()
+        for i in 1..w.attempt {
+            ro dir = "${w.task}/try-${i}"
+            if !present("${dir}/failed") { continue }
+            validate(source("${dir}/failed") == source("${dir}/author.receipt") &&
+                one_line("${dir}/failed") == "${one_line("${dir}/author.id")}\t${pilot_digest("${dir}/change.patch")}","check evidence")
+            for line in source("${dir}/check.log").split("\n") {
+                ro parts = line.split("error: [").collect()
+                if parts.len() != 2 || !parts[1].contains("]") { continue }
+                ro code = parts[1].split("]").collect()[0]
+                if !code.starts_with("E") || known.contains(code) { continue }
+                if dir == prior && known.len() > 0 { return 17 }
+                if dir != prior { known.push("${code}") }
+            }
+        }
+        return 10
+    }
     ro a = worker_blockers(source("${first}/feedback"))
     ro b = worker_blockers(source("${prior}/feedback"))
     pilot_save("${first}/blockers", worker_lines(a))
@@ -269,13 +286,14 @@ fn worker_defer(w PilotWorker) Fs Os Io -> int {
         paths.sort_by(|a, b| a.compare(b))
         pilot_save("${w.dir}/requested", worker_lines(paths))
         mut eligible = paths.len() > 0
-        mut analyzable = paths.len() > 0 && worker_nonempty("${w.dir}/change.patch") && !present("${w.plan}/1.patch")
+        mut analyzable = paths.len() > 0 && worker_nonempty("${w.dir}/change.patch")
         for path in paths {
             worker_progress(w, "Запрошен путь ${pilot_display(path, 160, 1).trim_end()}")
             // Analysis may find an in-scope fix. Only frozen reserves confer write access.
             ro module_path = path.starts_with("novac/src/") && path.ends_with(".nv")
             ro shared = path == "docs/plans/221.1-bug-sweep.md" ||
                 (path.starts_with("scripts/guards/") && path.ends_with(".baseline"))
+            if present("${w.plan}/1.patch") && !shared { analyzable = false }
             if !pilot_valid_path(path) || (!module_path && !shared) ||
                 path.contains("//") || path.contains("/.") || worker_exact("${w.task}/granted", path) ||
                 worker_exact("${w.plan}/${w.slot}.paths", path) ||

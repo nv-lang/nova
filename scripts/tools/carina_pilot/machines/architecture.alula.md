@@ -1,7 +1,7 @@
 # Machine: CarinaArchitecture
 
 - machine: CarinaArchitecture
-- revision: 3
+- revision: 4
 - alula_version: 0.35
 - language: en
 
@@ -22,6 +22,7 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 | expected | str | "" | — |
 | actual | str | "" | — |
 | attempt | int | 1 | — |
+| recovered | int | 0 | — |
 | wave | int | 1 | — |
 | total | int | -1 | — |
 | status | int | -1 | — |
@@ -35,7 +36,7 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 
 | Actions | To |
 |---|---|
-| total = task_count()<br>expected = input_text("expected")<br>actual = input_text("actual") | Validate |
+| recovered = cursor("failed_check")<br>total = task_count()<br>expected = input_text("expected")<br>actual = input_text("actual") | Validate |
 
 ### Validate — fork
 
@@ -43,6 +44,8 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 |---|---|---|
 | total != 1 \|\| expected == "" | notice = "Не удалось проверить план ревью." | InvalidPlan |
 | expected != actual | notice = "База измерения изменилась." | RevisionMismatch |
+| recovered == 2 | attempt = 2<br>status = 10 | Checked |
+| recovered == 3 | attempt = 2<br>status = 16 | ScopeResult |
 | else | status = perform("freeze", 1, attempt, wave, "", "") | Frozen |
 
 ### Frozen — fork
@@ -56,8 +59,24 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 
 | Condition | Actions | To |
 |---|---|---|
+| status == 10 && attempt == 1 | status = perform("analyze", 1, 2, wave, "gpt-6.3-astra", "low") | Diagnosed |
+| status == 10 | status = perform("retire", 1, attempt, wave, "", "") | FailedCheck |
 | status != 0 | notice = "Проверка остановлена на этапе check." | ReviewBlocked |
 | else | status = perform("review", 1, attempt, wave, "gpt-6.3-astra", "high") | Reviewed |
+
+### FailedCheck — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status != 0 \|\| attempt >= 6 | notice = "Проверка отклонена. Сборка закрыта." | ReviewBlocked |
+| else | status = perform("compare", 1, attempt + 1, wave, "", "") | CompareCheck |
+
+### CompareCheck — fork
+
+| Condition | Actions | To |
+|---|---|---|
+| status == 17 | status = perform("analyze", 1, attempt + 1, wave, "gpt-6.3-astra", "low") | Diagnosed |
+| else | notice = "Нет новой подтверждённой причины. Сборка закрыта." | ReviewBlocked |
 
 ### Reviewed — fork
 
@@ -72,6 +91,8 @@ perform(stage str, slot int, attempt int, wave int, model str, effort str) actin
 
 | Condition | Actions | To |
 |---|---|---|
+| status == 16 && attempt < 6 | status = perform("analyze", 1, attempt + 1, wave, "gpt-6.3-astra", "low") | Diagnosed |
+| status == 16 | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
 | status == 15 | status = perform("handoff", 1, attempt, wave, "", "") | Deferred |
 | else | | Deferred |
 

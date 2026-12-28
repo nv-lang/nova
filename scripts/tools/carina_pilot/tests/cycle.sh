@@ -118,7 +118,7 @@ spawn)
     grep -q 'NEEDS_PATH путь' "$prompt"
     id=thr_$(printf '%s' "$tree" | sha256sum | cut -c1-16)
     case $tree in
-        */managed.arch-*/run/*/try-[12]/review) expected="gpt-6.3-astra high" ;;
+        */managed.arch-*/run/*/try-[1-6]/review) expected="gpt-6.3-astra high" ;;
         */managed.arch-*/run/*/try-2/work) expected="gpt-6.3-astra low" ;;
         */managed.abcdefgh/run/*/try-1/review|*/managed.review-path/run/*/try-1/review|*/managed.blocked/run/*/try-1/review) expected="gpt-6.3-astra high" ;;
         */try-1/review|*/try-[12]/work) expected="gpt-6.2-sol low" ;;
@@ -145,10 +145,14 @@ spawn)
         path=a
         if [[ $tree == */task-2/* ]]; then path=b; fi
         if [[ $CASE == scope ]]; then path=unexpected; fi
-        if [[ $tree == */try-2/* ]]; then grep -Eq '(check|review) feedback' "$prompt"; fi
+        if [[ $tree == */try-2/* ]]; then
+            if [[ $CASE == arch-negative || $CASE == arch-check* ]]; then grep -q 'Целевая проверка не прошла' "$prompt"
+            else grep -Eq '(check|review) feedback' "$prompt"; fi
+        fi
         if [[ $tree == */wave-2/* ]]; then grep -q 'gate feedback' "$prompt"; fi
         if [[ $CASE != no-delta ]]; then echo changed > "$tree/$path"; fi
         if [[ $CASE == arch-* ]]; then grep -q "capture once" "$prompt"; echo repaired >> "$tree/$path"; fi
+        if [[ $CASE == arch-check3 && $tree == */try-3/work ]]; then echo corrected >> "$tree/$path"; fi
         report=$(grep -o 'DONE [a-f0-9/]\+' "$prompt")
         if [[ $CASE =~ ^(reserve|auto-reserve|test-only|shared-module|scope-analysis)$ && $tree == */task-1/try-1/work ]]; then
             report=$'NEEDS_PATH novac/src/check/typing.nv  \ncheck feedback'
@@ -178,7 +182,7 @@ spawn)
         digest=$(sha256sum < "$patch" | cut -d' ' -f1)
         verdict=APPROVE
         case "$CASE:$tree" in
-            arch-fix:*try-1/*|arch-repeat:*) verdict=REVISE ;;
+            arch-guard:*try-1/*|arch-fix:*try-1/*|arch-repeat:*) verdict=REVISE ;;
             revise:*task-1/try-1/*|early:*task-1/try-1/*|blocked:*|bad-analysis:*|limit:*task-1/*|recurring-review:*task-1/try-[12]/*|downgrade:*|low-only:*) verdict=REVISE ;;
             same:*) id=$(cat "${tree%/*}/author.id") ;;
             swap:*) echo corrupted >> "$patch" ;;
@@ -186,6 +190,7 @@ spawn)
         esac
         printf 'review feedback\n%s %s\n' "$verdict" "$digest" > "$PILOT_ROOT/$id"
         if [[ $CASE == recurring-review && $verdict == REVISE ]]; then sed -i '1iBLOCKER D38.substitution.type' "$PILOT_ROOT/$id"; fi
+        if [[ $CASE == arch-guard && $tree == */try-2/review ]]; then printf "NEEDS_PATH scripts/guards/readers.baseline\nREVISE %s\n" "$digest" > "$PILOT_ROOT/$id"; fi
         if [[ $CASE == review-path ]]; then printf "NEEDS_PATH novac/src/sem/value_recv.nv\nREVISE %s\n" "$digest" > "$PILOT_ROOT/$id"; fi
         # early: REVISE with the exact digest above a final APPROVE still returns the task.
         if [[ $CASE == early && $verdict == REVISE ]]; then printf 'APPROVE %s\n' "$digest" >> "$PILOT_ROOT/$id"; fi
@@ -273,6 +278,7 @@ run_case() {
     git diff --quiet HEAD
     echo "PASS $CASE"
 }
+if [[ ${PILOT_TEST_ARCH:-} == 1 ]]; then source "$here/tests/architecture.sh"; exit 0; fi
 if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     export CASE=backlog previous=$sandbox/managed.abcdefgh thread=thr_testparent
     session=$sandbox/series.abcdefgh
@@ -283,6 +289,23 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     echo "$PWD" > "$session/repository"
     echo "$session" > "$previous/sent"
     echo "$thread" > "$previous/focus.owner"
+    if [[ ${PILOT_TEST_RUNTIME:-} == 1 ]]; then
+        sub=compiler-codegen/nova_rt/libuv
+        git init -q "$sub"
+        mkdir "$sub/include"
+        echo pinned > "$sub/include/uv.h"
+        git -C "$sub" add -- include/uv.h
+        git -C "$sub" commit -q -s -F "$sandbox/message" --only -- include/uv.h
+        git add -- "$sub"
+        git commit -q -s -F "$sandbox/message" --only -- "$sub"
+        git -C "$sub" archive --format=tar HEAD > "$previous/run/plan/libuv.tar"
+        printf %s "$(sha256sum < "$previous/run/plan/libuv.tar" | cut -d' ' -f1)" > "$previous/run/plan/libuv.sha256"
+        mv "$sub" "$sandbox/original-submodule"
+        mkdir "$sub"
+        printf '#!/bin/sh\ngrep -qx pinned compiler-codegen/nova_rt/libuv/include/uv.h\n' > "$sandbox/nova"
+        chmod +x "$sandbox/nova"
+        printf '%s\ttest\tunit\n' "$sandbox/nova" >> ../plan/1.check
+    fi
     git rev-parse HEAD > "$previous/base"
     cp "$previous/base" "$previous/run/base"
     printf 'next\tReviewBlocked\n' > "$previous/run/decision"
@@ -290,17 +313,36 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     echo L113 > "$previous/plan/focus"
     echo L113 > ../plan/focus
     cp ../plan/1.check ../plan/accept
-    "$pilot" --delivery Queue "$previous" "$sandbox/plan"
-    export selected=$(echo "$previous"/independent/*)
+    if [[ ${PILOT_TEST_RUNTIME:-} == 1 ]]; then
+        "$pilot" --delivery Enqueue "$previous" "$sandbox/plan"
+    else
+        "$pilot" --delivery Queue "$previous" "$sandbox/plan"
+    fi
+    export selected=$(find "$previous/independent" -mindepth 1 -maxdepth 1 -type d)
     echo b > ../plan/1.paths
     "$pilot" --delivery Queue "$previous" "$sandbox/plan"
     echo conflict > ../plan/1.task
     echo a > ../plan/1.paths
     "$pilot" --delivery Queue "$previous" "$sandbox/plan"
     for job in "$previous"/independent/*; do
+        [[ -d $job ]] || continue
         if grep -qx conflict "$job/plan/1.task"; then echo altered >> "$job/plan/1.task"; fi
     done
+    if [[ ${PILOT_TEST_LANE:-} == 1 ]]; then
+        touch "$previous/stop"
+        "$pilot" --delivery Drain "$previous"
+        if [[ ${PILOT_TEST_RUNTIME:-} == 1 ]]; then
+            cmp "$previous/run/plan/libuv.tar" "$selected/run/plan/libuv.tar"
+        else
+            test ! -e "$selected/claim"
+        fi
+        mv "$previous/stop" "$previous/stopped.once"
+        "$pilot" --delivery Drain "$previous"
+        "$pilot" --delivery Drain "$previous"
+        touch "$previous/stop"
+    else
     timeout 35 flock -n -E 73 "$sandbox/managed.lock" "$pilot" --observe "$thread" "$sandbox" "$pilot" > "$sandbox/backlog.log"
+    fi
     grep -Fxq $'next\tReadyForIntegrator' "$selected/run/decision"
     grep -Fxq $'next\tReviewBlocked' "$previous/run/decision"
     test ! -e "$previous/accepted"

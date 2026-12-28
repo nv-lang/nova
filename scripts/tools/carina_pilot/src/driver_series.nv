@@ -200,7 +200,7 @@ fn pilot_observe(a []str) Fs Os Io -> int {
                 reported = true
             }
             if present("${batch}/architecture.ready",directory: true) && !stop && !present("${batch}/accepted") {
-                if data == "" && !worker_exists("${batch}/run/wave-1/review-1-1.lock") {
+                if (data == "" || (one_line("${batch}/base") == pilot_git(["rev-parse","HEAD"]) && (pilot_unissued_check(batch) || pilot_second_check(batch) || pilot_guard_scope(batch)))) && !worker_exists("${batch}/run/wave-1/review-1-1.lock") {
                     data = pilot_optional("${batch}/run-before-review/decision")
                     observed = observed || data != ""
                 }
