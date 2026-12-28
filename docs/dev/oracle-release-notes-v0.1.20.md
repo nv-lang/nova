@@ -152,6 +152,10 @@ signatures and folds with mutable accumulators.
 
 ## Fixed
 
+- Protocol bounds now check inferred factory results against the required
+  method signatures. For example, an integer iterator cannot satisfy
+  `Next[str]` even when its type is inferred.
+
 - Handler checking validates the named effect and the operation
   parameter and result types. Native lowering preserves tail exits
   through precomputed handlers.
@@ -163,6 +167,12 @@ signatures and folds with mutable accumulators.
   proven local receiver storage.
 
 ## Added
+
+- String iterators support `join(separator)` in one pass without an
+  intermediate collection. Import `std.collections.vec_iter` for
+  `items.iter().join(", ")` or `std.collections.vec_lazy` for
+  `items.lazy().map(fn(n int) -> str => "${n}").join("/")`. The operation consumes the
+  remaining elements in order and returns an empty string for empty input.
 
 - Typed attributes carry compile-time values. Record fields can declare
   defaults, and record families can project fields from another record
