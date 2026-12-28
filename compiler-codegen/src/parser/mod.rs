@@ -872,7 +872,7 @@ impl Parser {
                 let is_doc_module_attr = if let Some(TokenKind::Ident(n)) = next_kind {
                     if n == "doc" {
                         let third = self.tokens.get(self.pos + 2).map(|t| &t.kind);
-                        matches!(third, Some(TokenKind::Str(_)))
+                        matches!(third, Some(TokenKind::Str { .. }))
                     } else {
                         false
                     }
@@ -1557,7 +1557,7 @@ impl Parser {
                 // Plan 42.11: `#doc "..."` — module-level documentation line.
                 self.bump(); // doc (ident)
                 let doc_span = self.peek().span;
-                let text = if let TokenKind::Str(s) = &self.peek().kind {
+                let text = if let TokenKind::Str { text: s, .. } = &self.peek().kind {
                     let v = s.clone();
                     self.bump();
                     v
@@ -1721,7 +1721,7 @@ impl Parser {
             }
             let name = match &self.peek().kind {
                 TokenKind::Ident(s) => s.clone(),
-                TokenKind::Str(s) if key == "feature" && !s.is_empty() => s.clone(),
+                TokenKind::Str { text: s, .. } if key == "feature" && !s.is_empty() => s.clone(),
                 _ => return Err(Diagnostic::new("expected a nonempty #cfg name", span)),
             };
             self.bump();
@@ -1743,7 +1743,7 @@ impl Parser {
         }
         self.bump(); // =
         let value_span = self.peek().span;
-        if !matches!(self.peek().kind, TokenKind::Str(_)) {
+        if !matches!(self.peek().kind, TokenKind::Str { .. }) {
             return Err(Diagnostic::new(
                 "expected string literal in #cfg predicate", value_span));
         }
@@ -1798,7 +1798,7 @@ impl Parser {
         }
         let val = self.cfg_next_token(eq + 1)?;
         match &self.tokens[val].kind {
-            TokenKind::Str(s) => Some((s.clone(), self.tokens[val].span)),
+            TokenKind::Str { text: s, .. } => Some((s.clone(), self.tokens[val].span)),
             _ => None,
         }
     }
@@ -2351,7 +2351,7 @@ impl Parser {
         } else if self.eat(&TokenKind::KwExtern).is_some() {
             let abi_span = self.peek().span;
             let abi = match &self.peek().kind.clone() {
-                TokenKind::Str(s) => {
+                TokenKind::Str { text: s, .. } => {
                     let s = s.clone();
                     match s.as_str() {
                         "nova" | "C" => { self.bump(); s }
@@ -2736,7 +2736,7 @@ impl Parser {
             // Иначе — обычный ident-expr (`bench.opaque(v)`, etc.) который
             // тут не valid top-level item, ошибка ниже даст «expected fn/type/...».
             TokenKind::Ident(ref s) if s == "bench" && !is_export
-                && matches!(self.peek_at(1).kind, TokenKind::Str(_)) =>
+                && matches!(self.peek_at(1).kind, TokenKind::Str { .. }) =>
             {
                 if let Some(d) = &pending_doc {
                     eprintln!(
@@ -3162,7 +3162,7 @@ impl Parser {
             // `key: "value"` (D524); `key = "value"` is the former spelling.
             self.attr_arg_colon(&key)?;
             let val = match self.peek().kind.clone() {
-                TokenKind::Str(s) => { self.bump(); s }
+                TokenKind::Str { text: s, .. } => { self.bump(); s }
                 _ => return Err(Diagnostic::new(
                     "expected string literal", self.peek().span,
                 )),
@@ -3204,7 +3204,7 @@ impl Parser {
         }
         self.bump(); // (
         let val = match self.peek().kind.clone() {
-            TokenKind::Str(s) => { self.bump(); s }
+            TokenKind::Str { text: s, .. } => { self.bump(); s }
             TokenKind::Ident(_) => {
                 // D524: `#since` is positional, `#since("X.Y")`. A key is the
                 // former spelling, refused with the key and its `=` to drop.
@@ -3278,7 +3278,7 @@ impl Parser {
         }
         self.attr_arg_colon(expected_key)?;
         let val = match self.peek().kind.clone() {
-            TokenKind::Str(s) => { self.bump(); s }
+            TokenKind::Str { text: s, .. } => { self.bump(); s }
             _ => return Err(Diagnostic::new("expected string literal", self.peek().span)),
         };
         if !matches!(self.peek().kind, TokenKind::RParen) {
@@ -3300,7 +3300,7 @@ impl Parser {
                 break;
             }
             match self.peek().kind.clone() {
-                TokenKind::Str(s) => { self.bump(); out.push(s); }
+                TokenKind::Str { text: s, .. } => { self.bump(); out.push(s); }
                 _ => return Err(Diagnostic::new(
                     "expected string literal", self.peek().span,
                 )),
@@ -3353,7 +3353,7 @@ impl Parser {
             "summary" | "section" | "test_handlers" => {
                 self.attr_arg_colon(&key)?;
                 let val = match self.peek().kind.clone() {
-                    TokenKind::Str(s) => { self.bump(); s }
+                    TokenKind::Str { text: s, .. } => { self.bump(); s }
                     _ => return Err(Diagnostic::new(
                         "expected string literal", self.peek().span,
                     )),
@@ -4026,7 +4026,7 @@ impl Parser {
                     if matches!(self.peek().kind, TokenKind::Colon | TokenKind::Eq) {
                         self.attr_arg_colon("default")?;
                         let val = match &self.peek().kind {
-                            TokenKind::Str(s) => { let s = s.clone(); self.bump(); s }
+                            TokenKind::Str { text: s, .. } => { let s = s.clone(); self.bump(); s }
                             _ => return Err(Diagnostic::new(
                                 "[E_SERDE_BAD_ATTRIBUTE] `default: ...` requires a string \
                                  value naming a zero-arg function: `#serde(default: \"fn_name\")`",
@@ -4041,7 +4041,7 @@ impl Parser {
                 "tag" | "content" | "rename" | "skip_serializing_if" | "alias" => {
                     self.attr_arg_colon(key.as_str())?;
                     let val = match &self.peek().kind {
-                        TokenKind::Str(s) => { let s = s.clone(); self.bump(); s }
+                        TokenKind::Str { text: s, .. } => { let s = s.clone(); self.bump(); s }
                         _ => return Err(Diagnostic::new(
                             format!("[E_SERDE_BAD_ATTRIBUTE] `{}` requires a string value: \
                                      `#serde({}: \"...\")`", key, key),
@@ -4060,7 +4060,7 @@ impl Parser {
                 "rename_all" => {
                     self.attr_arg_colon(key.as_str())?;
                     let (val, val_span) = match &self.peek().kind {
-                        TokenKind::Str(s) => { let s = s.clone(); let sp = self.peek().span; self.bump(); (s, sp) }
+                        TokenKind::Str { text: s, .. } => { let s = s.clone(); let sp = self.peek().span; self.bump(); (s, sp) }
                         _ => return Err(Diagnostic::new(
                             "[E_SERDE_BAD_ATTRIBUTE] `rename_all` requires a string value: \
                              `#serde(rename_all=\"camelCase\")`",
@@ -4242,25 +4242,13 @@ impl Parser {
         self.bump(); // consume `,`
         let tok = self.peek().clone();
         match tok.kind {
-            TokenKind::Str(s) => {
+            TokenKind::Str { text: s, escaped_dollars } => {
                 self.bump();
-                // Реестр №881: КАЖДЫЙ литерал сообщения идёт через desugar —
-                // одна дверь, а не две. Прежде плоская строка (без `${`) шла
-                // мимо него «как zero-cost путь», и вместе с ней проезжал
-                // лексерный sentinel экранированного доллара (SOH `\x01` + `$`,
-                // см. `desugar_string_interpolation`): `requires x > 0, "cost \$5"`
-                // паниковал текстом `cost \x01$5` — невидимый управляющий байт
-                // в пользовательском сообщении. Условие `s.contains("${")` его
-                // поймать не могло: после лексера там `$5`, а не `${`.
-                // Стоимость эмиссии не меняется — плоский литерал по-прежнему
-                // возвращается как `StrLit` и эмитится прежним one-liner'ом
-                // `nova_contract_violation`; десугар флэт-строки — линейный скан
-                // во время компиляции.
+                // #881: contract messages and expressions share interpolation
+                // lowering. Flat messages keep the decoded literal bytes.
                 let raw = s.clone();
-                let e = self.desugar_string_interpolation(s, tok.span)?;
+                let e = self.desugar_string_interpolation(s, &escaped_dollars, tok.span)?;
                 match e.kind {
-                    // Интерполяции по факту нет (в т.ч. когда весь `$` был
-                    // экранирован) — плоское сообщение с уже снятым sentinel'ом.
                     ExprKind::StrLit(m) => Ok((Some(m), None)),
                     // Dual-populate: `message` = сырой литерал (fallback для
                     // codegen-сайтов, пока не поддерживающих interp — type
@@ -8476,7 +8464,7 @@ impl Parser {
         let start = self.peek().span;
         self.expect(&TokenKind::KwTest)?;
         let name = match &self.peek().kind {
-            TokenKind::Str(s) => {
+            TokenKind::Str { text: s, .. } => {
                 let n = s.clone();
                 self.bump();
                 n
@@ -8494,7 +8482,7 @@ impl Parser {
         let panics = if matches!(&self.peek().kind, TokenKind::Ident(s) if s == "panics") {
             self.bump();
             match &self.peek().kind {
-                TokenKind::Str(s) => {
+                TokenKind::Str { text: s, .. } => {
                     let pat = s.clone();
                     self.bump();
                     Some(pat)
@@ -8540,7 +8528,7 @@ impl Parser {
             )),
         }
         let name = match &self.peek().kind {
-            TokenKind::Str(s) => {
+            TokenKind::Str { text: s, .. } => {
                 let n = s.clone();
                 self.bump();
                 n
@@ -8600,7 +8588,7 @@ impl Parser {
         // followed by string-literal, parsing pattern переключается в group mode.
         let is_group_mode = match &self.peek().kind {
             TokenKind::Ident(s) if s == "group"
-                && matches!(self.peek_at(1).kind, TokenKind::Str(_)) => true,
+                && matches!(self.peek_at(1).kind, TokenKind::Str { .. }) => true,
             _ => false,
         };
         if is_group_mode {
@@ -8615,7 +8603,7 @@ impl Parser {
                         self.peek().span)),
                 }
                 let group_name = match &self.peek().kind {
-                    TokenKind::Str(s) => { let n = s.clone(); self.bump(); n }
+                    TokenKind::Str { text: s, .. } => { let n = s.clone(); self.bump(); n }
                     _ => return Err(Diagnostic::new(
                         "expected group name as string literal",
                         self.peek().span)),
@@ -8632,7 +8620,7 @@ impl Parser {
                             self.peek().span)),
                     }
                     let case_name = match &self.peek().kind {
-                        TokenKind::Str(s) => { let n = s.clone(); self.bump(); n }
+                        TokenKind::Str { text: s, .. } => { let n = s.clone(); self.bump(); n }
                         _ => return Err(Diagnostic::new(
                             "expected case name as string literal",
                             self.peek().span)),
@@ -9241,8 +9229,8 @@ impl Parser {
                 self.bump(); // extern
                 let abi_span = self.peek().span;
                 match &self.peek().kind.clone() {
-                    TokenKind::Str(s) if s == "C" => { self.bump(); }
-                    TokenKind::Str(other) => {
+                    TokenKind::Str { text: s, .. } if s == "C" => { self.bump(); }
+                    TokenKind::Str { text: other, .. } => {
                         return Err(Diagnostic::new(
                             format!(
                                 "[E_FFI_NON_C_ABI_TYPE] fn-указательный ABI-тег `extern \"{}\"` \
@@ -11689,9 +11677,9 @@ impl Parser {
                 self.bump();
                 Ok(Expr::new(ExprKind::FloatLit(n), start))
             }
-            TokenKind::Str(s) => {
+            TokenKind::Str { text: s, escaped_dollars } => {
                 self.bump();
-                self.desugar_string_interpolation(s, start)
+                self.desugar_string_interpolation(s, &escaped_dollars, start)
             }
             // D513: one token supplies both the private field and its value.
             kind @ (TokenKind::JsBlock(_) | TokenKind::CssBlock(_) | TokenKind::HtmlBlock(_)) => {
@@ -15229,13 +15217,13 @@ impl Parser {
             }
             // Registry 221.1 #1556: a string pattern is the literal's VALUE, read by the
             // expression path -- the lexer's raw body kept `${x}` as text (`"a${x}" =>`
-            // compared with the bytes `a${x}`, silently) and the escaped `\${` as its
-            // SOH sentinel (`"a\${x}" =>` never matched `a${x}`). A pattern literal is
+            // compared with the bytes `a${x}`, silently) and the escaped `\${` with an embedded
+            // escape marker (`"a\${x}" =>` never matched `a${x}`). A pattern literal is
             // not interpolated (integrator's ruling, 2026-10-01): refused by name here,
             // where the interpolation is still told apart from an escaped `\${`.
-            TokenKind::Str(s) => {
+            TokenKind::Str { text: s, escaped_dollars } => {
                 self.bump();
-                match self.desugar_string_interpolation(s, start)?.kind {
+                match self.desugar_string_interpolation(s, &escaped_dollars, start)?.kind {
                     ExprKind::StrLit(v) => Ok(Pattern::Literal(Literal::Str(v), start)),
                     _ => Err(Diagnostic::new(
                         "[E_PATTERN_LITERAL_INTERPOLATED] a string pattern is not interpolated -- \
@@ -15453,10 +15441,7 @@ impl Parser {
     /// D44 string interpolation (Plan 17 Ф.4): `"... ${expr} ..."` →
     /// `ExprKind::InterpolatedStr { parts }`.
     ///
-    /// Вход — сырая строка после lex'а; literal `\${` уже преобразован
-    /// lexer'ом в sentinel `\x01$` (SOH+$), чтобы парсер мог отличить
-    /// настоящий `${` от escape'нутого. Sentinel удаляется при сборке
-    /// literal-частей.
+    /// The lexer provides decoded text and separate escaped-dollar offsets.
     ///
     /// Если интерполяций нет — возвращаем обычный `StrLit`.
     /// Иначе codegen сам построит StringBuilder-цепочку (одна
@@ -15490,16 +15475,17 @@ impl Parser {
         Some(out)
     }
 
-    /// The number of `${...}` interpolations in a lexed string body, scanned
-    /// the way `desugar_string_interpolation` scans it (the `\x01$` sentinel
-    /// of an escaped `${` is not one).
-    fn interp_count(raw: &str, offsets: &[(usize, usize)]) -> usize {
+    fn is_interpolation_start(bytes: &[u8], escaped_dollars: &[usize], i: usize) -> bool {
+        bytes[i..].starts_with(b"${") && escaped_dollars.binary_search(&i).is_err()
+    }
+
+    /// The number of unescaped interpolations in the decoded string.
+    fn interp_count(raw: &str, escaped_dollars: &[usize], offsets: &[(usize, usize)]) -> usize {
         let bytes = raw.as_bytes();
         let mut n = 0;
         let mut i = 0;
         while i < bytes.len() {
-            if bytes[i] == 0x01 && i + 1 < bytes.len() && bytes[i + 1] == b'$' { i += 2; continue; }
-            if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+            if Self::is_interpolation_start(bytes, escaped_dollars, i) {
                 let lexer = crate::lexer::Lexer::fragment(&raw[i..], offsets.get(n).map(|o| o.1));
                 match lexer.scan_interpolation_body(1).ok().flatten() {
                     Some(j) => { n += 1; i += j + 1; continue; }
@@ -15514,6 +15500,7 @@ impl Parser {
     fn desugar_string_interpolation(
         &mut self,
         raw: String,
+        escaped_dollars: &[usize],
         span: Span,
     ) -> Result<Expr, Diagnostic> {
         let bytes = raw.as_bytes();
@@ -15524,27 +15511,12 @@ impl Parser {
         // are not the file's. Used only when both texts hold the same number
         // of interpolations; otherwise the spans stay fragment-relative.
         let body_offsets = self.interp_body_offsets(span)
-            .filter(|o| o.len() == Self::interp_count(&raw, o));
+            .filter(|o| o.len() == Self::interp_count(&raw, escaped_dollars, o));
         let mut interp_idx = 0usize;
         let mut i = 0;
         while i < bytes.len() {
             let b = bytes[i];
-            // \$ sentinel: the lexer emits SOH (U+0001) + `$` for an escaped `${`.
-            // Treat 0x01 as the sentinel ONLY when the next byte is `$`. A bare
-            // U+0001 is a legitimate Control codepoint (e.g. from a `\u{1}` escape
-            // — common in UAX #29 grapheme test data); it must pass through to the
-            // normal codepoint handler below, not be mistaken for the sentinel
-            // (the old code pushed the *next* byte as a char and skipped 2, which
-            // desynced the cursor inside a following multibyte char → parser panic).
-            // The sentinel collides with content only for the astronomically rare
-            // literal `\u{1}` directly followed by a literal `$`; resolving that
-            // fully needs a non-content lexer marker (out of scope).
-            if b == 0x01 && i + 1 < bytes.len() && bytes[i + 1] == b'$' {
-                cur_lit.push('$');
-                i += 2;
-                continue;
-            }
-            if b == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+            if Self::is_interpolation_start(bytes, escaped_dollars, i) {
                 // ${expr} — flush литерала и парсим выражение.
                 if !cur_lit.is_empty() {
                     parts.push(InterpPart::Lit(std::mem::take(&mut cur_lit)));
@@ -16444,6 +16416,29 @@ mod tests {
         assert_eq!(m.items.len(), 1);
         let Item::Test(t) = &m.items[0] else { panic!() };
         assert_eq!(t.name, "addition works");
+    }
+
+    #[test]
+    fn dollar_escape_preserves_plain_token_consumer_bytes() {
+        let module = parse_or_panic(
+            r#"
+            test "é\${raw} \$ \u{1}$" {
+                assert(true)
+            }
+
+            fn positive(x int) -> int
+                requires x > 0, "é\$ \u{1}$"
+            {
+                x
+            }
+            "#,
+        );
+        let Item::Test(test) = &module.items[0] else { panic!("expected test") };
+        assert_eq!(test.name.as_bytes(), b"\xc3\xa9${raw} $ \x01$");
+        let Item::Fn(fun) = &module.items[1] else { panic!("expected function") };
+        let contract = &fun.contracts[0];
+        assert_eq!(contract.message.as_deref().unwrap().as_bytes(), b"\xc3\xa9$ \x01$");
+        assert!(contract.message_expr.is_none());
     }
 
     #[test]

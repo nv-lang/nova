@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT dollar bytes preserved
+module standalone.d467_escaped_dollar_bytes
+
+fn matches_literal(s str) -> bool {
+    match s {
+        "\u{1}$" => true
+        _ => false
+    }
+}
+
+fn main() Io {
+    ro pair = "\u{1}$".bytes()
+    assert(pair.len() == 2 && pair[0] == 1 && pair[1] == 36)
+    assert("\u{1}a".byte_len() == 2)
+    assert(matches_literal("\x01\$"))
+    assert(!matches_literal("$"))
+
+    ro n = 7
+    ro mixed = "é\${n}\u{1}${n}終\$".bytes()
+    ro expected []u8 = [195, 169, 36, 123, 110, 125, 1, 55, 231, 181, 130, 36]
+    assert(mixed == expected)
+    assert("${"\u{1}$"}".byte_len() == 2)
+
+    println("dollar bytes preserved")
+}

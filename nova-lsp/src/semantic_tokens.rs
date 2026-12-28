@@ -930,7 +930,7 @@ fn emit(tokens: &[Token], cx: &Context, src: &str, rope: &Rope) -> Vec<AbsTok> {
                 push_span(src, rope, tok.span.start, tok.span.end, ttype, mods, &mut out);
                 i += 1;
             }
-            TokenKind::Str(_) | TokenKind::Backtick(_) | TokenKind::JsBlock(_) | TokenKind::CssBlock(_) | TokenKind::HtmlBlock(_) => {
+            TokenKind::Str { .. } | TokenKind::Backtick(_) | TokenKind::JsBlock(_) | TokenKind::CssBlock(_) | TokenKind::HtmlBlock(_) => {
                 push_span(src, rope, tok.span.start, tok.span.end, T_STRING, 0, &mut out);
                 i += 1;
             }

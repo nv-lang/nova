@@ -35,7 +35,11 @@ pub enum TokenKind {
     // Литералы и идентификаторы
     Int(i64),
     Float(f64),
-    Str(String),
+    Str {
+        text: String,
+        /// Byte offsets in text of dollars written with the escaped-dollar syntax.
+        escaped_dollars: Box<[usize]>,
+    },
     Backtick(String),
     /// D513: `js! { … }` block — literal JavaScript text. The value is the
     /// body as written (no dedent, no interpolation, no escapes; `\r\n` is
@@ -285,7 +289,7 @@ impl TokenKind {
         match self {
             TokenKind::Int(_) => "int literal",
             TokenKind::Float(_) => "float literal",
-            TokenKind::Str(_) => "string literal",
+            TokenKind::Str { .. } => "string literal",
             TokenKind::Backtick(_) => "backtick string",
             TokenKind::JsBlock(_) => "js! block",
             TokenKind::CssBlock(_) => "css! block",
@@ -446,10 +450,10 @@ mod tests {
 
     #[test]
     fn strings() {
-        assert_eq!(kinds(r#""hello""#), vec![TokenKind::Str("hello".into())]);
+        assert_eq!(kinds(r#""hello""#), vec![TokenKind::Str { text: "hello".into(), escaped_dollars: Box::default() }]);
         assert_eq!(
             kinds(r#""hi\nyou""#),
-            vec![TokenKind::Str("hi\nyou".into())]
+            vec![TokenKind::Str { text: "hi\nyou".into(), escaped_dollars: Box::default() }]
         );
     }
 

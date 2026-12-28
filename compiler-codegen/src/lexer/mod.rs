@@ -979,6 +979,7 @@ impl<'a> Lexer<'a> {
         // обычный посимвольный скан строки после закрывающей `}`.
         self.pos += 1; // "
         let mut s = String::new();
+        let mut escaped_dollars = Vec::new();
         loop {
             let Some(&b) = self.bytes.get(self.pos) else {
                 return Err(Diagnostic::new(
@@ -990,7 +991,7 @@ impl<'a> Lexer<'a> {
                 b'"' => {
                     self.pos += 1;
                     let span = self.span(start, self.pos);
-                    return Ok(Token::new(TokenKind::Str(s), span));
+                    return Ok(Token::new(TokenKind::Str { text: s, escaped_dollars: escaped_dollars.into_boxed_slice() }, span));
                 }
                 b'\\' => {
                     self.pos += 1;
@@ -1025,11 +1026,7 @@ impl<'a> Lexer<'a> {
                         b'"' => { s.push('"'); self.pos += 1; }
                         b'0' => { s.push('\0'); self.pos += 1; }
                         b'$' => {
-                            // \$ — escape для буквального ${ в interpolated string.
-                            // Сохраняем sentinel-байт U+0001 (SOH) перед `$`, чтобы
-                            // parser отличил literal-${ от interpolation-${.
-                            // SOH в обычном Nova-коде не встречается (control char).
-                            s.push('\u{0001}');
+                            escaped_dollars.push(s.len());
                             s.push('$');
                             self.pos += 1;
                         }
@@ -1134,7 +1131,7 @@ impl<'a> Lexer<'a> {
                 b'$' if self.peek_at(1) == Some(b'{') => {
                     // Plan 102 (D258-амендмент): неэкранированный `${` —
                     // начало интерполяции. `\$` (literal-escape) обработан
-                    // ВЫШЕ (arm `b'\\'`, sentinel-механика) и сюда не
+                    // ВЫШЕ (arm `b'\\'`, отдельная отметка) и сюда не
                     // попадает — здесь только настоящий triggers.
                     let interp_start = self.pos;
                     let brace_pos = self.pos + 1;
@@ -1850,7 +1847,7 @@ mod interp_nested_string_tests {
     fn lex_str_content(src: &str) -> String {
         match Lexer::new(src).lex() {
             Ok(toks) => match &toks[0].kind {
-                TokenKind::Str(s) => s.clone(),
+                TokenKind::Str { text, .. } => text.clone(),
                 other => panic!("expected Str token, got {:?}", other),
             },
             Err(e) => panic!("lex failed: {}", e.message),
@@ -1888,10 +1885,13 @@ mod interp_nested_string_tests {
     }
 
     #[test]
-    fn escaped_dollar_brace_is_untouched_by_the_fix() {
-        // `\$` sentinel mechanics — delta-0, unrelated to `${` scanning.
-        let content = lex_str_content(r#""literal \${x}""#);
-        assert_eq!(content, "literal \u{0001}${x}");
+    fn escaped_dollar_offsets_are_separate_from_utf8_string_data() {
+        let tokens = Lexer::new(r#""é\${x}\u{1}$\$""#).lex().unwrap();
+        let TokenKind::Str { text, escaped_dollars } = &tokens[0].kind else {
+            panic!("expected string token");
+        };
+        assert_eq!(text, "é${x}\u{1}$$");
+        assert_eq!(escaped_dollars.as_ref(), &[2, 8]);
     }
 
     #[test]
