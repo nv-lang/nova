@@ -285,6 +285,11 @@ fn independent_resolve(binary str, batch str, allocation str = "") Fs Os Io -> i
         }
     }
     ro plan = "${out}/plan"
+    // Validate the frozen handoff before consuming the single resolution claim.
+    for f in ["focus","1.task","1.paths","1.check","accept"] {
+        validate(worker_nonempty("${run}/plan/${f}"),"incomplete handoff: ${f}")
+    }
+    validate(example_key(one_line("${run}/plan/focus")),"handoff focus")
     if !delivery_exclusive("${batch}/resolution.claim",decision.bytes(),true) { return 0 }
     validate(Fs.fsync_dir(batch.bytes()) == 0,"resolution claim")
     pilot_mkdir(out)

@@ -565,6 +565,20 @@ fn pilot_cycle(a []str) Fs Os Io -> int {
     pilot_env("PILOT_REPO",pilot_git(["rev-parse","--show-toplevel"]))
     pilot_env("PILOT_ROOT",root)
     pilot_env("PILOT_BASE",base)
+    if root == "${batch}/run" && plan == "${batch}/plan" && present("${plan}/focus") &&
+        !worker_exists("${batch}/focus.owner") && !worker_exists(root) {
+        ro owner = worker_env("BB_THREAD_ID")
+        ro key = one_line("${plan}/focus")
+        validate(pilot_valid_id(owner,"thr_") && example_key(key),"standalone cycle identity")
+        validate(!worker_exists("${batch}/stop") && !worker_exists("${batch}/accepted"),"closed cycle")
+        validate(!present("${batch}/focus.required") || one_line("${batch}/focus.required") == key,"required focus")
+        if !worker_exists("${batch}/base") {
+            validate(delivery_exclusive("${batch}/base","${base}\n".bytes(),true),"standalone base")
+        }
+        validate(one_line("${batch}/base") == base,"standalone revision")
+        validate(delivery_exclusive("${batch}/focus.owner","${owner}\n".bytes(),true),"standalone owner")
+        validate(Fs.fsync_dir(batch.bytes()) == 0,"standalone binding")
+    }
     if present("${batch}/focus.owner") {
         ro required = one_line("${plan}/focus")
         validate(example_key(required) && pilot_valid_id(one_line("${batch}/focus.owner"),"thr_"),"invalid focus")

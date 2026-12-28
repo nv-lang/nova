@@ -373,9 +373,24 @@ for CASE in solve same-resolution; do
     cp "$job/base" "$outer/base"
     cp "$plan"/{1.paths,1.task,focus,accept} "$job/plan/"
     cp "$plan/accept" "$job/plan/1.check"
+    if [[ $CASE == solve ]]; then
+        mv "$job/focus.owner" "$job/expected-owner"
+        mv "$job/base" "$job/expected-base"
+        echo L001 > "$job/focus.required"
+        if "$pilot" --cycle "$job/plan" "$job/run"; then exit 1; fi
+        test ! -e "$job/run"
+        test ! -e "$job/focus.owner"
+        test ! -e "$job/base"
+        cp "$job/plan/focus" "$job/focus.required"
+    fi
     rc=0
     "$pilot" --cycle "$job/plan" "$job/run" || rc=$?
     test "$rc" = 1
+    if [[ $CASE == solve ]]; then
+        cmp "$job/expected-owner" "$job/focus.owner"
+        cmp "$job/expected-base" "$job/base"
+        cmp "$job/plan/focus" "$job/run/plan/focus"
+    fi
     grep -Fxq $'next\tReplan' "$job/run/decision"
     grep -Fxq $'attempt\t6' "$job/run/decision"
     auto=$job/resolution/run
