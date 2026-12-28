@@ -19,8 +19,13 @@ fn make() -> IntHandler {
 }
 
 fn take(h StrIrt) -> int {
-// nova:expect E_INTERRUPT_WITH_TYPE -- the alias declares `str`, the block yields `int`
+// nova:expect E7301 -- the body always throws, so the handler yields str where the function requires int
     with Fail[int] = h { throw 7; 0 }
+}
+
+fn reachable(h StrIrt, stop bool) -> int {
+// nova:expect E_INTERRUPT_WITH_TYPE -- the normal path yields int but the alias declares str
+    with Fail[int] = h { if stop { throw 7 }; 0 }
 }
 
 fn main() Io {
