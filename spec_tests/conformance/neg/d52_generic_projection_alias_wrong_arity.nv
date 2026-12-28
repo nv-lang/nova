@@ -2,6 +2,7 @@
 module neg.d52_generic_projection_alias_wrong_arity
 
 type First[A, B] alias A
-type Pocket[T] { item First[T] } // nova:expect E7310
+// nova:expect E7310 -- First requires both type arguments even though it projects only one
+type Pocket[T] { item First[T] }
 
 fn main() -> () {}
