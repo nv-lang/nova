@@ -208,7 +208,7 @@ signatures and folds with mutable accumulators.
   a consumer build. [Dependency compatibility tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md)
 - The TLS migration has an open native code-generation failure involving
   `Chan[T]`. Dependency builds with local substitutions do not establish
-  compatibility of the official lockfile. [TLS migration tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md#L326)
+  compatibility of the official lockfile. [TLS migration tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md#L328)
 - Function metadata requires a statically identifiable declaration.
   Closures, opaque wrappers, factory results and runtime-selected
   functions can still be called through their function types. Pass a
