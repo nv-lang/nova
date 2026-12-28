@@ -50080,72 +50080,34 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         .find("____")
                         .map(|i| &recv_stripped[..i])
                         .unwrap_or(&recv_stripped);
-                    // Only apply when receiver is a generic-mono type (has ____) or is a
-                    // concrete non-primitive type that could implement a protocol.
-                    // Primitives normally have their own dispatch above and are skipped —
-                    // EXCEPT for an unconstrained bare-typevar blanket (e.g.
-                    // `fn[T] T @to_str() => "${@}"`), which DOES apply to primitives.
-                    // Without this exception the single-key method_receivers fallback would
-                    // mis-dispatch a primitive receiver into a foreign concrete same-named
-                    // method (e.g. `int.to_str()` → `Nova_NetErr_method_to_str(nova_int)`,
-                    // a number passed where an enum pointer is expected → type confusion /
-                    // SEGV). A CONSTRAINED blanket still skips primitives (no
-                    // `type_impl_protocols` entry → protocols_match false below); with no
-                    // blanket the primitive path is byte-identical to before.
-                    // Plan 174.2 (scalar→str); same dispatch class as Plan 196.6.
+                    // The early concrete dispatch above owns D285 priority. For a
+                    // primitive without that method, apply the same built-in
+                    // protocol conformance that D72 uses in the checker.
                     let recv_is_primitive = matches!(recv_base,
                             "nova_int" | "nova_bool" | "nova_char" | "nova_str"
                             | "nova_f32" | "nova_f64" | "int" | "bool" | "char"
                             | "str" | "f32" | "f64" | "void"
-                            // Plan 196.8: sized-int C types (`i64.checked_add(..)` etc.)
-                            // are ALSO primitive receivers — omitted before because no
-                            // bounded blanket could ever match one (see has_typeset_
-                            // match_for_primitive below, which now can).
+                            // Plan 196.8: sized integers are also primitive receivers.
                             | "int8_t" | "int16_t" | "int32_t" | "int64_t"
                             | "uint8_t" | "uint16_t" | "uint32_t" | "uint64_t"
                             | "nova_byte" | "nova_uint")
                         || recv_base.starts_with("nova_");
-                    let has_unconstrained_blanket = self.mono_method_decls.iter()
-                        .any(|((tvname, mname), fd)| {
-                            mname == method
-                                && fd.generics.iter()
-                                    .find(|g| &g.name == tvname)
-                                    .map(|g| g.bounds.is_empty())
-                                    .unwrap_or(false)
-                        });
-                    // Plan 196.8 [M-primitive-receiver-bounded-blanket-dispatch]:
-                    // a BOUNDED blanket (`fn[T Ints] T @checked_add(rhs T)`) on a
-                    // primitive receiver was NEVER a candidate before — the
-                    // `has_unconstrained_blanket` escape hatch only recognized an
-                    // EMPTY bound list. `i64.checked_add(b)` in a CU that also has
-                    // a concrete `Duration @checked_add` fell straight to the
-                    // name-keyed `method_receivers` last-wins fallback below and
-                    // mis-dispatched into Duration's overload (CC-FAIL). Recognize
-                    // a D310 type-set bound (`Ints`) whose membership the
-                    // receiver's canonical Nova name satisfies — mirrors the
-                    // protocol-bound check `protocols_match` performs further down,
-                    // but must ALSO gate `recv_is_candidate` here or this branch is
-                    // never reached for a primitive receiver at all.
                     let recv_canon_name = Self::debt_nova_type_name_from_c(recv_base);
-                    let has_typeset_blanket_for_primitive = self.mono_method_decls.iter()
-                        .any(|((tvname, mname), fd)| {
-                            mname == method
-                                && fd.generics.iter()
-                                    .find(|g| &g.name == tvname)
-                                    .map(|g| g.bounds.iter().any(|bound| {
-                                        if let crate::ast::TypeRef::Named { path, .. } = bound {
-                                            path.last().and_then(|p| self.type_set_members.get(p.as_str()))
-                                                .map(|members| members.iter()
-                                                    .any(|m| m == &recv_canon_name))
-                                                .unwrap_or(false)
-                                        } else { false }
-                                    }))
-                                    .unwrap_or(false)
-                        });
-                    let recv_is_candidate = !recv_base.is_empty()
-                        && (!recv_is_primitive
-                            || has_unconstrained_blanket
-                            || has_typeset_blanket_for_primitive);
+                    let primitive_satisfies = |emitter: &Self, bound: &TypeRef| {
+                        if !recv_is_primitive { return false; }
+                        let TypeRef::Named { path, generics, .. } = bound else { return false };
+                        let Some(name) = path.last().filter(|_| generics.is_empty()) else { return false };
+                        emitter.type_set_members.get(name).is_some_and(|members| {
+                            members.contains(&recv_canon_name)
+                        }) || (crate::protocols::auto_derive::is_primitive_type(&recv_canon_name)
+                            && crate::protocols::auto_derive::is_builtin_protocol(name))
+                    };
+                    let recv_is_candidate = !recv_base.is_empty() && (!recv_is_primitive
+                        || self.mono_method_decls.iter().any(|((tv, name), decl)| {
+                            name == method && decl.generics.iter().any(|g| {
+                                &g.name == tv && g.bounds.iter().all(|bound| primitive_satisfies(self, bound))
+                            })
+                        }));
                     if recv_is_candidate {
                         // [M-int128-blanket-dispatch-first-by-name]: collect ALL
                         // bare-typevar blanket candidates for this method name —
@@ -50205,6 +50167,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         // match ANY receiver, primitive or not.
                                         let recv_impls = self.type_impl_protocols.get(recv_base);
                                         recv_g.bounds.iter().all(|bound| {
+                                            if primitive_satisfies(self, bound) {
+                                                return true;
+                                            }
                                             if let crate::ast::TypeRef::Named { path, .. } = bound {
                                                 if let Some(proto) = path.last() {
                                                     if let Some(members) =

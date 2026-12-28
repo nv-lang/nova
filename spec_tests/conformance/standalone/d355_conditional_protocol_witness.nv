@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module standalone.d355_conditional_protocol_witness
 
+import std.encoding.serde.{Serialize}
+
 type Source protocol { @payload() -> int }
 type Render protocol { consume @render() -> int }
 type Widget value { ro n int }
@@ -66,4 +68,22 @@ test "blanket declared before Result is selected by receiver" {
     assert(text().render_reverse() == 90)
     assert(widget().render_reverse() == 17)
     assert(count().render_reverse() == 42)
+}
+
+type Answer value { ro n int }
+type RenderAnswer protocol { consume @render_answer() -> Answer }
+#impl(RenderAnswer)
+fn gen[Serialize] consume @render_answer() -> Answer => { n: 7 }
+#impl(RenderAnswer)
+fn str consume @render_answer() -> Answer => { n: 91 }
+#impl(RenderAnswer)
+fn Result[R RenderAnswer, E RenderAnswer] consume @render_answer() -> Answer {
+    match @ { Ok(r) => r.render_answer(), Err(e) => e.render_answer() }
+}
+
+fn answer_count() -> Result[int, str] => Ok(42)
+test "returns a value record through the blanket" {
+    assert(42.render_answer().n == 7)
+    assert(answer_count().render_answer().n == 7)
+    assert("text".render_answer().n == 91)
 }
