@@ -267,6 +267,36 @@ run_case() {
 if [[ -n ${PILOT_TEST_EXECUTOR:-} ]]; then
     export PILOT_EXECUTOR_CLI=$(realpath "$PILOT_TEST_EXECUTOR")
     test -x "$PILOT_EXECUTOR_CLI"
+    if [[ -n ${PILOT_TEST_PROFILE:-} ]]; then
+        mkdir -p ../profile/plan ../cache
+        git rev-parse HEAD > ../profile/base
+        echo thr_testparent > ../profile/focus.owner
+        echo L113 > ../profile/plan/focus
+        touch ../profile/plan/verify-only
+        cat > ../nova <<'CHECK'
+#!/bin/sh
+printf '%s\n' "$NOVA_HOME"
+CHECK
+        chmod +x ../nova
+        printf 'git\tdiff\t--check\tHEAD\n%s\tcheck\n' "$sandbox/nova" > ../profile/plan/accept
+        export PILOT_EXECUTOR_NOVA_HOME="$sandbox/cache"
+        rc=0
+        "$pilot" --cycle "$sandbox/profile/plan" "$sandbox/profile/run" > profile.log || rc=$?
+        cd "$sandbox"
+        log=profile/run/verify.log
+        grant=$log.process-2/grant.json
+        jq -e --arg home "$sandbox/cache" '.env=={NOVA_HOME:$home}' "$grant"
+        jq -e 'has("env")|not' "$log.process-2/input.json"
+        jq -e 'has("env")|not' "$log.process-1/grant.json"
+        grep -Fq "$(sha256sum < "$grant" | cut -d' ' -f1)" "$log.process-2/executor.toml"
+        case $PILOT_TEST_PROFILE in
+            legacy) [[ $rc == 2 ]] && grep -Fxq $'next\tVerificationFailed' profile/run/decision || exit 1 ;;
+            supported) [[ $rc == 0 ]] && grep -Fxq "$sandbox/cache" "$log" || exit 1 ;;
+            *) exit 2 ;;
+        esac
+        echo "PASS Process $PILOT_TEST_PROFILE"
+        exit 0
+    fi
     printf '/usr/bin/grep\t-qx\tchanged\ta\n' > ../plan/1.check
     printf '/usr/bin/grep\t-qx\tchanged\tb\n' > ../plan/2.check
     printf 'git\tdiff\t--cached\t--check\n' > ../plan/accept
