@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module selected_callback_abi_modules.numbers
+
+export type Step alias fn(int) -> int
+export fn apply(f Step) -> int => f(300)

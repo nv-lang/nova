@@ -1715,11 +1715,8 @@ pub struct CEmitter {
     /// Full declaration shapes for D497. Lowered signatures erase nested functions.
     callback_types: HashMap<String, Vec<TypeRef>>,
     callback_return: Option<TypeRef>,
-    /// Bidirectional inference: maps (callee_name, param_index) → inner closure
-    /// signature (param_types, ret_type) when the HOF parameter at that position
-    /// has type `fn(T...) -> R`. Populated during register_fn pass; consulted in
-    /// emit_call when a ClosureLight argument needs its parameter types inferred.
-    hof_param_fn_sigs: HashMap<(String, usize), (Vec<String>, String)>,
+    /// Concrete callback slots by the declaration's emitted symbol and parameter index.
+    hof_param_fn_sigs: HashMap<(String, usize), TypeRef>,
     /// Plan 14 Ф.6 (D69): set of variadic-fn names. На call-site
     /// `emit_call` для имени из этого set'а собирает args[N-1..] в
     /// синтезированный ArrayLit и передаёт как последний аргумент.
@@ -19821,32 +19818,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.free_fn_ret_by_arity.entry(f.name.clone())
                 .or_default()
                 .push((f.params.len(), ret.clone()));
-            // Bidirectional inference: for each fn-typed parameter, record the
-            // inner closure signature so ClosureLight call-site args can infer
-            // their parameter types without explicit annotations.
+            let saved_ref_file = self.current_ref_file.replace(Some(f.span.file_id));
             for (idx, p) in f.params.iter().enumerate() {
-                if let Some(_ft) = self.resolve_fn_typeref(&p.ty) {
-                    let TypeRef::Func { params: fp, return_type, .. } = &_ft else { unreachable!() };
-                    // Plan 70 PhaseA1.2: strict mode — HOF param signature (inner closure).
-                    let inner_ptys: Vec<String> = fp.iter()
-                        .map(|t| self.type_ref_to_c(t).map_err(|e| self.err_no_int_fallback(
-                            &format!("HOF param `{}` в fn `{}`: inner closure param type", p.name, f.name),
-                            &e,
-                        )))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let inner_rty = match return_type.as_ref() {
-                        Some(rt) => self.type_ref_to_c(rt).map_err(|e| self.err_no_int_fallback(
-                            &format!("HOF param `{}` в fn `{}`: inner closure return type", p.name, f.name),
-                            &e,
-                        ))?,
-                        None => "nova_unit".to_string(),
-                    };
-                    self.hof_param_fn_sigs.insert(
-                        (f.name.clone(), idx),
-                        (inner_ptys, inner_rty),
-                    );
+                if let Some(signature) = self.resolve_fn_typeref(&p.ty) {
+                    self.hof_param_fn_sigs.insert((mangled.clone(), idx), signature);
                 }
             }
+            self.current_ref_file.set(saved_ref_file);
             // Plan 14 Ф.6: регистрация variadic-флага.
             if f.params.last().map(|p| p.is_variadic).unwrap_or(false) {
                 self.user_fn_variadic.insert(f.name.clone());
@@ -51717,30 +51695,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     continue;
                 }
             }
-            // Bidirectional inference: if this arg is an untyped ClosureLight,
-            // look up the HOF's declared parameter type at this position and
-            // pass it as context_param_tys to emit_lambda so `|x| x + 1` infers
-            // `x: T` from the callee's signature rather than defaulting to nova_int.
+            // The same declaration supplies the call target and the callback ABI.
+            // A bare name can denote several overloads or declarations in peer modules.
             if let ExprKind::ClosureLight { params, body } = &a.expr().kind {
-                if let Some(ref cname) = callee_name_for_hof {
-                    if let Some(inner_sig) = self.hof_param_fn_sigs.get(&(cname.clone(), arg_idx)).cloned() {
-                        let legacy_params: Vec<LambdaParam> = params
-                            .iter()
-                            .map(|p| LambdaParam { name: p.name.clone(), ty: None, span: p.span })
+                if let Some(TypeRef::Func { params: inputs, return_type, span, .. }) =
+                    self.hof_param_fn_sigs.get(&(func_c.clone(), arg_idx)).cloned()
+                {
+                    if params.len() == inputs.len() {
+                        let params: Vec<LambdaParam> = params.iter().zip(inputs)
+                            .map(|(p, ty)| LambdaParam {
+                                name: p.name.clone(), ty: Some(ty), span: p.span,
+                            })
                             .collect();
-                        let body_expr: Expr = match body {
-                            crate::ast::ClosureBody::Expr(e) => (**e).clone(),
-                            crate::ast::ClosureBody::Block(b) => Expr::new(
-                                ExprKind::Block(b.clone()),
-                                b.span,
-                            ),
+                        let body = match body {
+                            ClosureBody::Expr(expr) => (**expr).clone(),
+                            ClosureBody::Block(block) => Expr::new(ExprKind::Block(block.clone()), block.span),
                         };
-                        // Build context_param_tys: [(c_type, "")] per inner param.
-                        let ctx: Vec<(String, String)> = inner_sig.0.iter()
-                            .map(|t| (t.clone(), String::new()))
-                            .collect();
-                        let v = self.emit_lambda(&legacy_params, &body_expr, Some(&ctx), None, a.expr().id)?;
-                        arg_strs.push(v);
+                        let unit = TypeRef::Unit(span);
+                        let result = return_type.as_deref().unwrap_or(&unit);
+                        arg_strs.push(self.emit_lambda(&params, &body, None, Some(result), a.expr().id)?);
                         continue;
                     }
                 }

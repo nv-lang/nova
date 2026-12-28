@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 307
+// EXPECT_STDOUT ab
+// EXPECT_STDOUT cd
+// EXPECT_STDOUT 409
+// EXPECT_STDOUT ef
+// EXPECT_STDOUT 511
+// EXPECT_STDOUT 613
+// EXPECT_STDOUT gh
+// EXPECT_STDOUT 250
+// EXPECT_STDOUT 249
+module standalone.selected_callback_abi
+
+fn int_first(seed int, f fn(int) -> int) -> int => f(seed)
+fn int_first(seed str, f fn(str) -> str) -> str => f(seed)
+fn str_first(seed str, f fn(str) -> str) -> str => f(seed)
+fn str_first(seed int, f fn(int) -> int) -> int => f(seed)
+
+type ByteStep alias fn(u8) -> u8
+fn byte(f ByteStep) -> u8 => f(250)
+fn zero(f fn() -> u8) -> u8 => f()
+
+fn main() Io -> () {
+    println(int_first(300, |x| x + 7))
+    println(int_first("a", |x| "${x}b"))
+    println(int_first("c", |x| "${x}d"))
+    println(int_first(400, |x| x + 9))
+    println(str_first("e", |x| "${x}f"))
+    println(str_first(500, |x| x + 11))
+    println(str_first(600, |x| x + 13))
+    println(str_first("g", |x| "${x}h"))
+    println(byte(|x| { return x }))
+    println(zero(|| { return 249 }))
+}
