@@ -1,0 +1,86 @@
+// EXPECT_STDOUT cleanup|cleanup|result tails ok
+module standalone.p2770_diverging_result_tail
+
+type Progress2770 enum Sleeping2770(int) | Awake2770
+
+fn explicit(due bool) -> Result[Option[Progress2770], str] {
+    match due {
+        true => { return Ok(Some(Sleeping2770(17))) }
+        false => return Err("missing")
+    }
+}
+
+fn implicit(due bool) -> Result[Option[Progress2770], str] {
+    match due {
+        true => Ok(Some(Sleeping2770(17)))
+        false => Err("missing")
+    }
+}
+
+fn return_success(due bool) -> Result[Option[Progress2770], str] {
+    match due {
+        true => return Ok(Some(Sleeping2770(17)))
+        false => Err("missing")
+    }
+}
+
+fn return_failure(due bool) -> Result[Option[Progress2770], str] {
+    match due {
+        true => Ok(Some(Sleeping2770(17)))
+        false => return Err("missing")
+    }
+}
+
+fn conditional(due bool) -> Result[Option[Progress2770], str] {
+    if due {
+        return Ok(Some(Sleeping2770(17)))
+    } else {
+        return Err("missing")
+    }
+}
+
+fn explicit_with_cleanup(due bool) Io -> Result[Option[Progress2770], str] {
+    defer { print("cleanup|") }
+    return match due {
+        true => return Ok(Some(Sleeping2770(17)))
+        false => return Err("missing")
+    }
+}
+
+type PollFault2770 enum Missing2770(str)
+
+fn scalar_poll(due bool) -> Result[Option[int], PollFault2770] {
+    match due {
+        false => return Err(Missing2770("closed"))
+        true => return Ok(Some(23))
+    }
+}
+
+fn check_pair(success Result[Option[Progress2770], str], failure Result[Option[Progress2770], str]) -> () {
+    match success {
+        Ok(Some(Sleeping2770(n))) => assert(n == 17)
+        _ => assert(false)
+    }
+    match failure {
+        Err(reason) => assert(reason == "missing")
+        _ => assert(false)
+    }
+}
+
+fn main() Io -> () {
+    check_pair(explicit(true), explicit(false))
+    check_pair(implicit(true), implicit(false))
+    check_pair(return_success(true), return_success(false))
+    check_pair(return_failure(true), return_failure(false))
+    check_pair(conditional(true), conditional(false))
+    check_pair(explicit_with_cleanup(true), explicit_with_cleanup(false))
+    match scalar_poll(true) {
+        Ok(Some(n)) => assert(n == 23)
+        _ => assert(false)
+    }
+    match scalar_poll(false) {
+        Err(Missing2770(reason)) => assert(reason == "closed")
+        _ => assert(false)
+    }
+    println("result tails ok")
+}

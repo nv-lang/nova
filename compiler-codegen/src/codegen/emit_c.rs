@@ -24237,6 +24237,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             && ret_ty != actual_ty
     }
 
+    /// The return emitter has already lowered a diverging expression in its
+    /// return place. Its unreachable placeholder is not a D55 success payload.
+    fn return_stash_source_type(&self, value: &Expr, ret_ty: &str) -> String {
+        if self.is_never_125(value) {
+            ret_ty.to_string()
+        } else {
+            self.infer_expr_c_type(value)
+        }
+    }
+
     /// Plan 59: emit field-wise copy for mono'd tuple return value. Если
     /// types match — simple `T tmp = val;`. Если mismatch (mono'd tuples
     /// of same arity, different element types) — emit per-field assignment.
@@ -35181,8 +35191,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             } else {
                 // Stash result in a tmp so defer cleanup runs *before* the return.
                 let tmp = self.fresh_tmp();
-                // Plan 59 tuple field-copy; #1384: a `never` tail (checker channel) is no value, `val` is already ret_ty-typed -- no Ok-wrap.
-                let trailing_ty = if matches!(self.resolved_types.get(&trailing.id), Some(crate::types::ResolvedType::Never)) { ret_ty.to_string() } else { self.infer_expr_c_type(trailing) };
+                let trailing_ty = self.return_stash_source_type(trailing, ret_ty);
                 self.emit_tuple_return_stash(ret_ty, &tmp, &val, &trailing_ty);
                 self.leave_defer_scope(block_id);
                 self.line(&format!("return {};", tmp));
@@ -37526,7 +37535,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // it / mutate it.
                         let tmp = self.fresh_tmp();
                         // Plan 59: mono'd tuple type mismatch — field-wise copy.
-                        let val_ty = self.infer_expr_c_type(v);
+                        let val_ty = self.return_stash_source_type(v, &ret_ty);
                         self.emit_tuple_return_stash(&ret_ty, &tmp, &val, &val_ty);
                         self.emit_early_exit_cleanup(0, Some(0));
                         self.line(&format!("return {};", tmp));
