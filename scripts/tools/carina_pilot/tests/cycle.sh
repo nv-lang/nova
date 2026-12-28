@@ -17,6 +17,8 @@ git init -q
 printf 'base\n' > a
 printf 'base\n' > b
 mkdir -p novac/src/check
+mkdir -p novac/src/sem
+echo seed > novac/src/sem/value_recv.nv
 echo seed > novac/src/check/typing.nv
 echo seed > novac/src/check/owner.nv
 echo seed > novac/src/check/other.nv
@@ -24,9 +26,9 @@ echo seed > novac/src/check/only_test.nv
 mkdir -p docs/plans scripts/guards
 echo seed > docs/plans/221.1-bug-sweep.md
 echo seed > scripts/guards/readers.baseline
-git add -- a b novac/src/check/typing.nv novac/src/check/owner.nv novac/src/check/other.nv novac/src/check/only_test.nv docs/plans/221.1-bug-sweep.md scripts/guards/readers.baseline
+git add -- a b novac/src/check/typing.nv novac/src/check/owner.nv novac/src/check/other.nv novac/src/check/only_test.nv docs/plans/221.1-bug-sweep.md scripts/guards/readers.baseline novac/src/sem/value_recv.nv
 printf 'Seed the isolated worker fixture\n' > ../message
-git -C "$PWD" commit -q -s -F ../message --only -- a b novac/src/check/typing.nv novac/src/check/owner.nv novac/src/check/other.nv novac/src/check/only_test.nv docs/plans/221.1-bug-sweep.md scripts/guards/readers.baseline
+git -C "$PWD" commit -q -s -F ../message --only -- a b novac/src/check/typing.nv novac/src/check/owner.nv novac/src/check/other.nv novac/src/check/only_test.nv docs/plans/221.1-bug-sweep.md scripts/guards/readers.baseline novac/src/sem/value_recv.nv
 printf 'a\n' > ../plan/1.paths
 printf 'b\n' > ../plan/2.paths
 # The first line is the visible title; the second line must never reach progress.
@@ -152,6 +154,7 @@ spawn)
         if [[ $CASE == scope ]]; then path=unexpected; fi
         if [[ $tree == */try-2/* ]]; then
             if [[ $CASE == arch-negative || $CASE == arch-check* ]]; then grep -q 'Целевая проверка не прошла' "$prompt"
+            elif [[ $tree == */managed.review-path/resolution/* ]]; then grep -qx "NEEDS_PATH novac/src/sem/value_recv.nv" "$prompt"
             else grep -Eq '(check|review) feedback' "$prompt"; fi
         fi
         if [[ $tree == */wave-2/* ]]; then grep -q 'gate feedback' "$prompt"; fi

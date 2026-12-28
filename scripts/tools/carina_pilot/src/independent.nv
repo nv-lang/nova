@@ -189,12 +189,21 @@ fn independent_drain(binary str, batch str) Fs Os Io -> int {
 
 /// Resolve a sealed, single-slot rejection once. The rejected run stays
 /// immutable. A new plan inherits only the frozen commands and file scope.
-fn independent_resolve(binary str, batch str) Fs Os Io -> int {
+fn independent_resolve(binary str, batch str, allocation str = "") Fs Os Io -> int {
     ro run = "${batch}/run"
     ro out = "${batch}/resolution"
     ro decision = pilot_optional("${run}/decision")
-    ro research = pilot_field(decision,"research") == "1"
     ro state = pilot_field(decision,"next")
+    ro events = pilot_optional("${run}/events")
+    ro attempt = pilot_field(decision,"attempt").to_int() ?? 0
+    ro scope = allocation != ""
+    if scope && (state != "Refused" || !allocation.starts_with("/") ||
+        !events.ends_with("review\t1\t${attempt}\t1\nscope\t1\t${attempt}\t1\n")) { return 2 }
+    // Revision six had no research field. Only a retired, rejected review
+    // followed by a comparison and a sealed handoff can be resumed here.
+    ro legacy = state == "Refused" && !decision.contains("research\t") && attempt >= 2 &&
+        events.ends_with("review\t1\t${attempt}\t1\nretire\t1\t${attempt}\t1\ncompare\t1\t${attempt+1}\t1\nhandoff\t1\t${attempt}\t1\n")
+    ro research = scope || legacy || pilot_field(decision,"research") == "1"
     if !batch.starts_with("/") || worker_exists(out) || worker_exists("${batch}/stop") ||
         worker_exists("${batch}/accepted") ||
         !worker_nonempty("${batch}/focus.owner") || !worker_nonempty("${batch}/base") ||
@@ -209,21 +218,36 @@ fn independent_resolve(binary str, batch str) Fs Os Io -> int {
     ro n = pilot_field(decision,"attempt").to_int() ?? 0
     if n < 1 || n > 6 { return 0 }
     ro prior = "${task}/try-${n}"
-    if !worker_nonempty("${prior}/feedback") || worker_nonempty("${prior}/requested") ||
+    ro feedback = if scope { "${prior}/reviewer.report" } else { "${prior}/feedback" }
+    if !worker_nonempty(feedback) || worker_nonempty("${prior}/requested") != scope ||
         !worker_nonempty("${prior}/change.patch") { return 0 }
     ro digest = pilot_digest("${prior}/change.patch")
+    ro stage = if scope { "scope" } else { "handoff" }
     if state != "ReviewBlocked" && pilot_optional("${task}/deferred.tsv").trim_end() !=
-        "${base}\t1\t${n}\thandoff\t${digest}" { return 0 }
+        "${base}\t1\t${n}\t${stage}\t${digest}" { return 0 }
+    mut extra = []str.new()
+    if scope {
+        validate(worker_nonempty(allocation) && !worker_exists("${batch}/claim"),"standalone allocation")
+        for path in table(allocation) {
+            validate(pilot_valid_path(path) && path.starts_with("novac/src/") && path.ends_with(".nv") &&
+                !path.contains("/.") && !path.contains("//") && !extra.contains(path) &&
+                worker_exact("${prior}/requested",path) && worker_exact(feedback,"NEEDS_PATH ${path}") &&
+                !worker_exact("${run}/plan/1.paths",path) &&
+                pilot_git(["ls-tree",base,"--",path]).starts_with("100644 blob "),"review allocation")
+            extra.push(path)
+        }
+        validate(extra.len() > 0,"empty allocation")
+    }
     mut ids = []str.new()
     if research {
         ro frozen = "${run}/plan"
-        if n < 2 || !worker_nonempty("${frozen}/manifest") ||
+        if (n < 2 && !scope) || !worker_nonempty("${frozen}/manifest") ||
             pilot_manifest(frozen) != source("${frozen}/manifest") ||
             source("${task}/try-1/change.patch") != source("${frozen}/1.patch") { return 0 }
         ro receipt = source("${prior}/author.receipt")
         if state == "Refused" {
             ro report = pilot_optional("${prior}/reviewer.report")
-            if pilot_field(decision,"status") != "0" || report != source("${prior}/feedback") ||
+            if pilot_field(decision,"status") != "0" || report != source(feedback) ||
                 !report.trim_end().ends_with("REVISE ${digest}") || pilot_optional("${prior}/passed") != receipt ||
                 !worker_nonempty("${prior}/reviewer.id") { return 0 }
         } else {
@@ -277,7 +301,13 @@ fn independent_resolve(binary str, batch str) Fs Os Io -> int {
     }
     pilot_copy("${run}/base","${plan}/base")
     pilot_copy("${prior}/change.patch","${plan}/1.patch")
-    pilot_copy("${prior}/feedback","${plan}/prior.feedback")
+    for path in extra {
+        worker_append("${plan}/1.paths","${path}\n")
+    }
+    if scope {
+        worker_append("${plan}/1.task","\nРаботай в расширенном списке путей. По остальным запросам раздели независимые части, точно укажи остаток.\n")
+    }
+    pilot_copy(feedback,"${plan}/prior.feedback")
     pilot_save("${plan}/prior.identities",worker_lines(ids))
     pilot_save("${plan}/overview","Разбор отказа на исходной базе. Сборка закрыта до личной приёмки.\n")
     pilot_save("${plan}/rationale","Прежний подход исчерпан. Сверь все ${n} попыток в ${task}. Нужен другой способ по канону, без повторения отклонённых правок.\n")

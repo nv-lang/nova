@@ -70,6 +70,23 @@ for CASE in review-path blocked; do
     fi
     test ! -e "$previous/run/wave-1/candidate.patch"
     echo "PASS architecture $CASE handed off once"
+    if [[ $CASE == review-path ]]; then
+        echo thr_testparent > "$previous/focus.owner"
+        echo novac/src/check/owner.nv > "$previous/allocation"
+        if "$pilot" --delivery Resolve "$previous" "$previous/allocation"; then exit 1; fi
+        test ! -e "$previous/resolution.claim"
+        echo novac/src/sem/value_recv.nv > "$previous/allocation"
+        CASE=solve
+        "$pilot" --delivery Resolve "$previous" "$previous/allocation"
+        replay=$previous/resolution/run
+        grep -Fxq novac/src/sem/value_recv.nv "$replay/plan/1.paths"
+        grep -Fxq $'next\tReadyForIntegrator' "$replay/decision"
+        cp "$replay/events" "$previous/events.before"
+        "$pilot" --delivery Resolve "$previous" "$previous/allocation"
+        cmp "$replay/events" "$previous/events.before"
+        CASE=review-path
+        echo "PASS checked reviewer allocation and restart"
+    fi
 done
 CASE=architecture
 # A failed targeted check must never allocate a reviewer.
