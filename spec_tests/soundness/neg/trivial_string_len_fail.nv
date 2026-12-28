@@ -13,5 +13,5 @@ type Wrapper {
 fn data_len_positive(w Wrapper) -> int
     ensures result > 0
 {
-    w.data.len()
+    w.data.byte_len()
 }
