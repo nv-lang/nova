@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.r2668_with_result_neg
+
+type ResultProbe effect {
+    fn read() -> int
+}
+
+type ResultProbeHandler alias Effect[ResultProbe, int]
+
+fn lambda_result() -> str {
+    ro n = with Fail[int] = |e| { interrupt e } { throw 5; 0 }
+    // nova:expect E7301
+    ro x str = n
+    x
+}
+
+fn typed_lambda_result() -> str {
+    ro n = with Fail[int] = fn(e int) -> never { interrupt e } { throw 5 }
+    // nova:expect E7301
+    ro x str = n
+    x
+}
+
+fn literal_result() -> str {
+    ro n = with Fail = effect Fail { fail(e) -> never { interrupt e } } { throw 5 }
+    // nova:expect E7301
+    ro x str = n
+    x
+}
+
+fn tail_scope(h ResultProbeHandler) -> str {
+    ro n = with ResultProbe = h {
+        ro x = ResultProbe.read()
+        x
+    }
+    // nova:expect E7301
+    ro x str = n
+    x
+}
+
+fn throw_into_row() Fail[str] -> int {
+    ro n = with Fail[int] = |e| { interrupt e } { throw 5; 0 }
+    // nova:expect E_THROW_TYPE_MISMATCH
+    throw n
+}
+
+fn throw_into_header() -> int {
+    ro n = with Fail[int] = |e| { interrupt e } { throw 5; 0 }
+    with Fail[str] = |_e| { interrupt 0 } {
+        // nova:expect E_THROW_TYPE_MISMATCH
+        throw n
+    }
+}

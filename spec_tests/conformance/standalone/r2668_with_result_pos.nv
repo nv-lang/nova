@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 5 6 7 8 9 10 11 caught
+module standalone.r2668_with_result_pos
+
+type ResultProbe effect {
+    fn read() -> int
+}
+
+type ResultProbeHandler alias Effect[ResultProbe, int]
+
+fn make_read() -> ResultProbeHandler => effect ResultProbe {
+    read() -> int { interrupt 8 }
+}
+
+type TextHandler alias Effect[Fail[int], str]
+
+fn make_text() -> TextHandler => effect Fail[int] {
+    fail(_e) -> never { interrupt "caught" }
+}
+
+fn throw_text() Fail[str] -> str {
+    throw "legacy"
+}
+
+fn main() Io -> () {
+    ro e = "shadowed by the handler parameter"
+    ro a = with Fail[int] = |e| { interrupt e } { throw 5; 0 }
+    ro b = with Fail[int] = fn(e int) -> never { interrupt e } { throw 6 }
+    ro c = with Fail = effect Fail { fail(e) -> never { interrupt e } } { throw 7 }
+    ro d = with ResultProbe = make_read() {
+        ro e = ResultProbe.read()
+        e
+    }
+    ro body_scope str = e
+    ro caught = with Fail[int] = make_text() { throw 12; 0 }
+    ro caught_text str = caught
+    ro f = with Fail[int] = |v| { interrupt v } { throw 9 }
+    ro g = with Fail[int] = |n| { interrupt n } { throw f + 1 }
+    ro legacy = with Fail = |s| { interrupt s } { throw_text() }
+    ro legacy_text str = legacy
+    assert(body_scope == "shadowed by the handler parameter")
+    ro h = legacy_text.byte_len() + 5
+    ro aa int = a
+    ro bb int = b
+    ro cc int = c
+    ro dd int = d
+    ro ff int = f
+    ro gg int = g
+    println("${aa} ${bb} ${cc} ${dd} ${ff} ${gg} ${h} ${caught_text}")
+}

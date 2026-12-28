@@ -4982,6 +4982,8 @@ struct TypeCheckCtx<'a> {
     /// that wrote no argument named, by the `with` expression's id. Code generation
     /// reads it instead of guessing (`number_exprs::write_header_payloads`).
     header_payloads_buf: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
+    /// The value of a checked `with` expression (D61 §8, D87).
+    with_result_types: std::cell::RefCell<HashMap<crate::ast::ExprId, TypeRef>>,
     /// Plan 81 Ф.2: префиксы импортированных модулей (alias + последний
     /// сегмент пути import'а) — для резолва module-qualified вызовов
     /// `alias.func(...)`.
@@ -6461,6 +6463,7 @@ impl<'a> TypeCheckCtx<'a> {
             fail_row_permissive: std::cell::Cell::new(false),
             header_fail_payloads: std::cell::RefCell::new(Vec::new()),
             header_payloads_buf: std::cell::RefCell::new(HashMap::new()),
+            with_result_types: std::cell::RefCell::new(HashMap::new()),
             import_prefix_to_module_last,
             entry_imported_modules,
             entry_file_ids,
@@ -11639,6 +11642,17 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &mut HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
+        self.f1_block_inner(b, gs, scope, errors, false);
+    }
+
+    fn f1_block_inner(
+        &self,
+        b: &Block,
+        gs: &GenericScope,
+        scope: &mut HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+        infer_with_tail: bool,
+    ) -> Option<TypeRef> {
         // Snapshot let-имён этого блока — восстановить scope на выходе
         // (block-out shadowing, как BoundCtx::walk_block).
         let mut snapshot: Vec<(String, Option<TypeRef>)> = Vec::new();
@@ -11685,6 +11699,11 @@ impl<'a> TypeCheckCtx<'a> {
             self.f1_expr(t, gs, scope, errors);
             self.f4_check_value(t, scope, errors);
         }
+        let tail_type = if infer_with_tail {
+            self.with_body_type(b, scope)
+        } else {
+            None
+        };
         self.handler_lit_bindings.borrow_mut().truncate(handler_bindings_mark);
         self.light_bindings.borrow_mut().truncate(light_mark);
         for (n, prev) in snapshot {
@@ -11696,6 +11715,7 @@ impl<'a> TypeCheckCtx<'a> {
         *self.ro_binding_names.borrow_mut() = ro_snapshot;
         *self.consume_binding_names.borrow_mut() = consume_snapshot;
         *self.view_binding_names.borrow_mut() = view_snapshot;
+        tail_type
     }
 
     /// [реестр 221.1 №493] Reconstruct the `TypeRef` scope a block's OWN
@@ -11718,19 +11738,23 @@ impl<'a> TypeCheckCtx<'a> {
         let mut s = scope.clone();
         for stmt in &b.stmts {
             if let Stmt::Let(d) = stmt {
-                if let Some(name) = pattern_simple_name(&d.pattern) {
-                    match d.ty.clone().or_else(|| self.infer_expr_type(&d.value, &s)) {
-                        Some(t) => { s.insert(name, t); }
-                        // #1657: still a local -- it shadows every outer name.
-                        None => {
-                            s.remove(&name);
-                            s.insert(local_shadow_key(&name), TypeRef::Unit(d.value.span));
-                        }
-                    }
-                }
+                self.infer_block_local(d, &mut s);
             }
         }
         s
+    }
+
+    fn infer_block_local(&self, decl: &LetDecl, scope: &mut HashMap<String, TypeRef>) {
+        if let Some(name) = pattern_simple_name(&decl.pattern) {
+            match decl.ty.clone().or_else(|| self.infer_expr_type(&decl.value, scope)) {
+                Some(ty) => { scope.insert(name, ty); }
+                // #1657: an untyped local still shadows outer names.
+                None => {
+                    scope.remove(&name);
+                    scope.insert(local_shadow_key(&name), TypeRef::Unit(decl.value.span));
+                }
+            }
+        }
     }
 
     /// Infer the record's arguments after checking the field values, so a
@@ -17355,10 +17379,18 @@ impl<'a> TypeCheckCtx<'a> {
                 // Registry 221.1 №2562 (D25): a `with Fail[E]` header names the payload
                 // of the `throw`s in its block; the guard puts the function's row back.
                 let _header_payload = self.enter_header_fail_payload(bindings);
-                self.f1_block(body, gs, scope, errors);
-                // №2357 (D61 §6/§10, D87): the body's type is known only after its walk.
-                for b in bindings {
-                    self.check_with_interrupt(b, body, scope, errors);
+                let body_type = self.f1_block_inner(body, gs, scope, errors, true);
+                let body_diverges = body_type.as_ref()
+                    .is_some_and(|ty| type_ref_is_never(&self.spell_through_aliases(ty)));
+                let result = self.check_with_result(bindings, body_type, scope, errors);
+                if let Some(result) = result.filter(|_| e.id.is_set()) {
+                    // The emitter needs the checker-selected interrupt slot
+                    // when the body has no normal result.
+                    if body_diverges && !type_ref_is_never(&result) {
+                        let ty = Self::mark_type_params(ResolvedType::from_type_ref(&result), gs);
+                        self.resolved_types_buf.borrow_mut().insert(e.id, ty);
+                    }
+                    self.with_result_types.borrow_mut().insert(e.id, result);
                 }
                 // D523 §2a: the payload a header without an argument was bound to is
                 // code generation's too -- the handler's parameter takes its type.
@@ -32943,35 +32975,9 @@ impl<'a> TypeCheckCtx<'a> {
             }
             // Block with statements and no trailing expr → unit. Trailing is inferred above.
             ExprKind::Block(b) if b.trailing.is_none() => Some(TypeRef::Unit(expr.span)),
-            // Registry #1390: a `with` block's value (D61 §8, 04-effects.md "Алгоритм
-            // типизации with-блока"): W = lub(T_body, IRT of every handler), and a
-            // handler that never `interrupt`s has IRT = never (D87: `Effect[E]` ≡
-            // `Effect[E, never]`), which lub absorbs. So W = T_body exactly when every
-            // handler's type is a known `Effect[E]` / `Effect[E, never]`; anything else
-            // (a handler literal, an unknown type, a real IRT) stays None, as before.
-            // Same conservatism as the Block arm above: only a body with NO statements,
-            // so the trailing cannot name a binding absent from the outer `scope`.
-            // Without this, `ro all = with Os = real_os() { args() }` had no type, a
-            // call `parse(all)` over two same-named imported fns got no resolved
-            // callee, and codegen typed its result by NAME -- the other fn (#1390).
-            ExprKind::With { bindings, body } if body.stmts.is_empty() => {
-                let irt_never = bindings.iter().all(|b| {
-                    match self.infer_expr_type(&b.handler, scope) {
-                        Some(TypeRef::Named { path, generics, .. })
-                            if path.last().map(|s| s.as_str()) == Some("Effect") =>
-                        {
-                            generics.len() == 1
-                                || (generics.len() == 2 && type_ref_is_never(&generics[1]))
-                        }
-                        _ => false,
-                    }
-                });
-                if irt_never {
-                    body.trailing.as_ref().and_then(|t| self.infer_expr_type(t, scope))
-                } else {
-                    None
-                }
-            }
+            // D61 §8, №2668: the walk resolves the tail in its local scope and
+            // the handler exits in theirs. Preserve the full TypeRef for #1390.
+            ExprKind::With { .. } => self.with_result_types.borrow().get(&expr.id).cloned(),
             // Plan 172.1 §0a: `if cond { then } else { … }` expression type = type of
             // then-branch trailing expr (branches must be type-compatible per checker).
             // Gate: else_ must exist (otherwise If = unit, no value type).

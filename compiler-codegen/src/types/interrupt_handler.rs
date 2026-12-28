@@ -21,9 +21,10 @@ fn sites(
 ) {
     match &e.kind {
         ExprKind::Interrupt(Some(v)) => {
-            if let Some(tr) = env.infer_expr_type(v, scope) {
-                out.push((ResolvedType::from_type_ref(&env.spell_through_aliases(&tr)), e.span));
-            }
+            let ty = env.infer_expr_type(v, scope)
+                .map(|tr| ResolvedType::from_type_ref(&env.spell_through_aliases(&tr)))
+                .unwrap_or(ResolvedType::Any);
+            out.push((ty, e.span));
         }
         ExprKind::HandlerLit { .. }
         | ExprKind::ProtocolLit { .. }
@@ -64,7 +65,7 @@ fn sites(
                 }
             }
         }
-        ExprKind::Interrupt(None) => {}
+        ExprKind::Interrupt(None) => out.push((ResolvedType::Unit, e.span)),
         _ => {}
     }
 }
@@ -75,12 +76,15 @@ fn sites_block(
     scope: &HashMap<String, TypeRef>,
     out: &mut Sites,
 ) {
-    let hidden = env.scope_with_block_lets(b, scope);
+    let mut hidden = scope.clone();
     for s in &b.stmts {
         match s {
             Stmt::Expr(e) => sites(env, e, &hidden, out),
             Stmt::Throw { value, .. } => sites(env, value, &hidden, out),
-            Stmt::Let(d) => sites(env, &d.value, &hidden, out),
+            Stmt::Let(d) => {
+                sites(env, &d.value, &hidden, out);
+                env.infer_block_local(d, &mut hidden);
+            }
             Stmt::Assign { target, value, .. } => {
                 sites(env, target, &hidden, out);
                 sites(env, value, &hidden, out);
@@ -358,72 +362,129 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
-    /// The `with` arm: the handler of one binding against the body's type.
-    pub(super) fn check_with_interrupt(
+    /// D61 §8 and D87: the normal tail and the handlers share one result.
+    /// A divergent tail leaves the result to the interrupt paths.
+    pub(super) fn check_with_result(
         &self,
-        binding: &crate::ast::WithBinding,
-        body: &Block,
+        bindings: &[crate::ast::WithBinding],
+        body_type: Option<TypeRef>,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
-    ) {
-        let Some(w) = self.with_body_type(body, scope) else { return };
-        // D523 §2a (D61 §11): a `Fail` literal that wrote no argument of its own
-        // takes the payload from its header -- the argument, or what bound a
-        // header without one.
-        let named = self.header_named_payload(binding);
-        match &binding.handler.kind {
-            // A literal: its own interrupt sites.
-            ExprKind::HandlerLit { effect_name, generics, methods } => {
-                let bare = generics.is_empty() && effect_name.last().map(String::as_str) == Some("Fail");
-                if bare && named.is_none() && literal_reads(methods).is_some() {
-                    // Refused by `check_handler_after_block`; judged here, its
-                    // sites would be typed by the bare `E`.
-                    return;
-                }
-                let args: Vec<TypeRef> = if bare { named.iter().cloned().collect() } else { generics.clone() };
-                let sites = self.interrupt_sites(effect_name, &args, methods, scope);
-                self.check_interrupt_with_type(&sites, &w, WITH, errors);
-            }
-            // A lambda handler: its body is the one handler method.
-            ExprKind::ClosureLight { body: cb, .. } => {
-                let mut found = Vec::new();
-                match cb {
-                    ClosureBody::Expr(e) => sites(self, e, scope, &mut found),
-                    ClosureBody::Block(b) => sites_block(self, b, scope, &mut found),
-                }
-                self.check_interrupt_with_type(&found, &w, WITH, errors);
-            }
-            _ => {
-                // A value typed `Effect[E, IRT]`: the declaration speaks (D87, R1).
-                // `never` says nothing about a literal behind the name: that
-                // literal may interrupt (its own refusal is at the binding).
-                let hty = self.handler_value_type(&binding.handler, scope);
-                let declared = hty.as_ref().and_then(declared_irt).filter(|t| !absorbs(t));
-                if let Some(irt) = declared {
-                    let span = binding.handler.span;
-                    self.check_interrupt_with_type(&[(irt, span)], &w, WITH, errors);
-                } else if let ExprKind::Ident(name) = &binding.handler.kind {
-                    if self.named_bare_literal_reads(binding).is_some() {
-                        // Refused by `check_handler_after_block`.
-                        return;
+    ) -> Option<TypeRef> {
+        let body_type = body_type?;
+        let diverges = type_ref_is_never(&self.spell_through_aliases(&body_type));
+        let mut interrupt_type = None;
+        for binding in bindings {
+            let sites = self.with_interrupt_sites(binding, scope);
+            if diverges {
+                for (ty, span) in sites {
+                    if matches!(ty.peel_view(), ResolvedType::Never) {
+                        continue;
                     }
-                    // `ro h = effect E { ... }` bound to a name: the literal's
-                    // sites, while the name still refers to it.
-                    let lit = self.handler_lit_bindings.borrow().iter().rev()
-                        .find(|(n, _)| n == name).map(|(_, id)| *id);
-                    if let Some(sites) = lit.and_then(|id| self.handler_lit_sites.borrow().get(&id).cloned()) {
-                        self.check_interrupt_with_type(&sites, &w, WITH, errors);
+                    if matches!(ty.peel_view(), ResolvedType::Any) {
+                        return None;
+                    }
+                    if let Some(result) = &interrupt_type {
+                        self.check_interrupt_with_type(&[(ty, span)], result, WITH, errors);
+                    } else {
+                        interrupt_type = Some(Self::resolved_to_typeref_tp(&ty, span)?);
                     }
                 }
+            } else {
+                self.check_interrupt_with_type(&sites, &body_type, WITH, errors);
             }
         }
+        Some(interrupt_type.unwrap_or(body_type))
     }
 
-    /// The type of the `with` block's body, or `None` when it is not a value
-    /// position (no trailing expression) or its type is not known here.
-    fn with_body_type(&self, body: &Block, scope: &HashMap<String, TypeRef>) -> Option<TypeRef> {
-        let t = body.trailing.as_deref()?;
-        self.infer_expr_type(t, &self.scope_with_block_lets(body, scope))
+    fn with_interrupt_sites(
+        &self,
+        binding: &crate::ast::WithBinding,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Sites {
+        let named = self.header_named_payload(binding);
+        let handler = &binding.handler;
+        if let ExprKind::HandlerLit { effect_name, generics, methods } = &handler.kind {
+            let bare = generics.is_empty() && effect_name.last().map(String::as_str) == Some("Fail");
+            if bare && named.is_none() && literal_reads(methods).is_some() {
+                // D523 §2a leaves call-origin payloads erased.
+                return vec![(ResolvedType::Any, handler.span)];
+            }
+            let args = if bare { named.as_slice() } else { generics.as_slice() };
+            return self.interrupt_sites(effect_name, args, methods, scope);
+        }
+        if let Some(params) = lambda_params(handler) {
+            let mut local = scope.clone();
+            let operation = Self::typeref_named_base(&binding.effect)
+                .and_then(|effect| self.types_get_here(effect))
+                .and_then(|td| match &td.kind {
+                    TypeDeclKind::Effect(ops) if ops.len() == 1 => Some((td, &ops[0])),
+                    _ => None,
+                });
+            for (index, param) in params.iter().enumerate() {
+                local.remove(param.name);
+                let ty = param.ty.cloned().or_else(|| {
+                    let (td, op) = operation?;
+                    let declared = &op.params.get(index)?.ty;
+                    let TypeRef::Named { generics, .. } = &binding.effect else { return None };
+                    let args = if generics.is_empty() { named.as_slice() } else { generics };
+                    let ty = instantiated(declared.clone(), &td.generics, args);
+                    let unbound: HashSet<_> = td.generics.iter().skip(args.len())
+                        .map(|p| p.name.clone()).collect();
+                    (!typeref_mentions_any(&ty, &unbound)).then_some(ty)
+                });
+                if let Some(ty) = ty {
+                    local.insert(param.name.to_string(), ty);
+                } else {
+                    local.insert(local_shadow_key(param.name), TypeRef::Unit(param.span));
+                }
+            }
+            let mut found = Vec::new();
+            match &handler.kind {
+                ExprKind::ClosureLight { body: ClosureBody::Expr(e), .. }
+                | ExprKind::Lambda { body: e, .. } => sites(self, e, &local, &mut found),
+                ExprKind::ClosureLight { body: ClosureBody::Block(b), .. } => {
+                    sites_block(self, b, &local, &mut found);
+                }
+                ExprKind::ClosureFull(sb) => match &sb.body {
+                    FnBody::Expr(e) => sites(self, e, &local, &mut found),
+                    FnBody::Block(b) => sites_block(self, b, &local, &mut found),
+                    FnBody::External => {}
+                },
+                _ => unreachable!("lambda_params only accepts lambda expressions"),
+            }
+            return found;
+        }
+
+        // An explicitly declared IRT speaks for an opaque handler value. A
+        // locally bound literal can also contribute its own interrupt sites.
+        let hty = self.handler_value_type(handler, scope);
+        if let Some(irt) = hty.as_ref().and_then(declared_irt).filter(|t| !absorbs(t)) {
+            return vec![(irt, handler.span)];
+        }
+        if let ExprKind::Ident(name) = &handler.kind {
+            if self.named_bare_literal_reads(binding).is_some() {
+                return vec![(ResolvedType::Any, handler.span)];
+            }
+            let lit = self.handler_lit_bindings.borrow().iter().rev()
+                .find(|(n, _)| n == name).map(|(_, id)| *id);
+            if let Some(sites) = lit.and_then(|id| self.handler_lit_sites.borrow().get(&id).cloned()) {
+                return sites;
+            }
+        }
+        hty.as_ref().and_then(declared_irt)
+            .map(|irt| vec![(irt, handler.span)])
+            .unwrap_or_else(|| vec![(ResolvedType::Any, handler.span)])
+    }
+
+    pub(super) fn with_body_type(&self, body: &Block, scope: &HashMap<String, TypeRef>) -> Option<TypeRef> {
+        if block_diverges(body) {
+            return Some(prim_ref("never", body.span));
+        }
+        match body.trailing.as_deref() {
+            Some(t) => self.infer_expr_type(t, scope),
+            None => Some(TypeRef::Unit(body.span)),
+        }
     }
 
     /// D523 §2: the handler value of a `with` binding that is neither a D31

@@ -14014,7 +14014,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     // ---- effect with/handler ----
 
-    fn emit_with(&mut self, bindings: &[WithBinding], body: &Block) -> Result<String, String> {
+    /// A divergent `with` body supplies no value for the result slot. Use
+    /// the interrupt type published by the checker for this expression.
+    fn checked_with_interrupt_type(&self, id: ExprId) -> Option<String> {
+        self.resolved_types.get(&id).and_then(|ty| self.resolved_type_to_c(ty).ok())
+    }
+
+    fn emit_with(&mut self, id: ExprId, bindings: &[WithBinding], body: &Block) -> Result<String, String> {
         // (effect_name, prev_var, handler_val) — handler_val нужен в Ф.61 followup #1
         // для attach owner_iframe (cross-effect throw routing).
         let mut saves: Vec<(String, String, String)> = Vec::new();
@@ -14306,7 +14312,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // handler interrupt-VAL type — это semantically тип W (D61 §10).
         // Probe handler-лямбды на interrupt VAL — fallback тип W (D61 §10)
         // когда trailing отсутствует ИЛИ divergent (см. ниже).
-        let trail_ty = match &body.trailing {
+        let checked_interrupt_type = self.checked_with_interrupt_type(id);
+        let trail_ty = checked_interrupt_type.clone().unwrap_or_else(|| match &body.trailing {
             // A divergent trailing (`throw` / `interrupt` / panic) infers as
             // `Nova_never*` — which is NOT a real C type. The with-block's value
             // is never produced through it; its semantic type W comes from the
@@ -14365,7 +14372,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 ty
             }
             None => self.probe_handler_ty(bindings),
-        };
+        });
         let category = with_result_category(&trail_ty);
 
         // Emit interrupt frame so `interrupt v` can early-exit this with-block
@@ -14466,6 +14473,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.emit_expr(trailing)?
             };
             match category {
+                _ if checked_interrupt_type.is_some() => {
+                    self.line(&format!("(void)({tv});"));
+                }
                 WithResultCategory::IntLike => {
                     self.line(&format!("{} = (nova_int)({});", result_tmp, tv));
                 }
@@ -42226,7 +42236,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 r
             }
             ExprKind::With { bindings, body } => {
-                self.emit_with(bindings, body)
+                self.emit_with(expr.id, bindings, body)
             }
             ExprKind::HandlerLit { effect_name, generics, methods } => {
                 self.emit_handler_lit(effect_name, generics, methods)
@@ -69537,6 +69547,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Inline handler-лямбда (D31) — body содержит `interrupt VAL` —
                 // ищем рекурсивно.
                 ExprKind::With { bindings, body } => {
+                    if let Some(ty) = self.checked_with_interrupt_type(expr.id) {
+                        return ty;
+                    }
                     if let Some(trailing) = &body.trailing {
                         // [M-exp-promotion-blockers: url tuple-shape mono
                         // conflict, sibling Option case] a bare `None`
