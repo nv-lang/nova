@@ -4,7 +4,11 @@ module neg.d230_clone_conditional_slice
 type Card { mut n int }
 
 #impl(Clone)
-type ConcreteSlice { mut items []Card } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- field or payload lacks a required Clone implementation
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type ConcreteSlice { mut items []Card }
 
 #impl(Clone)
-type UnboundedSlice[T] { mut items []T } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- field or payload lacks a required Clone implementation
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type UnboundedSlice[T] { mut items []T }

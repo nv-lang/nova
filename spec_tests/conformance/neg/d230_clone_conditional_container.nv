@@ -5,25 +5,39 @@ module neg.d230_clone_conditional_container
 type Card { mut n int }
 
 #impl(Clone)
-type ConcreteVector { mut items Vec[Card] } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- field or payload lacks a required Clone implementation
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type ConcreteVector { mut items Vec[Card] }
 
 #impl(Clone)
-type UnboundedVector[T] { mut items Vec[T] } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- field or payload lacks a required Clone implementation
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type UnboundedVector[T] { mut items Vec[T] }
 
 #impl(Clone)
-type NestedVector { mut items Vec[[]Card] } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- field or payload lacks a required Clone implementation
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type NestedVector { mut items Vec[[]Card] }
 
 #impl(Clone)
-type MapValue { mut items HashMap[int, Card] } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- field or payload lacks a required Clone implementation
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type MapValue { mut items HashMap[int, Card] }
 
 #impl(Clone)
-type SetElement { mut items Set[Card] } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- field or payload lacks a required Clone implementation
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type SetElement { mut items Set[Card] }
 
 type Envelope[T] { mut item T }
 fn Envelope[T Clone] @clone() -> Self => { item: @item.clone() }
 
 #impl(Clone)
-type ExplicitConditional { mut item Envelope[Card] } // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- field or payload lacks a required Clone implementation
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type ExplicitConditional { mut item Envelope[Card] }
 
 #impl(Clone)
-type SumVector | Missing | Cards(Vec[Card]) // nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL
+// nova:expect E_AUTO_DERIVE_FIELD_LACKS_PROTOCOL -- field or payload lacks a required Clone implementation
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type SumVector | Missing | Cards(Vec[Card])

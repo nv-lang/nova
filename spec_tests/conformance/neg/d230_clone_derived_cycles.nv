@@ -2,22 +2,34 @@
 module neg.d230_clone_derived_cycles
 
 #impl(Clone)
-type Direct { mut children []Direct } // nova:expect E_AUTO_DERIVE_CYCLE
+// nova:expect E_AUTO_DERIVE_CYCLE -- recursive Clone dependency
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type Direct { mut children []Direct }
 
 #impl(Clone)
-type Left { mut right Right } // nova:expect E_AUTO_DERIVE_CYCLE
+// nova:expect E_AUTO_DERIVE_CYCLE -- recursive Clone dependency
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type Left { mut right Right }
 
 #impl(Clone)
-type Right { mut left Left } // nova:expect E_AUTO_DERIVE_CYCLE
+// nova:expect E_AUTO_DERIVE_CYCLE -- recursive Clone dependency
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type Right { mut left Left }
 
 #impl(Clone)
-type ViaVec { mut children Vec[ViaVec] } // nova:expect E_AUTO_DERIVE_CYCLE
+// nova:expect E_AUTO_DERIVE_CYCLE -- recursive Clone dependency
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type ViaVec { mut children Vec[ViaVec] }
 
 #impl(Clone)
 type Wrap[T Clone] { mut item T }
 
 #impl(Clone)
-type ViaWrap { mut item Wrap[ViaWrap] } // nova:expect E_AUTO_DERIVE_CYCLE
+// nova:expect E_AUTO_DERIVE_CYCLE -- recursive Clone dependency
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type ViaWrap { mut item Wrap[ViaWrap] }
 
 #impl(Clone)
-type Bare { mut next Bare } // nova:expect E_AUTO_DERIVE_CYCLE
+// nova:expect E_AUTO_DERIVE_CYCLE -- recursive Clone dependency
+// nova:expect E_IMPL_MISSING_METHODS -- failed synthesis leaves the required method missing
+type Bare { mut next Bare }

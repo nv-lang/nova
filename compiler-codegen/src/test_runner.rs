@@ -2917,8 +2917,16 @@ fn check_pinned_diagnostics(
     let is_entry = |file: &Path| file == entry || entry_path.as_ref().is_some_and(|entry| {
         file.canonicalize().is_ok_and(|p| p == *entry)
     });
-    for pin in pins {
-        let expected_line = pin.line + 1;
+    // Contiguous pins describe distinct diagnostics on the same source line.
+    let mut expected_line = 0;
+    for (i, pin) in pins.iter().enumerate() {
+        if pin.line >= expected_line {
+            expected_line = pin.line + 1;
+            for next in &pins[i + 1..] {
+                if next.line != expected_line { break; }
+                expected_line += 1;
+            }
+        }
         let code_matches = |message: &str| pin.rule_ids.iter()
             .any(|id| diagnostic_matches(message, id));
         if let Some(i) = errors.iter().enumerate().position(|(i, (file, line, msg))| {
@@ -5774,6 +5782,23 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn consecutive_pins_require_both_errors_on_the_following_line() {
+        let entries = crate::lints::parse_nova_expect_comments(
+            "// nova:expect E_ONE -- cause\n// nova:expect E_TWO -- consequence\nitem\n",
+        );
+        let pins: Vec<_> = entries.iter().collect();
+        let entry = std::path::Path::new("entry.nv");
+        let check = |text: &str| super::check_pinned_diagnostics(entry, &pins, text, super::PinKind::Error);
+        let first = "entry.nv:3:1: error: [E_ONE] first";
+        let second = "entry.nv:3:1: error: [E_TWO] second";
+        assert!(check(&format!("{second}\n{first}")).is_ok());
+        assert!(check(first).is_err());
+        assert!(check(second).is_err());
+        assert!(check(&format!("{first}\n{first}")).is_err());
+        assert!(check(&format!("{second}\nentry.nv:2:1: error: [E_ONE] first")).is_err());
+    }
 
     #[test]
     fn warning_pins_check_the_entry_line_and_complete_code() {
