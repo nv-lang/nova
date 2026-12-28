@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module neg.neg_d514_nested_bound
+
+type View protocol { @size() -> int }
+fn take(x (gen[T View], T)) -> ro T => x.1
+
+fn main() Io -> () {
+    // nova:expect E_BOUND_NOT_SATISFIED -- the nested binder requires View
+    println("${take((1, 2))}")
+}

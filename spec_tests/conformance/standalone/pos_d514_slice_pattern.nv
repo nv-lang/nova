@@ -1,0 +1,12 @@
+// EXPECT_STDOUT text 7
+module standalone.pos_d514_slice_pattern
+
+fn []Option[T] @first_option() -> ro Option[T] => @[0]
+fn [](T, U) @first_pair() -> ro (T, U) => @[0]
+
+fn main() Io -> () {
+    ro options = [Some("text")]
+    ro pairs = [(7, "tag")]
+    ro pair = pairs.first_pair()
+    println("${options.first_option() ?? "none"} ${pair.0}")
+}

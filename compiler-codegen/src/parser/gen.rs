@@ -28,6 +28,10 @@ pub(crate) fn check_name(name: &str, span: Span) -> Result<(), Diagnostic> {
 }
 
 impl Inputs {
+    pub(super) fn declares(&self, name: &str) -> bool {
+        self.vars.iter().any(|var| var.name == name)
+    }
+
     pub(super) fn finish_receiver(&mut self) {
         self.receiver_len = self.vars.len();
     }
@@ -177,30 +181,61 @@ impl Parser {
         inputs: Inputs,
         generics: &mut Vec<GenericParam>,
         receiver: Option<&Receiver>,
+        ordinary_inputs: Vec<(String, Span)>,
+        input_effects: &[(String, Span)],
     ) -> Result<(), Diagnostic> {
         let uses = &self.type_uses[inputs.first_use..];
-        let mut inferred = Vec::new();
-        for (index, mut var) in inputs.vars.into_iter().enumerate() {
+        let mut receiver_names = Vec::new();
+        if let Some(recv) = receiver {
+            match &recv.receiver_ty {
+                Some(ty @ (TypeRef::Tuple(..) | TypeRef::Array(..))) => {
+                    Self::collect_free_typevars(ty, &mut receiver_names);
+                }
+                None if letter(&recv.type_name) => {
+                    receiver_names.push((recv.type_name.clone(), recv.span));
+                }
+                _ => {}
+            }
+        }
+
+        // A lowered gen[T] node is already a declaration. Merge ordinary
+        // occurrences with inline declarations in source order, preserving
+        // list parameters' precedence and the call slots of named inputs.
+        let mut declarations: Vec<_> = inputs.vars.iter().enumerate()
+            .map(|(i, var)| (var.clone(), i < inputs.receiver_len, true))
+            .collect();
+        for (names, recv) in [(receiver_names, true), (ordinary_inputs, false)] {
+            for (name, span) in names {
+                if inputs.vars.iter().any(|var| var.span == span && var.name == name) {
+                    continue;
+                }
+                let mut var = GenericParam::unbounded(name, span);
+                var.origin = GenericOrigin::NamedInput;
+                var.effects_bound = !recv && input_effects.iter().any(|(name, _)| name == &var.name);
+                declarations.push((var, recv, false));
+            }
+        }
+        declarations.sort_by_key(|(var, _, _)| var.span.start);
+
+        let mut inferred: Vec<GenericParam> = Vec::new();
+        for (mut var, recv, inline) in declarations {
             let name = &var.name;
-            let recv = index < inputs.receiver_len;
-            if !var.is_anonymous_input() {
-                if generics.iter().chain(&inferred).any(|g| g.name == *name)
-                    || receiver.is_some_and(|r| {
-                        !recv
-                            && (r.type_name == *name
-                                || r.generics.iter().any(|t| {
-                                    matches!(t, TypeRef::Named { path, .. }
-                            if path.as_slice() == [name.as_str()])
-                                }))
-                    })
-                {
+            let bound = generics.iter().chain(&inferred).any(|g| g.name == *name)
+                || receiver.is_some_and(|r| r.generics.iter().any(|ty| {
+                    matches!(ty, TypeRef::Named { path, .. } if path.as_slice() == [name.as_str()])
+                }));
+            if !inline && bound {
+                continue;
+            }
+            if inline && !var.is_anonymous_input() {
+                if bound {
                     return Err(Diagnostic::new(format!(
                         "[E_GEN_REDECLARED] generic parameter `{name}` is already declared. Use `{name}` here"), var.span));
                 }
                 if let Some((_, span)) = uses.iter().find(|(c, _)| *c == name.as_bytes()[0]) {
                     if span.start < var.span.start {
                         return Err(Diagnostic::new(format!(
-                            "[E_GEN_FORWARD] declare `{name}` with `gen` at its first use or in the generic list"), *span));
+                            "[E_GEN_FORWARD] `{name}` is referenced in a bound before its declaration. Declare it in the generic list or introduce it on an earlier input (D514)"), *span));
                     }
                 } else if let (Some(first), Some(last)) = (var.bounds.first(), var.bounds.last()) {
                     let bound = self.src_substring(first.span().merge(last.span()));

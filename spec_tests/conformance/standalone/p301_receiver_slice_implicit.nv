@@ -1,0 +1,11 @@
+// EXPECT_STDOUT 42 17
+module standalone.p301_receiver_slice_implicit
+
+fn [][]U @answer() -> int => 42
+fn [][]int @answer() -> int => 17
+
+fn main() Io -> () {
+    ro xs = [["text"]]
+    ro ys = [[1]]
+    println("${xs.answer()} ${ys.answer()}")
+}

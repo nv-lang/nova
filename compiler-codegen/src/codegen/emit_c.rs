@@ -4252,6 +4252,23 @@ impl CEmitter {
                 R::Array(elem) => self.infer_type_param_binding_rt(inner, elem, slots),
                 _ => {}
             },
+            TR::Tuple(items, _) => {
+                if let R::Tuple(actual) = arg_rt {
+                    if items.len() == actual.len() {
+                        for (item, ty) in items.iter().zip(actual) {
+                            self.infer_type_param_binding_rt(item, ty, slots);
+                        }
+                    }
+                }
+            }
+            TR::FixedArray(len, item, _) => {
+                if let R::FixedArray(actual_len, actual_item) = arg_rt {
+                    if len == actual_len {
+                        self.infer_type_param_binding_rt(item, actual_item, slots);
+                    }
+                }
+            }
+            TR::Readonly(inner, _) => self.infer_type_param_binding_rt(inner, arg_rt, slots),
             // Generic named `Base[..]` (Option[T] / Result[T,E] / user Box[T] / HashMap[K,V]):
             // positionally unify the declared generics against the RT's structural args.
             TR::Named { generics, .. } if !generics.is_empty() => {
@@ -21936,12 +21953,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if let Some(recv) = &f.receiver {
             // Plan 11 Ф.3: если есть multi-overload registry для (type, name),
             // ищем по сигнатуре и берём её c_name (mangled). Иначе — старый mangling.
-            let key = (recv.type_name.clone(), f.name.clone());
+            let recv_key = Self::receiver_type_c_ident(&recv.type_name);
+            let key = (recv_key, f.name.clone());
             if let Some(overloads) = self.method_overloads.get(&key) {
                 // №2494: an instance method of a type two modules declare is
                 // defined under its own registration (its symbol base is its type's
                 // module), whether or not the bare name has other overloads.
-                if self.colliding_type_names.contains(recv.type_name.as_str())
+                if recv.type_name.starts_with("[]") || self.colliding_type_names.contains(recv.type_name.as_str())
                 {
                     if let Some(sig) = overloads.iter().find(|s| s.fn_span == Some(f.span)) {
                         return sig.c_name.clone();
@@ -27346,6 +27364,26 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                 }
             }
+            crate::ast::TypeRef::Tuple(items, _) => {
+                let concrete = concrete_c.trim_end_matches('*').trim();
+                if let Some(fields) = Self::parse_mono_tuple_elements(concrete) {
+                    if items.len() == fields.len() {
+                        for (item, field) in items.iter().zip(&fields) {
+                            self.infer_type_param_binding(item, field, subst);
+                        }
+                    }
+                }
+            }
+            crate::ast::TypeRef::Readonly(inner, _) => {
+                self.infer_type_param_binding(inner, concrete_c, subst);
+            }
+            crate::ast::TypeRef::FixedArray(len, item, _) => {
+                if let Some((actual_len, field)) = Self::parse_mono_fixed_array_name(concrete_c) {
+                    if *len == actual_len {
+                        self.infer_type_param_binding(item, &field, subst);
+                    }
+                }
+            }
             // []T → extract element type from the receiver's concrete C type.
             crate::ast::TypeRef::Array(inner, _) => {
                 // Legacy spelling: `NovaArray_<elem>*` — strip prefix + `*`.
@@ -28601,6 +28639,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let inner_c = self.apply_type_subst_to_ref(base, subst)?;
                 Some(format!("{}*", inner_c))
             }
+            crate::ast::TypeRef::Readonly(inner, _) => self.apply_type_subst_to_ref(inner, subst),
             crate::ast::TypeRef::Mut(inner, _) | crate::ast::TypeRef::Uninit(inner, _) => {
                 if let crate::ast::TypeRef::Pointer(p_inner, _) = inner.as_ref() {
                     // *mut () = void*.
@@ -31540,7 +31579,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let recv_elem = f.receiver.as_ref()
                 .and_then(|r| r.type_name.strip_prefix("[]"))
                 .unwrap_or("");
-            if f.generics.iter().any(|g| g.name == recv_elem) {
+            if f.slice_element().is_some() || f.generics.iter().any(|g| g.name == recv_elem) {
                 return Ok(());
             }
             // Fall through to regular emit path.
@@ -47005,7 +47044,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                                         fn_decl.receiver.as_ref().map(|r| &r.kind),
                                                         Some(crate::ast::ReceiverKind::Static));
                                                     if is_static {
-                                                        let mut subst_pending = Self::slice_subst(&fn_decl, &elem_c);
+                                                        let mut subst_pending = self.slice_subst(&fn_decl, &elem_c);
                                                         for (param, arg) in fn_decl.params.iter().zip(args.iter()) {
                                                             let arg_c = self.infer_expr_c_type(arg.expr());
                                                             self.infer_type_param_binding(&param.ty, &arg_c, &mut subst_pending);
@@ -64810,7 +64849,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                                     fd.receiver.as_ref().map(|r| &r.kind),
                                                     Some(crate::ast::ReceiverKind::Static));
                                                 if !is_static { return None; }
-                                                let arr_subst = Self::slice_subst(fd, type_args_c.first()?);
+                                                let arr_subst = self.slice_subst(fd, type_args_c.first()?);
                                                 let rt = fd.return_type.as_ref()?;
                                                 self.apply_type_subst_to_ref(rt, &arr_subst)
                                                     .or_else(|| self.type_ref_to_c(rt).ok())

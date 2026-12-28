@@ -12,12 +12,32 @@ pub(crate) fn tuple_receiver_subst(f: &FnDecl, recv: &TypeRef) -> Option<HashMap
     if !matches!((declared, recv), (TypeRef::Tuple(..), TypeRef::Tuple(..))) {
         return None;
     }
+    structural_receiver_subst(f, declared, recv)
+}
+
+pub(super) fn slice_receiver_subst(f: &FnDecl, recv: &TypeRef) -> Option<HashMap<String, TypeRef>> {
+    f.slice_element()?;
+    let declared = f.receiver.as_ref()?.receiver_ty.as_ref()?;
+    // The existing slice adaptation accepts fixed storage at the outer layer.
+    let adapted;
+    let recv = if let TypeRef::FixedArray(_, item, span) = recv {
+        adapted = TypeRef::Array(item.clone(), *span);
+        &adapted
+    } else {
+        recv
+    };
+    structural_receiver_subst(f, declared, recv)
+}
+
+fn structural_receiver_subst(
+    f: &FnDecl, declared: &TypeRef, recv: &TypeRef,
+) -> Option<HashMap<String, TypeRef>> {
     // A dependent element may refer to a parameter of the explicit list,
     // e.g. `(gen[T Source[K]], K) @read[K]`. Its occurrence here fixes K.
     let names: HashSet<String> = f
         .generics
         .iter()
-        .filter(|g| matches!(g.origin, GenericOrigin::Receiver | GenericOrigin::List))
+        .filter(|g| matches!(g.origin, GenericOrigin::Receiver | GenericOrigin::SliceElement | GenericOrigin::List))
         .map(|g| g.name.clone())
         .collect();
     let mut subst = HashMap::new();
@@ -25,7 +45,7 @@ pub(crate) fn tuple_receiver_subst(f: &FnDecl, recv: &TypeRef) -> Option<HashMap
     // D239: []T and Vec[T] may be nested inside a receiver. Fixed arrays
     // retain their lengths and must not match a Vec.
     unify_type(&canonicalize_array_to_vec(declared), &canonicalize_array_to_vec(recv), &names, &mut subst).ok()?;
-    if f.generics.iter().any(|g| g.origin == GenericOrigin::Receiver && !subst.contains_key(&g.name)) {
+    if f.generics.iter().any(|g| matches!(g.origin, GenericOrigin::Receiver | GenericOrigin::SliceElement) && !subst.contains_key(&g.name)) {
         return None;
     }
     subst.insert("Self".to_string(), recv.clone());
@@ -114,9 +134,16 @@ impl<'a> TypeCheckCtx<'a> {
         if elements.len() < 2 || !self.sig.method_table.contains_key(&tuple_receiver_key(elements.len())) {
             return None;
         }
+        self.tuple_literal_type(value, scope)
+    }
+
+    pub(super) fn tuple_literal_type(
+        &self, value: &Expr, scope: &HashMap<String, TypeRef>,
+    ) -> Option<TypeRef> {
+        let ExprKind::TupleLit(elements) = &value.kind else { return None };
         let types = elements.iter().map(|el| {
             self.infer_expr_type(el, scope)
-                .or_else(|| self.tuple_literal_receiver(el, scope))
+                .or_else(|| self.tuple_literal_type(el, scope))
                 .or_else(|| BoundCtx::infer_arg_ty(el, scope))
         }).collect::<Option<Vec<_>>>()?;
         Some(TypeRef::Tuple(types, value.span))

@@ -30,15 +30,10 @@ fn d514_receiver_quick_fixes_round_trip() {
     let prefix = "module receivers\n// 🌿\r\ntype Source protocol { @read() -> int }\n";
     let tail = " @size_for_test() -> int => 1\n";
     let retracted = "E_RETRACTED_RECEIVER_PREFIX";
-    let undeclared = "E_UNDECLARED_TYPEVAR_IN_RECEIVER";
-    for (old, new, code) in [
-        ("fn[T] T", "fn gen[T]", retracted),
-        ("fn[U Source] [][]U mut", "fn [][]gen[U Source] mut", retracted),
-        ("fn[U, T] (T, U, T)", "fn (gen[T], gen[U], T)", retracted),
-        ("fn T", "fn gen[T]", "E_BARE_TYPEVAR_NEEDS_PREFIX"),
-        ("fn []T", "fn []gen[T]", undeclared),
-        ("export fn [][]T", "export fn [][]gen[T]", undeclared),
-        ("fn (T, U, T)", "fn (gen[T], gen[U], T)", undeclared),
+    for (old, new) in [
+        ("fn[T] T", "fn gen[T]"),
+        ("fn[U Source] [][]U mut", "fn [][]gen[U Source] mut"),
+        ("fn[U, T] (T, U, T)", "fn (gen[T], gen[U], T)"),
     ] {
         let src = format!("{prefix}{old}{tail}");
         let rope = Rope::from_str(&src);
@@ -46,8 +41,8 @@ fn d514_receiver_quick_fixes_round_trip() {
         let diagnostic = errors
             .iter()
             .map(|d| to_lsp(d, &rope, &uri))
-            .find(|d| d.code == Some(NumberOrString::String(code.into())))
-            .unwrap_or_else(|| panic!("{old} did not report {code}: {errors:?}"));
+            .find(|d| d.code == Some(NumberOrString::String(retracted.into())))
+            .unwrap_or_else(|| panic!("{old} did not report {retracted}: {errors:?}"));
         let actions = compute_code_actions(&uri, &src, &rope, &[diagnostic]);
         let [CodeActionOrCommand::CodeAction(action)] = &actions[..] else {
             panic!("expected one code action for {old}: {actions:?}");
@@ -62,6 +57,15 @@ fn d514_receiver_quick_fixes_round_trip() {
         assert_eq!(fixed, format!("{prefix}{new}{tail}"));
         let remaining = check_source_inner(&fixed, None, None);
         assert!(remaining.is_empty(), "{new}: {remaining:?}");
+    }
+}
+
+#[test]
+fn d514_ordinary_receiver_needs_no_migration() {
+    for receiver in ["T", "[]T", "[][]T", "(T, U, T)"] {
+        let src = format!("module receivers\nfn {receiver} @size_for_test() -> int => 1\n");
+        let diagnostics = check_source_inner(&src, None, None);
+        assert!(diagnostics.is_empty(), "{receiver}: {diagnostics:?}");
     }
 }
 

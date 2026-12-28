@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 7 text 13 yes
+module standalone.pos_d514_nested_inputs
+
+fn second(x (T, T)) -> ro T => x.1
+fn explicit(x (gen[T], T)) -> ro T => x.1
+fn nested(x ((T, U), T)) -> ro U => x.0.1
+fn ordered(x (A, gen[B]), y C) -> ro (A, B, C) => (x.0, x.1, y)
+
+fn main() Io -> () {
+    ro n = second((1, 7))
+    ro s = explicit(("a", "text"))
+    ro k = nested((("tag", 13), "again"))
+    ro r = ordered[int, str, bool]((5, "yes"), true)
+    println("${n} ${s} ${k} ${r.1}")
+}

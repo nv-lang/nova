@@ -1,0 +1,10 @@
+// EXPECT_COMPILE_ERROR E7301
+module neg.neg_d514_nested_method_repeat
+
+fn int @second_pair(x (T, T)) -> ro T => x.1
+
+fn main() Io -> () {
+    ro n = 1
+    // nova:expect E7301 -- the method input has one type parameter
+    println("${n.second_pair((1, "wrong"))}")
+}

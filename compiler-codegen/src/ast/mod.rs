@@ -1142,14 +1142,6 @@ impl FnDecl {
     }
 
     /// Match each declared slice layer against a concrete array or Vec.
-    pub fn slice_binding<'a>(&self, mut ty: &'a TypeRef) -> Option<(&GenericParam, &'a TypeRef)> {
-        let parameter = self.slice_element()?;
-        for _ in 0..self.receiver.as_ref()?.slice_depth() {
-            ty = ty.slice_inner()?;
-        }
-        Some((parameter, ty))
-    }
-
     pub fn has_gen_inputs(&self) -> bool {
         self.generics.iter().any(|g| !matches!(g.origin, GenericOrigin::List | GenericOrigin::SliceElement))
     }

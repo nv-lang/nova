@@ -8604,68 +8604,8 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
-            // The receiver's structure is a use, not a declaration. Only
-            // binders from its carrier brackets or `gen` contribute to gs.
         }
         if let Some(r) = &fd.receiver {
-            if let Some(TypeRef::Array(..)) = r.receiver_ty.as_ref() {
-                let elem = r.type_name.trim_start_matches("[]");
-                if elem.len() == 1 && elem.as_bytes()[0].is_ascii_uppercase()
-                    && !gs.contains_key(elem) && !self.types_get_here_contains(elem)
-                {
-                    let dims = &r.type_name[..r.type_name.len() - elem.len()];
-                    errors.push(Diagnostic::new(
-                        format!(
-                            "[E_UNDECLARED_TYPEVAR_IN_RECEIVER] undeclared element parameter `{elem}`. \
-                             Declare it in the receiver type with `fn {dims}gen[{elem}]` (D514)"
-                        ),
-                        r.span,
-                    ));
-                    // Recover the missing binder locally so uses of it in
-                    // this signature do not produce unrelated type errors.
-                    gs.insert(elem.to_owned(), GenericParam::unbounded(elem.to_owned(), r.span));
-                }
-            }
-            // D514: every parameter of a tuple receiver is declared in it.
-            // `fn (T, U) @m` names two types; without a declaration there is
-            // no parameter to bind at a call.
-            if let Some(rty) = r.receiver_ty.as_ref().filter(|_| r.tuple_arity().is_some()) {
-                let mut leaves: Vec<(String, Span)> = Vec::new();
-                Self::collect_receiver_carrier_slot_leaves(rty, 1, &mut leaves);
-                let mut undeclared: Vec<String> = Vec::new();
-                for (leaf, _) in leaves {
-                    let declared = fd.generics.iter().any(|g| g.name == leaf);
-                    if declared || undeclared.contains(&leaf)
-                        || self.types_get_here_contains(&leaf)
-                        || !(leaf.len() == 1 && leaf.as_bytes()[0].is_ascii_uppercase())
-                    { continue; }
-                    undeclared.push(leaf);
-                }
-                if !undeclared.is_empty() {
-                    let declared = undeclared.iter().map(|n| format!("`gen[{n}]`")).collect::<Vec<_>>().join(", ");
-                    errors.push(Diagnostic::new(
-                        format!("[E_UNDECLARED_TYPEVAR_IN_RECEIVER] the tuple receiver of `@{m}` uses \
-                                 undeclared parameters. Write {declared} at their respective first \
-                                 occurrences, then use the names alone (D514)", m = fd.name),
-                        r.span,
-                    ));
-                    for name in undeclared {
-                        gs.insert(name.clone(), GenericParam::unbounded(name, r.span));
-                    }
-                }
-            }
-            let tn = r.type_name.as_str();
-            if tn.len() == 1 && tn.as_bytes()[0].is_ascii_uppercase()
-                && !gs.contains_key(tn) && !self.types_get_here_contains(tn)
-            {
-                errors.push(Diagnostic::new(
-                    format!(
-                        "[E_BARE_TYPEVAR_NEEDS_PREFIX] undeclared receiver parameter `{tn}`. \
-                         Declare it in the receiver type with `fn gen[{tn}]` (D514)"
-                    ),
-                    r.span,
-                ));
-            }
             // Plan 101.1 C8 (Ф.2 E_UNUSED_PREFIX_TYPEVAR):
             // Каждый prefix-generic должен использоваться в receiver/params/return.
             // Если объявлен но не используется — error.
@@ -8782,9 +8722,7 @@ impl<'a> TypeCheckCtx<'a> {
             // Named-carrier receivers ONLY (`Vec[...]`, `OneBox[...]`) — the
             // top-level SLICE-sugar receiver (`fn[T] [][]T @m`, `type_name`
             // synthesized as `"[]T"`/`"[][]T"`) is a SEPARATE, already-sound
-            // mechanism (its own `E_UNDECLARED_TYPEVAR_IN_RECEIVER`/
-            // `E_BARE_TYPEVAR_NEEDS_PREFIX` gates just above already narrow
-            // typevar-treatment to short-uppercase names ONLY) — a CONCRETE
+            // mechanism (D514 binds free D30 names in the parser) — a CONCRETE
             // slice element (`fn []u8 @to_str_unchecked`, std/runtime/string)
             // is an intentional, unambiguous, already-relied-upon concrete
             // receiver, not a shadow.
@@ -8862,8 +8800,7 @@ impl<'a> TypeCheckCtx<'a> {
         }
         // #971 (D355 §1): type variables a bound introduces (`T` in
         // `fn[I Next[T]]`, `E` in a carrier bound `Cleanup[E]`) are in scope
-        // for the annotation check. Added after the receiver-typevar checks
-        // above so they cannot mask `E_UNDECLARED_TYPEVAR_IN_RECEIVER`.
+        // for the annotation check.
         self.add_bound_introduced_vars(&fd.generics, &mut gs);
         if let Some(r) = &fd.receiver {
             self.add_bound_introduced_vars(&r.carrier_bounds, &mut gs);
@@ -21340,7 +21277,7 @@ impl<'a> TypeCheckCtx<'a> {
                     return true;
                 }
                 // Match all slice layers before binding the element parameter.
-                if f.slice_binding(peeled).is_some()
+                if tuple_receiver::slice_receiver_subst(f, peeled).is_some()
                 {
                     return true;
                 }
@@ -22014,14 +21951,7 @@ impl<'a> TypeCheckCtx<'a> {
         // Element of an array/slice/`Vec[E]` receiver, in the `[]E` spelling the
         // facade method is registered under (both the `[]u8` source form and a
         // `Vec[u8]`-typed pattern/field binding must reach `[]u8 @to_str`).
-        let array_elem_key: Option<String> = match rt {
-            TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _) =>
-                Some(format!("[]{}", render_type_ref(inner))),
-            TypeRef::Named { path, generics, .. }
-                if path.len() == 1 && path[0] == "Vec" && generics.len() == 1 =>
-                Some(format!("[]{}", render_type_ref(&generics[0]))),
-            _ => None,
-        };
+        let array_elem_key = concrete_slice_key(rt);
         if let Some(array_key) = array_elem_key.filter(|_|
             self.sig.method_table.get(type_name)
                 .map_or(true, |m| !m.contains_key(method_name)))
@@ -22287,8 +22217,8 @@ impl<'a> TypeCheckCtx<'a> {
         };
         let blanket_subst = |f: &FnDecl| {
             if let Some(subst) = tuple_substs.get(&f.span) { return Some(subst.clone()); }
-            if let Some((element, ty)) = f.slice_binding(rt) {
-                return Some(HashMap::from([(element.name.clone(), ty.clone()), ("Self".into(), rt.clone())]));
+            if let Some(subst) = tuple_receiver::slice_receiver_subst(f, rt) {
+                return Some(subst);
             }
             if blankets.is_empty() { return None; }
             let r = f.receiver.as_ref()?;
@@ -22529,6 +22459,13 @@ impl<'a> TypeCheckCtx<'a> {
         // non-primitive receivers (U.3.2) above; builtin `Vec`/user generics both covered.
         if let Some(sp) = chosen_span {
             if let Some(f) = overloads.iter().find(|o| o.span == sp) {
+                if f.slice_element().is_some() && tuple_receiver::slice_receiver_subst(f, rt).is_none() {
+                    errors.push(Diagnostic::new(format!(
+                        "[E_RECV_SHAPE_MISMATCH] method `{method_name}` requires receiver shape `{}`, got `{}` (D514)",
+                        tuple_receiver::spell_receiver(f), typeref_display(rt),
+                    ), span));
+                    return;
+                }
                 let mut subst = blanket_subst(f).or_else(|| {
                     f.receiver.as_ref().map(|r| build_recv_subst(r, recv_ty))
                 }).unwrap_or_default();
@@ -22559,7 +22496,9 @@ impl<'a> TypeCheckCtx<'a> {
                     if let Ok(mapping) = crate::argbind::bind_call_args(&f.params, args) {
                         for (p, slot) in f.params.iter().zip(&mapping) {
                             let Some(arg) = slot.supplied(args) else { continue };
-                            if let Some(actual) = self.infer_expr_type(arg.expr(), scope) {
+                            if let Some(actual) = self.infer_expr_type(arg.expr(), scope)
+                                .or_else(|| self.tuple_literal_type(arg.expr(), scope))
+                            {
                                 let _ = crate::const_fn_trampoline::unify_type(
                                     &p.ty, &actual, &callee_gs, &mut subst,
                                 );
@@ -22680,7 +22619,14 @@ impl<'a> TypeCheckCtx<'a> {
                         // depend on that gate).
                         self.check_braced_argument(arg.expr(), &exp_ty, gs, &callee_gs, scope, errors);
                         self.check_addrof_mut_from_ro_source(arg.expr(), &exp_ty, scope, errors);
-                        let compat = self.assignable(arg.expr(), &exp_ty, gs, &callee_gs, scope);
+                        let compat = if matches!(exp_ty, TypeRef::Tuple(..))
+                            && typeref_mentions_any(&param.ty, &callee_gs)
+                            && !typeref_mentions_any(&exp_ty, &callee_gs)
+                        {
+                            self.assignable_tuple_input(arg.expr(), &exp_ty, gs, &callee_gs, scope)
+                        } else {
+                            self.assignable(arg.expr(), &exp_ty, gs, &callee_gs, scope)
+                        };
                         // #1452: see `f1_check_call`.
                         self.check_coerce_view_into_mut(
                             arg.expr(),
@@ -23316,8 +23262,8 @@ impl<'a> TypeCheckCtx<'a> {
                 }));
             }
         }
-        if let Some((param, element)) = callee.slice_binding(receiver_ty) {
-            subst.insert(param.name.clone(), element.clone());
+        if let Some(bindings) = tuple_receiver::slice_receiver_subst(callee, receiver_ty) {
+            subst.extend(bindings);
         }
         if let Some(explicit) = explicit {
             for (param, actual) in callee.explicit_generics().iter().zip(explicit) {
@@ -24453,7 +24399,9 @@ impl<'a> TypeCheckCtx<'a> {
                             break;
                         }
                         let Some(a) = binding.supplied(args) else { continue };
-                        if let Some(a_ty) = self.infer_expr_type(a.expr(), scope) {
+                        if let Some(a_ty) = self.infer_expr_type(a.expr(), scope)
+                            .or_else(|| self.tuple_literal_type(a.expr(), scope))
+                        {
                             if let (
                                 TypeRef::Func { params: fpp, return_type: Some(fpr), .. },
                                 TypeRef::Func { params: app, return_type: Some(apr), .. },
@@ -25017,7 +24965,14 @@ impl<'a> TypeCheckCtx<'a> {
                     }
                 }
             }
-            let arg_compat = self.assignable(arg.expr(), checked_ty, gs, &callee_gs, scope);
+            let arg_compat = if matches!(checked_ty, TypeRef::Tuple(..))
+                && typeref_mentions_any(&param.ty, &callee_gs)
+                && !typeref_mentions_any(checked_ty, &callee_gs)
+            {
+                self.assignable_tuple_input(arg.expr(), checked_ty, gs, &callee_gs, scope)
+            } else {
+                self.assignable(arg.expr(), checked_ty, gs, &callee_gs, scope)
+            };
             // #1452: a `#coerce` view accepted just above must not bind a writable param.
             self.check_coerce_view_into_mut(
                 arg.expr(),
@@ -28961,6 +28916,42 @@ impl<'a> TypeCheckCtx<'a> {
     /// the value would be reinterpreted -- refused with the same diagnostic
     /// the argument pass already speaks (registry: all four forms must be
     /// judged by the SAME rule, not a second copy).
+    /// The scalar compatibility category erases tuple structure. Judge a
+    /// specialized tuple slot against its fields before lowering the call.
+    fn assignable_tuple_input(
+        &self,
+        expr: &Expr,
+        expected: &TypeRef,
+        expr_gs: &GenericScope,
+        exp_gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+    ) -> Compat {
+        let TypeRef::Tuple(fields, _) = expected else {
+            return self.assignable(expr, expected, expr_gs, exp_gs, scope);
+        };
+        if let ExprKind::TupleLit(values) = &expr.kind {
+            if values.len() == fields.len() {
+                for (value, field) in values.iter().zip(fields) {
+                    let result = self.assignable_tuple_input(value, field, expr_gs, exp_gs, scope);
+                    if !matches!(result, Compat::Ok | Compat::Unknown) {
+                        return result;
+                    }
+                }
+                return Compat::Ok;
+            }
+        }
+        if let Some(actual) = self.infer_expr_type(expr, scope)
+            .or_else(|| self.tuple_literal_type(expr, scope))
+        {
+            let actual = self.spell_through_aliases(&actual);
+            let actual = actual.strip_readonly();
+            if !type_refs_equiv_modulo_self(expected, actual, "") {
+                return Compat::Bad { found: typeref_display(actual) };
+            }
+        }
+        self.assignable(expr, expected, expr_gs, exp_gs, scope)
+    }
+
     fn assignable(
         &self,
         expr: &Expr,
@@ -34496,45 +34487,7 @@ impl<'a> TypeCheckCtx<'a> {
         // (test-CU builds masked it via codegen's name-keyed `fn_ret_<method>`
         // fallback). Reconstruct the literal "[]<elem>" key from the receiver's
         // element type and retry, so the CHECKER resolves + annotates (§0).
-        let slice_key: Option<String> = match peeled {
-            TypeRef::Named { path, .. } if path.len() == 1 && path[0].starts_with("[]") => {
-                Some(path[0].clone())
-            }
-            // №252 [M-bytes-to-str-chain-misresolves-universal-str-conv]: a
-            // `[]T`-typed scope value (e.g. `"hi".bytes()`'s result) is
-            // stored canonicalized as `Named{"Vec", [T]}` (D239 alias), not
-            // the raw `Array`/FixedArray` shape below — mirror
-            // `check_instance_overload`'s `array_elem_key` (~L12734-12736)
-            // so a chain call (`bytes.to_str().map_err(..)`) finds the SAME
-            // `[]u8`-spelled concrete facade method
-            // (`string/core.nv:274`) that `check_instance_overload` already
-            // resolves for a bare/match-scrutinee use of the same call —
-            // without this arm the retry below silently misses and falls
-            // through to the generic `fn[T] T @to_str() -> str` blanket.
-            TypeRef::Named { path, generics, .. }
-                if path.len() == 1 && path[0] == "Vec" && generics.len() == 1 =>
-            {
-                Some(format!("[]{}", render_type_ref(&generics[0])))
-            }
-            TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _) => {
-                let mut e: &TypeRef = inner;
-                loop {
-                    match e {
-                        TypeRef::Readonly(i, _) | TypeRef::Mut(i, _) => e = i,
-                        _ => break,
-                    }
-                }
-                match e {
-                    TypeRef::Named { path, generics, .. }
-                        if path.len() == 1 && generics.is_empty() =>
-                    {
-                        Some(format!("[]{}", path[0]))
-                    }
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
+        let slice_key = concrete_slice_key(peeled);
         let overloads = match self.method_overloads(&type_name, method).or_else(|| {
             slice_key
                 .as_deref()
@@ -35265,15 +35218,13 @@ impl<'a> TypeCheckCtx<'a> {
                 continue;
             }
             // Identify the typevar name and produce the concrete binding.
-            let (typevar_name, t_binding): (String, TypeRef) =
-                if f.generics.iter().any(|g| &g.name == recv_key) {
-                    // Bare typevar receiver (`fn[T] T @m` or `fn[I Bound] I @m`).
-                    (recv_key.clone(), peeled.clone())
-                } else if let Some((g, element)) = f.slice_binding(peeled) {
-                    (g.name.clone(), element.clone())
-                } else {
-                    continue;
-                };
+            let mut subst = if f.generics.iter().any(|g| &g.name == recv_key) {
+                HashMap::from([(recv_key.clone(), peeled.clone()), ("Self".into(), peeled.clone())])
+            } else if let Some(slice) = tuple_receiver::slice_receiver_subst(f, peeled) {
+                slice
+            } else {
+                continue;
+            };
             // №254 (221.1) bound-check: a bare-typevar receiver blanket
             // (`fn[I Bound] I @m`) used to bind `I := peeled` UNCONDITIONALLY
             // — no check that `peeled` actually satisfies `Bound`. Codegen's
@@ -35300,9 +35251,9 @@ impl<'a> TypeCheckCtx<'a> {
             // that convention here is precise, not a heuristic guess.
             // Widening this to protocol-bounds in general is the broader
             // backlog #260/#262 class, out of scope for this window.
-            if typevar_name == *recv_key {
+            if let Some(t_binding) = subst.get(recv_key) {
                 if let Some(recv_g) = f.generics.iter().find(|g| &g.name == recv_key) {
-                    let concrete_name: Option<&str> = match &t_binding {
+                    let concrete_name: Option<&str> = match t_binding {
                         TypeRef::Named { path, .. } => path.last().map(|s| s.as_str()),
                         TypeRef::Array(_, _) => Some("Vec"),
                         _ => None,
@@ -35325,9 +35276,6 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
             let Some(ret) = f.return_type.as_ref() else { continue; };
-            let mut subst: HashMap<String, TypeRef> = HashMap::new();
-            subst.insert(typevar_name.clone(), t_binding);
-            subst.insert("Self".to_string(), peeled.clone());
             // [M-next-collect-value-record] (checker-side mirror of the codegen
             // emit_c.rs fallback of the same name): when the receiver typevar
             // carries a PROTOCOL bound with its OWN inner typevar (`I: Next[T]`
@@ -35398,7 +35346,7 @@ impl<'a> TypeCheckCtx<'a> {
             // receiver: `Iter[I]` binds `I` to the bound type's `@iter()`,
             // `Next[T]` binds `T` to its `@next()` payload (same "protocol name,
             // lowercased, is the method" convention as the bound check above).
-            let mut work = vec![typevar_name.clone()];
+            let mut work: Vec<_> = subst.keys().filter(|n| n.as_str() != "Self").cloned().collect();
             while let Some(tv) = work.pop() {
                 let (Some(g), Some(have)) = (f.generics.iter().find(|g| g.name == tv), subst.get(&tv).cloned()) else { continue };
                 for b in &g.bounds {
@@ -35422,7 +35370,7 @@ impl<'a> TypeCheckCtx<'a> {
             let unbound: HashSet<String> = f
                 .generics
                 .iter()
-                .filter(|g| g.name != typevar_name)
+                .filter(|g| !subst.contains_key(&g.name))
                 .map(|g| g.name.clone())
                 .collect();
             if !unbound.is_empty() && typeref_mentions_any(&out, &unbound) {
@@ -39441,12 +39389,9 @@ mod signature_diagnostic_tests {
     }
 
     #[test]
-    fn only_recover_the_missing_receiver_name() {
-        let got = errors("fn []T @convert(other NoRecord) -> []T => @\n");
-        assert_eq!(got.len(), 2, "{got:?}");
-        assert_eq!(got[0].0, "[E_UNDECLARED_TYPEVAR_IN_RECEIVER]");
-        assert!(got[0].1.contains("[]T"));
-        assert_eq!(got[1], ("[E_UNKNOWN_TYPE]".into(), "NoRecord".into()));
+    fn implicit_receiver_does_not_bind_an_unknown_named_type() {
+        let got = errors("fn []T @convert(other NoRecord) -> ro []T => @\n");
+        assert_eq!(got, vec![("[E_UNKNOWN_TYPE]".into(), "NoRecord".into())]);
     }
 }
 
@@ -42002,10 +41947,12 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         for (param, binding) in callee.params.iter().zip(supplied) {
             let Some(call_arg) = binding.supplied(args) else { continue };
             let arg_expr = call_arg.expr();
-            if callee.generics.iter().any(|g| g.bounds.iter().any(is_independent_bound))
+            if (matches!(param.ty, TypeRef::Tuple(..))
+                || callee.generics.iter().any(|g| g.bounds.iter().any(is_independent_bound)))
                 && Self::param_generic_name(&param.ty, &callee.generics).is_none()
             {
-                if let Some(actual) = self.bound_operand_type(arg_expr, scope) {
+                if let Some(actual) = self.bound_operand_type(arg_expr, scope)
+                {
                     Self::bind_bound_operand(&param.ty, &callee.generics, actual, &mut bindings);
                 }
             }
@@ -42319,9 +42266,8 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 bindings.insert("Self".into(), peeled.clone());
             }
         }
-        if let Some((param, elem)) = callee.slice_binding(peeled) {
-            bindings.insert(param.name.clone(), elem.clone());
-            bindings.insert("Self".into(), peeled.clone());
+        if let Some(slice) = tuple_receiver::slice_receiver_subst(callee, peeled) {
+            bindings.extend(slice);
         }
         self.check_generic_bounds_for_call(
             callee, method_name, type_args, args, &supplied, bindings, call, scope, errors,
@@ -43845,6 +43791,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
                 generics: Vec::new(),
                 span: e.span,
             }),
+            ExprKind::TupleLit(items) => {
+                let types = items.iter().map(|item| Self::infer_arg_ty(item, scope))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(TypeRef::Tuple(types, e.span))
+            }
             ExprKind::ArrayLit(elems) => {
                 // []T — element type from first element.
                 let inner = elems.iter().find_map(|el| match el {
@@ -52606,6 +52557,22 @@ fn direct_blanket_candidate(choices: &[&FnDecl]) -> Option<Span> {
         .all(|other| other.span == owner.span || delegates(other, owner)));
     let owner = owners.next()?;
     owners.next().is_none().then_some(owner.span)
+}
+
+fn concrete_slice_key(ty: &TypeRef) -> Option<String> {
+    if let TypeRef::Named { path, .. } = ty {
+        if path.len() == 1 && path[0].starts_with("[]") {
+            return Some(path[0].clone());
+        }
+    }
+    let mut elem = ty.slice_inner()?;
+    let mut key = String::from("[]");
+    while let Some(inner) = elem.strip_modifiers().slice_inner() {
+        key.push_str("[]");
+        elem = inner;
+    }
+    key.push_str(&render_type_ref(elem.strip_modifiers()));
+    Some(key)
 }
 
 /// Plan 172.2: map a generic method's RECEIVER type-params to the concrete

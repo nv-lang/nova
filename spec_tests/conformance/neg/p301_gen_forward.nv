@@ -1,7 +1,7 @@
-// EXPECT_COMPILE_ERROR E_GEN_FORWARD
+// EXPECT_COMPILE_ERROR E_GEN_REDECLARED
 module neg.p301_gen_forward
 
 type View protocol { @size() -> int }
 
-// nova:expect E_GEN_FORWARD -- the earlier type reference precedes the inline declaration
+// nova:expect E_GEN_REDECLARED -- the first ordinary occurrence already binds T
 fn late(x T, y gen[T View]) -> int => 0

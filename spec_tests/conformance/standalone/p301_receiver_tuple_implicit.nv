@@ -1,0 +1,10 @@
+// EXPECT_STDOUT text 7
+module standalone.p301_receiver_tuple_implicit
+
+fn (T, U) @swap() -> ro (U, T) => ((@).1, (@).0)
+
+fn main() Io -> () {
+    ro pair = (7, "text")
+    ro swapped = pair.swap()
+    println("${swapped.0} ${swapped.1}")
+}

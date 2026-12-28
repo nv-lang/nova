@@ -4862,19 +4862,6 @@ impl Parser {
             }
             Some(ExclusiveContract { inputs, fresh })
         } else { None };
-        self.finish_inputs(inputs, &mut fn_generics, receiver.as_ref())?;
-        // D514: an unbound D30 name in an input introduces a type parameter.
-        if let Some(recv) = &receiver {
-            let name = &recv.type_name;
-            if name.len() == 1
-                && name.as_bytes()[0].is_ascii_uppercase()
-                && !fn_generics.iter().any(|param| param.name == *name)
-            {
-                let mut param = GenericParam::unbounded(name.clone(), recv.span);
-                param.origin = crate::ast::GenericOrigin::Receiver;
-                fn_generics.push(param);
-            }
-        }
         let mut input_names = Vec::new();
         let mut input_effects = Vec::new();
         for param in &params {
@@ -4884,6 +4871,7 @@ impl Parser {
                 if let Some((name, span)) = pack_names.into_iter().find(|(name, _)| {
                     input_names.iter().any(|(input, _)| input == name)
                         && !fn_generics.iter().any(|generic| &generic.name == name)
+                        && !inputs.declares(name)
                 }) {
                     return Err(Diagnostic::new(
                         format!("static pack template cannot reuse implicit input parameter `{name}`; use `...{} []{name}` for a homogeneous tail (D529)", param.name),
@@ -4905,22 +4893,7 @@ impl Parser {
                 Self::collect_free_typevars(effect, &mut input_names);
             }
         }
-        for (name, span) in input_names {
-            let in_receiver = receiver.as_ref().is_some_and(|recv| {
-                recv.generics.iter().any(|arg| {
-                    matches!(arg, TypeRef::Named { path, .. } if path.as_slice() == [name.as_str()])
-                })
-            });
-            if name.len() == 1
-                && !in_receiver
-                && !fn_generics.iter().any(|param| param.name == name)
-            {
-                let mut param = GenericParam::unbounded(name, span);
-                param.origin = crate::ast::GenericOrigin::NamedInput;
-                param.effects_bound = input_effects.iter().any(|(name, _)| name == &param.name);
-                fn_generics.push(param);
-            }
-        }
+        self.finish_inputs(inputs, &mut fn_generics, receiver.as_ref(), input_names, &input_effects)?;
         Ok(FnDecl {
             attr_uses: Vec::new(),
             return_isolated,
@@ -5225,13 +5198,8 @@ impl Parser {
             }
         }
         let ty = {
-            let inner = match inputs {
-                Some(vars) if self.at_gen() => {
-                    let (name, span) = self.gen_input(vars)?;
-                    TypeRef::Named { path: vec![name], generics: vec![], span }
-                }
-                _ => self.parse_type()?,
-            };
+            let input_context = if is_static_pack && !self.at_gen() { None } else { inputs };
+            let inner = self.parse_input_type(input_context)?;
             // D53 retires inline value parameters. D72 bounds use a separate parser.
             if let TypeRef::Protocol { span, .. } = &inner {
                 return Err(Diagnostic::new(
@@ -7637,7 +7605,7 @@ impl Parser {
                     name_span.merge(end),
                 ));
             }
-            self.finish_inputs(inputs, &mut generics, None)?;
+            self.finish_inputs(inputs, &mut generics, None, Vec::new(), &[])?;
             methods.push(EffectMethod {
                 items_builder,
                 return_isolated,
@@ -8949,6 +8917,10 @@ impl Parser {
     // ─── types ───────────────────────────────────────────────────────────
 
     fn parse_type(&mut self) -> Result<TypeRef, Diagnostic> {
+        self.parse_input_type(None)
+    }
+
+    fn parse_input_type(&mut self, inputs: Option<&mut gen::Inputs>) -> Result<TypeRef, Diagnostic> {
         if let TokenKind::Ident(id) = self.peek().kind.clone() {
             if self.iteration_vars.contains(&id) && matches!(self.peek_at(1).kind,TokenKind::Dot)
                 && matches!(self.peek_at(2).kind,TokenKind::KwType) {
@@ -8958,12 +8930,11 @@ impl Parser {
                 return Ok(TypeRef::Named { path: vec![id, "type".into()], generics: vec![], span: start.merge(end) });
             }
         }
-        self.parse_receiver_element(None)
+        self.parse_receiver_element(inputs)
     }
 
-    /// D514: only the tuple and array arms propagate receiver declarations.
-    /// A named carrier and the bounds of a binder use ordinary type syntax.
-    /// Keeping this borrowed context on the stack also scopes error recovery.
+    /// The borrowed D514 context is confined to declaration input types.
+    /// A binder's bounds and effect rows use ordinary type syntax.
     fn parse_receiver_element(&mut self, mut inputs: Option<&mut gen::Inputs>) -> Result<TypeRef, Diagnostic> {
         let start = self.peek().span;
         // **Plan 138.5 (2026-06-11):** capture-and-clear the pointee context.
@@ -8995,7 +8966,7 @@ impl Parser {
             // (E_REF_PARAM_FORM_REMOVED в parse_param) — здесь не воскрешаем.
             TokenKind::KwRef => {
                 let ref_span = self.bump().span;
-                let inner = self.parse_type()?;
+                let inner = self.parse_input_type(inputs.as_deref_mut())?;
                 let full = ref_span.merge(inner.span());
                 return Ok(TypeRef::Ref(Box::new(inner), full));
             }
@@ -9027,7 +8998,7 @@ impl Parser {
                     return Err(redundant_pointer_ro_error(span));
                 }
                 self.bump();
-                let inner = self.parse_type()?;
+                let inner = self.parse_input_type(inputs.as_deref_mut())?;
                 let span = start.merge(inner.span());
                 // **Plan 138.5 / D216 V2/V3 simplification (2026-06-11):**
                 // FORBID prefix pointer modifier `ro *` — pointer modifiers
@@ -9058,7 +9029,7 @@ impl Parser {
             // pointer: `mut * T` ≡ Mut(Pointer(T)).
             TokenKind::KwMut => {
                 self.bump();
-                let inner = self.parse_type()?;
+                let inner = self.parse_input_type(inputs.as_deref_mut())?;
                 let span = start.merge(inner.span());
                 // **Plan 138.5 (2026-06-11):** FORBID prefix pointer modifier
                 // `mut *` — see KwRo arm. NOTE: binding-level `mut x *T`
@@ -9084,7 +9055,7 @@ impl Parser {
             // type (data, non-`Func`) is a hard error pointing at `uninit`.
             TokenKind::KwUnsafe => {
                 self.bump();
-                let inner = self.parse_type()?;
+                let inner = self.parse_input_type(inputs.as_deref_mut())?;
                 let span = start.merge(inner.span());
                 // Prefix `unsafe *` (= `Uninit(Pointer(..))`) stays forbidden
                 // regardless of payload — mirrors the KwUninit arm below (and
@@ -9110,7 +9081,7 @@ impl Parser {
             // Read enforcement E_UNSAFE_T_READ_REQUIRES_WRAP — Ф.4 work.
             TokenKind::KwUninit => {
                 self.bump();
-                let inner = self.parse_type()?;
+                let inner = self.parse_input_type(inputs.as_deref_mut())?;
                 let span = start.merge(inner.span());
                 // **Plan 138.5 (2026-06-11), carried over §10a:** FORBID
                 // prefix `uninit *` (= `Uninit(Pointer(..))`). This RETIRES
@@ -9205,7 +9176,7 @@ impl Parser {
                 // (allowed even if the pointee is itself a pointer, e.g.
                 // `*mut *ro T`), NOT a forbidden prefix.
                 self.pointee_ctx = true;
-                let inner = self.parse_type()?;
+                let inner = self.parse_input_type(inputs.as_deref_mut())?;
                 let span = start.merge(inner.span());
                 return Ok(TypeRef::Pointer(Box::new(inner), span));
             }
@@ -9249,7 +9220,7 @@ impl Parser {
             }
             TokenKind::KwFn => {
                 // fn(A, B) E1 E2 -> R — Nova-ABI fn-type (extern_abi = None).
-                self.parse_fn_type_signature(start, None)
+                self.parse_fn_type_signature(start, None, inputs)
             }
             // **Plan 174.6 M1 / D353 (2026-07-04):** `extern "C" fn(...)` /
             // `extern "C" unsafe fn(...)` — C-ABI fn-указательный тип-тег,
@@ -9308,7 +9279,7 @@ impl Parser {
                         span,
                     ));
                 }
-                let func = self.parse_fn_type_signature(start, Some("C".to_string()))?;
+                let func = self.parse_fn_type_signature(start, Some("C".to_string()), inputs)?;
                 if unsafe_kw {
                     let span = func.span();
                     Ok(TypeRef::Uninit(Box::new(func), span))
@@ -9333,7 +9304,7 @@ impl Parser {
                     path.push(self.parse_ident()?.0);
                 }
                 let generics = if matches!(self.peek().kind, TokenKind::LBracket) {
-                    self.parse_type_args()?
+                    self.parse_input_type_args(inputs)?
                 } else {
                     Vec::new()
                 };
@@ -9378,6 +9349,7 @@ impl Parser {
         &mut self,
         start: crate::diag::Span,
         extern_abi: Option<String>,
+        mut inputs: Option<&mut gen::Inputs>,
     ) -> Result<TypeRef, Diagnostic> {
         self.expect(&TokenKind::KwFn)?;
         self.expect(&TokenKind::LParen)?;
@@ -9385,7 +9357,7 @@ impl Parser {
         let mut param_isolation = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RParen) {
             param_isolation.push(self.parse_param_isolation());
-            params.push(self.parse_type()?);
+            params.push(self.parse_input_type(inputs.as_deref_mut())?);
             if self.eat(&TokenKind::Comma).is_none() {
                 break;
             }
@@ -9415,7 +9387,7 @@ impl Parser {
         let mut return_isolated = false;
         let return_type = if self.eat(&TokenKind::Arrow).is_some() {
             return_isolated = self.eat_signature_attr("isolated").is_some();
-            Some(Box::new(self.parse_type()?))
+            Some(Box::new(self.parse_input_type(inputs.as_deref_mut())?))
         } else {
             None
         };
@@ -9459,6 +9431,10 @@ impl Parser {
     }
 
     fn parse_type_args(&mut self) -> Result<Vec<TypeRef>, Diagnostic> {
+        self.parse_input_type_args(None)
+    }
+
+    fn parse_input_type_args(&mut self, mut inputs: Option<&mut gen::Inputs>) -> Result<Vec<TypeRef>, Diagnostic> {
         self.expect(&TokenKind::LBracket)?;
         let mut args = Vec::new();
         while !matches!(self.peek().kind, TokenKind::RBracket) {
@@ -9484,7 +9460,7 @@ impl Parser {
                     continue;
                 }
             }
-            args.push(self.parse_type()?);
+            args.push(self.parse_input_type(inputs.as_deref_mut())?);
             // Plan 103.9 (D174): `T consume` — consume-typed generic arg.
             // e.g. `Option[MutexGuard consume]`. Eat the suffix qualifier.
             self.eat(&TokenKind::KwConsume);

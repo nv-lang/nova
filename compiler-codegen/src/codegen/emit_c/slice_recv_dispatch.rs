@@ -33,21 +33,27 @@ impl super::CEmitter {
     /// An anonymous element is still a declared parameter. Its internal
     /// spelling is not constrained by D30, unlike a source-level name.
     pub(super) fn receiver_parameters(f: &FnDecl, ty: &TypeRef) -> Vec<String> {
-        if let Some(g) = f.slice_element() {
-            return vec![g.name.clone()];
-        }
         let mut names = Vec::new();
         Self::collect_receiver_typevars(ty, &mut names);
+        for generic in &f.generics {
+            if generic.origin == crate::ast::GenericOrigin::SliceElement
+                && !names.contains(&generic.name)
+            {
+                names.push(generic.name.clone());
+            }
+        }
         names
     }
 
-    /// The receiver supplies only its element. Generic parameters on the
-    /// method have their own call slots, even if the first is named T.
-    pub(super) fn slice_subst(f: &FnDecl, elem_c: &str) -> Vec<(String, Option<String>)> {
-        f.generics.iter().map(|g| {
-            let is_element = g.origin == crate::ast::GenericOrigin::SliceElement;
-            (g.name.clone(), is_element.then(|| elem_c.to_string()))
-        }).collect()
+    /// Bind the receiver's outer element against its declared pattern.
+    pub(super) fn slice_subst(&self, f: &FnDecl, elem_c: &str) -> Vec<(String, Option<String>)> {
+        let mut subst = f.generics.iter().map(|g| (g.name.clone(), None)).collect();
+        if let Some(pattern) = f.receiver.as_ref().and_then(|r| r.receiver_ty.as_ref())
+            .and_then(TypeRef::slice_inner)
+        {
+            self.infer_type_param_binding(pattern, elem_c, &mut subst);
+        }
+        subst
     }
 
     /// `loc_for_span_raw` + колонка: нужна диагностикам codegen'а, которые
