@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT ab
+// EXPECT_STDOUT ab
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT 7
+// EXPECT_STDOUT ab
+module standalone.p2812_returned_closure
+
+fn nested(f fn() -> fn(int) -> int) -> int => f()(7)
+fn capture(f fn(int) -> fn(int) -> int) -> int => f(3)(4)
+fn text(f fn(str) -> fn(str) -> str) -> str => f("a")("b")
+fn zero(f fn(int) -> fn() -> int) -> int => f(7)()
+fn optional(f fn() -> fn(str) -> Option[str]) -> Option[str] => f()("ab")
+fn factory() -> fn(str) -> str { return |x| { return x } }
+
+fn main() Io -> () {
+    println(nested(|| { return |x| x }))
+    println(capture(|x| { return |y| { return x + y } }))
+    println(text(|left| {
+        if left == "a" { return |right| { return left + right } }
+        |right| right
+    }))
+    println(factory()("ab"))
+    println(zero(|x| { return || { return x } }))
+    println(nested(|| |x| { return x }))
+    println(optional(|| { return |x| { return Some(x) } }) ?? "bad")
+}

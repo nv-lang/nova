@@ -23015,6 +23015,17 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>, errors: &mut Vec<Diagnostic>,
     ) {
         let ExprKind::ClosureLight { params, .. } = &value.kind else { return };
+        // Function-value and overload calls may bypass the ordinary literal
+        // materialization loop. Their selected slot still types returned closures.
+        if !typeref_mentions_any(slot, callee) {
+            if let Some(shape) = self.peel_func_shape_depth(slot, 0) {
+                if matches!(&shape, TypeRef::Func { return_type: Some(ret), .. }
+                    if self.peel_func_shape_depth(ret, 0).is_some())
+                {
+                    self.materialize_literal_coercion(value, &shape);
+                }
+            }
+        }
         if params.first().is_some_and(|p| p.trailing_pipe.is_some()) {
             self.check_braced_argument(value, slot, gs, callee, scope, errors);
         } else {
@@ -27757,7 +27768,7 @@ impl<'a> TypeCheckCtx<'a> {
             // closure против Func-аннотации: посев параметров + Func-аннотация
             // самого замыкания (потребитель Channel 2 clos_struct_name готов;
             // источник = ДЕКЛАРИРОВАННАЯ аннотация — рассинхрона нет).
-            ExprKind::ClosureLight { params: cl_params, .. } => {
+            ExprKind::ClosureLight { params: cl_params, body } => {
                 if value.id.is_set() {
                     if let TypeRef::Func { params: fp, return_type, .. } = expected {
                         if cl_params.len() == fp.len() {
@@ -27767,46 +27778,16 @@ impl<'a> TypeCheckCtx<'a> {
                                 Some(r) => ResolvedType::from_type_ref(r),
                                 None => ResolvedType::Unit,
                             };
-                            // [№TBD, реестр 221.1 №403] `ConcreteNamedNoArgs` is PURELY
-                            // structural (`constraint_solver.rs`: any bare `Named{args:
-                            // []}` passes) — it cannot tell a genuinely declared type
-                            // apart from a leaked generic-scope letter (`T`/`U`/`E`/...)
-                            // that never went through `mark_type_params` before reaching
-                            // this ("172.1.2 АТОМ 3a") arm. Two OTHER `materialize_
-                            // literal_coercion` call sites already hit and fixed the SAME
-                            // class (`[196.5 closure-lowering fix]` ~L14269,
-                            // `[M-instance-method-closure-arg-generic-return]` ~L15162)
-                            // via `typeref_mentions_any` against the callee's generic
-                            // scope — this simpler, `expected`-only arm has no callee/`gs`
-                            // to consult, so it takes a cheaper, equally honest route:
-                            // require a bare Named name to be an ACTUAL declared type
-                            // (`self.types`) — a real record/sum/protocol always IS
-                            // one; a bare generic-parameter letter never is. Concretely:
-                            // `Option[T].filter(pred fn(T) -> bool)` called on a concrete
-                            // `Option[int]` (`a.filter(|x| x % 2 == 0)`) used to stamp raw
-                            // `Named{"T"}` straight into `resolved_types` here (`T` PASSES
-                            // `ConcreteNamedNoArgs` — indistinguishable from a real
-                            // no-generics record at this purely-structural layer) —
-                            // codegen's channel then mangled it to a bogus, never-defined
-                            // `Nova_T*` C type (CC-FAIL,
-                            // `plan200_14_option_result_flat_map_filter.nv`'s
-                            // `Option.filter` tests, only surfaced once a SEPARATE fix —
-                            // making the Func-return-type conversion succeed for a bare
-                            // `bool`/`int` — let this arm's registration reach codegen
-                            // instead of bailing earlier on the UNRELATED missing-primitive
-                            // gap it used to hit first). `char`, a `Named{args:[]}`-shaped
-                            // primitive (`constraint_solver.rs` `TypeSet::Primitive`'s own
-                            // special case), is checked FIRST and short-circuits before the
-                            // `type_decls` gate — never affected by this change.
-                            let concrete = ps.iter().chain(std::iter::once(&ret_rt)).all(|r| {
-                                if Self::ts_member(r, constraint_solver::TypeSet::Primitive) {
-                                    return true;
-                                }
-                                match r {
-                                    ResolvedType::Named { name, args, .. } if args.is_empty() =>
-                                        self.types_get_here_contains(name.as_str()),
-                                    _ => false,
-                                }
+                            // Leave open callee type parameters to inference.
+                            // The closed-type check also reaches parameters and
+                            // results inside a function-valued result.
+                            let callable_result = return_type.as_deref()
+                                .and_then(|ret| self.peel_func_shape_depth(ret, 0));
+                            let ret_rt = callable_result.as_ref()
+                                .map(ResolvedType::from_type_ref).unwrap_or(ret_rt);
+                            let concrete = ps.iter().chain(std::iter::once(&ret_rt)).all(|ty| {
+                                Self::ts_member(ty, constraint_solver::TypeSet::Primitive)
+                                    || self.rt_is_closed(ty)
                             });
                             if concrete {
                                 self.resolved_types_buf.borrow_mut().insert(
@@ -27821,6 +27802,20 @@ impl<'a> TypeCheckCtx<'a> {
                                         forbid: vec![],
                                     },
                                 );
+                            }
+                            if let Some(ret) = callable_result.filter(|_| concrete) {
+                                // D22: returning a light closure gives it the
+                                // result slot's signature, at either kind of exit.
+                                match body {
+                                    ClosureBody::Expr(expr) => {
+                                        self.materialize_returns_in_expr(expr, &ret);
+                                        self.materialize_literal_coercion(expr, &ret);
+                                    }
+                                    ClosureBody::Block(block) => {
+                                        self.materialize_returns_in_block(block, &ret);
+                                        self.materialize_block_tail(block, &ret);
+                                    }
+                                }
                             }
                         }
                     }

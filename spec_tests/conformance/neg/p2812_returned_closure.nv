@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.p2812_returned_closure
+
+fn invoke(f fn() -> fn(str) -> int) -> int => f()("bad")
+
+fn bad_explicit() -> int {
+    // nova:expect E7301 -- the inner parameter is str and its result is int
+    invoke(|| { return |x| { return x } })
+}
+
+fn bad_tail() -> int {
+    // nova:expect E7301 -- an implicit return has the same result slot
+    invoke(|| |x| x)
+}
