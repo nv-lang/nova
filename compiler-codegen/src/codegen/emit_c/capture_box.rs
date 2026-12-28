@@ -28,16 +28,22 @@ pub(super) struct ShadowedBinding {
     name: String,
     previous: Option<String>,
     mutable: bool,
+    by_ref: bool,
+    mut_param: bool,
 }
 
 impl CEmitter {
     pub(super) fn bind_capture_local(&mut self, name: &str, mutable: bool) {
         let previous = self.var_boxed.remove(name);
+        let by_ref = self.ref_params.remove(name).is_some();
+        let mut_param = self.mut_param_names.remove(name);
         if let Some(scope) = self.capture_scopes.last_mut() {
             scope.push(ShadowedBinding {
                 name: name.to_owned(),
                 previous,
                 mutable: self.var_mutable.contains(name),
+                by_ref,
+                mut_param,
             });
         }
         if mutable {
@@ -49,7 +55,13 @@ impl CEmitter {
 
     pub(super) fn restore_capture_bindings(&mut self) {
         for binding in self.capture_scopes.pop().expect("balanced capture scopes").into_iter().rev() {
-            let ShadowedBinding { name, previous, mutable } = binding;
+            let ShadowedBinding { name, previous, mutable, by_ref, mut_param } = binding;
+            if by_ref {
+                self.ref_params.insert(name.clone(), ());
+            }
+            if mut_param {
+                self.mut_param_names.insert(name.clone());
+            }
             self.var_boxed.remove(&name);
             if let Some(ptr) = previous {
                 self.var_boxed.insert(name.clone(), ptr);

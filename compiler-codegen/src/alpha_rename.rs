@@ -56,6 +56,20 @@ pub struct RebindTables {
     pub cur_file: crate::diag::FileId,
     /// Output: every free Ident rewritten from an alias to the declared name.
     pub alias_refs: HashMap<Span, crate::ast::ImportAliasRef>,
+    /// Optional lexical declaration channel for the in-out placement pass.
+    binding_sites: Option<HashMap<(Span, String), Span>>,
+
+}
+
+/// Resolve local reads and free capture names with the same lexical walk as
+/// alpha-renaming. The source tree and its expression IDs are unchanged.
+pub(crate) fn binding_sites(mut item: Item) -> HashMap<(Span, String), Span> {
+    let mut tables = RebindTables {
+        binding_sites: Some(HashMap::new()),
+        ..Default::default()
+    };
+    rename_item(&mut item, &mut tables);
+    tables.binding_sites.unwrap_or_default()
 }
 
 /// Alpha-rename same-scope re-bindings in every function body of `module`.
@@ -236,7 +250,7 @@ fn rename_item(item: &mut Item, tables: &mut RebindTables) {
             // Parameters are first-decls in the function scope; a body
             // `ro x = …` over a param `x` is therefore a same-scope rebind (R6).
             for p in &f.params {
-                r.declare_raw(&p.name);
+                r.declare_at(&p.name, p.span);
             }
             match &mut f.body {
                 FnBody::Expr(e) => r.expr(e),
@@ -314,6 +328,7 @@ struct Scope {
     /// THIS scope (inherited outer bindings are found by searching enclosing
     /// scopes).
     map: HashMap<String, String>,
+    binding_spans: HashMap<String, Span>,
     /// Source names with a proven non-interrupting handler value in this scope.
     non_interrupting_handlers: HashSet<String>,
     /// Base names first bound by a *matching-context* pattern (if-let /
@@ -430,11 +445,33 @@ impl<'t> Renamer<'t> {
         };
         let scope = self.scopes.last_mut().expect("declare requires an active scope");
         scope.map.insert(name.to_string(), unique.clone());
+        scope.binding_spans.remove(name);
         scope.non_interrupting_handlers.remove(name);
         if from_pattern && is_first {
             scope.pattern_origin.insert(name.to_string());
         }
         unique
+    }
+
+    fn note_declaration(&mut self, name: &str, span: Span) {
+        if self.tables.binding_sites.is_some() && name != "_" {
+            self.scopes.last_mut().unwrap().binding_spans.insert(name.to_owned(), span);
+        }
+    }
+
+    fn declare_at(&mut self, name: &str, span: Span) {
+        self.declare_raw(name);
+        self.note_declaration(name, span);
+    }
+
+    fn note_read(&mut self, name: &str, site: Span) {
+        let Some(sites) = &mut self.tables.binding_sites else { return };
+        let binding = self.scopes.iter().rev()
+            .find(|scope| scope.map.contains_key(name))
+            .and_then(|scope| scope.binding_spans.get(name));
+        if let Some(binding) = binding {
+            sites.insert((site, name.to_owned()), *binding);
+        }
     }
 
     /// Declare without needing the returned name (parameters, const names).
@@ -556,7 +593,14 @@ impl<'t> Renamer<'t> {
                     }
                     _ => false,
                 };
+                let binding = match &d.pattern {
+                    Pattern::Ident { name, .. } if self.tables.binding_sites.is_some() => Some(name.clone()),
+                    _ => None,
+                };
                 self.declare_pattern(&mut d.pattern, false);
+                if let Some(name) = binding {
+                    self.note_declaration(&name, d.span);
+                }
                 if let Some(name) = non_interrupting_handler {
                     self.scopes.last_mut().unwrap().non_interrupting_handlers.insert(name);
                 }
@@ -1054,8 +1098,16 @@ impl<'t> Renamer<'t> {
                 }
             }
         }
+        if self.tables.binding_sites.is_some() {
+            let mut captures = HashSet::new();
+            crate::escape_analyze::capture_names(e, &mut captures);
+            for name in captures {
+                self.note_read(&name, e.span);
+            }
+        }
         match &mut e.kind {
             ExprKind::Ident(name) => {
+                self.note_read(name, e.span);
                 if let Some(u) = self.resolve(name) {
                     *name = u;
                 } else if let Some(r) =
@@ -1107,6 +1159,8 @@ impl<'t> Renamer<'t> {
                 for f in fields {
                     if let Some(v) = &mut f.value {
                         self.expr(v);
+                    } else {
+                        self.note_read(&f.name, f.span);
                     }
                 }
             }
@@ -1319,7 +1373,7 @@ impl<'t> Renamer<'t> {
                 self.pack_substitute_fn_sig(sb);
                 self.push_scope();
                 for p in sb.params.iter() {
-                    self.declare_raw(&p.name);
+                    self.declare_at(&p.name, p.span);
                 }
                 match &mut sb.body {
                     FnBody::Expr(x) => self.expr(x),
@@ -1402,7 +1456,7 @@ impl<'t> Renamer<'t> {
                 self.pack_substitute_fn_sig(sb);
                 self.push_scope();
                 for p in sb.params.iter() {
-                    self.declare_raw(&p.name);
+                    self.declare_at(&p.name, p.span);
                 }
                 match &mut sb.body {
                     FnBody::Expr(x) => self.expr(x),

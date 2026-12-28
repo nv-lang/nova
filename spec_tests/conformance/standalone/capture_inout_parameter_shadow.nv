@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 1 101 2 102 2
+module standalone.capture_inout_parameter_shadow
+type Pair { ro a fn() -> int, ro b fn() -> int }
+fn factory(mut n int) -> fn() -> int => || { n += 1; n }
+fn pair(mut n int) -> Pair {
+    ro a = factory(n)
+    ro b = {
+        mut n = 100
+        factory(n)
+    }
+    { a, b }
+}
+fn main() Io {
+    mut n = 0
+    ro p = pair(n)
+    ro a1 = p.a()
+    ro b1 = p.b()
+    ro a2 = p.a()
+    ro b2 = p.b()
+    println("${a1} ${b1} ${a2} ${b2} ${n}")
+}

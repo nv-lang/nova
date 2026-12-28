@@ -508,23 +508,23 @@ pub(crate) struct InoutPlaces {
 
 #[derive(Default)]
 struct InoutBody {
-    locals: HashMap<String, crate::diag::Span>,
-    params: HashSet<String>,
-    captures: HashSet<String>,
+    locals: HashSet<crate::diag::Span>,
+    params: HashSet<crate::diag::Span>,
+    captures: HashSet<crate::diag::Span>,
     receiver_captures: Vec<crate::diag::Span>,
     calls: Vec<InoutCall>,
 }
 
 struct InoutCall {
-    callee: Option<(crate::diag::Span, String)>,
+    callee: Option<(crate::diag::Span, crate::diag::Span)>,
     span: crate::diag::Span,
-    root: Option<String>,
+    root: Option<crate::diag::Span>,
     stable: bool,
 }
 
-fn inout_place<'a>(expr: &'a Expr, inline: &impl Fn(&Expr) -> bool) -> (Option<&'a str>, bool) {
+fn inout_place<'a>(expr: &'a Expr, inline: &impl Fn(&Expr) -> bool) -> (Option<&'a Expr>, bool) {
     match &expr.kind {
-        ExprKind::Ident(name) => (Some(name), true),
+        ExprKind::Ident(_) => (Some(expr), true),
         ExprKind::Member { obj, .. } => {
             let (root, stable) = inout_place(obj, inline);
             // The address of an inline field or a field of a named object is
@@ -537,7 +537,7 @@ fn inout_place<'a>(expr: &'a Expr, inline: &impl Fn(&Expr) -> bool) -> (Option<&
     }
 }
 
-fn capture_names(expr: &Expr, names: &mut HashSet<String>) {
+pub(crate) fn capture_names(expr: &Expr, names: &mut HashSet<String>) {
     use crate::free_idents::{collect_truly_free_idents, collect_truly_free_idents_block};
     match &expr.kind {
         ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) | ExprKind::Lambda { .. }
@@ -611,29 +611,30 @@ pub(crate) fn analyze_inout_places(
 
     let scan = |walk: &mut dyn FnMut(
         &mut dyn FnMut(&Stmt, bool), &mut dyn FnMut(&Expr, bool),
-    ), params: &[crate::ast::Param]| {
+    ), params: &[crate::ast::Param], sites: HashMap<_, _>| {
+        let bound_at = |site, name: &str| sites.get(&(site, name.to_owned())).copied();
         let mut body = InoutBody::default();
         for p in params {
             if p.is_mut && !p.consume {
-                body.params.insert(p.name.clone());
+                body.params.insert(p.span);
             }
         }
         let mut closure_params = HashSet::new();
         let mut capture_sites: HashMap<_, HashSet<_>> = HashMap::new();
         let mut inline_sites = HashSet::new();
         let mut local_closures = HashMap::new();
-        let mut uses: HashMap<String, Vec<crate::diag::Span>> = HashMap::new();
+        let mut uses: HashMap<crate::diag::Span, Vec<crate::diag::Span>> = HashMap::new();
         let mut direct_calls = HashMap::new();
         walk(
             &mut |stmt, _| {
                 if let Stmt::Let(d) = stmt {
-                    if let Pattern::Ident { name, is_mut, .. } = &d.pattern {
+                    if let Pattern::Ident { is_mut, .. } = &d.pattern {
                         if (d.mutable || *is_mut) && !d.consume && !d.is_ghost {
-                            body.locals.insert(name.clone(), d.span);
+                            body.locals.insert(d.span);
                         } else if matches!(d.value.kind,
                             ExprKind::Lambda { .. } | ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_))
                         {
-                            local_closures.insert(name.clone(), d.value.span);
+                            local_closures.insert(d.span, d.value.span);
                         }
                     }
                 }
@@ -645,10 +646,16 @@ pub(crate) fn analyze_inout_places(
                     capture_sites.entry(expr.span).or_default().extend(names);
                 }
                 match &expr.kind {
-                    ExprKind::Ident(name) => uses.entry(name.clone()).or_default().push(expr.span),
+                    ExprKind::Ident(name) => {
+                        if let Some(binding) = bound_at(expr.span, name) {
+                            uses.entry(binding).or_default().push(expr.span);
+                        }
+                    }
                     ExprKind::RecordLit { fields, .. } => {
                         for field in fields.iter().filter(|f| f.value.is_none()) {
-                            uses.entry(field.name.clone()).or_default().push(expr.span);
+                            if let Some(binding) = bound_at(field.span, &field.name) {
+                                uses.entry(binding).or_default().push(field.span);
+                            }
                         }
                     }
                     ExprKind::With { bindings, .. } => {
@@ -660,19 +667,23 @@ pub(crate) fn analyze_inout_places(
                 }
                 if let ExprKind::ClosureFull(sig) = &expr.kind {
                     closure_params.extend(sig.params.iter().filter(|p| p.is_mut && !p.consume)
-                        .map(|p| p.name.clone()));
+                        .map(|p| p.span));
                 }
                 let ExprKind::Call { func, args, .. } = &expr.kind else { return };
                 let target = func.unwrap_turbofish();
                 inline_sites.insert(target.span);
                 if let ExprKind::Ident(name) = &target.kind {
-                    *direct_calls.entry(name.clone()).or_insert(0) += 1;
+                    if let Some(binding) = bound_at(target.span, name) {
+                        *direct_calls.entry(binding).or_insert(0) += 1;
+                    }
                 }
-                let mut record = |arg: &Expr, callee: Option<(crate::diag::Span, String)>| {
+                let mut record = |arg: &Expr, callee: Option<(crate::diag::Span, crate::diag::Span)>| {
                     let (root, stable) = inout_place(arg, &inline_projection);
-                    body.calls.push(InoutCall {
-                        callee, span: arg.span, root: root.map(str::to_owned), stable,
+                    let root = root.and_then(|root| match &root.kind {
+                        ExprKind::Ident(name) => bound_at(root.span, name),
+                        _ => None,
                     });
+                    body.calls.push(InoutCall { callee, span: arg.span, root, stable });
                 };
                 if let Some(callee) = resolved_callees.get(&expr.id).and_then(|span| decls.get(span)) {
                     if !callee.params.iter().any(|p| p.is_mut && !p.consume) {
@@ -687,7 +698,7 @@ pub(crate) fn analyze_inout_places(
                             let (ArgBinding::Positional(i) | ArgBinding::Named(i)) = binding else { continue };
                             let arg = args[i].expr();
                             let value = resolved_types.get(&arg.id).is_none_or(is_value);
-                            if value { record(arg, Some((callee.span, param.name.clone()))); }
+                            if value { record(arg, Some((callee.span, param.span))); }
                         }
                     }
                 } else if let Some(ResolvedType::Func { param_mut, params, .. }) = resolved_types.get(&func.id) {
@@ -714,7 +725,7 @@ pub(crate) fn analyze_inout_places(
                 if names.contains("@") {
                     body.receiver_captures.push(site);
                 }
-                body.captures.extend(names);
+                body.captures.extend(names.iter().filter_map(|name| bound_at(site, name)));
             }
         }
         body.params.extend(closure_params);
@@ -722,18 +733,20 @@ pub(crate) fn analyze_inout_places(
     };
 
     let mut bodies: Vec<_> = decls.values().map(|fd| {
-        (fd.span, scan(&mut |s, e| crate::lints::conv_walk_fn(fd, s, e), &fd.params))
+        let sites = crate::alpha_rename::binding_sites(Item::Fn((*fd).clone()));
+        (fd.span, scan(&mut |s, e| crate::lints::conv_walk_fn(fd, s, e), &fd.params, sites))
     }).collect();
     let items = module.peer_files.iter().flat_map(|pf| pf.items_here.iter());
     let mut tests = HashSet::new();
     for item in module.items.iter().chain(items) {
         if let Item::Test(t) = item {
             if !tests.insert(t.span) { continue; }
-            bodies.push((t.span, scan(&mut |s, e| crate::lints::conv_walk_block(&t.body, false, s, e), &[])));
+            let sites = crate::alpha_rename::binding_sites(item.clone());
+            bodies.push((t.span, scan(&mut |s, e| crate::lints::conv_walk_block(&t.body, false, s, e), &[], sites)));
         }
     }
     let mut retained: HashSet<_> = bodies.iter().flat_map(|(id, body)| {
-        body.captures.intersection(&body.params).map(move |name| (*id, name.clone()))
+        body.captures.intersection(&body.params).map(move |name| (*id, *name))
     }).collect();
     let needs_place = |call: &InoutCall, retained: &HashSet<_>| {
         call.callee.as_ref().is_none_or(|callee| retained.contains(callee))
@@ -744,7 +757,7 @@ pub(crate) fn analyze_inout_places(
             for call in &body.calls {
                 if needs_place(call, &retained) {
                     if let Some(root) = call.root.as_ref().filter(|root| body.params.contains(*root)) {
-                        forwarded.push((*id, root.clone()));
+                        forwarded.push((*id, *root));
                     }
                 }
             }
@@ -772,7 +785,7 @@ pub(crate) fn analyze_inout_places(
         for call in body.calls {
             if !needs_place(&call, &retained) { continue; }
             if call.stable {
-                if let Some(local) = call.root.as_ref().and_then(|n| body.locals.get(n)) {
+                if let Some(local) = call.root.as_ref().and_then(|binding| body.locals.get(binding)) {
                     result.boxed.insert(*local);
                     continue;
                 }

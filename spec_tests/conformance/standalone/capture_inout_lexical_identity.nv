@@ -1,0 +1,44 @@
+// EXPECT_STDOUT 101 101 112 112 201 201 212 212 1 1 12 12 13 113 213
+module standalone.capture_inout_lexical_identity
+fn factory(mut n int) -> fn() -> int => || { n += 1; n }
+type Saved { ro outer fn() -> int, ro inner fn() -> int, ro sibling fn() -> int }
+fn collect() Io -> Saved {
+    mut n = 0
+    ro outer = factory(n)
+    ro a = outer()
+    ro b = n
+    n += 10
+    ro c = outer()
+    ro d = n
+    ro inner = {
+        mut n = 100
+        ro keep = factory(n)
+        ro a = keep()
+        ro b = n
+        n += 10
+        ro c = keep()
+        ro d = n
+        print("${a} ${b} ${c} ${d} ")
+        keep
+    }
+    ro sibling = {
+        mut n = 200
+        ro keep = factory(n)
+        ro a = keep()
+        ro b = n
+        n += 10
+        ro c = keep()
+        ro d = n
+        print("${a} ${b} ${c} ${d} ")
+        keep
+    }
+    print("${a} ${b} ${c} ${d} ")
+    { outer, inner, sibling }
+}
+fn main() Io {
+    ro r = collect()
+    ro a = r.outer()
+    ro b = r.inner()
+    ro c = r.sibling()
+    println("${a} ${b} ${c}")
+}
