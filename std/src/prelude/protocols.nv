@@ -564,6 +564,10 @@ export fn char @debug(mut f Fmt) -> () {
     f.write(sb.into_str().bytes())
 }
 
+/// Copy the string handle and share its immutable bytes (D228, D230).
+#impl(Clone)
+export fn str @clone() -> str => @
+
 #impl(Display)
 export fn str @display(mut f Fmt) -> () { f.write(@bytes()) }
 

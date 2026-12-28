@@ -1,0 +1,19 @@
+// EXPECT_STDOUT shared string bytes, independent values
+module standalone.d230_clone_string_storage
+#impl(Clone)
+type Card { mut title str, mut count int }
+fn main() Io -> () {
+    ro count = 42
+    ro title = "card-${count}"
+    ro text = title.clone()
+    assert(text == title)
+    assert(text.ptr() == title.ptr())
+    ro original = Card { title, count }
+    mut copy = original.clone()
+    assert(copy.title.ptr() == original.title.ptr())
+    copy.count = 9
+    copy.title = "changed"
+    assert(original.count == 42)
+    assert(original.title == "card-42")
+    println("shared string bytes, independent values")
+}
