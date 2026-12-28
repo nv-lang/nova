@@ -87,6 +87,12 @@ returns. Another invocation creates a separate binding. Redeclaring
 the name leaves an earlier capture attached to its original binding.
 A `return` inside a closure block exits that closure.
 
+Capturing a value-type `mut` parameter requires a stable caller
+location. A capture that can outlive that location requires automatic
+lifetime extension of the location. The compiler rejects captures
+whose stability or lifetime cannot be established before C generation.
+[D326](decisions/02-types.md#current-d326)
+
 Under [D22](decisions/03-syntax.md#current-d22),
 the effects of a short closure are inferred from its body. They must fit
 the contextual signature and be available where the closure is created.

@@ -40,6 +40,15 @@ storage. For a heap value, the caller observes mutations to the
 object. Assignment to the parameter in this case changes only
 the local binding. The compiler reports `W_MUT_HEAP_PARAM_REBIND`.
 
+A closure, handler or fiber body that captures a value-type `mut`
+parameter shares the caller's original location. The compiler must
+prove that location stable for all uses and extend its lifetime when
+needed, including through forwarded arguments and captures returned
+in a field. Keeping the owner alive does not establish that a field
+or element remains stable. If the proof fails, compilation stops
+before C generation. Capturing a heap-type parameter still leaves
+its rebinding local.
+
 You can pass a temporary with a heap representation as a `mut`
 argument. This includes records without `value`, newtypes over
 heap types, and function values. Primitives, `value` records,

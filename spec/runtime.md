@@ -347,9 +347,12 @@ with a `consume` receiver cannot return `@`. For a heap type `H`,
 
 A reference to value storage cannot appear in a field, sum variant
 or type argument, including in a collection or `Option`. Closures,
-`spawn` and parallel work cannot capture it. You can pass the address
-of borrowed storage down a synchronous call chain within its lifetime.
-The address cannot escape through a return, capture or field assignment.
+handlers and fiber bodies cannot capture explicit references. The
+address of borrowed storage can pass down a synchronous call chain
+within its lifetime. It cannot escape through a return, capture or
+field assignment. A value-type `mut` parameter has a separate capture
+rule. It shares the caller's location when the compiler can prove
+stability and preserve that location for the full lifetime of the capture.
 [D326](decisions/02-types.md#current-d326)
 
 ## External calls
