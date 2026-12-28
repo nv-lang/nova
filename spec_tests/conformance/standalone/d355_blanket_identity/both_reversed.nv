@@ -1,0 +1,9 @@
+// EXPECT_STDOUT left=11 right=22
+module d355_blanket_identity.both_reversed
+import ./right.{right}
+import ./left.{left}
+fn main() Io {
+    ro b = right()
+    ro a = left()
+    println("left=${a} right=${b}")
+}

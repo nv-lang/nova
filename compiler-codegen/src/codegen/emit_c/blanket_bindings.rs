@@ -107,6 +107,23 @@ impl CEmitter {
             "method"
         };
         let base = format!("Nova_{receiver}_{kind}_{method}");
+        // D355: visibility can select different blanket declarations for the
+        // same concrete receiver in different modules. Qualify before applying
+        // substitutions, so both calls and the instance registry use the
+        // selected declaration's identity regardless of traversal order.
+        let is_blanket = |decl: &FnDecl| decl.receiver.as_ref().is_some_and(|recv| {
+            decl.generics.iter().any(|g| g.name == recv.type_name)
+        });
+        let competing_blanket = is_blanket(f) && self.mono_method_decls_by_span.values().any(|other| {
+            other.span != f.span && other.name == f.name && is_blanket(other)
+                && other.receiver.as_ref().map(|recv| &recv.kind)
+                    == f.receiver.as_ref().map(|recv| &recv.kind)
+        });
+        let base = if competing_blanket {
+            format!("{base}__ov{}_{}", f.span.file_id, f.span.start)
+        } else {
+            base
+        };
         if (!f.has_gen_inputs() && !self.node_substs.contains_key(&call_id))
             || f.generics.iter().all(|g| subst.iter().any(|(n, _)| n == &g.name)) {
             return Ok(base);

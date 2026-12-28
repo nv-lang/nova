@@ -1,0 +1,9 @@
+// no-marker: imported by the order fixtures.
+module d355_blanket_identity.right
+import ./common.{Widget}
+type RightSource protocol { @right_payload() -> int }
+type RightRender protocol { @render() -> int }
+fn Widget @right_payload() -> int => @n + 20
+#impl(RightRender)
+fn gen[RightSource] @render() -> int => @right_payload()
+export fn right() -> int => Widget { n: 2 }.render()
