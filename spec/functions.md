@@ -879,6 +879,9 @@ the guarantee. Separate effects in a type argument with spaces, as in
 `Handler[Net Time]`. Neither a type argument nor a named function's
 own row can contain a restriction.
 [Effects](effects.md) · [D63](decisions/04-effects.md#current-d63) ·
+An explicit row bound `[E forbid Db]` rejects a function argument whose
+known row contains `Db`, including at an explicitly instantiated call.
+
 [D448](decisions/04-effects.md#current-d448) → [D493](decisions/04-effects.md#current-d493)
 
 The examples of the decisions of this chapter write a named argument of an attribute as `name: value` ([D524](decisions/03-syntax.md#current-d524)); the Oracle refuses the former spelling with `=`.

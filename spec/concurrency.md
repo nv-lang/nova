@@ -210,6 +210,9 @@ including calls through wrappers (D414 §2). Unhandled effects other than
 (№2670, [D62](decisions/04-effects.md#current-d62)). In a `Detach Time` row,
 this rule still applies to `Time`, including effects inferred for a private callee. D493 and `SameThread` apply independently.
 
+The ordinary-effect bound `[E forbid Db]` rejects a value whose known row
+contains `Db` independently of fiber placement and lexical D63 checks.
+
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
 In E6 `#thread(new) fn work(x int) -> int { return x }` declares an
