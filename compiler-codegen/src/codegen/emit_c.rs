@@ -5669,6 +5669,20 @@ impl CEmitter {
         if decl.generics.len() != args.len() {
             return Ok(None);
         }
+        // A projection alias has the argument's representation, including
+        // when the argument is a caller parameter with the same spelling.
+        // Lower the argument directly so neither an identical substitution
+        // nor a ResolvedType without a TypeRef round trip can mint an alias
+        // instance of its own.
+        if let crate::ast::TypeDeclKind::Alias(TypeRef::Named { path, generics, .. }) = &decl.kind {
+            if let [name] = path.as_slice() {
+                if generics.is_empty() {
+                    if let Some(index) = decl.generics.iter().position(|param| &param.name == name) {
+                        return self.resolved_type_to_c(&args[index]).map(Some);
+                    }
+                }
+            }
+        }
         let span = inner.span();
         let mut subst: std::collections::HashMap<String, TypeRef> =
             std::collections::HashMap::with_capacity(args.len());

@@ -1,0 +1,17 @@
+// EXPECT_STDOUT 7 11 13 hello
+module standalone.d52_generic_projection_alias_codegen
+
+type Identity[T] alias T
+type Second[A, B] alias B
+type Indirect[T] alias Identity[T]
+
+type Payload { n int }
+type Pocket[T] { item Identity[T] }
+type Pair[A, B] { first Indirect[A], second Second[A, B] }
+
+fn main() Io -> () {
+    ro a Pocket[Payload] = { item: Payload{ n: 7 } }
+    ro b Pocket[int] = { item: 11 }
+    ro c Pair[Payload, str] = { first: Payload{ n: 13 }, second: "hello" }
+    print("${a.item.n} ${b.item} ${c.first.n} ${c.second}")
+}
