@@ -811,6 +811,8 @@ An integer literal cannot supply a pointer implicitly. D227 specifies `E_LIT_PTR
 
 Assigning a reference to a heap record shares that record. For an independent copy of a type implementing `Clone`, use `x.clone()`. Changing a nested field in the copy leaves the original unchanged ([D26](decisions/08-runtime.md#current-d26)).
 
+Cloning a `str` copies its handle and shares the immutable bytes, even inside a record. Mutable buffers are copied independently.
+
 An assignment changes the value of an existing variable. A declaration
 creates a new variable, even if it uses the same name.
 

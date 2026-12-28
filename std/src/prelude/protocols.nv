@@ -115,7 +115,8 @@ export type Compare protocol {
 /// the compiler synthesizes a memberwise recursive copy of each field.
 ///
 /// **Auto-derive rules:**
-/// - Primitive types: copy semantics built-in; `str` clone = a new allocation.
+/// - Primitive values are copied directly. Cloning a `str` copies its handle
+///   and shares its immutable bytes without allocating a new buffer.
 /// - `[]T`: a new array with recursive clone of elements.
 /// - Record/NamedTuple: memberwise `field.clone()` chain.
 /// - Sum type: match arms, the payload is cloned recursively.

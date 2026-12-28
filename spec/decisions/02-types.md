@@ -15592,8 +15592,9 @@ Self { f1: @f1.clone(), f2: @f2.clone(), ... }
 ```
 
 Primitive-поля (`int`/`f64`/`bool`/`char`/`byte`/`u*`/`i*`) копируются по значению
-(`@field` без `.clone()` — для них deep == shallow). `str.clone` = новая аллокация
-с тем же содержимым. User-type / `[]T` поля — рекурсивный deep-clone.
+(`@field` без `.clone()` — для них deep == shallow). `str.clone()` копирует дескриптор строки по [D228](#d228). Оригинал и копия
+используют один неизменяемый буфер байтов. Новый буфер не выделяется.
+Это правило действует и для строк внутри составных значений. User-type / `[]T` поля — рекурсивный deep-clone.
 
 #### Collections (Vec / HashMap / Set) — element-wise deep + conditional bound
 
