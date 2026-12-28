@@ -181,6 +181,10 @@ static inline void _nova_cpu_yield(void) {
 
 #if defined(_MSC_VER) && !defined(__clang__)
   #include "nova_msvc_compat.h"   /* __atomic_* builtins for cl.exe */
+#endif
+
+#if defined(_WIN32) && defined(_MSC_VER)
+  /* Both cl.exe and Clang targeting the MSVC ABI need the import library. */
   /* WaitOnAddress / WakeByAddressSingle live in synchronization.lib, not in
    * kernel32.lib (checked with dumpbin on SDK 10.0.26100.0): the linker
    * reports LNK2019 without it. The driver adds no extra libs, so the
