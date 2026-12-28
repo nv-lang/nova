@@ -1,0 +1,18 @@
+// EXPECT_STDOUT 1 9 2 8
+module standalone.d230_clone_conditional_container_copy
+
+import std.collections.vec
+
+#impl(Clone)
+type Card { mut n int }
+
+#impl(Clone)
+type Basket[T Clone] { mut items vec.Vec[T], mut slices []T }
+
+fn main() Io -> () {
+    ro a Basket[Card] = { items: [Card{ n: 1 }], slices: [Card{ n: 2 }] }
+    mut b = a.clone()
+    b.items[0].n = 9
+    b.slices[0].n = 8
+    print("${a.items[0].n} ${b.items[0].n} ${a.slices[0].n} ${b.slices[0].n}")
+}

@@ -5656,6 +5656,16 @@ pub(crate) struct BuildTimeDeriveQuery<'a, 'b> {
     method_table: &'b HashMap<String, HashMap<String, Vec<&'a FnDecl>>>,
 }
 
+fn explicit_clone_declarations<'a>(
+    methods: Option<&HashMap<String, Vec<&'a FnDecl>>>,
+) -> Vec<&'a FnDecl> {
+    methods.into_iter().flatten()
+        .filter(|(name, _)| name.trim_start_matches('@') == "clone")
+        .flat_map(|(_, decls)| decls.iter().copied())
+        .filter(|decl| !decl.compiler_generated)
+        .collect()
+}
+
 impl<'a, 'b> crate::protocols::auto_derive::DeriveQuery for BuildTimeDeriveQuery<'a, 'b> {
     fn lookup_type(&self, name: &str) -> Option<&TypeDecl> {
         self.types.get(name).copied()
@@ -5665,6 +5675,9 @@ impl<'a, 'b> crate::protocols::auto_derive::DeriveQuery for BuildTimeDeriveQuery
         self.method_table.get(t).map_or(false, |m| {
             m.keys().any(|k| k.trim_start_matches('@') == method_name)
         })
+    }
+    fn explicit_clone_methods(&self, name: &str) -> Vec<&FnDecl> {
+        explicit_clone_declarations(self.method_table.get(name))
     }
 }
 
@@ -5677,6 +5690,9 @@ impl crate::protocols::auto_derive::DeriveQuery for AutoDeriveQueryBridge<'_, '_
 
     fn type_provides_method(&self, t: &str, method_name: &str) -> bool {
         self.ctx.t_provides_method(t, method_name)
+    }
+    fn explicit_clone_methods(&self, name: &str) -> Vec<&FnDecl> {
+        explicit_clone_declarations(self.ctx.sig.methods_of(name))
     }
 }
 
