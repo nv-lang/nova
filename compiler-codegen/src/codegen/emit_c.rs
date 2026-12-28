@@ -23321,12 +23321,59 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         r
     }
 
+    fn has_row_dependent_value_result(&self, f: &FnDecl, recv: &crate::ast::Receiver) -> bool {
+        let Some(result) = &f.return_type else { return false };
+        let row_params: HashSet<_> = self.generic_template(&recv.type_name)
+            .into_iter().flat_map(|decl| decl.generics.iter().zip(&recv.generics))
+            .filter_map(|(param, arg)| match arg {
+                TypeRef::Named { path, generics, .. }
+                    if (param.effects_bound || !param.forbid.is_empty())
+                        && generics.is_empty() && path.len() == 1 => Some(path[0].clone()),
+                _ => None,
+            }).collect();
+        if row_params.is_empty() {
+            return false;
+        }
+        let mut result = result.clone();
+        let mut aliases = HashSet::new();
+        loop {
+            let TypeRef::Named { path, generics, .. } = result.strip_modifiers() else {
+                return false;
+            };
+            let Some(decl) = self.generic_template(&path.join(".")) else { return false };
+            if !Self::type_ref_uses_any_type_param(&result, &row_params) {
+                return false;
+            }
+            if let crate::ast::TypeDeclKind::Alias(target) = &decl.kind {
+                if decl.generics.len() != generics.len() {
+                    return false;
+                }
+                // A type-checker-rejected cycle must not enter erasure.
+                if !aliases.insert(decl.span) {
+                    return true;
+                }
+                let subst = decl.generics.iter().zip(generics)
+                    .map(|(param, arg)| (param.name.clone(), arg.clone())).collect();
+                result = crate::types::subst_typeref(target, &subst);
+            } else {
+                return matches!(decl.allocation, crate::ast::AllocKind::Value)
+                    && matches!(decl.kind, crate::ast::TypeDeclKind::Record(_));
+            }
+        }
+    }
+
     fn emit_generic_method_erased_scoped_inner(&mut self, f: &FnDecl) -> Result<(), String> {
         let recv = f.receiver.as_ref().unwrap();
         let is_instance = matches!(recv.kind, ReceiverKind::Instance);
         let type_params: HashSet<String> = recv.generics.iter().filter_map(|tr| {
             if let TypeRef::Named { path, .. } = tr { path.first().cloned() } else { None }
         }).collect();
+        // A value result whose C type depends on a receiver row belongs to
+        // the concrete method instance. Do not emit its body with an erased
+        // parameter ABI and a differently represented result.
+        if self.has_row_dependent_value_result(f, recv) {
+            return self.emit_generic_static_method_stub(f);
+        }
         // If the receiver type has fields that become void* in erased form (Named generic types
         // with type-param args, same condition as emit_type_decl), the erased body would try
         // to access sub-fields on void* — generate a stub instead.

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.neg_d530_method_receiver_result_abi
+
+type Audit effect { fn tick() -> int }
+type Clock effect { fn tick() -> int }
+type Layer[E effects] value { ro read fn() E -> int }
+
+fn Layer[E effects] @then(inner Layer[E]) -> ro Layer[E] => inner
+
+fn probe(pure Layer[()], audit Layer[Audit], both Layer[Audit Clock]) -> () {
+    // nova:expect E7301 -- The result of the inner call has both effects.
+    ro _ = pure.then(both.then(both))
+    // nova:expect E7301 -- A pure argument does not instantiate the receiver's row.
+    ro _ = both.then(pure.then(pure))
+    ro one = audit.then(audit)
+    // nova:expect E7301 -- A local intermediate must carry its specific row.
+    ro _ = both.then(one)
+}
