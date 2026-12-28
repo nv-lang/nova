@@ -89,29 +89,146 @@ impl<'a> TypeCheckCtx<'a> {
                     if self.arity_get_here(&n).is_some() || self.annotation_type_name_visible(&n, gs) {
                         continue;
                     }
-                    gs.insert(n.clone(), GenericParam::unbounded(n, *span));
+                    let mut param = GenericParam::unbounded(n.clone(), *span);
+                    param.origin = GenericOrigin::InferredBound;
+                    gs.insert(n, param);
                 }
             }
         }
     }
 
-    /// An entry of an EFFECT ROW (`Io`, `Net`, `Fail[E]`). Its head is an effect
-    /// name, and the built-in effects (`Io`, `Net`, `Fs`, `Db`, `Time`, `Log`,
-    /// ...) resolve without a type declaration in the CU, so the head is not
-    /// judged by this check -- an unknown effect head is a separate defect
-    /// (registry row filed with #971). Its type ARGUMENTS (`E` in `Fail[E]`) are
-    /// ordinary annotation positions and are judged.
+    /// D61/D493: reject entries whose resolved kind is a value type.
+    /// Unknown or deferred heads are left to name resolution. Aliases are
+    /// unfolded only to prove a non-effect kind, never to rewrite a row.
+    fn known_non_effect(&self, ty: &TypeRef, gs: &GenericScope, depth: usize) -> bool {
+        let TypeRef::Named { path, generics, span } = ty else { return true };
+        let Some((name, qualifier)) = path.split_last() else { return false };
+        if qualifier.is_empty() {
+            if let Some(param) = gs.get(name) {
+                return !is_row_var(param) && param.origin != GenericOrigin::InferredBound;
+            }
+            let name = name.as_str();
+            if crate::strict_effects::MARKER_EFFECTS.contains(&name) || matches!(name, "Fail" | "Detach") {
+                return false;
+            }
+            if name == "Effect"
+                || PRIMITIVE_TYPE_NAMES.contains(&name)
+                || LANGUAGE_INTRINSIC_TYPES.contains(&name)
+                || matches!(name, "any" | "never" | "Never")
+            {
+                return true;
+            }
+        }
+
+        let Some(decl) = self.effect_row_decl(path, *span) else { return false };
+        match &decl.kind {
+            TypeDeclKind::Effect(_) => false,
+            TypeDeclKind::Alias(target) => {
+                if depth == 8 || decl.generics.len() != generics.len() {
+                    return false;
+                }
+                let subst = decl.generics.iter().zip(generics)
+                    .map(|(param, arg)| (param.name.clone(), arg.clone()))
+                    .collect();
+                self.known_non_effect(&subst_typeref(target, &subst), gs, depth + 1)
+            }
+            _ => true,
+        }
+    }
+
+    /// Avoid the merged unit's bare-name fallback for qualified imports.
+    /// A missing or ambiguous declaration cannot establish a non-effect kind.
+    fn effect_row_decl(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
+        let (name, qualifier) = path.split_last()?;
+        if qualifier.is_empty() {
+            let decl = self.type_decl_at_ref(name, at)?;
+            return (self.type_in_scope_of(decl, at.file_id)
+                || self.import_alias_refs.contains_key(&at)).then_some(decl);
+        }
+        if let [prefix] = qualifier {
+            if let Some(imports) = self.file_pack_namespaces.get(&at.file_id)
+                .and_then(|namespaces| namespaces.get(prefix))
+            {
+                let [import] = imports.as_slice() else { return None };
+                let modules = self.file_modules.borrow();
+                let mut candidates = self.file_local_types.iter().filter_map(|(file, types)| {
+                    if modules.get(file) == Some(import)
+                        || self.file_paths.get(file).is_some_and(|p| Self::path_matches_import(p, import))
+                    {
+                        return types.get(name).copied().filter(|decl| decl.is_export);
+                    }
+                    None
+                });
+                let decl = candidates.next()?;
+                return candidates.next().is_none().then_some(decl);
+            }
+        }
+        self.select_type_decl_at(path, at)
+            .filter(|decl| decl.is_export || self.type_in_scope_of(decl, at.file_id))
+    }
+
+    pub(super) fn check_effect_row_argument(
+        &self,
+        row: &TypeRef,
+        gs: &GenericScope,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let members = match row {
+            TypeRef::Unit(_) => return,
+            TypeRef::Tuple(members, _) => members.as_slice(),
+            member => std::slice::from_ref(member),
+        };
+        for member in members {
+            if self.known_non_effect(member, gs, 0) {
+                errors.push(Diagnostic::new(
+                    format!(
+                        "[E_EFFECT_ROW_NON_EFFECT] `{}` cannot be an effect-row member (D61, D493). \
+                         Use an effect name or an effect-row parameter here.",
+                        render_type_ref(member),
+                    ),
+                    member.span(),
+                ));
+            }
+        }
+    }
+
+    pub(super) fn check_explicit_effect_args(
+        &self,
+        callee: &FnDecl,
+        explicit: Option<&[TypeRef]>,
+        gs: &GenericScope,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        if let Some(args) = explicit {
+            for (param, arg) in callee.explicit_generics().iter().zip(args) {
+                if is_row_var(param) {
+                    self.check_effect_row_argument(arg, gs, errors);
+                }
+            }
+        }
+    }
+
     pub(super) fn walk_effect_ref(
         &self,
         e: &TypeRef,
         gs: &GenericScope,
         errors: &mut Vec<Diagnostic>,
     ) {
-        // Plan 279, wave 3: a row of several effects written as one type
-        // argument (`Handler[Net Time]`) — every member is an effect.
+        self.check_effect_row_argument(e, gs, errors);
+        self.walk_effect_ref_payloads(e, gs, errors);
+    }
+
+    /// Check payload annotations, including `str` in `Fail[str]`. In the
+    /// early turbofish walk, overload selection has not fixed the row slots.
+    pub(super) fn walk_effect_ref_payloads(
+        &self,
+        e: &TypeRef,
+        gs: &GenericScope,
+        errors: &mut Vec<Diagnostic>,
+    ) {
         if let TypeRef::Tuple(members, _) = e {
             for m in members {
-                self.walk_effect_ref(m, gs, errors);
+                self.walk_effect_ref_payloads(m, gs, errors);
             }
             return;
         }

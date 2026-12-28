@@ -1123,6 +1123,9 @@ pub enum GenericOrigin {
     /// unlike a bare receiver it is carried by the `[]T` method machinery,
     /// so the input specialization leaves it alone.
     SliceElement,
+    /// Introduced by a bound argument during annotation checking (D355).
+    /// The binding's kind may still depend on resolving the bound.
+    InferredBound,
 }
 
 impl FnDecl {

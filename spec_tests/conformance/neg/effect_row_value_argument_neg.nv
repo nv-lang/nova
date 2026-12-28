@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_NON_EFFECT
+module neg.effect_row_value_argument_neg
+
+type CounterData value { count int }
+type Token alias CounterData
+type LocalFx effect { fn tick() -> int }
+type Hook[E effects] alias fn() E -> int
+
+fn capture[E effects](hook Hook[E]) -> () { ro _ = hook }
+
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- the argument of a row-polymorphic type is an effect row
+fn carrier(hook Hook[Token]) -> () { ro _ = hook }
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- validate the concrete argument after choosing the generic callee
+fn call() -> () => capture[Token](fn() -> int => 1)
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- check each member of a multi-effect argument
+fn packed() -> () => capture[LocalFx CounterData](fn() -> int => 1)

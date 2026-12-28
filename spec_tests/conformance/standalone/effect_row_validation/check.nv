@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module effect_row_validation.check
+
+import ./effects.{ImportedFx as LocalFx}
+
+type Hook[E effects] alias fn() E -> int
+type HookValue alias Effect[LocalFx]
+type Carrier[E effects] value { hook Hook[E] }
+
+fn Carrier[E effects] @invoke() E -> int => @hook()
+
+fn handles(handler HookValue) -> () { ro _ = handler }
+fn relay[E effects](hook Hook[E]) E -> int => hook()
+fn forward[E effects](hook Hook[E]) E -> int => relay[E](hook)
+fn empty() -> int => relay[()](fn() -> int => 1)
+fn imported() LocalFx -> int => relay[LocalFx](fn() LocalFx -> int => LocalFx.read())
+fn failable() Fail[str] -> int => 2
+fn marked() Exclusive SameThread MainThread -> int => 3
+fn detachable() Detach -> int => 4
+
+fn main() -> () { assert(empty() == 1) }

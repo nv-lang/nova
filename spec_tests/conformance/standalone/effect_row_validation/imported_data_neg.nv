@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_NON_EFFECT
+module effect_row_validation.imported_data_neg
+
+import ./effects.{ImportedData as LocalData}
+import ./effects as kinds
+
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- a renamed import retains the record kind
+fn invalid() LocalData -> int => 0
+
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- a module qualifier resolves the exported record
+fn invalid_qualified() kinds.ImportedData -> int => 0

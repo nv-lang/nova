@@ -8815,7 +8815,11 @@ impl<'a> TypeCheckCtx<'a> {
                 self.bound_walk_depth.set(self.bound_walk_depth.get() - 1);
             }
             if let Some(d) = &g.default {
-                self.walk_typeref(d, &gs, errors);
+                if is_row_var(g) {
+                    self.walk_effect_ref(d, &gs, errors);
+                } else {
+                    self.walk_typeref(d, &gs, errors);
+                }
             }
         }
         // D102: defaults can read earlier parameters and module constants.
@@ -8929,7 +8933,11 @@ impl<'a> TypeCheckCtx<'a> {
                 self.bound_walk_depth.set(self.bound_walk_depth.get() - 1);
             }
             if let Some(d) = &g.default {
-                self.walk_typeref(d, &gs, errors);
+                if is_row_var(g) {
+                    self.walk_effect_ref(d, &gs, errors);
+                } else {
+                    self.walk_typeref(d, &gs, errors);
+                }
             }
         }
         match &td.kind {
@@ -10397,7 +10405,7 @@ impl<'a> TypeCheckCtx<'a> {
                 .unwrap_or_default();
                 for (i, t) in type_args.iter().enumerate() {
                     if row_positions.get(i) == Some(&true) {
-                        self.walk_effect_ref(t, gs, errors);
+                        self.walk_effect_ref_payloads(t, gs, errors);
                     } else {
                         self.walk_typeref(t, gs, errors);
                     }
@@ -23244,6 +23252,7 @@ impl<'a> TypeCheckCtx<'a> {
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
+        self.check_explicit_effect_args(callee, explicit, gs, errors);
         let Some(receiver) = &callee.receiver else { return };
         let independent = callee.generics.iter().chain(&receiver.carrier_bounds)
             .any(|param| param.bounds.iter().any(is_independent_bound));
@@ -23455,6 +23464,7 @@ impl<'a> TypeCheckCtx<'a> {
                 match visible.as_deref() {
                     Some([single]) if trailing.is_some() => {
                         Self::check_trailing_labels(single, args, errors);
+                        self.check_explicit_effect_args(single, explicit_type_args.map(Vec::as_slice), gs, errors);
                         self.resolved_callees.borrow_mut().insert(call_id, single.span);
                         return;
                     }
@@ -23631,6 +23641,7 @@ impl<'a> TypeCheckCtx<'a> {
                                     }
                                 }
                             }
+                            self.check_explicit_effect_args(chosen, explicit_type_args.map(Vec::as_slice), gs, errors);
                             self.resolved_callees.borrow_mut().insert(call_id, chosen.span);
                             if call_id.is_set() {
                                 if let Some(ret_ty) = &chosen.return_type {
@@ -24227,6 +24238,7 @@ impl<'a> TypeCheckCtx<'a> {
         // module-fn — the arms above) land here; instance / multi-overload (`_ => return`)
         // stay codegen-resolved for now (gap, not wrong). ADDITIVE: written, not yet read →
         // byte-identical.
+        self.check_explicit_effect_args(callee, explicit_type_args.map(Vec::as_slice), gs, errors);
         self.resolved_callees.borrow_mut().insert(call_id, callee.span);
         // [196.5 closure-lowering fix] The literal-materialization arg-loop below must
         // NOT see a param type that still mentions callee generics (`f fn() -> T`):

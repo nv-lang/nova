@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_NON_EFFECT
+module neg.effect_row_value_declaration_neg
+
+type CounterData value { count int }
+type CounterAlias[T] alias T
+type LocalFx effect { fn tick() -> int }
+type HandlerValue alias Effect[LocalFx]
+
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- a record cannot name an effect
+fn record_row() CounterData -> int => 0
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- a generic alias does not turn a record into an effect
+fn alias_row() CounterAlias[CounterData] -> int => 0
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- an Effect value is a handler, not a row member
+fn handler_row() HandlerValue -> int => 0
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- a value-type binder is not an effects binder
+fn value_generic[T]() T -> int => 0
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- function types use the same effect-position rule
+type Callback alias fn() CounterData -> int

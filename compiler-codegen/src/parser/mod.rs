@@ -9916,9 +9916,8 @@ impl Parser {
                     d.span(),
                 ));
             }
-            if !p.bounds.is_empty() || p.consume_bound {
-                // Bound in carrier: `fn Vec[T Printable] @method()`.
-                // Store for informational / future enforcement; don't error.
+            if !p.bounds.is_empty() || p.consume_bound || p.effects_bound || !p.forbid.is_empty() {
+                // Preserve the receiver binder, including its effect-row kind.
                 gen::check_name(&p.name, p.span)?;
                 carrier_bounds.push(p.clone());
             }
