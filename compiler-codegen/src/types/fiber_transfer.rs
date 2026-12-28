@@ -77,7 +77,7 @@ struct LoopEdges {
 struct Analysis<'a, 'm> {
     loops: Vec<LoopEdges>,
     types: &'a TypeCheckCtx<'m>,
-    lin: &'a LinearityRegistry,
+    lin: &'a LinearityRegistry<'a>,
     headers: &'a HashMap<Span, TypeRef>,
     flow: Flow,
     scope: HashMap<String, TypeRef>,

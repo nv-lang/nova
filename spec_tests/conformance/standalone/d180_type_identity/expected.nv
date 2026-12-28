@@ -1,0 +1,3 @@
+module d180_type_identity.expected
+
+export fn expected_code() -> int => 21

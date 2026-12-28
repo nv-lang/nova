@@ -1,0 +1,22 @@
+module d180_type_identity.swapped_test
+
+import ./expected.{expected_code}
+import ./wire.{make_wire}
+
+type D180Parcel { local_code int }
+fn make_local() -> D180Parcel => { local_code: 21 }
+
+test "only the resolved declaration determines the ownership obligation" {
+    ro direct = make_local()
+    assert(direct.local_code == expected_code())
+
+    mut wrapped Result[D180Parcel, int] = Err(0)
+    wrapped = Ok(make_local())
+    match wrapped {
+        Ok(parcel) => assert(parcel.local_code == expected_code())
+        Err(_) => assert(false)
+    }
+
+    consume wire = make_wire()
+    wire.release()
+}

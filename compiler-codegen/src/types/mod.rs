@@ -53932,7 +53932,9 @@ enum ConsumeLevel {
 ///
 /// **НЕ путать с `ConsumeRegistry`** (Plan 73 D131 — registry consume-
 /// методов и consume-параметров; flat-name based).
-struct LinearityRegistry {
+struct LinearityRegistry<'a> {
+    /// Resolve colliding names before consulting linearity metadata.
+    resolve_decl: Option<&'a dyn Fn(&[String], Span) -> Option<(Span, Option<ConsumeLevel>)>>,
     /// Plan 248 (wave 2, p248-w2): имя → уровень строгости (`ConsumeLevel`),
     /// ЕДИНЫЙ источник истины для ОБОИХ уровней — `MustConsume`
     /// (`type X consume {...}`) и `Affine` (`#no_copy type X {...}`).
@@ -53973,7 +53975,7 @@ struct LinearityRegistry {
     cleanup_arg_gates: HashMap<String, Vec<usize>>,
 }
 
-impl LinearityRegistry {
+impl<'a> LinearityRegistry<'a> {
     fn build(module: &Module) -> Self {
         let mut consume_levels: HashMap<String, ConsumeLevel> = HashMap::new();
         let mut consume_methods: HashMap<String, Vec<String>> = HashMap::new();
@@ -54064,6 +54066,7 @@ impl LinearityRegistry {
         }
 
         LinearityRegistry {
+            resolve_decl: None,
             consume_levels,
             consume_methods,
             local_type_names,
@@ -54153,6 +54156,27 @@ impl LinearityRegistry {
         matches!(self.consume_levels.get(name), Some(ConsumeLevel::MustConsume))
     }
 
+    fn level_of_decl(decl: &TypeDecl) -> Option<ConsumeLevel> {
+        if decl.consume {
+            Some(ConsumeLevel::MustConsume)
+        } else if decl.no_copy {
+            Some(ConsumeLevel::Affine)
+        } else {
+            None
+        }
+    }
+
+    fn is_must_consume_at(&self, name: &str, span: Span) -> bool {
+        self.is_must_consume_path(&[name.to_owned()], span)
+    }
+
+    fn is_must_consume_path(&self, path: &[String], span: Span) -> bool {
+        if let Some((_, level)) = self.resolve_decl.and_then(|resolve| resolve(path, span)) {
+            return level == Some(ConsumeLevel::MustConsume);
+        }
+        path.last().is_some_and(|name| self.is_must_consume_name(name))
+    }
+
     /// Plan 248 (mech, wave 1, p248-mech): `type_consume_level(TypeRef)` —
     /// уровень строгости (`ConsumeLevel`), рекурсивно определяемый через
     /// ту же wrap-transitivity, что и `type_is_consume` (поля записи,
@@ -54193,27 +54217,37 @@ impl LinearityRegistry {
         }
     }
 
-    fn type_consume_level_v<'m>(
+    fn type_consume_level_v(
         &self,
-        t: &'m TypeRef,
-        module: &'m Module,
-        visited: &mut std::collections::HashSet<&'m str>,
+        t: &TypeRef,
+        module: &Module,
+        visited: &mut HashSet<Span>,
     ) -> Option<ConsumeLevel> {
         match t {
-            TypeRef::Named { path, generics, .. } => {
-                // Direct consume/no_copy-type.
+            TypeRef::Named { path, generics, span } => {
                 let name = path.last().map(String::as_str).unwrap_or_default();
-                let mut level = self.consume_levels.get(name).copied();
+                let resolved = self.resolve_decl.and_then(|resolve| resolve(path, *span));
+                let mut level = match resolved {
+                    Some((_, level)) => level,
+                    None => self.consume_levels.get(name).copied(),
+                };
                 // Generic wrap: Option[Transaction], Box[Tx], Wrapper[T].
                 for a in generics {
                     level = Self::combine_consume_level(level, self.type_consume_level_v(a, module, visited));
                 }
                 // Record/sum lookup: own fields consume/no_copy-typed? Guard
                 // against recursive named-type cycles (see doc above).
-                let Some(td) = module.items.first_type_decl(name) else {
-                    return level;
+                let decl = match resolved {
+                    Some((owner, _)) => module.items.iter().chain(
+                        module.peer_files.iter().flat_map(|file| file.items_here.iter())
+                    ).find_map(|item| match item {
+                        Item::Type(td) if td.span == owner => Some(td),
+                        _ => None,
+                    }),
+                    None => module.items.first_type_decl(name),
                 };
-                if !visited.insert(name) {
+                let Some(td) = decl else { return level };
+                if !visited.insert(td.span) {
                     return level;
                 }
                 let field_level = match &td.kind {
@@ -54247,7 +54281,7 @@ impl LinearityRegistry {
                         }),
                     _ => None,
                 };
-                visited.remove(&name);
+                visited.remove(&td.span);
                 Self::combine_consume_level(level, field_level)
             }
             TypeRef::Tuple(elems, _) =>
@@ -56170,7 +56204,7 @@ struct ConsumeCtx<'a> {
     owner: Option<receiver_ownership::ReceiverOwner>,
     self_recv: Option<(String, bool)>,
     /// Plan 100.1 (D133): LinearityRegistry для consume-типов и методов.
-    lin_reg: &'a LinearityRegistry,
+    lin_reg: &'a LinearityRegistry<'a>,
     /// Состояние линейности per-variable. Ключ — каноническое имя
     /// (alias-класс представлен своим каноническим членом).
     states: HashMap<String, VarState>,
@@ -56367,7 +56401,7 @@ impl<'a> ConsumeCtx<'a> {
         advice: &'a dyn Fn(&str, crate::diag::FileId) -> ConsumeAdvice,
         field_types: &'a dyn Fn(&str) -> Option<&'a HashMap<String, String>>,
         reg: &'a ConsumeRegistry,
-        lin_reg: &'a LinearityRegistry,
+        lin_reg: &'a LinearityRegistry<'a>,
         rebind_shadows: &'a HashMap<String, String>,
         module: &'a Module,
         variant_ctor_names: &'a HashSet<String>,
@@ -57065,6 +57099,10 @@ impl<'a> ConsumeCtx<'a> {
     /// call-per-Match/IfLet discipline). Consumed by `consume_declare_arm_pattern`.
     fn scrutinee_unwrapped(&self, scrutinee: &Expr) -> ScrutUnwrapped {
         ScrutUnwrapped {
+            full_type: match &scrutinee.kind {
+                ExprKind::Ident(name) => self.var_type_refs.get(&self.canonical(name)).cloned(),
+                _ => self.call_return_type_ref(scrutinee),
+            },
             ok: self.scrutinee_unwrapped_type(scrutinee),
             err: self.scrutinee_unwrapped_err_type(scrutinee),
             ok_tuple: self.scrutinee_unwrapped_tuple_type(scrutinee),
@@ -58468,7 +58506,7 @@ fn nc_emit_second_name(span: Span, ty_name: &str, form: &str, errors: &mut Vec<D
 /// аргументы вызовов (c) на лету.
 struct NoCopyWalk<'a, 'b> {
     idx: &'b NoCopyIndex<'a>,
-    lin_reg: &'b LinearityRegistry,
+    lin_reg: &'b LinearityRegistry<'b>,
     module: &'a Module,
     self_type: Option<String>,
     scope: HashMap<String, TypeRef>,
@@ -59002,7 +59040,27 @@ fn check_consume(
     let mut reg = ConsumeRegistry::build(module, &types.colliding_type_names);
     reg.record_structural_modes(types);
     // Plan 100.1 (D133): LinearityRegistry + marker consistency.
+    let resolve_decl = |path: &[String], span| {
+        let (name, qualifier) = path.split_last()?;
+        if !types.colliding_type_names.contains(name) {
+            return None;
+        }
+        let decl = if qualifier.is_empty() {
+            types.type_decl_at_ref(name, span)?
+        } else {
+            let modules = types.file_modules.borrow();
+            let mut declarations = types.file_local_types.iter().filter_map(|(id, local)| {
+                let decl = local.get(name)?;
+                (modules.get(id)?.as_slice() == qualifier).then_some(*decl)
+            });
+            let first = declarations.next()?;
+            if declarations.next().is_some() { return None; }
+            first
+        };
+        Some((decl.span, LinearityRegistry::level_of_decl(decl)))
+    };
     let mut lin_reg = LinearityRegistry::build(module);
+    lin_reg.resolve_decl = Some(&resolve_decl);
     // Plan 172.1 [M-172.1-d174-sync-consume-registry]: consume-метаданные
     // builtin-поверхности (sync guards и пр.) — из ТЕХ ЖЕ embedded .nv-деклараций,
     // что кормят load_builtins (один список — одно окно, §3). Без этого
@@ -59198,8 +59256,7 @@ fn check_consume(
                         // pass to other view-params. Cannot call consume-methods,
                         // cannot return.
                         let is_consume_type = pty.as_ref()
-                            .map(|t| lin_reg.is_must_consume_name(t))
-                            .unwrap_or(false);
+                            .is_some_and(|t| lin_reg.is_must_consume_at(t, p.ty.span()));
                         if is_consume_type {
                             ctx.declare_view_param(&p.name, pty);
                         } else {
@@ -59933,6 +59990,7 @@ fn consume_walk_block_inner(
 /// populated only when the corresponding inner type is itself a tuple —
 /// mutually exclusive with the scalar field for the same arm).
 struct ScrutUnwrapped {
+    full_type: Option<TypeRef>,
     ok: Option<String>,
     err: Option<String>,
     ok_tuple: Option<Vec<Option<String>>>,
@@ -59952,13 +60010,16 @@ fn consume_require_pattern_binding(
     is_consume: bool,
     span: crate::diag::Span,
     payload_ty: Option<&str>,
+    payload_ref: Option<&TypeRef>,
     ctx_desc: &str,
     errors: &mut Vec<Diagnostic>,
 ) {
     let ty = payload_ty.map(|s| s.to_string());
-    let must_consume = payload_ty
-        .map(|t| ctx.lin_reg.is_must_consume_name(t))
-        .unwrap_or(false);
+    let must_consume = match payload_ref {
+        Some(TypeRef::Named { path, span, .. }) if path.as_slice() != ["Self"] =>
+            ctx.lin_reg.is_must_consume_path(path, *span),
+        _ => payload_ty.is_some_and(|t| ctx.lin_reg.is_must_consume_at(t, span)),
+    };
     // D461 (Б) (владелец 2026-08-15, реестр №674): линейное значение нельзя
     // выбросить `_`-паттерном. До этого `match open() { Ok(_) => () }` был
     // самой короткой записью тихой утечки: значение никуда не связано,
@@ -60071,6 +60132,16 @@ fn consume_declare_arm_pattern(
             let variant = path.last().map(|s| s.as_str()).unwrap_or("");
             let is_err = variant == "Err";
             if matches!(variant, "Ok" | "Some") || is_err {
+                let payload_ref = scrut.full_type.as_ref().and_then(|ty| {
+                    let TypeRef::Named { path, generics, .. } = ty.strip_modifiers() else {
+                        return None;
+                    };
+                    match (path.last().map(String::as_str), variant) {
+                        (Some("Option"), "Some") | (Some("Result"), "Ok") => generics.first(),
+                        (Some("Result"), "Err") => generics.get(1),
+                        _ => None,
+                    }
+                });
                 let scalar_ty: Option<&str> =
                     if is_err { scrut.err.as_deref() } else { scrut.ok.as_deref() };
                 let tuple_ty: Option<&[Option<String>]> =
@@ -60081,13 +60152,13 @@ fn consume_declare_arm_pattern(
                     // (некому освободить) — пропускаем через ту же дверь под именем `_`.
                     Pattern::Wildcard(span) => {
                         consume_require_pattern_binding(
-                            ctx, "_", false, *span, scalar_ty,
+                            ctx, "_", false, *span, scalar_ty, payload_ref,
                             &format!("{}(..)", variant), errors);
                         return;
                     }
                     Pattern::Ident { name, is_consume, span, .. } => {
                         consume_require_pattern_binding(
-                            ctx, name, *is_consume, *span, scalar_ty,
+                            ctx, name, *is_consume, *span, scalar_ty, payload_ref,
                             &format!("{}(..)", variant), errors);
                         return;
                     }
@@ -60095,12 +60166,18 @@ fn consume_declare_arm_pattern(
                         if let Some(elem_types) = tuple_ty {
                             if elem_types.len() == elem_patterns.len() {
                                 let ctx_desc = format!("{}((..))", variant);
-                                for (elem_pat, elem_ty) in elem_patterns.iter().zip(elem_types.iter()) {
+                                for (index, (elem_pat, elem_ty)) in
+                                    elem_patterns.iter().zip(elem_types).enumerate()
+                                {
+                                    let elem_ref = match payload_ref {
+                                        Some(TypeRef::Tuple(items, _)) => items.get(index),
+                                        _ => None,
+                                    };
                                     match elem_pat {
                                         Pattern::Ident { name, is_consume, span, .. } => {
                                             consume_require_pattern_binding(
                                                 ctx, name, *is_consume, *span,
-                                                elem_ty.as_deref(), &ctx_desc, errors);
+                                                elem_ty.as_deref(), elem_ref, &ctx_desc, errors);
                                         }
                                         _ => {
                                             // Deeper nesting inside a tuple
@@ -60137,12 +60214,12 @@ fn consume_declare_arm_pattern(
                                     None => {
                                         let elem_ty = field_types.get(&f.name).map(|s| s.as_str());
                                         consume_require_pattern_binding(
-                                            ctx, &f.name, false, f.span, elem_ty, &ctx_desc, errors);
+                                            ctx, &f.name, false, f.span, elem_ty, None, &ctx_desc, errors);
                                     }
                                     Some(Pattern::Ident { name, is_consume, span, .. }) => {
                                         let elem_ty = field_types.get(&f.name).map(|s| s.as_str());
                                         consume_require_pattern_binding(
-                                            ctx, name, *is_consume, *span, elem_ty, &ctx_desc, errors);
+                                            ctx, name, *is_consume, *span, elem_ty, None, &ctx_desc, errors);
                                     }
                                     Some(inner) => {
                                         // Deeper nesting (`{ a: (x, y) }` etc.) — honest defer.
@@ -60504,16 +60581,14 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
             // too, and needs the recursive generic-arg-aware
             // `type_is_consume` fed by `infer_let_type_ref` (which, unlike
             // `infer_let_type` above, keeps the RHS/annotation's generics).
-            let rhs_yields_consume_type = inferred_ty_d180.as_ref()
-                .map(|ty| ctx.lin_reg.is_must_consume_name(ty))
-                .unwrap_or(false);
             // #1345: a call of a fn declared `-> Vec[Res]` carries the element too.
             let container_ty_ref_d325 = ctx.infer_let_type_ref(decl)
                 .or_else(|| ctx.call_return_type_ref(&decl.value));
-            let rhs_yields_consume_type = rhs_yields_consume_type
-                || container_ty_ref_d325.as_ref()
-                    .map(|tyref| ctx.lin_reg.type_is_consume(tyref, ctx.module))
-                    .unwrap_or(false);
+            let rhs_yields_consume_type = match &container_ty_ref_d325 {
+                Some(ty) => ctx.lin_reg.type_is_consume(ty, ctx.module),
+                None => inferred_ty_d180.as_ref()
+                    .is_some_and(|ty| ctx.lin_reg.is_must_consume_at(ty, decl.span)),
+            };
             // №325 Ш.2: display-name fallback for the E_CONSUME_KEYWORD_MISSING
             // message below — `inferred_ty_d180` is `None` for a TurboFish
             // constructor RHS (`infer_let_type` never resolves it), so without
@@ -60526,8 +60601,7 @@ fn consume_walk_stmt(ctx: &mut ConsumeCtx, s: &Stmt, errors: &mut Vec<Diagnostic
             let alias_obligated = if let Some(canon) = &alias_src {
                 ctx.consume_obligations.contains(canon)
                     || ctx.var_types.get(canon)
-                        .map(|ty| ctx.lin_reg.is_must_consume_name(ty))
-                        .unwrap_or(false)
+                        .is_some_and(|ty| ctx.lin_reg.is_must_consume_at(ty, decl.span))
             } else { false };
 
             // Plan 181 (D347) R2 [M-181-same-scope-rebinding]: a same-scope
@@ -62316,7 +62390,11 @@ fn check_consume_rvalue_in_view(ctx: &ConsumeCtx, callee: &str, arg: &Expr, erro
     if let ExprKind::Call { func, .. } = &arg.kind {
         if let ExprKind::Ident(name) = &func.kind {
             if let Some(ty) = ctx.reg.fn_return_types.get(name) {
-                if ctx.lin_reg.is_must_consume_name(ty) {
+                let must_consume = match ctx.call_return_type_ref(arg) {
+                    Some(TypeRef::Named { path, span, .. }) => ctx.lin_reg.is_must_consume_path(&path, span),
+                    _ => ctx.lin_reg.is_must_consume_at(ty, arg.span),
+                };
+                if must_consume {
                     errors.push(Diagnostic::new(
                         format!(
                             "[D133-consume-rvalue-in-view] consume-rvalue (тип `{}`) \

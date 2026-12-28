@@ -1,0 +1,6 @@
+module d180_real_linear.wire
+
+export type D180Parcel consume { id int }
+export fn make_wire() -> D180Parcel => { id: 20 }
+export fn D180Parcel consume @release() -> () { consume @ }
+export fn make_result() -> Result[D180Parcel, int] => Ok(D180Parcel { id: 20 })

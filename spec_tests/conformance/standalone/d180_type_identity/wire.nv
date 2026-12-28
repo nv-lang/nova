@@ -1,0 +1,5 @@
+module d180_type_identity.wire
+
+export type D180Parcel consume { id int }
+export fn make_wire() -> D180Parcel => { id: 20 }
+export fn D180Parcel consume @release() -> () { consume @ }
