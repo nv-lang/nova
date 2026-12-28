@@ -6,13 +6,16 @@ and sum types, and static function packs. Upgrading from 0.1.19 requires
 changes to named attribute arguments, native pointer access, some effect
 signatures and folds with mutable accumulators.
 
+<!-- PLACEHOLDER LINKS: the zero SHA 0000000000000000000000000000000000000000
+     is replaced with the verified source commit for oracle-v0.1.20. -->
+
 ## Upgrading
 
 - Update the compiler, standard library and native runtime together.
   Rebuild native code against the matching headers. Check application,
   generated and dependency sources, and build each target and feature
   configuration you ship.
-- Under [D524](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/03-syntax.md#current-d524), change named attribute arguments from
+- Under [D524](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d524), change named attribute arguments from
   `name = value` to `name: value`. Start with diagnostics reporting
   `E_ATTR_ARGUMENT_EQUALS`. Review built-in directives and user-defined
   attributes alike.
@@ -28,12 +31,17 @@ signatures and folds with mutable accumulators.
   declaration defaults and assignments as written. Review the resolved
   revisions in `nova.lock.toml` and use dependencies whose sources pass
   the new checker. Local overrides can hide failures in the lockfile.
-- Under [D483](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/02-types.md#current-d483), use `p*.field` or `p*.method()` when the field
+- Under [D483](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d483), use `p*.field` or `p*.method()` when the field
   or method belongs to the pointee. Check native bindings and pointer
   wrappers for former implicit dereferences.
-- Under [D526](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/03-syntax.md#current-d526), call `.source()` on a `js!` value where your
+- Under [D526](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d526), call `.source()` on a `js!` value where your
   code expects `str`. Use the literal form for typed source and adapt
   APIs that should accept `JsCode`, `CssCode` or `HtmlCode`.
+- Remove repeated field declarations from record types, sum variants
+  and named tuples. In a record literal, keep one explicit initializer
+  per field. For example, replace `{ ...src, x: 2, x: 3 }` with
+  `{ ...src, x: 3 }` if 3 is the intended value. A single explicit
+  initializer can override the field copied from `src`.
 - Keep `fold(0, combine)` and `sum(0)` for value accumulation.
   `fold` requires an `Independent` seed type and `sum` requires an
   `Independent` element type. Add `A Independent` to generic wrappers
@@ -46,26 +54,67 @@ signatures and folds with mutable accumulators.
   `acc`. For example, `values.fold_into(out, push_double)` updates
   the existing `out` binding. A read-only binding or a temporary cannot serve as that
   mutable place. Each element updates the same accumulator in order.
-  Empty input leaves it untouched. See [D38](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/03-syntax.md#current-d38).
+  Empty input leaves it untouched. See [D38](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d38).
 - Audit effect signatures on callbacks, wrapper types and factory
   results. A closed callback slot gives an upper bound on ordinary
   effects. A pure callback fits an effectful slot, and a slot with an
-  empty row requires a pure callback. Calls through the slot are checked
-  against its declared bound. Handle the required effects at the call
-  or declare them in the caller's row. Run `nova --strict-effects check` and build natively to check both effect contracts
-  and generated code. See [D448](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/04-effects.md#current-d448) and [D530](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/04-effects.md#current-d530).
+  empty row requires a pure callback. If a callback performs `Db`,
+  change a pure slot from `fn() -> int` to `fn() Db -> int` where that
+  effect is part of the API. Handle `Db` at calls through the slot or
+  declare it in the caller's row. Keep the effect row on a factory
+  result too. For a wrapper that preserves its input's callback row,
+  change the result from `Table[()]` to `Table[E]` and return a callback
+  with that row.
+
+  ```nova
+  type Table[E effects] value { ro dispatch fn() E -> int }
+
+  fn preserve[E effects](table Table[E]) -> Table[E] =>
+      { dispatch: table.dispatch }
+  ```
+
+  Run `nova --strict-effects check` and build natively to check the
+  effect contracts and generated code. See [D448](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d448)
+  and [D530](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d530).
+- A row bound such as `[E forbid Db]` rejects a callback with a
+  statically known `Db` effect with `E_EFFECT_ROW_FORBID_BOUND`, both
+  when the row is inferred and when it is supplied explicitly. For `run[E forbid Db](f fn() E -> ())`,
+  replace `run(db_callback)` or `run[Db](db_callback)` with a callback
+  whose row omits `Db`, for example `run(io_callback)` when the work
+  requires only `Io`. If the work needs `Db`, move it outside the
+  bounded callback and pass the result in. A surrounding handler
+  cannot remove the restriction on the callback's row. Use a lexical
+  `forbid Db { ... }` block to guard operation execution in its scope.
+  See [D493](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d493)
+  and [D63](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d63).
 - Recheck handler installation and execution markers. Match the effect,
   its type arguments and its operation signatures in `with`. A bare
   `with Fail` header can bind the payload type from the block's throws.
   Declare the execution permissions used by a callback or factory in
   the appropriate contract, and keep synchronous requirements separate
-  from operations used later through the returned value. A handler
-  cannot grant the static permission to detach. See [D493](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/04-effects.md#current-d493).
-- Update exhaustive `TypeShape` matches for the exact numeric variants,
-  including the signed and unsigned 128-bit types. If code depended on
-  float `Compare` treating signed zeros alike, use arithmetic equality
-  for that comparison. Use `normalize_nan()` when a canonical NaN bit
-  pattern is part of your format.
+  from operations used later through the returned value. If the selected
+  `Counter.direct()` operation detaches, change the signature of its
+  ordinary caller from `fn launch() -> int` to `fn launch() Detach -> int`
+  and carry the permission through its callers. For code that must work
+  under `forbid Detach`, choose an operation whose implementation does
+  not detach.
+- Update exhaustive `TypeShape` matches. Keep `Int` for `int` and add
+  `I8` through `I128` for fixed-width signed integers. If an `Int` arm
+  previously classified all signed integers, use
+  `Int | I8 | I16 | I32 | I64 | I128` for that arm. Give unsigned
+  integers (`Uint`, `U8` through `U128`) and floats (`F32`, `F64`)
+  arms as appropriate. For code that only needs the bit width, use
+  `shape.bits()`, which returns `Some(128)` for `I128` or `U128`
+  and `None` for nonnumeric shapes.
+- Recheck sorting and ordered keys that use float `Compare`. It
+  places negative zero before positive zero and orders NaNs under IEEE
+  total ordering. Where `a.compare(b) == 0` was meant to test
+  arithmetic equality, use `a == b`. Recheck code that uses `min` or
+  `max` to select an operand: one NaN leaves the numeric operand,
+  two NaNs produce a canonical NaN, and for opposite signed zeros
+  `min` returns negative zero and `max` returns positive zero. Use
+  `normalize_nan()` when your format requires a canonical NaN bit
+  pattern.
 
 ## Changed
 
@@ -90,16 +139,16 @@ signatures and folds with mutable accumulators.
   declared primitive types. Float `Compare` uses IEEE total ordering,
   including signed zeros and NaNs. Arithmetic `Equal` retains IEEE
   equality and equal signed zeros hash alike. Float min and max have
-  deterministic NaN and signed-zero behavior. See [D438](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/02-types.md#current-d438)
-  and [D239](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/02-types.md#current-d239).
+  deterministic NaN and signed-zero behavior. See [D438](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d438)
+  and [D239](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d239).
 - Bit-preserving float operations retain NaN payload and quiet/signaling
   bits, with sign changes where required by the operation.
   `normalize_nan()` on `f32` and `f64` returns the canonical positive
   quiet NaN and preserves every non-NaN bit pattern, including negative
-  zero. See [D498](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/02-types.md#current-d498).
+  zero. See [D498](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d498).
 - Finalizing a `StringBuilder` can compact its backing storage. On
   Windows, native process groups assign a child to its group before
-  execution. See [D179](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/08-runtime.md#current-d179) and [D492](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/04-effects.md#current-d492).
+  execution. See [D179](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/08-runtime.md#current-d179) and [D492](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d492).
 
 ## Fixed
 
@@ -118,7 +167,7 @@ signatures and folds with mutable accumulators.
 - Typed attributes carry compile-time values. Record fields can declare
   defaults, and record families can project fields from another record
   at compile time. Doc comments can appear among attributes. See
-  [D520](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/03-syntax.md#current-d520), [D521](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/02-types.md#current-d521) and [D525](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/02-types.md#current-d525).
+  [D520](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d520), [D521](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d521) and [D525](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d525).
 - `css!` and `html!` produce separate prelude types. Along with
   `js!`, they preserve literal source text for `.source()` and leave
   validation and execution to the consumer.
@@ -127,11 +176,11 @@ signatures and folds with mutable accumulators.
   order. Named function declarations expose compile-time names and
   attributes. `require_unique` checks library-defined static keys
   before native code generation, including duplicate route-style keys.
-  See [D527](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/03-syntax.md#current-d527), [D528](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/03-syntax.md#current-d528) and [D529](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/03-syntax.md#current-d529).
+  See [D527](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d527), [D528](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d528) and [D529](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d529).
 - Function bodies can statically traverse record fields and sum
   variants, including typed reads of instance fields and variant payload
-  traversal. These operations apply visibility rules. See [D531](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/02-types.md#current-d531)
-  and [D532](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/02-types.md#current-d532).
+  traversal. These operations apply visibility rules. See [D531](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d531)
+  and [D532](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d532).
 - `Independent` is a compiler-proved structural bound. Scalars, immutable
   strings and unit qualify, as do tuples, fixed arrays and value records
   whose components qualify. The compiler checks aliases, newtypes and
@@ -146,36 +195,36 @@ signatures and folds with mutable accumulators.
   needs verification. A package pinned to old attribute syntax can fail
   before C generation. Migrated local pins are useful for diagnosis.
   Check a clean checkout with the actual lockfile before relying on
-  a consumer build. [Dependency compatibility tracking](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/docs/plans/wip/oracle-0.1.20-status.ru.md)
+  a consumer build. [Dependency compatibility tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md)
 - The TLS migration has an open native code-generation failure involving
   `Chan[T]`. Dependency builds with local substitutions do not establish
-  compatibility of the official lockfile. [TLS migration tracking](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/docs/plans/wip/oracle-0.1.20-status.ru.md#L302)
+  compatibility of the official lockfile. [TLS migration tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md#L312)
 - Function metadata requires a statically identifiable declaration.
   Closures, opaque wrappers, factory results and runtime-selected
   functions can still be called through their function types. Pass a
   visible named declaration when a static computation needs metadata.
-  [Function metadata rules](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/spec/decisions/03-syntax.md#current-d528)
+  [Function metadata rules](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d528)
 - Static numeric type properties and the full Nova implementation of
   reflection and serialization are deferred. Runtime `T.reflect()`
   and the current derivation mechanism are available. For JSON sum
   payload fields, `rename` and `as_string` still do not alter the
   encoding. Use an explicit serializer if you need that wire format.
-  [Reflection and serialization scope](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/docs/plans/wip/oracle-0.1.20-status.ru.md)
+  [Reflection and serialization scope](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md)
 - Named tuple defaults that call functions have known linking and
   effect-checking defects. Evaluate the call at the construction site
-  and pass the field explicitly. [Default expression tracking](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/docs/plans/221.1-bug-sweep.md#L3113)
+  and pass the field explicitly. [Default expression tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3113)
 - Some call paths can accept a function value where a non-function
   argument is expected. Call the function explicitly to pass its result,
   or declare a callable parameter. When checking strict effects, run
   `nova --strict-effects check` directly on the source as well as running
   its tests.
-  [Function argument tracking](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/docs/plans/221.1-bug-sweep.md#L2698)
-  [Strict checking tracking](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/docs/plans/221.1-bug-sweep.md#L3106)
+  [Function argument tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L2698)
+  [Strict checking tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3106)
 - Previously documented runtime limitations still warrant care,
   including Linux timing flakes, manual registration with
   `NOVA_AUTOARM=0`, and historical scheduler or collector failures.
   Keep incremental collection at the Linux default.
-  [Prior limitations](https://github.com/nv-lang/nova/blob/ef25035dfb9c6f6b1596dd75be5e1a0ce62ade18/docs/dev/oracle-release-notes-v0.1.19.md#known-issues)
+  [Prior limitations](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/dev/oracle-release-notes-v0.1.19.md#known-issues)
 
 ## Artifacts
 
