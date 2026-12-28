@@ -1,0 +1,16 @@
+module d381_structural_generic_sum.right
+
+export type Ticket[T] enum
+    | RightFinished(T)
+    | RightRefused(T)
+
+export type RightSnapshot[T] { attempt int, ticket Ticket[T] }
+
+export fn right_state(value int, refused bool) -> Ticket[int] =>
+    if refused { RightRefused(value) } else { RightFinished(value) }
+
+export fn right_direct(value int, refused bool) -> RightSnapshot[int] =>
+    { attempt: 1, ticket: right_state(value, refused) }
+
+export fn right_result(value int, refused bool) -> Result[RightSnapshot[int], str] =>
+    Ok(right_direct(value, refused))

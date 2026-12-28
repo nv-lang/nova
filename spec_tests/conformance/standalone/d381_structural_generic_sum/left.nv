@@ -1,0 +1,16 @@
+module d381_structural_generic_sum.left
+
+export type Ticket[T] enum
+    | LeftFinished(T)
+    | LeftRefused(T)
+
+export type LeftSnapshot[T] { attempt int, ticket Ticket[T] }
+
+export fn left_state(value str, refused bool) -> Ticket[str] =>
+    if refused { LeftRefused(value) } else { LeftFinished(value) }
+
+export fn left_direct(value str, refused bool) -> LeftSnapshot[str] =>
+    { attempt: 1, ticket: left_state(value, refused) }
+
+export fn left_result(value str, refused bool) -> Result[LeftSnapshot[str], str] =>
+    Ok(left_direct(value, refused))

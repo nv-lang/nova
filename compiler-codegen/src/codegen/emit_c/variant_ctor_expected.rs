@@ -230,3 +230,37 @@ impl CEmitter {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::CEmitter;
+
+    #[test]
+    fn d478_refusal_assignment_calls_the_specialized_constructor() {
+        crate::testing::on_compiler_stack(|| {
+            let source = include_str!("../../../../spec_tests/conformance/standalone/d478_generic_ctor_symbol.nv");
+            let mut module = crate::parser::parse(source).expect("parse the constructor fixture");
+            crate::number_exprs::number_exprs(&mut module);
+            let env = crate::types::check_module(&module).expect("check the constructor fixture");
+            crate::types::annotate_map_literals(&mut module, &env);
+            crate::desugar::desugar_module(&mut module);
+            crate::types::infer_effects(&mut module);
+            crate::callnorm::normalize_module(&mut module, &env.resolved_callees);
+            crate::number_exprs::number_unset_exprs(&mut module);
+
+            let mut emitter = CEmitter::new();
+            emitter.set_resolved_callees(&env.resolved_callees);
+            emitter.set_resolved_types(&env.resolved_types);
+            emitter.set_resolved_variant_ctors(&env.resolved_variant_ctors);
+            let (c, _) = emitter.emit_module(&module).expect("generate native C");
+            assert!(
+                c.contains("state = nova_make_Nova_BatchState____nova_str_RefusedBeforeSend("),
+                "the assignment must call the BatchState[str] constructor"
+            );
+            assert!(
+                !c.contains("state = nova_make_BatchState_RefusedBeforeSend("),
+                "the assignment may not use the erased template constructor"
+            );
+        });
+    }
+}

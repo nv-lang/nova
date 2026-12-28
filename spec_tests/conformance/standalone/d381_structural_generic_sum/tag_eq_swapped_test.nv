@@ -1,0 +1,39 @@
+// EXPECT_STDOUT generic tags ok
+module d381_structural_generic_sum.tag_eq_swapped_test
+
+import right.{right_state, right_direct, right_result}
+import left.{left_state, left_direct, left_result}
+
+fn main() Io -> () {
+    assert(left_state("accepted", false) == left_state("accepted", false))
+    assert(left_state("accepted", true) == left_state("accepted", true))
+    assert(left_state("accepted", false) != left_state("different", false))
+    assert(left_state("accepted", true) != left_state("different", true))
+    assert(left_state("accepted", false) != left_state("accepted", true))
+    assert(left_direct("accepted", false) == left_direct("accepted", false))
+    assert(left_direct("accepted", true) == left_direct("accepted", true))
+    assert(left_direct("accepted", false) != left_direct("different", false))
+    assert(left_direct("accepted", true) != left_direct("different", true))
+    assert(left_direct("accepted", false) != left_direct("accepted", true))
+    assert(left_result("accepted", false) == left_result("accepted", false))
+    assert(left_result("accepted", true) == left_result("accepted", true))
+    assert(left_result("accepted", false) != left_result("different", false))
+    assert(left_result("accepted", true) != left_result("different", true))
+    assert(left_result("accepted", false) != left_result("accepted", true))
+    assert(right_state(7, false) == right_state(7, false))
+    assert(right_state(7, true) == right_state(7, true))
+    assert(right_state(7, false) != right_state(11, false))
+    assert(right_state(7, true) != right_state(11, true))
+    assert(right_state(7, false) != right_state(7, true))
+    assert(right_direct(7, false) == right_direct(7, false))
+    assert(right_direct(7, true) == right_direct(7, true))
+    assert(right_direct(7, false) != right_direct(11, false))
+    assert(right_direct(7, true) != right_direct(11, true))
+    assert(right_direct(7, false) != right_direct(7, true))
+    assert(right_result(7, false) == right_result(7, false))
+    assert(right_result(7, true) == right_result(7, true))
+    assert(right_result(7, false) != right_result(11, false))
+    assert(right_result(7, true) != right_result(11, true))
+    assert(right_result(7, false) != right_result(7, true))
+    println("generic tags ok")
+}

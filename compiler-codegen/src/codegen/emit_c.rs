@@ -4889,24 +4889,22 @@ impl CEmitter {
         s.strip_prefix("Nova_").unwrap_or(s)
     }
 
-    /// Item 48 (user_type_vs_driver_variant): does the SCRUTINEE's own sum
-    /// type declare a record variant named `variant`? A bare record-variant
-    /// pattern (`Row { values }`) beside a plain RECORD of the same name (the
-    /// machines' `Row`) used to be decided by `record_schemas` alone -- the
-    /// unrelated record turned the arm into a plain-record read (no tag
-    /// check, fields read off the sum struct, `nova_int` binders). The
-    /// scrutinee decides first (the №279 discipline); a record scrutinee
-    /// never matches here, so plain-record patterns are unaffected.
-    fn value_sum_tag_owner(&self, c_type: &str, fallback: &str) -> String {
-        if let Some(short) = c_type.trim_end_matches('*').trim().strip_prefix("NovaValue_") {
-            let symbols = format!("Nova_{short}");
-            if self.generic_type_instance_info.borrow().contains_key(&symbols) {
-                return symbols;
-            }
+    /// The tag enum of an instantiated sum uses the instance's symbol
+    /// identity (including its module-qualified base), for either placement.
+    /// A nominal sum retains the owner supplied by its declaration.
+    fn sum_tag_owner(&self, c_type: &str, fallback: &str) -> String {
+        let c_type = c_type.trim_end_matches('*').trim();
+        let symbol = c_type.strip_prefix("NovaValue_")
+            .map_or_else(|| std::borrow::Cow::Borrowed(c_type),
+                |short| std::borrow::Cow::Owned(format!("Nova_{short}")));
+        if self.generic_type_instance_info.borrow().contains_key(symbol.as_ref()) {
+            symbol.into_owned()
+        } else {
+            fallback.to_string()
         }
-        fallback.to_string()
     }
 
+    /// Does the scrutinee's own sum declare a record variant of this name?
     fn scr_sum_has_record_variant(&self, scr_ty: &str, variant: &str) -> bool {
         let base = scr_ty.trim_end_matches('*').trim();
         let stripped = Self::debt_strip_nova_prefix(base).trim();
@@ -24756,6 +24754,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 return format!("((void)({}), (void)({}), 1)", l, r);
             }
             let accessor = if cty.ends_with('*') { "->" } else { "." };
+            let tag_owner = self.sum_tag_owner(cty, type_name);
             let mut field_conds: Vec<String> = Vec::new();
             // [M-codegen-emission-nondeterminism] fix (2026-07-20): `variants` is a
             // `HashMap<String, Vec<String>>` (legacy `sum_schemas` value) — Rust's
@@ -24799,7 +24798,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 field_conds.push(format!(
                     "(({l}){accessor}tag != NOVA_TAG_{ty}_{v} || ({fields}))",
                     l = l,
-                    ty = type_name,
+                    ty = tag_owner,
                     v = var_name,
                     fields = var_fields.join(" && ")
                 ));
@@ -24873,6 +24872,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         {
             let full_c = cty.trim_end_matches('*');
             if let Some(recon) = self.reconstruct_mono_sum_schema(full_c) {
+                let tag_owner = self.sum_tag_owner(cty, full_c);
                 let mut field_conds: Vec<String> = Vec::new();
                 for (var_name, field_types) in &recon {
                     if field_types.is_empty() {
@@ -24890,7 +24890,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     field_conds.push(format!(
                         "(({l})->tag != NOVA_TAG_{ty}_{v} || ({fields}))",
                         l = l,
-                        ty = full_c,
+                        ty = tag_owner,
                         v = var_name,
                         fields = var_fields.join(" && ")
                     ));
@@ -41777,7 +41777,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     "->"
                 };
                 Ok(format!("(({}){}tag == NOVA_TAG_{}_{})",
-                    inner_c, accessor, self.value_sum_tag_owner(&inner_ty, &sum_type), variant_name))
+                    inner_c, accessor, self.sum_tag_owner(&inner_ty, &sum_type), variant_name))
             }
 
             ExprKind::Coalesce(left, right) => {
@@ -58282,7 +58282,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let tag = if is_opt || is_opt_ptr {
                     format!("NOVA_TAG_Option_{}", variant_name)
                 } else {
-                    format!("NOVA_TAG_{}_{}", self.value_sum_tag_owner(&scr_ty, &type_name), variant_name)
+                    format!("NOVA_TAG_{}_{}", self.sum_tag_owner(&scr_ty, &type_name), variant_name)
                 };
                 let is_value_sum = !is_opt_ptr
                     && self.a4_is_value_sum_scrutinee(&type_name, &scr_ty);
@@ -58616,7 +58616,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                     };
                     let acc = if self.a4_is_value_sum_scrutinee(&sum_type_name, &scr_ty) { "." } else { "->" };
-                    let tag_owner = self.value_sum_tag_owner(&scr_ty, &sum_type_name);
+                    let tag_owner = self.sum_tag_owner(&scr_ty, &sum_type_name);
                     let mut conds = vec![format!("({scr}{acc}tag == NOVA_TAG_{tag_owner}_{variant_name})")];
                     for field in fields {
                         if let Some(Pattern::Literal(lit, _)) = &field.pattern {

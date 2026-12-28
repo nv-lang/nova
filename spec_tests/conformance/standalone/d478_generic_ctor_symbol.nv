@@ -1,0 +1,20 @@
+// EXPECT_EXIT_CODE 0
+module standalone.d478_generic_ctor_symbol
+
+type Proof { epoch int }
+type BatchState[T] enum Pending | Finished(T) | RefusedBeforeSend(Proof)
+type Snapshot[T] { state BatchState[T] }
+
+fn observe() -> Snapshot[str] {
+    mut state BatchState[str] = Pending
+    state = RefusedBeforeSend(Proof { epoch: 19 })
+    { state }
+}
+
+fn main() -> () {
+    ro snapshot = observe()
+    match snapshot.state {
+        RefusedBeforeSend(proof) => assert(proof.epoch == 19)
+        _ => assert(false)
+    }
+}
