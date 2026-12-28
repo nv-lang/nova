@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: D22 contextual closure typing and D38 explicit specialization.
+// Role: exercise specialized method callbacks through C emission.
+// Used by: the novac pipeline tests.
+// Guarded by: check-novac-module-tests.
+module novac.pipeline
+
+fn p06_closure_source(callback str) -> str {
+    "type P06Sink value { mut count int }\n\
+fn P06Sink mut @install[T](handler fn(T) -> (T, int)) -> int {\n\
+ @count += 1\n\
+ @count\n\
+}\n\
+fn main() {\n\
+ mut sink = P06Sink { count: 0 }\n\
+ ro offset = 41\n\
+ println(sink.install[int](${callback}))\n\
+}"
+}
+
+test "P06 D38 emits the specialized parameter and captured value in C" {
+    ro src = p06_closure_source("fn(item int) -> (int, int) => (item, offset)")
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(ds.len() == 0, messages(ds))
+    assert(c.contains("novac_lambda_") && c.contains("_body(void* _env_ptr, nova_int item)"), c)
+    assert(c.contains("_novac_cap->offset"), c)
+}
+
+test "P06 D38 refuses a different callback signature before C emission" {
+    ro src = p06_closure_source("fn(item bool) -> (bool, int) => (item, offset)")
+    ro (ds, c) = compile_to_c(src, std_decls())
+    assert(messages(ds).contains("the declared closure signature differs from the expected function type"), messages(ds))
+    assert(c == "", "a mismatched callback signature must prevent C emission")
+}

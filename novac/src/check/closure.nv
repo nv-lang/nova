@@ -361,6 +361,14 @@ fn Checker mut @type_closure_arg(c Node, row FnRow, at int, recv_t TyId, pre []T
         }
         bindings.push(b)
     }
+    // A fully bound signature uses the interner's structural substitution,
+    // including tuple, pointer and function results. Only unresolved results
+    // need the symbolic expectation used by the inference path below.
+    ro signature = @ctx.tys.subst(p, bindings)
+    if is_ty(signature) && @ctx.tys.is_concrete(signature) {
+        @type_closure_lit(c, signature)
+        return
+    }
     ro arity = @ctx.tys.arg_count(p) - 1
     // The parameter types, receiver-substituted: total for them, they mention
     // only receiver slots. A parameter that still names an unbound slot has no
