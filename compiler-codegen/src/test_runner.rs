@@ -6635,6 +6635,44 @@ mod tests {
         assert!(result.is_ok(), "P3-B vtable dispatch: codegen должен успешно скомпилировать, но: {:?}", result.err());
     }
 
+    #[test]
+    fn d134_generic_symbols_are_stable_across_imports() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let fixtures = repo.join("spec_tests/conformance/standalone/r2820_symbols");
+        let stdlib = crate::manifest::resolve_std_path(repo);
+        let scratch = std::env::temp_dir().join(format!("nova_d134_symbols_{}", std::process::id()));
+        for case in ["forward", "reverse", "left_only"] {
+            let path = fixtures.join(format!("{case}.nv"));
+            let source = std::fs::read_to_string(&path).unwrap();
+            let out = scratch.join(case);
+            std::fs::create_dir_all(&out).unwrap();
+            let (_, _, _, artifact) = codegen_to_c(
+                &path, &source, None, ast::ContractsMode::Checked, repo, &stdlib, &out, true,
+            ).unwrap_or_else(|error| panic!("{case}: {error}"));
+            let c = generated_c_text(&artifact, &out);
+            let symbols: std::collections::BTreeSet<_> = c.lines()
+                .filter(|line| line.ends_with(" {"))
+                .filter_map(|line| line.split_once('(')?.0.split_whitespace().last())
+                .filter(|name| name.starts_with("nova_fn_13r2820_symbols"))
+                .collect();
+            let mut expected = std::collections::BTreeSet::from([
+                "nova_fn_13r2820_symbols4left6render____nova_int",
+                "nova_fn_13r2820_symbols4left6choose__ov0____nova_int",
+                "nova_fn_13r2820_symbols4left6choose__ov0____nova_str",
+                "nova_fn_13r2820_symbols4left6choose__ov1____nova_int",
+                "nova_fn_13r2820_symbols4left6choose__ov1____nova_str",
+            ]);
+            if case != "left_only" {
+                expected.extend([
+                    "nova_fn_13r2820_symbols5right6render____nova_int",
+                    "nova_fn_13r2820_symbols5right6choose____nova_int",
+                ]);
+            }
+            assert_eq!(symbols, expected, "{case}");
+        }
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+
     // D488 (registry 221.1 №2178): the stack slot under the descriptor of
     // `str.bytes()` is lent ONLY against the declaration the call provably
     // goes to. Checked on the C itself -- a run can read a stale slot and

@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module r2820_symbols.right
+
+export fn render[T](value T) -> str => "right/${value}"
+export fn choose[T](value T) -> str => "right-choice/${value}"

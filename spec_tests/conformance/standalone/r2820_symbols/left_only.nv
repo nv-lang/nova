@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT left/10
+// EXPECT_STDOUT one/10
+// EXPECT_STDOUT two/10/20
+// EXPECT_STDOUT one/a
+// EXPECT_STDOUT two/a/b
+module r2820_symbols.left_only
+
+import ./left.{render as render_left, choose as choose_left}
+
+fn main() Io -> () {
+    println(render_left[int](10))
+    println(choose_left[int](10))
+    println(choose_left[int](10, 20))
+    println(choose_left[str]("a"))
+    println(choose_left[str]("a", "b"))
+}

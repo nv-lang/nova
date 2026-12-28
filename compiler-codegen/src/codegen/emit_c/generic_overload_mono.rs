@@ -10,9 +10,8 @@
 //! The same three rules as #1097 (`decl_module_symbol.rs`), keyed by the
 //! declaration's span: every generic declaration of a name is kept
 //! (`note_generic_free_fn`); a call takes the declaration the checker resolved
-//! it to (`resolved_callees`, `mono_fn_decl_for_call`); and a name with two or
-//! more generic declarations gives each one its own symbol base
-//! (`mono_fn_base_c_name`), so `pick#0[int]` and `pick#1[int]` never share a
+//! it to (`resolved_callees`, `mono_fn_decl_for_call`); and generic overloads
+//! sharing a C base each get their own symbol (`mono_fn_base_c_name`), so `pick#0[int]` and `pick#1[int]` never share a
 //! C symbol. The worklist drain then takes the declaration registered for the
 //! INSTANCE (`mono_fn_decl_for_instance`), not the one registered for the
 //! name. A name with one generic declaration is byte-identical to before.
@@ -40,11 +39,6 @@ impl CEmitter {
         if !decls.iter().any(|d| d.span == f.span) {
             decls.push(f.clone());
         }
-    }
-
-    /// The generic declarations of `name` when there are two or more of them.
-    fn generic_overload_set(&self, name: &str) -> Option<&[FnDecl]> {
-        self.generic_overloads.by_name.get(name).filter(|d| d.len() > 1).map(|d| d.as_slice())
     }
 
     /// Item 49 (canopus spike `fn_name_two_modules`, task 144): true when the
@@ -85,21 +79,31 @@ impl CEmitter {
         }
     }
 
-    /// Symbol base of the monomorphs of generic declaration `f`. One generic
-    /// declaration of the name: the by-name base, as before. Several: each
-    /// declaration's own base (`decl_base_c_name`, #1097) plus its position
-    /// among the name's generic declarations, so two overloads instantiated at
-    /// the same type arguments stay two C functions.
-    pub(super) fn mono_fn_base_c_name(&self, f: &FnDecl) -> String {
-        let base = self.file_priv_fn_c_names
+    fn generic_decl_base(&self, f: &FnDecl) -> String {
+        self.file_priv_fn_c_names
             .get(&(f.span.file_id, f.name.clone()))
             .cloned()
-            .unwrap_or_else(|| self.decl_base_c_name(f));
-        match self.generic_overload_set(&f.name) {
-            Some(decls) => {
-                let idx = decls.iter().position(|d| d.span == f.span).unwrap_or(0);
-                format!("{base}__ov{idx}")
-            }
+            .unwrap_or_else(|| self.decl_base_c_name(f))
+    }
+
+    /// D134: only declarations sharing the same C base need an overload
+    /// suffix. Sort those declarations by source location within the module.
+    pub(super) fn mono_fn_base_c_name(&self, f: &FnDecl) -> String {
+        let base = self.generic_decl_base(f);
+        let Some(decls) = self.generic_overloads.by_name.get(&f.name) else { return base; };
+        let mut overloads: Vec<_> = decls.iter()
+            .filter(|decl| self.generic_decl_base(decl) == base)
+            .collect();
+        if overloads.len() < 2 {
+            return base;
+        }
+        overloads.sort_by_key(|decl| (
+            self.peer_paths_by_id.get(&decl.span.file_id),
+            decl.span.start,
+            decl.span.end,
+        ));
+        match overloads.iter().position(|decl| decl.span == f.span) {
+            Some(index) => format!("{base}__ov{index}"),
             None => base,
         }
     }
