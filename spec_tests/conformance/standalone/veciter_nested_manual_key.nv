@@ -1,0 +1,32 @@
+// EXPECT_STDOUT heap keys: map and set
+module spec_tests.conformance.standalone.veciter_nested_manual_key
+
+import std.collections.hash_map.{HashMap}
+import std.collections.set.{Set}
+
+type Key { name str, number int }
+
+// Force collisions so lookup has to compare the values of distinct heap keys.
+fn Key @hash() -> u64 => 1
+fn Key @equal(other Key) -> bool => @name == other.name && @number == other.number
+
+fn main() Io -> () {
+    ro a = Key { name: "one", number: 1 }
+    ro b = Key { name: "one", number: 1 }
+    ro c = Key { name: "two", number: 2 }
+    mut values = HashMap[Key, str].new()
+    values.insert(a, "va")
+    values.insert(c, "vc")
+    assert(values.contains(b))
+    assert(values.remove(b).unwrap() == "va")
+    assert(!values.contains(a))
+    assert(values.get(c).unwrap() == "vc")
+    mut keys = Set[Key].new()
+    assert(keys.insert(a))
+    assert(!keys.insert(b))
+    assert(keys.insert(c))
+    assert(keys.remove(b))
+    assert(!keys.contains(a))
+    assert(keys.contains(c))
+    println("heap keys: map and set")
+}
