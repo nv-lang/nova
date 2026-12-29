@@ -3994,15 +3994,6 @@ impl CEmitter {
         Ok(())
     }
 
-    #[cfg(test)]
-    fn try_infer_expr_c_type(&self, expr: &Expr) -> Result<String, crate::diag::Diagnostic> {
-        let ty = self.infer_expr_c_type(expr);
-        match self.inference_diagnostic.take() {
-            Some(diagnostic) => Err(diagnostic),
-            None => Ok(ty),
-        }
-    }
-
     /// Plan 14 std-fix: выключает SRC-комментарии но оставляет source для
     /// line:col в codegen-ошибках. Вызывается main.rs когда `--annotate-source`
     /// не передан.
@@ -71425,14 +71416,14 @@ fn take_vr_typedefs_held_by_value(
 
 #[cfg(test)]
 mod unresolved_overload_regression {
-    use super::{CEmitter, FnBody, Item};
+    use super::{Block, CEmitter, EmissionError, FnBody, Item, LetDecl, Pattern, Span, Stmt};
 
     #[test]
     fn refuses_same_arity_returns_without_a_checked_target() {
         crate::testing::on_compiler_stack(|| {
-            let module = crate::parser::parse("fn probe() => pick(true)\n")
+            let mut module = crate::parser::parse("fn probe() => pick(true)\n")
                 .expect("parse the call handed to the emitter");
-            let Some(Item::Fn(probe)) = module.items.iter().next() else {
+            let Some(Item::Fn(probe)) = module.items.first_mut() else {
                 panic!("expected the probe function");
             };
             let FnBody::Expr(call) = &probe.body else {
@@ -71447,16 +71438,43 @@ mod unresolved_overload_regression {
             );
             emitter.user_fn_sigs.insert("pick".into(), (vec!["nova_str".into()], "nova_bool".into()));
             let mut call = call.clone();
-            assert_eq!(call.span, super::Span::new(14, 24));
+            assert_eq!(call.span, Span::new(14, 24));
             call.span.file_id = 7;
+            let span = call.span;
+            // Put the original expression in an inferred binding so module
+            // emission needs its C type before it can lower the call.
+            probe.body = FnBody::Block(Block {
+                stmts: vec![Stmt::Let(LetDecl {
+                    mutable: false,
+                    pattern: Pattern::Ident {
+                        name: "_result".into(),
+                        span,
+                        is_mut: false,
+                        is_consume: false,
+                    },
+                    ty: None,
+                    value: call,
+                    span,
+                    thread_storage: None,
+                    is_ghost: false,
+                    consume: false,
+                })],
+                trailing: None,
+                span,
+                placement: None,
+                is_unsafe: false,
+            });
 
-            let result = emitter.try_infer_expr_c_type(&call);
-            let error = result.expect_err("the unresolved overload must return a diagnostic");
+            let error = emitter.emit_module_diagnostic(&module)
+                .expect_err("the unresolved overload must stop module emission");
+            let EmissionError::Diagnostic(error) = error else {
+                panic!("expected a structured diagnostic, got {error}");
+            };
             assert_eq!(
                 error.message,
                 "[E_CODEGEN_TYPE_UNKNOWN] call `pick`: 2 same-name free fns of arity 1 differ in return type and the checker resolved none; the result type is not guessed by name (#1390)"
             );
-            assert_eq!(error.span, super::Span::with_file(14, 24, 7));
+            assert_eq!(error.span, Span::with_file(14, 24, 7));
         });
     }
 }
