@@ -1035,3 +1035,10 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 - [x] HTTP v0.5.2 опубликован на GitHub, GitVerse и SourceCraft. Везде main и разыменованный тег указывают на 7f268fc3, объект тега 9fbcc19b. Начато обновление 13 lock-файлов Polaris.
 - [x] Полный Windows strict Release с jobs=1 и с исходными jobs=2 прошёл 7/7. На Selectel 10/10 прямых запусков transport с результатом 23/23. На Windows параллельно со сборками прошли 7/10, после их завершения 10/10 по 23/23 тем же бинарником. В двух отказах сервер принял соединение через 187 и 954 мс при бюджете 100 мс, третий затронул HTTPS и chunked. Риск под нагрузкой сохраняется. Лимиты и тесты не менялись.
 - [x] b8a2dbbd3 ограничивает паузу опроса остатком бюджета. Windows 5/5, Selectel 7/7 тестов процессов и 2/2 CLI. Windows Release №2161 в single и multi TU прошла за 655 и 475 мс. Пробы 50 мс дали TIMEOUT с run_ms 470 и 392 вместе с расходами на остановку. Полный Windows Release старого 5db229992 завершился с 4201 PASS, 2 FAIL и 421 SKIP.
+
+### Polaris 0.4.0 на HTTP 0.5.2
+
+- [x] В be7a0e7f обновлены 13 отслеживаемых lock-файлов через nova update с чистым кешем. Сравнение каждого файла с 7fd8de96b подтвердило смену только HTTP. CI закреплён на 759c38dc2. Новые ветки пакетов и теги Oracle не требуются для локальной проверки §8.
+- [x] Windows на коде 759c38dc2, адресные Dev и Release Full LTO дали по 5/5. В обоих профилях прошли cancel_worker_slot_reuse, handler_tls_after_migration, №2161, p452_arena_slot_reuse_stress_slow и park_predicates_complete.
+- [x] В 5c747ba44 обновлены примечания к выпуску по именам эффектов и таймаутам. Штатная функция notes_for проверила текст и ссылки.
+- [ ] Идут GitHub pkg-gate 52505832615, приёмка Polaris на Windows и Selectel и проверка остальных пакетов на общем SHA. Публикация Polaris и обновление примеров Oracle остаются впереди.
