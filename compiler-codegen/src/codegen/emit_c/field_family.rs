@@ -47,7 +47,7 @@ impl CEmitter {
     }
 
     /// Reuse the layout specialization, including its order and serde options.
-    /// A missing concrete receiver must never serialize as an empty record.
+    /// Missing or mismatched receiver specializations return Err before field emission.
     pub(super) fn family_serializer(
         &mut self, method: &FnDecl, recv_c: &str,
     ) -> Result<Option<FnDecl>, String> {

@@ -3005,7 +3005,7 @@ impl Expr {
     }
 
     /// Without a following call, a single written type argument can be parsed
-    /// as an index. The caller must resolve the base before treating it as generic.
+    /// as an index. This returns a syntactic candidate. The checker resolves the base through named_function_decl and codegen looks up mono_fn_decl_for_call.
     pub(crate) fn written_specialization(&self) -> Option<(&Expr, Vec<TypeRef>)> {
         match &self.kind {
             ExprKind::TurboFish { base, type_args } => Some((base, type_args.clone())),
