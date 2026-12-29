@@ -255,6 +255,12 @@ the first version to one level of bounds and fully resolved result types.
 A type cannot implement `Next[T]` for two different arguments
 (`E_DUPLICATE_PROTOCOL_IMPL`).
 
+Two modules may select different blanket declarations for the same
+receiver and method name. For example, each module may see its own
+`Widget.render()` through a different protocol. Each call uses the body
+selected in its scope. Importing the same declaration through another
+path preserves its identity (D355 §3).
+
 ## Package dependencies
 
 When importing a module from another package, declare that package

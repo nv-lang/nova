@@ -549,6 +549,13 @@ A parameter of type `U` can also infer `U` directly from its argument.
 Each distinct pair of types gets its own specialization. Repeating the
 same pair reuses it.
 
+For a blanket method, the specialization key includes the concrete receiver,
+the selected declaration and the additional type arguments (D355 §3).
+The declaring module within its package, receiver type, protocol and method
+signature including the name identify the declaration. With the same selection
+and substitution, changing comments, LF versus CRLF or import order preserves
+the C symbol across declarations, definitions and calls.
+
 A method type parameter can have its own bounds. If the arguments do not
 determine `U`, supply it explicitly, as in `w.count[str]()` for a method
 returning `Option[U]`. An explicit type must agree with the arguments.
