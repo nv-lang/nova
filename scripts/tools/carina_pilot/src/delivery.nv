@@ -122,6 +122,13 @@ fn delivery_submit(action str, pilot str) Fs Os Io -> int {
         if !source("${root}/focus.decision").split("\n").collect().contains("next\tDeferred") ||
             source("${root}/focus.required") == "" { return 2 }
     }
+    ro handoff = env("PILOT_ALULA_HANDOFF") ?? ""
+    ro cli = env("PILOT_EXECUTOR_CLI") ?? ""
+    ro bb = delivery_bb()
+    if bb == "" || !delivery_executable(if handoff != "" { handoff } else { cli }) {
+        delivery_error("Pilot: delivery transport unavailable before reservation", log: log)
+        return 2
+    }
     // Exclusive reservation precedes every submission, including the first one.
     if !delivery_make_dir(send) ||
         !delivery_exclusive("${send}/target", "${root}\n".bytes(), true) ||
@@ -129,15 +136,11 @@ fn delivery_submit(action str, pilot str) Fs Os Io -> int {
     ro body = delivery_prompt(env("mode") ?? "", previous, delivery_chomp(source("${root}/focus.message")), root,
         env("here") ?? "", home, thread, env("project") ?? "", pilot)
     if !delivery_freeze(session, key, thread, root, body.bytes()) { return 1 }
-    ro handoff = env("PILOT_ALULA_HANDOFF") ?? ""
     mut code = 1
-    ro cli = env("PILOT_EXECUTOR_CLI") ?? ""
     if cli != "" && handoff == "" {
         code = executor_tell(pilot_home(pilot), cli, send, thread, body)
     } else if handoff != "" {
-        ro bb = delivery_bb()
-        if bb != "" && delivery_executable(handoff) &&
-            create_dir_all(delivery_path("${session}/alula-claims")).is_ok() &&
+        if create_dir_all(delivery_path("${session}/alula-claims")).is_ok() &&
             create_dir_all(delivery_path("${session}/alula-delivery")).is_ok() {
             code = delivery_exec(Command.new(handoff).args(["deliver", session, key, thread, bb]))
         }
@@ -195,9 +198,10 @@ fn delivery_cli(a []str) Fs Os Io -> int {
             ro cli = executor_select(here)
             validate(one_line("${batch}/focus.owner") == worker_env("BB_THREAD_ID"),"lane owner")
             ro base = one_line("${batch}/base")
+            pilot_env("PILOT_QUEUE","")
             ro store = "${batch}/watch.executor"
             validate(present(store,directory: true) || delivery_make_dir(store),"lane storage")
-            ro pin = "${pilot_digest(a[0])}-${worker_env("PILOT_EXECUTOR_DIGEST")}"
+            ro pin = executor_pair(a[0])
             validate(handoff_pin("${store}/executor.pin",pin) && Fs.fsync_dir(store.bytes()) == 0,"original lane executor required")
             // A publisher may arrive after the previous run has finished.
             // Only CarinaSeries and the locked claim may authorize dispatch.
@@ -205,10 +209,16 @@ fn delivery_cli(a []str) Fs Os Io -> int {
                 !worker_exists("${batch}/accepted") && pilot_git(["rev-parse","HEAD"]) == base {
                 if pilot_field(pilot_optional("${batch}/run/decision"),"next") != "" {
                     ro rc = independent_drain(a[0],batch,watching: true)
-                    if rc != 0 { return rc }
+                    if rc != 0 {
+                        pilot_log_file("${batch}/operator.log","Наблюдение за очередью прервано, код ${rc}. Сверьте журнал выдачи перед продолжением.")
+                        return rc
+                    }
                 }
                 if worker_exists("${batch}/watch.stop") { return 0 }
-                if executor_wait(here,store,cli) != 0 { return 2 }
+                if executor_wait(here,store,cli) != 0 {
+                    pilot_log_file("${batch}/operator.log","Таймер Алулы не подтверждён. Сохранено состояние ${store}/poll.")
+                    return 2
+                }
             }
             0
         }

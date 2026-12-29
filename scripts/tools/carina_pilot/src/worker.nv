@@ -87,12 +87,21 @@ fn worker_bb_title(w PilotWorker, role str, attempt int) Fs Os Io -> str {
     "${topic} · ${label} ${attempt}"
 }
 
+fn worker_provider() Os Io -> str =>
+    if executor_profile_key() == "" { "acp-codex-davidanderson-selectel" } else { "acp-zcode-mikkovirtanen" }
+
+fn worker_model(w PilotWorker) Os Io -> str =>
+    if executor_profile_key() == "" { w.model } else { "account:zai-individual-coding-plan\\GLM-5.4" }
+
+fn worker_effort(w PilotWorker) Os Io -> str =>
+    if executor_profile_key() == "" { w.effort } else { "low" }
+
 fn worker_submit(w PilotWorker, role str, tree str, visible_attempt int = 0) Fs Os Io -> str {
     validate(w.model != "" && w.effort != "", "worker model and effort")
     ro attempt = if visible_attempt > 0 { visible_attempt } else { w.attempt }
     ro argv = []str.of("thread", "spawn", "--project", worker_env("PILOT_PROJECT"),
         "--machine", "selectel", "--environment", tree, "--parent-self", "--parent-notifications", "stuck",
-        "--provider", "acp-codex-davidanderson-selectel", "--model", w.model, "--reasoning-level", w.effort,
+        "--provider", worker_provider(), "--model", worker_model(w), "--reasoning-level", worker_effort(w),
         "--title", worker_bb_title(w, role, attempt), "--prompt-file", "${w.dir}/${role}.prompt", "--json")
     ro cli = env("PILOT_EXECUTOR_CLI") ?? ""
     ro out = pilot_agent(w, role, argv, cli)
@@ -101,7 +110,7 @@ fn worker_submit(w PilotWorker, role str, tree str, visible_attempt int = 0) Fs 
     ro id = pilot_get(pilot_json(out.body), "id").str() ?? ""
     validate(pilot_valid_id(id, "thr_"), "spawned thread id")
     put_line("${w.dir}/${role}.id", id)
-    worker_logging(w, "[${w.wave}/${w.slot} · ${attempt}] ${role} ${id}: ${worker_title(w)} [${w.model} ${w.effort}]")
+    worker_logging(w, "[${w.wave}/${w.slot} · ${attempt}] ${role} ${id}: ${worker_title(w)} [${worker_model(w)} ${worker_effort(w)}]")
     id
 }
 
@@ -129,8 +138,8 @@ fn worker_receive(w PilotWorker, role str) Fs Os Io -> () {
     validate(pilot_get(thread, "id").str() == Some(id) && pilot_get(thread, "status").str() == Some("idle") &&
         healthy && pilot_get(thread, "queuedMessageCount").int() == Some(0) &&
         pilot_get(pilot_get(show, "environment"), "path").str() == Some(worker_tree(w, role)) &&
-        pilot_get(thread, "providerId").str() == Some("acp-codex-davidanderson-selectel") &&
-        pilot_get(options, "model").str() == Some(w.model) && pilot_get(options, "reasoningLevel").str() == Some(w.effort),
+        pilot_get(thread, "providerId").str() == Some(worker_provider()) &&
+        pilot_get(options, "model").str() == Some(worker_model(w)) && pilot_get(options, "reasoningLevel").str() == Some(worker_effort(w)),
         "thread evidence for ${role}")
     put_line("${w.dir}/${role}.verified", "true")
     ro output = pilot_json(pilot_bb(w.binary, w.dir, "output", [id, "--json"]))

@@ -56,6 +56,10 @@ for code in 0 7 255 truncate; do
     verify 2
     test ! -e "$dir/.alula/$(head -1 "$dir/executor.pin")"
     mv "$dir/held" "$dir/.alula"
+    mv "$dir/executor.pin" "$dir/preserved.pin"
+    verify 2
+    test ! -e "$dir/executor.pin"
+    mv "$dir/preserved.pin" "$dir/executor.pin"
     for field in tree grant.json input.json executor.pin executor.toml machine.md registry.md output; do
         cp "$dir/$field" original
         printf x >> "$dir/$field"

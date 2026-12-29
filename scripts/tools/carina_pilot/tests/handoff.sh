@@ -42,6 +42,10 @@ git -C "$PWD" commit -qs -F message --only -- fixture
 export scenario=handoff PILOT_MODE=continuous
 : >requests
 : >polls
+if PILOT_ALULA_HANDOFF="$PWD/missing" timeout 25 bash -c 'observe "$@"' _ thr_test "$PWD" >preflight.log 2>&1; then exit 1; fi
+test ! -s requests
+test ! -e "$(cat thr_test.series)/send-first"
+grep -q 'transport unavailable before reservation' "$(cat thr_test.series)/delivery.err" preflight.log
 rc=0
 timeout 30 bash -c 'observe "$@"' _ thr_test "$PWD" >delivery.log 2>&1 || rc=$?
 test "$rc" = 1

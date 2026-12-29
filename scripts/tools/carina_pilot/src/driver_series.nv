@@ -106,8 +106,7 @@ fn pilot_start(a []str) Fs Os Io -> int {
     validate(pilot_valid_id(owner,"thr_"), "PILOT_THREAD")
     ro here = pilot_home(a[0])
     executor_select(here)
-    ro digest = worker_env("PILOT_EXECUTOR_DIGEST")
-    pilot_env("PILOT_SERIES_EXECUTOR", "${pilot_digest(a[0])}-${digest}")
+    pilot_env("PILOT_SERIES_EXECUTOR", executor_pair("${here}/target/pilot"))
     ro user = env("HOME") ?? ""
     validate(user.starts_with("/"), "HOME")
     ro search = env("PATH") ?? ""
@@ -136,6 +135,9 @@ fn pilot_observe(a []str) Fs Os Io -> int {
     ro binary = if a.len() == 5 { a[4] } else { a[0] }
     ro here = pilot_home(binary)
     executor_select(here)
+    ro pair = executor_pair(binary)
+    validate((env("PILOT_SERIES_EXECUTOR") ?? pair) == pair, "series executor changed")
+    pilot_env("PILOT_SERIES_EXECUTOR", pair)
     ro mode = env("PILOT_MODE") ?? "continuous"
     validate(mode == "continuous" || mode == "once", "PILOT_MODE")
     ro ptr = "${home}/${owner}.series"

@@ -56,6 +56,8 @@ fn storage_input(mut host Host, a []str) Fs Os Io -> () {
         if Some(pin) = env("PILOT_SERIES_EXECUTOR") {
             validate(present("${saved}/executor.pin") && one_line("${saved}/executor.pin") == pin,
                 "Pilot: resume this series with its original executor")
+        } else {
+            validate(!present("${saved}/executor.pin"), "Pilot: resume this series with its original executor")
         }
         validate(one_line("${saved}/repository") == repo && one_line("${saved}/owner") == owner,
             "Pilot: сохранённая серия из другого дерева или потока")

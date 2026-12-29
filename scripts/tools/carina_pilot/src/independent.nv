@@ -195,19 +195,17 @@ fn independent_run(pilot str, batch str, key str, watching bool = false) Fs Os I
     pilot_env("BB_THREAD_ID",one_line("${dir}/focus.owner"))
     pilot_env("PILOT_INDEPENDENT",key)
     ro repo = pilot_git(["rev-parse","--show-toplevel"])
-    ro result = if watching {
-        pilot_env("PILOT_BIN",pilot)
-        pilot_env("PILOT_ROOT",dir)
-        pilot_env("PILOT_REPO",repo)
-        pilot_env("PILOT_BASE",one_line("${dir}/base"))
-        match executor_check(cli,repo,[pilot,"--cycle","${dir}/plan","${dir}/run"],"${dir}/dispatch",stage: true) {
-            Some(out) => out
-            None => {
-                pilot_log_file(log,"Нет подтверждения исполнителя для ${dir}/dispatch. Бронь сохранена.")
-                return 2
-            }
+    pilot_env("PILOT_BIN",pilot)
+    pilot_env("PILOT_ROOT",dir)
+    pilot_env("PILOT_REPO",repo)
+    pilot_env("PILOT_BASE",one_line("${dir}/base"))
+    ro result = match executor_check(cli,repo,[pilot,"--cycle","${dir}/plan","${dir}/run"],"${dir}/dispatch",stage: true) {
+        Some(out) => out
+        None => {
+            pilot_log_file(log,"Нет подтверждения исполнителя для ${dir}/dispatch. Бронь сохранена.")
+            return 2
         }
-    } else { pilot_capture(pilot,["--cycle","${dir}/plan","${dir}/run"],cwd: repo) }
+    }
     pilot_save("${dir}/runner.log","${result.body}${result.errors}")
     ro rc = result.code
     ro outcome = pilot_field(pilot_optional("${dir}/run/decision"),"next")

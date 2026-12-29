@@ -14,6 +14,7 @@ cat > prepare-double <<'STUB'
 #!/bin/bash
 set -eu
 case "$1" in
+--version) exec "$TEST_CLI" --version ;;
 prepare)
     test "$#" = 10
     test "$2 $3 $5 $6 $7 $8 $9 ${10}" = 'machine.md --id --registry registry.md --config executor.toml --input input.json'
@@ -83,6 +84,13 @@ for scenario in applied reject lost wrong stale destroy; do
     sha256sum "$send/intent/body" | cut -d' ' -f1 | tr -d '\n' > "$send/intent/sha256"
     echo "$scenario" > "$send/case"
     : > "$send/requests"
+    if test "$scenario" = applied; then
+        printf '#!/bin/sh\necho "alula 0.37.0 (old)"\n' > old-cli
+        chmod 700 old-cli
+        PILOT_ALULA_CLI="$home/old-cli" invoke 2 ''
+        test ! -e "$send/executor/executor.pin"
+        test ! -s "$send/requests"
+    fi
     if test "$scenario" = destroy; then
         touch "$send/lose-response" "$send/lose-prepare"
         invoke 2 ''

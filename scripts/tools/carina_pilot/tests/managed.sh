@@ -175,6 +175,7 @@ sed -i '/echo progress/a\    if [[ $scenario == pause ]]; then touch "$root/stop
 session=$(mktemp -d "$home/series.XXXXXXXX")
 root=$(mktemp -d "$home/managed.XXXXXXXX")
 echo "$session" > thr_resume.series
+printf '%s-%s%s\n' "$(sha256sum < "$pilot" | cut -d' ' -f1)" "$(sha256sum < "${PILOT_EXECUTOR_CLI:-$here/target/alula}" | cut -d' ' -f1)" "${PILOT_WORKER_PROFILE:+-$PILOT_WORKER_PROFILE}" > "$session/executor.pin"
 echo "$session" > "$root/sent"
 echo "$root" > "$session/current"
 echo "$home" > "$session/repository"

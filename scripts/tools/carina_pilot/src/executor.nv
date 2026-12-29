@@ -9,8 +9,21 @@ import std.crypto.sha256.{Sha256}
 import std.encoding.hex.{Hex}
 import std.net.{Net, real_net}
 
+fn executor_profile_key() Os Io -> str {
+    ro key = env("PILOT_WORKER_PROFILE") ?? ""
+    validate(key == "" || key == "zcode-mikko-glm54-low", "unknown worker profile")
+    key
+}
+
+fn executor_pair(binary str) Os Io -> str {
+    ro pair = "${pilot_digest(binary)}-${worker_env("PILOT_EXECUTOR_DIGEST")}"
+    ro key = executor_profile_key()
+    if key == "" { pair } else { "${pair}-${key}" }
+}
+
 /// Select the release executor before creating a session or claiming a job.
 fn executor_select(here str) Fs Os Io -> str {
+    ro _ = executor_profile_key()
     ro cli = env("PILOT_EXECUTOR_CLI") ?? "${here}/target/alula"
     validate(delivery_executable(cli), "missing Alula 0.38.0 executor at ${cli}")
     ro version = pilot_require(cli, ["--version"])
@@ -26,6 +39,8 @@ fn executor_select(here str) Fs Os Io -> str {
 fn executor_prepare(dir str, cli str, id str) Fs Os Io -> bool {
     if !delivery_executable(cli) { return false }
     ro hash = pilot_digest(cli)
+    if (present("${dir}/executor.ready") || present("${dir}/.alula", directory: true)) &&
+        !present("${dir}/executor.pin") { return false }
     if hash != (env("PILOT_EXECUTOR_DIGEST") ?? hash) ||
         !handoff_pin("${dir}/executor.pin", "${id}\n${hash}\n${cli}\n") ||
         Fs.fsync_dir(dir.bytes()) != 0 { return false }
@@ -59,7 +74,7 @@ fn executor_tell(here str, cli str, send str, thread str, body str) Fs Os Io -> 
 /// environment to the grant or forward the worker profile to a check.
 fn executor_profile(series bool) -> str {
     mut required = ["PATH","HOME","PILOT_BIN","PILOT_ROOT","PILOT_REPO","PILOT_BASE","PILOT_EXECUTOR_CLI","PILOT_EXECUTOR_DIGEST"]
-    mut optional = ["BB_SERVER_URL","BB_THREAD_ID","PILOT_PROJECT","PILOT_COUNT","PILOT_SERIES_LOG",
+    mut optional = ["PILOT_WORKER_PROFILE","BB_SERVER_URL","BB_THREAD_ID","PILOT_PROJECT","PILOT_COUNT","PILOT_SERIES_LOG",
         "PILOT_PARENT_LOG","PILOT_TIMEOUT","PILOT_INDEPENDENT","PILOT_LEDGER","PILOT_EXECUTOR_NOVA_HOME",
         "PILOT_CHECK2","PILOT_ASSERTION_NEXT","PILOT_ARCHITECTURE","PILOT_QUEUE","PILOT_JOB","TZ","LANG","LC_ALL"]
     if series {

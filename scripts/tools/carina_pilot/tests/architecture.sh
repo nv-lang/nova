@@ -4,6 +4,7 @@ export CASE=architecture previous=$sandbox/managed.abcdefgh here pilot project=l
 echo "$CASE" > "$sandbox/fixture-case"
 export session=$sandbox/series.abcdefgh
 mkdir "$session"
+printf '%s-%s%s\n' "$(sha256sum < "$pilot" | cut -d' ' -f1)" "$(sha256sum < "$here/target/alula" | cut -d' ' -f1)" "${PILOT_WORKER_PROFILE:+-$PILOT_WORKER_PROFILE}" > "$session/executor.pin"
 echo "$session" > "$sandbox/$thread.series"
 echo "$previous" > "$session/current"
 echo "$thread" > "$session/owner"

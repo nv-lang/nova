@@ -87,6 +87,7 @@ fn handoff_cli(a []str) Fs Os Io -> int {
         Fs.fsync_dir(folder.bytes()) != 0 || Fs.fsync_dir(send.bytes()) != 0 { return 2 }
     // A repeat never dispatches again: without a confirmed outcome the reservation stays Unknown.
     if present("${folder}/submitted") { println("Unknown"); return 3 }
+    if !(handoff_in(folder, cli, ["--version"]) ?? "").starts_with("alula 0.38.0 ") { return 2 }
     if !executor_prepare(folder, cli, b.id) { return 2 }
     if !delivery_exclusive("${folder}/submitted", b.identity.bytes(), true) ||
         Fs.fsync_dir(folder.bytes()) != 0 { println("Unknown"); return 3 }

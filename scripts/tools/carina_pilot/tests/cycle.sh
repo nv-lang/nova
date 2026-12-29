@@ -105,6 +105,7 @@ spawn)
     while (($#)); do
         case $1 in
             --environment) tree=$2 ;;
+            --provider) provider=$2 ;;
             --model) model=$2 ;;
             --reasoning-level) effort=$2 ;;
             --prompt-file) prompt=$2 ;;
@@ -134,7 +135,14 @@ spawn)
         */try-[4-6]/review) expected="gpt-6.3-astra high" ;;
         *) exit 2 ;;
     esac
+    if [[ ${PILOT_WORKER_PROFILE:-} == zcode-mikko-glm54-low ]]; then
+        [[ $provider == acp-zcode-mikkovirtanen ]]
+        expected='account:zai-individual-coding-plan\GLM-5.4 low'
+    else
+        [[ $provider == acp-codex-davidanderson-selectel ]]
+    fi
     [[ "$model $effort" == "$expected" ]]
+    echo "$provider" > "$PILOT_ROOT/$id.provider"
     echo "$effort" > "$PILOT_ROOT/$id.effort"
     echo "$model" > "$PILOT_ROOT/$id.model"
     if [[ $tree == */analysis ]]; then
@@ -261,7 +269,7 @@ show)
         esac
     fi
     state=${state:-idle} queue=${queue:-0}
-    provider=${provider:-acp-codex-davidanderson-selectel} model=${model:-$(cat "$PILOT_ROOT/$1.model")}
+    provider=${provider:-$(cat "$PILOT_ROOT/$1.provider")} model=${model:-$(cat "$PILOT_ROOT/$1.model")}
     effort=$(cat "$PILOT_ROOT/$1.effort")
     if [[ $CASE == low-only ]]; then effort=low; fi
     if [[ $CASE == downgrade && $path == */try-2/review ]]; then model=gpt-6.2-sol; fi
@@ -313,6 +321,7 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     session=$sandbox/series.abcdefgh
     mkdir -p "$session" "$previous/run/plan" "$previous/plan"
     echo "$session" > "$sandbox/$thread.series"
+    printf '%s-%s%s\n' "$(sha256sum < "$pilot" | cut -d' ' -f1)" "$(sha256sum < "$here/target/alula" | cut -d' ' -f1)" "${PILOT_WORKER_PROFILE:+-$PILOT_WORKER_PROFILE}" > "$session/executor.pin"
     echo "$previous" > "$session/current"
     echo "$thread" > "$session/owner"
     echo "$PWD" > "$session/repository"
@@ -493,6 +502,8 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     timeout 35 flock -n -E 73 "$sandbox/managed.lock" "$pilot" --observe "$thread" "$sandbox" "$pilot" > "$sandbox/backlog.log"
     fi
     grep -Fxq $'next\tReadyForIntegrator' "$selected/run/decision"
+    test -s "$selected/dispatch/output"
+    jq -e '.argv[0] == "--cycle"' "$selected/dispatch/grant.json" >/dev/null
     cmp "$sandbox/original-decision" "$previous/run/decision"
     test ! -e "$previous/accepted"
     test "$(find "$previous/independent" -name claim | wc -l)" = 1
