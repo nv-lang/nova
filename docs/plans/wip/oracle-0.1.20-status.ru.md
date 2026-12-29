@@ -901,5 +901,5 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 
 - [x] Windows Dev d9392ca8b, полный прогон spec_tests и std. 4179 PASS, 0 FAIL, 411 SKIP.
 - [x] HTTP dcb7b8d в ветке кандидата. Сверены SHA256 bundle и база c9d2ab4. В 11 сигнатурах убраны четыре имени ресурсов. Сохранены 173 assert и отрицательная проверка D133. На Selectel strict с worker 0755 дал 7/7 в каждом профиле. Частичный Time использует реальные часы по D431, фабрика real_time в этой std приватная.
-- [ ] Повторная независимая приёмка и GitHub Actions 52462807737. До публикации HTTP проверить результаты.
+- [x] HTTP v0.5.0 опубликован. GitHub Actions [52462807737](https://github.com/nv-lang/nova-http/actions/runs/52462807737) прошёл. Независимый Selectel и Windows full strict Dev и Release Full LTO дали по 7/7 с реальным worker. На GitHub, GitVerse и SourceCraft сверены main и цель тега dcb7b8d580c23479bd5f7c8ed8436d2e4438e209, объект тега 3ca230930df08fee47175464af23a634325c4d94.
 - [ ] №2823. Отказ на месте неизвестного имени в объявлении. Проверить обычный и строгий режимы, импорты, допустимые параметры строк и регрессии №2777. Повторить приёмку на общем SHA.
