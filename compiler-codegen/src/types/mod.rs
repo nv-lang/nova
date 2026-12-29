@@ -35,7 +35,7 @@ mod fn_visibility; // #1097: a same-name free fn by the caller's imports, see it
 mod import_conflict; // #1234: D29 imported name vs own declaration / other import
 mod duplicate_decls; // #1179/#1183/#1186: one duplicate check for the compiled module
 mod unknown_type_name; // #971: a type name in an annotation must be visible from here
-pub(crate) use unknown_type_name::PRIMITIVE_TYPE_NAMES;
+pub(crate) use unknown_type_name::{BUILTIN_EFFECT_NAMES, PRIMITIVE_TYPE_NAMES};
 use unknown_type_name::STDLIB_PROTOCOL_ALIASES;
 mod record_lit_schema; // #1448/#1096: a record literal against its record's fields
 mod attr_decls; // D520: attributes a library declares, `#attr` and their applications

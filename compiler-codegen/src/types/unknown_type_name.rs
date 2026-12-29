@@ -21,6 +21,12 @@
 
 use super::*;
 
+/// Effects available by bare name in a row (D2/D26/D62, D50).
+/// D26 keeps Trace ambient, and D50/D172 removed Blocking.
+pub(crate) const BUILTIN_EFFECT_NAMES: &[&str] = &[
+    "Fail", "Io", "Net", "Db", "Fs", "Time", "Random", "Log", "Ask", "Alloc", "Detach",
+];
+
 /// The ONE list of primitive type names (#971 step zero). Before it there were
 /// four copies that disagreed: `is_primitive_type_name` (15), the arity table
 /// seed in `TypeCheckCtx::build` (15), `is_primitive_scalar_type_name` (14, no
@@ -232,14 +238,24 @@ impl<'a> TypeCheckCtx<'a> {
                     ),
                     member.span(),
                 ));
-            } else if let TypeRef::Named { path, span, .. } = member {
+            } else if let TypeRef::Named { path, generics, span } = member {
                 let Some((name, qualifier)) = path.split_last() else { continue };
                 let name = self.written_effect_name(name, *span);
-                let bare_name_visible = qualifier.is_empty()
-                    && (gs.contains_key(name)
-                        || crate::lints::BUILTIN_EFFECT_NAMES.contains(&name)
-                        || crate::strict_effects::MARKER_EFFECTS.contains(&name));
-                if !bare_name_visible && self.effect_row_decl(name, qualifier, *span).is_none() {
+                if qualifier.is_empty() && gs.contains_key(name) {
+                    continue;
+                }
+                if self.effect_row_decl(name, qualifier, *span).is_some() {
+                    continue;
+                }
+                if qualifier.is_empty()
+                    && (BUILTIN_EFFECT_NAMES.contains(&name)
+                        || crate::strict_effects::MARKER_EFFECTS.contains(&name))
+                {
+                    if matches!(name, "Ask" | "Alloc") && generics.len() != 1 {
+                        let info = ArityInfo { count: 1, decl_span: None };
+                        errors.push(arity_diag(name, &info, generics.len(), *span));
+                    }
+                } else {
                     errors.push(Diagnostic::new(
                         format!(
                             "[E_EFFECT_ROW_UNKNOWN_EFFECT] `{}` is not a visible effect or effect-row parameter (D61, D493). \
