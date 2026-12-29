@@ -23,7 +23,8 @@ signatures and folds with mutable accumulators.
   [SOCKS 0.2.0](https://github.com/nv-lang/nova-socks/tree/v0.2.0).
   Older packages can fail on attribute syntax or missing effect imports.
   Resolve dependencies from the published tags and repeat the build
-  from a clean checkout with the resulting lockfile.
+  from a clean checkout with the resulting lockfile, an empty package
+  cache and local overrides disabled.
 - Under [D524](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d524), change named attribute arguments from
   `name = value` to `name: value`. Start with diagnostics reporting
   `E_ATTR_ARGUMENT_EQUALS`. Review built-in directives and user-defined
@@ -70,7 +71,10 @@ signatures and folds with mutable accumulators.
   empty row requires a pure callback. If a callback performs `Db`,
   change a pure slot from `fn() -> int` to `fn() Db -> int` where that
   effect is part of the API. Handle `Db` at calls through the slot or
-  declare it in the caller's row. Keep the effect row on a factory
+  declare it in the caller's row. For an API that accepts callbacks
+  with different rows, use an effect parameter such as
+  `[E effects](f fn() E -> int)` and declare `E` where the API invokes
+  the callback. Keep the effect row on a factory
   result too. For a wrapper that preserves its input's callback row,
   change the result from `Table[()]` to `Table[E]` and return a callback
   with that row.
@@ -81,6 +85,12 @@ signatures and folds with mutable accumulators.
   fn preserve[E effects](table Table[E]) -> Table[E] =>
       { dispatch: table.dispatch }
   ```
+
+  If a callback performs `Db`, annotate the record binding as
+  `Input[Db]` or let an unconstrained named literal such as
+  `Input { read: db }` infer the row. A bare `Input` annotation
+  denotes `Input[()]`, so a binding or parameter with that annotation
+  requires a pure callback.
 
   Run `nova --strict-effects check` and build natively to check the
   effect contracts and generated code. See [D448](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d448)
@@ -99,18 +109,37 @@ signatures and folds with mutable accumulators.
 - Bring effect names into scope in signatures and `with` headers.
   For example, use `import std.os.{Proc, real_proc}` for
   `with Proc = real_proc()`. Importing the factory alone leaves
-  `Proc` out of scope.
-- Recheck handler installation and execution markers. Match the effect,
-  its type arguments and its operation signatures in `with`. A bare
-  `with Fail` header can bind the payload type from the block's throws.
-  Declare the execution permissions used by a callback or factory in
-  the appropriate contract, and keep synchronous requirements separate
-  from operations used later through the returned value. If the selected
+  `Proc` out of scope. With a module import such as `import std.os`,
+  write `os.Proc`. If you rename an imported effect, use the written
+  alias in that file. See [D289](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/07-modules.md#current-d289).
+- For `E_HANDLER_VALUE_TYPE` under [D523](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d523), put the
+  lambda directly in the `with` header or build an `effect` literal.
+  If a binding, parameter or factory carries a reusable handler, give
+  it type `Effect[E]` or `Effect[E, IRT]` for the handled effect and
+  interrupt result. For example, return `Effect[Fail[int], int]`
+  from a factory that produces an `effect Fail[int] { ... }` handler
+  that interrupts with an integer, and install it with
+  `with Fail[int] = make_handler() { ... }`.
+- Match the effect, its type arguments and its operation signatures in
+  `with`. A bare `with Fail` header can bind a payload type from throws
+  in its block that reach the header. If the typed payload comes from
+  a called function, write the type explicitly in the header, such as
+  `with Fail[int]`. For a precomputed literal that reads the payload,
+  also write the type on the literal.
+- Recheck execution markers. Declare the execution permissions used by
+  a callback or factory in the appropriate contract. Keep synchronous
+  requirements separate from operations used later through the returned value. If the selected
   `Counter.direct()` operation detaches, change the signature of its
   ordinary caller from `fn launch() -> int` to `fn launch() Detach -> int`
   and carry the permission through its callers. For code that must work
   under `forbid Detach`, choose an operation whose implementation does
   not detach.
+- If a test relied on `EXPECT_TIMEOUT_MS` to set the native build
+  limit, set `nova test --timeout SECONDS` for each compiler and linker
+  invocation, including split builds. Use `// EXPECT_TIMEOUT_MS N` to
+  pin the executable limit in milliseconds, or omit it to use the CLI
+  limit for execution as well. If CI needs a single wall-clock deadline
+  for the whole command, set it in the job or its wrapper.
 - Update exhaustive `TypeShape` matches. Keep `Int` for `int` and add
   `I8` through `I128` for fixed-width signed integers. If an `Int` arm
   previously classified all signed integers, use
@@ -161,6 +190,9 @@ signatures and folds with mutable accumulators.
   position or use one explicitly shared row. Empty closed callback rows
   reject effectful callbacks. `Detach` is checked as a static permission,
   including at handler operation calls.
+- **Breaking:** Effect names in signatures and `with` headers must
+  be visible in the current file. Handler installation checks that the
+  value is a handler of the effect and instantiation in the header.
 - **Breaking:** Repeated field declarations in records, sum variants
   and named tuples, and repeated explicit initializers in a record
   literal, are rejected. Keep one declaration or explicit initializer
@@ -202,10 +234,10 @@ signatures and folds with mutable accumulators.
 - Calling a function field through a nested record now uses the concrete
   parameter and result types of the record instance. This also applies
   when a factory returns the record directly to the caller.
-- A value record parameterized only by effects uses empty rows when its
-  arguments are omitted. For example, a literal assigned to `Input`
-  has the same specialization as one assigned to `Input[()]` when
-  `Input` has one effect parameter.
+- A bare type annotation `Input` on a value record with one effect
+  parameter means `Input[()]`. A named literal such as
+  `Input { read: db }` can infer `Input[Db]` from the callback where
+  the expected type leaves the row open.
 - Native specialization preserves imported nominal type identities and
   resolved overloads. Mutable callback arguments and specialized
   in-out calls preserve writes to the original caller's storage.
@@ -272,6 +304,10 @@ signatures and folds with mutable accumulators.
   its tests.
   [Function argument tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L2698)
   [Strict checking tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3106)
+- A standalone `// EXPECT_TIMEOUT` selects the timeout test category,
+  but an executable that reaches its deadline is still reported as a
+  failure. `EXPECT_TIMEOUT_MS` keeps the fixture's existing category.
+  [Timeout verdict tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/dev/hunts/spec/2026-12-29-d89-timeout.md)
 - Previously documented runtime limitations still warrant care,
   including Linux timing flakes, manual registration with
   `NOVA_AUTOARM=0`, and historical scheduler or collector failures.
