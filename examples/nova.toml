@@ -51,21 +51,21 @@ src = "."
 # (never committed) and now correctly overrides BOTH occurrences — see
 # follow-up #3 in `imports.rs::lookup_dependency` / D420 (09-tooling.md).
 [dependencies]
-tls = { git = "https://github.com/nv-lang/nova-tls", version = "0.4" }
+tls = { git = "https://github.com/nv-lang/nova-tls", version = "0.5" }
 # #444/CI: a `path` dependency in a COMMITTED manifest cannot resolve on CI
 # (there are no sibling repositories there) — that is exactly what reddened
 # `nova-gate` at the "Flagship examples gate" step, with a dependency-resolution
 # error naming `http`'s unresolvable `path ../../nova-http`. Local development
 # goes through `nova.override.toml` (never committed); the manifest itself must
 # point at something PUBLISHED.
-http = { git = "https://github.com/nv-lang/nova-http", version = ">=0.4.1, <0.5.0" }
-# Polaris 0.3, HTTP 0.4 and TLS 0.4 share one dependency graph.
-# These releases require Oracle 0.1.19 for explicit receiver consumption.
-polaris = { git = "https://github.com/nv-lang/nova-polaris", version = ">=0.3.2, <0.4.0" }
+http = { git = "https://github.com/nv-lang/nova-http", version = ">=0.5.2, <0.6.0" }
+# Polaris 0.4, HTTP 0.5 and TLS 0.5 share one dependency graph.
+# Use Oracle 0.1.20 with its matching standard library and runtime.
+polaris = { git = "https://github.com/nv-lang/nova-polaris", version = ">=0.4.0, <0.5.0" }
 # Plan 249 (examples/flagship/http_socks5_bridge). Wired 2026-08-09: both
 # blockers are gone — `nova-socks` now publishes `v0.1.0` on all three mirrors
 # (verified with `git ls-remote --tags`, so D420 §4 lock RESOLUTION has a
 # matching tag and cannot fail the way #444/CI did), and the native crash that
 # made the bridge's `pipe_bidirectional` unusable was closed as #456 (the root
 # was consume-scope auto-cleanup disarm, not libuv).
-socks = { git = "https://github.com/nv-lang/nova-socks", version = "0.1" }
+socks = { git = "https://github.com/nv-lang/nova-socks", version = "0.2" }
