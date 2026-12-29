@@ -1676,7 +1676,7 @@ static inline void nova_sched_cancel_worker_slots(NovaFiberQueue* scope,
     int limit = count < cap ? count : cap;
     for (int slot = 0; slot < limit; slot++) {
         NovaPendingStop* pending = nova_sched_pending_stop_at(st, slot);
-        void* handle;
+        void* handle = NULL;
         mco_coro* elected = NULL;
         NovaSpawnCtxBase* wake_base = NULL;
 
