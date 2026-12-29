@@ -62,19 +62,18 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     /// Record callee and return type of `prim.method(..)` resolved to a static
-    /// set-blanket. `true` when the channel was written.
+    /// set-blanket. Returns whether the blanket exists, even for an unkeyed call.
     pub(super) fn record_static_set_blanket_call(
         &self,
         concrete: &str,
         method: &str,
         call_id: crate::ast::ExprId,
     ) -> bool {
-        if !call_id.is_set() {
-            return false;
-        }
         let Some((f, ret)) = self.static_set_blanket(concrete, method) else { return false };
-        self.resolved_callees.borrow_mut().insert(call_id, f.span);
-        self.resolved_types_buf.borrow_mut().insert(call_id, ResolvedType::from_type_ref(&ret));
+        if call_id.is_set() {
+            self.resolved_callees.borrow_mut().insert(call_id, f.span);
+            self.resolved_types_buf.borrow_mut().insert(call_id, ResolvedType::from_type_ref(&ret));
+        }
         true
     }
 }

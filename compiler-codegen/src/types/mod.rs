@@ -24087,54 +24087,46 @@ impl<'a> TypeCheckCtx<'a> {
                     ));
                     return;
                 }
-                // Plan 91.8a.2 followup 2026-05-29: для receiver-types,
-                // у которых ЧАСТЬ overload'ов лежит вне method_table
-                // (external fn в другом stdlib-модуле, codegen builtins,
-                // hidden D73 auto-derive paths) — single-overload arg-check
-                // даёт ложные positives. Symptom: `let fill_s = str.from(fill)`
-                // в std/runtime/string.nv падает с E7301 "cannot pass char as bool"
-                // когда пользователь добавил `fn str.from(b bool) -> str` —
-                // type-checker видит ЕДИНСТВЕННЫЙ overload (bool) и ругается
-                // на arg типа char, не зная про external `str.from(c char)`.
-                //
-                // Фикс: для primitive-receiver'ов (str/int/char/bool/f*/u*/i*/uint)
-                // **никогда** не делать arg-check на SINGLE-known-overload в
-                // Path-форме. Codegen overload resolution в `external_registry` +
-                // `method_overloads` корректно резолвит за нас.
-                //
-                // [M-str-primitive-static-arity-overload] AMEND (2026-07-17):
-                // гейт НЕ распространяется на multi-known-overload — когда
-                // чекеру видны ≥2 РЕАЛЬНЫХ кандидата (оба объявлены в одном
-                // модуле, полный набор виден целиком — не "часть", риск
-                // Plan 91.8a.2 неполноты сюда не относится), arity+type-compat
-                // resolution в ветке `Some(multi)` ниже безопасна ТОЧНО так же,
-                // как для non-primitive receiver'ов (тот же
-                // `overload_applicability` + `resolved_callees` механизм, §0).
-                // Без этого канала codegen (emit_c.rs) остаётся один на один со
-                // строгим C-type-string `==`, слепым к Nova-типо-эквивалентным
-                // разным сериализациям (`*u8` ro-pointee: `"nova_byte*"` arg vs
-                // `"const nova_byte*"` param) — multi-overload primitive
-                // Path-вызов (`str.new(buf, len)` рядом с 0-арг `str.new()`)
-                // ложно проваливается в `E_UNKNOWN_STATIC_METHOD`.
                 let is_primitive_recv = matches!(
                     parts[0].as_str(),
                     "str" | "int" | "char" | "bool" | "f32" | "f64"
                     | "u8" | "u16" | "u32" | "u64" | "uint"
                     | "i8" | "i16" | "i32" | "i64"
                 );
-                // For primitive receivers: skip arg-check (false-positives from
-                // external overloads unknown to checker), but still annotate
-                // resolved_types_buf for the Call when we have an unambiguous
-                // callee with a known return type (P67 anti-panic).
-                // For primitive receivers: skip arg-check (false-positives from
-                // external overloads unknown to checker). Annotation is done on the
-                // codegen side via var_types fallback in infer_expr_c_type.
-                if is_primitive_recv && !matches!(overloads, Some(m) if m.len() >= 2) {
-                    // #895: a static set-blanket (`i64.from_ordinal(3)`) answers here.
-                    if overloads.is_none() {
-                        self.record_static_set_blanket_call(&parts[0], &parts[1], call_id);
+                if is_primitive_recv {
+                    let has_static = overloads.is_some_and(|methods| {
+                        methods.iter().any(|f| f.receiver.as_ref()
+                            .is_some_and(|r| r.kind == ReceiverKind::Static))
+                    });
+                    if !has_static {
+                        let receiver = &parts[0];
+                        if scope.contains_key(receiver)
+                            || self.module_values.contains_key(receiver)
+                            || self.import_prefix_to_module_last.contains_key(receiver)
+                        {
+                            return;
+                        }
+                        // This intrinsic has no declaration in the signature table.
+                        if parts[0] == "int" && parts[1] == "to_bits" {
+                            return;
+                        }
+                        if !self.record_static_set_blanket_call(&parts[0], &parts[1], call_id) {
+                            errors.push(Diagnostic::new(
+                                format!(
+                                    "[E_UNKNOWN_STATIC_METHOD] no visible static method `{}.{}`; \
+                                     check the name or import the module that defines the method",
+                                    parts[0], parts[1],
+                                ),
+                                base.span,
+                            ));
+                        }
+                        return;
                     }
-                    return;
+                    // Keep the existing single-overload policy. Runtime signatures
+                    // and local overloads may be assembled separately.
+                    if !matches!(overloads, Some(methods) if methods.len() >= 2) {
+                        return;
+                    }
                 }
                 // №729 [M-196-static-miss-not-diagnosed]: вызов НЕСУЩЕСТВУЮЩЕГО
                 // СТАТИКА на типе, ОБЪЯВЛЕННОМ В ЭТОМ ЖЕ CU, обязан отвергаться
