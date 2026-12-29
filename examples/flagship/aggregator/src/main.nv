@@ -9,7 +9,7 @@
 //
 // Every endpoint is a `Router` route — no manual parsing/routing/wire
 // formatting. HTTP handling (routing, request parsing, response serialization,
-// SSE wire format) comes from the `http` package.
+// SSE wire format) comes from Polaris.
 //
 // `EXPECT_TIMEOUT_MS 5000` because `fn main` is a long-running server
 // (accept loop) — `nova test` would hang without this marker.
@@ -22,8 +22,8 @@ import ./app.{aggregate, weather_demo_sources, WEATHER_BUDGET_MS, health_demo_so
 import ./app.{aggregate_live_health, aggregate_live_weather, health_live_sources, weather_live_sources}
 import ./api.{build_snapshot, HandlersDto, dto_json}
 import std.net.{SocketAddr, TcpListener, real_net, mock_net}
-import std.os.{env, real_os}
-import polaris.{Router, ServerRequest, ServerResponse, StreamBody, sse_event}
+import std.os.{Os, env, real_os}
+import polaris.{Log, Router, ServerRequest, ServerResponse, StreamBody, real_log, sse_event}
 import polaris.serve.{handle_connection_router}
 import std.time.duration
 import std.runtime.sync.{AtomicInt}
@@ -74,9 +74,7 @@ fn resolve_addr(port int) Os -> SocketAddr =>
 // Admission control: an `AtomicInt` permit counter caps concurrent
 // connections — over budget the connection is closed immediately.
 fn main() Time Detach Io {
-    // Flat `with Os = ..., Net = ...` is equivalent to nested `with`
-    // blocks, but clearer in the first example a reader sees.
-    with Os = real_os(), Net = real_net() {
+    with Os = real_os(), Net = real_net(), Log = real_log() {
         ro port = resolve_port()
         ro addr = resolve_addr(port)
         // Listener lives entirely inside this fiber (same discipline as
@@ -119,8 +117,8 @@ fn main() Time Detach Io {
 // Routes here are static and known conflict-free by construction — `!!`
 // unwraps `Router.@get`'s `Result` the way known-good registrations do.
 
-fn routes() Time -> Router {
-    mut r = Router.new()
+fn routes() -> Router[Time] {
+    mut r = Router[Time].new()
     r.get("/", fn(_req ServerRequest) -> ServerResponse => ServerResponse.bytes(200, "text/html; charset=utf-8", frontend_html()))!!
     r.get("/api/snapshot", fn(_req ServerRequest) Time -> ServerResponse => snapshot_body("weather", "demo", 42))!!
     r.get("/api/run", fn(req ServerRequest) Time -> ServerResponse => snapshot_body(legend_of(req), mode_of(req), seed_of(req)))!!
