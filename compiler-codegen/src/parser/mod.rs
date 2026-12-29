@@ -1015,6 +1015,9 @@ impl Parser {
             import_alias_refs: Default::default(),
             static_pack_params: Default::default(),
             resolved_import_files: Default::default(),
+            resolved_effect_refs: Default::default(),
+            effect_member_refs: Default::default(),
+            effect_source_names: Default::default(),
         })
     }
 

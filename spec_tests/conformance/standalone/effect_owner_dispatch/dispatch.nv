@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module effect_owner_dispatch.dispatch
+
+import ./left.owner as left
+import ./left.owner.{SharedDispatch as LeftDispatch}
+import ./facade.{RightDispatch, from_right}
+
+fn main() Io -> () {
+    with left.SharedDispatch = effect LeftDispatch { read() -> int => 17 } {
+        with RightDispatch = effect RightDispatch {
+            read() -> int => 29
+            offset(n int) -> int => n + 2
+        } {
+            assert(left.from_left() == 17)
+            assert(LeftDispatch.read() == 17)
+            assert(left.SharedDispatch.read() == 17)
+            assert(RightDispatch.read() == 29)
+            assert(RightDispatch.offset(8) == 10)
+            println(from_right(40))
+        }
+    }
+}

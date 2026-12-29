@@ -35,7 +35,7 @@ mod fn_visibility; // #1097: a same-name free fn by the caller's imports, see it
 mod import_conflict; // #1234: D29 imported name vs own declaration / other import
 mod duplicate_decls; // #1179/#1183/#1186: one duplicate check for the compiled module
 mod scoped_type_names;
-use scoped_type_names::ScopedTypeNames;
+pub(crate) use scoped_type_names::ScopedTypeNames;
 mod unknown_type_name; // #971: a type name in an annotation must be visible from here
 pub(crate) use unknown_type_name::{BUILTIN_EFFECT_NAMES, PRIMITIVE_TYPE_NAMES};
 use unknown_type_name::STDLIB_PROTOCOL_ALIASES;
@@ -70458,7 +70458,11 @@ pub(crate) fn check_effect_generic_refusal(module: &crate::ast::Module, errors: 
             let Item::Type(td) = it else { continue };
             let TypeDeclKind::Effect(methods) = &td.kind else { continue };
             if !seen_type_spans.insert(td.span) { continue; }
-            if arity_exempt(&td.name) { continue; }
+            // The arity exemption is defined in terms of the declared Nova
+            // name. Scoped lowering may have replaced it with a C identity.
+            let surface_name = module.effect_source_names.get(&td.name)
+                .map_or(td.name.as_str(), |source| source.name.as_str());
+            if arity_exempt(surface_name) { continue; }
 
             if let Some(g0) = td.generics.first() {
                 let params: Vec<&str> = td.generics.iter().map(|g| g.name.as_str()).collect();

@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_UNKNOWN_EFFECT
+module effect_owner_dispatch.private_peer
+
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT
+fn illegal() HiddenDispatch -> int => 0

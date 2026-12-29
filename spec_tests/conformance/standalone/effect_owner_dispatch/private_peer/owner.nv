@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module effect_owner_dispatch.private_peer
+
+priv(file) type HiddenDispatch effect { fn read() -> int }
+fn hidden_call() HiddenDispatch -> int => HiddenDispatch.read()
