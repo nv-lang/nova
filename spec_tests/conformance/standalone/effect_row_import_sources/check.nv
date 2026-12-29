@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module effect_row_import_sources.check
+
+import ./left.same.kind.{SharedFx}
+import ./right.same.kind as records
+import ./front.{FrontFx as SelectedFx}
+import ./front as facade
+import ./facade as PublicFx
+
+fn selected() SelectedFx -> int => 0
+fn qualified() facade.FrontFx -> int => 0
+fn matching_prefix_and_public_name() PublicFx.PublicFx -> int => 0
+fn qualified_same_name() facade.SharedFx -> int => 0
+fn mixed() SharedFx -> int => 0
+fn accepts[E effects](f fn() E -> int) -> int { ro _ = f; 42 }
+fn main() Io -> () => println(accepts[facade.FrontFx](fn() -> int => 0))

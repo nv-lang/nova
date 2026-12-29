@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module same.kind
+
+export type SharedFx value { id int }
+export type HiddenFx value { id int }

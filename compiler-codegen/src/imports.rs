@@ -1247,6 +1247,7 @@ pub fn resolve_imports_inline_ex(
     // prelude→…→peer cycle to hit).
     let mut pending_peer_preludes: Vec<(Import, PathBuf)> = Vec::new();
     let mut import_errors: Vec<String> = Vec::new();
+    let mut resolved_import_paths = HashMap::new();
     for (imp, importer, acc_idx) in &import_work {
         let in_progress_snap = in_progress.clone();
         let import_chain_snap = import_chain.clone();
@@ -1268,6 +1269,7 @@ pub fn resolve_imports_inline_ex(
             &mut inherited_attrs,
             &mut visible_accs[*acc_idx],
             &mut pending_peer_preludes,
+            &mut resolved_import_paths,
         );
         if let Err(e) = res {
             import_errors.push(format!("{:#}", e));
@@ -1311,6 +1313,7 @@ pub fn resolve_imports_inline_ex(
                 &mut inherited_attrs,
                 &mut throwaway_visible,
                 &mut throwaway_pending,
+                &mut resolved_import_paths,
             );
             if res.is_err() {
                 extra_errors.push(format!("{:?}", res));
@@ -1436,6 +1439,13 @@ pub fn resolve_imports_inline_ex(
     }
     module.runtime_sync_file = module.stdlib_files.iter()
         .find_map(|(&file, path)| (path == Path::new("runtime/sync.nv")).then_some(file));
+    let files_by_path: HashMap<_, _> = peer_files.iter()
+        .map(|peer| (peer.path.as_path(), peer.file_id))
+        .collect();
+    module.resolved_import_files = resolved_import_paths.into_iter().map(|(span, paths)| {
+        let files = paths.iter().filter_map(|path| files_by_path.get(path.as_path()).copied()).collect();
+        (span, files)
+    }).collect();
     module.peer_files = peer_files;
 
     // Plan 42.10: merge inherited attrs из `_module.nv` peers импортированных
@@ -1543,6 +1553,7 @@ fn resolve_one(
     // an unrelated sibling's `import std.collections.vec` reached this peer
     // loop while `vec`'s own module_key was still `in_progress`).
     pending_peer_preludes: &mut Vec<(Import, PathBuf)>,
+    resolved_import_paths: &mut HashMap<crate::diag::Span, Vec<PathBuf>>,
 ) -> Result<()> {
     // Plan 42 правило H (`internal/` boundary) — проверяется НИЖЕ, после
     // resolve в filesystem paths. Plan 42.17 Ф.4 перевёл его с хрупкого
@@ -1988,6 +1999,14 @@ fn resolve_one(
     // не routing/registry key.
     let module_key: Vec<String> = canonical_module_key(&resolved_paths);
 
+    // Preserve resolver identity even on the visited/cycle paths. The
+    // checker's import lookup then sees the same files as this import.
+    if imp.span != crate::diag::Span::dummy() {
+        resolved_import_paths.insert(imp.span, resolved_paths.iter().filter_map(|path| {
+            crate::source_index::canonicalize(path)
+        }).collect());
+    }
+
     // [M-imports-entry-folder-module-self-cycle-empty-exports] fix: check
     // the closed-set (`visited`) BEFORE the open-set (`in_progress`) guard.
     // For every module OTHER than the entry, membership in these two sets
@@ -2339,6 +2358,7 @@ fn resolve_one(
                 inherited_attrs,
                 &mut sub_visible,
                 pending_peer_preludes,
+                resolved_import_paths,
             )?;
             // Items всегда видны самому peer'у.
             for n in &sub_visible {
