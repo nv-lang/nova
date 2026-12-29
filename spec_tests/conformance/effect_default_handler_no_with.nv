@@ -19,7 +19,7 @@
 module spec_tests.conformance
 
 import std.io.{real_io}
-import std.os.{arg_count, pid, real_os}
+import std.os.{Os, arg_count, pid, real_os}
 import std.net.{UdpSocket, SocketAddr, real_net}
 
 // ── Time: pre-existing #default_handler (Ф.2-v2) — sanity companion ──

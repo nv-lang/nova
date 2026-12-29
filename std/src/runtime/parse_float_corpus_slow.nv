@@ -31,7 +31,7 @@
 module runtime.parse_float_corpus_slow
 
 import std.fs.{real_fs, read_dir, File, Path, write}
-import std.os.{real_os, env}
+import std.os.{Os, real_os, env}
 import std.runtime.numeric
 
 const CORPUS_DEFAULT_DIR = "nova_tests/.cache/parse-number-fxx"

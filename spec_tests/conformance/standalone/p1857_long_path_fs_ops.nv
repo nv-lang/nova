@@ -32,6 +32,7 @@ module standalone.p1857_long_path_fs_ops
 
 import std.fs
 import std.os
+import std.os.{Os}
 import std.runtime.gc
 
 type P1857Probe effect {

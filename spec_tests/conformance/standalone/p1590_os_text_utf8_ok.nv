@@ -11,7 +11,7 @@
 // and removed.
 module standalone.p1590_os_text_utf8_ok
 
-import std.os.{real_os, env, vars, cwd, temp_dir, remove_env, pid}
+import std.os.{Os, real_os, env, vars, cwd, temp_dir, remove_env, pid}
 import std.fs.{real_fs, create_dir, remove_dir}
 
 fn main() Io {

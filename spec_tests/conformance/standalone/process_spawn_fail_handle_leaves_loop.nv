@@ -14,7 +14,7 @@
 // Assertion '0' failed` -- and the exit code is not 0. GREEN: the line, 0.
 module standalone.process_spawn_fail_handle_leaves_loop
 
-import std.os.{Command, real_os}
+import std.os.{Os, Command, real_os}
 
 fn main() {
     with Os = real_os() {
