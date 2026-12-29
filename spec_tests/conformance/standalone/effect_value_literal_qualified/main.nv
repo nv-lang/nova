@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+// EXPECT_STDOUT 42 42 1
+module effect_value_literal_qualified.main
+
+import ./entries as Source
+import ./entries.{Entry}
+
+type Db effect { fn load() -> int }
+
+fn build[F effects](callback fn() F -> int) -> int {
+    mut values = []Entry[F].new()
+    ro entry = Source.Entry { callback }
+    values.push(entry)
+    values.len()
+}
+
+fn pure() -> int => 42
+fn load() Db -> int => Db.load()
+
+fn main() Io {
+    ro bare Source.Entry = { callback: pure }
+    ro empty Source.Entry[()] = { callback: pure }
+    print("${bare.callback()} ${empty.callback()} ${build[Db](load)}")
+}

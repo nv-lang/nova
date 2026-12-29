@@ -5724,11 +5724,26 @@ impl CEmitter {
         self.generic_template(name).and_then(crate::types::bare_effect_value_arity)
     }
 
+    fn qualified_effect_record_literal_base(&self, path: &[String], expr: &Expr) -> Option<String> {
+        use crate::types::ResolvedType;
+        if path.len() < 2 {
+            return None;
+        }
+        let ResolvedType::Named { name, module, args } = self.resolved_types.get(&expr.id)? else {
+            return None;
+        };
+        let base = self.qualify_type_base(name, module);
+        (self.bare_effect_value_arity(&base) == Some(args.len())).then_some(base)
+    }
+
     fn effect_record_literal_c(&self, base: &str, expr: &Expr) -> Result<String, String> {
         use crate::types::ResolvedType;
         let args = match self.resolved_types.get(&expr.id) {
-            Some(ResolvedType::Named { name, args, .. })
-                if self.generic_key_str(name) == self.generic_key_str(base) => args.as_slice(),
+            Some(ResolvedType::Named { name, module, args })
+                if self.generic_key_str(&self.qualify_type_base(name, module)) == self.generic_key_str(base) =>
+            {
+                args.as_slice()
+            }
             _ => &[],
         };
         self.resolved_named_to_c(base, &[], args)
@@ -55952,11 +55967,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // This enables `Box { value: 42 }` to emit as Nova_Box____nova_int.
             // #1545/#1533: a record literal builds a RECORD -- a generic template of
             // another kind with this bare name (the prelude's sum `Outcome[T]`) is not it.
-            let record_base = if name.len() == 1 {
-                self.qualified_base_at_ref(&struct_name, at)
-            } else {
-                struct_name.clone()
-            };
+            let record_base = self.qualified_effect_record_literal_base(name, expr)
+                .unwrap_or_else(|| {
+                    if name.len() == 1 {
+                        self.qualified_base_at_ref(&struct_name, at)
+                    } else {
+                        struct_name.clone()
+                    }
+                });
             let struct_name = if name != ["Self"] && self.bare_effect_value_arity(&record_base).is_some() {
                 // The checker records the row of a written literal. D55 can
                 // also supply a name to a literal with a bare target type.
@@ -67420,6 +67438,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     } else {
                         struct_name
                     };
+                    if let Some(base) = self.qualified_effect_record_literal_base(name, expr) {
+                        if let Ok(c_type) = self.effect_record_literal_c(&base, expr) {
+                            return c_type;
+                        }
+                    }
                     // D406: qualified `TypeName.Variant { fields }` — path ["TypeName", "Variant"].
                     // join("_") gives "TypeName_Variant" which find_variant_compat won't find.
                     // Detect and look up the sum type directly.

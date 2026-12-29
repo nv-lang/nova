@@ -22889,6 +22889,9 @@ impl<'a> TypeCheckCtx<'a> {
                         // user-visible `obj.method(arg)` form (real span) is what 172.2 targets.
                         if arg.expr().span == crate::diag::Span::dummy() { continue; }
                         let exp_ty = subst_typeref(&param.ty, &subst);
+                        if !typeref_mentions_any(&exp_ty, &callee_gs) {
+                            self.check_effect_record_argument(arg.expr(), &exp_ty, gs, scope, errors);
+                        }
                         // Plan 172.1 [literal-coercion channel] (§0/§1): DEFINITE site —
                         // CHOSEN overload with the receiver's concrete type-args substituted
                         // in (`Vec[u32].push(0x80)` → `exp_ty = u32`), so the literal arg
@@ -25335,6 +25338,9 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 None => checked_ty,
             };
+            if !typeref_mentions_any(checked_ty, &callee_gs) {
+                self.check_effect_record_argument(arg.expr(), checked_ty, gs, scope, errors);
+            }
             self.check_specialized_mut_arg(param, checked_ty, arg.expr(), &callee_gs, gs, scope, errors);
             // The synthesized argument uses the result already checked by the
             // trailing-body walk, unless call substitution supplied a different one.
@@ -32986,13 +32992,11 @@ impl<'a> TypeCheckCtx<'a> {
                 // real top-level type, look for the ONE non-generic sum type
                 // whose variant list has a Record-kind variant of that name.
                 let last = name.last()?;
-                if name.len() == 1
-                    && self.type_decl_at_ref(last, expr.span).and_then(bare_effect_value_arity).is_some()
-                {
+                if let Some(decl) = self.effect_record_literal_decl(name, expr.span) {
                     if let Some(ResolvedType::Named { name: resolved, args, .. }) =
                         self.resolved_types_buf.borrow().get(&expr.id)
                     {
-                        if resolved == last {
+                        if *resolved == decl.name {
                             if let Some(generics) = args.iter()
                                 .map(|ty| Self::resolved_to_typeref_tp(ty, expr.span)).collect::<Option<_>>()
                             {
