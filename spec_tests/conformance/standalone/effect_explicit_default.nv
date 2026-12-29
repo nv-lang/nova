@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.effect_explicit_default
+
+type Meter effect { fn read() -> int }
+
+#default_handler(Meter)
+fn make_meter() -> Effect[Meter] => effect Meter { read() -> int => 42 }
+
+fn main() Io -> () => println(Meter.read())

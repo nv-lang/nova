@@ -2806,6 +2806,10 @@ fn check_module_impl(
     errors.retain_mut(|error| error.independent_call_bound.take()
         .is_none_or(|bound| reported.insert(bound)));
 
+    for error in &mut errors {
+        error.restore_effect_names(module);
+    }
+
     // Return env + errors unconditionally; Result-returning public wrappers
     // convert (Ok/Err), while the lenient IDE entry point keeps the env.
     (env, errors)
@@ -70478,7 +70482,7 @@ pub(crate) fn check_effect_generic_refusal(module: &crate::ast::Module, errors: 
                          left to crash the C compiler (`unknown type name 'NovaVtable_{name}'`) \
                          or to misdirect the blame onto a handler author who wrote the only \
                          sensible signature (реестр 221.1 №614).",
-                        name = td.name,
+                        name = surface_name,
                         params = params.join(", "),
                     ),
                     g0.span,

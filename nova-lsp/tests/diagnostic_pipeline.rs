@@ -399,3 +399,50 @@ fn neg_broken_peer_does_not_swallow_entry_error() {
         result.diagnostics
     );
 }
+
+#[test]
+fn effect_surface_diagnostics_keep_source_names() {
+    nova_lsp::compiler::run_with_large_stack(|| {
+        let root = repo_root();
+        let path = root.join("spec_tests/conformance/neg/handler_effect_mismatch_neg.nv");
+        let src = std::fs::read_to_string(&path).unwrap();
+        let diagnostics = check_source_inner(&src, Some(&path), Some(&root));
+        assert!(diagnostics.iter().any(|d| {
+            d.message.contains("E_HANDLER_EFFECT_MISMATCH") && d.message.contains("`Ask2`")
+        }), "{diagnostics:?}");
+        assert!(diagnostics.iter().all(|d| {
+            !d.message.contains("__nova_effect_")
+                && d.notes.iter().all(|n| !n.message.contains("__nova_effect_"))
+        }), "{diagnostics:?}");
+
+        let path = root.join("spec_tests/conformance/neg/reg614_effect_generic_neg.nv");
+        let src = std::fs::read_to_string(&path).unwrap();
+        let diagnostics = check_source_inner(&src, Some(&path), Some(&root));
+        assert!(diagnostics.iter().any(|d| {
+            d.message.contains("E_EFFECT_GENERIC_UNSUPPORTED")
+                && d.message.contains("NovaVtable_Store")
+                && !d.message.contains("__nova_effect_")
+        }), "{diagnostics:?}");
+    });
+}
+
+#[test]
+fn effect_surface_hover_keeps_public_names() {
+    nova_lsp::compiler::run_with_large_stack(|| {
+        use nova_lsp::hover::compute_hover;
+        use tower_lsp::lsp_types::{HoverContents, Position};
+
+        let path = repo_root().join("spec_tests/conformance/standalone/effect_owner_dispatch/left/owner.nv");
+        let src = std::fs::read_to_string(&path).unwrap();
+        let uri = file_uri(&path);
+        for declaration in ["type SharedDispatch", "fn from_left"] {
+            let (row, line) = src.lines().enumerate()
+                .find(|(_, line)| line.contains(declaration)).unwrap();
+            let col = line.find(declaration).unwrap() + declaration.find(' ').unwrap() + 1;
+            let hover = compute_hover(&src, Position::new(row as u32, col as u32), Some(&uri)).unwrap();
+            let HoverContents::Markup(markup) = hover.contents else { panic!("expected markdown") };
+            assert!(markup.value.contains("SharedDispatch"), "{}", markup.value);
+            assert!(!markup.value.contains("__nova_effect_"), "{}", markup.value);
+        }
+    });
+}

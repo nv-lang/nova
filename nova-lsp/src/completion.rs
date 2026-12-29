@@ -1073,6 +1073,7 @@ pub(crate) fn receiver_matches(recv: &nova_codegen::ast::Receiver, ty_name: &str
 
 /// Build a METHOD completion item for a receiver method declaration.
 fn method_completion_item(
+    module: &Module,
     fd: &nova_codegen::ast::FnDecl,
     recv: &nova_codegen::ast::Receiver,
 ) -> CompletionItem {
@@ -1085,7 +1086,9 @@ fn method_completion_item(
     CompletionItem {
         label: fd.name.clone(),
         kind: Some(CompletionItemKind::METHOD),
-        detail: Some(crate::symbol::format_method_signature(fd, recv)),
+        detail: Some(nova_codegen::diag::source_effect_spellings(
+            &crate::symbol::format_method_signature(fd, recv), module,
+        ).into_owned()),
         sort_text: Some(format!("{}{}", RANK_MODULE, fd.name)),
         data,
         ..Default::default()
@@ -1107,7 +1110,7 @@ fn methods_for_type_name(module: &Module, ty_name: &str) -> Vec<CompletionItem> 
                     && receiver_matches(recv, ty_name)
                     && seen.insert(fd.name.clone())
                 {
-                    out.push(method_completion_item(fd, recv));
+                    out.push(method_completion_item(module, fd, recv));
                 }
             }
         }

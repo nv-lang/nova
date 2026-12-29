@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR forbidden by enclosing
+#forbid Selected
+module effect_owner_dispatch.forbid_alias_neg
+
+import ../effect_row_validation.effects as effects
+import ../effect_row_validation.effects.{ImportedFx as Selected}
+
+fn blocked() Selected -> int {
+    // nova:expect forbidden by enclosing
+    effects.ImportedFx.read()
+}

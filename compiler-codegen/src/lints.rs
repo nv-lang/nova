@@ -152,6 +152,10 @@ pub fn lint_module(m: &Module) -> Vec<LintWarning> {
     // have returned the value by-value instead. Suggests user-visible change
     // to drop the `*` from return type. Lint, not error.
     warnings.extend(lint_value_record_unnecessary_promote(m));
+    for warning in &mut warnings {
+        warning.diag.restore_effect_names(m);
+    }
+
     warnings
 }
 

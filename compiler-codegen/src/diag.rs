@@ -231,6 +231,21 @@ pub struct Note {
     pub span: Option<Span>,
 }
 
+/// Restore the declared effect spellings in source-facing text, such as a
+/// signature or an editor edit. Leave identifiers absent from this unit's
+/// lowering table intact.
+pub fn source_effect_spellings<'a>(
+    text: &'a str,
+    module: &crate::ast::Module,
+) -> std::borrow::Cow<'a, str> {
+    if !text.contains("__nova_effect_") || module.effect_source_names.is_empty() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(crate::alpha_rename::rewrite_identifier_tokens(text, |word| {
+        module.effect_source_names.get(word).map(|name| name.name.as_str())
+    }))
+}
+
 /// Диагностическое сообщение об ошибке. Несёт основной `message` + span,
 /// опциональные `notes` (доп. контекст, в т.ч. с привязкой к месту) и
 /// `suggestion` (машинно-применимая правка — готова для `nova fix` /
@@ -295,6 +310,31 @@ impl Diagnostic {
     pub fn with_suggestion(mut self, suggestion: Suggestion) -> Self {
         self.suggestion = Some(suggestion);
         self
+    }
+
+    /// Publish effect spellings before structured consumers receive this
+    /// diagnostic. An editor may render it on a different worker thread.
+    pub(crate) fn restore_effect_names(&mut self, module: &crate::ast::Module) {
+        if module.effect_source_names.is_empty() {
+            return;
+        }
+        let rewrite = |text: &mut String| {
+            if text.contains("__nova_effect_") {
+                *text = crate::alpha_rename::rewrite_identifier_tokens(text, |word| {
+                    module.effect_source_names.get(word).map(|name| name.diagnostic_label.as_str())
+                });
+            }
+        };
+        rewrite(&mut self.message);
+        for note in &mut self.notes {
+            rewrite(&mut note.message);
+        }
+        if let Some(suggestion) = &mut self.suggestion {
+            rewrite(&mut suggestion.message);
+            if suggestion.replacement.contains("__nova_effect_") {
+                suggestion.replacement = source_effect_spellings(&suggestion.replacement, module).into_owned();
+            }
+        }
     }
 
     /// Красиво отрендерить диагностику с фрагментом исходника.

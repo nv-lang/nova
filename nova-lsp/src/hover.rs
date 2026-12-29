@@ -121,7 +121,7 @@ pub fn compute_hover_in(
     let source = cross_file_source(symbol.span(), &resolved.file_map, uri);
 
     // Render to markdown, appending the source footer for cross-file symbols.
-    let mut md = render_hover_markdown(&symbol);
+    let mut md = render_hover_markdown(&symbol, &resolved.module);
     if let Some(display) = source {
         md.push_str("\n\n---\n\n*Defined in `");
         md.push_str(&display);
@@ -186,40 +186,44 @@ fn display_source_path(path: &Path) -> String {
 // Markdown rendering
 // ─────────────────────────────────────────────────────────────────────────────
 
-fn render_hover_markdown(sym: &SymbolInfo) -> String {
+fn render_hover_markdown(sym: &SymbolInfo, module: &nova_codegen::ast::Module) -> String {
+    let code_and_doc = |code: &str, doc: Option<&str>| {
+        let surface = nova_codegen::diag::source_effect_spellings(code, module);
+        render_code_and_doc(&surface, doc)
+    };
     match sym {
         SymbolInfo::FnDecl { signature, doc, .. } => {
-            render_code_and_doc(signature, doc.as_deref())
+            code_and_doc(signature, doc.as_deref())
         }
         SymbolInfo::MethodDecl { signature, doc, .. } => {
-            render_code_and_doc(signature, doc.as_deref())
+            code_and_doc(signature, doc.as_deref())
         }
         SymbolInfo::TypeDecl { name, kind_label, signature, doc, .. } => {
             let code = match signature {
                 Some(sig) => sig.clone(),
                 None => format!("type {} ({})", name, kind_label),
             };
-            render_code_and_doc(&code, doc.as_deref())
+            code_and_doc(&code, doc.as_deref())
         }
         SymbolInfo::LocalVar { name, ty_text, is_mut, doc, .. } => {
             let prefix = if *is_mut { "mut" } else { "ro" };
             let code = format!("{} {} {}", prefix, name, ty_text);
-            render_code_and_doc(&code, doc.as_deref())
+            code_and_doc(&code, doc.as_deref())
         }
         SymbolInfo::ConstDecl { name, ty_text, doc, .. } => {
             let code = format!("const {}: {}", name, ty_text);
-            render_code_and_doc(&code, doc.as_deref())
+            code_and_doc(&code, doc.as_deref())
         }
         SymbolInfo::ImportRef { module_path, .. } => {
             let code = format!("import {}", module_path);
-            render_code_and_doc(&code, None)
+            code_and_doc(&code, None)
         }
         SymbolInfo::FieldDecl { owner, name, ty_text, doc, .. } => {
             // Member-access field hover (Ф.6): render `Owner.field type` so the
             // reader sees both the owning type and the field's real type.
             // D104 rev-2: plus the field's own `///` doc, like a declaration.
             let code = format!("{}.{} {}", owner, name, ty_text);
-            render_code_and_doc(&code, doc.as_deref())
+            code_and_doc(&code, doc.as_deref())
         }
     }
 }
