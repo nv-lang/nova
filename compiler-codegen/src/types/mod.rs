@@ -51498,6 +51498,16 @@ fn is_row_var(g: &GenericParam) -> bool {
     g.effects_bound || !g.forbid.is_empty()
 }
 
+/// A bare value record parameterized only by effect rows denotes the
+/// specialization with an empty row at each parameter.
+pub(crate) fn bare_effect_value_arity(decl: &TypeDecl) -> Option<usize> {
+    (matches!(decl.kind, TypeDeclKind::Record(_))
+        && matches!(decl.allocation, crate::ast::AllocKind::Value)
+        && !decl.generics.is_empty()
+        && decl.generics.iter().all(is_row_var))
+    .then_some(decl.generics.len())
+}
+
 /// D530: a named type with its type arguments, view wrappers peeled.
 fn named_parts(t: &TypeRef) -> Option<(&Vec<String>, &Vec<TypeRef>)> {
     match peel_fn_wrappers(t) {

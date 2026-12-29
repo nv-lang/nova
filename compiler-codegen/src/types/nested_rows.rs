@@ -1,6 +1,6 @@
 //! D448/D497 compatibility before type categories erase nested rows.
 
-use super::{array_elem_type, is_row_var, GenericScope, TypeCheckCtx};
+use super::{array_elem_type, bare_effect_value_arity, is_row_var, GenericScope, TypeCheckCtx};
 use crate::ast::{TypeDecl, TypeDeclKind, TypeRef};
 use crate::strict_effects::{classify, EffectClass};
 use std::collections::HashSet;
@@ -239,23 +239,45 @@ impl<'a, 'module: 'a> Walk<'a, 'module> {
                         generics: aa,
                         span: aspan,
                     },
-                ) if ea.len() == aa.len() => {
-                    let params = match (
+                ) => {
+                    let decl = match (
                         self.checker.select_type_decl_at(ep, *es),
                         self.checker.select_type_decl_at(ap, *aspan),
                     ) {
-                        (Some(e), Some(a)) if e.span == a.span => e.generics.as_slice(),
-                        (None, None) if ep == ap => &[],
+                        (Some(e), Some(a)) if e.span == a.span => Some(e),
+                        (None, None) if ep == ap => None,
                         _ => continue,
                     };
-                    for (i, (e, a)) in ea.iter().zip(aa).enumerate() {
+                    let params = decl.map_or(&[][..], |decl| decl.generics.as_slice());
+                    let empty_arity = decl.and_then(bare_effect_value_arity).unwrap_or(0);
+                    let arity = |args: &[TypeRef]| {
+                        if args.is_empty() { empty_arity } else { args.len() }
+                    };
+                    if arity(ea) != arity(aa) {
+                        continue;
+                    }
+                    for i in 0..arity(ea) {
+                        let e = ea.get(i);
+                        let a = aa.get(i);
                         if params.get(i).is_some_and(is_row_var) {
-                            let e = self.row(vec![expected.at(e)], exp_scope, true, false)?;
-                            let a = self.row(vec![actual.at(a)], act_scope, true, false)?;
+                            // Only bare effect-only value records can have
+                            // missing arguments here. Each stands for ().
+                            let e = self.row(
+                                e.into_iter().map(|t| expected.at(t)).collect(),
+                                exp_scope,
+                                true,
+                                false,
+                            )?;
+                            let a = self.row(
+                                a.into_iter().map(|t| actual.at(t)).collect(),
+                                act_scope,
+                                true,
+                                false,
+                            )?;
                             if e.zip(a).is_some_and(|(e, a)| e != a) {
                                 return Ok(true);
                             }
-                        } else {
+                        } else if let Some((e, a)) = e.zip(a) {
                             descend(e, a);
                         }
                     }
