@@ -29,7 +29,7 @@
 
 module standalone.p2046_orphan_drain_giveup
 
-import std.os.{env}
+import std.os.{Os, env}
 
 #cfg(os.windows)
 extern "C" fn Sleep(ms int) -> ()

@@ -142,8 +142,25 @@ impl<'a> TypeCheckCtx<'a> {
         let (name, qualifier) = path.split_last()?;
         if qualifier.is_empty() {
             let decl = self.type_decl_at_ref(name, at)?;
-            return (self.type_in_scope_of(decl, at.file_id)
-                || self.import_alias_refs.contains_key(&at)).then_some(decl);
+            if self.import_alias_refs.contains_key(&at) {
+                return Some(decl);
+            }
+            if !self.type_in_scope_of(decl, at.file_id) {
+                return None;
+            }
+            // The import resolver also reports namespace exports in
+            // imported_item_names. D289 exposes them only through the prefix.
+            let namespace_only = self.file_pack_namespaces.get(&at.file_id).is_some_and(|namespaces| {
+                let modules = self.file_modules.borrow();
+                namespaces.values().flatten().any(|import| {
+                    modules.get(&decl.span.file_id) == Some(import)
+                        || self.file_paths.get(&decl.span.file_id)
+                            .is_some_and(|p| Self::path_matches_import(p, import))
+                })
+            }) && !self.file_fn_imports.get(&at.file_id).is_some_and(|items| {
+                items.iter().any(|(_, item)| item == name)
+            });
+            return (!namespace_only || decl.span.file_id == at.file_id).then_some(decl);
         }
         if let [prefix] = qualifier {
             if let Some(imports) = self.file_pack_namespaces.get(&at.file_id)
@@ -164,7 +181,11 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         self.select_type_decl_at(path, at)
-            .filter(|decl| decl.is_export || self.type_in_scope_of(decl, at.file_id))
+            .filter(|decl| {
+                decl.is_export && self.file_imports.get(&at.file_id)
+                    .is_some_and(|imports| imports.iter().any(|path| path == qualifier))
+                    || self.type_in_scope_of(decl, at.file_id)
+            })
     }
 
     pub(super) fn check_effect_row_argument(
@@ -188,6 +209,22 @@ impl<'a> TypeCheckCtx<'a> {
                     ),
                     member.span(),
                 ));
+            } else if let TypeRef::Named { path, span, .. } = member {
+                let Some((name, qualifier)) = path.split_last() else { continue };
+                let bare_name_visible = qualifier.is_empty()
+                    && (gs.contains_key(name)
+                        || crate::lints::BUILTIN_EFFECT_NAMES.contains(&name.as_str())
+                        || crate::strict_effects::MARKER_EFFECTS.contains(&name.as_str()));
+                if !bare_name_visible && self.effect_row_decl(path, *span).is_none() {
+                    errors.push(Diagnostic::new(
+                        format!(
+                            "[E_EFFECT_ROW_UNKNOWN_EFFECT] `{}` is not a visible effect or effect-row parameter (D61, D493). \
+                             Check the spelling or import the effect.",
+                            path.join("."),
+                        ),
+                        *span,
+                    ));
+                }
             }
         }
     }

@@ -16,7 +16,7 @@
 
 module os.proc_no_window
 
-import std.os.{args, real_os, Command}
+import std.os.{Os, args, real_os, Command}
 
 fn main() Os Io -> () {
     ro argv = args()

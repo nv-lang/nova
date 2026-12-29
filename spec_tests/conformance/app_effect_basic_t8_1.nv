@@ -5,6 +5,8 @@
 // 3-level resolution lands в Plan 110.4.6.
 
 module spec_tests.conformance
+import std.prelude.effects.{Application}
+
 // Type-check verification: Application effect operations declared.
 // Бойлер consumer fn that references both register_finalizer +
 // default_exit_timeout_ms.

@@ -34,7 +34,7 @@
 module standalone.io_cancel_fs_inflight_unix
 
 import std.fs.{File, remove_file, real_fs}
-import std.os.{Command, real_os}
+import std.os.{Os, Command, real_os}
 import std.runtime.sync.{AtomicBoolCell}
 import std.time.duration
 

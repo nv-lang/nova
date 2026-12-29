@@ -15,7 +15,7 @@
 module time.civil
 
 import std.fs.{read}
-import std.os.{env}
+import std.os.{Os, env}
 
 // ──────────────────────────────────────────────────────────────────────────
 // Byte-helpers (big-endian)

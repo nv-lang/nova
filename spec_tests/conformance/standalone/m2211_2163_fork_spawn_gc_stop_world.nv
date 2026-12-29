@@ -29,7 +29,7 @@
 // Windows branch has no fork and nothing to stress.
 module standalone.m2211_2163_fork_spawn_gc_stop_world
 
-import std.os.{Command}
+import std.os.{Os, Proc, Command}
 import std.runtime.gc
 import std.time.duration
 

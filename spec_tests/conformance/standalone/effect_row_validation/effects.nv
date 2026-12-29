@@ -3,3 +3,5 @@ module effect_row_validation.effects
 
 export type ImportedFx effect { fn read() -> int }
 export type ImportedData value { id int }
+
+type HiddenFx effect { fn read() -> int }
