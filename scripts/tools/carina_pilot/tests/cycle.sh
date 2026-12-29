@@ -393,13 +393,29 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
             "$pilot" --delivery Drain "$previous"
             test ! -e "$selected/claim"
             mv "$previous/run/decision" "$sandbox/failed-decision"
-            "$pilot" --delivery Follow "$previous" &
+            if [[ ${PILOT_TEST_WATCH:-} == 1 ]]; then
+                mv "$previous/independent" "$sandbox/late"
+                "$pilot" --delivery WatchLane "$previous" &
+            else
+                "$pilot" --delivery Follow "$previous" &
+            fi
             follower=$!
             sleep 1
             kill -0 "$follower"
             test ! -e "$selected/claim"
             cp "$sandbox/original-decision" "$previous/run/pending"
             mv "$previous/run/pending" "$previous/run/decision"
+            if [[ ${PILOT_TEST_WATCH:-} == 1 ]]; then
+                sleep 5
+                kill -0 "$follower"
+                mv "$sandbox/late" "$previous/independent"
+                for tick in {1..40}; do
+                    [[ -s $selected/run/decision ]] && break
+                    sleep 1
+                done
+                kill -0 "$follower"
+                touch "$previous/watch.stop"
+            fi
             wait "$follower"
             test -s "$selected/run/decision"
         fi

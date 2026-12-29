@@ -175,6 +175,23 @@ fn delivery_cli(a []str) Fs Os Io -> int {
             independent_resolve(a[0],a[3],allocation: a[4])
         } else { 2 }
         "Drain" => if a.len() == 4 { independent_drain(a[0],a[3]) } else { 2 }
+        "WatchLane" => {
+            if a.len() != 4 || !a[3].starts_with("/") { return 2 }
+            ro batch = a[3]
+            validate(one_line("${batch}/focus.owner") == worker_env("BB_THREAD_ID"),"lane owner")
+            ro base = one_line("${batch}/base")
+            // A publisher may arrive after the previous run has finished.
+            // Only CarinaSeries and the locked claim may authorize dispatch.
+            while !worker_exists("${batch}/watch.stop") && !worker_exists("${batch}/stop") &&
+                !worker_exists("${batch}/accepted") && pilot_git(["rev-parse","HEAD"]) == base {
+                if pilot_field(pilot_optional("${batch}/run/decision"),"next") != "" {
+                    ro rc = independent_drain(a[0],batch)
+                    if rc != 0 { return rc }
+                }
+                4.to_seconds().sleep()
+            }
+            0
+        }
         "Follow" => {
             if a.len() != 4 || !a[3].starts_with("/") { return 2 }
             ro batch = a[3]
