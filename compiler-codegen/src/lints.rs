@@ -10985,6 +10985,49 @@ mod tests {
     // ─── W_REDUNDANT_CONSUME_REBIND ────────────────────────────────────
 
     #[test]
+    fn redundant_consume_rebind_real_corpus_shape() {
+        // The original program has only a view call to write. A bare consume
+        // binding can arm D432 cleanup, while an arm pattern cannot. The
+        // syntax-only lint has no explicit ownership transfer to justify the advice.
+        let src = "module foo\n\
+             fn run(r Result[File, IoError]) -> () {\n    \
+             match r {\n        \
+             Ok(consume f0) => {\n            \
+             consume f = f0\n            \
+             ro _ = f.write(\"bb\".bytes())\n        \
+             }\n        \
+             Err(_) => ()\n    \
+             }\n\
+             }\n";
+        let m = parse(src);
+        let ws = run_conv_rules(Some(&m), src, &ConvLintOptions::default(), None);
+        let hits = min_max_rule_hits(&ws, "W_REDUNDANT_CONSUME_REBIND");
+        assert!(hits.is_empty(), "File.write does not transfer ownership");
+    }
+
+    #[test]
+    fn redundant_consume_rebind_result_payload_immediately_returned() {
+        let src = r#"module foo
+import std.fs.{File}
+
+fn run(r Result[File, IoError]) -> ro File {
+    match r {
+        Ok(consume f0) => {
+            consume f = f0
+            return f
+        }
+        Err(_) => panic("missing file")
+    }
+}
+"#;
+        let m = parse(src);
+        let ws = run_conv_rules(Some(&m), src, &ConvLintOptions::default(), None);
+        let hits = min_max_rule_hits(&ws, "W_REDUNDANT_CONSUME_REBIND");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].diag.message.ends_with("Bind it directly: `Ok(consume f)`."));
+    }
+
+    #[test]
     fn redundant_consume_rebind_immediately_returned() {
         let src = r#"module foo
 fn take(r Option[Resource]) -> ro Resource {
