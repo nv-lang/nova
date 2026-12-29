@@ -30,13 +30,8 @@
 # `STATUS_STACK_OVERFLOW` через полминуты. Сам компилятор в LSP по той же
 # причине ходит через `run_with_large_stack`. `RUST_MIN_STACK` задаётся ниже.
 #
-# ЧТО НЕ ПОКРЫТО, ЯВНО: интеграционные цели `compiler-codegen` — 39 файлов
-# в `tests/`, из них ЗДЕСЬ гоняется ОДНА (`d325_result_everywhere_guard`,
-# четвёртая запись `SUITES`), остальные 38 — нет. Они НЕ измерены по
-# времени и по цвету, а шаг гейта неизвестной длительности — это не страж,
-# а рулетка. Раньше здесь стояло «остаётся работой в №723» — НЕВЕРНО с тех
-# пор, как №723 закрыта (2026-08-18, свой носитель: nova-lsp/nova-cli).
-# Остаток класса заведён отдельной строкой — реестр 221.1 №854.
+# Интеграционные цели compiler-codegen включаются поимённо в SUITES.
+# Новые цели вне прогона выявляет check-crate-test-coverage.sh (№854).
 #
 # ПОЧЕМУ У nova-lsp ТОЛЬКО `--lib`. Двоичные цели линкуются в тот же
 # `nova-lsp.exe`, который держит открытым работающий редактор; линковка тогда
@@ -66,7 +61,7 @@ ROOT="${1:-$(cd "$(dirname "$0")/../.." && pwd)}"
 # сервер), а валл-клок гуляет 60-296с. Шаг гейта, краснеющий случайно,
 # хуже отсутствующего: следующее окно его отключит. Сначала — разобрать
 # мерцание (класс №855), потом включать.
-SUITES="nova-lsp:--lib:300 nova-cli::150 compiler-codegen:--lib:1200 compiler-codegen:--test=d325_result_everywhere_guard:3 compiler-codegen:--test=r3_value_byref_threshold:3 compiler-codegen:--test=r1598_ro_receiver_by_copy:3 compiler-codegen:--test=r692_typeid_init:4 compiler-codegen:--test=r2325_marker_literals:1 compiler-codegen:--test=r2344_forward_record_vec:1 compiler-codegen:--test=d348_panics_clause:7"
+SUITES="nova-lsp:--lib:300 nova-cli::150 compiler-codegen:--lib:1200 compiler-codegen:--test=d325_result_everywhere_guard:3 compiler-codegen:--test=r3_value_byref_threshold:3 compiler-codegen:--test=r1598_ro_receiver_by_copy:3 compiler-codegen:--test=r692_typeid_init:4 compiler-codegen:--test=r2325_marker_literals:1 compiler-codegen:--test=r2344_forward_record_vec:1 compiler-codegen:--test=d348_panics_clause:7 compiler-codegen:--test=d524_attribute_equals:4 compiler-codegen:--test=d525_member_grammar:2 compiler-codegen:--test=d96_doc_prefix:2"
 
 fail_hard() {
     echo "$NAME: FAIL — $1" >&2
