@@ -16,7 +16,7 @@
 
 module main
 
-import std.os.{args, env}
+import std.os.{Os, args, env}
 
 const DEFAULT_LISTEN_PORT = 8899
 
