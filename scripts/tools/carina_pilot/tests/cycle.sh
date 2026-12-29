@@ -358,6 +358,35 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
         "$pilot" --delivery Queue "$previous" "$sandbox/plan"
     fi
     export selected=$(find "$previous/independent" -mindepth 1 -maxdepth 1 -type d)
+    if [[ ${PILOT_TEST_WATCH:-} == 1 ]]; then
+        [[ -d $selected && $selected != *$'\n'* ]]
+        "$pilot" --delivery Queue "$previous" "$sandbox/plan"
+        cp "$selected/plan/1.task" "$sandbox/task.saved"
+        echo altered >> "$selected/plan/1.task"
+        if "$pilot" --delivery Queue "$previous" "$sandbox/plan" > "$sandbox/conflict.log"; then exit 1; fi
+        grep -q 'queue publication' "$sandbox/conflict.log"
+        grep -qx altered "$selected/plan/1.task"
+        mv "$sandbox/task.saved" "$selected/plan/1.task"
+        test "$(find "$previous/independent" -mindepth 1 -maxdepth 1 -type d | wc -l)" = 1
+        for marker in stop accepted; do
+            touch "$previous/$marker"
+            timeout 10 "$pilot" --delivery WatchLane "$previous"
+            rm "$previous/$marker"
+        done
+        pin="$previous/watch.executor/executor.pin"
+        cp "$pin" "$sandbox/original.pin"
+        echo bad > "$pin"
+        if timeout 10 "$pilot" --delivery WatchLane "$previous" > "$sandbox/wrong-pin.log"; then exit 1; fi
+        grep -q 'original lane executor required' "$sandbox/wrong-pin.log"
+        mv "$sandbox/original.pin" "$pin"
+        if BB_THREAD_ID=thr_other timeout 10 "$pilot" --delivery WatchLane "$previous" > "$sandbox/owner.log"; then exit 1; fi
+        grep -q 'lane owner' "$sandbox/owner.log"
+        mv "$previous/base" "$previous/base.saved"
+        echo changed > "$previous/base"
+        timeout 10 "$pilot" --delivery WatchLane "$previous"
+        mv "$previous/base.saved" "$previous/base"
+        test ! -e "$selected/claim"
+    fi
     echo b > ../plan/1.paths
     "$pilot" --delivery Queue "$previous" "$sandbox/plan"
     echo conflict > ../plan/1.task
@@ -395,19 +424,67 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
             "$pilot" --delivery Drain "$previous"
             test ! -e "$selected/claim"
             mv "$busy" "$sandbox/unfinished-lane"
+            if [[ ${PILOT_TEST_WATCH:-} == 1 ]]; then
+                if PILOT_EXECUTOR_CLI="$sandbox/missing" timeout 3 "$pilot" --delivery WatchLane "$previous" > "$sandbox/no-executor.log" 2>&1; then exit 1; else test "$?" = 2; fi
+                test ! -e "$selected/claim"
+                grep -q 'missing Alula' "$sandbox/no-executor.log"
+                # Hold the same lock as Claim while the watcher selects the job.
+                exec 8>"$previous/independent.lock"
+                flock 8
+                timeout 30 "$pilot" --delivery WatchLane "$previous" 8>&- &
+                observer=$!
+                for tick in {1..100}; do
+                    [[ -s $selected/lane.facts ]] && break
+                    sleep 0.1
+                done
+                test -s "$selected/lane.facts"
+                touch "$previous/watch.stop"
+                flock -u 8
+                exec 8>&-
+                wait "$observer"
+                test ! -e "$selected/claim"
+                mv "$previous/watch.stop" "$sandbox/watch.stopped"
+            fi
             sed 's/^result_code.*/result_code\t1/' "$sandbox/original-decision" > "$previous/run/decision"
             "$pilot" --delivery Drain "$previous"
             test ! -e "$selected/claim"
             mv "$previous/run/decision" "$sandbox/failed-decision"
-            "$pilot" --delivery Follow "$previous" &
+            if [[ ${PILOT_TEST_WATCH:-} == 1 ]]; then
+                mv "$previous/independent" "$sandbox/late"
+                timeout 75 "$pilot" --delivery WatchLane "$previous" &
+            else
+                "$pilot" --delivery Follow "$previous" &
+            fi
             follower=$!
             sleep 1
             kill -0 "$follower"
             test ! -e "$selected/claim"
             cp "$sandbox/original-decision" "$previous/run/pending"
             mv "$previous/run/pending" "$previous/run/decision"
+            if [[ ${PILOT_TEST_WATCH:-} == 1 ]]; then
+                if timeout 10 "$pilot" --delivery WatchLane "$previous"; then exit 1; else test "$?" = 73; fi
+                sleep 5
+                kill -0 "$follower"
+                for tick in {1..50}; do
+                    [[ -s $previous/watch.executor/poll/executor.ready ]] && break
+                    sleep 0.1
+                done
+                test -s "$previous/watch.executor/poll/executor.ready"
+                mv "$sandbox/late" "$previous/independent"
+                for tick in {1..40}; do
+                    [[ -s $selected/run/decision ]] && break
+                    sleep 1
+                done
+                kill -0 "$follower"
+                touch "$previous/watch.stop"
+            fi
             wait "$follower"
             test -s "$selected/run/decision"
+            if [[ ${PILOT_TEST_WATCH:-} == 1 ]]; then
+                test -s "$selected/dispatch/output"
+                jq -e '.argv[0] == "--cycle"' "$selected/dispatch/grant.json" >/dev/null
+                echo 'PASS WatchLane timer, executor pin, exclusive dispatch and late publication'
+            fi
         fi
         "$pilot" --delivery Drain "$previous"
         "$pilot" --delivery Drain "$previous"
@@ -443,6 +520,18 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     # A missing outcome after admission must not issue a second author.
     mv "$selected/run" "$selected/interrupted"
     mv "$previous/stop" "$previous/stopped"
+    if [[ ${PILOT_TEST_WATCH:-} == 1 ]]; then
+        mv "$previous/watch.stop" "$sandbox/watch.finished"
+        timeout 25 "$pilot" --delivery WatchLane "$previous" &
+        watcher=$!
+        for tick in {1..100}; do
+            grep -q "Слот занят задачей ${selected##*/}" "$previous/operator.log" && break
+            sleep 0.1
+        done
+        touch "$previous/watch.stop"
+        wait "$watcher"
+        test "$(grep -c "Слот занят задачей ${selected##*/}" "$previous/operator.log")" = 1
+    fi
     previous="$previous" PILOT_JOB="${selected##*/}" "$pilot" --delivery Independent
     test ! -e "$selected/run"
     echo 'PASS independent work during blocked review'

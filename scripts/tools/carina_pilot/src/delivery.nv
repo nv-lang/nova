@@ -174,11 +174,44 @@ fn delivery_cli(a []str) Fs Os Io -> int {
             independent_drain(a[0],a[3])
         } else { 2 }
         "Claim" => if a.len() == 5 { independent_claim(a[3],a[4]) } else { 2 }
+        "WatchClaim" => if a.len() != 5 { 2 } else if worker_exists("${a[3]}/watch.stop") { 4 } else {
+            independent_claim(a[3],a[4])
+        }
         "Extend" => if a.len() == 6 { independent_extend(a[3],a[4],a[5]) } else { 2 }
         "Resolve" => if a.len() == 4 { independent_resolve(a[0],a[3]) } else if a.len() == 5 {
             independent_resolve(a[0],a[3],allocation: a[4])
         } else { 2 }
         "Drain" => if a.len() == 4 { independent_drain(a[0],a[3]) } else { 2 }
+        "WatchLane" => {
+            if a.len() != 4 || !a[3].starts_with("/") { return 2 }
+            mut lock = Command.new("/usr/bin/flock")
+            lock.args(["-n","-E","73","${a[3]}/watch.lock",a[0],"--delivery","WatchLocked",a[3]])
+            pilot_run(lock)
+        }
+        "WatchLocked" => {
+            if a.len() != 4 || !a[3].starts_with("/") { return 2 }
+            ro batch = a[3]
+            ro here = pilot_home(a[0])
+            ro cli = executor_select(here)
+            validate(one_line("${batch}/focus.owner") == worker_env("BB_THREAD_ID"),"lane owner")
+            ro base = one_line("${batch}/base")
+            ro store = "${batch}/watch.executor"
+            validate(present(store,directory: true) || delivery_make_dir(store),"lane storage")
+            ro pin = "${pilot_digest(a[0])}-${worker_env("PILOT_EXECUTOR_DIGEST")}"
+            validate(handoff_pin("${store}/executor.pin",pin) && Fs.fsync_dir(store.bytes()) == 0,"original lane executor required")
+            // A publisher may arrive after the previous run has finished.
+            // Only CarinaSeries and the locked claim may authorize dispatch.
+            while !worker_exists("${batch}/watch.stop") && !worker_exists("${batch}/stop") &&
+                !worker_exists("${batch}/accepted") && pilot_git(["rev-parse","HEAD"]) == base {
+                if pilot_field(pilot_optional("${batch}/run/decision"),"next") != "" {
+                    ro rc = independent_drain(a[0],batch,watching: true)
+                    if rc != 0 { return rc }
+                }
+                if worker_exists("${batch}/watch.stop") { return 0 }
+                if executor_wait(here,store,cli) != 0 { return 2 }
+            }
+            0
+        }
         "Follow" => {
             if a.len() != 4 || !a[3].starts_with("/") { return 2 }
             ro batch = a[3]

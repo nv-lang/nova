@@ -2,7 +2,7 @@
 module carina_pilot.main
 
 import std.text
-import std.fs.{Fs, create_dir_all}
+import std.fs.{Fs, create_dir_all, remove_dir_all}
 import std.crypto.sha256.{Sha256}
 
 /// Only coordinator-published inputs can start a separate cycle. No history,
@@ -42,7 +42,16 @@ fn independent_publish(batch str, plan str) Fs Os Io -> int {
     }
     ro key = independent_key(dir)
     validate(key != "", "queue inputs")
-    pilot_require("/usr/bin/mv",["-T","--",dir,"${queue}/${key}"])
+    ro target = "${queue}/${key}"
+    ro moved = pilot_capture("/usr/bin/mv",["-T","--",dir,target])
+    if moved.code != 0 {
+        // A concurrent publisher may have won the rename. Never alter its claim.
+        ro same = present(target,directory: true) && independent_key(target) == key
+        validate(remove_dir_all(delivery_path(dir)).is_ok(),"queue staging cleanup")
+        validate(same,"queue publication ${key}: ${moved.errors}")
+        pilot_log_file("${batch}/operator.log","Задача ${key} уже в очереди. Повторная выдача не требуется.")
+        return 0
+    }
     pilot_log_file("${batch}/operator.log","В очередь добавлена независимая задача ${key}: ${pilot_display(source("${queue}/${key}/plan/1.task"),100,1).trim()}")
     0
 }
@@ -81,7 +90,7 @@ fn independent_taken(batch str) Fs Os Io -> []str {
     taken
 }
 
-fn independent_next(batch str) Fs Os Io -> str {
+fn independent_next(batch str, report bool = false) Fs Os Io -> str {
     ro queue = "${batch}/independent"
     if !present(queue,directory: true) || worker_exists("${batch}/stop") || worker_exists("${batch}/accepted") { return "" }
     ro base = one_line("${batch}/base")
@@ -96,7 +105,13 @@ fn independent_next(batch str) Fs Os Io -> str {
         if worker_exists("${dir}/claim") || worker_exists("${dir}/run") {
             // A second observer must not take another job from a busy lane.
             if !present("${dir}/claim") || !present("${dir}/runner.log") ||
-                pilot_field(pilot_optional("${dir}/run/decision"),"next") == "" { return "" }
+                pilot_field(pilot_optional("${dir}/run/decision"),"next") == "" {
+                if report && !worker_exists("${dir}/wait.reported") &&
+                    delivery_exclusive("${dir}/wait.reported",key.bytes(),true) {
+                    pilot_log_file("${batch}/operator.log","Слот занят задачей ${key}. Ожидаю runner.log и решение цикла в ${dir}. Повторной выдачи не будет.")
+                }
+                return ""
+            }
             taken.append(table("${dir}/claim"))
         } else { pending.push(key) }
     }
@@ -167,9 +182,11 @@ fn independent_extend(batch str, key str, request str) Fs Os Io -> int {
     0
 }
 
-fn independent_run(pilot str, batch str, key str) Fs Os Io -> int {
-    ro claim = pilot_capture("/usr/bin/flock",["${batch}/independent.lock",pilot,"--delivery","Claim",batch,key])
-    if claim.code == 4 { return 0 }
+fn independent_run(pilot str, batch str, key str, watching bool = false) Fs Os Io -> int {
+    ro cli = executor_select(pilot_home(pilot))
+    ro action = if watching { "WatchClaim" } else { "Claim" }
+    ro claim = pilot_capture("/usr/bin/flock",["${batch}/independent.lock",pilot,"--delivery",action,batch,key])
+    if claim.code == 4 { return if watching { 4 } else { 0 } }
     validate(claim.code == 0,"independent claim ${claim.errors}")
     ro dir = "${batch}/independent/${key}"
     ro log = "${batch}/operator.log"
@@ -178,7 +195,19 @@ fn independent_run(pilot str, batch str, key str) Fs Os Io -> int {
     pilot_env("BB_THREAD_ID",one_line("${dir}/focus.owner"))
     pilot_env("PILOT_INDEPENDENT",key)
     ro repo = pilot_git(["rev-parse","--show-toplevel"])
-    ro result = pilot_capture(pilot,["--cycle","${dir}/plan","${dir}/run"],cwd: repo)
+    ro result = if watching {
+        pilot_env("PILOT_BIN",pilot)
+        pilot_env("PILOT_ROOT",dir)
+        pilot_env("PILOT_REPO",repo)
+        pilot_env("PILOT_BASE",one_line("${dir}/base"))
+        match executor_check(cli,repo,[pilot,"--cycle","${dir}/plan","${dir}/run"],"${dir}/dispatch",stage: true) {
+            Some(out) => out
+            None => {
+                pilot_log_file(log,"Нет подтверждения исполнителя для ${dir}/dispatch. Бронь сохранена.")
+                return 2
+            }
+        }
+    } else { pilot_capture(pilot,["--cycle","${dir}/plan","${dir}/run"],cwd: repo) }
     pilot_save("${dir}/runner.log","${result.body}${result.errors}")
     ro rc = result.code
     ro outcome = pilot_field(pilot_optional("${dir}/run/decision"),"next")
@@ -200,7 +229,7 @@ fn independent_evidence(data str) -> str {
 
 /// Detached lanes have no series observer. Feed their terminal receipt to
 /// CarinaSeries without ever allowing Start, Next or acceptance dispatch.
-fn independent_drain(binary str, batch str) Fs Os Io -> int {
+fn independent_drain(binary str, batch str, watching bool = false) Fs Os Io -> int {
     if !present("${batch}/independent",directory: true) { return 0 }
     ro owner = worker_env("BB_THREAD_ID")
     validate(owner == one_line("${batch}/focus.owner"),"lane owner")
@@ -208,7 +237,7 @@ fn independent_drain(binary str, batch str) Fs Os Io -> int {
     pilot_env("project",worker_env("PILOT_PROJECT"))
     pilot_env("PILOT_ARCHITECTURE","")
     while true {
-        ro key = independent_next(batch)
+        ro key = independent_next(batch,report: watching)
         if key == "" { return 0 }
         ro data = pilot_optional("${batch}/run/decision")
         ro decision = pilot_field(data,"next")
@@ -221,9 +250,11 @@ fn independent_drain(binary str, batch str) Fs Os Io -> int {
         pilot_save(input,"${facts}input/decision\t${decision}\ninput/independent\t${evidence}\n")
         ro response = pilot_control(binary,"series",input)
         if pilot_field(response,"next") != "Independent" { return 0 }
-        ro rc = independent_run(binary,batch,key)
+        ro rc = independent_run(binary,batch,key,watching: watching)
+        if watching && rc == 4 { return 0 }
         if rc != 0 { return rc }
         if !worker_exists("${batch}/independent/${key}/claim") { return 2 }
+        if watching { return 0 }
     }
     0
 }

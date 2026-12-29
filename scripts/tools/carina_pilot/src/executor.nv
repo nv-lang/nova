@@ -109,8 +109,10 @@ fn executor_wait(here str, session str, cli str) Fs Os Io -> int {
         !executor_prepare(dir, cli, id) { return 2 }
     ro done = "instance ${id}\nfinished Done\nReady\n"
     mut response = handoff_in(dir, cli, ["resume", id]) ?? ""
-    if response.starts_with("instance ${id}\nwaiting timer-1 until ") &&
+    mut retries = 0
+    while retries < 3 && response.starts_with("instance ${id}\nwaiting timer-1 until ") &&
         response.ends_with(" - resume ${id}\n") {
+        retries += 1
         4.to_seconds().sleep()
         response = handoff_in(dir, cli, ["resume", id]) ?? ""
     }
