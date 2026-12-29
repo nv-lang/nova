@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+module neg.contextual_empty_effect_value_neg
+
+type Db effect { fn load() -> int }
+type Input[E effects] value { ro read fn() E -> int }
+
+fn db() Db -> int => Db.load()
+
+fn probe() -> () {
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- The omitted row is closed and empty.
+    ro bare Input = { read: db }
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- The written empty row is equivalent.
+    ro explicit Input[()] = { read: db }
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- The named literal has the same empty row.
+    ro named = Input { read: db }
+}

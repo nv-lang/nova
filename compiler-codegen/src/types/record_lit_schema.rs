@@ -73,12 +73,31 @@ impl<'a> TypeCheckCtx<'a> {
         at: Span,
         depth: u8,
     ) -> Option<LitSchema<'a>> {
+        self.record_schema(name, Some(args), at, depth)
+    }
+
+    fn record_schema(
+        &self,
+        name: &str,
+        args: Option<&[TypeRef]>,
+        at: Span,
+        depth: u8,
+    ) -> Option<LitSchema<'a>> {
         let td = self.type_decl_at_ref(name, at)?;
+        let omitted = args.is_some_and(<[TypeRef]>::is_empty);
+        let args = args.unwrap_or_default();
         match &td.kind {
             TypeDeclKind::Record(fields) => {
                 if td.attrs.iter().any(|a| matches!(a, TypeAttr::FromFields)) {
                     return None;
                 }
+                let empty_rows;
+                let args = if let Some(arity) = super::bare_effect_value_arity(td).filter(|_| omitted) {
+                    empty_rows = vec![TypeRef::Tuple(Vec::new(), at); arity];
+                    empty_rows.as_slice()
+                } else {
+                    args
+                };
                 // D525 §2 item 5: a record family is built and read as its
                 // composition. The arguments are the position's; a family
                 // without parameters has one; with none to give, there is no
@@ -154,7 +173,8 @@ impl<'a> TypeCheckCtx<'a> {
         let last = path.last()?;
         if last == "Self" {
             let recv = self.current_recv_type.borrow().clone()?;
-            return self.record_schema_of_type(&recv, &[], Span::default(), 0).map(|s| (s, true));
+            // `Self` names the receiver instance, including its open parameters.
+            return self.record_schema(&recv, None, Span::default(), 0).map(|s| (s, true));
         }
         if path.len() >= 2 {
             let owner = &path[path.len() - 2];

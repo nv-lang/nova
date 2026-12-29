@@ -55933,7 +55933,19 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // This enables `Box { value: 42 }` to emit as Nova_Box____nova_int.
             // #1545/#1533: a record literal builds a RECORD -- a generic template of
             // another kind with this bare name (the prelude's sum `Outcome[T]`) is not it.
-            let struct_name = if self.generic_template_for(&struct_name, type_by_role::TypeRole::RecordLiteral) {
+            let record_base = if name.len() == 1 {
+                self.qualified_base_at_ref(&struct_name, at)
+            } else {
+                struct_name.clone()
+            };
+            let struct_name = if name != ["Self"] && self.bare_effect_value_arity(&record_base).is_some() {
+                // D55 can supply a name to an anonymous literal. Lower the
+                // resulting bare carrier just like a bare type annotation.
+                let c_type = self.resolved_named_to_c(&record_base, &[], &[])?;
+                self.drain_generic_type_worklist()?;
+                Self::debt_struct_name_from_c_type(&c_type)
+                    .ok_or_else(|| format!("expected a record type for `{record_base}`, got `{c_type}`"))?
+            } else if self.generic_template_for(&struct_name, type_by_role::TypeRole::RecordLiteral) {
                 if let Some(template) = self.generic_template(&struct_name).cloned() {
                     use crate::ast::TypeDeclKind;
                     let mut type_args_c: Vec<String> = template.generics.iter()
@@ -67484,6 +67496,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             || self.sum_schema_registry.lookup_sum_schema(sum_part).is_some()
                         {
                             return self.a4_sum_c_type(&sum_base);
+                        }
+                    }
+                    if name.as_slice() != ["Self"] && self.bare_effect_value_arity(&struct_name).is_some() {
+                        if let Ok(c_type) = self.resolved_named_to_c(&struct_name, &[], &[]) {
+                            return c_type;
                         }
                     }
                     // #2514: match record literal emission. A known record takes

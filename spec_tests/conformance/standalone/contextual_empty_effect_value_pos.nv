@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT contextual effect rows ok
+module standalone.contextual_empty_effect_value_pos
+
+type Db effect { fn load() -> int }
+type Clock effect { fn tick() -> int }
+type Input[E effects] value { ro read fn() E -> int }
+type Pair[E effects, F effects] value {
+    ro first fn() E -> int
+    ro second fn() F -> int
+}
+
+fn pure() -> int => 10
+fn db() Db -> int => Db.load()
+fn both() Db Clock -> int => Db.load() + Clock.tick()
+fn accept(input Input[()]) -> int => input.read()
+fn make() -> Input => { read: pure }
+
+fn main() Io -> () {
+    ro bare Input = { read: pure }
+    ro explicit Input[()] = { read: pure }
+    ro named = Input { read: pure }
+    assert(accept(bare) == 10)
+    assert(accept(explicit) == 10)
+    assert(accept(named) == 10)
+    assert(accept(make()) == 10)
+    assert(accept({ read: pure }) == 10)
+
+    ro pair Pair = { first: pure, second: pure }
+    ro explicit_pair Pair[(), ()] = pair
+    assert(explicit_pair.first() + explicit_pair.second() == 20)
+
+    ro single Input[Db] = { read: db }
+    ro multiple Input[Db Clock] = { read: both }
+    with Db = effect Db { load() -> int => 40 }, Clock = effect Clock { tick() -> int => 2 } {
+        assert(single.read() == 40)
+        assert(multiple.read() == 42)
+    }
+    println("contextual effect rows ok")
+}
