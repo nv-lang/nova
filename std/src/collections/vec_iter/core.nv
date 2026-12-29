@@ -723,7 +723,7 @@ export fn gen[Next[str]] mut @join(separator str) -> str {
             None => break
         }
     }
-    builder.into_str()
+    builder
 }
 
 /// Collect all elements into a new `Vec[T]`.
