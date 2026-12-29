@@ -1197,8 +1197,8 @@ pub enum Outcome {
     },
     /// Не прошёл. `stage` указывает на этап провала.
     Fail { stage: Stage, elapsed: Duration },
-    /// Превысил `--timeout` — child killed.
-    Timeout { elapsed: Duration },
+    /// A compiler or test process exceeded its timeout and was killed.
+    Timeout { elapsed: Duration, child_elapsed: Duration },
     /// Пропущен из-за AllocConstraint несоответствия (Plan 27 Ф.6).
     Skipped { reason: SkipReason, elapsed: Duration },
 }
@@ -1273,7 +1273,7 @@ impl Outcome {
             Outcome::Pass { detail, captured_stdout, captured_stderr, retries, .. } =>
                 Outcome::Pass { detail, elapsed, captured_stdout, captured_stderr, retries },
             Outcome::Fail { stage, .. } => Outcome::Fail { stage, elapsed },
-            Outcome::Timeout { .. } => Outcome::Timeout { elapsed },
+            Outcome::Timeout { child_elapsed, .. } => Outcome::Timeout { elapsed, child_elapsed },
             Outcome::Skipped { reason, .. } => Outcome::Skipped { reason, elapsed },
         }
     }
@@ -1320,7 +1320,7 @@ impl Outcome {
     pub fn detail(&self) -> String {
         match self {
             Outcome::Pass { detail, .. } => detail.clone(),
-            Outcome::Timeout { elapsed } => format!("killed after {}ms", elapsed.as_millis()),
+            Outcome::Timeout { child_elapsed, .. } => format!("killed after {}ms", child_elapsed.as_millis()),
             Outcome::Skipped { reason, .. } => reason.description(),
             Outcome::Fail { stage, .. } => match stage {
                 Stage::Codegen { error } | Stage::Cc { error } | Stage::Run { error } => {
@@ -1340,7 +1340,7 @@ impl Outcome {
         match self {
             Outcome::Pass { elapsed, .. }
             | Outcome::Fail { elapsed, .. }
-            | Outcome::Timeout { elapsed }
+            | Outcome::Timeout { elapsed, .. }
             | Outcome::Skipped { elapsed, .. } => *elapsed,
         }
     }
@@ -1521,7 +1521,7 @@ impl Drop for TempSubdir {
 /// Запустить codegen + cc + run + check для одного .nv.
 /// Production-grade: per-test isolation + timeout. Возвращает `Outcome`.
 /// Plan 169.1 Ф.1: `split_out` receives (compile_ms, run_ms) split timing
-/// before every return path. Both default to 0 on early exits.
+/// when the native build or executable stage finishes, including timeouts.
 pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     *split_out = (0, 0);
     let start = Instant::now();
@@ -2151,7 +2151,13 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
             };
             last_status = match last_captured.status {
                 Some(s) => s,
-                None => return Outcome::Timeout { elapsed: start.elapsed() },
+                None => {
+                    split_out.0 = compile_start.elapsed().as_millis();
+                    return Outcome::Timeout {
+                        elapsed: start.elapsed(),
+                        child_elapsed: last_captured.elapsed,
+                    };
+                }
             };
             if last_status.success() { break 'cc (last_captured, last_status); }
             let combined_peek = format!(
@@ -2169,6 +2175,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
             break 'cc (last_captured, last_status);
         }
     };
+    split_out.0 = compile_start.elapsed().as_millis();
     _t_cc.stop();
 
     if !cc_status.success() {
@@ -2240,9 +2247,6 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
             elapsed: start.elapsed(),
         };
     }
-
-    // Plan 169.1 Ф.1: compile phase complete — capture elapsed ms before run.
-    let compile_ms = compile_start.elapsed().as_millis();
 
     // Step 3 — run с timeout.
     let run_start = Instant::now();
@@ -2338,7 +2342,11 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         match run_with_timeout(run_cmd, run_timeout) {
             Ok(o) if also_program && !running_program => {
                 let Some(status) = o.status else {
-                    return Outcome::Timeout { elapsed: start.elapsed() };
+                    split_out.1 = run_start.elapsed().as_millis();
+                    return Outcome::Timeout {
+                        elapsed: start.elapsed(),
+                        child_elapsed: o.elapsed,
+                    };
                 };
                 if !status.success() {
                     let detail = format!("{}\n{}", bytes_to_string(&o.stdout), bytes_to_string(&o.stderr));
@@ -2366,7 +2374,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         }
     };
     // Plan 169.1 Ф.1: capture run_ms immediately after execution completes.
-    let run_ms = run_start.elapsed().as_millis();
+    split_out.1 = run_start.elapsed().as_millis();
     _t_run.stop();
     let stdout = bytes_to_string(&run_captured.stdout);
     let stderr = bytes_to_string(&run_captured.stderr);
@@ -2376,7 +2384,10 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
             if std::env::var("NOVA_DEBUG_TIMEOUT_DUMP").as_deref() == Ok("1") {
                 eprintln!("=== TIMEOUT STDOUT ===\n{}\n=== TIMEOUT STDERR ===\n{}\n=== END ===", stdout, stderr);
             }
-            return Outcome::Timeout { elapsed: start.elapsed() };
+            return Outcome::Timeout {
+                elapsed: start.elapsed(),
+                child_elapsed: run_captured.elapsed,
+            };
         }
     };
     let exit = run_status.code().unwrap_or(-1);
@@ -2693,9 +2704,6 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
             }
         }
     };
-
-    // Plan 169.1 Ф.1: record split timing for the successful run path.
-    *split_out = (compile_ms, run_ms);
 
     // Report the captured process that was judged by the runtime markers.
     // Compile expectations, timeouts and spawn errors return before this point.
@@ -3900,9 +3908,9 @@ pub struct ResultRecord {
     pub name: String,
     pub passed: bool,
     pub elapsed_ms: u128,
-    /// Time spent in codegen (.nv→.c) + C compiler (cc) phase. 0 for skip/timeout.
+    /// Time spent in codegen and native build, including a build timeout.
     pub compile_ms: u128,
-    /// Time spent executing the compiled binary. 0 for skip/timeout/compile-fail.
+    /// Time spent in test execution, including a runtime timeout.
     pub run_ms: u128,
 }
 
