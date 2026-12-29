@@ -1793,7 +1793,7 @@ no_caveat=0
 # 0.1.19: 219 plus 2637 (lost D511 items pending CI) and 2638 (wrong generic arguments).
 # Row 2640: POSIX detached stack lifetime awaits integrated CI.
 # Row 2830 adds one release blocker until both build paths pass the timeout regression.
-blockers=223
+blockers=226
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
@@ -1892,3 +1892,4 @@ blockers=223
 # 2026-11-20, integrator (owner word: reg 2001 -> integrator acceptance + merge into the 0.1.7
 #   rehearsal): the reg-2001 runtime fix branch merged in; row 2001 (OPEN, BLOKIRUET TEG: DA)
 #   adds one tag-blocker, blockers 116 -> 117. Closure by measure lifts it (117 -> 116).
+# Three open blockers 2831-2833 found during gate 26 with Polaris.
