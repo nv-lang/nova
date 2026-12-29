@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.p2077_primitive_static_lookup
+
+type P2077Number { value int }
+
+fn P2077Number @get() -> int => @value
+fn int.p2077_identity(value int) -> int => value
+
+test "a declared primitive static method is visible" {
+    assert(int.p2077_identity(7) == 7)
+}
+
+test "a value named int remains an instance receiver" {
+    ro int = P2077Number { value: 3 }
+    assert(int.get() == 3)
+}

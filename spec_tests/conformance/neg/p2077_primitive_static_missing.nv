@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_UNKNOWN_STATIC_METHOD
+module neg.p2077_primitive_static_missing
+
+fn int @p2077_instance_only() -> int => @
+
+fn main() -> () {
+    // nova:expect E_UNKNOWN_STATIC_METHOD -- D35 requires a static declaration for int.parse
+    ro _number = int.parse("1")
+    // nova:expect E_UNKNOWN_STATIC_METHOD -- D35 requires a static declaration for str.from_utf8
+    ro _text = str.from_utf8([65 as u8])
+    // nova:expect E_UNKNOWN_STATIC_METHOD -- D35 distinguishes an instance method from a static declaration
+    ro _instance = int.p2077_instance_only()
+}
