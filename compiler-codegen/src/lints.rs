@@ -3515,10 +3515,9 @@ pub const CONV_RULES: &[ConvRule] = &[
     },
     ConvRule {
         id: "W_REDUNDANT_CONSUME_REBIND",
-        summary: "`consume y = x` in a match-arm body, where `x` is already a \
-                  `consume` binding FROM THE PATTERN of the same arm and is \
-                  never used again — bind it directly in the pattern (owner \
-                  2026-07-21)",
+        summary: "a match-arm consume rebind that immediately transfers ownership \
+                  by return or another bare consume binding — bind its name \
+                  directly in the pattern (D432 §2)",
         ast: Some(conv_redundant_consume_rebind),
         text: None,
     },
@@ -7553,105 +7552,64 @@ fn conv_coerce_explicit_redundant(m: &Module, _o: &ConvLintOptions, out: &mut Ve
 }
 
 // ---------------------------------------------------------------------------
-// W_REDUNDANT_CONSUME_REBIND — `consume y = x` as (one of) the arm block's
-// own statements, where `x` is a name bound `consume` DIRECTLY by the
-// immediately enclosing match arm's own pattern (`Ok(consume x)`) and never
-// used again anywhere else in that arm's body (owner 2026-07-21). Advice:
-// bind straight to the final name in the pattern (`Ok(consume y)`), dropping
-// the rebind statement — a real corpus instance of exactly this double-
-// rebind exists today (`std/src/fs/d323_open_options_test.nv`:
-// `Ok(consume f0) => { consume f = f0; … }`).
-// ---------------------------------------------------------------------------
-
+// A bare consume let can arm D432 cleanup. An arm pattern never does.
+// Require an immediate, syntactically explicit transfer before suggesting a
+// rename: an intervening operation could exit while the cleanup is still armed.
 fn conv_redundant_consume_rebind(m: &Module, _o: &ConvLintOptions, out: &mut Vec<LintWarning>) {
-    fn variant_name(p: &Pattern) -> &str {
-        match p {
-            Pattern::Variant { path, .. } => path.last().map(String::as_str).unwrap_or("pattern"),
-            _ => "pattern",
-        }
-    }
-    fn consume_idents(p: &Pattern, acc: &mut Vec<String>) {
-        match p {
-            Pattern::Ident { name, is_consume: true, .. } => acc.push(name.clone()),
-            Pattern::Variant { kind: VariantPatternKind::Tuple { patterns, .. }, .. } => {
-                for sp in patterns {
-                    consume_idents(sp, acc);
-                }
-            }
-            Pattern::Tuple(pats, _) => {
-                for sp in pats {
-                    consume_idents(sp, acc);
-                }
-            }
-            Pattern::Record { fields, .. } => {
-                for rf in fields {
-                    if let Some(sp) = &rf.pattern {
-                        consume_idents(sp, acc);
-                    }
-                }
-            }
-            Pattern::Binding { inner, .. } => consume_idents(inner, acc),
-            Pattern::Or { alternatives, .. } => {
-                for a in alternatives {
-                    consume_idents(a, acc);
-                }
-            }
-            _ => {}
-        }
-    }
-    fn ident_count(b: &Block, name: &str) -> usize {
-        let mut n = 0usize;
-        conv_walk_block(b, false, &mut |_, _| {}, &mut |e, _| {
-            if let ExprKind::Ident(id) = &e.kind {
-                if id == name {
-                    n += 1;
-                }
-            }
-        });
-        n
-    }
-
     fn check_expr(e: &Expr, out: &mut Vec<LintWarning>) {
         let ExprKind::Match { arms, .. } = &e.kind else { return };
         for arm in arms {
-            let MatchArmBody::Block(body) = &arm.body else { continue };
-            let mut names = Vec::new();
-            consume_idents(&arm.pattern, &mut names);
-            if names.is_empty() {
+            if arm.guard.is_some() {
                 continue;
             }
-            let vname = variant_name(&arm.pattern);
-            for old_name in &names {
-                for s in &body.stmts {
-                    let Stmt::Let(d) = s else { continue };
-                    if !d.consume {
-                        continue;
-                    }
-                    let Pattern::Ident { name: new_name, .. } = &d.pattern else {
-                        continue;
-                    };
-                    let ExprKind::Ident(rhs) = &d.value.kind else { continue };
-                    if rhs != old_name {
-                        continue;
-                    }
-                    if ident_count(body, old_name) > 1 {
-                        continue;
-                    }
-                    out.push(LintWarning {
-                        rule: "W_REDUNDANT_CONSUME_REBIND",
-                        diag: Diagnostic::new(
-                            format!(
-                                "`consume {new_name} = {old_name}` is redundant — \
-                                 `{old_name}` is already a `consume` binding from the \
-                                 arm's own pattern (`{vname}(consume {old_name})`), and \
-                                 is never used again. Bind it directly: \
-                                 `{vname}(consume {new_name})`."
-                            ),
-                            d.span,
-                        ),
-                    });
-                }
+            let Pattern::Variant {
+                path,
+                kind: VariantPatternKind::Tuple { patterns, rest: false },
+                ..
+            } = &arm.pattern else { continue };
+            let [Pattern::Ident { name: old_name, is_consume: true, .. }] = patterns.as_slice()
+                else { continue };
+            let MatchArmBody::Block(body) = &arm.body else { continue };
+            let [Stmt::Let(rebind), next, ..] = body.stmts.as_slice() else { continue };
+            if !rebind.consume || rebind.ty.is_some() || rebind.is_ghost {
+                continue;
             }
+            let Pattern::Ident { name: new_name, .. } = &rebind.pattern else { continue };
+            if !matches!(&rebind.value.kind, ExprKind::Ident(rhs) if rhs == old_name) {
+                continue;
+            }
+            let transferred = match next {
+                Stmt::Return { value: Some(value), .. } => value,
+                Stmt::Let(d) if d.consume && d.ty.is_none() && !d.is_ghost
+                    && matches!(&d.pattern, Pattern::Ident { .. }) => &d.value,
+                _ => continue,
+            };
+            if !matches!(&transferred.kind, ExprKind::Ident(name) if name == new_name) {
+                continue;
+            }
+            let mut old_uses = 0;
+            conv_walk_block(body, false, &mut |_, _| {}, &mut |e, _| {
+                if matches!(&e.kind, ExprKind::Ident(name) if name == old_name) {
+                    old_uses += 1;
+                }
+            });
+            if old_uses != 1 {
+                continue;
+            }
+            let vname = path.join(".");
+            out.push(LintWarning {
+                rule: "W_REDUNDANT_CONSUME_REBIND",
+                diag: Diagnostic::new(
+                    format!(
+                        "`consume {new_name} = {old_name}` is redundant — \
+                         `{old_name}` is already a `consume` binding from the \
+                         arm's own pattern (`{vname}(consume {old_name})`), and \
+                         is never used again. Bind it directly: \
+                         `{vname}(consume {new_name})`."
+                    ),
+                    rebind.span,
+                ),
+            });
         }
     }
 
@@ -11027,24 +10985,87 @@ mod tests {
     // ─── W_REDUNDANT_CONSUME_REBIND ────────────────────────────────────
 
     #[test]
-    fn redundant_consume_rebind_real_corpus_shape() {
-        // Real corpus shape: std/src/fs/d323_open_options_test.nv:26
-        // `Ok(consume f0) => { consume f = f0; ro _ = f.write("bb".bytes()); ro _ = f.close() }`.
-        let src = "module foo\n\
-             fn run(r Result[File, IoError]) -> () {\n    \
-             match r {\n        \
-             Ok(consume f0) => {\n            \
-             consume f = f0\n            \
-             ro _ = f.write(\"bb\".bytes())\n        \
-             }\n        \
-             Err(_) => ()\n    \
-             }\n\
-             }\n";
+    fn redundant_consume_rebind_immediately_returned() {
+        let src = r#"module foo
+fn take(r Option[Resource]) -> ro Resource {
+    match r {
+        Some(consume original) => {
+            consume renamed = original
+            return renamed
+        }
+        None => panic("missing resource")
+    }
+}
+"#;
         let m = parse(src);
         let ws = run_conv_rules(Some(&m), src, &ConvLintOptions::default(), None);
-        let hit = min_max_rule_hits(&ws, "W_REDUNDANT_CONSUME_REBIND");
-        assert_eq!(hit.len(), 1, "got: {:?}", ws.iter().map(|w| w.rule).collect::<Vec<_>>());
-        assert!(hit[0].diag.message.contains("Ok(consume f)"), "got: {}", hit[0].diag.message);
+        let hits = min_max_rule_hits(&ws, "W_REDUNDANT_CONSUME_REBIND");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].diag.message.contains("Some(consume renamed)"));
+    }
+
+    #[test]
+    fn redundant_consume_rebind_immediately_forwarded() {
+        let src = r#"module foo
+fn relay(r Option[Resource]) -> () {
+    match r {
+        Some(consume original) => {
+            consume renamed = original
+            consume owner = renamed
+            ro _ = owner.inspect()
+        }
+        None => ()
+    }
+}
+"#;
+        let m = parse(src);
+        let ws = run_conv_rules(Some(&m), src, &ConvLintOptions::default(), None);
+        let hits = min_max_rule_hits(&ws, "W_REDUNDANT_CONSUME_REBIND");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].diag.message.contains("Some(consume renamed)"));
+    }
+
+    #[test]
+    fn no_warning_consume_rebind_arms_auto_cleanup() {
+        let src = r#"module foo
+type Resource consume { tag int }
+
+fn Resource consume @cleanup(_outcome ScopeOutcome) -> () { () }
+
+fn Resource @inspect() -> int => @tag
+
+fn inspect(r Option[Resource]) -> () {
+    match r {
+        Some(consume original) => {
+            consume local = original
+            ro _ = local.inspect()
+        }
+        None => ()
+    }
+}
+"#;
+        let m = parse(src);
+        let ws = run_conv_rules(Some(&m), src, &ConvLintOptions::default(), None);
+        assert!(min_max_rule_hits(&ws, "W_REDUNDANT_CONSUME_REBIND").is_empty());
+    }
+
+    #[test]
+    fn no_warning_consume_rebind_with_exit_before_transfer() {
+        let src = r#"module foo
+fn inspect(r Option[Resource], stop bool) -> ro Resource {
+    match r {
+        Some(consume original) => {
+            consume local = original
+            if stop { panic("stop") }
+            return local
+        }
+        None => panic("missing resource")
+    }
+}
+"#;
+        let m = parse(src);
+        let ws = run_conv_rules(Some(&m), src, &ConvLintOptions::default(), None);
+        assert!(min_max_rule_hits(&ws, "W_REDUNDANT_CONSUME_REBIND").is_empty());
     }
 
     #[test]
@@ -11054,6 +11075,7 @@ mod tests {
              match r {\n        \
              Ok(consume f0) => {\n            \
              consume f = f0\n            \
+             consume forwarded = f\n            \
              ro _ = f0.metadata()\n        \
              }\n        \
              Err(_) => ()\n    \
@@ -11076,7 +11098,8 @@ mod tests {
              fn run(r Result[File, IoError]) -> () {\n    \
              match r {\n        \
              Ok(f0) => {\n            \
-             consume f = f0\n        \
+             consume f = f0\n            \
+             consume forwarded = f\n        \
              }\n        \
              Err(_) => ()\n    \
              }\n\
