@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_UNKNOWN_EFFECT
+module effect_row_validation.hidden_effect_neg
+
+import ./effects.{ImportedData}
+import ./effects as kinds
+
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- a namespace import does not introduce a bare effect name
+fn bare() ImportedFx -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- a namespace cannot expose a private effect
+fn private_effect() kinds.HiddenFx -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- the qualifier is part of resolution
+fn wrong_namespace() other.ImportedFx -> int => 0

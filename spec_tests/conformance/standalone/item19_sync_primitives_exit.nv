@@ -32,6 +32,8 @@
 
 module standalone.item19_sync_primitives_exit
 
+import std.os.{Proc}
+
 import std.runtime.sync.{RwLock, WaitGroup, Once, Semaphore, Barrier, CountDownLatch}
 
 fn park_semaphore() Proc Detach Time -> () {

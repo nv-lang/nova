@@ -110,7 +110,7 @@ pub(crate) fn lower_module(
             if let Some(origin) = file_modules.get(&call.callee.file_id) {
                 if file_modules.get(&call.at.file_id) != Some(origin) {
                     let reference = module.import_alias_refs.entry(call.at).or_insert_with(|| ImportAliasRef {
-                        alias: call.written_name, name: name.clone(), path: origin.clone(),
+                        alias: call.written_name, name: name.clone(), path: origin.clone(), member_renamed: true,
                     });
                     reference.name = name.clone();
                 }

@@ -116,6 +116,8 @@ pub struct Module {
     /// D529: original named callable for each proven static parameter of a
     /// compiler-generated function. D493 reads the declaration's proof.
     pub static_pack_params: HashMap<Span, HashMap<String, Span>>,
+    /// The files selected by each written import, before name filtering.
+    pub resolved_import_files: HashMap<Span, Vec<crate::diag::FileId>>,
 }
 
 /// A module's ordered items and the lazily built first-declaration index.
@@ -225,6 +227,9 @@ pub struct ImportAliasRef {
     pub name: String,
     /// The import's module path, as written (`m`, or `p` for `./p`).
     pub path: Vec<String>,
+    /// True if `alias` is the written member, rather than a qualifier
+    /// recorded solely to preserve the declaration owner.
+    pub member_renamed: bool,
 }
 
 /// Plan 42 Sub-plan 42.4 (шаг 1, 2026-05-14): per-peer source attribution.

@@ -24,6 +24,8 @@
 
 module spec_tests.conformance.standalone.detach_consume_match_arm_captured_binding
 
+import std.os.{Proc}
+
 type DcmChild consume {
     id int,
 }

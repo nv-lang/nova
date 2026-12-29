@@ -4928,6 +4928,8 @@ struct TypeCheckCtx<'a> {
     channel_name_imports: HashSet<crate::diag::FileId>,
     /// #1419: alias references rewritten by `alpha_rename` (`Module::import_alias_refs`).
     import_alias_refs: HashMap<Span, crate::ast::ImportAliasRef>,
+    effect_row_imports: HashMap<crate::diag::FileId, &'a [Import]>,
+    resolved_import_files: &'a HashMap<Span, Vec<crate::diag::FileId>>,
     /// Registry 221.1 #2057: `Module::wide_int_spans` -- integer tokens written
     /// above `i64::MAX`, carried wrapped by the lexer.
     wide_int_spans: std::collections::HashSet<Span>,
@@ -6454,6 +6456,9 @@ impl<'a> TypeCheckCtx<'a> {
             Item::Type(TypeDecl { kind: TypeDeclKind::Protocol { methods, .. }, .. })
                 if methods.iter().any(|m| m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_some())));
         TypeCheckCtx { clone_bounds, pack_parameter_origins: None, pack_caller: std::cell::Cell::new(None), arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_pack_namespaces, file_fn_imports, channel_name_imports,
+            effect_row_imports: module.peer_files.iter()
+                .map(|peer| (peer.file_id, peer.imports.as_slice())).collect(),
+            resolved_import_files: &module.resolved_import_files,
             attr_type_aliases: crate::import_alias::aliases_of_kind(module, crate::import_alias::AliasKind::Type), import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, file_method_table, methods_by_decl,
             current_recv_decl: std::cell::Cell::new(None), imported_modules,
@@ -73004,6 +73009,7 @@ mod named_tuple_ctor_infer_tests {
             stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
             static_pack_params: Default::default(),
+            resolved_import_files: Default::default(),
         }
     }
 
@@ -73294,6 +73300,7 @@ mod named_tuple_ctor_infer_tests {
             stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
             static_pack_params: Default::default(),
+            resolved_import_files: Default::default(),
         };
         let arena = FnDeclArena::new();
         let sig = crate::sig_registry::SigRegistry::build_base(&m);

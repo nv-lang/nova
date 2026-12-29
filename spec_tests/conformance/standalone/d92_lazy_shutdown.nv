@@ -2,7 +2,7 @@
 // EXPECT_STDOUT idle
 module standalone.d92_lazy_shutdown
 
-import std.os.{AppEvents, ShutdownReason, args}
+import std.os.{Os, AppEvents, ShutdownReason, args}
 import std.time.duration
 
 fn subscribe() AppEvents -> CancelToken {

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_UNKNOWN_EFFECT
+module neg.effect_row_unknown_name_neg
+
+type LocalFx effect { fn read() -> int }
+type Hook[E effects] alias fn() E -> int
+fn receive[E effects](hook Hook[E]) -> () { ro _ = hook }
+
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- resolve the declaration even if it is never called
+fn unused() Child -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- a pipe resource name does not declare a capability
+fn stdin_type() ChildStdin -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- a pipe resource name does not declare a capability
+fn stdout_type() ChildStdout -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- a resource owned inside Compress is not a capability
+fn guard_type() DecodeGuard -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- resolve a row inside a nested function type
+type Factory alias fn() -> fn() InnerTypo -> int
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- resolve a row argument in a type annotation
+fn annotation(hook Hook[AnnotationTypo]) -> () { ro _ = hook }
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- resolve each member of the selected callee's row argument
+fn specialization() -> () => receive[LocalFx ArgumentTypo](fn() -> int => 1)
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- an unbound name is not an implicit row parameter
+fn short() EX -> int => 0

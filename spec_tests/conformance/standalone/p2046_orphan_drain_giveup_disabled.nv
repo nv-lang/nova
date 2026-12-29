@@ -12,7 +12,7 @@
 
 module standalone.p2046_orphan_drain_giveup_disabled
 
-import std.os.{env}
+import std.os.{Os, env}
 import std.time.duration
 
 fn quick() Time -> () {

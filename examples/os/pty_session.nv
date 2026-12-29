@@ -21,7 +21,7 @@
 module os.pty_session
 
 import std.io.{IoError, write_all}
-import std.os.{args, Command, PtyChild, PtySize}
+import std.os.{Os, Proc, args, Command, PtyChild, PtySize}
 import std.time.duration
 
 const BUDGET_SECONDS = 30

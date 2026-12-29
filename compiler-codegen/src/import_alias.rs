@@ -75,7 +75,7 @@ pub(crate) fn aliases_of_kind(module: &Module, kind: AliasKind) -> FileAliases {
                 {
                     acc.insert(
                         alias.clone(),
-                        ImportAliasRef { alias: alias.clone(), name: it.name.clone(), path: imp.path.clone() },
+                        ImportAliasRef { alias: alias.clone(), name: it.name.clone(), path: imp.path.clone(), member_renamed: true },
                     );
                 }
             }
@@ -131,6 +131,7 @@ pub(crate) fn aliases_of_kind(module: &Module, kind: AliasKind) -> FileAliases {
                                 alias: seen_as,
                                 name: decl.to_string(),
                                 path: decl_imp.path.clone(),
+                                member_renamed: true,
                             },
                         );
                     }
@@ -194,7 +195,7 @@ fn files_named<'m>(
 /// The name `imp` re-exports as `name` (`None` when it does not): a whole-module
 /// `export import` passes every name on as itself, a selective one the listed
 /// names under their public ones.
-fn reexported_name<'a>(imp: &'a Import, name: &'a str) -> Option<&'a str> {
+pub(crate) fn reexported_name<'a>(imp: &'a Import, name: &'a str) -> Option<&'a str> {
     if !imp.is_export {
         return None;
     }
@@ -320,6 +321,7 @@ mod tests {
             stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
             static_pack_params: Default::default(),
+            resolved_import_files: Default::default(),
         }
     }
 

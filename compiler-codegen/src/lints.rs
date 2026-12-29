@@ -2975,6 +2975,11 @@ fn human_key(desc: &Option<String>, pairs: &[(Expr, Expr)], idx: usize) -> Strin
     }
 }
 
+pub(crate) const BUILTIN_EFFECT_NAMES: &[&str] = &[
+    "Fail", "Io", "Net", "Db", "Fs", "Time", "Random",
+    "Log", "Trace", "Ask", "Alloc", "Detach", "Blocking",
+];
+
 /// Собирает имена user-defined эффектов: `type X effect { ... }`.
 /// Также включает встроенные stdlib effects из prelude (D26 + D62).
 ///
@@ -2986,10 +2991,7 @@ fn human_key(desc: &Option<String>, pairs: &[(Expr, Expr)], idx: usize) -> Strin
 /// effect-row position as a legitimate effect name — which is now
 /// accurate: `Mem` never belongs in an effect row.
 pub(crate) fn collect_effect_names(m: &Module) -> HashSet<String> {
-    let mut names: HashSet<String> = [
-        "Fail", "Io", "Net", "Db", "Fs", "Time", "Random",
-        "Log", "Trace", "Ask", "Alloc", "Detach", "Blocking",
-    ].iter().map(|s| s.to_string()).collect();
+    let mut names: HashSet<String> = BUILTIN_EFFECT_NAMES.iter().map(|s| s.to_string()).collect();
     for item in &m.items {
         if let Item::Type(td) = item {
             if matches!(td.kind, TypeDeclKind::Effect(_)) {

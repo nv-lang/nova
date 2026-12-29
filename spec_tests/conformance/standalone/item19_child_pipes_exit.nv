@@ -27,7 +27,7 @@
 module standalone.item19_child_pipes_exit
 
 import std.io.{write_all}
-import std.os.{Command, ChildStdin, ChildStdout, Stdio, Signal}
+import std.os.{Proc, Command, ChildStdin, ChildStdout, Stdio, Signal}
 import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
 
 #cfg(os.windows)

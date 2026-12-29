@@ -99,6 +99,7 @@ pub fn rewrite_type_aliases(module: &mut Module) {
                 if shadows.get(&peer.module_name).is_some_and(|local| local.contains(name)) { continue; }
                 names.entry(name.clone()).or_insert_with(|| ImportAliasRef {
                     alias: name.clone(), name: fresh.clone(), path: vec!["prelude".into(), "core".into()],
+                    member_renamed: true,
                 });
             }
         }
@@ -190,7 +191,7 @@ impl<'a> Rw<'a> {
                 };
                 if let Some(owner) = owner {
                     self.refs.insert(at, ImportAliasRef {
-                        alias: qualifier.join("."), name: name.clone(), path: owner,
+                        alias: qualifier.join("."), name: name.clone(), path: owner, member_renamed: false,
                     });
                     return;
                 }

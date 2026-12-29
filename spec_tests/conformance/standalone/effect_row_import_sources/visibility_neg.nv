@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_UNKNOWN_EFFECT
+module effect_row_import_sources.visibility_neg
+
+import ./left.same.kind.{LeftFx as LocalFx, HiddenFx as PrivateFx}
+import ./right.same.kind.{HiddenFx}
+import ./left.same.kind as effects
+import ./front as facade
+
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- a rename binds only its public spelling
+fn renamed_original() LeftFx -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- a selective alias cannot expose a private name
+fn renamed_private() PrivateFx -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- the original module spelling is not the alias
+fn wrong_prefix() kind.LeftFx -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- a selective import from another source cannot expose this declaration
+fn private_collision() effects.HiddenFx -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- namespace import does not introduce a bare name
+fn namespace_bare() SharedFx -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- the facade does not export the original name
+fn old_public_name() facade.LeftFx -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- a rename and a re-export cannot expose a private declaration
+fn private_reexport() facade.LeakedFx -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- a real declaration and prefix from different imports do not form a path
+fn wrong_source() facade.HiddenFx -> int => 0

@@ -19,7 +19,7 @@
 
 module proc_control.proc_control_test
 
-import std.os.{Command, Child, ChildStdout, Stdio, Tree, Signal, ExitStatus, kill_pid}
+import std.os.{Proc, Command, Child, ChildStdout, Stdio, Tree, Signal, ExitStatus, kill_pid}
 import std.io.{IoError, ErrorKind, read_to_end}
 import std.runtime.sync.{AtomicIntCell}
 import std.time.duration

@@ -21,7 +21,7 @@
 
 module standalone.m2211_2050_pre_cancel_process_wait
 
-import std.os.{Command}
+import std.os.{Os, Proc, Command}
 import std.time.duration
 
 #cfg(os.windows)

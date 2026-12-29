@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module same.kind
+
+export type SharedFx effect { fn read() -> int }
+export type LeftFx effect { fn read() -> int }
+type HiddenFx effect { fn read() -> int }
