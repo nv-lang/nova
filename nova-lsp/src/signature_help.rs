@@ -127,7 +127,7 @@ fn signature_help_from_parts(
     ranked.sort_by(|a, b| b.1.cmp(&a.1));
 
     let signatures: Vec<SignatureInformation> =
-        ranked.iter().map(|(fd, _)| signature_information(fd)).collect();
+        ranked.iter().map(|(fd, _)| signature_information(module, fd)).collect();
 
     Some(SignatureHelp {
         signatures,
@@ -188,7 +188,7 @@ fn overload_score(
 }
 
 /// Build a `SignatureInformation` from a function/method declaration.
-fn signature_information(fd: &FnDecl) -> SignatureInformation {
+fn signature_information(module: &nova_codegen::ast::Module, fd: &FnDecl) -> SignatureInformation {
     let label = match &fd.receiver {
         None => format_fn_signature(fd),
         Some(recv) => format_method_signature(fd, recv),
@@ -197,7 +197,7 @@ fn signature_information(fd: &FnDecl) -> SignatureInformation {
         .params
         .iter()
         .map(|p| ParameterInformation {
-            label: ParameterLabel::Simple(format_param(p)),
+            label: ParameterLabel::Simple(nova_codegen::diag::source_effect_spellings(&format_param(p), module).into_owned()),
             documentation: None,
         })
         .collect();
@@ -208,7 +208,7 @@ fn signature_information(fd: &FnDecl) -> SignatureInformation {
         })
     });
     SignatureInformation {
-        label,
+        label: nova_codegen::diag::source_effect_spellings(&label, module).into_owned(),
         documentation: doc,
         parameters: if parameters.is_empty() { None } else { Some(parameters) },
         active_parameter: None,

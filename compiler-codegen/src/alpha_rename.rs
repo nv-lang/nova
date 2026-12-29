@@ -1965,6 +1965,13 @@ pub fn demangle_rebind_names(msg: &str) -> String {
 /// non-identifier text (incl. multi-byte UTF-8, e.g. Russian diagnostic prose)
 /// is copied verbatim by whole `char` so it is never corrupted.
 fn demangle_with_map(msg: &str, map: &HashMap<String, String>) -> String {
+    rewrite_identifier_tokens(msg, |name| map.get(name).map(String::as_str))
+}
+
+pub(crate) fn rewrite_identifier_tokens<'a>(
+    msg: &str,
+    replace: impl Fn(&str) -> Option<&'a str>,
+) -> String {
     let mut out = String::with_capacity(msg.len());
     let mut rest = msg;
     while !rest.is_empty() {
@@ -1979,7 +1986,7 @@ fn demangle_with_map(msg: &str, map: &HashMap<String, String>) -> String {
                 end += 1;
             }
             let ident = &rest[..end];
-            match map.get(ident) {
+            match replace(ident) {
                 Some(orig) => out.push_str(orig),
                 None => out.push_str(ident),
             }

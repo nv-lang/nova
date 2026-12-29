@@ -148,6 +148,7 @@ pub fn rewrite_type_aliases(module: &mut Module) {
             _ => None,
         }).collect()
     };
+    let mut attrs = std::mem::take(&mut module.attrs);
     let mut items = std::mem::take(&mut module.items);
     let mut peer_items: Vec<_> = module.peer_files.iter_mut()
         .map(|peer| std::mem::take(&mut peer.items_here))
@@ -156,6 +157,16 @@ pub fn rewrite_type_aliases(module: &mut Module) {
         identities: &identities,
         names: crate::types::ScopedTypeNames::with_declarations(module, declarations.iter()),
     });
+    if let Some(owners) = &owners {
+        for attr in &mut attrs {
+            if attr.kind != ModuleAttrKind::Forbid {
+                continue;
+            }
+            for effect in &mut attr.effects {
+                owners.rewrite_attribute_effect(effect, attr.span);
+            }
+        }
+    }
     for item in items.iter_mut().chain(peer_items.iter_mut().flatten()) {
         let file = super::item_file(item);
         if let Some(aliases) = per_file.get(&file) {
@@ -172,6 +183,7 @@ pub fn rewrite_type_aliases(module: &mut Module) {
             }.item(item);
         }
     }
+    module.attrs = attrs;
     module.items = items;
     for (peer, items) in module.peer_files.iter_mut().zip(peer_items) {
         peer.items_here = items;
@@ -330,6 +342,13 @@ impl<'a> Rw<'a> {
     }
 
     fn fn_decl(&mut self, f: &mut FnDecl) {
+        if let Some(owners) = self.owners {
+            for attr in &mut f.doc_attrs {
+                if let DocAttr::DefaultHandler(Some(effect)) = attr {
+                    owners.rewrite_attribute_effect(effect, f.span);
+                }
+            }
+        }
         if let Some(r) = &mut f.receiver {
             let at = r.span;
             self.name(&mut r.type_name, at);
@@ -452,6 +471,7 @@ impl<'a> Rw<'a> {
     fn generics(&mut self, gs: &mut [GenericParam]) {
         for g in gs {
             self.tys(&mut g.bounds);
+            self.tys(&mut g.forbid);
             if let Some(d) = &mut g.default {
                 self.ty(d);
             }
@@ -529,9 +549,10 @@ impl<'a> Rw<'a> {
             | TypeRef::Pointer(inner, _)
             | TypeRef::Ref(inner, _) => self.ty(inner),
             TypeRef::Tuple(ts, _) => self.tys(ts),
-            TypeRef::Func { params, effects, return_type, .. } => {
+            TypeRef::Func { params, effects, forbid, return_type, .. } => {
                 self.tys(params);
                 self.tys(effects);
+                self.tys(forbid);
                 if let Some(r) = return_type {
                     self.ty(r);
                 }

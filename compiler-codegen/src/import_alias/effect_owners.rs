@@ -99,6 +99,14 @@ pub(super) struct EffectOwners<'a> {
 }
 
 impl EffectOwners<'_> {
+    /// String-valued effect attributes follow the same declaration lookup as
+    /// type positions, before their consumers compare the lowered identities.
+    pub(super) fn rewrite_attribute_effect(&self, effect: &mut String, at: Span) {
+        if let Some((name, _, _)) = self.resolve(at, std::slice::from_ref(effect)) {
+            *effect = name.to_string();
+        }
+    }
+
     pub(super) fn resolve(
         &self,
         at: Span,

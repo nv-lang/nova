@@ -443,7 +443,8 @@ impl<'a> Ctx<'a> {
                 _ => break,
             }
         }
-        let label = format!(" {}", format_type_ref(shown));
+        let ty = format_type_ref(shown);
+        let label = format!(" {}", nova_codegen::diag::source_effect_spellings(&ty, self.module));
         self.out.push(mk_hint(pos, label, InlayHintKind::TYPE, false, false));
     }
 
