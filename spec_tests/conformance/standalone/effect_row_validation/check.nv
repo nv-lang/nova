@@ -1,3 +1,4 @@
+// no-marker: Main asserts that a callable forwarded with an empty effect row returns its value.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module effect_row_validation.check
 

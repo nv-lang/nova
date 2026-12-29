@@ -1,3 +1,4 @@
+// no-marker: Compilation checks that a doc comment between the attribute prefix and declaration preserves the field target.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // D520 section 1 item 1 as amended by D96 (2026-12-24): `#attr` belongs to
 // the prefix of the record, and a doc-comment between the declaration and

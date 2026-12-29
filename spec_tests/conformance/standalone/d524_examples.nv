@@ -1,3 +1,4 @@
+// no-marker: Compilation checks the named arguments of the directive and user-attribute examples.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // D524 section 1: every directive of the table in section 3, an argument
 // after its name through a colon, and an application of a declared attribute.

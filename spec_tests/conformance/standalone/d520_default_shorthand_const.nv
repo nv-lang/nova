@@ -1,3 +1,4 @@
+// no-marker: Compilation checks that a constant shorthand is accepted in a static attribute default.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // §3 item 5: the short form `{ size }` stands for `size: size`, and `size`
 // is a constant: the default that builds the record is static.
