@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for r2671/r2671_lr.nv and r2671/r2671_rl.nv.
 // #2671 imported by both orders.
 module r2671.left_side
 

@@ -1,3 +1,4 @@
+// no-marker: Folder-module peer for private_peer/check_neg.nv, which checks that the file-private effect cannot escape into a sibling.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module effect_owner_dispatch.private_peer
 

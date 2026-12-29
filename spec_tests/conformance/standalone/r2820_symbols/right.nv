@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for r2820_symbols/forward.nv and r2820_symbols/reverse.nv.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module r2820_symbols.right
 

@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for d230_nominal_clone/forward.nv and d230_nominal_clone/nested_derived.nv.
 module d230_nominal_clone.right
 
 export type Card { label str, mut n int }

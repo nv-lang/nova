@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for selected_callback_abi_modules/selected_callback_abi_modules.nv.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module selected_callback_abi_modules.strings
 

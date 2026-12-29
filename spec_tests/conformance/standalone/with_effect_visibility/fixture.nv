@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for with_effect_visibility/visible.nv.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module with_effect_visibility.fixture
 

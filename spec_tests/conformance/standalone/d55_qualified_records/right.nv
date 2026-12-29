@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for d55_qualified_records/local.nv and d55_qualified_records/reverse_imports.nv.
 module d55_qualified_records.right
 
 export type Marker { rank int }

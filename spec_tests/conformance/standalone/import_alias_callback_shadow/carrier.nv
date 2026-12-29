@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for import_alias_callback_shadow/import_alias_callback_shadow.nv.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module import_alias_callback_shadow.carrier
 

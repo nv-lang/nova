@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for factory_result_row/factory_result_row.nv.
 module factory_result_row.worker
 
 fn leaf() -> int => 42

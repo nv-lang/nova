@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for wide_neighbor/d488_wide_neighbor.nv.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module wide_neighbor.provider
 

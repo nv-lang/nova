@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for pos_d493_hidden_detach/pos_d493_hidden_detach.nv.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module pos_d493_hidden_detach.worker
 

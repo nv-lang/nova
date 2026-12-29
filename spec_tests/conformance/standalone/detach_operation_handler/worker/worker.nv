@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for detach_operation_handler/detach_operation_handler.nv.
 module detach_operation_handler.worker
 
 export type Counter effect {

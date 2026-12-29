@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for d381_payload_identity/payload_test.nv and d381_payload_identity/swapped_test.nv.
 module d381_payload_identity.local
 
 export fn local_code() -> int => 3

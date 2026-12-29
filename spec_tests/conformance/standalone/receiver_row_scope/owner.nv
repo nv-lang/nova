@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for receiver_row_scope/check.nv.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module receiver_row_scope.owner
 
