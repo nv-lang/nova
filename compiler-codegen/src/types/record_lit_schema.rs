@@ -84,6 +84,17 @@ impl<'a> TypeCheckCtx<'a> {
         depth: u8,
     ) -> Option<LitSchema<'a>> {
         let td = self.type_decl_at_ref(name, at)?;
+        self.record_schema_for_decl(td, name, args, at, depth)
+    }
+
+    fn record_schema_for_decl(
+        &self,
+        td: &'a TypeDecl,
+        name: &str,
+        args: Option<&[TypeRef]>,
+        at: Span,
+        depth: u8,
+    ) -> Option<LitSchema<'a>> {
         let omitted = args.is_some_and(<[TypeRef]>::is_empty);
         let args = args.unwrap_or_default();
         match &td.kind {
@@ -347,11 +358,13 @@ impl<'a> TypeCheckCtx<'a> {
         gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
+        expected: Option<&TypeRef>,
     ) {
         // D525: the literal of a record family is checked against the
         // composition of the specialization the expected type names, and this
         // door owns its completeness.
-        let named = self.named_lit_schema(path, e.span);
+        let named = self.effect_record_literal_schema(e, path, fields, gs, scope, expected)
+            .or_else(|| self.named_lit_schema(path, e.span));
         let (schema, owns_missing, family) = match self.family_lit_schema(path, e) {
             Some(schema) => (schema, true, true),
             None => match named {
@@ -374,6 +387,124 @@ impl<'a> TypeCheckCtx<'a> {
         }
         self.note_lock_initializers(e.id, fields, &schema);
         errors.extend(self.record_lit_faults(fields, &schema, e.span, owns_missing, gs, gs, scope));
+    }
+
+    pub(super) fn effect_record_literal_decl(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
+        let (name, qualifier) = path.split_last()?;
+        let decl = if qualifier.is_empty() {
+            self.type_decl_at_ref(name, at)?
+        } else {
+            if let [owner] = qualifier {
+                if self.variant_schema(owner, name).is_some() {
+                    return None;
+                }
+            }
+            self.type_names.resolve(name, qualifier, at)?
+        };
+        super::bare_effect_value_arity(decl).map(|_| decl)
+    }
+
+    fn effect_record_context(&self, decl: &TypeDecl, expected: &TypeRef) -> Option<Vec<TypeRef>> {
+        let expected = self.spell_through_aliases(expected);
+        let TypeRef::Named { path, generics, span } = expected.strip_modifiers() else { return None };
+        let (name, qualifier) = path.split_last()?;
+        let target = self.type_names.resolve(self.type_names.written_name(name, *span), qualifier, *span)
+            .or_else(|| self.select_type_decl_at(path, *span))?;
+        (target.span == decl.span).then(|| generics.clone())
+    }
+
+    /// The chosen callable supplies the argument's nominal instance after
+    /// substituting its receiver and call arguments.
+    pub(super) fn check_effect_record_argument(
+        &self,
+        value: &Expr,
+        expected: &TypeRef,
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let ExprKind::RecordLit { type_name: Some(path), fields, .. } = &value.kind else { return };
+        let Some(decl) = self.effect_record_literal_decl(path, value.span) else { return };
+        let Some(mut rows) = self.effect_record_context(decl, expected) else { return };
+        if rows.is_empty() {
+            rows.resize(decl.generics.len(), TypeRef::Unit(value.span));
+        }
+        let same_rows = matches!(self.resolved_types_buf.borrow().get(&value.id),
+            Some(super::ResolvedType::Named { args, .. })
+                if args.iter().cloned().eq(rows.iter().map(super::ResolvedType::from_type_ref)));
+        if !same_rows {
+            if let Some((schema, owns_missing)) =
+                self.effect_record_literal_schema(value, path, fields, gs, scope, Some(expected))
+            {
+                errors.extend(self.record_lit_faults(fields, &schema, value.span, owns_missing, gs, gs, scope));
+            }
+        }
+    }
+
+    /// Use the same row arguments for field checking and native construction.
+    /// A written target owns its rows. Otherwise the callback fields can
+    /// provide lower bounds from the caller's open rows.
+    fn effect_record_literal_schema(
+        &self,
+        literal: &Expr,
+        path: &[String],
+        fields: &[RecordLitField],
+        gs: &GenericScope,
+        scope: &HashMap<String, TypeRef>,
+        expected: Option<&TypeRef>,
+    ) -> Option<(LitSchema<'a>, bool)> {
+        let at = literal.span;
+        let decl = self.effect_record_literal_decl(path, at)?;
+        let arity = decl.generics.len();
+        let TypeDeclKind::Record(declared_fields) = &decl.kind else { return None };
+        let contextual = expected.and_then(|ty| self.effect_record_context(decl, ty));
+        let args = if let Some(args) = contextual {
+            if args.is_empty() { vec![TypeRef::Unit(at); arity] } else { args }
+        } else {
+            let mut forwarded: HashMap<String, Vec<TypeRef>> = HashMap::new();
+            // The declaration fixes the order of the requirements regardless
+            // of the order in which the literal writes its field initializers.
+            for slot in declared_fields {
+                let Some(field) = fields.iter().find(|field| !field.is_spread && field.name == slot.name) else { continue };
+                let expected = self.fn_alias_expand(&slot.ty, 0).unwrap_or_else(|| slot.ty.clone());
+                let TypeRef::Func { effects, .. } = expected else { continue };
+                let [TypeRef::Named { path, generics, .. }] = effects.as_slice() else { continue };
+                let [param] = path.as_slice() else { continue };
+                if !generics.is_empty() || !decl.generics.iter().any(|g| g.name == *param) {
+                    continue;
+                }
+                let value = field.value.as_ref().map_or_else(
+                    || scope.get(&field.name).cloned(),
+                    |value| self.infer_expr_type(value, scope),
+                );
+                let Some(value) = value else { continue };
+                let actual = self.fn_alias_expand(&value, 0).unwrap_or(value);
+                let TypeRef::Func { effects, .. } = actual else { continue };
+                let [row @ TypeRef::Named { path, generics, .. }] = effects.as_slice() else { continue };
+                let [row_name] = path.as_slice() else { continue };
+                if generics.is_empty() && gs.get(row_name).is_some_and(super::is_row_var) {
+                    let required = forwarded.entry(param.clone()).or_default();
+                    *required = super::union_rows(std::mem::take(required), vec![row.clone()]);
+                }
+            }
+            decl.generics.iter().map(|param| {
+                super::effect_row_argument(forwarded.remove(&param.name).unwrap_or_default(), at)
+            }).collect()
+        };
+        let schema = self.record_schema_for_decl(decl, &decl.name, Some(&args), at, 0)?;
+        if literal.id.is_set() {
+            let module = if path.len() > 1 {
+                self.file_modules.borrow().get(&decl.span.file_id).cloned().unwrap_or_default()
+            } else {
+                vec![]
+            };
+            self.resolved_types_buf.borrow_mut().insert(literal.id, super::ResolvedType::Named {
+                name: decl.name.clone(),
+                module,
+                args: args.iter().map(super::ResolvedType::from_type_ref).collect(),
+            });
+        }
+        Some((schema, false))
     }
 
     /// D525 §2 item 5. The schema of a literal `Name { … }` where `Name` is a

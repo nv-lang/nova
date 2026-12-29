@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+// EXPECT_STDOUT 42 42 2 2 1
+module effect_value_literal_row_binding.main
+
+type Db effect { fn load() -> int }
+type Clock effect { fn tick() -> int }
+type Entry[E effects] value { ro callback fn() E -> int }
+type Pair[E effects] value { ro first fn() E -> int, ro second fn() E -> int }
+
+fn pure() -> int => 42
+fn load() Db -> int => Db.load()
+fn tick() Clock -> int => Clock.tick()
+
+fn matching[E effects](unused fn() E -> int) -> int {
+    ro entry = Entry { callback: pure }
+    mut values = []Entry[()].new()
+    values.push(entry)
+    values[0].callback()
+}
+
+fn renamed[X effects](unused fn() X -> int) -> int {
+    ro entry = Entry { callback: pure }
+    mut values = []Entry[()].new()
+    values.push(entry)
+    values[0].callback()
+}
+
+fn matching_rows[E effects, F effects](first fn() E -> int, second fn() F -> int) -> int {
+    mut values = []Pair[E F].new()
+    ro forward = Pair { first, second }
+    ro reverse = Pair { second, first }
+    values.push(forward)
+    values.push(reverse)
+    values.len()
+}
+
+fn renamed_rows[X effects, F effects](first fn() X -> int, second fn() F -> int) -> int {
+    mut values = []Pair[X F].new()
+    ro forward = Pair { first, second }
+    ro reverse = Pair { second, first }
+    values.push(forward)
+    values.push(reverse)
+    values.len()
+}
+
+fn from_slot[X effects](unused fn() X -> int) -> int {
+    mut values = []Entry[X].new()
+    values.push(Entry { callback: pure })
+    values.len()
+}
+
+fn main() Io {
+    print("${matching[Db](load)} ${renamed[Db](load)} ${matching_rows[Db, Clock](load, tick)} ${renamed_rows[Db, Clock](load, tick)} ${from_slot[Db](load)}")
+}

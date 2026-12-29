@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// no-marker: Support module exercised by the qualified literal fixture.
+module effect_value_literal_qualified.entries
+
+export type Entry[E effects] value { ro callback fn() E -> int }
