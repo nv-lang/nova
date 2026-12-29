@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, rename}
+
+/// A transport failure is never a review. Only a signed-off rejection
+/// of the frozen coordinator patch permits a fresh architecture analysis.
+fn review_recoverable(batch str, owner str, decision str) Fs Os Io -> bool {
+    ro run = "${batch}/run"
+    ro frozen = "${run}/plan"
+    ro first = "${run}/wave-1/task-1/try-1"
+    ro state = pilot_field(decision,"next")
+    ro status = pilot_field(decision,"status")
+    if !pilot_valid_id(owner,"thr_") || pilot_field(decision,"total") != "1" ||
+        pilot_field(decision,"wave") != "1" ||
+        !((state == "ReviewBlocked" && status == "14") || (state == "Refused" && status == "0")) { return false }
+    for name in ["accepted","stop","build.action","resolution","resolution.claim","repair.claim","repair"] {
+        if worker_exists("${batch}/${name}") { return false }
+    }
+    if !present("${batch}/architecture.ready",directory: true) || !worker_nonempty("${frozen}/manifest") ||
+        pilot_optional("${batch}/focus.owner").trim() != owner || pilot_optional("${run}/decision") != decision ||
+        !worker_nonempty("${first}/reviewer.archive.json") || !worker_nonempty("${first}/change.patch") ||
+        !worker_nonempty("${first}/reviewer.report") || pilot_optional("${first}/reviewer.verified").trim() != "true" ||
+        worker_exists("${first}/failed") || worker_exists("${first}/requested") { return false }
+    ro events = pilot_optional("${run}/events")
+    ro prefix = "freeze\t1\t1\t1\ncheck\t1\t1\t1\nreview\t1\t1\t1\n"
+    if events != (if state == "Refused" { "${prefix}retire\t1\t1\t1\nhandoff\t1\t1\t1\n" } else { prefix }) { return false }
+    ro base = one_line("${batch}/base")
+    ro head = pilot_git(["rev-parse","HEAD"])
+    ro revised = present("${batch}/repair.ready",directory: true)
+    if !revised && head != base { return false }
+    ro digest = pilot_digest("${first}/change.patch")
+    if !full_oid(base) || one_line("${run}/base") != base || one_line("${frozen}/base") != base ||
+        one_line("${first}/author.id") != owner || one_line("${first}/author.receipt") != "${owner}\t${digest}" ||
+        source("${first}/passed") != source("${first}/author.receipt") ||
+        !source("${first}/reviewer.report").trim_end().ends_with("REVISE ${digest}") ||
+        pilot_archived(first,"reviewer") == owner || pilot_digest("${frozen}/1.patch") != digest ||
+        source("${frozen}/manifest") != pilot_manifest(frozen) { return false }
+    if !revised { return !worker_exists("${frozen}/prior.feedback") }
+    ro ready = "${batch}/repair.ready"
+    one_line("${ready}/base") == head && one_line("${ready}/focus") == one_line("${frozen}/focus") &&
+        !worker_exists("${ready}/prior.feedback") && pilot_manifest(ready) == source("${ready}/manifest") &&
+        one_line("${ready}/rejection") == pilot_digest("${first}/reviewer.report") &&
+        pilot_patch_identity("${ready}/1.patch") != pilot_patch_identity("${first}/change.patch") &&
+        pilot_capture("/usr/bin/git",["merge-base","--is-ancestor",base,head]).code == 0
+}
+
+fn review_key(batch str) Fs Os Io -> str {
+    ro manifest = if present("${batch}/repair.ready",directory: true) { "${batch}/repair.ready" } else { "${batch}/run/plan" }
+    ro report = "${batch}/run/wave-1/task-1/try-1/reviewer.report"
+    "${pilot_digest("${manifest}/manifest")}-${pilot_digest(report)}"
+}
+
+/// Publish once under the original batch. Never move a historical run or
+/// turn a successful repair into an acceptance receipt.
+fn review_recover(binary str, batch str, owner str) Fs Os Io -> int {
+    ro decision = source("${batch}/run/decision")
+    if !review_recoverable(batch,owner,decision) { return 0 }
+    ro key = review_key(batch)
+    ro revised = present("${batch}/repair.ready",directory: true)
+    ro input = if revised { "${batch}/repair.ready" } else { "${batch}/run/plan" }
+    ro dir = pilot_require("/usr/bin/mktemp",["-d","${batch}/repair-stage.XXXXXXXX"])
+    ro plan = "${dir}/plan"
+    pilot_mkdir(plan)
+    for f in pilot_arch_files() { pilot_copy("${input}/${f}","${plan}/${f}") }
+    validate(pilot_manifest(plan) == source("${input}/manifest"),"changed recovery plan")
+    if !revised {
+        pilot_copy("${batch}/run/wave-1/task-1/try-1/reviewer.report","${plan}/prior.feedback")
+        put_line("${plan}/prior.identities",pilot_patch_identity("${plan}/1.patch"))
+    }
+    pilot_commands("${plan}/1.check")
+    pilot_commands("${plan}/accept")
+    pilot_save("${plan}/manifest",pilot_manifest(plan))
+    put_line("${dir}/base",one_line("${plan}/base"))
+    put_line("${dir}/focus.owner",owner)
+    put_line("${dir}/source.key",key)
+    if !review_recoverable(batch,owner,decision) || key != review_key(batch) { return 0 }
+    ro out = "${batch}/repair"
+    validate(Fs.fsync_dir(plan.bytes()) == 0 && Fs.fsync_dir(dir.bytes()) == 0,"repair stage")
+    if !rename(delivery_path(dir),delivery_path(out)).is_ok() {
+        if worker_exists(out) { return 0 }
+        return 2
+    }
+    validate(Fs.fsync_dir(batch.bytes()) == 0,"repair publication")
+    pilot_env("BB_THREAD_ID",owner)
+    pilot_env("PILOT_PROJECT",worker_env("project"))
+    pilot_env("PILOT_ARCHITECTURE","${out}/plan")
+    pilot_env("PILOT_INDEPENDENT","")
+    pilot_env("PILOT_QUEUE","")
+    ro log = "${batch}/operator.log"
+    pilot_log_file(log,"Отказ подтверждён. Запускаю разбор и проверку исправлений. Журнал ${out}/run/progress")
+    ro result = pilot_capture(binary,["--cycle","${out}/plan","${out}/run"])
+    pilot_save("${out}/runner.log","${result.body}${result.errors}")
+    ro next = pilot_field(pilot_optional("${out}/run/decision"),"next")
+    if next == "" {
+        pilot_log_file(log,"Нет подтверждения результата. Выдача закрыта до сверки ${out}/runner.log")
+        return 2
+    }
+    pilot_log_file(log,"Разбор завершён. Решение ${next}. Исходная партия сохранена. Самосборка закрыта.")
+    0
+}

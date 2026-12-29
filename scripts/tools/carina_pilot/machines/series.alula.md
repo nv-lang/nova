@@ -1,7 +1,7 @@
 # Machine: CarinaSeries
 
 - machine: CarinaSeries
-- revision: 11
+- revision: 12
 - alula_version: 0.38
 - language: en
 
@@ -40,6 +40,7 @@ bit(n int) -> bool => n == 0 || n == 1
 | blocked | str | "" | — |
 | conflict | str | "" | — |
 | work | str | "" | — |
+| repair | str | "" | — |
 | review | str | "" | — |
 | source_kind | str | "" | — |
 | base | str | "" | — |
@@ -69,7 +70,7 @@ bit(n int) -> bool => n == 0 || n == 1
 
 | Actions | To |
 |---|---|
-| initial = measure("initial")<br>idle = measure("idle")<br>failed = measure("failed")<br>stop = measure("stop")<br>once = measure("once")<br>observed = measure("observed")<br>work = input_text("independent")<br>decision = input_text("decision")<br>missing = input_text("missing")<br>ready = measure("ready")<br>advanced = measure("advanced")<br>ancestor = measure("ancestor")<br>covered = measure("covered")<br>receipt = measure("receipt")<br>source_kind = input_text("source")<br>review = input_text("review")<br>conflict = input_text("conflict")<br>blocked = input_text("blocked")<br>alternate = input_text("alternate")<br>accepted = input_text("accepted")<br>snapshot = queue_snapshot()<br>held = snapshot.filter{\|r\| r.resolution == "-"}.map{\|r\| r.key}<br>rejected = snapshot.filter{\|r\| r.outcome == "reject" && r.loss == "0"}.map{\|r\| r.key}<br>released = snapshot.filter{\|r\| r.resolution != "" && r.resolution != "-"}.map{\|r\| r.key} | Inputs |
+| initial = measure("initial")<br>idle = measure("idle")<br>failed = measure("failed")<br>stop = measure("stop")<br>once = measure("once")<br>observed = measure("observed")<br>work = input_text("independent")<br>decision = input_text("decision")<br>missing = input_text("missing")<br>ready = measure("ready")<br>advanced = measure("advanced")<br>ancestor = measure("ancestor")<br>covered = measure("covered")<br>receipt = measure("receipt")<br>source_kind = input_text("source")<br>repair = input_text("repair")<br>review = input_text("review")<br>conflict = input_text("conflict")<br>blocked = input_text("blocked")<br>alternate = input_text("alternate")<br>accepted = input_text("accepted")<br>snapshot = queue_snapshot()<br>held = snapshot.filter{\|r\| r.resolution == "-"}.map{\|r\| r.key}<br>rejected = snapshot.filter{\|r\| r.outcome == "reject" && r.loss == "0"}.map{\|r\| r.key}<br>released = snapshot.filter{\|r\| r.resolution != "" && r.resolution != "-"}.map{\|r\| r.key} | Inputs |
 
 ### Inputs — fork
 
@@ -91,6 +92,7 @@ bit(n int) -> bool => n == 0 || n == 1
 | initial == 1 | | Start |
 | source_kind == "git" && observed == 1 && once == 0 && ready == 1 && work == "completed" && covered == 0 && accepted == "" && missing == "" && listed(["", "architecture"], review) && conflict == "" && listed(["ReadyForIntegrator", "MeasurementVerified"], decision) | | Independent |
 | source_kind == "git" && observed == 1 && once == 0 && ready == 1 && work == "ready" && covered == 0 && accepted == "" && missing == "" && (review == "" \|\| (review == "architecture" && (decision == "ReviewBlocked" \|\| decision == "Refused"))) && conflict == "" | | Backlog |
+| source_kind == "git" && observed == 1 && once == 0 && ready == 1 && covered == 0 && accepted == "" && missing == "" && conflict == "" && work == "" && review == "architecture" && listed(["ReviewBlocked","Refused"], decision) && repair == "verified" | | RepairReview |
 | idle == 0 \|\| observed == 0 | | Wait |
 | once == 1 | | Finish |
 | else | | Acceptance |
@@ -174,6 +176,9 @@ bit(n int) -> bool => n == 0 || n == 1
 ### Independent — end
 - On entry: dispatch("Independent")
 
+### RepairReview — end
+- On entry: dispatch("RepairReview")
+
 ### ResumeReview — end
 - On entry: dispatch("ResumeReview")
 
@@ -200,6 +205,7 @@ bit(n int) -> bool => n == 0 || n == 1
 | Busy | true | Response("Busy") |
 | Start | true | Response("Start") |
 | Independent | true | Response("Independent") |
+| RepairReview | true | Response("RepairReview") |
 | ResumeReview | true | Response("ResumeReview") |
 | Wait | true | Response("Wait") |
 | Finish | true | Response("Finish") |

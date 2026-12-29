@@ -89,6 +89,14 @@ if [[ $CASE == backlog && ${1:-} == thr_testparent ]]; then
         output) echo busy; exit 0 ;;
     esac
 fi
+if [[ $CASE == recovery && ${1:-} == thr_testparent ]]; then
+    case $cmd in
+        show)
+            if [[ -s $previous/repair/run/decision ]]; then touch "$previous/stop"; fi
+            echo '{"thread":{"status":"active","projectId":"proj_test"}}'; exit 0 ;;
+        output) echo busy; exit 0 ;;
+    esac
+fi
 if [[ $CASE == architecture && ${1:-} == thr_testparent ]]; then
     case $cmd in
         show)
@@ -314,6 +322,7 @@ run_case() {
     git diff --quiet HEAD
     echo "PASS $CASE"
 }
+if [[ ${PILOT_TEST_REPAIR:-} == 1 ]]; then source "$here/tests/review-recovery.sh"; exit 0; fi
 if [[ ${PILOT_TEST_ARCH:-} == 1 ]]; then source "$here/tests/architecture.sh"; exit 0; fi
 if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     export CASE=backlog previous=$sandbox/managed.abcdefgh thread=thr_testparent
@@ -559,6 +568,7 @@ if [[ -n ${PILOT_TEST_EXECUTOR:-} ]]; then
         touch ../profile/plan/verify-only
         cat > ../nova <<'CHECK'
 #!/bin/sh
+test "$PATH" = /usr/bin:/bin || exit 1
 printf '%s\n' "$NOVA_HOME"
 CHECK
         chmod +x ../nova
@@ -570,7 +580,7 @@ CHECK
         cd "$sandbox"
         log=profile/run/verify.log
         grant=$log.process-2/grant.json
-        jq -e --arg home "$sandbox/cache" '.env=={set:{NOVA_HOME:$home}}' "$grant"
+        jq -e --arg home "$sandbox/cache" '.env=={set:{NOVA_HOME:$home,PATH:"/usr/bin:/bin"}}' "$grant"
         jq -e 'has("env")|not' "$log.process-2/input.json"
         jq -e 'has("env")|not' "$log.process-1/grant.json"
         grep -Fq "$(sha256sum < "$grant" | cut -d' ' -f1)" "$log.process-2/executor.toml"

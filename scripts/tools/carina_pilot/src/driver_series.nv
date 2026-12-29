@@ -216,6 +216,8 @@ fn pilot_observe(a []str) Fs Os Io -> int {
                 facts = "${facts}input/review\tarchitecture\n"
             }
             ro decision = pilot_field(data,"next")
+            if !stop && mode == "continuous" && ["ReviewBlocked","Refused"].contains(decision) &&
+                review_recoverable(batch,owner,data) { facts = "${facts}input/repair\tverified\n" }
             if !stop && decision != "" && mode == "continuous" && !worker_exists("${batch}/accepted") {
                 ro key = independent_next(batch)
                 if key != "" {
@@ -279,7 +281,7 @@ fn pilot_observe(a []str) Fs Os Io -> int {
             prior = ""
             journal = ""
             progress = ""
-        } else if next == "ResumeReview" || next == "Independent" {
+        } else if next == "ResumeReview" || next == "RepairReview" || next == "Independent" {
             reported = false
             wait_reported = false
             progress = ""

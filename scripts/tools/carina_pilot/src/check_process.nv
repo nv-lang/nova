@@ -35,13 +35,18 @@ fn executor_check(cli str, cwd str, fields []str, dir str, stage bool = false) F
     mut profile = ""
     if stage {
         profile = executor_profile(fields[1] == "--series-step")
-    } else if cache != "" {
+    } else {
         ro direct = program.ends_with("/nova")
         ro targeted = program.ends_with("/nova-heavy-slot") && args.len() >= 2 &&
             fields[1] == "--targeted" && fields[2].starts_with("/") && fields[2].ends_with("/nova")
         if direct || targeted {
-            if !cache.starts_with("/") || !present(cache, directory: true) { return None }
-            profile = ",\"env\":{\"set\":{\"NOVA_HOME\":${handoff_quote(cache)}}}"
+            // Native compiler drivers locate their subprocesses via a fixed system path.
+            mut settings = "\"PATH\":\"/usr/bin:/bin\""
+            if cache != "" {
+                if !cache.starts_with("/") || !present(cache, directory: true) { return None }
+                settings = "${settings},\"NOVA_HOME\":${handoff_quote(cache)}"
+            }
+            profile = ",\"env\":{\"set\":{${settings}}}"
         }
     }
     ro timeout = if stage { 86400000 } else { 1200000 }

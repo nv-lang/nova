@@ -116,6 +116,17 @@ for outcome in ReviewBlocked Refused Replan ReviewExhausted NoDelta TransportFai
     check "$queued\ninput/decision\t$outcome" "$out/runner" Independent 0
 done
 held="$queued\ninput/decision\tReviewBlocked"
+repair=$(printf '%b' "$held" | grep -v input/independent)
+repair+=$'\ninput/review\tarchitecture\ninput/repair\tverified'
+check "$repair" "$out/runner" RepairReview 0
+check "${repair/ReviewBlocked/Refused}" "$out/runner" RepairReview 0
+check "${repair/ReviewBlocked/TransportFailure}" "$out/runner" Wait 0
+check "${repair/verified/unknown}" "$out/runner" Wait 0
+check "$repair\ninput/accepted\tinvalid" "$out/runner" Wait 0
+check "$repair\ninput/conflict\tbusy" "$out/runner" Wait 0
+check "$repair\ninput/independent\tready" "$out/runner" Independent 0
+check "$(printf '%b' "$repair" | sed 's/^stop.*/stop\t1/')" "$out/runner" Stop 0
+echo 'PASS repair decision, uncertainty, independent priority and closure'
 check "$held\ninput/review\tarchitecture" "$out/runner" Independent 0
 check "$queued\ninput/decision\tReplan\ninput/review\tarchitecture" "$out/runner" ResumeReview 0
 check "$(printf '%b' "$held" | sed 's/^idle.*/idle\t0/')" "$out/runner" Independent 0

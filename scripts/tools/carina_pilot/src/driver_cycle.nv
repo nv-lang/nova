@@ -577,7 +577,12 @@ fn pilot_cycle(a []str) Fs Os Io -> int {
     pilot_save("${root}/base","${base}\n")
     mut log = ""
     if present("${parent}/focus.owner") && present("${parent}/operator.log") {
-        validate(one_line("${parent}/base") == base,"parent revision")
+        if one_line("${parent}/base") != base {
+            validate(batch == "${parent}/repair" && plan == "${batch}/plan" &&
+                one_line("${batch}/source.key") == review_key(parent) &&
+                one_line("${parent}/repair.ready/base") == base &&
+                source("${parent}/repair.ready/manifest") == pilot_manifest(plan),"parent revision")
+        }
         log = "${parent}/operator.log"
     }
     pilot_env("PILOT_PARENT_LOG",log)
@@ -665,7 +670,7 @@ fn pilot_finish_cycle(binary str, batch str, root str, machine str, count int, e
     if present("${batch}/independent",directory: true) && root == "${batch}/run" {
         validate(independent_drain(binary,batch) == 0,"lane queue")
     }
-    if root == "${batch}/run" && ((machine == "cycle" && pilot_field(result.body,"next") == "Replan") ||
+    if !present("${batch}/source.key") && root == "${batch}/run" && ((machine == "cycle" && pilot_field(result.body,"next") == "Replan") ||
         (machine == "architecture" && pilot_field(result.body,"research") == "1")) {
         validate(independent_resolve(binary,batch) == 0,"architecture resolution")
     }

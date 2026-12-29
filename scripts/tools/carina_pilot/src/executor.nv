@@ -145,10 +145,10 @@ fn executor_dispatch(a []str) Fs Os Io -> int {
     validate(delivery_session_valid(store, session), "series directory")
     ro cli = worker_env("PILOT_EXECUTOR_CLI")
     if action == "Wait" { return executor_wait(pilot_home(a[0]), session, cli) }
-    if action != "Independent" && action != "ResumeReview" { return delivery_cli(a) }
+    if action != "Independent" && action != "ResumeReview" && action != "RepairReview" { return delivery_cli(a) }
     ro previous = worker_env("previous")
     ro key = if action == "Independent" { worker_env("PILOT_JOB") } else {
-        ro manifest = pilot_digest("${previous}/architecture.ready/manifest")
+        ro manifest = if action == "RepairReview" { review_key(previous) } else { pilot_digest("${previous}/architecture.ready/manifest") }
         ro decision = pilot_optional("${previous}/run/decision")
         "${manifest}\n${decision}"
     }

@@ -241,6 +241,7 @@ fn delivery_cli(a []str) Fs Os Io -> int {
             0
         }
         "Independent" => independent_run(pilot,worker_env("previous"),worker_env("PILOT_JOB"))
+        "RepairReview" => review_recover(pilot,worker_env("previous"),worker_env("thread"))
         "ResumeReview" => delivery_exec(Command.new(pilot).args(["--architecture", "resume", env("previous") ?? ""]))
         "Wait" => { 4.to_seconds().sleep(); 0 }
         "Busy" | "Fault" => { delivery_error("Pilot: ${action} (${thread}, ${env("state") ?? ""})"); 1 }
