@@ -9,5 +9,6 @@ fn Layer[E effects] @then(inner Layer[E]) -> Layer[E] => { read: inner.read }
 
 fn probe(layer Layer[Audit]) Audit -> int {
     ro result = layer.then(layer)
+    // nova:expect forbidden by enclosing `forbid Audit` block (D63) -- the method result retains the receiver's concrete effect row
     forbid Audit { result.read() }
 }
