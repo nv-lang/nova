@@ -107,32 +107,21 @@ impl CEmitter {
             "method"
         };
         let base = format!("Nova_{receiver}_{kind}_{method}");
-        // D355: visibility can select different blanket declarations for the
-        // same concrete receiver in different modules. Qualify before applying
-        // substitutions, so both calls and the instance registry use the
-        // selected declaration's identity regardless of traversal order.
-        let is_blanket = |decl: &FnDecl| decl.receiver.as_ref().is_some_and(|recv| {
-            decl.generics.iter().any(|g| g.name == recv.type_name)
-        });
-        let competing_blanket = is_blanket(f) && self.mono_method_decls_by_span.values().any(|other| {
-            other.span != f.span && other.name == f.name && is_blanket(other)
-                && other.receiver.as_ref().map(|recv| &recv.kind)
-                    == f.receiver.as_ref().map(|recv| &recv.kind)
-        });
-        let base = if competing_blanket {
-            format!("{base}__ov{}_{}", f.span.file_id, f.span.start)
-        } else {
-            base
-        };
-        if (!f.has_gen_inputs() && !self.node_substs.contains_key(&call_id))
-            || f.generics.iter().all(|g| subst.iter().any(|(n, _)| n == &g.name)) {
-            return Ok(base);
+        let base = self.qualify_method_instance(base, f);
+        let complete = f.generics.iter().all(|g| subst.iter().any(|(n, _)| n == &g.name));
+        if !complete && (f.has_gen_inputs() || self.node_substs.contains_key(&call_id)) {
+            let mut extra = self.resolve_method_level_subst(f, args, subst, method, call_id)?;
+            extra.retain(|(n, _)| !subst.iter().any(|(bound, _)| bound == n));
+            subst.extend(extra);
         }
-        let mut extra = self.resolve_method_level_subst(f, args, subst, method, call_id)?;
-        extra.retain(|(n, _)| !subst.iter().any(|(bound, _)| bound == n));
-        let name = Self::compute_mono_name(&base, &extra);
-        subst.extend(extra);
-        Ok(name)
+        // The witness path may have supplied inputs before this call. Name
+        // the specialization from the same ordered slots in either path.
+        let inputs = f.generics.iter()
+            .filter(|g| matches!(g.origin, GenericOrigin::List
+                | GenericOrigin::NamedInput | GenericOrigin::AnonymousInput))
+            .filter_map(|g| subst.iter().find(|(name, _)| name == &g.name).cloned())
+            .collect::<Vec<_>>();
+        Ok(Self::compute_mono_name(&base, &inputs))
     }
 
     /// Bindings of a blanket's bound typevars from the receiver `recv_c`, CHAINED

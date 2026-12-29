@@ -67,7 +67,7 @@ impl<'a> ScopedTypeNames<'a> {
             })
     }
 
-    pub(super) fn bound(&self, bound: &TypeRef) -> Option<&'a TypeDecl> {
+    pub(crate) fn bound(&self, bound: &TypeRef) -> Option<&'a TypeDecl> {
         let TypeRef::Named { path, span, .. } = bound else {
             return None;
         };

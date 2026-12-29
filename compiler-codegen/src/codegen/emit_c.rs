@@ -28,6 +28,7 @@ mod sum_placement;
 mod generic_type_instance;
 mod field_family; // D525: a record family and the composition of its specializations
 mod blanket_bindings;
+mod method_decl_symbol;
 pub use sum_placement::ValueSumPlan; // Plan 172.14 F.2 A4, see its doc
 mod mono_nominal; // registry 221.1 #895, see its doc
 mod static_blanket; // registry 221.1 #895 (second carrier), see its doc
@@ -2358,6 +2359,7 @@ pub struct CEmitter {
     /// Plan 48: generic instance-method FnDecls for method monomorphization.
     /// Key = (receiver_type_name, method_name). Methods with own type params (e.g. @execute[T,E]).
     mono_method_decls: HashMap<(String, String), crate::ast::FnDecl>,
+    method_decl_symbols: HashMap<Span, u64>,
     mono_method_decls_by_span: HashMap<crate::diag::Span, crate::ast::FnDecl>, // №130: by-span twin, not last-wins
     /// Plan 11 Follow-up: receiver-generic method FnDecls для Self.method() fast-path
     /// (mono enrollment в Path/Member emit). Отдельная карта, чтобы не trigger
@@ -3434,6 +3436,7 @@ impl CEmitter {
             sum_byref_by_decl: HashMap::new(),
             method_byref_params: HashMap::new(),
             mono_method_decls: HashMap::new(),
+            method_decl_symbols: HashMap::new(),
             mono_method_decls_by_span: HashMap::new(),
             self_method_decls: HashMap::new(),
             mono_worklist: Vec::new(),
@@ -6321,6 +6324,7 @@ impl CEmitter {
     fn emit_module_inner(&mut self, module: &Module) -> Result<(String, Vec<String>), String> {
         self.effect_source_names.clone_from(&module.effect_source_names);
         self.note_families(module);
+        self.collect_method_decl_symbols(module)?;
         self.same_thread_types = module.items.iter().filter_map(|item| match item {
             Item::Type(td) if td.attrs.contains(&TypeAttr::ThreadSame) => Some(td.name.clone()),
             _ => None,
@@ -46544,7 +46548,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             {
                                                 let key = ("[]T".to_string(), method.to_string());
                                                 if let Some(fn_decl) =
-                                                    self.mono_method_decls.get(&key).cloned()
+                                                    self.slice_method_decl(call_id, &key).cloned()
                                                 {
                                                     let is_static = matches!(
                                                         fn_decl.receiver.as_ref().map(|r| &r.kind),
@@ -46559,41 +46563,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                                             .into_iter()
                                                             .map(|(n, c)| (n, c.unwrap_or_else(|| "nova_int".to_string())))
                                                             .collect();
-                                                        // Mono name matches the erased-base convention
-                                                        // (`receiver_type_c_ident("[]<elem>")` =
-                                                        // `NovaArray_<elem>`) with the concrete element,
-                                                        // plus a `____<paramtype>` suffix per method-level
-                                                        // generic (skip the receiver typevar, index 0).
-                                                        // Реестр 221.1 №582: `elem_c` here is a MATERIALIZED
-                                                        // C type (`type_args_c[0]`), which for a pointer-
-                                                        // element (record/heap type, INCLUDING a nested
-                                                        // array — `Vec[[]int]`, `Vec[[]<record>]`) carries a
-                                                        // trailing `*` — unlike the sibling method-level
-                                                        // generic suffix a few lines below, this receiver
-                                                        // element was concatenated RAW, landing a literal
-                                                        // `*` inside a C identifier (`Nova_NovaArray_
-                                                        // Nova_Vec____nova_int*_static_reflect` — invalid C,
-                                                        // `expected ';' after top level declarator`).
-                                                        // `sanitize_c_for_ident` is the existing, general
-                                                        // "make any C type string ident-safe" normalizer
-                                                        // (already used for the suffix below and at the
-                                                        // static-call fallback, ~46590) — apply it here too
-                                                        // instead of inventing a second one.
+                                                        // The receiver component uses a materialized C type,
+                                                        // so pointer elements need identifier encoding too.
                                                         let recv_c_ident = format!(
                                                             "NovaArray_{}",
                                                             Self::sanitize_c_for_ident(&elem_c));
-                                                        let base_mono = format!("Nova_{}_static_{}", recv_c_ident, method);
-                                                        let mono_name = if type_subst.len() <= 1 {
-                                                            base_mono
-                                                        } else {
-                                                            let suffix: String = type_subst.iter().skip(1)
-                                                                .map(|(_, c)| {
-                                                                    let s = c.trim_end_matches('*').trim()
-                                                                        .replace('*', "_p").replace(' ', "_");
-                                                                    format!("____{}", s)
-                                                                }).collect();
-                                                            format!("{}{}", base_mono, suffix)
-                                                        };
+                                                        let base = format!("Nova_{recv_c_ident}_static_{method}");
+                                                        let base = self.qualify_method_instance(base, &fn_decl);
+                                                        let mono_name = Self::compute_mono_name(&base, &type_subst);
                                                         self.register_mono_method_instance(
                                                             &fn_decl, type_subst.clone(), &mono_name, &recv_c_ident);
                                                         // Plan 196.3 Q9 (D16/D53/D72): seed with structural RT
@@ -48214,12 +48191,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                             fn_decl.generics.iter().map(|g| g.name.clone()).collect();
                                         let recv_rt_slots = self.rt_slots_from_call(
                                             call_id, fn_decl.params.iter().map(|p| &p.ty), args, &recv_slot_names);
-                                        // №130: ≥2 generic siblings sharing (rt,method,type_subst) mangle to ONE name — dedup collapses DIFFERENT bodies onto ONE symbol (RUN-FAIL OOM, live-confirmed) — disambiguate by span.
-                                        let base_c_name = if fn_decl.slice_element().is_some() && candidates.len() > 1 {
-                                            format!("Nova_{}_method_{}__ov{}_{}", rt, method, fn_decl.span.file_id, fn_decl.span.start)
-                                        } else if self.method_overloads.get(&key).is_some_and(|v| v.len() > 1) {
-                                            format!("Nova_{}_method_{}__ov{}", rt, method, fn_decl.span.start)
-                                        } else { format!("Nova_{}_method_{}", rt, method) };
+                                        let base_c_name = format!("Nova_{rt}_method_{method}");
+                                        let base_c_name = if Self::has_open_receiver(&fn_decl)
+                                            || self.method_overloads.get(&key).is_some_and(|v| v.len() > 1)
+                                        {
+                                            self.qualify_method_instance(base_c_name, &fn_decl)
+                                        } else {
+                                            base_c_name
+                                        };
                                         let mono_name = Self::compute_mono_name(&base_c_name, &type_subst);
                                         // Plan 101 [M-fn-prefix-int-only-mono]: register с recv_type
                                         // "[]T" (или depth-matched "[][]T"… — Plan 153.5) если
@@ -49638,7 +49617,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let stripped = obj_ty.trim_end_matches('*').trim().to_string();
                         if let Some(element_c) = Self::debt_strip_novaarray_prefix_opt(&stripped).map(|s| s.to_string()) {
                             let key = (type_name.clone(), method.to_string());
-                            if let Some(fn_decl) = self.mono_method_decls.get(&key).cloned() {
+                            if let Some(fn_decl) = self.slice_method_decl(call_id, &key).cloned() {
                                 // 1. Compute full type_subst:
                                 //    - T (первый generic, receiver typevar) → element_c
                                 //      pre-bound.
@@ -49677,24 +49656,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 let type_subst: Vec<(String, String)> = subst_pending.into_iter()
                                     .map(|(n, c)| (n, c.unwrap_or_else(|| "nova_int".to_string())))
                                     .collect();
-                                // Mangle mono name with all type-subst beyond first
-                                // (Plan 99 pattern). T is already in receiver
-                                // (stripped = "NovaArray_<element_c>"), so suffix
-                                // only method-level generics (U, Acc, ...).
-                                let base_mono = format!("Nova_{}_method_{}", stripped, method);
-                                let mono_name = if type_subst.len() <= 1 {
-                                    base_mono
-                                } else {
-                                    let suffix: String = type_subst.iter().skip(1)
-                                        .map(|(_, c)| {
-                                            let s = c.trim_end_matches('*').trim()
-                                                .replace('*', "_p")
-                                                .replace(' ', "_");
-                                            format!("____{}", s)
-                                        })
-                                        .collect();
-                                    format!("{}{}", base_mono, suffix)
-                                };
+                                let rt = self.recv_key_from_c(&obj_ty);
+                                let base = format!("Nova_{rt}_method_{method}");
+                                let base = self.qualify_method_instance(base, &fn_decl);
+                                let mono_name = Self::compute_mono_name(&base, &type_subst);
                                 let recv_type = type_name.clone();
                                 // 2. Register mono instance for body emission per-T.
                                 self.register_mono_method_instance(
