@@ -46099,7 +46099,9 @@ impl<'a> CapabilityCtx<'a> {
                     _ => None,
                 };
                 let ty = d.ty.clone().or_else(|| {
-                    if matches!(d.value.kind, ExprKind::ArrayLit(_)) && init_ty.is_some() {
+                    if matches!(d.value.kind, ExprKind::ArrayLit(_) | ExprKind::RecordLit { type_name: Some(_), .. })
+                        && init_ty.is_some()
+                    {
                         return init_ty.clone();
                     }
                     capture_syntactic_init_type(&d.value, &self.type_decls)
@@ -47544,11 +47546,19 @@ impl<'a> CapabilityCtx<'a> {
                 ExprKind::Call { .. } => self.static_call_result_decl(base, state),
                 _ => None,
             },
-            ExprKind::RecordLit { type_name: Some(path), .. } => path.last().map(|n| TypeRef::Named {
-                path: vec![n.clone()],
-                generics: Vec::new(),
-                span: expr.span,
-            }),
+            ExprKind::RecordLit { type_name: Some(path), .. } => {
+                let name = path.last()?;
+                if let Some(arity) = self.type_decls.get(name).and_then(|decl| bare_effect_value_arity(decl)) {
+                    if let Some(rt @ ResolvedType::Named { name: resolved, args, .. }) =
+                        self.resolved_types.and_then(|types| types.get(&expr.id))
+                    {
+                        if resolved == name && args.len() == arity {
+                            return TypeCheckCtx::callable_payload_type(rt, expr.span);
+                        }
+                    }
+                }
+                Some(TypeRef::Named { path: vec![name.clone()], generics: Vec::new(), span: expr.span })
+            }
             ExprKind::Member { obj, name } => self.field_decl_type(obj, name, state),
             ExprKind::ArrayLit(items) => {
                 let mut elements = items.iter().map(|item| match item {
@@ -47582,9 +47592,8 @@ impl<'a> CapabilityCtx<'a> {
     /// D530: the row a record field that holds a function value declares —
     /// `h fn(int) Db -> int`, `h Handler[Db]` — with the variables of the
     /// record's own type read off the receiver's type arguments. `None` when
-    /// the field is not found, is not a function value, or a variable of the
-    /// record stays unresolved (`BoxE { h: timed }`: the type check infers
-    /// it, this walk runs before and cannot know).
+    /// the field is not found, is not a function value, or its carrier's
+    /// type arguments are unavailable.
     fn field_decl_row(&self, obj: &Expr, name: &str, state: &CapState) -> Option<Vec<TypeRef>> {
         self.param_fn_row(&self.field_decl_type(obj, name, state)?)
     }
@@ -47592,9 +47601,7 @@ impl<'a> CapabilityCtx<'a> {
     /// D530: the declared type of a record field reached through a receiver
     /// (`b.h`, `o.inner`), with the variables of the record's own type read
     /// off the receiver's type arguments. `None` when the receiver's static
-    /// type is not a record with that field, or the arguments are not all
-    /// there (`BoxE { h: timed }`: the type check infers them, this walk runs
-    /// before and cannot know).
+    /// type is not a record with that field, or the arguments are unavailable.
     fn field_decl_type(&self, obj: &Expr, name: &str, state: &CapState) -> Option<TypeRef> {
         let owner_ty = self.field_owner_type(obj, name, state)?;
         // The view of a factory result does not change its record instance.
@@ -47621,7 +47628,7 @@ impl<'a> CapabilityCtx<'a> {
         match &obj.kind {
             ExprKind::RecordLit { fields, .. } => {
                 let field = fields.iter().find(|f| !f.is_spread && f.name == name)?;
-                self.value_fn_row(field.value.as_ref()?, state)
+                self.value_fn_row(&field.initializer(), state)
             }
             ExprKind::Ident(n) => self
                 .lookup_binding(n, state)?
@@ -47665,8 +47672,7 @@ impl<'a> CapabilityCtx<'a> {
             if f.is_spread {
                 continue;
             }
-            let Some(v) = &f.value else { continue };
-            if let Some(row) = self.value_fn_row(v, state) {
+            if let Some(row) = self.value_fn_row(&f.initializer(), state) {
                 if !row.is_empty() {
                     rows.insert(f.name.clone(), row);
                 }
@@ -48460,11 +48466,8 @@ impl<'a> CapabilityCtx<'a> {
                 .map(|t| TypeRef::Named { path: vec![t.clone()], generics: Vec::new(), span: obj.span })
                 .collect(),
             ExprKind::TurboFish { base, .. } => self.value_receiver_type_refs(base, state),
-            ExprKind::RecordLit { type_name: Some(path), .. } => path
-                .last()
-                .map(|n| TypeRef::Named { path: vec![n.clone()], generics: Vec::new(), span: obj.span })
-                .into_iter()
-                .collect(),
+            ExprKind::RecordLit { type_name: Some(_), .. } =>
+                self.static_value_type(obj, state).into_iter().collect(),
             ExprKind::Call { func, args, .. } => {
                 if let Some(ty) = self.static_call_result_decl(obj, state) {
                     return vec![ty.gen_result_bound().cloned().unwrap_or(ty)];

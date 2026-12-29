@@ -12,11 +12,13 @@ fn probe() -> () {
     ro bare Input = { read: db }
     // nova:expect E_FN_EFFECT_ROW_MISSING -- The written empty row is equivalent.
     ro explicit Input[()] = { read: db }
-    // nova:expect E_FN_EFFECT_ROW_MISSING -- The named literal has the same empty row.
-    ro named = Input { read: db }
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- The named literal inherits the parameter's explicitly empty row.
+    want_empty(Input { read: db })
 }
 
 fn closed[X effects](callback fn() X -> int) -> () {
     // nova:expect E_FN_EFFECT_ROW_MISSING -- The explicit empty row cannot capture a caller row.
     ro explicit Input[()] = { read: callback }
 }
+
+fn want_empty(input Input[()]) -> () {}

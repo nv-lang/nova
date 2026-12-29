@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+// EXPECT_COMPILE_ERROR E_UNDECLARED_TRANSITIVE_EFFECT
+module neg.effect_value_literal_nested_row_neg
+
+type Db effect { fn load() -> int }
+type Entry[E effects] value { ro callback fn() E -> int }
+type EntryAlias[E effects] alias Entry[E]
+type Wrapped[E effects] value { ro entry EntryAlias[E] }
+
+fn pure() -> int => 1
+
+fn probe() -> int {
+    ro entry Entry[Db] = { callback: pure }
+    ro nested = Wrapped { entry }
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- The nested field retains its declared Db row.
+    nested.entry.callback()
+}
