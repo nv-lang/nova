@@ -1101,8 +1101,8 @@ pub fn parse_alloc_constraint(src: &str) -> AllocConstraint {
     AllocConstraint::None
 }
 
-/// Читает первые 30 строк файла и ищет `// EXPECT_TIMEOUT_MS <N>`.
-/// Возвращает Duration если найдено и N > 0.
+/// Reads a positive executable timeout from `// EXPECT_TIMEOUT_MS <N>`
+/// in the first 30 lines.
 pub fn parse_timeout_ms(src: &str) -> Option<Duration> {
     for line in src.lines().take(30) {
         let Some(t) = marker_body(line) else { continue };
@@ -1428,8 +1428,8 @@ pub struct TestBuildOpts<'a> {
     /// в normal flow — failure → process exit. Option сохранён для
     /// API gradual transition / test mocks.
     pub libuv: Option<&'a LibuvConfig>,
-    /// Plan 26 Ф.1: global timeout. Per-test `EXPECT_TIMEOUT_MS` (Б.2)
-    /// может переопределить для конкретного теста. Default 60 s.
+    /// Timeout for each native compiler or linker invocation, and the default
+    /// for the test executable. `EXPECT_TIMEOUT_MS` overrides only the executable.
     pub timeout: Duration,
     /// Plan 27 Ф.1: GC backend. Propagates to BuildOpts → build_command.
     pub gc_kind: GcKind,
@@ -1597,8 +1597,8 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         }
     }
 
-    // Plan 27 Б.2: per-test timeout override via EXPECT_TIMEOUT_MS.
-    let effective_timeout = marker_srcs
+    // A header marker overrides only the test executable timeout.
+    let run_timeout = marker_srcs
         .iter()
         .find_map(|s| parse_timeout_ms(s))
         .unwrap_or(opts.timeout);
@@ -2118,7 +2118,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         // matching, run-the-exe, …) is reused UNCHANGED for both paths.
         if let CodegenArtifact::Split { common_h, parts } = &codegen_artifact {
             let result = compile_multi_tu_to_exe(
-                opts.toolchain, &build_opts, common_h, parts, effective_timeout);
+                opts.toolchain, &build_opts, common_h, parts, opts.timeout);
             let success = result.is_ok();
             let stderr = match &result {
                 Ok(_) => Vec::new(),
@@ -2140,7 +2140,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
         let mut attempt = 0u32;
         loop {
             let cmd = build_command(opts.toolchain, &build_opts);
-            last_captured = match run_with_timeout(cmd, effective_timeout) {
+            last_captured = match run_with_timeout(cmd, opts.timeout) {
                 Ok(o) => o,
                 Err(e) => {
                     return Outcome::Fail {
@@ -2335,7 +2335,7 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
                 run_cmd.env_remove(selector);
             }
         }
-        match run_with_timeout(run_cmd, effective_timeout) {
+        match run_with_timeout(run_cmd, run_timeout) {
             Ok(o) if also_program && !running_program => {
                 let Some(status) = o.status else {
                     return Outcome::Timeout { elapsed: start.elapsed() };
@@ -3654,7 +3654,7 @@ pub struct TestAllOpts<'a> {
     pub keep_artifacts: bool,
     /// Plan 22: libuv path (None = auto-detect через rt_dir/libuv).
     pub libuv: Option<LibuvConfig>,
-    /// Plan 26 Ф.1: timeout на каждый child-процесс. Default 60 s.
+    /// Native compiler and linker timeout, and default executable timeout (60 s).
     pub timeout: Duration,
     /// Plan 26 Ф.3: количество worker-threads для параллельного прогона.
     /// 1 = sequential (legacy mode). Default `num_cpus()`.
@@ -4190,7 +4190,7 @@ pub fn detect_test_type(path: &Path) -> TestType {
         let Some(line) = marker_body(&raw) else { continue };
         if line.starts_with("EXPECT_COMPILE_ERROR") { return TestType::CompileError; }
         if line.starts_with("EXPECT_RUNTIME_PANIC") { return TestType::Panic; }
-        // №453: `EXPECT_TIMEOUT_MS` — это ПЕР-ТЕСТОВЫЙ БЮДЖЕТ ВРЕМЕНИ
+        // №453: `EXPECT_TIMEOUT_MS` — это БЮДЖЕТ ВРЕМЕНИ ИСПОЛНЯЕМОГО ТЕСТА
         // (`parse_timeout_ms`), а НЕ дорожка «ожидается зависание». Подстрочный
         // матч ниже уносил такие фикстуры в timeout-лейн, которого авторитетный
         // гейт (`--positive --compile-error`) не берёт, — и они молча выпадали из

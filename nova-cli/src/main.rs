@@ -557,7 +557,7 @@ enum Cmd {
         /// Path to clang.exe (override auto-detect).
         #[arg(long)]
         clang: Option<PathBuf>,
-        /// Per-test timeout in seconds (default: 60).
+        /// Timeout for each compiler or linker invocation and default test runtime, in seconds.
         #[arg(long, default_value_t = 60)]
         timeout: u64,
         /// Show output of passing tests too.
@@ -659,7 +659,7 @@ enum Cmd {
         /// Path to clang.exe (override auto-detect).
         #[arg(long)]
         clang: Option<PathBuf>,
-        /// Timeout in seconds (default: 60).
+        /// Timeout for each compiler or linker invocation and default test runtime, in seconds.
         #[arg(long, default_value_t = 60)]
         timeout: u64,
         /// Keep .c / .exe / .obj build artifacts after the run.
