@@ -614,6 +614,7 @@ void nova_runtime_dump_state(const char* reason) {
                 /* Detect "stuck": fiber alive (SUSPENDED) but not parked */
                 bool stuck_alive = co && mco_st == MCO_SUSPENDED && !pk;
                 if (stuck_alive) alive_non_parked++;
+                NovaPendingStop* pending = nova_sched_pending_stop_at(st, i);
                 fprintf(stderr,
                     /* [221.1 #791] `fstate` = _nova_fiber_state (IDLE/RUNNING/PARKED/DEAD).
                      * Its CAS is what decides WHO re-queues a woken fiber
@@ -628,8 +629,8 @@ void nova_runtime_dump_state(const char* reason) {
                     co ? (int)nova_fiber_state_load(co) : -1,
                     base ? (void*)base->_nova_parent_scope : NULL,
                     (int)pk, ps,
-                    nova_sched_pending_handle_at(st, i) ? *nova_sched_pending_handle_at(st, i) : NULL,
-                    (void*)(uintptr_t)(nova_sched_pending_stop_cb_at(st, i) ? (void*)*nova_sched_pending_stop_cb_at(st, i) : NULL),
+                    pending ? __atomic_load_n(&pending->handle, __ATOMIC_RELAXED) : NULL,
+                    pending ? (void*)(uintptr_t)__atomic_load_n(&pending->callback, __ATOMIC_RELAXED) : NULL,
                     stuck_alive ? " ⚠ STUCK_ALIVE_NOT_PARKED" : "");
                     _nova_dbg_fiber_frames(co);
             }
@@ -3842,188 +3843,12 @@ nova_int nova_p446_sabotage_probe(void) {
     return ok ? 1 : 0;
 }
 
-#define NOVA_CANCEL_WALK_CHUNK 64
-
-/* ── Plan 83.10.2 (2026-05-26): nova_runtime_cancel_worker_fibers ───
- *
- * Under armed M:N, fiber preamble sets _nova_active_scope = &w->scope
- * (worker scope). Timer/channel stop_cbs are registered in &w->scope's
- * sched_state. The supervised cancel-token is bound to the supervised
- * scope. When tok.cancel() fires, nova_sched_cancel_all_pending(supervised_
- * scope) finds nothing because stop_cbs live in worker scopes.
- *
- * This function walks all worker scopes and cancels slots where the
- * fiber's _nova_parent_scope == target_scope. Stop_cb uses nova_loop_
- * defer_close (Plan 83.10.2 Ф.3) so the dispatch is always on the
- * owning loop's thread — safe for cross-thread cancel.
- *
- * Memory ordering (Plan 83.10.2 fix):
- *   pending_stop_cb is written via RELEASE store in nova_sched_register_pending.
- *   We must read it via ACQUIRE load so that if we observe a non-NULL value,
- *   we are guaranteed to also see the pending_handle write that preceded the
- *   RELEASE store. Without this, the compiler + CPU (on ARM in particular,
- *   but also theoretically on x86 with compiler reordering) could observe
- *   pending_stop_cb=NULL even after the fiber completed register_pending,
- *   causing cancel_worker_fibers to miss the fiber → permanent park → TIMEOUT.
- *   This is the root cause of the heisenbug where fprintf "fixed" the hang
- *   (fprintf's stdio lock is a full memory fence). */
+/* A supervised parent owns the cancellation; its remote children
+ * register their operations in the respective worker slot tables. */
 void nova_runtime_cancel_worker_fibers(struct NovaFiberQueue* target_scope) {
-    /* [M-187-sse-live-tls-server-hang] fix (2026-07-15): this function used to
-     * return UNCONDITIONALLY once the driver started (Plan 83.11 Ф.3), on the
-     * theory that "Driver's CANCEL_SCOPE job handles all sleep-related cancel
-     * through single-mutator armed_sleeps_head walk. Running legacy too
-     * creates double-wake race" — true for Time.sleep, but the blanket
-     * early-return ALSO silently dropped cancellation for every OTHER
-     * pending_stop_cb-registered park (TCP connect/read/write, TLS handshake/
-     * read/write, UDP, DNS — every `nova_sched_register_pending` call site in
-     * net.c) once the driver is up, which in this M:N runtime is almost
-     * immediately after the FIRST spawn (`_materialize_pool` calls
-     * `nova_driver_init()` right after worker-pool materialization). A
-     * `supervised(deadline:)` scope whose child is genuinely mid a real
-     * network op (aggregator flagship's live-TLS lanes: DNS resolve → TCP
-     * connect → TLS handshake → read, `examples/flagship/aggregator/src/
-     * app/live.nv`'s `live_fetch_weather`) at deadline-elapse would call
-     * `nova_scope_deliver_cancel` → this fn → no-op → the fiber's async
-     * handle is never closed → `pending_remote` never decrements →
-     * `nova_supervised_run_impl`'s wait loop spins forever (confirmed:
-     * repro'd with an artificially-tightened `LIVE_BUDGET_MS`, 100% CPU on
-     * the worker thread, no watchdog dump — reached `alive==0`/`remote>0`
-     * every iteration but the child fiber was never actually stuck-alive,
-     * just genuinely still parked on a real, uncancelled network op).
-     *
-     * Root cause was the BLANKET skip, not the sleep-vs-network distinction
-     * itself — `_nova_sleep_via_driver` (fibers.h) never calls
-     * `nova_sched_register_pending` at all (it parks via `armed_sleeps_head`
-     * + a bare `parked[slot]` flag, no stop_cb), so a registered stop_cb
-     * (`cb && hdl` below) can ONLY belong to a net.c-style async op — never
-     * a driver-routed sleep. Running the `cb(hdl)` branch unconditionally is
-     * therefore safe in driver mode: it can never race the driver's own
-     * armed_sleeps_head walk (disjoint fiber sets).
-     *
-     * [item 19 root 3] The bare-park fallback is NO LONGER driver-gated. The
-     * original gate feared a double-wake against the driver's CANCEL_SCOPE
-     * close_cb for a driver-routed sleep (also bare-parked, no stop_cb). That
-     * race is structurally defused by the goready single-winner CAS (one
-     * dispatch) plus the driver sleep's CLOSED-stage park_until predicate (an
-     * early bare wake is absorbed — the fiber re-parks until the driver closes
-     * the timer, then throws CANCEL). Gating the bare branch silently dropped
-     * cancel for every sync-primitive waiter (Mutex/Condvar/ReentrantMutex
-     * park with no stop_cb), so a nested supervised scope's parked children
-     * were never released at pre-exit and the orphan drain hung. See the bare
-     * branch below for the full rationale. */
-    /* Cast from `struct NovaFiberQueue*` (forward-declared in runtime.h) to
-     * `NovaFiberQueue*` (anonymous typedef from fibers.h) for sched helpers. */
-    NovaFiberQueue* tscope = (NovaFiberQueue*)target_scope;
-    if (!tscope || !_materialized) return;
-    for (int i = 0; i < _n_workers; i++) {
-        NovaWorker* w = &_workers[i];
-        NovaSchedState* st = nova_sched_find_state(&w->scope);
-        if (!st) continue;
-        /* The slot table is read under its own lock, in chunks. The writers
-         * of fibers[] -- nova_scope_alloc_slot (a slot taken or the arrays
-         * grown), nova_scope_free_slot (a slot given back) -- hold slot_lock
-         * for exactly those writes; this walk used to read the table bare
-         * under the cancelling token's lock, which orders nothing here
-         * (registry 221.1, the cancel walk against the slot table). The
-         * chunk is copied and the lock released BEFORE any slot is acted
-         * on: a stop callback and a wake never run under slot_lock. A
-         * pointer in the copy may be gone by the time its slot is handled --
-         * the fiber's memory is the GC's, and every slot action below is
-         * keyed on (st, j) and on the fiber's own scope, never on the
-         * slot's liveness. */
-        for (int j0 = 0; ; j0 += NOVA_CANCEL_WALK_CHUNK) {
-            mco_coro* cos[NOVA_CANCEL_WALK_CHUNK];
-            int n;
-            {
-                int _sl_exp = 0;
-                while (!__atomic_compare_exchange_n(
-                            &w->scope.slot_lock, &_sl_exp, 1,
-                            false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-                    _sl_exp = 0;
-                }
-                int wcount = (int)__atomic_load_n(&w->scope.count, __ATOMIC_ACQUIRE);
-                int _cap = nova_sched_cap_acq(st);
-                n = (wcount < _cap ? wcount : _cap) - j0;
-                if (n > NOVA_CANCEL_WALK_CHUNK) n = NOVA_CANCEL_WALK_CHUNK;
-                for (int k = 0; k < n; k++) cos[k] = w->scope.fibers[j0 + k];
-                __atomic_store_n(&w->scope.slot_lock, 0, __ATOMIC_RELEASE);
-            }
-            if (n <= 0) break;
-            for (int k = 0; k < n; k++) {
-            int j = j0 + k;
-                mco_coro* co = cos[k];
-                NovaSpawnCtxBase* base = co ? (NovaSpawnCtxBase*)mco_get_user_data(co) : NULL;
-                if (!co || mco_status(co) == MCO_DEAD) continue;
-                if (!base || base->_nova_parent_scope != tscope) continue;
-                /* ACQUIRE-load: pairs with RELEASE store in register_pending.
-                 * Guarantees visibility of pending_handle when stop_cb != NULL. */
-                NovaSchedStopCb cb;
-                __atomic_load(nova_sched_pending_stop_cb_at(st, j), &cb, __ATOMIC_ACQUIRE);
-                void* hdl = *nova_sched_pending_handle_at(st, j);  /* visible after ACQUIRE on cb */
-                if (cb && hdl) {
-                    /* ASYNC stop_cb: initiates cross-thread safe uv_close via
-                     * nova_loop_defer_close; close_cb wakes fiber afterward. Never
-                     * a driver-routed sleep (see fn header) — safe unconditionally,
-                     * including driver mode. This is the actual fix: previously
-                     * unreachable whenever driver_mode was true. */
-                    cb(hdl);
-                    /* [item 19 root 2] the ASYNC contract leaves the fiber parked
-                     * until the backend close_cb wakes it — but by the time a
-                     * (possibly repeated) cancel reaches this slot the backend
-                     * event may ALREADY have fired and its wake been consumed or
-                     * lost (repro_child_pipes live dump: write_cb completed with
-                     * status 0, write_done=1, stage later CLOSED, yet the fiber
-                     * stayed parked in _pp_write_ready's WAIT forever — the
-                     * pending_remote of the orphan scope never reached 0 and
-                     * pre-exit-drain waited endlessly). Deliver a direct wake as
-                     * well: nova_sched_wake is idempotent (goready single-winner)
-                     * and a SPURIOUS wake is absorbed by every park_until
-                     * predicate's re-check (the documented contract) — the fiber
-                     * either finds its predicate already true (this bug's shape:
-                     * return immediately) or re-parks to wait for the genuine
-                     * backend wake. SYNC stop_cbs wake on their own; the extra
-                     * wake coalesces (R4 no-op).
-                     *
-                     * Rule V2 (2026-12-08): the wake is by pointer. The slot is
-                     * only the address of the lookup: the genuinely parked
-                     * coroutine is read from parked_co[j], and THAT pointer
-                     * goes to nova_goready — never "wake whoever sits in slot
-                     * j now". */
-                    mco_coro** pparked = nova_sched_parked_co_at(st, j);
-                    mco_coro* parked = pparked ? __atomic_load_n(pparked, __ATOMIC_ACQUIRE) : NULL;
-                    if (parked) nova_goready(parked);
-                } else if (j < nova_sched_cap_acq(st) && nova_sched_parked_load(st, j)) {
-                    /* [item 19 root 3] Bare park (no registered stop_cb): direct
-                     * wake. This reaches the sync-primitive waiters (Mutex/Condvar/
-                     * ReentrantMutex lock+wait park via nova_sched_park_with_unlock
-                     * with NO stop_cb) that a nested supervised scope's cancel must
-                     * release at pre-exit — previously skipped in driver mode, so a
-                     * nvchan.recv condvar waiter parked forever and the orphan
-                     * scope's pending_remote never reached 0.
-                     *
-                     * The old driver-mode gate feared a double-wake against the
-                     * driver's CANCEL_SCOPE close_cb for a driver-routed sleep (also
-                     * bare-parked, no stop_cb). That is now structurally defused:
-                     * nova_sched_wake is a single-winner CAS (goready R2/R3/R4), so
-                     * a concurrent driver close_cb wake coalesces to ONE dispatch;
-                     * and a driver sleep parks under nova_sched_park_until with a
-                     * CLOSED-stage predicate, so an early bare wake is absorbed —
-                     * the fiber re-parks until the driver genuinely closes the
-                     * timer, then observes cancel_scope->cancel_requested and throws
-                     * CANCEL (fibers.h _nova_sleep_via_driver post-park check). The
-                     * sync waiters likewise observe cancel on resume (their own
-                     * post-park nova_sync_cancel_scope check) and throw instead of
-                     * re-parking. No double-dispatch, no permanent park.
-                     * Rule V2: by pointer, from parked_co[j] — see above. */
-                    mco_coro** pparked = nova_sched_parked_co_at(st, j);
-                    mco_coro* parked = pparked ? __atomic_load_n(pparked, __ATOMIC_ACQUIRE) : NULL;
-                    if (parked) nova_goready(parked);
-                }
-                /* else: fiber not yet parked; FIX 2b in _nova_sleep_via_libuv
-             * will self-initiate close after register_pending completes. */
-            }
-        }
-    }
+    if (!target_scope || !_materialized) return;
+    for (int i = 0; i < _n_workers; i++)
+        nova_sched_cancel_worker_slots(&_workers[i].scope, target_scope);
 }
 
 /* Rule V4: the bound of the nested-scope pump's wait, in milliseconds
