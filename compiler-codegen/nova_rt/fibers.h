@@ -781,13 +781,18 @@ typedef NovaStopMode (*NovaSchedStopCb)(void* handle);
 #define NOVA_SCHED_CHUNK_MASK   63
 #define NOVA_SCHED_MAX_CHUNKS   1024   /* 1024*64 = 65536 slots/scope ceiling */
 
+typedef struct NovaPendingStop {
+    void* handle;
+    NovaSchedStopCb callback;
+    nova_atomic_int users;
+} NovaPendingStop;
+
 typedef struct NovaSchedState {
     /* Each directory holds chunk pointers; a chunk is allocated once and its
      * pointer is __ATOMIC_RELEASE-published into the directory slot, then
      * read with __ATOMIC_ACQUIRE in the accessors. Chunks are never freed/
      * moved/realloc'd ⇒ &X_chunks[c][o] is immutable for slot's lifetime. */
-    void**           pending_handle_chunks[NOVA_SCHED_MAX_CHUNKS]; /* [c][o] */
-    NovaSchedStopCb* pending_stop_cb_chunks[NOVA_SCHED_MAX_CHUNKS];/* [c][o] */
+    NovaPendingStop* pending_stop_chunks[NOVA_SCHED_MAX_CHUNKS];
     /* Vela В2 (the wait registry; docs/dev/mn-coding-conventions.md §16). The
      * per-slot WAITER NODE: the pointer of the fiber that is waiting under
      * this (scope, slot). Published by the parking fiber when it parks and
@@ -850,15 +855,10 @@ static inline void nova_sched_wait_unlock(NovaSchedState* st) {
  * Returns NULL if the chunk has not been published yet; callers keep their
  * existing slot<capacity guard, which (paired with grow's publish-before-
  * capacity RELEASE) makes a non-NULL return guaranteed when slot<capacity. */
-static inline void** nova_sched_pending_handle_at(NovaSchedState* st, int slot) {
+static inline NovaPendingStop* nova_sched_pending_stop_at(NovaSchedState* st, int slot) {
     int c = slot >> NOVA_SCHED_CHUNK_SHIFT, o = slot & NOVA_SCHED_CHUNK_MASK;
-    void** ch = __atomic_load_n(&st->pending_handle_chunks[c], __ATOMIC_ACQUIRE);
-    return ch ? &ch[o] : NULL;
-}
-static inline NovaSchedStopCb* nova_sched_pending_stop_cb_at(NovaSchedState* st, int slot) {
-    int c = slot >> NOVA_SCHED_CHUNK_SHIFT, o = slot & NOVA_SCHED_CHUNK_MASK;
-    NovaSchedStopCb* ch = __atomic_load_n(&st->pending_stop_cb_chunks[c], __ATOMIC_ACQUIRE);
-    return ch ? &ch[o] : NULL;
+    NovaPendingStop* chunk = __atomic_load_n(&st->pending_stop_chunks[c], __ATOMIC_ACQUIRE);
+    return chunk ? &chunk[o] : NULL;
 }
 /* Vela В2: element address of the per-slot waiter node (see NovaSchedState).
  * Writers hold the registry lock; a reader that will ACT on the pointer

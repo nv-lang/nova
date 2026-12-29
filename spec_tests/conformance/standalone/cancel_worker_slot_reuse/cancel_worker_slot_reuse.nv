@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT worker cancellation respects slot ownership
+
+module cancel_worker_slot_reuse.cancel_worker_slot_reuse
+
+extern "C" fn cancel_worker_slot_reuse_probe() -> int
+
+fn main() -> () {
+    if cancel_worker_slot_reuse_probe() != 1 {
+        panic("worker cancellation used a retired slot or held its lock across delivery")
+    }
+    println("worker cancellation respects slot ownership")
+}

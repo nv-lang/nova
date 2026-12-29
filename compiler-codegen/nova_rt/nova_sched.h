@@ -54,7 +54,7 @@ extern "C" {
 
 /* Add missing chunks while the state is private or grow_lock is held.
  * Existing element addresses never change. Publish capacity only after
- * all three directories cover the new range. */
+ * both directories cover the new range. */
 static inline void nova_sched_grow_chunks(NovaSchedState* st, int new_cap) {
     int previous = nova_sched_cap_acq(st);
     if (new_cap <= previous) return;
@@ -70,21 +70,19 @@ static inline void nova_sched_grow_chunks(NovaSchedState* st, int new_cap) {
         abort();
     }
     for (int c = previous >> NOVA_SCHED_CHUNK_SHIFT; c < needed_chunks; c++) {
-        void**           nc_handle  = (void**)nova_alloc(sizeof(void*) * NOVA_SCHED_CHUNK);
-        NovaSchedStopCb* nc_stop_cb = (NovaSchedStopCb*)nova_alloc(sizeof(NovaSchedStopCb) * NOVA_SCHED_CHUNK);
-        /* Plan 83-go-cmn Ф.2: parked_co directory replaces the deleted pending_wake. */
-        mco_coro**       nc_pco     = (mco_coro**)nova_alloc(sizeof(mco_coro*) * NOVA_SCHED_CHUNK);
-        if (!nc_handle || !nc_stop_cb || !nc_pco) {
+        NovaPendingStop* stops = (NovaPendingStop*)nova_alloc(sizeof(*stops) * NOVA_SCHED_CHUNK);
+        mco_coro** nc_pco = (mco_coro**)nova_alloc(sizeof(*nc_pco) * NOVA_SCHED_CHUNK);
+        if (!stops || !nc_pco) {
             fprintf(stderr, "nova: nova_sched_grow_state: nova_alloc failed\n");
             abort();
         }
         for (int o = 0; o < NOVA_SCHED_CHUNK; o++) {
-            nc_handle[o]  = NULL;
-            nc_stop_cb[o] = NULL;
-            nc_pco[o]     = NULL;
+            stops[o].handle = NULL;
+            stops[o].callback = NULL;
+            nova_aint_init(&stops[o].users, 0);
+            nc_pco[o] = NULL;
         }
-        __atomic_store_n(&st->pending_handle_chunks[c], nc_handle, __ATOMIC_RELEASE);
-        __atomic_store_n(&st->pending_stop_cb_chunks[c], nc_stop_cb, __ATOMIC_RELEASE);
+        __atomic_store_n(&st->pending_stop_chunks[c], stops, __ATOMIC_RELEASE);
         __atomic_store_n(&st->parked_co_chunks[c], nc_pco, __ATOMIC_RELEASE);
     }
     /* The wake-side SC load also participates in the first-park handshake. */
@@ -1442,96 +1440,55 @@ static inline void nova_sched_direct_after(void) {
 }
 
 
-/* Регистрация handle + stop_cb для cancel-wake. ОБЯЗАТЕЛЬНО перед park'ом
- * для cancel-correctness (D93 contract). Lazy-allocates sched_state.
- *
- * Memory ordering (Plan 83.10.2 fix, iteration 2 — SEQ_CST):
- *   SEQ_CST store on pending_stop_cb emits mfence/xchg on x86, flushing
- *   Thread A's store buffer. This makes BOTH pending_handle (plain store
- *   before the atomic) AND pending_stop_cb globally visible before
- *   register_pending returns. The ACQUIRE-load in cancel_worker_fibers
- *   then sees both fields correctly.
- *
- *   RELEASE was insufficient on x86: __ATOMIC_RELEASE compiles to a
- *   plain store + compiler barrier (no mfence). Stores may remain in
- *   Thread A's store buffer and not be visible to Thread B's ACQUIRE
- *   load. This is NOT a happens-before violation in the C memory model —
- *   if Thread B reads before Thread A's store is committed, the C model
- *   says the behaviour is well-defined (Thread B simply sees the old
- *   value). But that old value (NULL) causes the cancel to miss the
- *   stop_cb.
- *
- *   Background: pending_stop_cb is written AFTER nova_scope_alloc_slot's
- *   RELEASE store of count. The ACQUIRE on count in cancel_worker_fibers
- *   only synchronises writes that precede the count RELEASE — not these
- *   later writes. Without SEQ_CST on pending_stop_cb the read in
- *   cancel_worker_fibers can return NULL when stores are still in the
- *   store buffer (classic "heisenbug" cured by fprintf's implicit
- *   full-fence via stdio mutex → mfence). */
+/* The slot lock serializes publication, retirement and borrowing the
+ * callback/handle pair. Atomic field accesses also allow lock-free dumps. */
 static inline void nova_sched_register_pending(NovaFiberQueue* scope, int slot,
                                                 void* handle,
                                                 NovaSchedStopCb stop_cb) {
     if (!scope || slot < 0) return;
     NovaSchedState* st = nova_sched_get_state(scope);
-    if (slot >= nova_sched_cap_acq(st)) {
-        nova_sched_grow_state(scope, slot + 1);
-    }
-    /* Write handle BEFORE stop_cb with SEQ_CST so the mfence/xchg on x86
-     * flushes Thread A's store buffer, making pending_handle AND pending_stop_cb
-     * globally visible before register_pending returns. RELEASE was insufficient
-     * on x86 (compiler-only barrier, no mfence — store stays in store buffer).
-     * The ACQUIRE-load in cancel_worker_fibers then correctly sees both fields.
-     * Plan 83.10.2 fix iteration 2. */
-    /* Ф.1b: pending_handle and pending_stop_cb now live in SEPARATE chunk
-     * directories (different base arrays / cache lines). The SEQ_CST store on
-     * pending_stop_cb still ORDERS THEM GLOBALLY: on x86 it emits mfence/xchg
-     * which drains the WHOLE store buffer (not just one array), so the
-     * preceding plain pending_handle store is globally visible before
-     * register_pending returns. Do NOT colocate them or weaken the SEQ_CST. */
-    *nova_sched_pending_handle_at(st, slot) = handle;
-    __atomic_store(nova_sched_pending_stop_cb_at(st, slot), &stop_cb, __ATOMIC_SEQ_CST);
-    /* [221.1 #2050] The publish above comes FIRST, the latch read SECOND —
-     * the registration half of the protocol described above the
-     * nova_sched_pre_cancel_* helpers. A cancel counted before this read
-     * found nothing to interrupt; deliver it now, to the op that just
-     * registered, exactly as nova_sched_cancel_pending_slot would have.
-     * No wake on a SYNC stop_cb: this fiber is running, not parked, and the
-     * ASYNC ones wake from their own close_cb. */
-    if (handle && stop_cb && nova_sched_pre_cancelled(scope, slot)) {
-        stop_cb(handle);
-    }
+    if (slot >= nova_sched_cap_acq(st)) nova_sched_grow_state(scope, slot + 1);
+    NovaPendingStop* pending = nova_sched_pending_stop_at(st, slot);
+
+    nova_sched_lock_word(&scope->slot_lock);
+    __atomic_store_n(&pending->handle, handle, __ATOMIC_RELAXED);
+    __atomic_store_n(&pending->callback, stop_cb, __ATOMIC_RELAXED);
+    __atomic_store_n(&scope->slot_lock, 0, __ATOMIC_RELEASE);
+
+    /* Publish before checking the pre-cancel latch (#2050). The registering
+     * fiber still owns the handle and may call its stop function directly. */
+    if (handle && stop_cb && nova_sched_pre_cancelled(scope, slot)) stop_cb(handle);
 }
 
-/* Снять регистрацию. Должно вызываться ПОСЛЕ wake (любой — normal либо
- * cancel), перед cancel-check. Idempotent.
- *
- * Memory ordering: RELEASE-clear of stop_cb ensures a concurrent
- * cancel_worker_fibers reading ACQUIRE sees NULL and skips this slot,
- * preventing a stale call after the fiber has already resumed. */
 static inline void nova_sched_unregister_pending(NovaFiberQueue* scope, int slot) {
     if (!scope || slot < 0) return;
     NovaSchedState* st = nova_sched_find_state(scope);
-    if (st && slot < nova_sched_cap_acq(st)) {
-        NovaSchedStopCb _null_cb = NULL;
-        /* Correction #7: PRESERVE the SEQ_CST register-side store on pending_stop_cb;
-         * the RELEASE-clear here is the mirror that lets a concurrent cancel ACQUIRE-
-         * read NULL and skip this slot. Do NOT weaken either (Plan 83.10.2 heisenbug). */
-        __atomic_store(nova_sched_pending_stop_cb_at(st, slot), &_null_cb, __ATOMIC_RELEASE);
-        *nova_sched_pending_handle_at(st, slot) = NULL;
-        /* Plan 83-go-cmn Ф.2 (replaces the deleted pending_wake reset — correction
-         * #5/#3): clear the cancel-reachability bit + the parked_co carrier at the
-         * canonical end-of-wait choke point. A cross-thread waker (driver Ф.3/Ф.4)
-         * can fire AFTER the worker satisfied the done-predicate and returned via
-         * the park_until fast-path (which never enters gopark, so its NIL-reset is
-         * skipped). A stale node in the wait registry would make the NEXT wait on this slot
-         * (same fiber's next chained blocking/sleep, or another fiber after slot
-         * reuse) cancel-reachable for a wait that already completed. The fiber is
-         * already running past its park, so dropping a concurrent wake is correct.
-         * The fiber's word is RUNNING again after gopark's return; nothing
-         * slot-indexed remains for it to strand. The fiber takes its own
-         * node back (the running fiber is the one that registered here). */
-        _nova_park_leave_checked(scope, slot);
-    }
+    if (!st || slot >= nova_sched_cap_acq(st)) return;
+    NovaPendingStop* pending = nova_sched_pending_stop_at(st, slot);
+
+    nova_sched_lock_word(&scope->slot_lock);
+    __atomic_store_n(&pending->callback, NULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&pending->handle, NULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&scope->slot_lock, 0, __ATOMIC_RELEASE);
+
+    /* The owner keeps the operation (possibly on its stack) alive until
+     * every borrowed callback has returned. Retirement prevents new
+     * borrows. Wait with the slot unlocked, before the next registration
+     * or epilogue can reuse the slot. */
+    while (nova_aint_load(&pending->users) > 0) uv_sleep(0);
+    _nova_park_leave_checked(scope, slot);
+}
+
+/* Caller holds slot_lock. The borrow pins the registration, not just
+ * the address: unregister must drain it before the handle can go away. */
+static inline NovaSchedStopCb nova_sched_borrow_stop_locked(NovaPendingStop* pending,
+                                                           void** handle) {
+    NovaSchedStopCb cb = __atomic_load_n(&pending->callback, __ATOMIC_RELAXED);
+    void* registered = __atomic_load_n(&pending->handle, __ATOMIC_RELAXED);
+    if (!cb || !registered) return NULL;
+    nova_aint_inc(&pending->users);
+    *handle = registered;
+    return cb;
 }
 
 /* ─── Cancel wake-all (Plan 83.4.5.1, 2026-05-23) ─────────────────────
@@ -1599,34 +1556,10 @@ static inline void nova_scope_cancel_wake_all(NovaFiberQueue* scope) {
 static inline void nova_sched_cancel_all_pending(NovaFiberQueue* scope) {
     NovaSchedState* st = nova_sched_find_state(scope);
     if (!st) return;
-    /* Iterate min(scope->count, st->capacity). Если spawn_into добавил
-     * slots но sched-state ещё не grow'нулся — нечего отменять (никто
-     * не park'ался). */
-    int _cap = nova_sched_cap_acq(st);
-    int _cnt = __atomic_load_n(&scope->count, __ATOMIC_ACQUIRE);
-    int n = _cnt < _cap ? _cnt : _cap;
-    for (int i = 0; i < n; i++) {
-        NovaSchedStopCb _cb;
-        __atomic_load(nova_sched_pending_stop_cb_at(st, i), &_cb, __ATOMIC_ACQUIRE);
-        void* _hdl = *nova_sched_pending_handle_at(st, i);  /* visible after ACQUIRE on _cb */
-        if (_cb && _hdl) {
-            NovaStopMode mode = _cb(_hdl);
-            if (mode == NOVA_STOP_SYNC) {
-                /* SYNC: unpark immediate + dispatch_ready re-queue в worker
-                 * deque (если scope под M:N). Plan 83.4.5.1 fix: до этого
-                 * только parked[i]=false — worker не знал, fiber остался
-                 * не-re-popped → drain hang. The claim of the node and the
-                 * wake's election are one critical section, then dispatch. */
-                nova_sched_wake_registered(scope, i);
-            }
-            /* ASYNC: НЕ unpark'аем — backend сделает wake через close_cb
-             * (для sleep) либо waitlist-removal callback (для channels). */
-        } else if (nova_sched_parked_load(st, i)) {
-            /* Park без registered stop_cb (bare park) — unpark
-             * unconditional + dispatch_ready. */
-            nova_sched_wake_registered(scope, i);
-        }
-    }
+    int cap = nova_sched_cap_acq(st);
+    int count = __atomic_load_n(&scope->count, __ATOMIC_ACQUIRE);
+    int limit = count < cap ? count : cap;
+    for (int i = 0; i < limit; i++) nova_sched_cancel_pending_slot(scope, i);
 }
 
 /* Plan 221.1 №165: same per-slot protocol as the loop body of
@@ -1653,18 +1586,73 @@ static inline void nova_sched_cancel_pending_slot(NovaFiberQueue* scope, int slo
     int _cnt = __atomic_load_n(&scope->count, __ATOMIC_ACQUIRE);
     int n = _cnt < _cap ? _cnt : _cap;
     if (slot >= n) return;
-    NovaSchedStopCb _cb;
-    __atomic_load(nova_sched_pending_stop_cb_at(st, slot), &_cb, __ATOMIC_ACQUIRE);
-    void* _hdl = *nova_sched_pending_handle_at(st, slot);  /* visible after ACQUIRE on _cb */
-    if (_cb && _hdl) {
-        NovaStopMode mode = _cb(_hdl);
-        if (mode == NOVA_STOP_SYNC) {
-            nova_sched_wake_registered(scope, slot);
-        }
-        /* ASYNC: backend (close_cb / waitlist-removal) wakes later, as usual. */
+    NovaPendingStop* pending = nova_sched_pending_stop_at(st, slot);
+    void* handle;
+    nova_sched_lock_word(&scope->slot_lock);
+    NovaSchedStopCb cb = nova_sched_borrow_stop_locked(pending, &handle);
+    __atomic_store_n(&scope->slot_lock, 0, __ATOMIC_RELEASE);
+    if (cb) {
+        if (cb(handle) == NOVA_STOP_SYNC) nova_sched_wake_registered(scope, slot);
+        (void)nova_aint_fetch_sub_release(&pending->users);
     } else if (nova_sched_parked_load(st, slot)) {
-        /* Bare park (no registered stop_cb) — unpark unconditional. */
         nova_sched_wake_registered(scope, slot);
+    }
+}
+
+/* Caller holds slot_lock, which the slot's epilogue needs before
+ * unpublishing the coroutine and allowing its destruction. */
+static inline mco_coro* nova_sched_worker_child_locked(NovaFiberQueue* scope,
+                                                       int slot,
+                                                       NovaFiberQueue* target) {
+    mco_coro* co = scope->fibers[slot];
+    NovaSpawnCtxBase* base = co ? (NovaSpawnCtxBase*)mco_get_user_data(co) : NULL;
+    return base && base->_nova_parent_scope == target ? co : NULL;
+}
+
+/* Read the current worker slot and elect its wake in one critical
+ * section. Only a winning DESC -> IDLE election carries a coroutine
+ * out: until the winner dispatches, no worker can resume and retire it.
+ * A stop callback carries its own registration borrow; it can also run
+ * when the coroutine is running or has not yet committed its park. */
+static inline void nova_sched_cancel_worker_slots(NovaFiberQueue* scope,
+                                                  NovaFiberQueue* target) {
+    NovaSchedState* st = nova_sched_find_state(scope);
+    if (!st) return;
+    int count = __atomic_load_n(&scope->count, __ATOMIC_ACQUIRE);
+    int cap = nova_sched_cap_acq(st);
+    int limit = count < cap ? count : cap;
+    for (int slot = 0; slot < limit; slot++) {
+        NovaPendingStop* pending = nova_sched_pending_stop_at(st, slot);
+        void* handle;
+        mco_coro* elected = NULL;
+        NovaSpawnCtxBase* wake_base = NULL;
+
+        nova_sched_lock_word(&scope->slot_lock);
+        mco_coro* co = nova_sched_worker_child_locked(scope, slot, target);
+        NovaSchedStopCb cb = co ? nova_sched_borrow_stop_locked(pending, &handle) : NULL;
+        if (cb) {
+            co = NULL;
+            __atomic_store_n(&scope->slot_lock, 0, __ATOMIC_RELEASE);
+            cb(handle);
+            /* Publish the stop outcome before electing a wake. Otherwise
+             * a running parker could consume its token and park again
+             * before a synchronous stop has made its predicate true. */
+            nova_sched_lock_word(&scope->slot_lock);
+            co = nova_sched_worker_child_locked(scope, slot, target);
+        }
+
+        /* The registry cell is only a filter. A stale cell for a previous
+         * occupant cannot supply the wake pointer. */
+        NovaSpawnCtxBase* winner;
+        if (co && __atomic_load_n(nova_sched_parked_co_at(st, slot), __ATOMIC_ACQUIRE) == co &&
+            _nova_goready_elect(co, &winner)) {
+            elected = co;
+            wake_base = winner;
+        }
+        __atomic_store_n(&scope->slot_lock, 0, __ATOMIC_RELEASE);
+
+        if (cb) (void)nova_aint_fetch_sub_release(&pending->users);
+        if (elected) _nova_goready_dispatch(elected, wake_base);
     }
 }
 
