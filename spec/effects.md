@@ -245,7 +245,7 @@ the runtime stops it.
 
 The file attribute `#forbid Net Fs` forbids the listed effects in the
 file. Separate effect names with spaces in both the block and the attribute.
-[D63](decisions/04-effects.md#current-d63) ·
+[D63](decisions/04-effects.md#current-d63) (lexical effect restriction) ·
 [Runtime restriction test](../spec_tests/conformance/standalone/r1916_forbid_runtime_barrier.nv).
 
 Function values retain their effects by default. Explicit erasure with

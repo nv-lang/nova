@@ -1973,7 +1973,9 @@ The program prints one line.
 ```
 
 See [Modules](modules.md) for declaration visibility, `priv` scopes,
-and initialization of module values. [D184](decisions/03-syntax.md#current-d184)
+and initialization of module values.
+
+See [D184](decisions/03-syntax.md#current-d184) for declaration and binding modes.
 
 Under D518, module-level `mut` requires an initializer and main-thread or thread-local storage.
 

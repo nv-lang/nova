@@ -174,7 +174,7 @@ A static function belongs to a type's namespace (D41). Even inside
 `fn Box.read()`, call another static function as `Box.first()`.
 A type has no mutable static fields or static initializer. Associate
 module values with a type using `const Box.NAME` or `ro Box.NAME`
-under D184. Use an effect handler for shared mutable state.
+under [D184](decisions/03-syntax.md#current-d184). Use an effect handler for shared mutable state.
 
 Under D518, module-level `mut` requires an initializer and main-thread or thread-local storage. Other module-level `mut` bindings and all module-level `consume` bindings are invalid. They raise
 `E_MUT_AT_MODULE_LEVEL` and `E_CONSUME_AT_MODULE_LEVEL`, respectively.
@@ -188,7 +188,6 @@ and names bound by patterns shadow module values of the same name.
 A cycle, including a self-reference, raises `E_MODULE_INIT_CYCLE` at
 the declaration that closes the cycle. The message shows the dependency
 chain.
-[D184](decisions/03-syntax.md#current-d184)
 
 The dependency check does not follow reads through called functions.
 
