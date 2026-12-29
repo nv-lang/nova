@@ -4,15 +4,23 @@ use std::collections::HashMap;
 
 use super::CEmitter;
 use crate::ast::{FnDecl, GenericParam, Item, Module, Param, TypeRef};
-use crate::diag::FileId;
+use crate::diag::{FileId, Span};
 use crate::types::ScopedTypeNames;
 
+type DeclaringModule = (String, Vec<String>, Vec<String>);
+
 struct DeclarationNames<'a> {
-    modules: HashMap<FileId, (String, Vec<String>, Vec<String>)>,
+    modules: HashMap<FileId, DeclaringModule>,
     types: ScopedTypeNames<'a>,
 }
 
 impl DeclarationNames<'_> {
+    fn owner(&self, span: Span, declaration: &str) -> Result<&DeclaringModule, String> {
+        self.modules.get(&span.file_id).ok_or_else(|| {
+            format!("Missing declaring module for C specialization identity of `{declaration}` at {span:?}")
+        })
+    }
+
     fn ty(&self, ty: &TypeRef, generics: &[GenericParam]) -> String {
         let key = |ty: &TypeRef| self.ty(ty, generics);
         let list = |types: &[TypeRef]| types.iter().map(key).collect::<Vec<_>>();
@@ -155,18 +163,27 @@ impl CEmitter {
             .peer_files
             .iter()
             .map(|peer| {
-                let manifest = crate::manifest::find_manifest(&peer.path);
-                let package = if module.stdlib_files.contains_key(&peer.file_id) {
-                    "std".to_string()
-                } else {
-                    manifest
-                        .as_ref()
-                        .map(|m| m.package_name.clone())
-                        .unwrap_or_default()
-                };
-                let directory = manifest
+                let (package, directory) =
+                    if let Some(source) = module.stdlib_files.get(&peer.file_id) {
+                        // The distribution ships these paths relative to the std
+                        // source root, without a manifest. Include the canonical
+                        // src component used by the checkout's package identity.
+                        let directory = std::path::Path::new("src")
+                            .join(source.parent().unwrap_or_else(|| std::path::Path::new("")));
+                        ("std".to_string(), Some(directory))
+                    } else {
+                        let manifest = crate::manifest::find_manifest(&peer.path);
+                        let directory = manifest
+                            .as_ref()
+                            .and_then(|m| peer.path.parent()?.strip_prefix(&m.manifest_dir).ok())
+                            .map(std::path::Path::to_path_buf);
+                        (
+                            manifest.map(|m| m.package_name).unwrap_or_default(),
+                            directory,
+                        )
+                    };
+                let directory = directory
                     .as_ref()
-                    .and_then(|m| peer.path.parent()?.strip_prefix(&m.manifest_dir).ok())
                     .map(|path| {
                         path.iter()
                             .map(|p| p.to_string_lossy().into_owned())
@@ -201,6 +218,13 @@ impl CEmitter {
                 }),
             ),
         };
+        // Resolved nominal types also contribute a declaring module to the
+        // signature. Validate their provenance before formatting any keys.
+        for item in items.clone() {
+            if let Item::Type(ty) = item {
+                names.owner(ty.span, &ty.name)?;
+            }
+        }
         let mut digests = HashMap::new();
         for item in items {
             let Item::Fn(f) = item else { continue };
@@ -219,7 +243,8 @@ impl CEmitter {
                 }),
                 generics,
             );
-            let owner = names.modules.get(&f.span.file_id);
+            // Preserve the established encoding for owned declarations.
+            let owner = Some(names.owner(f.span, &f.name)?);
             let signature = format!(
                 "{:?}",
                 (
@@ -258,5 +283,36 @@ impl CEmitter {
             Some(digest) => format!("{base}__ov{digest:016x}"),
             None => base,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::PeerFile;
+
+    #[test]
+    fn d355_specialization_rejects_missing_owner_in_merged_items() {
+        crate::testing::on_compiler_stack(|| {
+            let mut module = crate::parser::parse("module entry\nfn gen[T] @probe() -> int => 1\n")
+                .expect("parse the method");
+            module.peer_files.push(PeerFile {
+                path: "unrelated.nv".into(),
+                file_id: 1,
+                imports: Vec::new(),
+                items_here: Vec::new(),
+                inactive_functions: Default::default(),
+                imported_item_names: Default::default(),
+                is_entry_module: false,
+                module_name: vec!["unrelated".to_owned()],
+            });
+            let error = CEmitter::new()
+                .collect_method_decl_symbols(&module)
+                .unwrap_err();
+            assert!(
+                error.contains("Missing declaring module") && error.contains("`probe`"),
+                "{error}"
+            );
+        });
     }
 }
