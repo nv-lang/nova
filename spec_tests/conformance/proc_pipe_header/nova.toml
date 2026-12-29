@@ -1,0 +1,13 @@
+[package]
+name = "proc_pipe_header"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+description = "D492 process stream C declarations"
+
+[lib]
+src = "."
+
+[dependencies]
+
+[ffi]
+c_shims = ["proc_pipe_header.h"]

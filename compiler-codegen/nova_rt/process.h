@@ -166,6 +166,13 @@ nova_int proc_kill_pid(nova_int pid, nova_int sig, nova_bool tree);
  * std/os/proc.nv maps it to ErrorKind.NotConnected (std/net's `Closed` precedent). */
 #define NOVA_PROC_CLOSED ((nova_int)-100002)
 
+/* Read n > 0 bytes, 0 at end of stream, or a negative error code. */
+nova_int proc_pipe_read(void* pipe, uint8_t* buf, nova_int cap);
+/* Write the whole buffer or return a negative error code. */
+nova_int proc_pipe_write(void* pipe, const uint8_t* buf, nova_int len);
+/* Close our end (idempotent). Closing stdin delivers EOF to the child. */
+void     proc_pipe_close(void* pipe);
+
 /* POSIX F.3 uses a controlling terminal and the same typed C boundary as the Windows F.4
  * implementation below. The child is reaped by its own SIGCHLD watcher; Linux PTY-master EIO
  * is projected as end-of-stream. Platform behavior is documented in D492. */

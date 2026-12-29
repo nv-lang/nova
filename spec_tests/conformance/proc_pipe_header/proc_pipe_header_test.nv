@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module proc_pipe_header.proc_pipe_header_test
+
+extern "C" fn proc_pipe_header_probe() -> int
+
+test "D492 runtime header declares the three pipe operations" {
+    assert(proc_pipe_header_probe() == 1)
+}
