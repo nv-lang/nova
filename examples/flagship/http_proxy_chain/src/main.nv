@@ -58,7 +58,7 @@
 module main
 
 import std.net.{TcpListener, TcpStream, SocketAddr, real_net}
-import std.os.{real_os}
+import std.os.{Os, real_os}
 import std.time.duration
 
 // Time bounds on the two blocking steps BEFORE the pipe starts (reading the
