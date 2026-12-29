@@ -84,36 +84,47 @@ impl<'a> ScopedTypeNames<'a> {
                     return Some(decl);
                 }
             }
-            if qualifier.is_empty()
-                && self.imports(span.file_id).iter().any(|import| {
-                    import
-                        .items
-                        .iter()
-                        .flatten()
-                        .any(|item| item.alias.as_deref().unwrap_or(&item.name) == name)
-                })
-            {
-                // A failed explicit binding must not capture a prelude homonym.
-                return None;
-            }
-            let candidates = self
-                .module
-                .stdlib_files
-                .iter()
-                .filter_map(|(file, relative)| {
-                    let peer = self.files.get(file)?;
-                    let matches = if qualifier.is_empty() {
-                        relative.starts_with("prelude")
-                    } else {
-                        qualifier.first().is_some_and(|segment| segment == "std")
-                            && (peer.module_name == qualifier
-                                || peer.module_name.as_slice() == &qualifier[1..])
-                    };
-                    let decl = *self.declarations.get(file)?.get(name)?;
-                    (matches && decl.is_export && !decl.file_private).then_some(decl)
-                });
-            unique_decl(candidates)
+            self.prelude_type(name, qualifier, *span)
         })
+    }
+
+    /// The prelude's exported declarations are available to language-level
+    /// consumers even when the rolling facade does not re-export their names.
+    pub(super) fn prelude_type(
+        &self,
+        name: &str,
+        qualifier: &[String],
+        at: Span,
+    ) -> Option<&'a TypeDecl> {
+        if qualifier.is_empty()
+            && self.imports(at.file_id).iter().any(|import| {
+                import
+                    .items
+                    .iter()
+                    .flatten()
+                    .any(|item| item.alias.as_deref().unwrap_or(&item.name) == name)
+            })
+        {
+            // A failed explicit binding must not capture a prelude homonym.
+            return None;
+        }
+        let candidates = self
+            .module
+            .stdlib_files
+            .iter()
+            .filter_map(|(file, relative)| {
+                let peer = self.files.get(file)?;
+                let matches = if qualifier.is_empty() {
+                    relative.starts_with("prelude")
+                } else {
+                    qualifier.first().is_some_and(|segment| segment == "std")
+                        && (peer.module_name == qualifier
+                            || peer.module_name.as_slice() == &qualifier[1..])
+                };
+                let decl = *self.declarations.get(file)?.get(name)?;
+                (matches && decl.is_export && !decl.file_private).then_some(decl)
+            });
+        unique_decl(candidates)
     }
 
     pub(super) fn missing_segment<'b>(&self, path: &'b [String], at: Span) -> &'b str {

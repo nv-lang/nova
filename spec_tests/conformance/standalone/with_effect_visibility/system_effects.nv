@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT installed
+module with_effect_visibility.system_effects
+
+import std.concurrency.supervisor as sup
+
+fn main() Io {
+    with Supervisor = sup.stop() {}
+    with ResourceTrace = effect ResourceTrace {
+        on_resource_enter(label) -> () => ()
+        on_resource_exit(label, outcome, duration_ms, overrun) -> () => ()
+    } {}
+    println("installed")
+}

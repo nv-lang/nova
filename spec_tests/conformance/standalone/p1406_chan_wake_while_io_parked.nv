@@ -41,7 +41,7 @@ module standalone.p1406_chan_wake_while_io_parked
 
 import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
 import std.net.{TcpListener, TcpStream}
-import std.os.{real_os, exit_process}
+import std.os.{Os, real_os, exit_process}
 import std.time.duration
 
 type Ask value {

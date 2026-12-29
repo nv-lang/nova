@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_WITH_UNKNOWN_EFFECT
+module with_effect_visibility.handler_only_neg
+
+import ./fixture.{mock}
+
+fn main() {
+    // nova:expect E_WITH_UNKNOWN_EFFECT -- importing the factory does not import Http
+    with Http = mock() {}
+}

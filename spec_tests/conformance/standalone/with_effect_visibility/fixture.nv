@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module with_effect_visibility.fixture
+
+export type Http effect { fn read() -> int }
+
+export fn mock() -> Effect[Http] => effect Http { read() -> int { 42 } }

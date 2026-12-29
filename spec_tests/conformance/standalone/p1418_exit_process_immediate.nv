@@ -16,7 +16,7 @@ module standalone.p1418_exit_process_immediate
 
 import std.concurrency.nvchan.{Chan, ChanRx}
 import std.net.{TcpListener}
-import std.os.{real_os, exit_process}
+import std.os.{Os, real_os, exit_process}
 import std.time.duration
 
 // Parks in `recv` for good (nothing is ever sent).

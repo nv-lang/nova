@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42 42
+module with_effect_visibility.visible
+
+import ./fixture.{Http as Request, mock}
+import ./fixture
+
+fn main() Io {
+    ro selected = with Request = mock() { Request.read() }
+    ro qualified = with fixture.Http = fixture.mock() { fixture.Http.read() }
+    println("${selected} ${qualified}")
+}

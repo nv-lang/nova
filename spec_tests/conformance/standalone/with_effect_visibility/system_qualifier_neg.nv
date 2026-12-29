@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_WITH_UNKNOWN_EFFECT
+module with_effect_visibility.system_qualifier_neg
+
+import std.concurrency.supervisor as sup
+
+fn main() {
+    // nova:expect E_WITH_UNKNOWN_EFFECT -- the factory namespace does not export the effect
+    with sup.Supervisor = sup.stop() {}
+}

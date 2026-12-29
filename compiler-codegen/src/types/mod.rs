@@ -17399,7 +17399,7 @@ impl<'a> TypeCheckCtx<'a> {
                     // It must be a handler of the effect this binding names. A `Fail`
                     // header that wrote no argument is judged after the block: what
                     // names its payload is in the block (D523 §2a).
-                    if !Self::bare_fail_header(b) {
+                    if self.check_with_effect_visibility(&b.effect, errors) && !Self::bare_fail_header(b) {
                         self.check_handler_effect(b, scope, errors);
                     }
                 }
