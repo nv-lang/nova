@@ -58,7 +58,7 @@ use tower_lsp::lsp_types::{InlayHint, InlayHintKind, InlayHintLabel, Position, R
 
 use nova_codegen::ast::{
     ArrayElem, Block, CallArg, ClosureBody, ElseBranch, Expr, ExprKind, FnBody, FnDecl, Item,
-    LetDecl, MatchArmBody, Pattern, Stmt, TypeRef,
+    Import, LetDecl, MatchArmBody, Module, Pattern, Stmt, TypeDecl, TypeRef,
 };
 use nova_codegen::diag::{Span, MAIN_FILE_ID};
 use nova_codegen::types::ModuleEnv;
@@ -145,18 +145,11 @@ pub fn compute_inlay_hints_in(
     let rope = Rope::from_str(src);
     let start = resolved.items_start.min(resolved.module.items.len());
     let module = &resolved.module;
-    // A user declaration can shadow the standard Vec, including at the same
-    // arity. Its bare TypeRef has the same shape as the checker's slice carrier.
     let use_slice_syntax = cfg.type_hints
         && !module.stdlib_files.get(&MAIN_FILE_ID).is_some_and(|path| {
             path.starts_with("collections/vec")
         })
-        && !module.items.iter().any(|item| {
-            matches!(item, Item::Type(ty) if ty.name == "Vec"
-                && !module.stdlib_files.get(&ty.span.file_id).is_some_and(|path| {
-                    path == std::path::Path::new("collections/vec/core.nv")
-                }))
-        });
+        && !has_nonstandard_vec(module);
     let mut cx = Ctx {
         use_slice_syntax,
         module,
@@ -171,6 +164,75 @@ pub fn compute_inlay_hints_in(
         cx.visit_item(item);
     }
     out
+}
+
+/// Check the type namespace of the hint file. Follow only the files chosen
+/// by the import resolver, and only public re-exports beyond direct imports.
+fn has_nonstandard_vec(module: &Module) -> bool {
+    let is_standard = |ty: &TypeDecl| {
+        module.stdlib_files.get(&ty.span.file_id).is_some_and(|path| {
+            path == std::path::Path::new("collections/vec/core.nv")
+        })
+    };
+    let entry = module.peer_files.iter().find(|peer| peer.file_id == MAIN_FILE_ID);
+    let Some(entry) = entry else {
+        return module.items.iter().any(|item| matches!(item,
+            Item::Type(ty) if ty.name == "Vec" && !is_standard(ty)
+        ));
+    };
+    if module.peer_files.iter().filter(|peer| peer.is_entry_module).any(|peer| {
+        peer.items_here.iter().any(|item| matches!(item,
+            Item::Type(ty) if ty.name == "Vec" && !is_standard(ty)
+                && (!ty.file_private || peer.file_id == MAIN_FILE_ID)
+        ))
+    }) {
+        return true;
+    }
+
+    if !entry.imported_item_names.contains("Vec") {
+        return false;
+    }
+
+    let follow = |imports: &[Import], name: &str, reexports_only: bool, pending: &mut Vec<_>| {
+        for import in imports.iter().filter(|imp| !reexports_only || imp.is_export) {
+            let declared = match &import.items {
+                Some(items) => items.iter().find_map(|item| {
+                    (item.alias.as_deref().unwrap_or(&item.name) == name).then_some(item.name.as_str())
+                }),
+                None => Some(name),
+            };
+            if let (Some(declared), Some(files)) = (declared, module.resolved_import_files.get(&import.span)) {
+                pending.extend(files.iter().map(|&file| (file, declared.to_string())));
+            }
+        }
+    };
+    let mut pending = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    follow(&entry.imports, "Vec", false, &mut pending);
+    while let Some((file, name)) = pending.pop() {
+        if !visited.insert((file, name.clone())) {
+            continue;
+        }
+        let Some(peer) = module.peer_files.iter().find(|peer| peer.file_id == file) else {
+            continue;
+        };
+        // The resolver exposes all declarations in a file with no explicit
+        // exports. In files with an export list, only those names are public.
+        let has_exports = peer.items_here.iter().any(|item| match item {
+            Item::Type(ty) => ty.is_export,
+            Item::Fn(fun) => fun.is_export,
+            Item::Const(constant) => constant.is_export,
+            _ => false,
+        });
+        if peer.items_here.iter().any(|item| matches!(item,
+            Item::Type(ty) if (ty.is_export || !has_exports) && ty.name == name
+                && !ty.file_private && !is_standard(ty)
+        )) {
+            return true;
+        }
+        follow(&peer.imports, &name, true, &mut pending);
+    }
+    false
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -458,7 +520,7 @@ impl<'a> Ctx<'a> {
                 _ => break,
             }
         }
-        let ty = format_type_ref_for_annotation(shown, self.use_slice_syntax);
+        let ty = format_type_ref_for_annotation(shown, self.use_slice_syntax, Some(self.module));
         let label = format!(" {}", nova_codegen::diag::source_effect_spellings(&ty, self.module));
         self.out.push(mk_hint(pos, label, InlayHintKind::TYPE, false, false));
     }
@@ -962,6 +1024,60 @@ mod tests {
             .map(label_str)
             .collect();
         assert_eq!(tys, [" Vec[int]"]);
+    }
+
+    #[test]
+    fn edge_transitive_vec_does_not_hide_slice_spelling() {
+        let src = concat!(
+            "module basics.lsp\n",
+            "import ./facade.{marker}\n",
+            "fn make() -> []int => []int.new()\n",
+            "fn main() -> () {\n",
+            "    ro values = make()\n",
+            "}\n",
+        );
+        let path = write_temp("edge_transitive_vec", src);
+        let dir = path.parent().unwrap();
+        std::fs::write(dir.join("foreign.nv"),
+            "module foreign\nexport type Vec[T] { count int }\n").unwrap();
+        std::fs::write(dir.join("facade.nv"),
+            "module facade\nimport ./foreign.{Vec}\nexport fn marker(v Vec[int]) -> int => v.count\n").unwrap();
+        let resolved = resolve_module_for_ide(&path, src);
+        assert!(resolved.module.items.iter().any(|item| matches!(item,
+            Item::Type(ty) if ty.name == "Vec" && !resolved.module.stdlib_files.contains_key(&ty.span.file_id)
+        )), "the transitive Vec must be present in the merged module");
+        let labels: Vec<_> =
+            compute_inlay_hints_in(&resolved, src, full_range(), InlayHintConfig::default())
+                .iter()
+                .filter(|h| h.kind == Some(InlayHintKind::TYPE))
+                .map(label_str)
+                .collect();
+        assert_eq!(labels, [" []int"]);
+    }
+
+    #[test]
+    fn edge_imported_type_aliased_to_vec_keeps_its_spelling() {
+        let src = concat!(
+            "#no_prelude\n",
+            "module basics.lsp\n",
+            "import ./foreign.{Other as Vec}\n",
+            "fn identity(v Vec[int]) -> Vec[int] => v\n",
+            "fn main() -> () {\n",
+            "    ro value Vec[int] = { count: 1 }\n",
+            "    ro result = identity(value)\n",
+            "}\n",
+        );
+        let path = write_temp("edge_aliased_vec", src);
+        std::fs::write(path.with_file_name("foreign.nv"),
+            "#no_prelude\nmodule foreign\nexport type Other[T] { count int }\n").unwrap();
+        let resolved = resolve_module_for_ide(&path, src);
+        let labels: Vec<_> =
+            compute_inlay_hints_in(&resolved, src, full_range(), InlayHintConfig::default())
+                .iter()
+                .filter(|h| h.kind == Some(InlayHintKind::TYPE))
+                .map(label_str)
+                .collect();
+        assert_eq!(labels, [" Vec[int]"]);
     }
 
     // ── EDGE: range filtering ──────────────────────────────────────────────────

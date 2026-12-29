@@ -107,12 +107,16 @@ impl SymbolInfo {
 
 /// Render a `TypeRef` to a human-readable Nova type string.
 pub fn format_type_ref(ty: &TypeRef) -> String {
-    format_type_ref_for_annotation(ty, false)
+    format_type_ref_for_annotation(ty, false, None)
 }
 
 /// Render a type annotation, using D239 slice syntax when `Vec` denotes the standard type.
-pub(crate) fn format_type_ref_for_annotation(ty: &TypeRef, use_slice_syntax: bool) -> String {
-    let format_nested = |inner: &TypeRef| format_type_ref_for_annotation(inner, use_slice_syntax);
+pub(crate) fn format_type_ref_for_annotation(
+    ty: &TypeRef,
+    use_slice_syntax: bool,
+    module: Option<&Module>,
+) -> String {
+    let format_nested = |inner: &TypeRef| format_type_ref_for_annotation(inner, use_slice_syntax, module);
     match ty {
         // D239: the checker uses nominal Vec[T] for both spellings. Display
         // the canonical use-site spelling, including inside composite types.
@@ -120,8 +124,12 @@ pub(crate) fn format_type_ref_for_annotation(ty: &TypeRef, use_slice_syntax: boo
         {
             format!("[]{}", format_nested(&generics[0]))
         }
-        TypeRef::Named { path, generics, .. } => {
-            let base = path.join(".");
+        TypeRef::Named { path, generics, span } => {
+            let source_alias = module
+                .filter(|_| span.file_id == nova_codegen::diag::MAIN_FILE_ID)
+                .and_then(|module| module.import_alias_refs.get(span))
+                .filter(|alias| alias.member_renamed && path == &[alias.name.as_str()]);
+            let base = source_alias.map_or_else(|| path.join("."), |alias| alias.alias.clone());
             if generics.is_empty() {
                 base
             } else {
@@ -1392,7 +1400,7 @@ mod tests {
         )
         .expect("valid type syntax");
         assert_eq!(
-            format_type_ref_for_annotation(&ty, true),
+            format_type_ref_for_annotation(&ty, true, None),
             "ro []([]int, foreign.Vec[str], [2]u8)"
         );
         assert_eq!(format_type_ref(&ty), "ro Vec[(Vec[int], foreign.Vec[str], [2]u8)]");
