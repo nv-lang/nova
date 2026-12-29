@@ -16,7 +16,11 @@ signatures and folds with mutable accumulators.
   generated and dependency sources, and build each target and feature
   configuration you ship.
 - Check the versions in your application lockfile. The examples use
-  Polaris 0.4.0, HTTP 0.5.2, Compress 0.4.1, TLS 0.5.0 and SOCKS 0.2.0.
+  [Polaris 0.4.0](https://github.com/nv-lang/nova-polaris/tree/v0.4.0),
+  [HTTP 0.5.2](https://github.com/nv-lang/nova-http/tree/v0.5.2),
+  [Compress 0.4.1](https://github.com/nv-lang/nova-compress/tree/v0.4.1),
+  [TLS 0.5.0](https://github.com/nv-lang/nova-tls/tree/v0.5.0) and
+  [SOCKS 0.2.0](https://github.com/nv-lang/nova-socks/tree/v0.2.0).
   Older packages can fail on attribute syntax or missing effect imports.
   Resolve dependencies from the published tags and repeat the build
   from a clean checkout with the resulting lockfile.
