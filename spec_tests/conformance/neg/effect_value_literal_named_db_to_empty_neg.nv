@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.effect_value_literal_named_db_to_empty_neg
+
+type Db effect { fn load() -> int }
+type Input[E effects] value { ro read fn() E -> int }
+
+fn db() Db -> int => Db.load()
+fn want_empty(input Input[()]) -> () {}
+
+fn probe() -> () {
+    ro named = Input { read: db }
+    // nova:expect E7301 -- The already inferred Input[Db] cannot be passed as Input[()].
+    want_empty(named)
+}

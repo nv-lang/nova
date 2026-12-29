@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+// EXPECT_STDOUT 42
+module standalone.effect_value_literal_named_db
+
+type Db effect { fn load() -> int }
+type Input[E effects] value { ro read fn() E -> int }
+
+fn db() Db -> int => Db.load()
+
+fn main() Io {
+    ro named = Input { read: db }
+    with Db = effect Db { load() -> int => 42 } {
+        println(named.read())
+    }
+}
