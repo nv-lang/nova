@@ -26615,29 +26615,18 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
-    /// Plan 161 Ф.2 (D355 §5 / D285 §5b): two blanket methods
-    /// (`fn[I Proto[T]] I @name`) declared for the SAME protocol with the
-    /// SAME method name conflict — dispatch (D285 §3) scans for "a" blanket
-    /// candidate by name and cannot tell which of two applies once a
-    /// receiver type satisfies the shared bound → `E_BLANKET_CONFLICT`.
-    /// A blanket decl is detected structurally (mirrors
-    /// `blanket_method_names` detection in `TypeCheckCtx::build` above):
-    /// receiver present AND receiver's type-name IS one of the fn's own
-    /// generic params, that param carrying a protocol bound. Grouping key is
-    /// `(protocol base name, method name)` — NOT the literal bound-typevar
-    /// spelling (`fn[I Next[T]] I @m` and `fn[J Next[T]] J @m` are the SAME
-    /// conflict even though "I" ≠ "J"; the generic key-based duplicate-
-    /// signature check elsewhere in this file keys on the literal receiver
-    /// name and misses exactly this case).
+    /// D355 §5: compare the resolved bound declaration across import spellings
+    /// and keep identically named protocols from different modules separate.
     fn check_blanket_conflict(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
-        let mut seen: HashMap<(String, String), &FnDecl> = HashMap::new();
+        let mut seen: HashMap<(Span, &str), &FnDecl> = HashMap::new();
         for item in &module.items {
             let Item::Fn(fd) = item else { continue; };
             let Some(recv) = &fd.receiver else { continue; };
             let Some(gp) = fd.generics.iter().find(|g| g.name == recv.type_name) else { continue; };
             let Some(bound) = gp.first_bound() else { continue; };
             let Some(proto_base) = Self::typeref_named_base(bound) else { continue; };
-            let key = (proto_base.to_string(), fd.name.clone());
+            let Some(protocol) = self.type_names.bound(bound) else { continue; };
+            let key = (protocol.span, fd.name.as_str());
             match seen.get(&key) {
                 Some(prev) if prev.span != fd.span => {
                     errors.push(Diagnostic::new(

@@ -1,0 +1,10 @@
+// EXPECT_STDOUT left=11 right=22
+// The private Source protocols in the two imported modules have distinct identities.
+module d355_protocol_identity.right_first
+import ./right.{right}
+import ./left.{left}
+fn main() Io {
+    ro a = left()
+    ro b = right()
+    println("left=${a} right=${b}")
+}
