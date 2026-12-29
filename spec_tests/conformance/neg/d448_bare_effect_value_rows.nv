@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d448_bare_effect_value_rows
+
+type Audit effect { fn tick() -> int }
+type Clock effect { fn tick() -> int }
+type Methods[E effects] value { mut count int }
+type Router[E effects] value { count int }
+type Pair[E effects, F effects] value { count int }
+
+fn pure() -> Methods => { count: 1 }
+fn Methods[E effects] mut @post() -> @ { @count += 1 }
+fn Router[E effects] @route(methods Methods[E]) -> int => methods.count
+fn accept_bare(methods Methods) -> int => methods.count
+fn accept_pair(pair (int, Pair)) -> int => 0
+
+fn probe(router Router[Audit Clock], audit Methods[Audit], pair (int, Pair[(), Clock])) -> () {
+    // nova:expect E7301 -- A fluent call retains the factory's empty row.
+    ro _ = router.route(pure().post())
+    // nova:expect E7301 -- A bare parameter is the empty-row specialization.
+    ro _ = accept_bare(audit)
+    // nova:expect E7301 -- Compare every omitted row inside an outer container.
+    ro _ = accept_pair(pair)
+}

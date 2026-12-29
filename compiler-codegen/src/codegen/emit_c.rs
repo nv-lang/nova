@@ -5721,12 +5721,7 @@ impl CEmitter {
     }
 
     fn bare_effect_value_arity(&self, name: &str) -> Option<usize> {
-        self.generic_template(name).filter(|template| {
-            matches!(template.kind, crate::ast::TypeDeclKind::Record(_))
-                && matches!(template.allocation, crate::ast::AllocKind::Value)
-                && !template.generics.is_empty()
-                && template.generics.iter().all(|g| g.effects_bound || !g.forbid.is_empty())
-        }).map(|template| template.generics.len())
+        self.generic_template(name).and_then(crate::types::bare_effect_value_arity)
     }
 
     /// Ordinary methods on a bare effect carrier have the empty-row receiver.

@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7301
+module neg.d448_nested_bare_effect_value_rows
+
+type Audit effect { fn tick() -> int }
+type Clock effect { fn tick() -> int }
+type Pair[E effects, F effects] value { n int }
+type Other[E effects, F effects] value { n int }
+type Boxed[T] value { item T }
+
+fn empty(v Boxed[Boxed[Pair]]) -> int => v.item.item.n
+fn audit_clock(v Boxed[Boxed[Pair[Audit, Clock]]]) -> int => v.item.item.n
+fn clock_audit(v Boxed[Boxed[Pair[Clock, Audit]]]) -> int => v.item.item.n
+
+fn narrow(v Boxed[Boxed[u32]]) -> u32 => v.item.item
+
+fn probe(first Boxed[Boxed[Pair[Audit, ()]]], second Boxed[Boxed[Pair[(), Audit]]],
+         pair Boxed[Boxed[Pair[Audit, Clock]]], swapped Boxed[Boxed[Pair[Clock, Audit]]],
+         other Boxed[Boxed[Other]], wide Boxed[Boxed[int]]) -> () {
+    // nova:expect E7301 -- The first omitted row is empty.
+    ro _ = empty(first)
+    // nova:expect E7301 -- The second omitted row is empty.
+    ro _ = empty(second)
+    // nova:expect E7301 -- Different row parameters cannot swap positions.
+    ro _ = audit_clock(swapped)
+    // nova:expect E7301 -- Carrier row identity is invariant.
+    ro _ = clock_audit(pair)
+    // nova:expect E7301 -- Empty rows do not merge nominal declarations.
+    ro _ = empty(other)
+    // nova:expect E7301 -- Nested concrete type arguments still have exact widths.
+    ro _ = narrow(wide)
+}

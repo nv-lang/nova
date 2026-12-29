@@ -37702,14 +37702,6 @@ impl<'a> TypeCheckCtx<'a> {
                 if let Some(s) = ResolvedType::scalar_from_int_name(name) {
                     return s;
                 }
-                // Generic type-arguments (lossless, U.5.3) — recursed for the nominal
-                // arms below so `Stack[int]` ≠ `Stack[u32]` in the type-identity check.
-                let rt_args = || -> Vec<R> {
-                    generics
-                        .iter()
-                        .map(|g| self.resolved_cat_of_depth(g, gs, depth + 1))
-                        .collect()
-                };
                 // [M-172.1-U5-nv-type-name-hardcode] §3 DEBT (carried from legacy
                 // `cat_of`, NOT introduced here): `str` (Plan 139 lang-item
                 // `type str value {...}` in core.nv) and `Vec` (vec_seq.nv / D239) ARE
@@ -37753,7 +37745,16 @@ impl<'a> TypeCheckCtx<'a> {
                             | TypeDeclKind::Record(_)
                             | TypeDeclKind::Sum(_)
                             | TypeDeclKind::NamedTuple(_) => {
-                                R::Named { name: other.to_string(), module: Vec::new(), args: rt_args() }
+                                // Match the C specialization of a bare effect-only
+                                // value record before comparing nested type arguments.
+                                let args = if generics.is_empty() {
+                                    vec![R::Unit; bare_effect_value_arity(td).unwrap_or(0)]
+                                } else {
+                                    generics.iter()
+                                        .map(|arg| self.resolved_cat_of_depth(arg, gs, depth + 1))
+                                        .collect()
+                                };
+                                R::Named { name: other.to_string(), module: Vec::new(), args }
                             }
                             TypeDeclKind::Protocol { .. }
                             | TypeDeclKind::Effect(_)
@@ -51496,6 +51497,16 @@ fn effect_named(e: &TypeRef, n: &str) -> bool {
 /// that carries `forbid`)?
 fn is_row_var(g: &GenericParam) -> bool {
     g.effects_bound || !g.forbid.is_empty()
+}
+
+/// A bare value record parameterized only by effect rows denotes the
+/// specialization with an empty row at each parameter.
+pub(crate) fn bare_effect_value_arity(decl: &TypeDecl) -> Option<usize> {
+    (matches!(decl.kind, TypeDeclKind::Record(_))
+        && matches!(decl.allocation, crate::ast::AllocKind::Value)
+        && !decl.generics.is_empty()
+        && decl.generics.iter().all(is_row_var))
+    .then_some(decl.generics.len())
 }
 
 /// D530: a named type with its type arguments, view wrappers peeled.

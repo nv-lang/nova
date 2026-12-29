@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nested bare effect rows ok
+module standalone.d448_nested_bare_effect_value_rows_ok
+
+type Single[E effects] value { n int }
+type Pair[E effects, F effects] value { n int }
+type Boxed[T] value { item T }
+type BarePair alias Pair
+
+fn box[T](item T) -> Boxed[T] => { item }
+fn single() -> Single => { n: 1 }
+fn pair() -> BarePair => { n: 2 }
+
+fn bare_single(v Boxed[Single]) -> int => v.item.n
+fn explicit_single(v Boxed[Single[()]]) -> int => v.item.n
+fn bare_pair(v Boxed[Boxed[BarePair]]) -> int => v.item.item.n
+fn explicit_pair(v Boxed[Boxed[Pair[(), ()]]]) -> int => v.item.item.n
+
+fn main() Io -> () {
+    ro a Single[()] = { n: 3 }
+    ro b Pair[(), ()] = { n: 4 }
+    assert(bare_single(box(a)) == 3)
+    assert(explicit_single(box(single())) == 1)
+    assert(bare_pair(box(box(b))) == 4)
+    assert(explicit_pair(box(box(pair()))) == 2)
+    println("nested bare effect rows ok")
+}

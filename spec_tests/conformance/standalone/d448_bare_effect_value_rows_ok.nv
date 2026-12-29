@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT bare effect rows ok
+module standalone.d448_bare_effect_value_rows_ok
+
+type Methods[E effects] value { mut count int }
+type Router[E effects] value { count int }
+
+fn pure() -> Methods => { count: 1 }
+fn Methods[E effects] mut @post() -> @ { @count += 1 }
+fn Router[E effects] @route(methods Methods[E]) -> int => methods.count
+fn accept_bare(methods Methods) -> int => methods.count
+
+fn main() Io -> () {
+    ro router Router[()] = { count: 0 }
+    ro methods Methods[()] = pure()
+    assert(accept_bare(methods) == 1)
+    assert(router.route(pure().post()) == 2)
+    println("bare effect rows ok")
+}
