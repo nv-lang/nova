@@ -13,7 +13,7 @@ $archive = (Get-ChildItem $build -Recurse -Filter libuv.lib | Select-Object -Fir
 if (!$archive) { throw 'libuv.lib not found' }
 $libs = @($archive, 'advapi32.lib', 'iphlpapi.lib', 'psapi.lib', 'shell32.lib',
           'user32.lib', 'userenv.lib', 'ws2_32.lib', 'dbghelp.lib', 'ole32.lib')
-foreach ($variant in 'native', 'NO_HIGHRES', 'ARM_FAILURE') {
+foreach ($variant in 'native', 'NO_HIGHRES', 'EVENT_FAILURE', 'THREAD_FAILURE', 'ARM_FAILURE', 'CANCEL_FAILURE') {
     $define = @()
     if ($variant -ne 'native') { $define = @("/DNOVA_PROBE_$variant") }
     $exe = "$build/probe-$variant.exe"
@@ -30,14 +30,21 @@ foreach ($variant in 'native', 'NO_HIGHRES', 'ARM_FAILURE') {
 
 Запускать пробу с внешним лимитом процесса 30 с. Она проверяет сигнал,
 перевзвод в обе стороны, отмену и закрытие с взведённым таймером.
-Два варианта с инъекцией отказа проверяют переход на штатный poll при
-отказе создания и при отказе вооружения. Лимиты этой пробы служат
+Пять вариантов вводят отказ создания таймера, создания stop event,
+запуска потока, вооружения или отмены. Каждый проверяет, что инъекция
+сработала, а локальный таймер отключился. Затем обычный libuv poll
+обслуживает контрольный таймер. Callback должен исполниться ровно один
+раз на потоке-владельце, после чего loop закрывается. Каждый вариант
+fallback печатает `driver fallback poll ok`. Лимиты этой пробы служат
 ограничителями зависаний и не измеряют выигрыш по латентности.
 
 **Контроль мутации.** В отдельной копии заменить `timer->wake();` в
 `driver_win_timer.h` на `(void)timer;` и повторить вариант `native`.
 Он должен выйти с кодом 1 и `The poll timer did not publish a wake`.
-Восстановить строку и получить `driver poll timer ok` во всех трёх вариантах.
+Восстановить строку и получить `driver poll timer ok` во всех шести
+вариантах. Для контроля детектора fallback в отдельной копии заменить
+`control->callbacks++;` на `(void)control;`. Каждый вариант fallback должен
+выйти с кодом 1 и `The fallback poll must dispatch the control callback once`.
 
 **Интеграция.** Указать `NOVA_RT_DIR`, `NOVA_STD_PATH` и `NOVA_CG_INCLUDE`
 из проверяемой копии. Запустить `nova test` с явными путями к
