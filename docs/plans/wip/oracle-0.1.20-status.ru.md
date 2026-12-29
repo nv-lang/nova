@@ -873,3 +873,9 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 - [x] ZIP Windows x86_64 из 7c33203f0 прошёл штатный smoke из чистой папки, код 0. Повторно проверенная SHA256 88d777caa1983398580bda534be28678aac2bd2c0bb2d3b2627183eecd0a3f30.
 - [x] Повтор №2815 на том же CLI 7aab6e9e дал 20 действительных запусков, 60 PASS и 74 модульные проверки. Это повтор исполнения, сборка CLI общая.
 - [ ] В локальных workflow Compress, TLS, SOCKS и HTTP проверен ref refs/tags/oracle-v0.1.20. Официальный граф Polaris main f6668805 с проектом миграций 902c357a по-прежнему даёт 60 отказов D524 в зависимостях. №2682 и №2690 остаются открыты. Предложено закрепить SHA для предрелизного CI и повторить его по итоговому тегу. Обновление примеров требует повторной проверки нового SHA.
+
+### Предрелизный CI по решению владельца
+
+- [x] На GitHub создана integrate/oracle-0.1.20 с проверенным SHA 7c33203f07b4846970e4eba488b6ca8bdea54135. Запущен [oracle-preview](https://github.com/nv-lang/nova/actions/runs/52457972640). Тега Oracle нет.
+- [ ] В ветках preview/oracle-020-7c33203f0 изменена только ссылка checkout Oracle на полный SHA. Запущены [Compress](https://github.com/nv-lang/nova-compress/actions/runs/52458063444), [TLS](https://github.com/nv-lang/nova-tls/actions/runs/52458063044) и [SOCKS](https://github.com/nv-lang/nova-socks/actions/runs/52458063354). Дождаться приёмки до публикации каждого пакета на трёх зеркалах.
+- [ ] После тегов Compress и TLS обновить диапазоны и lock HTTP. Далее проверить Polaris с официальными зависимостями, затем потребителей и примеры. Повторить полную приёмку финального SHA и пакетные проверки по тегу, который ставит владелец.
