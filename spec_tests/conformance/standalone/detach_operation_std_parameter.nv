@@ -12,8 +12,8 @@ fn read_random(handler Effect[Random]) -> u64 {
 
 fn read_std_handlers() -> bool {
     forbid Detach {
-        return read_time(th.fixed_ms(0)) == 0
-            && read_random(th.seeded(7)) == read_random(th.seeded(7))
+        return read_time(th.fixed_ms(0)) == 0 &&
+            read_random(th.seeded(7)) == read_random(th.seeded(7))
     }
 }
 

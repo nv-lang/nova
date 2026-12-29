@@ -60,7 +60,7 @@ fn p1870_kill() -> int {
     with P1870Effect = effect P1870Effect {
         seed() -> int {
             mut s = 0
-            s = s + 1
+            s += 1
             return s
         }
         pass(s P1870Signal) -> int => p1870_tag(s)

@@ -5,7 +5,7 @@ type CallbackAcc consume {
     total int,
 }
 
-fn CallbackAcc consume @finish() -> int {
+fn CallbackAcc consume @into_finish() -> int {
     ro total = @total
     consume @
     total
@@ -23,7 +23,7 @@ fn callback_add(mut acc CallbackAcc, value int) -> () {
 }
 
 fn callback_merge(mut acc CallbackAcc, consume other CallbackAcc) -> () {
-    acc.total += other.finish()
+    acc.total += other.into_finish()
 }
 
 type CallbackSteps {
@@ -31,7 +31,7 @@ type CallbackSteps {
 }
 
 fn merge(consume acc CallbackAcc, _value int) -> () {
-    ro _ = acc.finish()
+    ro _ = acc.into_finish()
 }
 
 fn main() Io -> () {
@@ -50,5 +50,5 @@ fn main() Io -> () {
     callbacks.step(acc, first)
     consume second = CallbackAcc { total: 6 }
     callbacks.step(acc, second)
-    print("callback borrow ${acc.finish()}")
+    print("callback borrow ${acc.into_finish()}")
 }

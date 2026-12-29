@@ -13,7 +13,7 @@ fn append(value RJ) -> int {
 }
 
 fn append_all(items AA[RJ]) -> int {
-    mut values = []RJ.new()
+    mut values = []RJ.new(cap: items.len())
     for item in items { values.push(item) }
     values.len()
 }

@@ -11,7 +11,7 @@ type Readable protocol {
 
 type Small value { n int }
 fn Small mut @step() -> int {
-    @n = @n + 1
+    @n += 1
     @n
 }
 

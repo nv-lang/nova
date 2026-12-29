@@ -4,7 +4,7 @@ module standalone.capture_inout_callback
 fn apply(f fn() -> str) -> str => f()
 
 fn g(mut cq int) -> str => apply(fn() -> str {
-    cq = cq + 1
+    cq += 1
     "${cq}"
 })
 fn main() Io {

@@ -8,7 +8,7 @@ fn main() Io {
     assert(empty.len() == 0)
     assert(reserved.len() == 0 && reserved.cap() == 2)
 
-    ro source = Vec[int].of(42)
+    ro source Vec[int] = [42]
     ro view = unsafe { []int.new(source.ptr(), source.len()) }
     assert(view.len() == 1)
     println(view[0])
