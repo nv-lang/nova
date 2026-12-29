@@ -91,3 +91,100 @@ nova_int cancel_worker_slot_reuse_probe(void) {
     for (int i = 0; i < 4; i++) mco_destroy(fibers[i]);
     return ok;
 }
+
+typedef struct StopDrainProbe {
+    NovaFiberQueue* scope;
+    NovaFiberQueue* parent;
+    NovaPendingStop* pending;
+    int slot;
+    mco_coro* waiter;
+    nova_atomic_int progress;
+} StopDrainProbe;
+
+static StopDrainProbe* active_drain;
+
+static nova_bool drain_started(void* handle) {
+    return nova_aint_load(&((StopDrainProbe*)handle)->progress) != 0;
+}
+
+static void drain_probe_yield(void) {
+    if (mco_running()) nova_fiber_yield();
+    else uv_sleep(0); /* native test canceller only */
+}
+
+static NovaStopMode drain_stop(void* handle) {
+    StopDrainProbe* probe = (StopDrainProbe*)handle;
+    nova_aint_store(&probe->progress, 1);
+    nova_goready(probe->waiter);
+
+    /* A sole worker must be able to run the retiring fiber and let us
+     * resume after it parks. The callback still owns a stack handle. */
+    while (__atomic_load_n(&probe->pending->callback, __ATOMIC_ACQUIRE) ||
+           nova_park_state_load(probe->waiter) != NOVA_PARK_DESC)
+        drain_probe_yield();
+
+    nova_goready(probe->waiter); /* a wake that does not return the borrow */
+    while (nova_park_state_load(probe->waiter) != NOVA_PARK_DESC) drain_probe_yield();
+
+    nova_aint_store(&probe->progress, 2);
+    return NOVA_STOP_SYNC;
+}
+
+nova_int cancel_stop_drain_wait(void) {
+    mco_coro* co = mco_running();
+    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+    StopDrainProbe probe = {0};
+    probe.scope = _nova_active_scope;
+    probe.parent = base->_nova_parent_scope;
+    probe.slot = _nova_active_slot;
+    probe.waiter = co;
+    nova_aint_init(&probe.progress, 0);
+    nova_sched_register_pending(probe.scope, probe.slot, &probe, drain_stop);
+    probe.pending = nova_sched_pending_stop_at(nova_sched_find_state(probe.scope), probe.slot);
+    __atomic_store_n(&active_drain, &probe, __ATOMIC_RELEASE);
+    nova_sched_park_until(probe.scope, probe.slot, drain_started, &probe);
+    nova_sched_unregister_pending(probe.scope, probe.slot);
+    return nova_aint_load(&probe.progress) == 2;
+}
+
+static StopDrainProbe* take_drain_probe(void) {
+    StopDrainProbe* probe;
+    while (!(probe = __atomic_exchange_n(&active_drain, NULL, __ATOMIC_ACQ_REL)))
+        nova_fiber_yield();
+    return probe;
+}
+
+void cancel_stop_drain_deliver(nova_int worker_walk) {
+    StopDrainProbe* probe = take_drain_probe();
+    if (worker_walk)
+        nova_runtime_cancel_worker_fibers(probe->parent);
+    else
+        nova_sched_cancel_pending_slot(probe->scope, probe->slot);
+}
+
+typedef struct NativeDrain {
+    NovaFiberQueue* scope;
+    nova_atomic_bool done;
+} NativeDrain;
+
+static void native_drain_deliver(void* handle) {
+    NativeDrain* drain = (NativeDrain*)handle;
+#ifdef NOVA_GC_BOEHM
+    nova_gc_register_my_thread();
+#endif
+    nova_sched_cancel_all_pending(drain->scope);
+#ifdef NOVA_GC_BOEHM
+    nova_gc_unregister_my_thread();
+#endif
+    nova_abool_store(&drain->done, true);
+}
+
+void cancel_stop_drain_deliver_native(void) {
+    NativeDrain drain = {0};
+    drain.scope = take_drain_probe()->scope;
+    nova_abool_init(&drain.done, false);
+    uv_thread_t thread;
+    if (uv_thread_create(&thread, native_drain_deliver, &drain)) abort();
+    while (!nova_abool_load(&drain.done)) nova_fiber_yield();
+    if (uv_thread_join(&thread)) abort();
+}

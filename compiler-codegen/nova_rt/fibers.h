@@ -785,6 +785,7 @@ typedef struct NovaPendingStop {
     void* handle;
     NovaSchedStopCb callback;
     nova_atomic_int users;
+    struct NovaPendingStopWait* retiring; /* under the owning scope slot_lock */
 } NovaPendingStop;
 
 typedef struct NovaSchedState {

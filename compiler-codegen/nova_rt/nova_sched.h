@@ -80,6 +80,7 @@ static inline void nova_sched_grow_chunks(NovaSchedState* st, int new_cap) {
             stops[o].handle = NULL;
             stops[o].callback = NULL;
             nova_aint_init(&stops[o].users, 0);
+            stops[o].retiring = NULL;
             nc_pco[o] = NULL;
         }
         __atomic_store_n(&st->pending_stop_chunks[c], stops, __ATOMIC_RELEASE);
@@ -1452,12 +1453,28 @@ static inline void nova_sched_register_pending(NovaFiberQueue* scope, int slot,
 
     nova_sched_lock_word(&scope->slot_lock);
     __atomic_store_n(&pending->handle, handle, __ATOMIC_RELAXED);
-    __atomic_store_n(&pending->callback, stop_cb, __ATOMIC_RELAXED);
+    /* [221.1 #2050] Publish the pair with the original SEQ_CST store
+     * before checking the pre-cancel latch. The cancellation side counts
+     * the request before looking for a callback. If it found no registration,
+     * this latch read delivers it to the newly registered wait instead.
+     * The slot lock additionally keeps the handle paired with its callback
+     * through concurrent retirement or replacement. */
+    __atomic_store_n(&pending->callback, stop_cb, __ATOMIC_SEQ_CST);
     __atomic_store_n(&scope->slot_lock, 0, __ATOMIC_RELEASE);
 
-    /* Publish before checking the pre-cancel latch (#2050). The registering
-     * fiber still owns the handle and may call its stop function directly. */
+    /* The registering fiber still owns the handle. Call outside both
+     * locks: nova_sched_pre_cancelled has released its latch lock. */
     if (handle && stop_cb && nova_sched_pre_cancelled(scope, slot)) stop_cb(handle);
+}
+
+typedef struct NovaPendingStopWait {
+    mco_coro* co;
+    NovaSpawnCtxBase* base;
+    NovaOwnerTicket ticket;
+} NovaPendingStopWait;
+
+static inline void nova_sched_unlock_slot(void* lock) {
+    __atomic_store_n((nova_atomic_int*)lock, 0, __ATOMIC_RELEASE);
 }
 
 static inline void nova_sched_unregister_pending(NovaFiberQueue* scope, int slot) {
@@ -1467,28 +1484,64 @@ static inline void nova_sched_unregister_pending(NovaFiberQueue* scope, int slot
     NovaPendingStop* pending = nova_sched_pending_stop_at(st, slot);
 
     nova_sched_lock_word(&scope->slot_lock);
-    __atomic_store_n(&pending->callback, NULL, __ATOMIC_RELAXED);
+    /* Close the #2050 publication before exposing the cleared handle. A
+     * canceller that already borrowed the old pair is counted in users. */
+    __atomic_store_n(&pending->callback, NULL, __ATOMIC_RELEASE);
     __atomic_store_n(&pending->handle, NULL, __ATOMIC_RELAXED);
-    __atomic_store_n(&scope->slot_lock, 0, __ATOMIC_RELEASE);
-
-    /* The owner keeps the operation (possibly on its stack) alive until
-     * every borrowed callback has returned. Retirement prevents new
-     * borrows. Wait with the slot unlocked, before the next registration
-     * or epilogue can reuse the slot. */
-    while (nova_aint_load(&pending->users) > 0) uv_sleep(0);
+    bool borrowed = nova_aint_load(&pending->users) > 0;
+    nova_sched_unlock_slot(&scope->slot_lock);
     _nova_park_leave_checked(scope, slot);
+    if (!borrowed) return;
+
+    /* The operation owner retires it; a native canceller only returns
+     * the borrow. Publish a new park node so the bootstrap pump also
+     * recognizes this wait as parked. Its lock is taken before slot_lock;
+     * the final releaser identifies the owner through retiring. */
+    mco_coro* co = mco_running();
+    if (!co) _nova_park_not_fiber("nova_sched_unregister_pending");
+    NovaSpawnCtxBase* base = (NovaSpawnCtxBase*)mco_get_user_data(co);
+    NovaPendingStopWait wait = {co, base, nova_owner_arm(nova_owner_generation(base))};
+    for (;;) {
+        _nova_park_join(scope, slot, co);
+        nova_sched_lock_word(&scope->slot_lock);
+        if (nova_aint_load(&pending->users) == 0) break;
+        pending->retiring = &wait;
+        /* The last release takes the same lock. The park commit releases
+         * it even on the inline token path. Any unrelated wake just retries. */
+        nova_gopark(nova_sched_unlock_slot, &scope->slot_lock, NULL, NULL);
+    }
+    pending->retiring = NULL;
+    nova_sched_unlock_slot(&scope->slot_lock);
+    _nova_park_leave(scope, slot, co);
+    nova_owner_disarm(wait.ticket);
 }
 
 /* Caller holds slot_lock. The borrow pins the registration, not just
  * the address: unregister must drain it before the handle can go away. */
 static inline NovaSchedStopCb nova_sched_borrow_stop_locked(NovaPendingStop* pending,
                                                            void** handle) {
-    NovaSchedStopCb cb = __atomic_load_n(&pending->callback, __ATOMIC_RELAXED);
+    NovaSchedStopCb cb = __atomic_load_n(&pending->callback, __ATOMIC_ACQUIRE);
     void* registered = __atomic_load_n(&pending->handle, __ATOMIC_RELAXED);
     if (!cb || !registered) return NULL;
     nova_aint_inc(&pending->users);
     *handle = registered;
     return cb;
+}
+
+/* Return the borrow after the callback's last handle access. On the last
+ * release, snapshot the private waiter under the same lock as retirement.
+ * A winning unpinned election owns dispatch; an owner ticket validates the
+ * pinned waiter across unlock, including a concurrent disarm. */
+static inline void nova_sched_release_stop(NovaFiberQueue* scope, NovaPendingStop* pending) {
+    NovaPendingStopWait wait = {0};
+    NovaSpawnCtxBase* winner = NULL;
+    nova_sched_lock_word(&scope->slot_lock);
+    if (nova_aint_fetch_sub_release(&pending->users) == 1 && pending->retiring)
+        wait = *pending->retiring;
+    bool dispatch = wait.co && !wait.ticket.generation && _nova_goready_elect(wait.co, &winner);
+    nova_sched_unlock_slot(&scope->slot_lock);
+    if (dispatch) _nova_goready_dispatch(wait.co, winner);
+    if (wait.ticket.generation) nova_owner_wake_published(wait.ticket, wait.co, wait.base);
 }
 
 /* ─── Cancel wake-all (Plan 83.4.5.1, 2026-05-23) ─────────────────────
@@ -1593,7 +1646,7 @@ static inline void nova_sched_cancel_pending_slot(NovaFiberQueue* scope, int slo
     __atomic_store_n(&scope->slot_lock, 0, __ATOMIC_RELEASE);
     if (cb) {
         if (cb(handle) == NOVA_STOP_SYNC) nova_sched_wake_registered(scope, slot);
-        (void)nova_aint_fetch_sub_release(&pending->users);
+        nova_sched_release_stop(scope, pending);
     } else if (nova_sched_parked_load(st, slot)) {
         nova_sched_wake_registered(scope, slot);
     }
@@ -1651,7 +1704,7 @@ static inline void nova_sched_cancel_worker_slots(NovaFiberQueue* scope,
         }
         __atomic_store_n(&scope->slot_lock, 0, __ATOMIC_RELEASE);
 
-        if (cb) (void)nova_aint_fetch_sub_release(&pending->users);
+        if (cb) nova_sched_release_stop(scope, pending);
         if (elected) _nova_goready_dispatch(elected, wake_base);
     }
 }
