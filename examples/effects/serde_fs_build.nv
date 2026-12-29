@@ -12,6 +12,8 @@
 // example is BUILT by the anti-rot gate (and CI) exactly like a user program.
 module effects.serde_fs_build
 
+import std.os.{Os}
+
 import std.encoding.serde.{json_encode}
 import std.fs.{read, real_fs}
 

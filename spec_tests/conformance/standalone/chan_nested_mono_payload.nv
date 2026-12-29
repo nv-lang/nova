@@ -32,6 +32,8 @@
 
 module spec_tests.conformance.standalone.chan_nested_mono_payload
 
+import std.os.{Proc}
+
 import std.concurrency.nvchan.{Chan}
 
 type CnmHook {

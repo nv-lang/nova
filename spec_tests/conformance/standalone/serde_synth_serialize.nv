@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.serde_synth_serialize
+
+import std.encoding.serde.{Serialize, json_encode}
+
+#impl(Serialize)
+type Outgoing { ro value int }
+
+test "derived serialization uses the serde protocol" {
+    assert(json_encode(Outgoing { value: 42 })!! == "{\"value\":42}")
+}

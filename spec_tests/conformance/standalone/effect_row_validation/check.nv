@@ -2,6 +2,7 @@
 module effect_row_validation.check
 
 import ./effects.{ImportedFx as LocalFx}
+import ./effects as kinds
 
 type Hook[E effects] alias fn() E -> int
 type HookValue alias Effect[LocalFx]
@@ -19,3 +20,7 @@ fn marked() Exclusive SameThread MainThread -> int => 3
 fn detachable() Detach -> int => 4
 
 fn main() -> () { assert(empty() == 1) }
+
+fn std_effects() Io Time Random -> int => 5
+type NestedHook[E effects] alias fn() -> fn() E -> int
+fn qualified() kinds.ImportedFx -> int => 6

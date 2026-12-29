@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_UNKNOWN
+module neg.serde_synth_no_bound_import_neg
+
+import std.encoding.serde.{Serialize, Deserialize}
+
+// nova:expect E_BOUND_UNKNOWN -- selective serde imports do not introduce Serializer
+fn write[S Serializer](mut s S) -> () {}
+// nova:expect E_BOUND_UNKNOWN -- selective serde imports do not introduce Deserializer
+fn read[D Deserializer](mut d D) -> () {}

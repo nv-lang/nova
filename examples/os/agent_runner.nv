@@ -15,7 +15,7 @@
 module os.agent_runner
 
 import std.io.{IoError, write_all}
-import std.os.{args, Command, Child, ChildStdin, ChildStdout, Stdio}
+import std.os.{Os, Proc, args, Command, Child, ChildStdin, ChildStdout, Stdio}
 import std.time.duration
 
 const BUDGET_SECONDS = 30

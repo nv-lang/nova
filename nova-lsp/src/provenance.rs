@@ -273,6 +273,7 @@ fn empty_module() -> Module {
         stdlib_files: Default::default(),
         import_alias_refs: Default::default(),
         static_pack_params: Default::default(),
+        resolved_import_files: Default::default(),
     }
 }
 

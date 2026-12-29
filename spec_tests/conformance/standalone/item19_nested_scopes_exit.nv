@@ -61,7 +61,7 @@
 module standalone.item19_nested_scopes_exit
 
 import std.io.{write_all}
-import std.os.{Command, Child, ChildStdin, ChildStdout, Stdio}
+import std.os.{Proc, Command, Child, ChildStdin, ChildStdout, Stdio}
 import std.concurrency.nvchan.{Chan, ChanTx, ChanRx}
 import std.time.duration
 

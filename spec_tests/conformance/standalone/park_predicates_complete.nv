@@ -4,6 +4,8 @@
 
 module standalone.park_predicates_complete
 
+import std.os.{Proc}
+
 import std.fs
 
 fn main() Io Time Proc -> () {

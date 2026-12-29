@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.serde_synth_deserialize
+
+import std.encoding.serde.{Deserialize, json_decode}
+
+#impl(Deserialize)
+type Incoming { ro value int }
+
+test "derived deserialization needs no consumer import of the backing protocol" {
+    assert(json_decode[Incoming]("{\"value\":42}")!!.value == 42)
+}

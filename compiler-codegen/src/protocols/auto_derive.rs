@@ -3048,7 +3048,13 @@ fn make_serde_method(
         generics: vec![GenericParam {
             origin: crate::ast::GenericOrigin::List,
             name: generic_name.to_string(),
-            bounds: vec![type_ref_named(bound_name)],
+            // The bound belongs to serde, irrespective of the DTO's imports.
+            bounds: vec![TypeRef::Named {
+                path: ["std", "encoding", "serde", bound_name]
+                    .into_iter().map(str::to_owned).collect(),
+                generics: vec![],
+                span: fn_span,
+            }],
             bound_type_parameters: Vec::new(),
             default: None,
             span: fn_span,
@@ -5217,6 +5223,7 @@ mod tests {
             stdlib_files: Default::default(),
             import_alias_refs: Default::default(),
             static_pack_params: Default::default(),
+            resolved_import_files: Default::default(),
         }
     }
 

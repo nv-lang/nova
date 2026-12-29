@@ -37,7 +37,7 @@ module standalone.cancel_child_io_fs_waits_leave_body
 
 import std.net.{TcpListener, TcpStream, SocketAddr, UdpSocket, real_net}
 import std.fs.{File, remove_file, real_fs}
-import std.os.{Command, real_os}
+import std.os.{Os, Command, real_os}
 import std.runtime.sync.{AtomicBoolCell}
 import std.time.duration
 

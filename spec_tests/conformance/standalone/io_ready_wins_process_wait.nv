@@ -16,7 +16,7 @@
 
 module standalone.io_ready_wins_process_wait
 
-import std.os.{Command, Child, real_os}
+import std.os.{Os, Proc, Command, Child, real_os}
 import std.runtime.sync.{AtomicIntCell, park_door_arm, park_door_release, park_door_peek}
 import std.concurrency.nvchan.{Chan}
 import std.time.duration

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_NON_EFFECT
+module effect_row_import_sources.kind_neg
+
+import ./left.same.kind as effects
+import ./right.same.kind.{SharedFx as RecordFx}
+import ./right.same.kind as records
+
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- the selective import names the record
+fn renamed_record() RecordFx -> int => 0
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- the namespace names the same record
+fn qualified_record() records.SharedFx -> int => 0

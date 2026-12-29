@@ -21,6 +21,12 @@
 
 use super::*;
 
+/// Effects available by bare name in a row (D2/D26/D62, D50).
+/// D26 keeps Trace ambient, and D50/D172 removed Blocking.
+pub(crate) const BUILTIN_EFFECT_NAMES: &[&str] = &[
+    "Fail", "Io", "Net", "Db", "Fs", "Time", "Random", "Log", "Ask", "Alloc", "Detach",
+];
+
 /// The ONE list of primitive type names (#971 step zero). Before it there were
 /// four copies that disagreed: `is_primitive_type_name` (15), the arity table
 /// seed in `TypeCheckCtx::build` (15), `is_primitive_scalar_type_name` (14, no
@@ -50,6 +56,7 @@ pub(crate) const STDLIB_PROTOCOL_ALIASES: &[&str] = &[
 /// `ChanReader[T]`"), which `Channel[T].new(cap)` returns. `Channel` itself is
 /// an `external type` in std and resolves like any declared type.
 const LANGUAGE_INTRINSIC_TYPES: &[&str] = &["ChanReader", "ChanWriter"];
+
 
 impl<'a> TypeCheckCtx<'a> {
     /// #971: `name` (the last path segment of a `TypeRef::Named`) is a type a
@@ -103,11 +110,11 @@ impl<'a> TypeCheckCtx<'a> {
     fn known_non_effect(&self, ty: &TypeRef, gs: &GenericScope, depth: usize) -> bool {
         let TypeRef::Named { path, generics, span } = ty else { return true };
         let Some((name, qualifier)) = path.split_last() else { return false };
+        let name = self.type_names.written_name(name, *span);
         if qualifier.is_empty() {
             if let Some(param) = gs.get(name) {
                 return !is_row_var(param) && param.origin != GenericOrigin::InferredBound;
             }
-            let name = name.as_str();
             if crate::strict_effects::MARKER_EFFECTS.contains(&name) || matches!(name, "Fail" | "Detach") {
                 return false;
             }
@@ -120,7 +127,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
 
-        let Some(decl) = self.effect_row_decl(path, *span) else { return false };
+        let Some(decl) = self.type_names.resolve(name, qualifier, *span) else { return false };
         match &decl.kind {
             TypeDeclKind::Effect(_) => false,
             TypeDeclKind::Alias(target) => {
@@ -136,35 +143,19 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
-    /// Avoid the merged unit's bare-name fallback for qualified imports.
-    /// A missing or ambiguous declaration cannot establish a non-effect kind.
-    fn effect_row_decl(&self, path: &[String], at: Span) -> Option<&'a TypeDecl> {
-        let (name, qualifier) = path.split_last()?;
-        if qualifier.is_empty() {
-            let decl = self.type_decl_at_ref(name, at)?;
-            return (self.type_in_scope_of(decl, at.file_id)
-                || self.import_alias_refs.contains_key(&at)).then_some(decl);
+    /// A receiver without explicit brackets inherits its own type parameters.
+    pub(super) fn add_bare_receiver_params(&self, receiver: &Receiver, scope: &mut GenericScope) {
+        if receiver.receiver_ty.is_some() || !receiver.generics.is_empty()
+            || scope.contains_key(&receiver.type_name)
+        {
+            return;
         }
-        if let [prefix] = qualifier {
-            if let Some(imports) = self.file_pack_namespaces.get(&at.file_id)
-                .and_then(|namespaces| namespaces.get(prefix))
-            {
-                let [import] = imports.as_slice() else { return None };
-                let modules = self.file_modules.borrow();
-                let mut candidates = self.file_local_types.iter().filter_map(|(file, types)| {
-                    if modules.get(file) == Some(import)
-                        || self.file_paths.get(file).is_some_and(|p| Self::path_matches_import(p, import))
-                    {
-                        return types.get(name).copied().filter(|decl| decl.is_export);
-                    }
-                    None
-                });
-                let decl = candidates.next()?;
-                return candidates.next().is_none().then_some(decl);
+        let name = self.type_names.written_name(&receiver.type_name, receiver.span);
+        if let Some(decl) = self.type_names.resolve(name, &[], receiver.span) {
+            for param in &decl.generics {
+                scope.entry(param.name.clone()).or_insert_with(|| param.clone());
             }
         }
-        self.select_type_decl_at(path, at)
-            .filter(|decl| decl.is_export || self.type_in_scope_of(decl, at.file_id))
     }
 
     pub(super) fn check_effect_row_argument(
@@ -188,6 +179,33 @@ impl<'a> TypeCheckCtx<'a> {
                     ),
                     member.span(),
                 ));
+            } else if let TypeRef::Named { path, generics, span } = member {
+                let Some((name, qualifier)) = path.split_last() else { continue };
+                let name = self.type_names.written_name(name, *span);
+                if qualifier.is_empty() && gs.contains_key(name) {
+                    continue;
+                }
+                if self.type_names.resolve(name, qualifier, *span).is_some() {
+                    continue;
+                }
+                if qualifier.is_empty()
+                    && (BUILTIN_EFFECT_NAMES.contains(&name)
+                        || crate::strict_effects::MARKER_EFFECTS.contains(&name))
+                {
+                    if matches!(name, "Ask" | "Alloc") && generics.len() != 1 {
+                        let info = ArityInfo { count: 1, decl_span: None };
+                        errors.push(arity_diag(name, &info, generics.len(), *span));
+                    }
+                } else {
+                    errors.push(Diagnostic::new(
+                        format!(
+                            "[E_EFFECT_ROW_UNKNOWN_EFFECT] `{}` is not a visible effect or effect-row parameter (D61, D493). \
+                             Check the spelling or import the effect.",
+                            qualifier.iter().map(String::as_str).chain([name]).collect::<Vec<_>>().join("."),
+                        ),
+                        *span,
+                    ));
+                }
             }
         }
     }
