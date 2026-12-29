@@ -13,6 +13,7 @@
 #include "nova_rt.h"   /* full chain — needs NovaSleepState fields + nova_goready */
 #include "timer_start.h"
 #include "driver.h"
+#include "driver_win_timer.h"
 #include "runtime.h"   /* nova_runtime_signal_main if needed */
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,6 +82,8 @@ static int32_t         _nova_driver_inflight;     /* jobs enqueued, not yet take
 
 /* The ONE wake site of the driver thread (wait rule В7). Call with jobs.mu
  * NOT held, after the caller found a signal owed under it. */
+/* The Windows timer waiter uses the same door for elapsed poll deadlines.
+ * It carries no job and never runs the loop or a timer callback. */
 static void _nova_driver_wake(void) {
     (void)uv_async_send(&_nova_driver.job_async);
 }
@@ -322,6 +325,10 @@ static void _nova_driver_main(void* arg) {
     nova_fiber_arena_register_native_stack();
 #endif
 
+#ifdef _WIN32
+    NovaDriverWinTimer poll_timer = {0};
+    _nova_driver_win_timer_init(&poll_timer, _nova_driver_wake);
+#endif
     while (!nova_abool_load(&_nova_driver.stop)) {
         /* Sleep rule В7 (see _nova_driver_inflight above): declare the
          * sleep and re-read the source in ONE critical section -- that is
@@ -355,8 +362,23 @@ static void _nova_driver_main(void* arg) {
          * signal and this sleep returns for it; the job is taken at the top
          * of the loop, together with the next declaration. */
         if (nova_aint_load(&_nova_driver_door_armed)) (void)_nova_driver_sleep_door_play();
+#ifdef _WIN32
+        int poll_timeout = 0;
+        if (poll_timer.timer) {
+            uv_update_time(&_nova_driver.loop);
+            poll_timeout = uv_backend_timeout(&_nova_driver.loop);
+            _nova_driver_win_timer_arm(&poll_timer, poll_timeout);
+        }
+#endif
         uv_run(&_nova_driver.loop, UV_RUN_ONCE);
+#ifdef _WIN32
+        if (poll_timeout > 0) _nova_driver_win_timer_cancel(&poll_timer);
+#endif
     }
+
+#ifdef _WIN32
+    _nova_driver_win_timer_close(&poll_timer);
+#endif
 
     /* Shutdown phase: close all active handles, run loop until clean. */
     uv_close((uv_handle_t*)&_nova_driver.job_async, NULL);
