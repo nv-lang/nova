@@ -6289,7 +6289,7 @@ impl CEmitter {
     }
 
     pub fn emit_module(self, module: &Module) -> Result<(String, Vec<String>), String> {
-        self.emit_module_diagnostic(module).map_err(|error| error.to_string())
+        self.emit_module_diagnostic(module).map_err(|error| format!("{:#}", error))
     }
 
     pub fn emit_module_diagnostic(
