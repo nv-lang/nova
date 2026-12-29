@@ -38340,7 +38340,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // The caller already supplied an erased storage type. Do not let
             // an annotation from a concrete instance select a mono constructor.
             let previous = self.current_fn_return_ty.replace(target_ty_c.to_string());
-            let emitted = self.emit_expr(expr);
+            let emitted = self.emit_expr_with_result_place(expr, Some(target_ty_c));
             self.current_fn_return_ty = previous;
             return emitted;
         }
@@ -38764,6 +38764,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// `disarm_auto_cleanup_receiver_call` already fired it for the same
     /// node).
     fn emit_expr(&mut self, expr: &Expr) -> Result<String, String> {
+        self.emit_expr_with_result_place(expr, None)
+    }
+
+    fn emit_expr_with_result_place(
+        &mut self,
+        expr: &Expr,
+        result_place: Option<&str>,
+    ) -> Result<String, String> {
         self.disarm_auto_cleanup_receiver_call(expr);
         // №2593 (D489): a computed constant the checker proved for an `int`/`i64`
         // position is its value wherever it is emitted -- a call argument, a
@@ -38776,7 +38784,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // #1627 (D484): a call whose later operand writes statements evaluates
         // the earlier operands first, in order -- see `emit_c/eval_order.rs`.
         if let Some(ordered) = self.order_operands(expr)? {
-            return self.emit_expr(&ordered);
+            return self.emit_expr_with_result_place(&ordered, result_place);
         }
         // 221.1 №2595: a binding chosen as a consume field's value by one
         // branch of an `if` / `match` moves on that path only, when the
@@ -38816,8 +38824,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // preceding line — see `zero_on_move_rewrite_call` doc.
         let transferred = self.returned_leaves.remove(&expr.id);
         let result = match self.zero_on_move_rewrite_call(expr) {
-            Some(rewritten) => self.emit_expr_inner(&rewritten),
-            None => self.emit_expr_inner(expr),
+            Some(rewritten) => self.emit_expr_inner(&rewritten, result_place),
+            None => self.emit_expr_inner(expr, result_place),
         }?;
         if let Some(guard) = constructor_guard {
             self.line(&format!("nova_pin_commit({guard});"));
@@ -38857,7 +38865,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Ok(result)
     }
 
-    fn emit_expr_inner(&mut self, expr: &Expr) -> Result<String, String> {
+    fn emit_expr_inner(
+        &mut self,
+        expr: &Expr,
+        result_place: Option<&str>,
+    ) -> Result<String, String> {
         match &expr.kind {
             // Plan 172.5 (D326 R4/R5): call-site `ref <place>` — pass the
             // address of the addressable place. A `mut ref`/`ro ref` parameter
@@ -40555,7 +40567,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
 
             ExprKind::Block(block) => {
-                self.emit_block_expr(block)
+                self.emit_block_expr(block, result_place)
             }
 
             ExprKind::Call { func, args, trailing } => {
@@ -42324,7 +42336,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let epilogue: Vec<String> = vec![format!("_nova_forbid_top = {};", prev)];
                 debug_assert!(self.forbid_block_wrap.is_none());
                 self.forbid_block_wrap = Some((prologue, epilogue, prev));
-                self.emit_block_expr(body)
+                self.emit_block_expr(body, None)
             }
             ExprKind::Realtime { body, .. } => {
                 // Plan 103.5: set in_realtime flag so blocking Once/OnceCell/Lazy
@@ -42332,7 +42344,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // E_EFFECT_REALTIME_VIOLATION compile errors.
                 let prev_in_realtime = self.in_realtime;
                 self.in_realtime = true;
-                let result = self.emit_block_expr(body);
+                let result = self.emit_block_expr(body, None);
                 self.in_realtime = prev_in_realtime;
                 result
             }
@@ -52126,7 +52138,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         expr: &Expr,
         target_ty_c: &str,
     ) -> Result<String, String> {
-        let raw = self.emit_expr(expr)?;
+        let raw = self.emit_expr_with_result_place(expr, Some(target_ty_c))?;
         let typed_zero = Self::typed_zero_value_125(target_ty_c);
 
         // Substitute trailing dummy patterns in-place (preserves side-effect
@@ -52158,7 +52170,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if self.is_erased_value_sum_type(place_c) {
             return self.emit_expr_with_target_type(e, place_c);
         }
-        self.emit_expr(e)
+        self.emit_expr_with_result_place(e, Some(place_c))
     }
 
     fn is_erased_value_sum_type(&self, c_ty: &str) -> bool {
@@ -53628,7 +53640,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     // ---- block expression ----
 
-    fn emit_block_expr(&mut self, block: &Block) -> Result<String, String> {
+    fn emit_block_expr(
+        &mut self,
+        block: &Block,
+        result_place: Option<&str>,
+    ) -> Result<String, String> {
         let tmp = self.fresh_tmp();
         // Pre-register THIS block's own `let`-bindings so the trailing-type
         // inference below resolves identifiers to the block's locals — not a
@@ -53651,7 +53667,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Infer block type from trailing expr, else (№128) from a LAST `return expr` stmt (no trailing form — nova_unit default here mistypes the synthesized temp, CC-FAIL vs the real fn's return type).
         let block_ty_src = block.trailing.as_deref().or_else(|| match block.stmts.last() { Some(crate::ast::Stmt::Return { value: Some(e), .. }) => Some(e), _ => None });
-        let block_ty = block_ty_src.map(|e| self.infer_expr_c_type(e)).unwrap_or_else(|| "nova_unit".into());
+        let block_ty = block_ty_src.map(|expr| {
+            let inferred = self.infer_expr_c_type(expr);
+            // Local callable signatures can become available only when the
+            // block statements are emitted. Keep the enclosing result type
+            // if the early probe could not type the call.
+            match (inferred.is_empty(), result_place) {
+                (true, Some(ty)) => ty.to_owned(),
+                _ => inferred,
+            }
+        }).unwrap_or_else(|| "nova_unit".into());
         // Restore prior var_types view; the real body emit below re-registers
         // these locals with their authoritative codegen types.
         for (name, old) in saved_block_locals.into_iter().rev() {
