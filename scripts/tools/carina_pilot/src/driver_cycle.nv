@@ -435,6 +435,7 @@ fn pilot_reserves(frozen str, base str, count int, assigned []str, reserved []st
         }
         if anchored && extra.len() > 0 {
             ro file = "${frozen}/${owner}.reserve"
+            worker_append("${frozen}/${owner}.automatic", worker_lines(extra))
             if present(file) && !source(file).ends_with("\n") { worker_append(file, "\n") }
             worker_append(file, worker_lines(extra))
         }

@@ -175,6 +175,19 @@ fn delivery_cli(a []str) Fs Os Io -> int {
             independent_resolve(a[0],a[3],allocation: a[4])
         } else { 2 }
         "Drain" => if a.len() == 4 { independent_drain(a[0],a[3]) } else { 2 }
+        "Follow" => {
+            if a.len() != 4 || !a[3].starts_with("/") { return 2 }
+            ro batch = a[3]
+            validate(one_line("${batch}/focus.owner") == worker_env("BB_THREAD_ID"),"lane owner")
+            // Attach to an already running cycle without issuing its work again.
+            while present("${batch}/independent",directory: true) && !worker_exists("${batch}/stop") &&
+                !worker_exists("${batch}/accepted") && pilot_git(["rev-parse","HEAD"]) == one_line("${batch}/base") {
+                ro data = pilot_optional("${batch}/run/decision")
+                if pilot_field(data,"next") != "" { return independent_drain(a[0],batch) }
+                4.to_seconds().sleep()
+            }
+            0
+        }
         "Independent" => independent_run(pilot,worker_env("previous"),worker_env("PILOT_JOB"))
         "ResumeReview" => delivery_exec(Command.new(pilot).args(["--architecture", "resume", env("previous") ?? ""]))
         "Wait" => { 4.to_seconds().sleep(); 0 }

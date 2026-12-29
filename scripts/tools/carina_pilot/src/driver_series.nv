@@ -213,7 +213,8 @@ fn pilot_observe(a []str) Fs Os Io -> int {
             if !stop && decision != "" && mode == "continuous" && !worker_exists("${batch}/accepted") {
                 ro key = independent_next(batch)
                 if key != "" {
-                    facts = "${facts}input/independent\tready\n"
+                    ro evidence = independent_evidence(data)
+                    facts = "${facts}input/independent\t${evidence}\n"
                     pilot_env("PILOT_JOB",key)
                 }
             }

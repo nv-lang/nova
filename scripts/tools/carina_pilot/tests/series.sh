@@ -124,6 +124,15 @@ check "$(printf '%b' "$held" | sed 's/^once.*/once\t1/')" "$out/runner" Finish 0
 check "$held\ninput/accepted\tinvalid" "$out/runner" Wait 0
 check "$queued\ninput/decision\tUnknown" "$out/runner" Wait 0
 check "$queued\ninput/decision\tReadyForIntegrator" "$out/runner" Wait 0
+completed=${queued%ready}completed
+for outcome in ReadyForIntegrator MeasurementVerified; do
+    done_facts="$completed\ninput/decision\t$outcome"
+    check "$done_facts" "$out/runner" Independent 0
+    check "$done_facts\ninput/review\tarchitecture" "$out/runner" Independent 0
+    check "$done_facts\ninput/accepted\tinvalid" "$out/runner" Wait 0
+    check "$(printf '%b' "$done_facts" | sed 's/^stop.*/stop\t1/')" "$out/runner" Stop 0
+done
+check "$completed\ninput/decision\tUnknown" "$out/runner" Wait 0
 echo 'PASS independent queue, explicit stop and acceptance isolation'
 # A broken outcome guard would release a rejected cycle despite the receipt.
 cp machine exact

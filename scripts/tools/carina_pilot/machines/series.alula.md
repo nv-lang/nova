@@ -1,7 +1,7 @@
 # Machine: CarinaSeries
 
 - machine: CarinaSeries
-- revision: 10
+- revision: 11
 - alula_version: 0.35
 - language: en
 
@@ -89,6 +89,7 @@ bit(n int) -> bool => n == 0 || n == 1
 | failed == 1 | | Fault |
 | initial == 1 && idle == 0 | | Busy |
 | initial == 1 | | Start |
+| source_kind == "git" && observed == 1 && once == 0 && ready == 1 && work == "completed" && covered == 0 && accepted == "" && missing == "" && listed(["", "architecture"], review) && conflict == "" && listed(["ReadyForIntegrator", "MeasurementVerified"], decision) | | Independent |
 | source_kind == "git" && observed == 1 && once == 0 && ready == 1 && work == "ready" && covered == 0 && accepted == "" && missing == "" && (review == "" \|\| (review == "architecture" && (decision == "ReviewBlocked" \|\| decision == "Refused"))) && conflict == "" | | Backlog |
 | idle == 0 \|\| observed == 0 | | Wait |
 | once == 1 | | Finish |

@@ -332,6 +332,12 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     git rev-parse HEAD > "$previous/base"
     cp "$previous/base" "$previous/run/base"
     printf 'next\tReviewBlocked\n' > "$previous/run/decision"
+    if [[ ${PILOT_TEST_REFILL:-} == 1 ]]; then
+        printf 'result_code\t0\nstatus\t0\ntotal\t1\nnext\tReadyForIntegrator\n' > "$previous/run/decision"
+        echo a > "$previous/run/plan/1.reserve"
+        echo a > "$previous/run/plan/1.automatic"
+    fi
+    cp "$previous/run/decision" "$sandbox/original-decision"
     echo b > "$previous/run/plan/1.paths"
     if [[ ${PILOT_TEST_EXTEND:-} == 1 ]]; then
         echo novac/src/check/owner.nv >> ../plan/1.paths
@@ -364,6 +370,39 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
             test ! -e "$selected/claim"
         fi
         mv "$previous/stop" "$previous/stopped.once"
+        if [[ ${PILOT_TEST_REFILL:-} == 1 ]]; then
+            mkdir -p "$previous/run/wave-1/task-1"
+            echo a > "$previous/run/wave-1/task-1/granted"
+            "$pilot" --delivery Drain "$previous"
+            test ! -e "$selected/claim"
+            mv "$previous/run/wave-1/task-1/granted" "$sandbox/grant.fixture"
+            echo reserved-elsewhere > "$previous/run/plan/1.automatic"
+            "$pilot" --delivery Drain "$previous"
+            test ! -e "$selected/claim"
+            echo a > "$previous/run/plan/1.automatic"
+            busy="$previous/independent/$(printf '%064d' 1)"
+            mkdir -p "$busy/run"
+            echo b > "$busy/claim"
+            "$pilot" --delivery Drain "$previous"
+            test ! -e "$selected/claim"
+            cp "$previous/run/decision" "$busy/run/decision"
+            "$pilot" --delivery Drain "$previous"
+            test ! -e "$selected/claim"
+            mv "$busy" "$sandbox/unfinished-lane"
+            sed 's/^result_code.*/result_code\t1/' "$sandbox/original-decision" > "$previous/run/decision"
+            "$pilot" --delivery Drain "$previous"
+            test ! -e "$selected/claim"
+            mv "$previous/run/decision" "$sandbox/failed-decision"
+            "$pilot" --delivery Follow "$previous" &
+            follower=$!
+            sleep 1
+            kill -0 "$follower"
+            test ! -e "$selected/claim"
+            cp "$sandbox/original-decision" "$previous/run/pending"
+            mv "$previous/run/pending" "$previous/run/decision"
+            wait "$follower"
+            test -s "$selected/run/decision"
+        fi
         "$pilot" --delivery Drain "$previous"
         "$pilot" --delivery Drain "$previous"
         touch "$previous/stop"
@@ -371,7 +410,7 @@ if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     timeout 35 flock -n -E 73 "$sandbox/managed.lock" "$pilot" --observe "$thread" "$sandbox" "$pilot" > "$sandbox/backlog.log"
     fi
     grep -Fxq $'next\tReadyForIntegrator' "$selected/run/decision"
-    grep -Fxq $'next\tReviewBlocked' "$previous/run/decision"
+    cmp "$sandbox/original-decision" "$previous/run/decision"
     test ! -e "$previous/accepted"
     test "$(find "$previous/independent" -name claim | wc -l)" = 1
     test "$(wc -l < "$selected/run/archives")" = 2

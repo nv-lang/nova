@@ -47,23 +47,56 @@ fn independent_publish(batch str, plan str) Fs Os Io -> int {
     0
 }
 
+// A terminal cycle cannot grant more paths. Retain all actual grants and
+// explicit reservations. Legacy single-job plans predate .automatic.
+fn independent_taken(batch str) Fs Os Io -> []str {
+    ro frozen = "${batch}/run/plan"
+    ro data = pilot_optional("${batch}/run/decision")
+    ro closed = pilot_field(data,"next") != "" && pilot_field(data,"result_code") != ""
+    mut taken = []str.new()
+    for path in pilot_require("/usr/bin/find",[frozen,"-maxdepth","1","-name","*.paths","-o","-name","*.reserve"]).split("\n") {
+        if path == "" { continue }
+        if closed {
+            if Some(prefix) = path.strip_suffix(".reserve") {
+                if worker_nonempty("${prefix}.automatic") {
+                    ro automatic = table("${prefix}.automatic")
+                    for item in table(path) {
+                        if !automatic.contains(item) { taken.push(item) }
+                    }
+                    continue
+                }
+                if prefix == "${frozen}/1" && pilot_field(data,"total") == "1" &&
+                    !worker_exists("${batch}/plan/1.reserve") && worker_nonempty("${batch}/plan/1.paths") &&
+                    source("${batch}/plan/1.paths") == source("${frozen}/1.paths") &&
+                    !worker_exists("${frozen}/history") && !worker_exists("${frozen}/1.patch") { continue }
+            }
+        }
+        taken.append(table(path))
+    }
+    if closed {
+        for file in pilot_require("/usr/bin/find",["${batch}/run","-mindepth","3","-maxdepth","3","-path","*/wave-*/task-*/granted"]).split("\n") {
+            if file != "" { taken.append(table(file)) }
+        }
+    }
+    taken
+}
+
 fn independent_next(batch str) Fs Os Io -> str {
     ro queue = "${batch}/independent"
     if !present(queue,directory: true) || worker_exists("${batch}/stop") || worker_exists("${batch}/accepted") { return "" }
     ro base = one_line("${batch}/base")
     if pilot_git(["rev-parse","HEAD"]) != base || pilot_optional("${batch}/run/base").trim() != base { return "" }
-    mut taken = []str.new()
     ro frozen = "${batch}/run/plan"
     if !present(frozen,directory: true) || !present("${frozen}/1.paths") { return "" }
-    for path in pilot_require("/usr/bin/find",[frozen,"-maxdepth","1","-name","*.paths","-o","-name","*.reserve"]).split("\n") {
-        if path != "" { taken.append(table(path)) }
-    }
+    mut taken = independent_taken(batch)
     mut pending = []str.new()
     for key in pilot_require("/usr/bin/find",[queue,"-mindepth","1","-maxdepth","1","-type","d","-printf","%f\\n"]).split("\n") {
         if key.byte_len() != 64 || !full_oid(key) { continue }
         ro dir = "${queue}/${key}"
         if worker_exists("${dir}/claim") || worker_exists("${dir}/run") {
-            if !present("${dir}/claim") { return "" }
+            // A second observer must not take another job from a busy lane.
+            if !present("${dir}/claim") || !present("${dir}/runner.log") ||
+                pilot_field(pilot_optional("${dir}/run/decision"),"next") == "" { return "" }
             taken.append(table("${dir}/claim"))
         } else { pending.push(key) }
     }
@@ -103,9 +136,7 @@ fn independent_extend(batch str, key str, request str) Fs Os Io -> int {
     ro base = one_line("${dir}/base")
     if base != pilot_git(["rev-parse","HEAD"]) || base != one_line("${batch}/base") { return 4 }
     mut taken = table("${dir}/claim")
-    for file in pilot_require("/usr/bin/find",["${batch}/run/plan","-maxdepth","1","-name","*.paths","-o","-name","*.reserve"]).split("\n") {
-        if file != "" { taken.append(table(file)) }
-    }
+    taken.append(independent_taken(batch))
     for other in pilot_require("/usr/bin/find",[queue,"-mindepth","1","-maxdepth","1","-type","d","-printf","%f\\n"]).split("\n") {
         if other.byte_len() != 64 || !full_oid(other) || other == key { continue }
         taken.append(table("${queue}/${other}/plan/1.paths"))
@@ -159,6 +190,14 @@ fn independent_run(pilot str, batch str, key str) Fs Os Io -> int {
     0
 }
 
+/// Report the worker exit separately from the acceptance of its changes.
+fn independent_evidence(data str) -> str {
+    if pilot_field(data,"result_code") == "0" && pilot_field(data,"status") == "0" {
+        return "completed"
+    }
+    "ready"
+}
+
 /// Detached lanes have no series observer. Feed their terminal receipt to
 /// CarinaSeries without ever allowing Start, Next or acceptance dispatch.
 fn independent_drain(binary str, batch str) Fs Os Io -> int {
@@ -171,13 +210,15 @@ fn independent_drain(binary str, batch str) Fs Os Io -> int {
     while true {
         ro key = independent_next(batch)
         if key == "" { return 0 }
-        ro decision = pilot_field(pilot_optional("${batch}/run/decision"),"next")
+        ro data = pilot_optional("${batch}/run/decision")
+        ro decision = pilot_field(data,"next")
         if decision == "" { return 0 }
         validate(!decision.contains("\n") && !decision.contains("\t"),"lane decision")
         ro input = "${batch}/independent/${key}/lane.facts"
         mut facts = "input/source\tgit\ninitial\t0\nidle\t0\nfailed\t0\nstop\t0\nonce\t0\nobserved\t1\nready\t1\ncovered\t0\n"
         if present("${batch}/architecture.ready",directory: true) { facts = "${facts}input/review\tarchitecture\n" }
-        pilot_save(input,"${facts}input/decision\t${decision}\ninput/independent\tready\n")
+        ro evidence = independent_evidence(data)
+        pilot_save(input,"${facts}input/decision\t${decision}\ninput/independent\t${evidence}\n")
         ro response = pilot_control(binary,"series",input)
         if pilot_field(response,"next") != "Independent" { return 0 }
         ro rc = independent_run(binary,batch,key)
