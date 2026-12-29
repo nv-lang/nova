@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT nested captures ok
+module standalone.d22_nested_captured_result
+
+import std.runtime.sync.{AtomicInt}
+
+type Counter value { mut n int }
+
+fn scalar_tail(mut x int) -> fn() -> int => || {
+    ro inner = || { x += 1; x }
+    inner()
+}
+
+fn scalar_return(mut x int) -> fn() -> int => || {
+    ro inner = || { x += 1; x }
+    return inner()
+}
+
+fn atomic_tail(mut x AtomicInt) -> fn() -> int => || {
+    ro inner = || { x.fetch_add(1); x.load() }
+    inner()
+}
+
+fn atomic_return(mut x AtomicInt) -> fn() -> int => || {
+    ro inner = || { x.fetch_add(1); x.load() }
+    return inner()
+}
+
+fn record_tail(mut x Counter) -> fn() -> str => || {
+    ro inner = || { x.n += 1; "${x.n}" }
+    inner()
+}
+
+fn record_return(mut x Counter) -> fn() -> str => || {
+    ro inner = || { x.n += 1; "${x.n}" }
+    return inner()
+}
+
+fn no_capture() -> fn() -> int => || {
+    ro inner = || 7
+    inner()
+}
+
+fn main() Io {
+    {
+        mut x = 0
+        ro next = scalar_tail(x)
+        assert(next() == 1)
+        assert(x == 1)
+        x += 10
+        assert(next() == 12)
+        assert(x == 12)
+    }
+    {
+        mut x = 0
+        ro next = scalar_return(x)
+        assert(next() == 1)
+        assert(x == 1)
+        x += 10
+        assert(next() == 12)
+        assert(x == 12)
+    }
+    {
+        mut x = AtomicInt.new(0)
+        ro next = atomic_tail(x)
+        assert(next() == 1)
+        assert(x.load() == 1)
+        x.fetch_add(10)
+        assert(next() == 12)
+        assert(x.load() == 12)
+    }
+    {
+        mut x = AtomicInt.new(0)
+        ro next = atomic_return(x)
+        assert(next() == 1)
+        assert(x.load() == 1)
+        x.fetch_add(10)
+        assert(next() == 12)
+        assert(x.load() == 12)
+    }
+    {
+        mut x = Counter { n: 0 }
+        ro next = record_tail(x)
+        assert(next() == "1")
+        assert(x.n == 1)
+        x.n += 10
+        assert(next() == "12")
+        assert(x.n == 12)
+    }
+    {
+        mut x = Counter { n: 0 }
+        ro next = record_return(x)
+        assert(next() == "1")
+        assert(x.n == 1)
+        x.n += 10
+        assert(next() == "12")
+        assert(x.n == 12)
+    }
+    ro control = no_capture()
+    assert(control() == 7)
+    println("nested captures ok")
+}
