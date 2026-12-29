@@ -18,14 +18,16 @@
 use super::*;
 
 impl<'a> TypeCheckCtx<'a> {
-    /// The static blanket named `method` whose set bounds admit the primitive
+    /// The visible static blanket named `method` whose set bounds admit the primitive
     /// `concrete`, with its return type under `T := concrete`.
-    fn static_set_blanket(&self, concrete: &str, method: &str) -> Option<(&'a FnDecl, TypeRef)> {
+    fn static_set_blanket(
+        &self, concrete: &str, method: &str, at: Span,
+    ) -> Option<(&'a FnDecl, TypeRef)> {
         for (recv_key, methods) in self.sig.method_table.iter() {
             let Some(overloads) = methods.get(method) else { continue };
             for f in overloads {
                 let Some(recv) = f.receiver.as_ref() else { continue };
-                if !matches!(recv.kind, ReceiverKind::Static) {
+                if !matches!(recv.kind, ReceiverKind::Static) || !self.sig.method_visible_at(f, at) {
                     continue;
                 }
                 let Some(recv_g) = f.generics.iter().find(|g| &g.name == recv_key) else { continue };
@@ -67,9 +69,10 @@ impl<'a> TypeCheckCtx<'a> {
         &self,
         concrete: &str,
         method: &str,
+        at: Span,
         call_id: crate::ast::ExprId,
     ) -> bool {
-        let Some((f, ret)) = self.static_set_blanket(concrete, method) else { return false };
+        let Some((f, ret)) = self.static_set_blanket(concrete, method, at) else { return false };
         if call_id.is_set() {
             self.resolved_callees.borrow_mut().insert(call_id, f.span);
             self.resolved_types_buf.borrow_mut().insert(call_id, ResolvedType::from_type_ref(&ret));

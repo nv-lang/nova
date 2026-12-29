@@ -24113,7 +24113,7 @@ impl<'a> TypeCheckCtx<'a> {
                         if parts[0] == "int" && parts[1] == "to_bits" {
                             return;
                         }
-                        if !self.record_static_set_blanket_call(&parts[0], &parts[1], call_id) {
+                        if !self.record_static_set_blanket_call(&parts[0], &parts[1], base.span, call_id) {
                             errors.push(Diagnostic::new(
                                 format!(
                                     "[E_UNKNOWN_STATIC_METHOD] no visible static method `{}.{}`; \

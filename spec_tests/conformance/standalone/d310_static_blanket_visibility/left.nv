@@ -1,0 +1,4 @@
+// no-marker: imported by the order fixtures.
+module d310_static_blanket_visibility.left
+export fn gen[T SignedInts].p2839_probe(n int) -> T => (n + 10) as T
+export fn left() -> int => i64.p2839_probe(1) as int
