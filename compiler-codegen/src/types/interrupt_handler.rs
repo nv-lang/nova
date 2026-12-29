@@ -560,7 +560,9 @@ impl<'a> TypeCheckCtx<'a> {
         if self.type_names.resolve(name, qualifier, *span).is_some()
             || (qualifier.is_empty()
                 && (BUILTIN_EFFECT_NAMES.contains(&name)
-                    || crate::strict_effects::MARKER_EFFECTS.contains(&name)))
+                    || crate::strict_effects::MARKER_EFFECTS.contains(&name)
+                    || self.type_names.prelude_type(name, qualifier, *span)
+                        .is_some_and(|decl| matches!(decl.kind, TypeDeclKind::Effect(_)))))
         {
             return true;
         }
