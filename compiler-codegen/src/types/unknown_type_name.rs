@@ -143,6 +143,21 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
+    /// A receiver without explicit brackets inherits its own type parameters.
+    pub(super) fn add_bare_receiver_params(&self, receiver: &Receiver, scope: &mut GenericScope) {
+        if receiver.receiver_ty.is_some() || !receiver.generics.is_empty()
+            || scope.contains_key(&receiver.type_name)
+        {
+            return;
+        }
+        let name = self.type_names.written_name(&receiver.type_name, receiver.span);
+        if let Some(decl) = self.type_names.resolve(name, &[], receiver.span) {
+            for param in &decl.generics {
+                scope.entry(param.name.clone()).or_insert_with(|| param.clone());
+            }
+        }
+    }
+
     pub(super) fn check_effect_row_argument(
         &self,
         row: &TypeRef,

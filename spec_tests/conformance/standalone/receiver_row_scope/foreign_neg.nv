@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_UNKNOWN_EFFECT
+module receiver_row_scope.foreign_neg
+
+import ./owner.{ImportedCarrier as LocalCarrier}
+
+type Other value { ro value int }
+
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- the imported carrier does not bind E in a free function
+fn free() E -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- another receiver's parameter is outside this method
+fn Other @foreign() E -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- explicit receiver bindings replace the original names
+fn LocalCarrier[R effects] @renamed() E -> int => 0
