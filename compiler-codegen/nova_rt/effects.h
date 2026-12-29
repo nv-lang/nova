@@ -1982,11 +1982,14 @@ int nova_forbid_blocked(const char* effect_name);
 /* D63: panic "effect X is forbidden in current scope". Never returns. */
 void nova_forbid_fail(const char* effect_name);
 
-#define NOVA_FORBID_CHECK(effect_name) do { \
-    if (_nova_forbid_top != NULL && nova_forbid_blocked((effect_name))) { \
-        nova_forbid_fail(effect_name); \
+/* Compare the lowered effect identity; report the user-facing name. */
+#define NOVA_FORBID_CHECK_NAMED(effect_key, display_name) do { \
+    if (_nova_forbid_top != NULL && nova_forbid_blocked((effect_key))) { \
+        nova_forbid_fail(display_name); \
     } \
 } while (0)
+
+#define NOVA_FORBID_CHECK(effect_name) NOVA_FORBID_CHECK_NAMED(effect_name, effect_name)
 
 /* ---- Built-in `Fail` effect (D25 / D62 / D65) ----
  *

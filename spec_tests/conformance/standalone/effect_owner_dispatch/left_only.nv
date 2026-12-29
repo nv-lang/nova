@@ -2,7 +2,7 @@
 // EXPECT_STDOUT 17
 module effect_owner_dispatch.left_only
 
-import ./left.owner as left
+import ./left.same.owner as left
 
 fn main() Io -> () {
     with left.SharedDispatch = effect left.SharedDispatch { read() -> int => 17 } {

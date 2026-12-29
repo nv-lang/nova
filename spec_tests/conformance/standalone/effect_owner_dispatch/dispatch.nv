@@ -2,8 +2,8 @@
 // EXPECT_STDOUT 42
 module effect_owner_dispatch.dispatch
 
-import ./left.owner as left
-import ./left.owner.{SharedDispatch as LeftDispatch}
+import ./left.same.owner as left
+import ./left.same.owner.{SharedDispatch as LeftDispatch}
 import ./facade.{RightDispatch, from_right}
 
 fn main() Io -> () {
@@ -15,7 +15,9 @@ fn main() Io -> () {
             assert(left.from_left() == 17)
             assert(LeftDispatch.read() == 17)
             assert(left.SharedDispatch.read() == 17)
-            assert(RightDispatch.read() == 29)
+            forbid LeftDispatch {
+                assert(RightDispatch.read() == 29)
+            }
             assert(RightDispatch.offset(8) == 10)
             println(from_right(40))
         }
