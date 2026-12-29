@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+// EXPECT_COMPILE_ERROR E_FN_EFFECT_ROW_MISSING
+module neg.neg_2682_nested_callback_closed_row
+
+type Db effect { fn load() -> int }
+type Clock effect { fn tick() -> int }
+type Input[E effects] value { ro read fn() E -> int }
+type Callback[E effects] value { ro call fn(Input[E]) E -> int }
+type Holder[E effects] value { ro inner Callback[E] }
+
+fn preserve[E effects](callback Callback[E]) -> Holder[E] => { inner: callback }
+fn fetch() Db Clock -> int => Db.load() + Clock.tick()
+
+fn main() {
+    ro callback Callback[Db] = { call: fn(value Input[Db]) Db Clock -> int => fetch() } // nova:expect E_FN_EFFECT_ROW_MISSING
+}

@@ -64038,6 +64038,35 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             .next()
             .unwrap_or(&struct_name)
             .to_string();
+        // A projected field belongs to the receiver's record instance. Its
+        // type parameters are independent of the enclosing function's.
+        let instance_key = format!("Nova_{struct_name}");
+        let instance = self.generic_type_instance_info.borrow().get(&instance_key).cloned();
+        if let Some((template_name, type_args)) = instance {
+            let template = self.generic_template(&template_name)?;
+            let crate::ast::TypeDeclKind::Record(fields) = &template.kind else {
+                return None;
+            };
+            let field = fields.iter().find(|f| f.name == field)?;
+            let TypeRef::Func { params, return_type, .. } = self.resolve_fn_typeref(&field.ty)? else {
+                return None;
+            };
+            let overrides = template.generics.iter().zip(&type_args)
+                .map(|(param, arg)| (param.name.clone(), self.arg_c(arg)))
+                .collect();
+            let saved = self.type_subst_overrides.replace(overrides);
+            let signature = (|| {
+                let params = params.iter().map(|ty| self.type_ref_to_c(ty).ok())
+                    .collect::<Option<Vec<_>>>()?;
+                let ret = match return_type {
+                    Some(ty) => self.type_ref_to_c(&ty).ok()?,
+                    None => "nova_unit".to_string(),
+                };
+                Some((params, ret))
+            })();
+            self.type_subst_overrides.replace(saved);
+            return signature;
+        }
         // Generic type: resolve the field's `fn(P..)->R` from the template and
         // substitute the active type params — the `record_field_fn_sigs` entry
         // (if any) carries void*-erased types, useless for the call cast.
