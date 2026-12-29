@@ -184,7 +184,7 @@ binary and a source archive.
 - Linux x86_64 — `nova-oracle-0.1.14-linux-x86_64.tar.gz`
 - Source — `nova-oracle-0.1.14-src.tar.gz`
 
-The Linux archive was built from the [release commit](https://github.com/nv-lang/nova/commit/265cb7f0a64ec6e3325edcdb2c36c3df20f0781b)
+The Linux archive was built from the [release commit](https://github.com/nv-lang/nova/commit/265cb7f0a64ec6e3325edcdb2c36c3df20f0781b "2026-12-11 — reg: row 2159 keeps one verdict; row 2189 is the silent exit of the per-module determinism guard")
 with [the packaging script](https://github.com/nv-lang/nova/blob/265cb7f0a64ec6e3325edcdb2c36c3df20f0781b/docker/release/package-linux.sh).
 The release image included `lld`. The Dockerfile at the tag omits it,
 which caused the automated build to fail with `invalid linker name`.

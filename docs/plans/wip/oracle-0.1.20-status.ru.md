@@ -952,7 +952,7 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 
 ### Предрелизный CI и открытые проверки
 
-- [x] [Ветка кандидата](https://github.com/nv-lang/nova/commit/5db229992ce0bf50fc57a0b05fd23e5eecdf7950) обновлена без изменения main. SHA сверен через git ls-remote. На Selectel все десять отказов предыдущего Dev прошли адресно в обоих режимах. Мутация ключа одноимённого эффекта вернула ложный запрет. В Rust 1402 PASS, один ignored, в LSP 12/12.
+- [x] [Ветка кандидата](https://github.com/nv-lang/nova/commit/5db229992ce0bf50fc57a0b05fd23e5eecdf7950 "2026-12-29 — Synchronize Oracle acceptance records") обновлена без изменения main. SHA сверен через git ls-remote. На Selectel все десять отказов предыдущего Dev прошли адресно в обоих режимах. Мутация ключа одноимённого эффекта вернула ложный запрет. В Rust 1402 PASS, один ignored, в LSP 12/12.
 - [x] [Oracle preview](https://github.com/nv-lang/nova/actions/runs/52477636100) и [Compress 0.4.1](https://github.com/nv-lang/nova-compress/actions/runs/52477808681) на 5db229992. Пакетный кандидат d3c9421a1 меняет тестовые импорты, документацию, версию и пин CI.
 - [x] №2826. Адресная приёмка на 812e31364 приведена ниже. Обе исходные формы с разной специализацией проходят check на базе, Clang отвергает вызов в Windows и Linux. Для обратной проверки нужны равнозначные вложенные Boxed[Router] и Boxed[Router[()]]. В 98bdaed56 устранён ложный допуск, ложный отказ остаётся. На этом SHA Polaris 86aedb7 прошёл strict check 60 файлов и 12 примеров, три изменённых примера собраны на Selectel.
 
@@ -994,7 +994,7 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 ### Кандидат 469d7c4fb
 
 - [x] №2829 принят адресно. Восемь файлов явно импортируют Os для девяти заголовков. В Windows совместно с №2828 прошли 18 входов Dev и 18 Release, один модуль без точки входа скомпилирован в каждом профиле. Первая линковка общего модуля превысила 60 с при jobs=2. Полный адресный повтор с лимитом Release 180 с и jobs=1 прошёл. В пробе parse_float_corpus_slow на Selectel внешнего корпуса не было.
-- [x] [Ветка кандидата](https://github.com/nv-lang/nova/commit/469d7c4fb2f2b07166e03815259e0ebc855d6b91) сверена по git ls-remote. Запущен [preview](https://github.com/nv-lang/nova/actions/runs/52495820007).
+- [x] [Ветка кандидата](https://github.com/nv-lang/nova/commit/469d7c4fb2f2b07166e03815259e0ebc855d6b91 "2026-12-29 — Validate with headers against visible effects and the standard prelude") сверена по git ls-remote. Запущен [preview](https://github.com/nv-lang/nova/actions/runs/52495820007).
 - [x] Polaris d0a97a9 и Oracle 5db229992. Обе системы прошли §8 на официальном графе, 28/28 и 8/8. Selectel прошёл обе строгие серии по 54 PASS и 7 SKIP, 12/12 сборок примеров и воспроизвёл 13 lock-файлов. В 7fd8de9 добавлен только CHANGELOG.md. [CI Polaris](https://github.com/nv-lang/nova-polaris/actions/runs/52492437260) и обе серии §8 на Selectel прошли повторно.
 - [ ] С Oracle 469d7c4fb на Windows строгая проверка Polaris 7fd8de9 прошла для 60 файлов и 12 примеров. Проверки §8 и общая приёмка пакетов продолжаются.
 

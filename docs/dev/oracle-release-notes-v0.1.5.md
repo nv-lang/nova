@@ -107,7 +107,7 @@ bundles a static garbage collector on Linux and Windows.
 
 The [Linux and source](https://github.com/nv-lang/nova/actions/runs/43797852844)
 and [Windows](https://github.com/nv-lang/nova/actions/runs/43796150755)
-workflows built the archives from the [tagged commit](https://github.com/nv-lang/nova/commit/dc04bc4fde338173b7621968ad1dc561ec5f6572).
+workflows built the archives from the [tagged commit](https://github.com/nv-lang/nova/commit/dc04bc4fde338173b7621968ad1dc561ec5f6572 "2026-11-16 — Declare Io in the generic sum constructor fixture").
 The Linux package, Docker image and Windows package use static Boehm
 GC 8.2.8 with `LARGE_CONFIG`. The Windows build uses MSVC Release
 and includes Boehm and libatomic_ops notices in `THIRD_PARTY`.

@@ -16,9 +16,9 @@ UTF-8 in buffered reads and speeds up rebuilds that check many type declarations
   per mode fell from 366.05 to 144.56 seconds in dev and from 434.00 to
   145.24 seconds in release. Host load varied.
 
-  In a separate release-mode Clang comparison on [Canopus revision `7f23df4f`](https://github.com/nv-lang/canopus/commit/7f23df4f84065772533c9cfd97aab7205d9361ea),
+  In a separate release-mode Clang comparison on [Canopus revision `7f23df4f`](https://github.com/nv-lang/canopus/commit/7f23df4f84065772533c9cfd97aab7205d9361ea "2026-12-02 — 369 Fix daemon smoke transport and update settings fixtures"),
   the median of three rebuilds after identical edits fell from 420.730 seconds
-  with Oracle 0.1.10 to 129.174 seconds with the [0.1.11 candidate](https://github.com/nv-lang/nova/commit/3bd3c07b3ebe54354640962d4cd0c74aba0652dd).
+  with Oracle 0.1.10 to 129.174 seconds with the [0.1.11 candidate](https://github.com/nv-lang/nova/commit/3bd3c07b3ebe54354640962d4cd0c74aba0652dd "2026-12-02 — Move the UTF-8 range test to a test peer").
   Clean builds took 462.365 and 130.601 seconds respectively. With no
   source edits, rebuilds took 66.777 and 69.202 seconds.
 

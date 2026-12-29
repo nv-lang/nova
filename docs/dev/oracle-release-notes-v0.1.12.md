@@ -199,7 +199,7 @@ and review negative tests that check diagnostic locations.
 | Source | `nova-oracle-0.1.12-src.tar.gz` |
 
 The Linux and Windows packaging workflows built the archives from the
-[tagged commit](https://github.com/nv-lang/nova/commit/caf3287c03c269ecfc994fa9b2cb0dbba487b1ef).
+[tagged commit](https://github.com/nv-lang/nova/commit/caf3287c03c269ecfc994fa9b2cb0dbba487b1ef "2026-12-06 — Store the AtomicPtrCell repro as .nv.txt (rule 695)").
 With all three archives and `SHA256SUMS` in the same directory, run
 `sha256sum -c SHA256SUMS`.
 

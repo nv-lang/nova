@@ -181,7 +181,7 @@ to avoid two regressions confirmed after publication.
 
 The [Linux and source](https://github.com/nv-lang/nova/actions/runs/45832811435)
 and [Windows](https://github.com/nv-lang/nova/actions/runs/45833304667)
-workflows built the archives from the [tagged commit](https://github.com/nv-lang/nova/commit/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3).
+workflows built the archives from the [tagged commit](https://github.com/nv-lang/nova/commit/2c68909fa8b4b7101e0d5dde957bf0f2dc6d6ea3 "2026-11-26 — Release notes 0.1.7: extend the row 2031 item with the direct extern &quot;C&quot; carrier").
 Download all three archives and `SHA256SUMS` to the same directory
 and run `sha256sum -c SHA256SUMS`.
 

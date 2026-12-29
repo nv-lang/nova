@@ -23,7 +23,7 @@ Both desktop archives now include the Oracle compiler.
 - The [package sweep](https://github.com/nv-lang/nova/blob/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9/scripts/guards/check-packages-sweep.sh)
   requires a successful exit, at least one passing test and zero failures.
   It allows 600 seconds per test and 900 seconds per package.
-- In the [refreshed archives](https://github.com/nv-lang/nova/commit/1e02814e2bf28101c271b800002a87f6461f7bab), `GraphemesIter.count()` uses
+- In the [refreshed archives](https://github.com/nv-lang/nova/commit/1e02814e2bf28101c271b800002a87f6461f7bab "2026-11-11 — Allow configurable file read buffers and simplify grapheme counting"), `GraphemesIter.count()` uses
   a simpler loop. Counting still leaves the iterator available for reuse.
 
 ## Fixed
@@ -55,7 +55,7 @@ Both desktop archives now include the Oracle compiler.
 
 ## Added
 
-- In the [refreshed archives](https://github.com/nv-lang/nova/commit/1e02814e2bf28101c271b800002a87f6461f7bab), `std.fs.read` accepts an optional
+- In the [refreshed archives](https://github.com/nv-lang/nova/commit/1e02814e2bf28101c271b800002a87f6461f7bab "2026-11-11 — Allow configurable file read buffers and simplify grapheme counting"), `std.fs.read` accepts an optional
   `buffer_size` in bytes (default 8192). `read(p, buffer_size: 3)` still
   reads the entire file. A nonpositive size returns `ErrorKind.InvalidInput`
   before opening the file.
@@ -78,8 +78,8 @@ Both desktop archives now include the Oracle compiler.
 ## Artifacts
 
 On 2026-11-12 the three archives below were refreshed with
-[standard-library changes](https://github.com/nv-lang/nova/commit/1e02814e2bf28101c271b800002a87f6461f7bab). The compiler binaries and
-[release tag](https://github.com/nv-lang/nova/commit/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9) stayed unchanged.
+[standard-library changes](https://github.com/nv-lang/nova/commit/1e02814e2bf28101c271b800002a87f6461f7bab "2026-11-11 — Allow configurable file read buffers and simplify grapheme counting"). The compiler binaries and
+[release tag](https://github.com/nv-lang/nova/commit/14bc6bb5ada52d4cfdd06dafa4d6781ea75fe4c9 "2026-11-11 — Remove obsolete system mbedTLS from Nova regression CI") stayed unchanged.
 Use the attached archives for the updated file reader and grapheme
 iterator. Checking out the tag gives the original standard library.
 

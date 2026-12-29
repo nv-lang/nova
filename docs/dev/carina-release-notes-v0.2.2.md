@@ -89,7 +89,7 @@ and [`SHA256SUMS`](https://github.com/nv-lang/nova/releases/download/carina-v0.2
 `sha256sum -c SHA256SUMS`.
 
 The ZIP contains `novac.exe`, `std/`, licenses, `PROVENANCE.json`
-and `SOURCE-SHA`. The latter identifies the [0.2.1 base revision](https://github.com/nv-lang/nova/commit/3729abcce42ec2d94efc898ec6eafe91ff6210d5)
+and `SOURCE-SHA`. The latter identifies the [0.2.1 base revision](https://github.com/nv-lang/nova/commit/3729abcce42ec2d94efc898ec6eafe91ff6210d5 "2026-10-17 — merge: candidate for task #99 (main bebfc335 + task branch)")
 plus the selected backports. GitHub's automatic source archives follow
 the release tag. There is no separate source archive for the combined build.
 

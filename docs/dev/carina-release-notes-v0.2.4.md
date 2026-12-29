@@ -103,7 +103,7 @@ more precise handling of typed errors.
 
 ## Artifacts
 
-The [release commit](https://github.com/nv-lang/nova/commit/60f15fba1c724fd7b00cb654f3ac9883ea3ebe00)
+The [release commit](https://github.com/nv-lang/nova/commit/60f15fba1c724fd7b00cb654f3ac9883ea3ebe00 "2026-12-19 — release: align standalone Carina 0.2.4 alpha pages with public main")
 supplies all three archives. Download them with [`SHA256SUMS`](https://github.com/nv-lang/nova/releases/download/carina-v0.2.4/SHA256SUMS)
 to one directory and run `sha256sum -c SHA256SUMS`.
 

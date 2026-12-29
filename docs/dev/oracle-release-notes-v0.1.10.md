@@ -118,7 +118,7 @@ array spreads and test filters.
 - [`W_LOCK_VERSION_DROPPED`](https://github.com/nv-lang/nova/blob/fd75b53e641ba805df03b049a347415101395dcf/docs/plans/221.1-bug-sweep.md#L2605) reports the locked and selected
   versions when the resolver cannot keep a pin. Review the change before
   running `nova update`.
-- On Linux, set [`NOVA_DEBUG_TIMEOUT_DUMP=1`](https://github.com/nv-lang/nova/commit/4cb030be3240e2f3f8c4417e3001207af922bd75)
+- On Linux, set [`NOVA_DEBUG_TIMEOUT_DUMP=1`](https://github.com/nv-lang/nova/commit/4cb030be3240e2f3f8c4417e3001207af922bd75 "2026-12-01 — runner: a snapshot of the threads of a timed-out test, taken before the kill (registry 221.1 No.2133)")
   to include thread states, wait channels and available system call data
   before the runner kills a timed-out test.
 
@@ -184,7 +184,7 @@ array spreads and test filters.
 | Windows x86_64 | `nova-oracle-0.1.10-windows-x86_64.zip` |
 | Source | `nova-oracle-0.1.10-src.tar.gz` |
 
-See the [source commit](https://github.com/nv-lang/nova/commit/fd75b53e641ba805df03b049a347415101395dcf). Download all three archives and
+See the [source commit](https://github.com/nv-lang/nova/commit/fd75b53e641ba805df03b049a347415101395dcf "2026-12-01 — registry: row 2161 closed by its fix; the release notes name the supervised deadline over the tail expression"). Download all three archives and
 `SHA256SUMS` to the same directory and run `sha256sum -c SHA256SUMS`.
 
 [Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.9...oracle-v0.1.10)

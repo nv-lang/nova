@@ -86,7 +86,7 @@ in programs that import multiple modules.
 
 ## Artifacts
 
-The source archive identifies [64f82b6db](https://github.com/nv-lang/nova/commit/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee)
+The source archive identifies [64f82b6db](https://github.com/nv-lang/nova/commit/64f82b6db6fa4501aec4cb488b97ac1cf0ebe3ee "2026-11-09 — checker: a same-file tie of variant owners stays ambiguous -- the expected-type context decides (nova-postgres regression of the 0.1.3 keystone)")
 as the final tagged commit. The current archives were uploaded on
 2026-11-09.
 

@@ -78,7 +78,7 @@ tasks. A separate race can still leave the main fiber waiting.
 
 ## Artifacts
 
-The source archive matches the [tagged commit](https://github.com/nv-lang/nova/commit/a0f2c9d717a05c3698b75345fb79f14dcfd4b810).
+The source archive matches the [tagged commit](https://github.com/nv-lang/nova/commit/a0f2c9d717a05c3698b75345fb79f14dcfd4b810 "2026-11-03 — Merge branch 'fix/registry-012-final': registry rows 1951/1952 + E_GENERIC_TURBOFISH_LIT neg pin (CI tier-loop)").
 The [Oracle CLI manifest](https://github.com/nv-lang/nova/blob/a0f2c9d717a05c3698b75345fb79f14dcfd4b810/nova-cli/Cargo.toml#L1-L4) still lists
 0.1.0. Use the archive checksums to identify this build.
 

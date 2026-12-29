@@ -103,7 +103,7 @@ pipes. Programs using pipes can still hang under load.
 
 ## Artifacts
 
-The source archive identifies [31c8f6041](https://github.com/nv-lang/nova/commit/31c8f60411aa67525e5e85c0e833b1d91499e0b6)
+The source archive identifies [31c8f6041](https://github.com/nv-lang/nova/commit/31c8f60411aa67525e5e85c0e833b1d91499e0b6 "2026-11-02 — registry+ledger: row 1950 caveat in the canonical wording; time-ledger line for the shell regen")
 as the tagged commit. Building native programs requires a C compiler.
 
 | Archive | Contents |

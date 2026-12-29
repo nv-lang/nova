@@ -16,8 +16,8 @@ reproducibility remains unverified.
   and `.\novac.exe emit .\hello.nv` to print C.
 - If your build uses Carina to compile itself, update the ZIP and
   [seed descriptor](https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/seed-descriptor.json) together. The descriptor
-  pins the compiler archive and [build source](https://github.com/nv-lang/nova/commit/3729abcce42ec2d94efc898ec6eafe91ff6210d5).
-  The [release tag](https://github.com/nv-lang/nova/commit/ba173c19a0e8a8550a971b0db613f1805be4cfba) includes later documentation and
+  pins the compiler archive and [build source](https://github.com/nv-lang/nova/commit/3729abcce42ec2d94efc898ec6eafe91ff6210d5 "2026-10-17 — merge: candidate for task #99 (main bebfc335 + task branch)").
+  The [release tag](https://github.com/nv-lang/nova/commit/ba173c19a0e8a8550a971b0db613f1805be4cfba "2026-10-19 — docs(release): prepare Carina 0.2.1 Windows alpha") includes later documentation and
   tooling changes. The compiler and standard library sources match
   the build revision.
 

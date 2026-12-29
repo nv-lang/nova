@@ -122,7 +122,7 @@ remain the default. This release also speeds up ready `select` arms on
 | Source | `nova-oracle-0.1.13-src.tar.gz` |
 
 The `oracle-release-linux` and `windows-oracle-package` workflows built
-the packages from the [tagged commit](https://github.com/nv-lang/nova/commit/a64549f8bf84067f036ee65c22d61e22c34513d4).
+the packages from the [tagged commit](https://github.com/nv-lang/nova/commit/a64549f8bf84067f036ee65c22d61e22c34513d4 "2026-12-06 — Wire both determinism guards into the push tier and the rules page").
 With all three archives and `SHA256SUMS` in one directory, run
 `sha256sum -c SHA256SUMS`.
 

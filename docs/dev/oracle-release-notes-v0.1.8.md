@@ -91,7 +91,7 @@ on Linux. Rebuild applications with the 0.1.8 runtime to pick up both fixes.
 ## Artifacts
 
 Built from the tag commit
-[`dfea0dfd3`](https://github.com/nv-lang/nova/commit/dfea0dfd352c6a0e2a0d312606c9c553e8166425)
+[`dfea0dfd3`](https://github.com/nv-lang/nova/commit/dfea0dfd352c6a0e2a0d312606c9c553e8166425 "2026-11-27 — Release 0.1.8: version bump and release notes")
 by the release workflows
 ([`oracle-release-linux`](https://github.com/nv-lang/nova/actions/runs/46051926399),
 [`windows-oracle-package`](https://github.com/nv-lang/nova/actions/runs/46052150145)).

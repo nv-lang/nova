@@ -65,7 +65,7 @@ and the Nova runtime.
 | Download | Contents |
 |---|---|
 | [Windows x86_64 ZIP](https://github.com/nv-lang/nova/releases/download/carina-v0.2.0/nova-carina-0.2.0-windows-x86_64.zip) | `novac.exe`, `std/src`, `setup-env.ps1`, installation notes and licenses |
-| [Source archive](https://github.com/nv-lang/nova/releases/download/carina-v0.2.0/nova-carina-0.2.0-src.tar.gz) | [Tagged sources](https://github.com/nv-lang/nova/commit/99756a8867f913bd6156ed10accf8a20edea00d1) including libuv |
+| [Source archive](https://github.com/nv-lang/nova/releases/download/carina-v0.2.0/nova-carina-0.2.0-src.tar.gz) | [Tagged sources](https://github.com/nv-lang/nova/commit/99756a8867f913bd6156ed10accf8a20edea00d1 "2026-10-10 — docs(novac): preserve rejected build provenance as evidence") including libuv |
 | [Bootstrap report](https://github.com/nv-lang/nova/releases/download/carina-v0.2.0/proof-and-accept-receipt.txt) | Replacement report, with the checksum discrepancy described above |
 | [SHA256SUMS](https://github.com/nv-lang/nova/releases/download/carina-v0.2.0/SHA256SUMS) | Checksums published on 2026-10-11 |
 

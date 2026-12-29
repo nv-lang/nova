@@ -29,7 +29,7 @@ rebuilds stale garbage collector libraries on Windows.
 - After processing queued jobs on return from `uv_run`, the
   [driver](https://github.com/nv-lang/nova/blob/75ece6731f9f438c9c2ec6de8648084d707fdce1/compiler-codegen/nova_rt/driver.c#L207-L220) signals its
   event loop so the next poll recalculates its timeout. A
-  [follow-up investigation](https://github.com/nv-lang/nova/commit/e304057d2f42e0cfbfcfc9d2ddbc48ba90dfb0ed)
+  [follow-up investigation](https://github.com/nv-lang/nova/commit/e304057d2f42e0cfbfcfc9d2ddbc48ba90dfb0ed "2026-11-28 — registry: 2046 final verdict (std json perf, freeze-clock artifact retracted); row 2049")
   traced the reported mid-run stall to slow JSON serialization. The
   original diagnosis of a lost wake-up came from comparing a paused
   process clock with a running clock. The [JSON optimization](https://github.com/nv-lang/nova/releases/tag/oracle-v0.1.10)
@@ -101,7 +101,7 @@ rebuilds stale garbage collector libraries on Windows.
 ## Artifacts
 
 Built from the tag commit
-[`75ece6731`](https://github.com/nv-lang/nova/commit/75ece6731f9f438c9c2ec6de8648084d707fdce1)
+[`75ece6731`](https://github.com/nv-lang/nova/commit/75ece6731f9f438c9c2ec6de8648084d707fdce1 "2026-11-28 — Release 0.1.9: version bump and release notes")
 by the release workflows
 ([`oracle-release-linux`](https://github.com/nv-lang/nova/actions/runs/46107034203),
 [`windows-oracle-package`](https://github.com/nv-lang/nova/actions/runs/46160314521)).

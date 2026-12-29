@@ -83,7 +83,7 @@ collector hang and a missing header in split C builds of tests.
 ## Artifacts
 
 The annotated [0.1.6 tag](https://github.com/nv-lang/nova/tree/oracle-v0.1.6)
-points to [one commit](https://github.com/nv-lang/nova/commit/67075635122cadf3e05f4e06487032f1d567d8c6)
+points to [one commit](https://github.com/nv-lang/nova/commit/67075635122cadf3e05f4e06487032f1d567d8c6 "2026-11-17 — Prepare Oracle 0.1.6 with fiber TLS migration fixes")
 directly on top of 0.1.5. The Windows archive retains the Rust Oracle
 CLI and Boehm GC 8.2.8 built as a static MSVC Release library with
 `LARGE_CONFIG`. The [Linux release workflow](https://github.com/nv-lang/nova/actions/runs/44001508835)

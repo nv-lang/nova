@@ -100,7 +100,7 @@ server. Syntax, library APIs and command-line options may change.
 |---|---|
 | `nova-oracle-0.1.0-linux-x86_64.tar.gz` | `bin/nova`, `bin/nova-lsp`, standard library, runtime and `setup-env.sh` |
 | `nova-oracle-0.1.0-windows-x86_64.zip` | `nova.exe`, `nova-lsp.exe`, standard library, runtime, Boehm GC headers and libraries, and `setup-env.ps1` |
-| `nova-oracle-0.1.0-src.tar.gz` | [Release sources](https://github.com/nv-lang/nova/commit/eee6eae882a46861d70e5eae48648d8a643c8901) including libuv |
+| `nova-oracle-0.1.0-src.tar.gz` | [Release sources](https://github.com/nv-lang/nova/commit/eee6eae882a46861d70e5eae48648d8a643c8901 "2026-10-11 — docs(bugs): complete registry row 1878 contract") including libuv |
 
 Download all three archives and `SHA256SUMS` to one directory and run
 `sha256sum -c SHA256SUMS`.
