@@ -131,7 +131,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
 
-        let Some(decl) = self.effect_row_decl(name, qualifier, *span) else { return false };
+        let Some(decl) = self.visible_row_type_decl(name, qualifier, *span) else { return false };
         match &decl.kind {
             TypeDeclKind::Effect(_) => false,
             TypeDeclKind::Alias(target) => {
@@ -155,10 +155,27 @@ impl<'a> TypeCheckCtx<'a> {
             .map_or(name, |reference| reference.alias.as_str())
     }
 
+    /// A named receiver without an argument list uses the parameters of
+    /// its own declaration. Explicit carrier brackets already supply the
+    /// method's bindings, possibly under different names.
+    pub(super) fn add_bare_receiver_params(&self, receiver: &Receiver, scope: &mut GenericScope) {
+        if receiver.receiver_ty.is_some() || !receiver.generics.is_empty()
+            || scope.contains_key(&receiver.type_name)
+        {
+            return;
+        }
+        let name = self.written_effect_name(&receiver.type_name, receiver.span);
+        if let Some(decl) = self.visible_row_type_decl(name, &[], receiver.span) {
+            for param in &decl.generics {
+                scope.entry(param.name.clone()).or_insert_with(|| param.clone());
+            }
+        }
+    }
+
     /// D289: a bare import binds a namespace prefix, and only a selective
     /// import binds a bare member. Follow the resolver's actual file edges,
     /// including each facade's own export edges and public spellings.
-    fn effect_row_decl(&self, name: &str, qualifier: &[String], at: Span) -> Option<&'a TypeDecl> {
+    fn visible_row_type_decl(&self, name: &str, qualifier: &[String], at: Span) -> Option<&'a TypeDecl> {
         let imports = self.effect_row_imports.get(&at.file_id).copied().unwrap_or_default();
         let mut frontier = Vec::new();
         match qualifier {
@@ -244,7 +261,7 @@ impl<'a> TypeCheckCtx<'a> {
                 if qualifier.is_empty() && gs.contains_key(name) {
                     continue;
                 }
-                if self.effect_row_decl(name, qualifier, *span).is_some() {
+                if self.visible_row_type_decl(name, qualifier, *span).is_some() {
                     continue;
                 }
                 if qualifier.is_empty()

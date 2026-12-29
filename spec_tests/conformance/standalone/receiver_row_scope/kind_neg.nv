@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_NON_EFFECT
+module receiver_row_scope.kind_neg
+
+type Ordinary[E] value { ro data E }
+
+// nova:expect E_EFFECT_ROW_NON_EFFECT -- the receiver binds E as a value type
+fn Ordinary @invalid() E -> int => 0

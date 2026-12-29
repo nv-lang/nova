@@ -8925,6 +8925,9 @@ impl<'a> TypeCheckCtx<'a> {
                 }
             }
         }
+        if let Some(receiver) = &fd.receiver {
+            self.add_bare_receiver_params(receiver, &mut gs);
+        }
         // #971 (D355 §1): type variables a bound introduces (`T` in
         // `fn[I Next[T]]`, `E` in a carrier bound `Cleanup[E]`) are in scope
         // for the annotation check.
