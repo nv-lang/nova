@@ -879,3 +879,10 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 - [x] На GitHub создана integrate/oracle-0.1.20 с проверенным SHA 7c33203f07b4846970e4eba488b6ca8bdea54135. Запущен [oracle-preview](https://github.com/nv-lang/nova/actions/runs/52457972640). Тега Oracle нет.
 - [ ] В ветках preview/oracle-020-7c33203f0 изменена только ссылка checkout Oracle на полный SHA. Запущены [Compress](https://github.com/nv-lang/nova-compress/actions/runs/52458063444), [TLS](https://github.com/nv-lang/nova-tls/actions/runs/52458063044) и [SOCKS](https://github.com/nv-lang/nova-socks/actions/runs/52458063354). Дождаться приёмки до публикации каждого пакета на трёх зеркалах.
 - [ ] После тегов Compress и TLS обновить диапазоны и lock HTTP. Далее проверить Polaris с официальными зависимостями, затем потребителей и примеры. Повторить полную приёмку финального SHA и пакетные проверки по тегу, который ставит владелец.
+
+### Первые опубликованные пакеты с пином 7c33203f0
+
+- [x] [TLS v0.5.0](https://github.com/nv-lang/nova-tls/tree/v0.5.0) на f788b2623e3768b54bfd71bdccf2ced44c875cc8. [CI](https://github.com/nv-lang/nova-tls/actions/runs/52458063044) прошёл, включая нативные проверки. Объект тега f79a53cd2f507f1f55b4a13a32672c4db23408d2.
+- [x] [SOCKS v0.2.0](https://github.com/nv-lang/nova-socks/tree/v0.2.0) на 51c99a36d1e8001ead2d626a360eb0ce68ec6f80. [CI](https://github.com/nv-lang/nova-socks/actions/runs/52458063354) прошёл, на Selectel strict 51/51 в каждом профиле. Объект тега 60ac8d32981cf5157752740c526192bded3945e4.
+- [x] Для обоих пакетов git ls-remote подтвердил совпадение main, объекта тега и его коммита на GitHub, GitVerse и SourceCraft.
+- [ ] Повторить CI по финальному тегу Oracle. Ветка ревью Polaris 902c357a импортирована с базой f6668805, diff --check прошёл. Сквозная проверка ждёт Compress и HTTP.
