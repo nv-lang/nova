@@ -888,3 +888,10 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 - [ ] Повторить CI по финальному тегу Oracle. Ветка ревью Polaris 902c357a импортирована с базой f6668805, diff --check прошёл. Сквозная проверка ждёт Compress и HTTP.
 - [x] Локальная приёмка Compress 0.4.0 на 0f1973d прошла. Тестовый шаг и strict check по 8/8, strict full по 13/13 в Dev и Release Full LTO. После ревью в 0d534cc исправлены обе инструкции и комментарий о пине Oracle. Исполняемые шаги остались прежними.
 - [ ] [Повтор CI Compress](https://github.com/nv-lang/nova-compress/actions/runs/52459636726) на 0d534cc. В изолированной копии HTTP подготовлены версия 0.5.0, диапазоны TLS 0.5 и Compress 0.4, CI на 7c33203f0. Генерация lock ждёт публикации Compress.
+
+### Завершение preview и переход к HTTP
+
+- [x] [Oracle Preview 7c33203f0](https://github.com/nv-lang/nova/actions/runs/52457972640) прошёл на Linux, Windows, macOS Intel и arm64. Итоговый verify прошёл.
+- [x] [Compress v0.4.0](https://github.com/nv-lang/nova-compress/tree/v0.4.0) выпущен после [повторного CI](https://github.com/nv-lang/nova-compress/actions/runs/52459636726). На GitHub, GitVerse и SourceCraft сверены main и коммит тега 0d534cc868efc6ef41ecccb58377a073a0239a0d, объект тега 9f2c67597267deae1032572b26dbca4dd46888d1.
+- [x] Чистый nova update для HTTP 0.5.0 выбрал TLS 0.5.0 и Compress 0.4.0 с точными опубликованными SHA. Два явных .iter() в client/wire.nv сняли отказы D58 на строках 52 и 123. В обычном check остались только три штатных отказа D131/D133 в src/neg.
+- [ ] [HTTP c9d2ab4](https://github.com/nv-lang/nova-http/actions/runs/52461438891) на проверке. Отдельно проверяются предупреждения о необработанных эффектах в тестах и штатный запуск с worker.
