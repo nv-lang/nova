@@ -5,7 +5,7 @@ module standalone.mut_effect_value_parameter_pos
 type RowCounter[E effects] value { mut n int }
 
 fn bump_row[E effects](mut counter RowCounter[E]) -> Result[RowCounter[E], str] {
-    counter.n = counter.n + 1
+    counter.n += 1
     Ok(counter)
 }
 

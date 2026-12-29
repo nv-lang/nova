@@ -15,7 +15,7 @@ fn full[S std.io.Write](mut s S) -> () {}
 fn qualified[S io.Write](mut s S) -> () {}
 fn renamed[S streamio.Write](mut s S) -> () {}
 fn selected[S IoWrite](mut s S) -> () {}
-fn mixed[S Read + std.io.Write](mut s S) Net -> Result[int, IoError] => s.write("x".bytes())
+fn mixed[S Read + std.io.Write](mut s S) Net -> Result[int, IoError] => s.write("x")
 fn nested[S Outer](mut s S) -> () {}
 fn other_selected[S OtherWrite](s S) -> () {}
 fn other_qualified[S other_io.Write](s S) -> () {}

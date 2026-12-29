@@ -23,7 +23,7 @@ fn p1870b_run() -> int {
     with P1870bEffect = effect P1870bEffect {
         seed() -> int {
             mut q = 41
-            q = q + 1
+            q += 1
             return q
         }
         use(q int) -> int {

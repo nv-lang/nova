@@ -4,7 +4,7 @@ module standalone.d355_conditional_protocol_witness
 import std.encoding.serde.{Serialize}
 
 type Source protocol { @payload() -> int }
-type Render protocol { consume @render() -> int }
+type Render protocol { consume @into_render() -> int }
 type Widget value { ro n int }
 type Failure value { ro n int }
 
@@ -17,18 +17,18 @@ fn int @payload() -> int => @
 fn str @payload() -> int => 91
 
 #impl(Render)
-fn str consume @render() -> int => 90
+fn str consume @into_render() -> int => 90
 
 #impl(Render)
-fn Failure consume @render() -> int => @n
+fn Failure consume @into_render() -> int => @n
 
 #impl(Render)
-fn Result[T Render, E Render] consume @render() -> int {
-    match @ { Ok(v) => v.render(), Err(e) => e.render() }
+fn Result[T Render, E Render] consume @into_render() -> int {
+    match @ { Ok(v) => v.into_render(), Err(e) => e.into_render() }
 }
 
 #impl(Render)
-fn gen[Source] consume @render() -> int => @payload()
+fn gen[Source] consume @into_render() -> int => @payload()
 
 fn widget() -> Result[Widget, Failure] => Ok(Widget { n: 17 })
 fn count() -> Result[int, Failure] => Ok(42)
@@ -36,54 +36,54 @@ fn text() -> Result[str, Failure] => Ok("text")
 fn explicit() -> Result[Failure, Failure] => Ok(Failure { n: 23 })
 
 test "direct and nested blanket protocol" {
-    assert(Widget { n: 13 }.render() == 13)
-    assert(12.render() == 12)
-    assert("text".render() == 90)
-    assert(text().render() == 90)
-    assert(explicit().render() == 23)
-    assert(widget().render() == 17)
-    assert(count().render() == 42)
+    assert(Widget { n: 13 }.into_render() == 13)
+    assert(12.into_render() == 12)
+    assert("text".into_render() == 90)
+    assert(text().into_render() == 90)
+    assert(explicit().into_render() == 23)
+    assert(widget().into_render() == 17)
+    assert(count().into_render() == 42)
 }
 
-type RenderReverse protocol { consume @render_reverse() -> int }
+type RenderReverse protocol { consume @into_render_reverse() -> int }
 
 #impl(RenderReverse)
-fn gen[Source] consume @render_reverse() -> int => @payload()
+fn gen[Source] consume @into_render_reverse() -> int => @payload()
 
 #impl(RenderReverse)
-fn str consume @render_reverse() -> int => 90
+fn str consume @into_render_reverse() -> int => 90
 
 #impl(RenderReverse)
-fn Failure consume @render_reverse() -> int => @n
+fn Failure consume @into_render_reverse() -> int => @n
 
 #impl(RenderReverse)
-fn Result[T RenderReverse, E RenderReverse] consume @render_reverse() -> int {
-    match @ { Ok(v) => v.render_reverse(), Err(e) => e.render_reverse() }
+fn Result[T RenderReverse, E RenderReverse] consume @into_render_reverse() -> int {
+    match @ { Ok(v) => v.into_render_reverse(), Err(e) => e.into_render_reverse() }
 }
 
 test "blanket declared before Result is selected by receiver" {
-    assert(Widget { n: 13 }.render_reverse() == 13)
-    assert(12.render_reverse() == 12)
-    assert("text".render_reverse() == 90)
-    assert(text().render_reverse() == 90)
-    assert(widget().render_reverse() == 17)
-    assert(count().render_reverse() == 42)
+    assert(Widget { n: 13 }.into_render_reverse() == 13)
+    assert(12.into_render_reverse() == 12)
+    assert("text".into_render_reverse() == 90)
+    assert(text().into_render_reverse() == 90)
+    assert(widget().into_render_reverse() == 17)
+    assert(count().into_render_reverse() == 42)
 }
 
 type Answer value { ro n int }
-type RenderAnswer protocol { consume @render_answer() -> Answer }
+type RenderAnswer protocol { consume @into_render_answer() -> Answer }
 #impl(RenderAnswer)
-fn gen[Serialize] consume @render_answer() -> Answer => { n: 7 }
+fn gen[Serialize] consume @into_render_answer() -> Answer => { n: 7 }
 #impl(RenderAnswer)
-fn str consume @render_answer() -> Answer => { n: 91 }
+fn str consume @into_render_answer() -> Answer => { n: 91 }
 #impl(RenderAnswer)
-fn Result[R RenderAnswer, E RenderAnswer] consume @render_answer() -> Answer {
-    match @ { Ok(r) => r.render_answer(), Err(e) => e.render_answer() }
+fn Result[R RenderAnswer, E RenderAnswer] consume @into_render_answer() -> Answer {
+    match @ { Ok(r) => r.into_render_answer(), Err(e) => e.into_render_answer() }
 }
 
 fn answer_count() -> Result[int, str] => Ok(42)
 test "returns a value record through the blanket" {
-    assert(42.render_answer().n == 7)
-    assert(answer_count().render_answer().n == 7)
-    assert("text".render_answer().n == 91)
+    assert(42.into_render_answer().n == 7)
+    assert(answer_count().into_render_answer().n == 7)
+    assert("text".into_render_answer().n == 91)
 }

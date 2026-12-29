@@ -26,11 +26,11 @@ fn p1870d_run() -> int {
         bump() -> int {
             mut s = 0
             s = 41
-            current = current + s
+            current += s
             return current
         }
         pass(s P1870dSignal) -> int {
-            current = current + 1
+            current += 1
             return p1870d_tag(s)
         }
     } {
