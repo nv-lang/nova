@@ -58,21 +58,26 @@ fn reap_with_timeout(child: &mut Child, timeout: Duration) {
     }
 }
 
+// Plan 26 F.16 #8: poll quickly for short-lived children and cap the
+// backoff at 50 ms for long waits.
+const POLL_STEPS_MS: [u64; 6] = [1, 2, 5, 10, 25, 50];
+
+fn poll_delay(step: usize, remaining: Duration) -> Duration {
+    Duration::from_millis(POLL_STEPS_MS[step]).min(remaining)
+}
+
 pub fn wait_with_timeout(
     child: &mut Child,
     timeout: Duration,
 ) -> std::io::Result<Option<ExitStatus>> {
     let start = Instant::now();
-    // Plan 26 Ф.16 #8: adaptive poll backoff. 1ms → 2 → 5 → 10 → 25 → 50 ms.
-    // На fast тестах (<10ms) overhead был 100% c fixed 10ms; теперь <1ms
-    // на первой итерации. Для long тестов экономим CPU 5× через 50ms cap.
-    let poll_steps_ms = [1, 2, 5, 10, 25, 50];
     let mut step = 0usize;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(Some(status));
         }
-        if start.elapsed() >= timeout {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
             // Registry 221.1 No.2133: where the process stands, read before the
             // kill -- after it there is nothing left to ask. Diagnostics only,
             // and only when asked for (the runner's NOVA_DEBUG_TIMEOUT_DUMP).
@@ -83,9 +88,8 @@ pub fn wait_with_timeout(
             reap_with_timeout(child, Duration::from_secs(5));
             return Ok(None);
         }
-        let poll_ms = poll_steps_ms[step.min(poll_steps_ms.len() - 1)];
-        std::thread::sleep(Duration::from_millis(poll_ms));
-        step = (step + 1).min(poll_steps_ms.len() - 1);
+        std::thread::sleep(poll_delay(step, remaining));
+        step = (step + 1).min(POLL_STEPS_MS.len() - 1);
     }
 }
 
@@ -316,6 +320,41 @@ pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> std::io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poll_backoff_stops_at_deadline() {
+        let mut remaining = Duration::from_millis(50);
+        for (step, expected_ms) in [1, 2, 5, 10, 25, 7].into_iter().enumerate() {
+            let delay = poll_delay(step, remaining);
+            assert_eq!(delay, Duration::from_millis(expected_ms));
+            remaining -= delay;
+        }
+        assert!(remaining.is_zero());
+
+        // Preserve the fraction instead of turning a positive remainder
+        // into a zero-length sleep.
+        let fraction = Duration::from_micros(500);
+        assert_eq!(poll_delay(5, fraction), fraction);
+        assert_eq!(
+            poll_delay(5, Duration::from_secs(1)),
+            Duration::from_millis(50)
+        );
+    }
+
+    #[test]
+    fn observed_child_exit_takes_precedence_over_expired_deadline() {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let status = child.wait().unwrap();
+        assert!(status.success());
+        assert_eq!(
+            wait_with_timeout(&mut child, Duration::ZERO).unwrap(),
+            Some(status)
+        );
+    }
 
     /// No.2133: the snapshot reads real /proc entries of a live process and
     /// closes both markers.
