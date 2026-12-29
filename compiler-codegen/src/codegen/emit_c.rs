@@ -30,6 +30,7 @@ mod field_family; // D525: a record family and the composition of its specializa
 mod blanket_bindings;
 mod method_decl_symbol;
 pub use sum_placement::ValueSumPlan; // Plan 172.14 F.2 A4, see its doc
+mod mono_name;
 mod mono_nominal; // registry 221.1 #895, see its doc
 mod static_blanket; // registry 221.1 #895 (second carrier), see its doc
 mod self_value; // #1395: `Self` by position, see its doc
@@ -25122,19 +25123,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // ref-ness of the target participates in structural distinction).
             T::Ref(inner, _) => format!("ref {}", Self::type_ref_overload_key(inner)),
         }
-    }
-
-    /// Plan 48: compute the monomorphized C name.
-    /// compute_mono_name("nova_fn_within", [("T","nova_int")]) → "nova_fn_within____nova_int"
-    fn compute_mono_name(base_c_name: &str, type_subst: &[(String, String)]) -> String {
-        if type_subst.is_empty() {
-            return base_c_name.to_string();
-        }
-        let args: String = type_subst.iter()
-            .map(|(_, c_ty)| Self::sanitize_c_for_ident(c_ty))
-            .collect::<Vec<_>>()
-            .join("__");
-        format!("{}____{}", base_c_name, args)
     }
 
     /// [M-176-generic-wrapper-mono-inference] Does the generic type `type_name`
