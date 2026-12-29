@@ -932,3 +932,9 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 - [x] b0f7be79b добавляет отсутствующую декларацию Job в p279_e6/plain_spawn. Исходная проверка MainThread проходит в обоих профилях, снятие ограничения вернуло NEG-NO-ERROR.
 - [ ] №2825. На промежуточной сборке 795aa322f Windows дал по 23/23 адресно, Selectel strict smoke 129/129. Полный Linux Dev выявил четыре отказа отрицательных проверок forbid, отказ d63_forbid_block_multi_pos и два E_D78_MODULE_PATH_MISMATCH в effect_owner_dispatch. Проверяем a39c990cd с исходными ожиданиями. Для Polaris на этой сборке потребовались явные импорты Log.
 - [ ] Диагностика Windows Release. На ревью e213c1af6 для сохранения статуса процесса и stderr при отказе runtime-маркера и 847a1e2c8 для двух тестовых конструкторов Module. На Selectel в отдельном TMPDIR вне Git прошло 1402 модульных теста, один игнорируется. Повтор полного Windows Release с диагностикой ещё предстоит.
+
+### Ревью b219b2ad3 и примеров Polaris
+
+- [x] В промежуточной сборке Windows Dev и Release все четыре отрицательные пробы forbid и p279_e6/plain_spawn прошли. На Selectel повторно прошли 1402 модульных теста Rust, один игнорируется. Собран nova-lsp. Дамп по флагу сохранил статусы 42, 0 и 42, вердикты совпали с контролем без флага.
+- [ ] №2825. На Windows в обоих профилях адресная группа дала 8 PASS, 3 FAIL, 2 SKIP. Два пути вспомогательных модулей нарушают D78. В d63_forbid_block_multi_pos запрет действует, но в сообщении panic виден внутренний суффикс эффекта. На Selectel воспроизведено в обоих профилях. В полном Dev 795aa322f дополнительно отказали p2601_partial_custom и r1916_forbid_runtime_barrier.
+- [ ] Polaris 94e4a50 с явными импортами Log на Windows 795aa322f дал 54 PASS, 0 FAIL, 7 SKIP в строгом Dev. На b219b2ad3 строгий check прошёл у 10 из 12 примеров после миграции 5febfb0. У 04-middleware и 05-auth остаётся E7301 при передаче Middleware в Router.use. Нативная приёмка всех примеров впереди.
