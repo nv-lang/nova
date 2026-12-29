@@ -1833,6 +1833,7 @@ pub struct CEmitter {
     /// при `annotation_enabled=true`. Set via `--annotate-source` CLI flag
     /// активирует комментарии; источник передаётся всегда.
     annotation_source: Option<String>,
+    inference_diagnostic: std::cell::RefCell<Option<crate::diag::Diagnostic>>,
     /// Plan 140.1 Ф.2 (D24/D13 amend): source file display name used as the
     /// `<file>` part of the location-first diagnostic prefix
     /// (`<file>:<line>: <kind> failed: <expr>`) emitted at contract /
@@ -3010,6 +3011,36 @@ struct WithLeave {
     forbid_prev: Option<String>,
 }
 
+#[derive(Debug)]
+pub enum EmissionError {
+    Diagnostic(Box<crate::diag::Diagnostic>),
+    Message(String),
+}
+
+impl From<String> for EmissionError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl std::fmt::Display for EmissionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Diagnostic(diagnostic) => write!(f, "{diagnostic}"),
+            Self::Message(message) => f.write_str(message),
+        }
+    }
+}
+
+impl EmissionError {
+    pub fn render_with_map(&self, source_map: &crate::diag::SourceMap) -> String {
+        match self {
+            Self::Diagnostic(diagnostic) => diagnostic.render_with_map(source_map),
+            Self::Message(message) => format!("codegen error: {message}"),
+        }
+    }
+}
+
 /// Plan 209 Ф.1 (A4): result of `CEmitter::emit_module_multi_tu`. See that
 /// function's doc for the byte-identity guarantee on the `Single` arm.
 pub enum EmitOutput {
@@ -3311,6 +3342,7 @@ impl CEmitter {
             type_aliases: HashMap::new(),
             current_parfor_send: None,
             annotation_source: None,
+            inference_diagnostic: Default::default(),
             source_file_name: "<unknown>".to_string(),
             peer_paths_by_id: HashMap::new(),
             peer_src_cache: std::cell::RefCell::new(HashMap::new()),
@@ -3942,63 +3974,24 @@ impl CEmitter {
         (name, line)
     }
 
-    /// [P67-LEGACY→honest-error] (окно p401b-p67-class, реестр 221.1 №401,
-    /// "ПЕРЕОТКРЫТ"): terminal fallback for the legacy `infer_call_ret_c` /
-    /// `infer_expr_c_type_legacy` dispatch chain — reached when the checker
-    /// failed to annotate an expr's C-type (`resolved_types`/
-    /// `resolved_callees`, compiler-conventions.md §0) AND none of the legacy
-    /// re-derive heuristics ahead of the call site matched either.
-    ///
-    /// Every one of these sites used to be a raw `panic!("[P67-LEGACY] ...")`,
-    /// caught by the CLI's global panic hook (`nova-cli/src/main.rs`) and
-    /// printed as `nova: internal error at ... / This is a bug in nova.
-    /// Please report it.` — misleading (the single reproduced carrier for
-    /// this class, `Io.write_out("")` bound to a `ro` without `import
-    /// std.io`, is a missing import, not a compiler defect) AND, in a
-    /// multi-file batch run (`nova test <dir>`), fatal to the WHOLE process
-    /// via `std::process::exit(101)` in that same hook — one file's gap kills
-    /// every file queued after it (реестр 221.1 №401, "цена").
-    ///
-    /// This prints a real compile-error diagnostic instead: a stable
-    /// `[E_CODEGEN_TYPE_UNKNOWN]` code (pinnable by a neg-fixture,
-    /// test-conventions.md rule 5) plus a `file:line:col` location when
-    /// `annotation_source` is available, and exits with the ordinary
-    /// compile-error convention (`exit(1)`, no "please report a bug" framing,
-    /// no panic-hook backtrace noise). The user-visible outcome is the same
-    /// as before (this compile unit does not finish), but HONESTLY reported —
-    /// this does NOT fix the underlying §0 gap (the checker still did not
-    /// annotate the expression), it only replaces an internal-error crash
-    /// with a diagnosable stop, which is the explicitly sanctioned outcome
-    /// for the remainder of this class (окно p401b brief, Step 4: "Замена
-    /// паники на честную диагностику с кодом — приемлемый исход").
-    fn fatal_codegen_type_unknown(&self, detail: &str, span: crate::diag::Span) -> ! {
-        let (line, col) = match &self.annotation_source {
-            Some(src) => crate::diag::byte_to_line_col(src, span.start),
-            None => (0, 0),
-        };
-        // Окно p401b-p67-class: a genuine `panic!`, NOT `std::process::exit`
-        // — deliberately, so it unwinds and can be caught by
-        // `nova_codegen::test_runner::catch_unit_panic` (wraps both the
-        // `nova test` per-file compile call AND `nova build`'s
-        // `emit_module_multi_tu` call). `process::exit` bypasses unwinding
-        // entirely and cannot be caught by anything, which — verified by
-        // probe — re-broke the exact "one file's gap kills the whole batch"
-        // regression this window exists to close (an EARLIER version of
-        // this helper used `process::exit(1)`; a 4-file batch with one
-        // `E_CODEGEN_TYPE_UNKNOWN` carrier among three good files printed
-        // the diagnostic for the bad file and then produced NO summary line
-        // at all — the good files after it never ran). The panic-hook
-        // banner ("internal error ... please report it") is suppressed
-        // whenever a catcher is active (`catching_panic_active`); when NONE
-        // is active (a panic escaping every catcher — should not happen for
-        // this specific message, kept as defense in depth) the hook still
-        // prints its own generic banner ahead of this message, and the
-        // outer `catch_unwind` in `nova-cli::main::run_catching` exits 101 —
-        // same terminal outcome as any other unanticipated internal panic.
-        panic!(
-            "[E_CODEGEN_TYPE_UNKNOWN] {}\n  --> {}:{}:{}\n  hint: the type-checker did not annotate this expression's C type (compiler-conventions.md §0) — this is usually a missing `import` for the type/effect used on the left of `.`; if the import is already present, this is a compiler bug, please report it.",
-            detail, self.source_file_name, line, col
-        );
+    /// Record the first inference diagnostic. The empty type is the existing
+    /// unknown-type sentinel within inference; emission rejects the unit.
+    fn report_codegen_type_unknown(&self, detail: &str, span: crate::diag::Span) -> String {
+        let mut pending = self.inference_diagnostic.borrow_mut();
+        if pending.is_none() {
+            *pending = Some(crate::diag::Diagnostic::new(
+                format!("[E_CODEGEN_TYPE_UNKNOWN] {detail}"),
+                span,
+            ));
+        }
+        String::new()
+    }
+
+    fn ensure_inference_succeeded(&self) -> Result<(), String> {
+        if self.inference_diagnostic.borrow().is_some() {
+            return Err("C type inference failed".into());
+        }
+        Ok(())
     }
 
     /// Plan 14 std-fix: выключает SRC-комментарии но оставляет source для
@@ -6297,20 +6290,34 @@ impl CEmitter {
         self.method_overloads.entry(key).or_default().push(sig);
     }
 
-    pub fn emit_module(mut self, module: &Module) -> Result<(String, Vec<String>), String> {
-        self.emit_module_inner(module)
+    pub fn emit_module(self, module: &Module) -> Result<(String, Vec<String>), String> {
+        self.emit_module_diagnostic(module).map_err(|error| error.to_string())
+    }
+
+    pub fn emit_module_diagnostic(
+        mut self, module: &Module,
+    ) -> Result<(String, Vec<String>), EmissionError> {
+        self.emit_checked_module(module)
     }
 
     pub fn emit_program_modules(
         mut self,
         module: &Module,
         cu_name: &str,
-    ) -> Result<(super::module_units::ProgramModules, Vec<String>), String> {
+    ) -> Result<(super::module_units::ProgramModules, Vec<String>), EmissionError> {
         self.multi_tu_enabled = true;
         self.program_units = Some(super::module_units::ModuleUnits::new(module));
-        let (support, warnings) = self.emit_module_inner(module)?;
+        let (support, warnings) = self.emit_checked_module(module)?;
         let units = self.program_units.take().expect("program module emission initialized");
         Ok((units.finish(&support, cu_name)?, warnings))
+    }
+
+    fn emit_checked_module(&mut self, module: &Module) -> Result<(String, Vec<String>), EmissionError> {
+        let emitted = self.emit_module_inner(module);
+        if let Some(diagnostic) = self.inference_diagnostic.take() {
+            return Err(EmissionError::Diagnostic(Box::new(diagnostic)));
+        }
+        emitted.map_err(EmissionError::from)
     }
 
     fn emit_module_inner(&mut self, module: &Module) -> Result<(String, Vec<String>), String> {
@@ -11096,9 +11103,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self,
         module: &Module,
         cu_name: &str,
-    ) -> Result<(EmitOutput, Vec<String>), String> {
+    ) -> Result<(EmitOutput, Vec<String>), EmissionError> {
         let multi_tu_enabled = self.multi_tu_enabled;
-        let (finalized, warnings) = self.emit_module(module)?;
+        let (finalized, warnings) = self.emit_module_diagnostic(module)?;
         if !multi_tu_enabled || !exceeds_multi_tu_threshold(&finalized) {
             return Ok((EmitOutput::Single(finalized), warnings));
         }
@@ -34981,11 +34988,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// site always is (`auto_cleanup_qualifies` requires it) — requiring it
     /// here too makes this match immune to a same-span synthetic neighbor.
     fn emit_stmt(&mut self, stmt: &Stmt) -> Result<(), String> {
+        self.ensure_inference_succeeded()?;
         let decl_span = match stmt {
             Stmt::Let(decl) if decl.consume && self.auto_cleanup_arm_sites.contains_key(&decl.span) => Some(decl.span),
             _ => None,
         };
         self.emit_stmt_inner(stmt)?;
+        self.ensure_inference_succeeded()?;
         if let Some(span) = decl_span {
             if let Stmt::Let(decl) = stmt {
                 self.disarm_binding_source(&decl.value);
@@ -38028,6 +38037,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn emit_expr_with_result_place(
+        &mut self,
+        expr: &Expr,
+        result_place: Option<&str>,
+    ) -> Result<String, String> {
+        self.ensure_inference_succeeded()?;
+        let emitted = self.emit_expr_with_result_place_inner(expr, result_place)?;
+        self.ensure_inference_succeeded()?;
+        Ok(emitted)
+    }
+
+    fn emit_expr_with_result_place_inner(
         &mut self,
         expr: &Expr,
         result_place: Option<&str>,
@@ -64291,7 +64311,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                                     }
                                                 }
                                             }
-                                            self.type_ref_to_c(tr).unwrap_or_else(|e| self.fatal_codegen_type_unknown(
+                                            self.type_ref_to_c(tr).unwrap_or_else(|e| self.report_codegen_type_unknown(
                                                 &format!("turbofish type_arg lowering failed: {:?}", e),
                                                 expr.span,
                                             ))
@@ -65051,7 +65071,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             }
                             // #1390: ≥2 same-arity namesakes, different returns, no resolved callee -- `user_fn_sigs` would type the call by ANOTHER fn (silently wrong when the C types convert); refuse.
                             if exact.len() >= 2 && exact.iter().any(|(_, r)| r != &exact[0].1) {
-                                self.fatal_codegen_type_unknown(&format!("call `{}`: {} same-name free fns of arity {} differ in return type and the checker resolved none; the result type is not guessed by name (#1390)", name, exact.len(), args.len()), expr.span)
+                                return self.report_codegen_type_unknown(&format!("call `{}`: {} same-name free fns of arity {} differ in return type and the checker resolved none; the result type is not guessed by name (#1390)", name, exact.len(), args.len()), expr.span);
                             }
                         }
                         // A bare `name(...)` call (func is Ident, not Member) targets
@@ -65955,11 +65975,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 );
                             }
                             // Plan 59 Ф.7.5-lite: inline-aware (T,E) inference.
-                            let (ok_c, err_c) = self.resolve_result_te(obj, &obj_ty)
-                                .unwrap_or_else(|| self.fatal_codegen_type_unknown(
+                            let Some((ok_c, err_c)) = self.resolve_result_te(obj, &obj_ty) else {
+                                return self.report_codegen_type_unknown(
                                     &format!("Result T/E unknown for obj_ty={:?}", obj_ty),
                                     expr.span,
-                                ));
+                                );
+                            };
                             let ok_ident = Self::sanitize_c_for_ident(&ok_c);
                             let err_ident = Self::sanitize_c_for_ident(&err_c);
                             // Plan 99.1 Ф.3: для Nova-body методов с
@@ -66345,7 +66366,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 _ => "Other".into(),
                             };
                             self.icr_trace("B11al_panic_method_p67");
-                            self.fatal_codegen_type_unknown(
+                            self.report_codegen_type_unknown(
                                 &format!("method call `.{}` return type unknown; obj_ty={:?} obj={}", method, obj_ty, obj_desc),
                                 expr.span,
                             )
@@ -66492,20 +66513,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                 return self.a4_sum_c_type(&eff_q);
                             }
                             self.icr_trace("B12q_panic_path_p67");
-                            self.fatal_codegen_type_unknown(
+                            self.report_codegen_type_unknown(
                                 &format!("Path call return type unknown for method={}", method_name),
                                 expr.span,
                             )
                         } else {
                             self.icr_trace("B12r_panic_path_no_method_seg");
-                            self.fatal_codegen_type_unknown(
+                            self.report_codegen_type_unknown(
                                 "Path call return type unknown (no method segment)",
                                 expr.span,
                             )
                         }
                     } else {
                         self.icr_trace("B12s_panic_path_no_parts");
-                        self.fatal_codegen_type_unknown(
+                        self.report_codegen_type_unknown(
                             "Path call return type unknown (no parts)",
                             expr.span,
                         )
@@ -66593,6 +66614,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     pub(crate) fn infer_expr_c_type(&self, expr: &Expr) -> String {
+        if self.inference_diagnostic.borrow().is_some() {
+            return String::new();
+        }
         if let ExprKind::RefArg(place) = &expr.kind {
             return self.infer_expr_c_type(place);
         }
@@ -67389,10 +67413,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Some((_, elem_c)) = Self::parse_mono_fixed_array_name(obj_ty_pre.trim()) {
                         return elem_c;
                     }
-                    self.fatal_codegen_type_unknown(
+                    return self.report_codegen_type_unknown(
                         &format!("Index element type unknown for obj_ty={:?}; expr.id={:?}", obj_ty_pre, expr.id),
                         expr.span,
-                    )
+                    );
         }
         // Channel 6n (2026-07-04): RecordLit — ДОСЛОВНЫЙ подъём legacy-арма.
         if let ExprKind::RecordLit { type_name: Some(name), fields, .. } = &expr.kind {
@@ -67661,10 +67685,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if self.imported_modules.contains(name.as_str()) {
                 return String::new();
             }
-            self.fatal_codegen_type_unknown(
+            return self.report_codegen_type_unknown(
                 &format!("Ident `{}` not in var_types / not a sum-variant — unknown type", name),
                 expr.span,
-            )
+            );
         }
         // Channel 6m (2026-07-04): Member — ДОСЛОВНЫЙ подъём главного
         // legacy-арма (schema+subst state-ответ). Дети через dispatcher.
@@ -68830,7 +68854,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.novares_ok_err(&inner_ty)
                             .or_else(|| self.infer_result_type_params(inner))
                             .map(|(ok, _)| ok)
-                            .unwrap_or_else(|| self.fatal_codegen_type_unknown(
+                            .unwrap_or_else(|| self.report_codegen_type_unknown(
                                 &format!("Try/Bang on Result: Ok type unknown for inner_ty={:?}", inner_ty),
                                 expr.span,
                             ))
@@ -71365,15 +71389,14 @@ fn take_vr_typedefs_held_by_value(
 
 #[cfg(test)]
 mod unresolved_overload_regression {
-    use super::{CEmitter, FnBody, Item};
+    use super::{Block, CEmitter, EmissionError, FnBody, Item, LetDecl, Pattern, Span, Stmt};
 
     #[test]
-    #[should_panic(expected = "[E_CODEGEN_TYPE_UNKNOWN] call `pick`: 2 same-name free fns")]
     fn refuses_same_arity_returns_without_a_checked_target() {
         crate::testing::on_compiler_stack(|| {
-            let module = crate::parser::parse("fn probe() => pick(true)\n")
+            let mut module = crate::parser::parse("fn probe() => pick(true)\n")
                 .expect("parse the call handed to the emitter");
-            let Some(Item::Fn(probe)) = module.items.iter().next() else {
+            let Some(Item::Fn(probe)) = module.items.first_mut() else {
                 panic!("expected the probe function");
             };
             let FnBody::Expr(call) = &probe.body else {
@@ -71387,7 +71410,44 @@ mod unresolved_overload_regression {
                 vec![(1, "nova_int".into()), (1, "nova_bool".into())],
             );
             emitter.user_fn_sigs.insert("pick".into(), (vec!["nova_str".into()], "nova_bool".into()));
-            emitter.infer_expr_c_type(call);
+            let mut call = call.clone();
+            assert_eq!(call.span, Span::new(14, 24));
+            call.span.file_id = 7;
+            let span = call.span;
+            // Put the original expression in an inferred binding so module
+            // emission needs its C type before it can lower the call.
+            probe.body = FnBody::Block(Block {
+                stmts: vec![Stmt::Let(LetDecl {
+                    mutable: false,
+                    pattern: Pattern::Ident {
+                        name: "_result".into(),
+                        span,
+                        is_mut: false,
+                        is_consume: false,
+                    },
+                    ty: None,
+                    value: call,
+                    span,
+                    thread_storage: None,
+                    is_ghost: false,
+                    consume: false,
+                })],
+                trailing: None,
+                span,
+                placement: None,
+                is_unsafe: false,
+            });
+
+            let error = emitter.emit_module_diagnostic(&module)
+                .expect_err("the unresolved overload must stop module emission");
+            let EmissionError::Diagnostic(error) = error else {
+                panic!("expected a structured diagnostic, got {error}");
+            };
+            assert_eq!(
+                error.message,
+                "[E_CODEGEN_TYPE_UNKNOWN] call `pick`: 2 same-name free fns of arity 1 differ in return type and the checker resolved none; the result type is not guessed by name (#1390)"
+            );
+            assert_eq!(error.span, Span::with_file(14, 24, 7));
         });
     }
 }

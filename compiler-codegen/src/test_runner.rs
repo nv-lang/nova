@@ -3621,7 +3621,7 @@ fn codegen_to_c(
         // therefore byte-identical to the pre-209 write.
         let cu_name = unique_c_base(path);
         emitter.emit_module_multi_tu(&module, &cu_name)
-            .map_err(|e| format!("codegen error: {:#}", e))?
+            .map_err(|error| error.render_with_map(&source_map))?
     };
     let artifact = match emit_output {
         crate::codegen::EmitOutput::Single(c_code) => {

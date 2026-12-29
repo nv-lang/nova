@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CODEGEN_TYPE_UNKNOWN
+module neg.d84_codegen_ambiguous_result
+
+fn pick(value int) -> int => value
+fn pick(value int) -> bool => value != 0
+
+fn main() -> () {
+    // nova:expect E_CODEGEN_TYPE_UNKNOWN -- D84: identical parameter lists and no expected result type leave both overloads applicable
+    ro _result = pick(1)
+}
