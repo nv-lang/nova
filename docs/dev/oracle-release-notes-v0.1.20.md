@@ -87,6 +87,10 @@ signatures and folds with mutable accumulators.
   `forbid Db { ... }` block to guard operation execution in its scope.
   See [D493](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d493)
   and [D63](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d63).
+- Bring effect names into scope in signatures and `with` headers.
+  For example, use `import std.os.{Proc, real_proc}` for
+  `with Proc = real_proc()`. Importing the factory alone leaves
+  `Proc` out of scope.
 - Recheck handler installation and execution markers. Match the effect,
   its type arguments and its operation signatures in `with`. A bare
   `with Fail` header can bind the payload type from the block's throws.
@@ -128,6 +132,12 @@ signatures and folds with mutable accumulators.
   `mut` variable first so the caller can observe the updated value.
 
 ## Changed
+
+- In `nova test`, `EXPECT_TIMEOUT_MS` sets the executable's time limit.
+  Each native compiler and linker invocation uses `--timeout` in seconds.
+  For example, with `--timeout 60` and `EXPECT_TIMEOUT_MS 5000`, a
+  14-second compilation leaves the full five seconds for execution.
+  Without the marker, the executable also uses `--timeout`.
 
 - **Breaking:** Named attribute arguments and pointee access require
   the explicit spellings in Upgrading.
