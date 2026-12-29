@@ -8296,6 +8296,8 @@ fn process_order(data Data) Fail[OrderErr] Db -> Receipt {
 <a name="current-d184"></a>
 <!-- feature: modules; revised-by: D518; revises: - -->
 
+> **См. [D326](02-types.md#current-d326)** — формализация `-> @` и диагностика `E_AT_RETURN_OUTSIDE_METHOD`.
+
 > 📌 **Полная модель мутабельности — [D246](02-types.md#d246-три-оси-мутабельности-l1-binding--l2-view--l3-pointee)** (3 оси: L1 binding / L2 content-view / L3 pointee). Этот D-блок описывает только **синтаксис binding-ключевых слов (`ro`/`mut`/`consume`) и переименование `readonly` → `ro`**. Для семантики, дефолтов и error-кодов читай D246.
 
 > 🔗 **Amend — [D347](#d347-same-scope-re-binding-romutconsume-x---повторно-тип-может-меняться)** (Plan 181): повторное `ro`/`mut`/`consume x = …` в ОДНОМ scope легально (new binding; тип может меняться). Правила R1–R7 — см. D347.

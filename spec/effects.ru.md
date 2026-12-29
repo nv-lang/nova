@@ -248,7 +248,7 @@ unavailable
 
 Файловый атрибут `#forbid Net Fs` запрещает перечисленные эффекты
 в файле. Разделяйте имена эффектов пробелами в блоке и в атрибуте.
-[D63](decisions/04-effects.md#current-d63) ·
+[D63](decisions/04-effects.md#current-d63) (лексический запрет эффектов) ·
 [Проверка ограничения при исполнении](../spec_tests/conformance/standalone/r1916_forbid_runtime_barrier.nv).
 
 Значения функций по умолчанию сохраняют эффекты. Явное стирание

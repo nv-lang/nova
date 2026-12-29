@@ -353,7 +353,7 @@ within its lifetime. It cannot escape through a return, capture or
 field assignment. A value-type `mut` parameter has a separate capture
 rule. It shares the caller's location when the compiler can prove
 stability and preserve that location for the full lifetime of the capture.
-[D326](decisions/02-types.md#current-d326)
+[D326](decisions/02-types.md#current-d326) (borrowing and the `-> @` result)
 
 ## External calls
 

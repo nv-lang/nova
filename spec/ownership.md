@@ -166,7 +166,7 @@ is an escape error (`E_REF_ESCAPE`).
 Binding the result to an ordinary local reads the value. A reference
 to value storage cannot be the declared type of a named local, field,
 sum payload, collection element, parameter or type argument.
-[D326](decisions/02-types.md#current-d326) · [D480](decisions/02-types.md#current-d480)
+[D326](decisions/02-types.md#current-d326) · [D480](decisions/02-types.md#current-d480) (reference syntax and return types)
 
 At an `extern` boundary, use `*T` or `*mut T` for addresses.
 Reference types are invalid there.

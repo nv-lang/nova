@@ -59,7 +59,7 @@ An explicit trailing `@`, `return @` or `=> @` raises
 For a value receiver the result denotes a reference to the receiver.
 For a heap receiver it denotes the same object. A consuming receiver
 cannot return `@`.
-D132 · D181 · D409
+D132 · D181 · D409 · [D326](decisions/02-types.md#current-d326)
 
 ## Closures
 
@@ -874,6 +874,7 @@ call reaches a forbidden operation, the runtime raises an error there.
 To forbid effects throughout a file, place `#forbid Net Fs` before the
 `module` declaration. The list ends at the end of the attribute line.
 Separate effects with spaces in both forms. Commas are invalid.
+[Effects](effects.md) · [D63](decisions/04-effects.md#current-d63)
 
 In a function type, a restriction is a guarantee of the slot. Write
 `fn() Net Time forbid Exclusive -> ServerResponse` without a comma
@@ -884,7 +885,6 @@ the bound `[E forbid Exclusive]`. The row variable alone does not carry
 the guarantee. Separate effects in a type argument with spaces, as in
 `Handler[Net Time]`. Neither a type argument nor a named function's
 own row can contain a restriction.
-[Effects](effects.md) · [D63](decisions/04-effects.md#current-d63) ·
 An explicit row bound `[E forbid X]` rejects a function argument whose
 known row contains `X` (for example, `Db`), including at an explicitly instantiated call.
 

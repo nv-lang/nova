@@ -11,7 +11,7 @@ Start with annotations and declarations, then construct values, arrays and colle
 Write the type after the name, as in `value int`. The same form
 applies to parameters, fields and bindings. In a record literal,
 a colon separates a field name from its value, as in `id: 1`.
-[D184](decisions/03-syntax.md#current-d184)
+[D184](decisions/03-syntax.md#current-d184) (declarations and binding modes)
 
 Under D518, module-level `mut` requires an initializer and main-thread or thread-local storage.
 
