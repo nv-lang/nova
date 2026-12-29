@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_UNCLOSED_FIELD_ITERATION
+module neg.d525_field_iteration_unclosed
+
+type Source value { x int }
+
+type Projected value {
+    for field in Source {
+        field
+        // nova:expect E_UNCLOSED_FIELD_ITERATION -- EOF arrives before the closing brace of the D525 projection block
