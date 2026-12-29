@@ -10,12 +10,13 @@
 module app
 
 import ../domain.{Source}
+import ../../test_support.{real_test_time}
 import std.net.{mock_net}
 
 // ── live health: mock_net exercises the SAME fan-out/cancel shape ──────────
 
 test "aggregate_live_health: mock_net — fans out across all live hosts, settles" {
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = null_emit() {
             ro report = aggregate_live_health(5.to_seconds())
             assert(report.results.len() == health_live_hosts().len())
@@ -29,7 +30,7 @@ test "aggregate_live_health: mock_net — fans out across all live hosts, settle
 }
 
 test "aggregate_live_health: mock_net — a tiny budget cancels every lane" {
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = null_emit() {
             // 0ns budget: every lane's deadline has already elapsed at spawn.
             ro report = aggregate_live_health(0.to_millis())
@@ -42,7 +43,7 @@ test "aggregate_live_health: mock_net — a tiny budget cancels every lane" {
 // ── live weather: diamond resolved — real TLS path, offline-safe shape ─────
 
 test "aggregate_live_weather: mock_net — lanes settle; blocker hint is gone (diamond resolved)" {
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = null_emit() {
             ro report = aggregate_live_weather(5.to_seconds())
             assert(report.results.len() == weather_live_cities().len())

@@ -10,6 +10,8 @@
 module app
 
 import ../domain.{Source, TaskResult, TaskStatus, Report}
+import ../../test_support.{real_test_time}
+import std.io.{real_io}
 import std.net.{mock_net}
 import std.runtime.fibers
 
@@ -37,7 +39,7 @@ fn status_of(results []TaskResult, id str) -> TaskStatus {
 // ── POS: mixed outcomes settle correctly ───────────────────────────────────
 
 test "aggregate: done/failed/cancelled settle correctly on a mixed fan-out" {
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net(), Io = real_io() {
         with Emit = null_emit() {
             ro report = aggregate(tiny_sources(), 120.to_millis())
             println("DEBUG len=${report.results.len()} done=${report.done} failed=${report.failed} cancelled=${report.cancelled} wall_ms=${report.wall_ms} seq_ms=${report.sequential_ms}")
@@ -72,7 +74,7 @@ test "aggregate: done/failed/cancelled settle correctly on a mixed fan-out" {
 // ── POS: fan-out is actually concurrent (wall << sequential) ──────────────
 
 test "aggregate: wall time beats sequential sum (speedup > 1)" {
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = null_emit() {
             ro report = aggregate(tiny_sources(), 120.to_millis())
             // sequential_ms sums every lane's OWN elapsed time (~15+30+120+10ish);
@@ -85,7 +87,7 @@ test "aggregate: wall time beats sequential sum (speedup > 1)" {
 // ── POS: the SAME code serves a different source list (Weather ↔ Health) ──
 
 test "aggregate: same code, two source lists (handler/source swap only)" {
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = null_emit() {
             ro a = aggregate(tiny_sources(), 120.to_millis())
             ro b = aggregate([Source.new("only-one", "", 1, 15, false)], 120.to_millis())
@@ -102,7 +104,7 @@ test "aggregate: same code, two source lists (handler/source swap only)" {
 //    the budget, well under 300ms.
 
 test "aggregate: source past deadline is cancelled early — wall_ms bounded by budget, not by source latency" {
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = null_emit() {
             ro srcs []Source = [Source.new("slow", "", 1, 300, false)]
             ro report = aggregate(srcs, 40.to_millis())
@@ -119,7 +121,7 @@ test "aggregate: source past deadline is cancelled early — wall_ms bounded by 
 // ── NEG: an upstream failure surfaces as Failed, does not crash the run ───
 
 test "aggregate: upstream failure surfaces as Failed, run completes" {
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = null_emit() {
             ro srcs []Source = [Source.new("bad", "", 1, 10, true)]
             ro report = aggregate(srcs, 200.to_millis())
@@ -133,7 +135,7 @@ test "aggregate: upstream failure surfaces as Failed, run completes" {
 // ── EDGE: every source overruns the budget → all cancelled ────────────────
 
 test "aggregate: all sources over budget -> all cancelled" {
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = null_emit() {
             ro srcs []Source = [
                 Source.new("a", "", 1, 300, false),
@@ -151,7 +153,7 @@ test "aggregate: all sources over budget -> all cancelled" {
 // ── EDGE: empty source list → empty report, no panic ───────────────────────
 
 test "aggregate: empty source list -> empty report, no panic" {
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = null_emit() {
             ro srcs []Source = []
             ro report = aggregate(srcs, 100.to_millis())
@@ -167,7 +169,7 @@ test "aggregate: empty source list -> empty report, no panic" {
 
 test "aggregate: 0 fiber-slot leak after cascading cancellation" {
     if fibers.slot_count() != 0 {
-        with Net = mock_net() {
+        with Time = real_test_time(), Net = mock_net() {
             with Emit = null_emit() {
                 ro before = fibers.slots_active()
                 ro _ = aggregate(tiny_sources(), 120.to_millis())
@@ -192,7 +194,7 @@ test "aggregate: 0 fiber-slot leak after cascading cancellation" {
 
 test "aggregate: Emit fires lane_started exactly once per source" {
     ro { tx, rx } = Channel[int].new(16)
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = effect Emit {
             lane_started(_id str, _idx int) -> () { ro _ = tx.try_send(1) }
             lane_done(_id str, _elapsed_ms int) -> () {}
@@ -219,7 +221,7 @@ test "aggregate: Emit fires lane_started exactly once per source" {
 
 test "aggregate: Emit lane outcomes tally exactly like the settled Report" {
     ro { tx, rx } = Channel[int].new(16)
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = effect Emit {
             lane_started(_id str, _idx int) -> () {}
             lane_done(_id str, _elapsed_ms int) -> () { ro _ = tx.try_send(1) }   // done
@@ -256,7 +258,7 @@ test "aggregate: Emit lane outcomes tally exactly like the settled Report" {
 
 test "aggregate: Emit swarm_done matches the returned Report, fires once" {
     ro { tx, rx } = Channel[int].new(6)
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = effect Emit {
             lane_started(_id str, _idx int) -> () {}
             lane_done(_id str, _elapsed_ms int) -> () {}
@@ -289,7 +291,7 @@ test "aggregate: Emit swarm_done matches the returned Report, fires once" {
 
 test "aggregate: source past deadline fires lane_cancelled, nothing else" {
     ro { tx, rx } = Channel[int].new(4)
-    with Net = mock_net() {
+    with Time = real_test_time(), Net = mock_net() {
         with Emit = effect Emit {
             lane_started(_id str, _idx int) -> () {}
             lane_done(_id str, _elapsed_ms int) -> () { ro _ = tx.try_send(1) }   // done

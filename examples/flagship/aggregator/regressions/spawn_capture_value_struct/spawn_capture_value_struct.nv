@@ -6,6 +6,7 @@
 module regressions.spawn_capture_value_struct
 import std.runtime.sync.{AtomicBool}
 
+import ../../test_support.{real_test_time}
 import std.time.duration
 
 type PSource { id str, host str, latency_ms int, port int, flag bool }
@@ -32,6 +33,8 @@ fn guarded(source PSource) Time -> int {
 }
 
 test "M-flagship multi-field value-struct param captured into spawn ctx compiles and runs" {
-    ro src = PSource { id: "a", host: "h1", latency_ms: 10, port: 80, flag: true }
-    assert(guarded(src) == 81)
+    with Time = real_test_time() {
+        ro src = PSource { id: "a", host: "h1", latency_ms: 10, port: 80, flag: true }
+        assert(guarded(src) == 81)
+    }
 }
