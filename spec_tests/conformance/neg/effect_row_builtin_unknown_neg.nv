@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_EFFECT_ROW_UNKNOWN_EFFECT
+module neg.effect_row_builtin_unknown_neg
+
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- D50/D172 removed the built-in effect
+fn removed() Blocking -> int => 0
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- ambient tracing is absent from written rows
+type Traced alias fn() Trace -> int

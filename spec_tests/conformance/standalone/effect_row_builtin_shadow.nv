@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.effect_row_builtin_shadow
+
+type Blocking effect { fn run() -> int }
+type Trace effect { fn span() -> int }
+type Ask effect { fn read() -> int }
+type Alloc[A, B] effect { fn alloc(a A, b B) -> int }
+
+fn custom() Blocking Trace Ask Alloc[int, str] -> int => 1
+
+fn main() -> () {}

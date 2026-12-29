@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.effect_row_builtin_canon
+
+fn standard() Io Net Db Fs Time Random Log Detach -> int => 1
+fn failable() Fail -> int => 2
+fn typed_failure() Fail[str] -> int => 3
+fn parameterized() Ask[str] Alloc[int] -> int => 4
+
+fn main() -> () {}

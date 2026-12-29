@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E7310
+module neg.effect_row_builtin_arity_neg
+
+type Hook[E effects] alias fn() E -> int
+fn receive[E effects](hook Hook[E]) -> () { ro _ = hook }
+
+// nova:expect E7310 -- Ask requires a context type
+fn missing_context() Ask -> int => 0
+// nova:expect E7310 -- Alloc requires a region type
+fn missing_region() Alloc -> int => 0
+// nova:expect E7310 -- nested function rows also validate Ask
+type ExtraContext alias fn() -> fn() Ask[int, str] -> int
+// nova:expect E7310 -- explicit row specialization also validates Alloc
+fn extra_region() -> () => receive[Alloc[int, str]](fn() -> int => 0)
