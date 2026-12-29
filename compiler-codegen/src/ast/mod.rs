@@ -3638,6 +3638,13 @@ pub struct RecordLitField {
 }
 
 impl RecordLitField {
+    pub fn initializer(&self) -> std::borrow::Cow<'_, Expr> {
+        match &self.value {
+            Some(value) => std::borrow::Cow::Borrowed(value),
+            None => std::borrow::Cow::Owned(self.shorthand_value()),
+        }
+    }
+
     /// The implicit binding read for D52's plain shorthand form.
     pub fn shorthand_value(&self) -> Expr {
         let mut value = Expr::new(ExprKind::Ident(self.name.clone()), self.span);

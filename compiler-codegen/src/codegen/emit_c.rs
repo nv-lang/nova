@@ -15020,8 +15020,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // by-value snapshot. `cap_name` here can never itself be
                 // var_boxed (only mutable vars are ever registered there),
                 // so the bare read is always the correct current value.
-                self.line(&format!("{ctx}->{field} = {cap};",
-                    ctx = ctx_var, field = field, cap = self.field_pun_c(cap_name))); // #1498: a by-ref param is read through its pointer
+                let local = Self::mangle_field_name(cap_name);
+                // #1498: a by-ref parameter is read through its pointer.
+                let value = if self.ref_params.contains_key(cap_name) {
+                    format!("(*{local})")
+                } else {
+                    local
+                };
+                self.line(&format!("{ctx_var}->{field} = {value};"));
             }
         }
         // Patch vtable at runtime — use mangled field name for overloaded ops
@@ -55483,36 +55489,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         field: &RecordLitField,
         field_ty: &str,
     ) -> Result<String, String> {
-        let punned;
-        let value = match &field.value {
-            Some(value) => value,
-            None => {
-                punned = field.shorthand_value();
-                &punned
-            }
-        };
-        let emitted = self.emit_record_field_value(value, field_ty)?;
+        let value = field.initializer();
+        let emitted = self.emit_record_field_value(&value, field_ty)?;
         if field_ty == "void*" {
-            let value_ty = self.infer_expr_c_type(value);
+            let value_ty = self.infer_expr_c_type(&value);
             Ok(self.box_value_as_void_ptr(&emitted, &value_ty))
         } else {
             Ok(emitted)
-        }
-    }
-
-    /// [M-172.14-methods-byref]: C-выражение для ПУННИНГА поля (`{ x }` ≡
-    /// `{ x: x }` без явного значения). Пуннинг эмитит имя поля НАПРЯМУЮ
-    /// строкой, минуя `emit_expr` — поэтому auto-deref by-ref параметра
-    /// (`ref_params`: `x` → `(*x)`) там не срабатывал. Если пуннящееся имя —
-    /// by-ref параметр (Ф.1 free-fn ИЛИ метод), деref обязателен (поле хранит
-    /// значение `T`, параметр — указатель `T*`). Byte-identical для всех
-    /// не-ref-param имён (ref_params до этой волны методов не касался
-    /// пуннинга — free-fn мог, но без наблюдаемого дефекта на корпусе).
-    fn field_pun_c(&self, name: &str) -> String {
-        if self.ref_params.contains_key(name) {
-            format!("(*{})", Self::mangle_field_name(name))
-        } else {
-            Self::mangle_field_name(name)
         }
     }
 
@@ -56163,11 +56146,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let mut field_vals: Vec<(String, String)> = Vec::new();
                 for f in fields {
                     if !f.is_spread {
-                        let val = if let Some(v) = &f.value {
-                            self.emit_named_sum_payload_argument(v, &sum_type_name, &order_key, &f.name)?
-                        } else {
-                            self.field_pun_c(&f.name)
-                        };
+                        let value = f.initializer();
+                        let val = self.emit_named_sum_payload_argument(
+                            &value, &sum_type_name, &order_key, &f.name,
+                        )?;
                         field_vals.push((f.name.clone(), val));
                     }
                 }
@@ -56201,12 +56183,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let mut ptr_val = String::from("NULL");
                 let mut len_val = String::from("0");
                 for f in fields {
-                    let v = if let Some(e) = &f.value {
-                        self.emit_expr(e)?
-                    } else {
-                        // Shorthand `str { ptr, len }` — field name is the var.
-                        f.name.clone()
-                    };
+                    let v = self.emit_expr(&f.initializer())?;
                     match f.name.as_str() {
                         "ptr" => ptr_val = v,
                         "len" => len_val = v,
@@ -56422,15 +56399,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.var_types.insert(tmp.clone(), struct_ty);
             for f in fields {
                 if !f.is_spread {
-                    let punned;
-                    let value = match &f.value {
-                        Some(value) => value,
-                        None => {
-                            punned = f.shorthand_value();
-                            &punned
-                        }
-                    };
-                    let val = self.emit_expr(value)?;
+                    let val = self.emit_expr(&f.initializer())?;
                     self.line(&format!("{tmp}{access}{name} = {val};",
                         name = Self::mangle_field_name(&f.name)));
                 }

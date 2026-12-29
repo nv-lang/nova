@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR избыточная форма поля
+
+module neg.neg_d52_sum_shorthand_redundant
+
+type Wrapped enum Empty | Item { apply fn(int) -> int }
+
+fn apply(n int) -> int => n + 1
+
+fn main() {
+    ro wrapped = Wrapped.Item { apply: apply }
+}
