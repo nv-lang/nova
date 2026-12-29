@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CODEGEN_TYPE_UNKNOWN
+module neg.p2078_codegen_unknown_overload
+
+fn pick(a f64, b f64, c f64) -> f64 => a * b + c
+fn pick(a f32, b f32, c f32) -> f32 => a * b + c
+
+fn main() -> () {
+    ro a f64 = 2220.0
+    ro b f64 = 1e-6
+    ro c f64 = 1.0
+    // nova:expect E_CODEGEN_TYPE_UNKNOWN -- lowering has no checked target and cannot pick a result type by the shared overload name
+    ro _result = pick(a, b, c)
+}

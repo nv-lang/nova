@@ -5677,24 +5677,22 @@ fn cmd_build_oracle(
                 emitter.set_proven_const_values(&build_env.proven_const_values);
                 // Plan 196.5 subst channel -- same omission, same fix.
                 emitter.set_node_substs(&build_env.node_substs);
-                // Окно p401b-p67-class: same per-unit panic net test_runner.rs
-                // uses for `nova test` batches (`catch_unit_panic`) — a
-                // codegen internal-error panic (`[P67-LEGACY]` and any
-                // other) becomes an ordinary `Err(String)`, reported through
-                // the SAME `anyhow!("codegen error: ...")` path as a real
-                // compile error instead of the panic hook's "internal error
-                // / please report a bug" + exit(101).
+                // Keep unexpected unwinds separate from structured emission errors.
                 nova_codegen::test_runner::catch_unit_panic(std::panic::AssertUnwindSafe(|| {
-                    if per_module {
+                    Ok(if per_module {
                         let cu_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("cu");
                         emitter.emit_program_modules(&module, cu_name)
                             .map(|(output, warnings)| (BuildEmission::Modules(output), warnings))
                     } else {
-                        emitter.emit_module(&module)
+                        emitter.emit_module_diagnostic(&module)
                             .map(|(output, warnings)| (BuildEmission::Single(output), warnings))
-                    }
+                    })
                 }))
-                    .map_err(|e| anyhow!("codegen error: {:#}", e))?
+                    .map_err(|panic| anyhow!("codegen error: {panic}"))?
+                    .map_err(|error| {
+                        let source_map = build_source_map(&module, &src, &path);
+                        anyhow!("{}", error.render_with_map(&source_map))
+                    })?
             };
             for w in &warnings {
                 eprintln!("{}", w);
