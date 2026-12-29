@@ -121,7 +121,7 @@ pub(crate) fn lower(module: &mut Module) -> Result<bool, Vec<Diagnostic>> {
     // Resolve names before expansion drops zero-trip bodies or replaces
     // calls with private specializations.
     let mut names = Vec::new();
-    NameResCtx::build(module).check_module(module, &mut names);
+    NameResCtx::build(module).resolve_module_names(module, &mut names);
     if !names.is_empty() {
         return Err(names);
     }
@@ -149,7 +149,7 @@ pub(crate) fn lower(module: &mut Module) -> Result<bool, Vec<Diagnostic>> {
     ctx.record_expr_types = true;
     // This probe provides source types and access context. The unexpanded
     // loop is not executable yet; final checking runs on the expanded unit.
-    ctx.check_module(&snapshot, &mut Vec::new());
+    ctx.walk_module_types(&snapshot, &mut Vec::new());
     let mut pass = Traversal {
         ctx: &ctx,
         vars: HashMap::new(),

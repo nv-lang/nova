@@ -1,7 +1,7 @@
 //! D96 as amended (2026-12-24): the doc-comment blocks of one declaration's
 //! prefix are one text, in the order of the source, whatever blank lines and
 //! directives stand between them. The fixture `d96_doc_after_attrs.nv` only
-//! compiles; the texts are checked here, in the JSON of `nova doc`.
+//! compiles; the texts are checked here in the documentation tree used by `nova doc`.
 
 use std::path::PathBuf;
 
@@ -28,7 +28,6 @@ fn documented() -> Vec<(String, Option<String>, Option<String>)> {
     let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
     let mut module = nova_codegen::parser::parse(&src)
         .unwrap_or_else(|d| panic!("parse {}: {}", path.display(), d.message));
-    let _ = nova_codegen::types::check_module(&module);
     nova_codegen::types::infer_effects(&mut module);
     let mut tree = nova_codegen::doc::build(&module);
     nova_codegen::doc::strip_private(&mut tree);
