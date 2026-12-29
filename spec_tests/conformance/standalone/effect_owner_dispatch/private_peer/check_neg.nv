@@ -2,5 +2,5 @@
 // EXPECT_COMPILE_ERROR E_EFFECT_ROW_UNKNOWN_EFFECT
 module effect_owner_dispatch.private_peer
 
-// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT
+// nova:expect E_EFFECT_ROW_UNKNOWN_EFFECT -- A file-private effect is invisible in a peer file.
 fn illegal() HiddenDispatch -> int => 0
