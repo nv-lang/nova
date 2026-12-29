@@ -1,4 +1,4 @@
-﻿//! Recursive-descent parser для Nova.
+//! Recursive-descent parser для Nova.
 //!
 //! Один большой модуль: `Parser` — состояние с указателем на токены,
 //! методы для каждого нетерминала. Никаких внешних парсер-комбинаторов:
@@ -5977,33 +5977,56 @@ impl Parser {
             TokenKind::KwAlias => {
                 self.bump();
                 let ty = self.parse_type()?;
-                // D448: the effect row of a function alias can introduce
-                // its own effect parameters in source order.
-                if let TypeRef::Func { effects, .. } = &ty {
-                    for effect in effects {
-                        let TypeRef::Named { path, generics: args, span } = effect else {
-                            continue;
-                        };
-                        let [effect_name] = path.as_slice() else { continue; };
-                        if !args.is_empty()
-                            || effect_name.len() != 1
-                            || !effect_name.as_bytes()[0].is_ascii_uppercase()
-                            || generics.iter().any(|param| param.name == *effect_name)
-                        {
-                            continue;
+                // D448 binds free row letters throughout the alias, in written
+                // order. Protocol methods have their own binding scope.
+                fn bind_alias_rows(ty: &TypeRef, generics: &mut Vec<GenericParam>) {
+                    match ty {
+                        TypeRef::Func { params, effects, return_type, .. } => {
+                            for param in params {
+                                bind_alias_rows(param, generics);
+                            }
+                            for effect in effects {
+                                let TypeRef::Named { path, generics: args, span } = effect else {
+                                    continue;
+                                };
+                                let [effect_name] = path.as_slice() else { continue; };
+                                if !args.is_empty()
+                                    || effect_name.len() != 1
+                                    || !effect_name.as_bytes()[0].is_ascii_uppercase()
+                                    || generics.iter().any(|param| param.name == *effect_name)
+                                {
+                                    continue;
+                                }
+                                generics.push(GenericParam {
+                                    origin: crate::ast::GenericOrigin::List,
+                                    name: effect_name.clone(),
+                                    bounds: Vec::new(),
+                                    bound_type_parameters: Vec::new(),
+                                    default: None,
+                                    consume_bound: false,
+                                    span: *span,
+                                    effects_bound: true,
+                                    forbid: Vec::new(),
+                                });
+                            }
+                            if let Some(result) = return_type {
+                                bind_alias_rows(result, generics);
+                            }
                         }
-                        generics.push(GenericParam {
-                            origin: crate::ast::GenericOrigin::List,
-                            name: effect_name.clone(),
-                            bounds: Vec::new(),
-                            bound_type_parameters: Vec::new(),
-                            default: None,
-                            consume_bound: false,
-                            span: *span,
-                            effects_bound: true,
-                            forbid: Vec::new(),
-                        });
+                        TypeRef::Named { generics: args, .. } | TypeRef::Tuple(args, _) => {
+                            for arg in args {
+                                bind_alias_rows(arg, generics);
+                            }
+                        }
+                        TypeRef::Array(inner, _) | TypeRef::FixedArray(_, inner, _)
+                        | TypeRef::Readonly(inner, _) | TypeRef::Mut(inner, _)
+                        | TypeRef::Uninit(inner, _) | TypeRef::Pointer(inner, _)
+                        | TypeRef::Ref(inner, _) => bind_alias_rows(inner, generics),
+                        TypeRef::Protocol { .. } | TypeRef::Unit(_) => {}
                     }
+                }
+                bind_alias_rows(&ty, &mut generics);
+                if matches!(&ty, TypeRef::Func { .. }) {
                     if name == "gen" && !generics.is_empty() {
                         return Err(Diagnostic::new(
                             "[E_GEN_TYPE_NAME] `gen[...]` declares a generic parameter. Rename this type or alias and its uses to `Gen` (D30)", name_span));

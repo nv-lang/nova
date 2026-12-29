@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 42
+module standalone.d448_alias_nested_free_row
+
+type Factory alias fn() -> fn() E -> int
+type Adapter alias fn(fn() A -> int) B -> fn() A -> int
+
+fn answer() Io -> int => 42
+fn make() -> fn() Io -> int => answer
+fn adapt(f fn() Io -> int) Time -> fn() Io -> int => answer
+
+fn main() Io Time {
+    ro factory Factory[Io] = make
+    ro adapter Adapter[Io, Time] = adapt
+    ro get = adapter(factory())
+    println(get())
+}
