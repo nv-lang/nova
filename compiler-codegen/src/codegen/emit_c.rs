@@ -55475,6 +55475,31 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         result
     }
 
+    /// D52: a punned initializer is a read of the same-named binding.
+    /// Use the ordinary expression path so a free function becomes a closure
+    /// value and a local callable is read from its current storage.
+    fn emit_record_initializer(
+        &mut self,
+        field: &RecordLitField,
+        field_ty: &str,
+    ) -> Result<String, String> {
+        let punned;
+        let value = match &field.value {
+            Some(value) => value,
+            None => {
+                punned = field.shorthand_value();
+                &punned
+            }
+        };
+        let emitted = self.emit_record_field_value(value, field_ty)?;
+        if field_ty == "void*" {
+            let value_ty = self.infer_expr_c_type(value);
+            Ok(self.box_value_as_void_ptr(&emitted, &value_ty))
+        } else {
+            Ok(emitted)
+        }
+    }
+
     /// [M-172.14-methods-byref]: C-выражение для ПУННИНГА поля (`{ x }` ≡
     /// `{ x: x }` без явного значения). Пуннинг эмитит имя поля НАПРЯМУЮ
     /// строкой, минуя `emit_expr` — поэтому auto-deref by-ref параметра
@@ -56269,20 +56294,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     )
                                 })
                                 .unwrap_or_default();
-                            let val = if let Some(v) = &f.value {
-                                self.emit_record_field_value(v, &field_ty)?
-                            } else {
-                                self.field_pun_c(&f.name)
-                            };
-                            if field_ty == "void*" {
-                                let val_ty = if let Some(v) = &f.value { self.infer_expr_c_type(v) } else { "nova_int".into() };
-                                let boxed = self.box_value_as_void_ptr(&val, &val_ty);
-                                let mfn = Self::mangle_field_name(&f.name);
-                                self.line(&format!("{}->{} = {};", tmp, mfn, boxed));
-                            } else {
-                                let mfn = Self::mangle_field_name(&f.name);
-                                self.line(&format!("{}->{} = {};", tmp, mfn, val));
-                            }
+                            let val = self.emit_record_initializer(f, &field_ty)?;
+                            let mfn = Self::mangle_field_name(&f.name);
+                            self.line(&format!("{}->{} = {};", tmp, mfn, val));
                         }
                     }
                     self.var_types.insert(tmp.clone(), format!("{}*", vr_struct_c));
@@ -56312,20 +56326,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                     )
                                 })
                                 .unwrap_or_default();
-                            let val = if let Some(v) = &f.value {
-                                self.emit_record_field_value(v, &field_ty)?
-                            } else {
-                                self.field_pun_c(&f.name)
-                            };
-                            if field_ty == "void*" {
-                                let val_ty = if let Some(v) = &f.value { self.infer_expr_c_type(v) } else { "nova_int".into() };
-                                let boxed = self.box_value_as_void_ptr(&val, &val_ty);
-                                let mfn = Self::mangle_field_name(&f.name);
-                                self.line(&format!("{}.{} = {};", tmp, mfn, boxed));
-                            } else {
-                                let mfn = Self::mangle_field_name(&f.name);
-                                self.line(&format!("{}.{} = {};", tmp, mfn, val));
-                            }
+                            let val = self.emit_record_initializer(f, &field_ty)?;
+                            let mfn = Self::mangle_field_name(&f.name);
+                            self.line(&format!("{}.{} = {};", tmp, mfn, val));
                         }
                     }
                     self.var_types.insert(tmp.clone(), vr_struct_c.clone());
@@ -56344,21 +56347,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         // Compute field_ty before emitting value so array literals get the hint.
                         let field_ty = self.record_schemas.get(&struct_name)
                             .and_then(|s| s.get(&f.name)).cloned().unwrap_or_default();
-                        let val = if let Some(v) = &f.value {
-                            self.emit_record_field_value(v, &field_ty)?
-                        } else {
-                            self.field_pun_c(&f.name) // field punning
-                        };
-                        // Check if the field is void* in schema (generic type erasure) — need to box the value
-                        if field_ty == "void*" {
-                            let val_ty = if let Some(v) = &f.value { self.infer_expr_c_type(v) } else { "nova_int".into() };
-                            let boxed = self.box_value_as_void_ptr(&val, &val_ty);
-                            let mfn = Self::mangle_field_name(&f.name);
-                            self.line(&format!("{}->{} = {};", tmp, mfn, boxed));
-                        } else {
-                            let mfn = Self::mangle_field_name(&f.name);
-                            self.line(&format!("{}->{} = {};", tmp, mfn, val));
-                        }
+                        let val = self.emit_record_initializer(f, &field_ty)?;
+                        let mfn = Self::mangle_field_name(&f.name);
+                        self.line(&format!("{}->{} = {};", tmp, mfn, val));
                     }
                 }
                 self.var_types.insert(tmp.clone(), format!("Nova_{}*", struct_name));
@@ -56396,22 +56387,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Compute field_ty first so array literals get the correct element type hint.
                 let field_ty = self.record_schemas.get(&struct_name)
                     .and_then(|s| s.get(&f.name)).cloned().unwrap_or_default();
-                let val = if let Some(v) = &f.value {
-                    self.emit_record_field_value(v, &field_ty)?
-                } else {
-                    self.field_pun_c(&f.name)
-                };
-                if field_ty == "void*" {
-                    let val_ty = if let Some(v) = &f.value {
-                        self.infer_expr_c_type(v)
-                    } else { "nova_int".into() };
-                    let boxed = self.box_value_as_void_ptr(&val, &val_ty);
-                    let mfn = Self::mangle_field_name(&f.name);
-                    self.line(&format!("{}{}{} = {};", tmp, access, mfn, boxed));
-                } else {
-                    let mfn = Self::mangle_field_name(&f.name);
-                    self.line(&format!("{}{}{} = {};", tmp, access, mfn, val));
-                }
+                let val = self.emit_record_initializer(f, &field_ty)?;
+                let mfn = Self::mangle_field_name(&f.name);
+                self.line(&format!("{}{}{} = {};", tmp, access, mfn, val));
             }
             if is_value_rec {
                 self.var_types.insert(tmp.clone(), format!("NovaValue_{}", struct_name));
@@ -56444,13 +56422,17 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.var_types.insert(tmp.clone(), struct_ty);
             for f in fields {
                 if !f.is_spread {
-                    let val = if let Some(v) = &f.value {
-                        self.emit_expr(v)?
-                    } else {
-                        self.field_pun_c(&f.name) // #1498: a pun reads the local through the door
+                    let punned;
+                    let value = match &f.value {
+                        Some(value) => value,
+                        None => {
+                            punned = f.shorthand_value();
+                            &punned
+                        }
                     };
+                    let val = self.emit_expr(value)?;
                     self.line(&format!("{tmp}{access}{name} = {val};",
-                        tmp = tmp, name = Self::mangle_field_name(&f.name), val = val));
+                        name = Self::mangle_field_name(&f.name)));
                 }
             }
         } else if self.current_fn_return_ty.as_deref()
@@ -56471,21 +56453,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if f.is_spread { continue; }
                 let field_ty = self.record_schemas.get(&struct_name)
                     .and_then(|s| s.get(&f.name)).cloned().unwrap_or_default();
-                let val = if let Some(v) = &f.value {
-                    self.emit_record_field_value(v, &field_ty)?
-                } else {
-                    f.name.clone()
-                };
+                let val = self.emit_record_initializer(f, &field_ty)?;
                 let mfn = Self::mangle_field_name(&f.name);
-                if field_ty == "void*" {
-                    let val_ty = if let Some(v) = &f.value {
-                        self.infer_expr_c_type(v)
-                    } else { "nova_int".into() };
-                    let boxed = self.box_value_as_void_ptr(&val, &val_ty);
-                    self.line(&format!("{}.{} = {};", tmp, mfn, boxed));
-                } else {
-                    self.line(&format!("{}.{} = {};", tmp, mfn, val));
-                }
+                self.line(&format!("{}.{} = {};", tmp, mfn, val));
             }
             self.var_types.insert(tmp.clone(), struct_c_name);
         } else {
@@ -56513,21 +56483,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // `ErrSource.Net(NetError)` vs `TlsError.Net(NetError)`).
                     let field_ty = self.record_schemas.get(&struct_name)
                         .and_then(|s| s.get(&f.name)).cloned().unwrap_or_default();
-                    let val = if let Some(v) = &f.value {
-                        self.emit_record_field_value(v, &field_ty)?
-                    } else {
-                        f.name.clone()
-                    };
+                    let val = self.emit_record_initializer(f, &field_ty)?;
                     let mfn = Self::mangle_field_name(&f.name);
-                    if field_ty == "void*" {
-                        let val_ty = if let Some(v) = &f.value {
-                            self.infer_expr_c_type(v)
-                        } else { "nova_int".into() };
-                        let boxed = self.box_value_as_void_ptr(&val, &val_ty);
-                        self.line(&format!("{}->{} = {};", tmp, mfn, boxed));
-                    } else {
-                        self.line(&format!("{}->{} = {};", tmp, mfn, val));
-                    }
+                    self.line(&format!("{}->{} = {};", tmp, mfn, val));
                 }
                 self.var_types.insert(tmp.clone(), format!("{}*", struct_c_name));
             } else {

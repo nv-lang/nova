@@ -931,6 +931,7 @@ impl EmbedCtx {
                     name: "path".to_string(),
                     value: Some(Expr::new(ExprKind::StrLit(path), span)),
                     is_spread: false,
+                    shorthand_id: Default::default(),
                     at_shorthand: false,
                     span,
                 };
@@ -938,6 +939,7 @@ impl EmbedCtx {
                     name: "data".to_string(),
                     value: Some(Expr::new(ExprKind::HexBlobLit(bytes), span)),
                     is_spread: false,
+                    shorthand_id: Default::default(),
                     at_shorthand: false,
                     span,
                 };

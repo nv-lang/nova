@@ -11722,7 +11722,7 @@ impl Parser {
                     fields: vec![RecordLitField {
                         name: "text".into(),
                         value: Some(Expr::new(ExprKind::StrLit(text), start)),
-                        is_spread: false, at_shorthand: false, span: start,
+                        is_spread: false, shorthand_id: Default::default(), at_shorthand: false, span: start,
                     }],
                     inferred_map_v: None, inferred_target_type: None,
                 }, start))
@@ -12852,6 +12852,7 @@ impl Parser {
                     name: String::new(),
                     value: Some(v.clone()),
                     is_spread: true,
+                    shorthand_id: Default::default(),
                     at_shorthand: false,
                     span: v.span,
                 });
@@ -12871,6 +12872,7 @@ impl Parser {
                         name,
                         value: Some(value),
                         is_spread: false,
+                        shorthand_id: Default::default(),
                         at_shorthand: true,
                         span: at_span.merge(name_span),
                     });
@@ -12883,6 +12885,7 @@ impl Parser {
                             name,
                             value: Some(v),
                             is_spread: false,
+                            shorthand_id: Default::default(),
                             at_shorthand: false,
                             span,
                         });
@@ -12892,6 +12895,7 @@ impl Parser {
                             name,
                             value: None,
                             is_spread: false,
+                            shorthand_id: Default::default(),
                             at_shorthand: false,
                             span: name_span,
                         });

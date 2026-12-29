@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 42
+
+module standalone.pos_d52_callable_shorthand_effect
+
+type Db effect { fn load() -> int }
+type Input[E effects] value { ro read fn() E -> int }
+
+fn read() Db -> int => Db.load()
+
+fn main() Io {
+    ro input Input[Db] = { read }
+    with Db = effect Db { load() -> int => 42 } {
+        println(input.read())
+    }
+}

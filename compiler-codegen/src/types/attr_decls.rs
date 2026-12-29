@@ -326,7 +326,7 @@ impl<'a> TypeCheckCtx<'a> {
             };
             RecordLitField {
                 name: name.clone(), span: value.span, value: Some(expr),
-                is_spread: false, at_shorthand: false,
+                is_spread: false, shorthand_id: Default::default(), at_shorthand: false,
             }
         }).collect();
         Expr::new(ExprKind::RecordLit {

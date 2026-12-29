@@ -701,6 +701,8 @@ impl Numberer<'_> {
                 for f in fields.iter_mut() {
                     if let Some(v) = &mut f.value {
                         self.expr(v);
+                    } else if !self.visit_only && (!self.only_unset || !f.shorthand_id.is_set()) {
+                        f.shorthand_id = self.fresh_id();
                     }
                 }
                 if let Some(extra) = self.record_defaults.and_then(|d| d.get(&e.id)).cloned() {

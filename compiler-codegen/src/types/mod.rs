@@ -1148,8 +1148,8 @@ pub struct ModuleEnv {
     /// D512 as amended by D521: the empty-brace candidates the type check
     /// resolved to a record literal, by expression id.
     pub empty_record_lits: HashMap<crate::ast::ExprId, Vec<String>>,
-    /// #2326/#2327: D52 shorthand has no ExprId, and a named literal has no
-    /// fixed source type. Preserve the selected constructor at the name's
+    /// #2326/#2327: sum wrapping may materialize a shorthand identifier
+    /// during the rewrite. Preserve the selected constructor at the name's
     /// use span (including file ID), never at its declaration.
     sum_name_wraps: HashMap<Span, SumNameWrap>,
     /// D496: definite slots whose expected type is only available to the checker
@@ -16955,6 +16955,8 @@ impl<'a> TypeCheckCtx<'a> {
                                 self.materialize_coerce(v, &field_ty, gs, scope);
                             }
                         }
+                    } else if f.shorthand_id.is_set() {
+                        self.record_fn_value_callee(&f.shorthand_value(), scope);
                     }
                 }
                 // #1448/#1096: every field against its declared type, and completeness where

@@ -738,6 +738,7 @@ impl<'a> TypeCheckCtx<'a> {
                 name: decl.name.clone(),
                 value: Some((**value).clone()),
                 is_spread: false,
+                shorthand_id: Default::default(),
                 at_shorthand: false,
                 span: lit_span,
             });
@@ -773,6 +774,7 @@ impl<'a> TypeCheckCtx<'a> {
                     name: field.name.clone(),
                     value: Some((**value).clone()),
                     is_spread: false,
+                    shorthand_id: Default::default(),
                     at_shorthand: false,
                     span: field.span,
                 });
