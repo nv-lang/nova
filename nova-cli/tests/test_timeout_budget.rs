@@ -58,10 +58,9 @@ impl Drop for Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
-        let dir =
-            Self(std::env::temp_dir().join(format!("nova-timeout-budget-{}", std::process::id())));
-        fs::create_dir(&dir.0).unwrap();
+    fn new(path: PathBuf) -> Self {
+        fs::create_dir(&path).unwrap();
+        let dir = Self(path);
         let clang = dir.0.join("clang");
         fs::write(&clang, CLANG).unwrap();
         fs::set_permissions(clang, fs::Permissions::from_mode(0o755)).unwrap();
@@ -122,8 +121,26 @@ impl Report {
 }
 
 #[test]
+fn existing_fixture_directory_is_preserved() {
+    let path = std::env::temp_dir().join(format!(
+        "nova-timeout-budget-collision-{}",
+        std::process::id()
+    ));
+    fs::create_dir(&path).unwrap();
+    let owner = Fixture(path);
+    let sentinel = owner.0.join("sentinel");
+    fs::write(&sentinel, "existing data").unwrap();
+
+    let result = std::panic::catch_unwind(|| Fixture::new(owner.0.clone()));
+
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(sentinel).unwrap(), "existing data");
+}
+
+#[test]
 fn separates_native_and_executable_timeouts() {
-    let fixture = Fixture::new();
+    let path = std::env::temp_dir().join(format!("nova-timeout-budget-{}", std::process::id()));
+    let fixture = Fixture::new(path);
     let short = "// EXPECT_TIMEOUT_MS 250";
     let long = "// EXPECT_TIMEOUT_MS 8000";
 
