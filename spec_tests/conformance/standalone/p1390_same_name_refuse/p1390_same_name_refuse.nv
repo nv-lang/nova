@@ -1,3 +1,4 @@
+// no-marker: The test blocks check with-body overload selection, the selected result type, and continued access to the aliased overload.
 // #1390 and #2668: the local at the tail of a with block gives the
 // overloaded call its argument type. The other module's alias stays visible.
 module standalone.p1390_same_name_refuse

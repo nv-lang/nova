@@ -1,3 +1,4 @@
+// no-marker: The test block checks that add2(2, 3) returns 5 with the declared proof budget.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // D524 section 3: `#proof_budget` takes its named arguments through a colon.
 #proof_budget(timeout_ms: 5000, vc_count_max: 100)

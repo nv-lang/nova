@@ -1,3 +1,4 @@
+// no-marker: Test blocks check only the resolved declaration determines the ownership obligation.
 module d180_type_identity.ordinary_test
 
 import ./wire.{make_wire}

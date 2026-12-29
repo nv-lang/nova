@@ -1,3 +1,4 @@
+// no-marker: Test blocks check a bare effect-only value receiver returns the empty-row value.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Registry 221.1 No. 2704.
 module standalone.empty_effect_value_receiver_pos

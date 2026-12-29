@@ -1,3 +1,4 @@
+// no-marker: Test blocks check test root permits direct and transitive Detach; a handler supplies Time alongside the test root Detach permission.
 module standalone.detach_permission_test
 
 import std.runtime.sync.{AtomicInt, CountDownLatch}

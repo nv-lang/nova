@@ -1,3 +1,4 @@
+// no-marker: Test blocks check concrete mutation across a bounded static call; the protocol chooses the mutable overload on the concrete receiver.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module standalone.d488_bound_static_inout
 

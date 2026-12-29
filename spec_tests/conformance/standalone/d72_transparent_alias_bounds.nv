@@ -1,3 +1,4 @@
+// no-marker: Test blocks check transparent aliases in protocol operands and method signatures.
 module standalone.d72_transparent_alias_bounds
 
 type Text alias str

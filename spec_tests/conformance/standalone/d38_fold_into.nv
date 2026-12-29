@@ -1,3 +1,4 @@
+// no-marker: Test blocks check all collection forms update the same caller accumulator in order; a dictionary accumulator retains its identity; a linear builder remains usable after borrowed updates.
 module standalone.d38_fold_into
 import std.collections.vec_seq
 import std.collections.vec_lazy

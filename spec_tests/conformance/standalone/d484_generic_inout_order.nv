@@ -1,3 +1,4 @@
+// no-marker: Test blocks check inferred and explicit mut arguments retain the caller's slot; capture the original field between earlier and later arguments; a statement-form operand cannot redirect an earlier in-out address.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module standalone.d484_generic_inout_order
 

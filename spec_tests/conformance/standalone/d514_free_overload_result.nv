@@ -1,3 +1,4 @@
+// no-marker: Test blocks check argument selection supplies the result of a protocol-bounded overload.
 module standalone.d514_free_overload_result
 
 type Projection[T] protocol { @project() -> T }

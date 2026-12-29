@@ -1,3 +1,4 @@
+// no-marker: Test blocks check sequence fold grows the caller's array in input order; lazy fold grows the caller's array in input order; iterator fold grows the caller's array in input order.
 module standalone.d38_fold_into_array_acc
 import std.collections.vec_seq
 import std.collections.vec_lazy

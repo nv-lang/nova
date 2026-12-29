@@ -1,3 +1,4 @@
+// no-marker: Test blocks check effect-only callable newtypes keep closure values across erased methods.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Registry 221.1 No. 2706.
 module standalone.row_only_fn_newtype_receiver_pos

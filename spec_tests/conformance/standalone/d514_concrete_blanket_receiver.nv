@@ -1,3 +1,4 @@
+// no-marker: Test blocks check concrete and inferred protocol arguments on blanket receivers.
 module standalone.d514_concrete_blanket_receiver
 
 import std.collections.vec.{Vec}

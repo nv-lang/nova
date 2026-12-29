@@ -1,3 +1,4 @@
+// no-marker: Test blocks check D326 inline Option writes through mutable places; D326 a temporary heap handle still supplies a mutable object; D326 evaluates the operands once in order and writes to the original Option field; D326 a scalar Option uses the caller's slot.
 module standalone.d326_inline_option_places
 
 type Payload { value int }
