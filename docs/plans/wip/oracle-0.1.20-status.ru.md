@@ -886,3 +886,5 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 - [x] [SOCKS v0.2.0](https://github.com/nv-lang/nova-socks/tree/v0.2.0) на 51c99a36d1e8001ead2d626a360eb0ce68ec6f80. [CI](https://github.com/nv-lang/nova-socks/actions/runs/52458063354) прошёл, на Selectel strict 51/51 в каждом профиле. Объект тега 60ac8d32981cf5157752740c526192bded3945e4.
 - [x] Для обоих пакетов git ls-remote подтвердил совпадение main, объекта тега и его коммита на GitHub, GitVerse и SourceCraft.
 - [ ] Повторить CI по финальному тегу Oracle. Ветка ревью Polaris 902c357a импортирована с базой f6668805, diff --check прошёл. Сквозная проверка ждёт Compress и HTTP.
+- [x] Локальная приёмка Compress 0.4.0 на 0f1973d прошла. Тестовый шаг и strict check по 8/8, strict full по 13/13 в Dev и Release Full LTO. После ревью в 0d534cc исправлены обе инструкции и комментарий о пине Oracle. Исполняемые шаги остались прежними.
+- [ ] [Повтор CI Compress](https://github.com/nv-lang/nova-compress/actions/runs/52459636726) на 0d534cc. В изолированной копии HTTP подготовлены версия 0.5.0, диапазоны TLS 0.5 и Compress 0.4, CI на 7c33203f0. Генерация lock ждёт публикации Compress.
