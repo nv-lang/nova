@@ -1,6 +1,8 @@
 // EXPECT_COMPILE_ERROR [E_FIBER_UNSAFE_CALL]
 module p279_e6.plain_spawn
 
+type Job effect { fn job(n int) -> int }
+
 fn paint() MainThread -> () {}
 // nova:expect E_FIBER_UNSAFE_CALL -- owner must be proven
 fn main() Job -> () { supervised { spawn { paint() } } }
