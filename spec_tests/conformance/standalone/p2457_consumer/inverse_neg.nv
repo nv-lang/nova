@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_NOT_SATISFIED
+module p2457_consumer.inverse_neg
+
+import std.io
+import std.io.{IoError, Write as IoWrite}
+
+type Inner protocol { use io.Write }
+type Outer protocol { use Inner }
+
+type Sink { count int }
+fn Sink mut @write(bytes []u8) -> () {}
+fn Sink mut @flush() -> Result[(), IoError] => Ok(())
+
+fn full[S std.io.Write](mut s S) -> () {}
+fn qualified[S io.Write](mut s S) -> () {}
+fn selected[S IoWrite](mut s S) -> () {}
+fn nested[S Outer](mut s S) -> () {}
+fn prelude[S Write](mut s S) -> () {}
+
+fn inspect(mut s Sink) -> () {
+    prelude(s)
+    // nova:expect E_BOUND_NOT_SATISFIED -- use the fallible byte protocol
+    full(s)
+    // nova:expect E_BOUND_NOT_SATISFIED -- namespace and full path select the same protocol
+    qualified(s)
+    // nova:expect E_BOUND_NOT_SATISFIED -- a selective alias preserves identity
+    selected(s)
+    // nova:expect E_BOUND_NOT_SATISFIED -- embedded protocols retain declaration identity
+    nested(s)
+}

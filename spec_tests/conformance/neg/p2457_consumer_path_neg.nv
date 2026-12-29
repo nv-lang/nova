@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_BOUND_UNKNOWN
+module neg.p2457_consumer_path_neg
+
+import std.io
+
+// nova:expect E_BOUND_UNKNOWN -- an existing leaf cannot hide an unresolved namespace
+fn bad_head[S bogus.io.Write](mut s S) -> () {}
+// nova:expect E_BOUND_UNKNOWN -- resolve the first missing segment
+fn bad_module[S std.nonexistent.Write](mut s S) -> () {}
+// nova:expect E_BOUND_UNKNOWN -- namespace and full path report the same missing member
+fn bad_member[S io.Missing](mut s S) -> () {}
+// nova:expect E_BOUND_UNKNOWN -- full path reports the same missing member
+fn bad_full_member[S std.io.Missing](mut s S) -> () {}

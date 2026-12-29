@@ -34,6 +34,8 @@ mod static_blanket;
 mod fn_visibility; // #1097: a same-name free fn by the caller's imports, see its doc
 mod import_conflict; // #1234: D29 imported name vs own declaration / other import
 mod duplicate_decls; // #1179/#1183/#1186: one duplicate check for the compiled module
+mod scoped_type_names;
+use scoped_type_names::ScopedTypeNames;
 mod unknown_type_name; // #971: a type name in an annotation must be visible from here
 pub(crate) use unknown_type_name::{BUILTIN_EFFECT_NAMES, PRIMITIVE_TYPE_NAMES};
 use unknown_type_name::STDLIB_PROTOCOL_ALIASES;
@@ -4928,8 +4930,7 @@ struct TypeCheckCtx<'a> {
     channel_name_imports: HashSet<crate::diag::FileId>,
     /// #1419: alias references rewritten by `alpha_rename` (`Module::import_alias_refs`).
     import_alias_refs: HashMap<Span, crate::ast::ImportAliasRef>,
-    effect_row_imports: HashMap<crate::diag::FileId, &'a [Import]>,
-    resolved_import_files: &'a HashMap<Span, Vec<crate::diag::FileId>>,
+    type_names: ScopedTypeNames<'a>,
     /// Registry 221.1 #2057: `Module::wide_int_spans` -- integer tokens written
     /// above `i64::MAX`, carried wrapped by the lexer.
     wide_int_spans: std::collections::HashSet<Span>,
@@ -6456,9 +6457,7 @@ impl<'a> TypeCheckCtx<'a> {
             Item::Type(TypeDecl { kind: TypeDeclKind::Protocol { methods, .. }, .. })
                 if methods.iter().any(|m| m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_some())));
         TypeCheckCtx { clone_bounds, pack_parameter_origins: None, pack_caller: std::cell::Cell::new(None), arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_pack_namespaces, file_fn_imports, channel_name_imports,
-            effect_row_imports: module.peer_files.iter()
-                .map(|peer| (peer.file_id, peer.imports.as_slice())).collect(),
-            resolved_import_files: &module.resolved_import_files,
+            type_names: ScopedTypeNames::new(module),
             attr_type_aliases: crate::import_alias::aliases_of_kind(module, crate::import_alias::AliasKind::Type), import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, file_method_table, methods_by_decl,
             current_recv_decl: std::cell::Cell::new(None), imported_modules,
@@ -10262,10 +10261,11 @@ impl<'a> TypeCheckCtx<'a> {
                 // used to return here and switch off every check in its
                 // position (`unknown_type_name.rs`).
                 let Some(info) = self.arity_get_here(name) else {
-                    // The bound pass already gave the replacement at this site.
+                    // The bound pass diagnoses the name at this site.
                     if !self.annotation_type_name_visible(name, gs)
                         && !errors.iter().any(|d| {
-                            d.span == *span && d.message.starts_with("[E_PROTOCOL_RENAMED]")
+                            d.span == *span && (d.message.starts_with("[E_PROTOCOL_RENAMED]")
+                                || d.message.starts_with("[E_BOUND_UNKNOWN]"))
                         })
                     {
                         errors.push(Self::unknown_annotation_type_diag(name, *span));
@@ -39622,6 +39622,20 @@ fn generic_protocol_value_diag(name: &str, count: usize, span: Span) -> Diagnost
 /// `sig_table` — optional cross-module signature table (Plan 162.1 Step 3).
 /// When present, `E_PROTOCOL_EMBED_UNKNOWN` is suppressed for type names that
 /// are declared in a transitively-imported module captured in the sig_table.
+fn bound_type_kind(decl: &TypeDecl) -> &'static str {
+    match decl.kind {
+        TypeDeclKind::Protocol { .. } => "protocol",
+        TypeDeclKind::Effect(_) => "effect",
+        TypeDeclKind::Record(_) => "record",
+        TypeDeclKind::Sum(_) => "sum",
+        TypeDeclKind::Alias(_) => "alias",
+        TypeDeclKind::Newtype(_) => "newtype",
+        TypeDeclKind::Opaque => "opaque",
+        TypeDeclKind::NamedTuple(_) => "named_tuple",
+        TypeDeclKind::TypeSet(_) => "type_set",
+    }
+}
+
 fn check_protocol_embeds(
     module: &Module,
     sig_table: Option<&crate::imports::ModuleSigTable>,
@@ -39630,29 +39644,20 @@ fn check_protocol_embeds(
     use std::collections::{HashMap, HashSet};
     let mut unknown_embeds = HashSet::new();
     // Collect protocol declarations + map of all type names → kind hint.
-    let mut proto_map: HashMap<String, (&Vec<EffectMethod>, &Vec<TypeRef>, Span)> = HashMap::new();
+    let names = ScopedTypeNames::new(module);
+    let mut proto_map = HashMap::new();
     let mut type_kinds: HashMap<String, &'static str> = HashMap::new();
     for item in &module.items {
         if let Item::Type(t) = item {
-            let kind_name = match &t.kind {
-                TypeDeclKind::Protocol { .. } => "protocol",
-                TypeDeclKind::Effect(_) => "effect",
-                TypeDeclKind::Record(_) => "record",
-                TypeDeclKind::Sum(_) => "sum",
-                TypeDeclKind::Alias(_) => "alias",
-                TypeDeclKind::Newtype(_) => "newtype",
-                TypeDeclKind::Opaque => "opaque",
-                TypeDeclKind::NamedTuple(_) => "named_tuple",
-                TypeDeclKind::TypeSet(_) => "type_set", // Plan 172.3 (D310)
-            };
-            type_kinds.insert(t.name.clone(), kind_name);
+            type_kinds.insert(t.name.clone(), bound_type_kind(t));
             if let TypeDeclKind::Protocol { methods, embeds } = &t.kind {
-                proto_map.insert(t.name.clone(), (methods, embeds, t.span));
+                proto_map.insert(t.span, (&t.name, methods, embeds));
             }
         }
     }
     // 1+2: validate each embed reference.
-    for (proto_name, (_methods, embeds, _span)) in &proto_map {
+    let mut edges = HashMap::<Span, Vec<Span>>::new();
+    for (&protocol, (proto_name, _, embeds)) in &proto_map {
         for emb in embeds.iter() {
             let TypeRef::Named { path, span: emb_span, .. } = emb else {
                 errors.push(Diagnostic::new(
@@ -39668,7 +39673,10 @@ fn check_protocol_embeds(
             };
             let Some(emb_name) = path.last() else { continue };
             // Self-embed `use Self` или `use <SelfName>` — circular trivially.
-            if emb_name == proto_name {
+            let selected = names.bound(emb);
+            if selected.is_some_and(|decl| decl.span == protocol)
+                || (path.len() == 1 && emb_name == "Self")
+            {
                 errors.push(Diagnostic::new(
                     format!(
                         "[E_PROTOCOL_EMBED_CYCLE] protocol `{}` cannot embed itself \
@@ -39679,14 +39687,19 @@ fn check_protocol_embeds(
                 ));
                 continue;
             }
-            match type_kinds.get(emb_name) {
+            match selected.map(|decl| {
+                if matches!(decl.kind, TypeDeclKind::Protocol { .. }) {
+                    edges.entry(protocol).or_default().push(decl.span);
+                }
+                bound_type_kind(decl)
+            }) {
                 None => {
                     // Plan 162.1 Step 3: suppress E_PROTOCOL_EMBED_UNKNOWN
                     // when the type is known via the cross-module sig_table.
                     // This handles the lazy-resolution scenario where a
                     // transitively imported module's types are not yet
                     // inline-merged into module.items.
-                    let known_via_sig_table = sig_table
+                    let known_via_sig_table = path.len() == 1 && !type_kinds.contains_key(emb_name) && sig_table
                         .map(|st| !st.find_type_modules(emb_name).is_empty())
                         .unwrap_or(false);
                     if !known_via_sig_table {
@@ -39696,13 +39709,13 @@ fn check_protocol_embeds(
                                 "[E_PROTOCOL_EMBED_UNKNOWN] unknown type `{}` in \
                                  `use {}` (protocol `{}` body) — type not declared \
                                  in module or via import",
-                                emb_name, emb_name, proto_name
+                                names.missing_segment(path, *emb_span), emb_name, proto_name
                             ),
                             *emb_span,
                         ));
                     }
                 }
-                Some(&"protocol") => { /* OK */ }
+                Some("protocol") => { /* OK */ }
                 Some(other) => {
                     errors.push(Diagnostic::new(
                         format!(
@@ -39719,89 +39732,64 @@ fn check_protocol_embeds(
     }
     // 3: cycle detection via DFS coloring (white/gray/black).
     #[derive(Clone, Copy, PartialEq)]
-    enum Color { White, Gray, Black }
-    let mut color: HashMap<String, Color> = proto_map.keys()
-        .map(|n| (n.clone(), Color::White)).collect();
+    enum Color { Gray, Black }
+    let mut color = HashMap::new();
+    type ProtocolMap<'a> = HashMap<Span, (&'a String, &'a Vec<EffectMethod>, &'a Vec<TypeRef>)>;
     fn dfs_cycle(
-        node: &str,
-        proto_map: &HashMap<String, (&Vec<EffectMethod>, &Vec<TypeRef>, Span)>,
-        color: &mut HashMap<String, Color>,
-        path: &mut Vec<String>,
+        node: Span,
+        protocols: &ProtocolMap<'_>,
+        edges: &HashMap<Span, Vec<Span>>,
+        color: &mut HashMap<Span, Color>,
+        path: &mut Vec<Span>,
         errors: &mut Vec<Diagnostic>,
     ) {
-        let cur = *color.get(node).unwrap_or(&Color::White);
-        if cur == Color::Black { return; }
-        if cur == Color::Gray {
-            // Cycle: path contains `node` earlier.
-            let cycle_start = path.iter().position(|n| n == node).unwrap_or(0);
-            let cycle_names: Vec<String> = path[cycle_start..].to_vec();
-            let cycle_str = format!("{} → {}", cycle_names.join(" → "), node);
-            // Use embed-span of first protocol in cycle if available.
-            let span = proto_map.get(&cycle_names[0])
-                .map(|(_, _, s)| *s).unwrap_or_default();
-            errors.push(Diagnostic::new(
-                format!(
-                    "[E_PROTOCOL_EMBED_CYCLE] cyclic protocol composition: {}",
-                    cycle_str
-                ),
-                span,
-            ));
-            return;
-        }
-        color.insert(node.to_string(), Color::Gray);
-        path.push(node.to_string());
-        if let Some((_, embeds, _)) = proto_map.get(node) {
-            for emb in embeds.iter() {
-                if let TypeRef::Named { path: p, .. } = emb {
-                    if let Some(n) = p.last() {
-                        // Direct self-edges already have an error at the use site.
-                        if n != node && proto_map.contains_key(n) {
-                            dfs_cycle(n, proto_map, color, path, errors);
-                        }
-                    }
-                }
+        match color.get(&node) {
+            Some(Color::Black) => return,
+            Some(Color::Gray) => {
+                let start = path.iter().position(|&span| span == node).unwrap_or(0);
+                let mut cycle: Vec<_> = path[start..].iter().map(|span| protocols[span].0.as_str()).collect();
+                cycle.push(protocols[&node].0);
+                errors.push(Diagnostic::new(
+                    format!("[E_PROTOCOL_EMBED_CYCLE] cyclic protocol composition: {}", cycle.join(" → ")),
+                    path[start],
+                ));
+                return;
             }
+            _ => {}
+        }
+        color.insert(node, Color::Gray);
+        path.push(node);
+        for &child in edges.get(&node).into_iter().flatten() {
+            dfs_cycle(child, protocols, edges, color, path, errors);
         }
         path.pop();
-        color.insert(node.to_string(), Color::Black);
+        color.insert(node, Color::Black);
     }
-    // Iterate sorted for deterministic diagnostic order.
-    let mut names: Vec<String> = proto_map.keys().cloned().collect();
-    names.sort();
-    for name in &names {
-        if *color.get(name).unwrap_or(&Color::White) == Color::White {
-            let mut path = Vec::new();
-            dfs_cycle(name, &proto_map, &mut color, &mut path, errors);
-        }
+    let mut protocols: Vec<_> = proto_map.keys().copied().collect();
+    protocols.sort_by_key(|span| (proto_map[span].0, span.file_id, span.start));
+    for &protocol in &protocols {
+        dfs_cycle(protocol, &proto_map, &edges, &mut color, &mut Vec::new(), errors);
     }
-    // 4: duplicate-method detection after flatten.
-    // Flatten без cycle (cycle уже reported) — guard через max-depth.
-    fn flatten_with_origin(
-        name: &str,
-        proto_map: &HashMap<String, (&Vec<EffectMethod>, &Vec<TypeRef>, Span)>,
-        seen: &mut HashSet<String>,
-        out: &mut Vec<(String, String, usize)>, // (origin_proto, method_name, arity)
-        origin: &str,
+    fn flatten_origins(
+        protocol: Span,
+        protocols: &ProtocolMap<'_>,
+        edges: &HashMap<Span, Vec<Span>>,
+        seen: &mut HashSet<Span>,
+        out: &mut Vec<(Span, String, usize)>,
     ) {
-        if !seen.insert(name.to_string()) { return; }
-        let Some((methods, embeds, _)) = proto_map.get(name) else { return; };
-        for m in methods.iter() {
-            out.push((origin.to_string(), m.name.clone(), m.params.len()));
-        }
-        for emb in embeds.iter() {
-            if let TypeRef::Named { path: p, .. } = emb {
-                if let Some(n) = p.last() {
-                    flatten_with_origin(n, proto_map, seen, out, n);
-                }
-            }
+        if !seen.insert(protocol) { return; }
+        let Some((_, methods, _)) = protocols.get(&protocol) else { return };
+        out.extend(methods.iter().map(|method| (protocol, method.name.clone(), method.params.len())));
+        for &child in edges.get(&protocol).into_iter().flatten() {
+            flatten_origins(child, protocols, edges, seen, out);
         }
     }
-    for (proto_name, (local_methods, _, span)) in &proto_map {
+    for span in protocols {
+        let (proto_name, local_methods, _) = proto_map[&span];
         let mut entries = Vec::new();
-        let mut seen = HashSet::new();
-        flatten_with_origin(proto_name, &proto_map, &mut seen, &mut entries, proto_name);
+        flatten_origins(span, &proto_map, &edges, &mut HashSet::new(), &mut entries);
         // Group by (name, arity). >1 distinct origins → duplicate.
-        let mut sig_origins: HashMap<(String, usize), Vec<String>> = HashMap::new();
+        let mut sig_origins: HashMap<(String, usize), Vec<Span>> = HashMap::new();
         for (orig, mname, arity) in entries {
             sig_origins.entry((mname, arity)).or_default().push(orig);
         }
@@ -39815,14 +39803,14 @@ fn check_protocol_embeds(
             .collect();
         for ((mname, arity), origins) in sig_origins {
             // Уникальные источники (один и тот же origin >1 раз не считается).
-            let unique: HashSet<String> = origins.iter().cloned().collect();
+            let unique: HashSet<_> = origins.into_iter().collect();
             if unique.len() > 1 {
                 // Override-by-local case: если метод объявлен локально И
                 // также приходит из embed'а — local wins, skip duplicate.
                 if local_sigs.contains(&(mname.clone(), arity)) {
                     continue;
                 }
-                let mut sources: Vec<String> = unique.into_iter().collect();
+                let mut sources: Vec<_> = unique.iter().map(|origin| proto_map[origin].0.as_str()).collect();
                 sources.sort();
                 errors.push(Diagnostic::new(
                     format!(
@@ -39834,7 +39822,7 @@ fn check_protocol_embeds(
                          overrides embedded default).",
                         mname, arity, proto_name, sources.join(", "), proto_name
                     ),
-                    *span,
+                    span,
                 ));
             }
         }
@@ -39983,18 +39971,7 @@ fn check_generic_bound_declarations(
     let mut type_kinds: HashMap<String, &'static str> = HashMap::new();
     for item in &module.items {
         if let Item::Type(t) = item {
-            let kind_name = match &t.kind {
-                TypeDeclKind::Protocol { .. } => "protocol",
-                TypeDeclKind::Effect(_) => "effect",
-                TypeDeclKind::Record(_) => "record",
-                TypeDeclKind::Sum(_) => "sum",
-                TypeDeclKind::Alias(_) => "alias",
-                TypeDeclKind::Newtype(_) => "newtype",
-                TypeDeclKind::Opaque => "opaque",
-                TypeDeclKind::NamedTuple(_) => "named_tuple",
-                TypeDeclKind::TypeSet(_) => "type_set", // Plan 172.3 (D310)
-            };
-            type_kinds.insert(t.name.clone(), kind_name);
+            type_kinds.insert(t.name.clone(), bound_type_kind(t));
         }
     }
     // Well-known stdlib alias names (D237: renamed + new protocols).
@@ -40086,23 +40063,26 @@ fn check_generic_bound_declarations(
     // are not protocol bounds. The parser keeps them off `bounds`, in
     // `GenericParam::effects_bound` / `GenericParam::forbid`, so they never
     // reach `check_bound` and raise no `E_BOUND_UNKNOWN`.
+    let names = ScopedTypeNames::new(module);
     let check_bound = |b: &TypeRef, errors: &mut Vec<Diagnostic>| {
         let TypeRef::Named { path, span, .. } = b else { return; };
         let Some(name) = path.last() else { return; };
         if is_independent_bound(b) { return; }
-        // Если у имени префикс (`std.collections.Iter`), берём последний.
-        // Allowed: protocol, alias, primitive.
-        if stdlib_aliases.contains(&name.as_str()) { return; }
-        if PRIMITIVE_TYPE_NAMES.contains(&name.as_str()) || matches!(name.as_str(), "any" | "never") {
+        if path.len() == 1 && stdlib_aliases.contains(&name.as_str()) { return; }
+        if path.len() == 1 && (PRIMITIVE_TYPE_NAMES.contains(&name.as_str()) || matches!(name.as_str(), "any" | "never")) {
             return;
         }
-        match type_kinds.get(name) {
-            Some(&"protocol") => { /* OK */ }
+        let kind = names.bound(b).map(bound_type_kind).or_else(|| {
+            // D310's existing set registry includes prelude implementation sets.
+            (path.len() == 1 && type_kinds.get(name) == Some(&"type_set")).then_some("type_set")
+        });
+        match kind {
+            Some("protocol") => { /* OK */ }
             // Plan 172.3 (D310): type-set is a valid generic bound (D72 amended).
             // Membership (T ∈ set) is checked at INSTANTIATION (check_satisfaction),
             // not here; this site only validates the bound NAME is a legal kind.
-            Some(&"type_set") => { /* OK */ }
-            Some(&kind) => {
+            Some("type_set") => { /* OK */ }
+            Some(kind) => {
                 errors.push(Diagnostic::new(
                     format!(
                         "[E_BOUND_NOT_PROTOCOL] `{}` is a {}, not a protocol — \
@@ -40117,7 +40097,7 @@ fn check_generic_bound_declarations(
             None => {
                 // Plan 162.1 Step 3: suppress E_BOUND_UNKNOWN when the type
                 // is known via the cross-module sig_table (lazy resolution).
-                let known_via_sig_table = sig_table
+                let known_via_sig_table = path.len() == 1 && !type_kinds.contains_key(name) && sig_table
                     .map(|st| !st.find_type_modules(name).is_empty())
                     .unwrap_or(false);
                 if !known_via_sig_table {
@@ -40141,7 +40121,7 @@ fn check_generic_bound_declarations(
                             "[E_BOUND_UNKNOWN] unknown type `{}` used as generic bound — \
                              not a declared protocol, stdlib alias, or primitive. \
                              Did you forget to declare/import it?",
-                            name
+                            names.missing_segment(path, *span)
                         ),
                         *span,
                     ));
@@ -40350,72 +40330,30 @@ fn walk_default_body_expr(e: &Expr, tname: &str, ok: &mut bool, probe: &dyn Defa
 /// different modules. Select the declaration at the bound, then use that
 /// same declaration for both its parameters and its flattened methods.
 struct BoundProtocols<'a> {
-    module: &'a Module,
-    declarations: HashMap<String, Vec<&'a TypeDecl>>,
+    names: ScopedTypeNames<'a>,
     methods: HashMap<Span, Vec<EffectMethod>>,
 }
 
 impl<'a> BoundProtocols<'a> {
     fn new(module: &'a Module) -> Self {
         let mut registry = Self {
-            module,
-            declarations: HashMap::new(),
+            names: ScopedTypeNames::new(module),
             methods: HashMap::new(),
         };
         for item in &module.items {
             if let Item::Type(td) = item {
                 if matches!(td.kind, TypeDeclKind::Protocol { .. }) {
-                    registry.declarations.entry(td.name.clone()).or_default().push(td);
+                    let mut methods = Vec::new();
+                    registry.flatten(td, &mut HashSet::new(), &mut methods);
+                    registry.methods.insert(td.span, methods);
                 }
             }
-        }
-        for td in registry.declarations.values().flatten() {
-            let mut methods = Vec::new();
-            registry.flatten(td, &mut HashSet::new(), &mut methods);
-            registry.methods.insert(td.span, methods);
         }
         registry
     }
 
     fn resolve(&self, bound: &TypeRef) -> Option<&'a TypeDecl> {
-        let TypeRef::Named { path, span, .. } = bound else { return None };
-        let candidates = self.declarations.get(path.last()?)?;
-        if candidates.len() > 1 {
-            if let Some(td) = candidates.iter().find(|t| t.span.file_id == span.file_id) {
-                return Some(*td);
-            }
-            // Same precedence as TypeCheckCtx::types_get_for_file.
-            let peers = &self.module.peer_files;
-            if let Some(file) = peers.iter().find(|f| f.file_id == span.file_id) {
-                // A folder module shares its declarations across files. As in
-                // types_get_for_file, a sibling outranks imports and the
-                // prelude, but a namesake in another package does not (#2457).
-                if path.len() == 1 && !file.module_name.is_empty() {
-                    let mut local = candidates.iter().copied().filter(|td| {
-                        !td.file_private && peers.iter().any(|other| {
-                            other.file_id == td.span.file_id
-                                && other.module_name == file.module_name
-                                && other.path.parent() == file.path.parent()
-                        })
-                    });
-                    if let Some(td) = local.next() {
-                        if local.next().is_none() {
-                            return Some(td);
-                        }
-                    }
-                }
-                for import in &file.imports {
-                    for td in candidates {
-                        if peers.iter().any(|f| f.file_id == td.span.file_id
-                            && TypeCheckCtx::path_matches_import(&f.path, &import.path))
-                        {
-                            return Some(*td);
-                        }
-                    }
-                }
-            }
-        }
-        candidates.last().copied()
+        self.names.bound(bound).filter(|decl| matches!(decl.kind, TypeDeclKind::Protocol { .. }))
     }
 
     fn flatten(&self, td: &TypeDecl, seen: &mut HashSet<Span>, out: &mut Vec<EffectMethod>) {
@@ -44843,7 +44781,17 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
             return;
         }
         let concrete = &self.normalize_bound_type(concrete);
-        let bound = &self.normalize_bound_type(bound);
+        let mut normalized_bound = bound.clone();
+        if self.protocol_specs.resolve(bound).is_some() {
+            if let TypeRef::Named { generics, .. } = &mut normalized_bound {
+                for arg in generics {
+                    self.unfold_bound_aliases(arg, &mut Vec::new());
+                }
+            }
+        } else {
+            self.unfold_bound_aliases(&mut normalized_bound, &mut Vec::new());
+        }
+        let bound = &normalized_bound;
         // Plan 97 Ф.2: inline-protocol bound — методы прямо в TypeRef.
         if let TypeRef::Protocol { methods, .. } = bound {
             self.check_satisfaction_against_methods(
@@ -44870,8 +44818,7 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // Plan 15 D53 strict: bound должен быть protocol-kind. Если
         // имя зарегистрировано как effect-kind — это spec violation
         // (D72: bounds require protocols). R5.3-style diagnostic.
-        if let Some(eff_decl) = self.effect_decls.get(&bound_name) {
-            let _ = eff_decl;
+        if self.protocol_specs.names.bound(bound).is_some_and(|decl| matches!(decl.kind, TypeDeclKind::Effect(_))) {
             errors.push(Diagnostic::new(
                 format!(
                     "type `{}` is an effect, not a protocol — generic bounds \
@@ -44889,7 +44836,11 @@ impl<'a, 'sig> BoundCtx<'a, 'sig> {
         // Plan 172.3 (D310): type-set bound — check concrete T ∈ member set.
         // MUST run BEFORE the primitive early-return below (primitives ARE the
         // members we validate). Membership by type IDENTITY (last path segment).
-        if let Some(members) = self.type_sets.get(&bound_name) {
+        if let Some(members) = self.type_sets.get(&bound_name).filter(|_| {
+            self.protocol_specs.names.bound(bound)
+                .map_or_else(|| matches!(bound, TypeRef::Named { path, .. } if path.len() == 1),
+                    |decl| matches!(decl.kind, TypeDeclKind::TypeSet(_)))
+        }) {
             // Plan p424 (D310 amendment): `members` is already the EXPANDED
             // leaf list (nested type-sets flattened in `BoundCtx::build`) —
             // each entry tagged with its immediate nesting origin, `None`

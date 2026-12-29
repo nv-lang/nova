@@ -57,10 +57,6 @@ pub(crate) const STDLIB_PROTOCOL_ALIASES: &[&str] = &[
 /// an `external type` in std and resolves like any declared type.
 const LANGUAGE_INTRINSIC_TYPES: &[&str] = &["ChanReader", "ChanWriter"];
 
-fn unique_effect_row_decl<'a>(mut candidates: impl Iterator<Item = &'a TypeDecl>) -> Option<&'a TypeDecl> {
-    let first = candidates.next()?;
-    candidates.all(|decl| decl.span == first.span).then_some(first)
-}
 
 impl<'a> TypeCheckCtx<'a> {
     /// #971: `name` (the last path segment of a `TypeRef::Named`) is a type a
@@ -114,7 +110,7 @@ impl<'a> TypeCheckCtx<'a> {
     fn known_non_effect(&self, ty: &TypeRef, gs: &GenericScope, depth: usize) -> bool {
         let TypeRef::Named { path, generics, span } = ty else { return true };
         let Some((name, qualifier)) = path.split_last() else { return false };
-        let name = self.written_effect_name(name, *span);
+        let name = self.type_names.written_name(name, *span);
         if qualifier.is_empty() {
             if let Some(param) = gs.get(name) {
                 return !is_row_var(param) && param.origin != GenericOrigin::InferredBound;
@@ -131,7 +127,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
 
-        let Some(decl) = self.effect_row_decl(name, qualifier, *span) else { return false };
+        let Some(decl) = self.type_names.resolve(name, qualifier, *span) else { return false };
         match &decl.kind {
             TypeDeclKind::Effect(_) => false,
             TypeDeclKind::Alias(target) => {
@@ -145,76 +141,6 @@ impl<'a> TypeCheckCtx<'a> {
             }
             _ => true,
         }
-    }
-
-    /// The alias pass keeps declaration names in the AST. Import lookup
-    /// starts with the public spelling, including for renamed re-exports.
-    fn written_effect_name<'b>(&'b self, name: &'b str, at: Span) -> &'b str {
-        self.import_alias_refs.get(&at)
-            .filter(|reference| reference.member_renamed && reference.name == name)
-            .map_or(name, |reference| reference.alias.as_str())
-    }
-
-    /// D289: a bare import binds a namespace prefix, and only a selective
-    /// import binds a bare member. Follow the resolver's actual file edges,
-    /// including each facade's own export edges and public spellings.
-    fn effect_row_decl(&self, name: &str, qualifier: &[String], at: Span) -> Option<&'a TypeDecl> {
-        let imports = self.effect_row_imports.get(&at.file_id).copied().unwrap_or_default();
-        let mut frontier = Vec::new();
-        match qualifier {
-            [] => {
-                if let Some(decl) = self.file_local_types.get(&at.file_id).and_then(|types| types.get(name)) {
-                    return Some(*decl);
-                }
-                let peers = self.file_local_types.iter().filter_map(|(&file, types)| {
-                    let decl = types.get(name)?;
-                    (!decl.file_private && self.same_physical_module(at.file_id, file)).then_some(*decl)
-                });
-                if let Some(decl) = unique_effect_row_decl(peers) {
-                    return Some(decl);
-                }
-                for import in imports {
-                    for item in import.items.iter().flatten() {
-                        if item.alias.as_deref().unwrap_or(&item.name) == name {
-                            frontier.push((import.span, item.name.as_str()));
-                        }
-                    }
-                }
-            }
-            [prefix] => {
-                let mut matching = imports.iter().filter(|import| {
-                    import.items.is_none() && import.alias.as_ref().or_else(|| import.path.last()) == Some(prefix)
-                });
-                let source = matching.next()?;
-                let files = self.resolved_import_files.get(&source.span)?;
-                if matching.any(|other| self.resolved_import_files.get(&other.span) != Some(files)) {
-                    return None;
-                }
-                frontier.push((source.span, name));
-            }
-            _ => return None,
-        }
-
-        let mut visited = HashSet::new();
-        let mut candidates = Vec::new();
-        while let Some((source, name)) = frontier.pop() {
-            for file in self.resolved_import_files.get(&source).into_iter().flatten() {
-                if !visited.insert((*file, name)) {
-                    continue;
-                }
-                if let Some(decl) = self.file_local_types.get(file).and_then(|types| types.get(name)) {
-                    if decl.is_export && !decl.file_private {
-                        candidates.push(*decl);
-                    }
-                }
-                for import in self.effect_row_imports.get(file).copied().unwrap_or_default() {
-                    if let Some(original) = crate::import_alias::reexported_name(import, name) {
-                        frontier.push((import.span, original));
-                    }
-                }
-            }
-        }
-        unique_effect_row_decl(candidates.into_iter())
     }
 
     pub(super) fn check_effect_row_argument(
@@ -240,11 +166,11 @@ impl<'a> TypeCheckCtx<'a> {
                 ));
             } else if let TypeRef::Named { path, generics, span } = member {
                 let Some((name, qualifier)) = path.split_last() else { continue };
-                let name = self.written_effect_name(name, *span);
+                let name = self.type_names.written_name(name, *span);
                 if qualifier.is_empty() && gs.contains_key(name) {
                     continue;
                 }
-                if self.effect_row_decl(name, qualifier, *span).is_some() {
+                if self.type_names.resolve(name, qualifier, *span).is_some() {
                     continue;
                 }
                 if qualifier.is_empty()
