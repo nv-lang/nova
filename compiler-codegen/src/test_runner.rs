@@ -2697,6 +2697,25 @@ pub fn run_one(opts: &TestBuildOpts, split_out: &mut (u128, u128)) -> Outcome {
     // Plan 169.1 Ф.1: record split timing for the successful run path.
     *split_out = (compile_ms, run_ms);
 
+    // Report the captured process that was judged by the runtime markers.
+    // Compile expectations, timeouts and spawn errors return before this point.
+    if matches!(&outcome, Outcome::Fail { stage: Stage::Expectation { .. }, .. })
+        && std::env::var("NOVA_DEBUG_RUN_DUMP").as_deref() == Ok("1")
+    {
+        #[cfg(windows)]
+        let exit_hex = format!(" exit_hex=0x{:08X}", exit as u32);
+        #[cfg(not(windows))]
+        let exit_hex = "";
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "=== RUNTIME-MARKER-FAIL test={:?} attempt={} status={run_status}{} elapsed_ms={} stderr={stderr:?} ===",
+            opts.display,
+            run_attempt + 1,
+            exit_hex,
+            run_captured.elapsed.as_millis(),
+        );
+    }
+
     // Cleanup через subdir_guard Drop (RAII).
     if marker_srcs.iter().any(|src| expects_detached_finish(src)) {
         judge_exit_grace(outcome, &stderr, exit)
