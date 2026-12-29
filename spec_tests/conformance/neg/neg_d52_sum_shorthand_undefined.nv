@@ -5,5 +5,6 @@ module neg.neg_d52_sum_shorthand_undefined
 type Wrapped enum Empty | Item { apply fn(int) -> int }
 
 fn main() {
+    // nova:expect undefined identifier `apply` -- shorthand requires a visible value at construction
     ro wrapped = Wrapped.Item { apply }
 }

@@ -7,5 +7,6 @@ type Wrapped enum Empty | Item { apply fn(int) -> int }
 fn apply(n int) -> int => n + 1
 
 fn main() {
+    // nova:expect избыточная форма поля -- D52 requires shorthand for an identical field and value name
     ro wrapped = Wrapped.Item { apply: apply }
 }
