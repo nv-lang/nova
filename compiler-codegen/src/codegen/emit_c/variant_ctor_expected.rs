@@ -244,8 +244,19 @@ mod tests {
         crate::testing::on_compiler_stack(|| {
             let source = include_str!("../../../../spec_tests/conformance/standalone/d478_generic_ctor_symbol.nv");
             let mut module = crate::parser::parse(source).expect("parse the constructor fixture");
-            crate::number_exprs::number_exprs(&mut module);
-            let env = crate::types::check_module(&module).expect("check the constructor fixture");
+            let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .expect("compiler-codegen has a repository parent");
+            let path = repo.join("spec_tests/conformance/standalone/d478_generic_ctor_symbol.nv");
+            let prepared = crate::check_pipeline::prepare_module_for_check(
+                &path, &mut module, repo, &repo.join("std/src"), false,
+            )
+            .unwrap_or_else(|_| panic!("prepare the constructor fixture"));
+            let env = crate::types::check_module_with_sig_table(
+                &module,
+                prepared.sig_table.expect("module signature table"),
+            )
+            .expect("check the constructor fixture");
             crate::types::annotate_map_literals(&mut module, &env);
             crate::desugar::desugar_module(&mut module);
             crate::types::infer_effects(&mut module);
@@ -254,7 +265,9 @@ mod tests {
 
             let mut emitter = CEmitter::new();
             emitter.set_resolved_callees(&env.resolved_callees);
-            emitter.set_resolved_types(&env.resolved_types);
+            let mut resolved_types = prepared.resolved_types_seed;
+            resolved_types.extend(env.resolved_types);
+            emitter.set_resolved_types(&resolved_types);
             emitter.set_resolved_variant_ctors(&env.resolved_variant_ctors);
             let (c, _) = emitter.emit_module(&module).expect("generate native C");
             assert!(

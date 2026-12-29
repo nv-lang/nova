@@ -1356,7 +1356,7 @@ pub(crate) fn family_composition(module: &Module, family: &TypeDecl, args: &[Typ
     // compositions the unit uses. Its own faults were said by the check that
     // admitted the program; the ones below are the composition's.
     let mut walked = Vec::new();
-    ctx.check_module(module, &mut walked);
+    ctx.walk_module_types(module, &mut walked);
     let found = ctx.family_specialization(family, args, family.span, &mut errors);
     match found {
         Some(found) => Ok(found.fields.clone()),
@@ -1382,7 +1382,7 @@ pub(crate) fn resolve_items_callees(module: &Module) -> HashMap<ExprId, Span> {
     }
     let arena = FnDeclArena::new();
     let ctx = TypeCheckCtx::build(module, &arena, &sig);
-    ctx.check_module(module, &mut Vec::new());
+    ctx.walk_module_types(module, &mut Vec::new());
     ctx.resolved_callees.take()
 }
 
@@ -1402,7 +1402,7 @@ pub(crate) fn resolve_static_pack_calls(
     ctx.discover_static_packs = true;
     ctx.pack_parameter_origins = Some(parameter_origins);
     let mut errors = Vec::new();
-    ctx.check_module(module, &mut errors);
+    ctx.walk_module_types(module, &mut errors);
     let attrs = ctx.check_declared_attributes(module, &mut errors);
     ctx.specialize_static_pack_bodies(module, &attrs, &mut errors);
     if errors.is_empty() { Ok(ctx.static_pack_calls.take()) } else { Err(errors) }
@@ -2201,7 +2201,7 @@ fn check_module_impl(
     // "необъявленный идентификатор". См. NameResCtx ниже.
     let name_res = NameResCtx::build(module);
     perf.mark("NameResCtx::build");
-    name_res.check_module(module, &mut errors);
+    name_res.resolve_module_names(module, &mut errors);
     perf.mark("NameResCtx::check_module");
 
     // Plan 33.1 Ф.2 (D24): contract checking + purity inference.
@@ -2271,7 +2271,7 @@ fn check_module_impl(
     type_check_ctx.unknown_embeds = unknown_embeds;
     type_check_ctx.lock_associations =
         lock_isolation::check_associations(module, &type_check_ctx, &mut errors);
-    let peer_bounds = type_check_ctx.check_module(module, &mut errors);
+    let peer_bounds = type_check_ctx.walk_module_types(module, &mut errors);
     // D521: every declared default, built or not, is checked where it is declared.
     type_check_ctx.check_declared_record_defaults(module, &mut errors);
     // D520: the declarations of attributes and every application of them.
@@ -7412,7 +7412,7 @@ impl<'a> TypeCheckCtx<'a> {
     }
 
     /// Return the deferred obligations from the annotation-only peer traversal.
-    fn check_module(&self, module: &Module, errors: &mut Vec<Diagnostic>) -> Vec<PendingBounds<'a>> {
+    fn walk_module_types(&self, module: &Module, errors: &mut Vec<Diagnostic>) -> Vec<PendingBounds<'a>> {
         // Plan 160 (D281) Ф.2: set current_module for module-boundary checks.
         // Restored to empty Vec on scope exit via CurrentModuleGuard RAII.
         let _module_guard = CurrentModuleGuard::set(self, module.name.clone());
@@ -49844,7 +49844,7 @@ impl NameResCtx {
         }
     }
 
-    fn check_module(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
+    fn resolve_module_names(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
         for item in &module.items {
             let file_id = match item {
                 Item::Fn(f) => f.span.file_id,

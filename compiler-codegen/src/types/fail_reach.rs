@@ -28,7 +28,7 @@
 // `fiber_safety.rs` (Plan 238) already solved exactly this ordering problem
 // for a DIFFERENT graph-shaped property (race-safety tags) the same way:
 // run as a SEPARATE, ADDITIVE pass, called once from `check_module_impl`
-// right after `type_check_ctx.check_module(...)` returns — at that point
+// right after `type_check_ctx.walk_module_types(...)` returns — at that point
 // `resolved_callees` is FINAL for the whole module. `run` (the export-
 // boundary entry point, below) mirrors that architecture (see its call
 // site in `mod.rs`, right next to `fiber_safety::run`).
