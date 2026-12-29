@@ -1,4 +1,4 @@
-﻿# Tooling — компилятор, верификация, диагностика
+# Tooling — компилятор, верификация, диагностика
 
 Решения этой группы определяют, как **инструменты** Nova работают с
 программами: какие проверки выполняются на этапе компиляции, какие —
@@ -23,7 +23,7 @@
 | [D296](#d296--lsp-rename-atomicity-contract-plan-1046-2026-06-16) | LSP Rename Atomicity Contract — prepare/collect/atomic-check, WorkspaceEdit.documentChanges |
 | [D298](#d298--test-suite-time-budget) | Test-suite time budget — бюджет `nova test` + пороги переноса в `_slow` |
 | [D303](#d303--lsp-hover-inside-fn--test-bodies-items_start-pattern) | LSP hover inside fn/test bodies — `items_start` pattern, prepend semantics |
-| [D304](#d304--test-category-selectors-testselection----positive---compile-error---panic---timeout---exit---slow---full-plan-16911-2026-06-19) | Test Category Selectors — `TestSelection` + category flags (Plan 169.1.1) |
+| [D304](#d304-test-selection) | Test Category Selectors — `TestSelection` + category flags (Plan 169.1.1) |
 | [D378](#d378--lsp-source-provenance-via-peer_files-file_id--path-plan-10410-ф0) | LSP source provenance via `peer_files` (file_id → path) — cross-file goto/hover (Plan 104.10 Ф.0) |
 | [D379](#d379--moduleenvexpr_types-opt-in-per-expression-type-map-для-ide-plan-10410-ф2) | `ModuleEnv.expr_types` — opt-in per-expression type map для IDE (Plan 104.10 Ф.2) |
 | [D380](#d380--lsp-v2-capability-surface--diagnostic-parity-contract-plan-10410) | LSP V2 capability surface + diagnostic-parity contract (Plan 104.10) |
@@ -720,7 +720,6 @@ panic'ов есть специализированный `EXPECT_RUNTIME_PANIC`.
 - `EXPECT_NO_STDERR` — exe не должен ничего писать в stderr (нет
   warning'ов).
 - `EXPECT_LINT_WARNING pattern` — lint без error.
-- `EXPECT_TIMEOUT_MS N` — exe должен **не** превысить N мс.
 - `EXPECT_NO_OUTPUT` — exe не должен ничего выводить.
 
 Эти расширения добавляются **отдельным D-блоком** при необходимости,
@@ -3519,7 +3518,9 @@ Body-walk обнаруживает курсор на локальном бинд
 
 ---
 
-## D304 — Test Category Selectors: `TestSelection` + `--positive`/`--compile-error`/`--panic`/`--timeout`/`--exit`/`--slow`/`--full` (Plan 169.1.1, 2026-06-19)
+<a id="d304-test-selection"></a>
+
+## D304 — Test Category Selectors: `TestSelection` + `--positive`/`--compile-error`/`--panic`/`--timeout-type`/`--exit`/`--slow`/`--full` (Plan 169.1.1, 2026-06-19)
 
 **Проблема.** CLI `nova test` имел только `--include-slow`/`--slow-only` (D277).
 Нет способа запустить только compile-error тесты, только panic-тесты, или их комбинацию.
@@ -3540,13 +3541,25 @@ GitHub CI не запускал полный регресс (только contra
 | `--positive`   | Positive (явно)                    |
 | `--compile-error` | EXPECT_COMPILE_ERROR тесты      |
 | `--panic`      | EXPECT_RUNTIME_PANIC тесты         |
-| `--timeout`    | EXPECT_TIMEOUT тесты               |
+| `--timeout-type` | EXPECT_TIMEOUT тесты             |
 | `--exit`       | EXPECT_EXIT тесты                  |
 | `--slow`       | включить `*_slow.nv` (любой тип) |
 | `--full`       | все типы + slow                    |
 
 С 0.1.19 `--include-slow` и `--slow-only` отклоняются. Подсказки указывают
 соответственно `--slow` и `--full`, сохраняя фактический выбор тестов прежней CLI.
+
+**Лимиты сборки и исполнения (Oracle 0.1.20).** В `nova test` флаг
+`--timeout S` задаёт лимит в секундах для каждого вызова C-компилятора
+и линкера. Правило действует и для одного вызова сборки, и для раздельной
+компиляции нескольких файлов с последующей линковкой. Каждый запуск
+тестовой программы получает собственный лимит в S секунд.
+
+Маркер `// EXPECT_TIMEOUT_MS N` заменяет только лимит исполнения программы
+на N миллисекунд. Время сборки из него не вычитается. Маркер сохраняет
+категорию теста. Ожидаемое истечение времени задаёт `EXPECT_TIMEOUT`.
+Например, при `--timeout 180` и `// EXPECT_TIMEOUT_MS 5000` линкер получает
+180 секунд, а запущенная программа — 5 секунд.
 
 **Реализация.**
 - `TestType` enum (`Positive`/`CompileError`/`Panic`/`Timeout`/`Exit`) в `test_runner.rs`.
@@ -3804,7 +3817,7 @@ test "index out of bounds panics" panics "index out of bounds" {
 ### Связь
 
 - [D89](#d89-test-tooling-конвенции--expect_-маркеры-для-negative-тестов) — маркер-классы (шестой класс = клаузула, инверсия объявлена там же).
-- [D304](#d304--test-category-selectors-testselection--positive--compile-error--panic--timeout--exit--slow--full-plan-1691-2026-06-19) — `--panic` lane остаётся за legacy-маркером.
+- [D304](#d304-test-selection) — `--panic` lane остаётся за legacy-маркером.
 - [D13](08-runtime.md#d13) — PANIC-класс (panic/assert/overflow/contract).
 - Plan 173 Ф.5 п.6 — `nova_runtime_reset()`.
 - [Plan 169.1.2](../../docs/plans/169.1.2-consolidate-tests.md) — цель −78 CU.

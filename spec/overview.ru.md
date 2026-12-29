@@ -234,7 +234,8 @@ Nova — компилируемый язык системного програм
   convention-правила, что `nova lint`)
 - `nova test [filter]` — discovery + parallel прогон `.nv` тестов
   (C-codegen pipeline; структурированные ошибки с EXPECT-маркерами для
-  negative-тестов, D89)
+  negative-тестов, D89). В Oracle 0.1.20 маркер `EXPECT_TIMEOUT_MS` задаёт
+  лимит исполнения программы. Команды сборки сохраняют лимит CLI (D304).
 - `nova lint` — реестр конвенционных `W_*`-правил (Plan 185),
   info-режим по умолчанию, `--deny` — CI-гейт
 - `nova doc file.nv [--format markdown|json|html]` — генератор документации:

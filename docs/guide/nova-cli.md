@@ -490,7 +490,7 @@ nova test [PATH]... [--filter SUBSTR] [--jobs N] [--format text|json|tap|junit]
 | `--toolchain` | `auto` | `auto`, `clang`, `msvc`, `gcc` |
 | `--vcvars` | auto | Path to `vcvars64.bat` |
 | `--clang` | auto | Path to `clang.exe` |
-| `--timeout` | `60` | Per-test timeout (seconds) |
+| `--timeout` | `60` | Seconds per C compiler or linker invocation and per test program run. A fixture with `// EXPECT_TIMEOUT_MS 5000` gets five seconds to run while the build keeps the CLI limit. |
 | `-v`, `--verbose` | off | Output for passing tests too |
 | `-q`, `--quiet` | off | FAIL + summary only |
 | `--results-file PATH` | `<root>/target/last-test-results.json` | Where to write results |

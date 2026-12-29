@@ -2342,6 +2342,10 @@ satisfy `panics`. The expectation applies to one test. Check compilation
 errors, timeouts, exit codes and program output separately (D348, D89). For process
 isolation, use a standalone program marked `EXPECT_RUNTIME_PANIC` (D304).
 
+In Oracle 0.1.20, `// EXPECT_TIMEOUT_MS 5000` gives the test program five
+seconds to run. Each compiler and linker invocation keeps its own
+`--timeout` budget. Use `EXPECT_TIMEOUT` to expect a timeout (D304).
+
 ## Panic
 
 Run this example with `nova test`. The test passes because the panic message contains `empty name`.

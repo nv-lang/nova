@@ -246,7 +246,8 @@ Under [D516](decisions/03-syntax.md#current-d516), a protocol method requirement
   convention rules as `nova lint`)
 - `nova test [filter]` — discovery + parallel run of `.nv` tests
   (C-codegen pipeline; structured errors with EXPECT markers for
-  negative tests, D89)
+  negative tests, D89). In Oracle 0.1.20, `EXPECT_TIMEOUT_MS` sets the
+  program's runtime limit. Build commands retain the CLI timeout (D304).
 - `nova lint` — a registry of conventional `W_*` rules (Plan 185),
   info mode by default, `--deny` — a CI gate
 - `nova doc file.nv [--format markdown|json|html]` — documentation generator:
