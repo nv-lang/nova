@@ -64,6 +64,9 @@ pub(crate) fn lower_module(
             };
             let Some(signature) = call.signature.take() else {
                 let at = call.positions.iter().find(|pos| pos.ty.is_none())
+                    // With all types known, a required row projection can
+                    // still fail on a position without a callable row.
+                    .or_else(|| call.positions.iter().find(|pos| pos.effects.is_none()))
                     .map_or(call.at, |pos| pos.argument_span);
                 return Err(vec![Diagnostic::new(
                     "cannot determine a concrete static pack specialization (D529)", at,
@@ -134,4 +137,31 @@ pub(crate) fn lower_module(
     Err(vec![Diagnostic::new(
         "static pack instantiation did not converge (D529)", module.span,
     )])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lower_module;
+
+    #[test]
+    fn d529_opaque_pack_argument_owns_specialization_diagnostic() {
+        let cases = [
+            include_str!("../../spec_tests/conformance/neg/neg_d529_opaque_pack_forward.nv"),
+            include_str!("../../spec_tests/conformance/neg/neg_d529_opaque_pack_reverse.nv"),
+        ];
+        for strict in [false, true] {
+            for source in cases {
+                let mut module = crate::parser::parse(source).expect("opaque pack fixture parses");
+                crate::alpha_rename::alpha_rename(&mut module);
+                crate::number_exprs::number_exprs(&mut module);
+                let errors = crate::strict_effects::with_test_strict_effects(strict, || {
+                    lower_module(&mut module)
+                }).expect_err("opaque pack cannot be specialized");
+                let [error] = errors.as_slice() else { panic!("expected one D529 diagnostic: {errors:?}") };
+                assert_eq!(error.message, "cannot determine a concrete static pack specialization (D529)");
+                assert_eq!(&source[error.span.start..error.span.end], "opaque");
+                assert_eq!(Some(error.span.start), source.find("opaque, // nova:expect"));
+            }
+        }
+    }
 }

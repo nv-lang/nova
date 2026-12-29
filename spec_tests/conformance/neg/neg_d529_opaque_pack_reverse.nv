@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR cannot determine a concrete static pack specialization (D529)
+module neg.neg_d529_opaque_pack_reverse
+
+type Db effect { fn load() -> int }
+
+fn reads() Db -> int => Db.load()
+fn opaque_callback() -> any => reads
+fn invoke(funcs ...fn() E -> int) funcs.effects -> int => 0
+
+fn probe() -> int {
+    ro opaque any = opaque_callback()
+    invoke(
+        opaque, // nova:expect cannot determine a concrete static pack specialization
+        reads,
+    )
+}
