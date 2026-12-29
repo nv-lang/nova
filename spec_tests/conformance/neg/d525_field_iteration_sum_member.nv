@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_ITERATION_MEMBER
+module neg.d525_field_iteration_sum_member
+
+type Source value { x int }
+
+type Shape enum
+    | Projected {
+        // nova:expect E_FIELD_ITERATION_MEMBER -- D525 permits a static iteration in a record, outside a sum variant
+        for field in Source { field }
+    }
+    | Other int

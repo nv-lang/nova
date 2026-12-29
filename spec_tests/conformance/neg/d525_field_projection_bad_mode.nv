@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_FIELD_PROJECTION_MODE
+module neg.d525_field_projection_bad_mode
+
+type Source value { x int }
+
+type Projected value {
+    for field in Source {
+        // nova:expect E_FIELD_PROJECTION_MODE -- D525 requires ro or mut after the minus in a projection
+        -field
+    }
+}

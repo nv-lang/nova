@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECORD_FIELD_DEFAULT_UNSUPPORTED
+module neg.d521_embedded_field_default
+
+type Part value { x int }
+
+type Whole value {
+    // nova:expect E_RECORD_FIELD_DEFAULT_UNSUPPORTED -- D521 excludes embedded fields from declaration defaults
+    use part Part = Part { x: 1 }
+}
