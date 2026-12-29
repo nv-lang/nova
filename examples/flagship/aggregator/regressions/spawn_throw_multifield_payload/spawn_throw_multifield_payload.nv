@@ -4,6 +4,7 @@
 module regressions.spawn_throw_multifield_payload
 import std.runtime.sync.{AtomicBool}
 
+import ../../test_support.{real_test_time}
 import std.time.duration
 
 type M187Src { id str, latency_ms int }
@@ -39,9 +40,11 @@ fn m187_guarded(src M187Src, deadline Monotonic) Time -> bool {
 }
 
 test "M-187 throw мультиполевого payload-enum из fn внутри spawn (supervised deadline) не крашит" {
-    ro t0 = Monotonic.now()
-    ro deadline = t0 + 2000.to_millis()
-    ro src = M187Src { id: "s1", latency_ms: 0 }
-    ro caught = m187_guarded(src, deadline)
-    assert(caught)
+    with Time = real_test_time() {
+        ro t0 = Monotonic.now()
+        ro deadline = t0 + 2000.to_millis()
+        ro src = M187Src { id: "s1", latency_ms: 0 }
+        ro caught = m187_guarded(src, deadline)
+        assert(caught)
+    }
 }

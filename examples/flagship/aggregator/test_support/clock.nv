@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module test_support
+
+import std.time.duration
+
+/// Explicit real clock for strict tests. Keep the four operations and the
+/// scheduler-aware sleep conversion aligned with std's default Time handler.
+export fn real_test_time() -> Effect[Time] {
+    effect Time {
+        sleep(d Duration) -> () => time_sleep_ms(((d.nanos() + 999_999) / 1_000_000) as int)
+        now() -> Timestamp => time_wall_unix_ms().to_unix_millis()
+        now_monotonic() -> Monotonic => time_monotonic_ns().to_monotonic_nanos()
+        local_offset_sec() -> int => time_local_offset_sec()
+    }
+}
