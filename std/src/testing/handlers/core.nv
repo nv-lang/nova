@@ -217,8 +217,8 @@ export fn seeded(seed u64) -> Effect[Random] {
                 }
                 out.push((buf & 0xFF) as u8)
                 buf = buf >> 8
-                buf_remaining = buf_remaining - 1
-                i = i + 1
+                buf_remaining -= 1
+                i += 1
             }
             out
         }
@@ -296,7 +296,7 @@ export fn mut_clock(start_ms u64) -> Effect[Time] {
         // no-op, возвращается немедленно, ПОВЕДЕНИЕ НЕ МЕНЯЕТСЯ), пока
         // ВСЕ живые фибры scope'а тоже не окажутся виртуально запаркованы
         // (idle) — тогда просыпается ближайший по дедлайну (может быть
-        // другой фибр, не этот). Bump — `current_ms = deadline_ms`
+        // другой фибр, не этот). Bump — `current_ms = current_ms.max(deadline_ms)`
         // (МАКСИМУМ, не `+=`): конкурентный sibling с меньшим дедлайном
         // мог уже продвинуть `current_ms` пока этот фибр был запаркован —
         // абсолютный `deadline_ms`, посчитанный ДО парковки, остаётся
@@ -307,7 +307,7 @@ export fn mut_clock(start_ms u64) -> Effect[Time] {
             ro delta_ms = if dur_ms > 0 { dur_ms as u64 } else { 0 as u64 }
             ro deadline_ms = current_ms + delta_ms
             vclock.park_until(deadline_ms as int)
-            if deadline_ms > current_ms { current_ms = deadline_ms }
+            current_ms = current_ms.max(deadline_ms)
         }
     }
 }

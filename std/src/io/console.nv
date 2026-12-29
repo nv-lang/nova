@@ -125,7 +125,7 @@ export fn mock_io(mut cap IoCapture) -> Effect[Io] {
                 buf[i] = cap.input[cap.in_pos + i]
                 i += 1
             }
-            cap.in_pos = cap.in_pos + n
+            cap.in_pos += n
             Ok(n)
         }
         write_out(data []u8) -> Result[int, IoError] {

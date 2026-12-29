@@ -224,8 +224,8 @@ export fn real_random() -> Effect[Random] {
                 }
                 out.push((buf & 0xFF) as u8)
                 buf = buf >> 8
-                buf_remaining = buf_remaining - 1
-                i = i + 1
+                buf_remaining -= 1
+                i += 1
             }
             out
         }
