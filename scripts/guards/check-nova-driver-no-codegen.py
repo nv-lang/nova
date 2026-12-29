@@ -28,7 +28,7 @@ def forbidden(tree: str) -> list[str]:
 
 def inspect(manifest: Path, target: str) -> tuple[int, str]:
     proc = subprocess.run(
-        ["cargo", "tree", "--manifest-path", str(manifest), "--edges", "normal", "--target", target, "--prefix", "none"],
+        ["cargo", "tree", "--locked", "--manifest-path", str(manifest), "--edges", "normal", "--target", target, "--prefix", "none"],
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
