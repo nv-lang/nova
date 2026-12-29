@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+// EXPECT_STDOUT 42
+module standalone.effect_value_literal_push
+
+type Db effect { fn load() -> int }
+type Clock effect { fn tick() -> int }
+type Handler[E effects] alias fn() E -> int
+type Entry[R effects] value { ro key int, ro callback Handler[R] }
+type Table[E effects] value { mut entries []Entry[E] }
+
+fn Table[E effects].new() -> Table[E] => { entries: []Entry[E].new() }
+
+fn Table[E effects] mut @add(key int, callback Handler[E]) -> @ {
+    ro bare Entry = { key, callback: pure }
+    ro empty Entry[()] = { key, callback: pure }
+    assert(bare.key == empty.key)
+    @entries.push(Entry { key, callback })
+}
+
+fn run[E effects](table Table[E]) E -> int => table.entries[0].callback()
+
+fn pure() -> int => 0
+fn read() Db Clock -> int => Db.load() + Clock.tick()
+
+fn main() Io {
+    mut table = Table[Db Clock].new()
+    table.add(0, read)
+    with Db = effect Db { load() -> int => 40 }, Clock = effect Clock { tick() -> int => 2 } {
+        println(run[Db Clock](table))
+    }
+}

@@ -5724,6 +5724,16 @@ impl CEmitter {
         self.generic_template(name).and_then(crate::types::bare_effect_value_arity)
     }
 
+    fn effect_record_literal_c(&self, base: &str, expr: &Expr) -> Result<String, String> {
+        use crate::types::ResolvedType;
+        let args = match self.resolved_types.get(&expr.id) {
+            Some(ResolvedType::Named { name, args, .. })
+                if self.generic_key_str(name) == self.generic_key_str(base) => args.as_slice(),
+            _ => &[],
+        };
+        self.resolved_named_to_c(base, &[], args)
+    }
+
     /// Ordinary methods on a bare effect carrier have the empty-row receiver.
     /// Generic methods keep their erased receiver until they are specialized.
     fn method_receiver_name(&self, recv: &crate::ast::Receiver) -> String {
@@ -40403,7 +40413,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     return Ok("NOVA_UNIT".into());
                 }
                 self.record_lit_begun(expr); // №2595, child module `cleanup_transfer`
-                let lit = self.emit_record_lit(type_name.as_deref(), fields, expr.span);
+                let lit = self.emit_record_lit(expr);
                 let lit = match lit {
                     Ok(lit) => lit,
                     Err(e) => {
@@ -55917,12 +55927,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
     }
 
-    fn emit_record_lit(
-        &mut self,
-        type_name: Option<&[String]>,
-        fields: &[RecordLitField],
-        at: crate::diag::Span,
-    ) -> Result<String, String> {
+    fn emit_record_lit(&mut self, expr: &Expr) -> Result<String, String> {
+        let ExprKind::RecordLit { type_name, fields, .. } = &expr.kind else {
+            unreachable!("record literal emitter requires a record literal");
+        };
+        let type_name = type_name.as_deref();
+        let fields = fields.as_slice();
+        let at = expr.span;
         let tmp = self.fresh_tmp();
 
         let spread_src = fields.iter().filter(|f| f.is_spread)
@@ -55947,9 +55958,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 struct_name.clone()
             };
             let struct_name = if name != ["Self"] && self.bare_effect_value_arity(&record_base).is_some() {
-                // D55 can supply a name to an anonymous literal. Lower the
-                // resulting bare carrier just like a bare type annotation.
-                let c_type = self.resolved_named_to_c(&record_base, &[], &[])?;
+                // The checker records the row of a written literal. D55 can
+                // also supply a name to a literal with a bare target type.
+                let c_type = self.effect_record_literal_c(&record_base, expr)?;
                 self.drain_generic_type_worklist()?;
                 Self::debt_struct_name_from_c_type(&c_type)
                     .ok_or_else(|| format!("expected a record type for `{record_base}`, got `{c_type}`"))?
@@ -67426,7 +67437,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         }
                     }
                     if name.as_slice() != ["Self"] && self.bare_effect_value_arity(&struct_name).is_some() {
-                        if let Ok(c_type) = self.resolved_named_to_c(&struct_name, &[], &[]) {
+                        if let Ok(c_type) = self.effect_record_literal_c(&struct_name, expr) {
                             return c_type;
                         }
                     }

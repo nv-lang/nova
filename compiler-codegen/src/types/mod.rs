@@ -16963,7 +16963,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // #1142's site does not reach -- AFTER the values are walked (#1692).
                 if let Some(path) = type_name {
                     self.record_generic_literal_type(e, path, fields, scope);
-                    self.check_named_record_lit(e, path, fields, gs, scope, errors);
+                    self.check_named_record_lit(e, path, fields, gs, scope, errors, expected);
                 }
             }
             ExprKind::TaggedTemplate { tag, args, .. } => {
@@ -32986,6 +32986,21 @@ impl<'a> TypeCheckCtx<'a> {
                 // real top-level type, look for the ONE non-generic sum type
                 // whose variant list has a Record-kind variant of that name.
                 let last = name.last()?;
+                if name.len() == 1
+                    && self.type_decl_at_ref(last, expr.span).and_then(bare_effect_value_arity).is_some()
+                {
+                    if let Some(ResolvedType::Named { name: resolved, args, .. }) =
+                        self.resolved_types_buf.borrow().get(&expr.id)
+                    {
+                        if resolved == last {
+                            if let Some(generics) = args.iter()
+                                .map(|ty| Self::resolved_to_typeref_tp(ty, expr.span)).collect::<Option<_>>()
+                            {
+                                return Some(TypeRef::Named { path: name.clone(), generics, span: expr.span });
+                            }
+                        }
+                    }
+                }
                 // Item 48 (user_type_vs_driver_variant): a TWO-segment path is a
                 // variant of the OWNER sum (`PgEvent.Row { … }` beside a plain
                 // record `Row`): its type is the owner, never the bare last
