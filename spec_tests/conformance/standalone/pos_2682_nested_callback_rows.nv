@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+// EXPECT_STDOUT 10
+// EXPECT_STDOUT 10
+// EXPECT_STDOUT 40
+// EXPECT_STDOUT 40
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 42
+module standalone.pos_2682_nested_callback_rows
+
+type Db effect { fn load() -> int }
+type Clock effect { fn tick() -> int }
+type Input[E effects] value { ro read fn() E -> int }
+type Callback[E effects] value { ro call fn(Input[E]) E -> Input[E] }
+type Holder[E effects] value { ro inner Callback[E] }
+
+fn preserve[E effects](callback Callback[E]) -> Holder[E] => { inner: callback }
+fn forward[E effects](holder Holder[E], input Input[E]) E -> Input[E] => holder.inner.call(input)
+fn pure() -> int => 10
+fn db() Db -> int => Db.load()
+fn both() Db Clock -> int => Db.load() + Clock.tick()
+
+fn main() Io {
+    ro pure_input Input[()] = { read: pure }
+    ro pure_cb Callback[()] = { call: fn(value Input[()]) -> Input[()] => value }
+    ro bare_input Input = pure_input
+    ro bare_cb Callback = pure_cb
+    ro pure_holder = preserve[()](pure_cb)
+    println(preserve(bare_cb).inner.call(bare_input).read())
+    println(pure_holder.inner.call(pure_input).read())
+    ro db_input Input[Db] = { read: db }
+    ro db_cb Callback[Db] = { call: fn(value Input[Db]) Db -> Input[Db] => value }
+    ro both_input Input[Db Clock] = { read: both }
+    ro both_cb Callback[Db Clock] = { call: fn(value Input[Db Clock]) Db Clock -> Input[Db Clock] => value }
+    with Db = effect Db { load() -> int => 40 }, Clock = effect Clock { tick() -> int => 2 } {
+        println(preserve[Db](db_cb).inner.call(db_input).read())
+        println(forward(preserve(db_cb), db_input).read())
+        println(preserve[Db Clock](both_cb).inner.call(both_input).read())
+        println(forward(preserve(both_cb), both_input).read())
+    }
+}

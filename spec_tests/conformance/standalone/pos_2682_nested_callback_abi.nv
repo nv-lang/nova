@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+// EXPECT_STDOUT 42
+// EXPECT_STDOUT 42
+module standalone.pos_2682_nested_callback_abi
+
+type Db effect { fn load() -> int }
+type Clock effect { fn tick() -> int }
+type Input[E effects] value { ro read fn() E -> int }
+type Callback[E effects] value { ro call fn(Input[E]) E -> int }
+type Holder[E effects] value { ro inner Callback[E] }
+
+fn preserve[E effects](callback Callback[E]) -> Holder[E] => { inner: callback }
+fn fetch() Db Clock -> int => Db.load() + Clock.tick()
+
+fn main() Io {
+    ro input Input[Db Clock] = { read: fetch }
+    ro callback Callback[Db Clock] = { call: fn(value Input[Db Clock]) Db Clock -> int => value.read() }
+    with Db = effect Db { load() -> int => 40 }, Clock = effect Clock { tick() -> int => 2 } {
+        println(preserve(callback).inner.call(input))
+        ro result = preserve(callback)
+        println(result.inner.call(input))
+    }
+}
