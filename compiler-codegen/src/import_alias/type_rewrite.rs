@@ -30,6 +30,7 @@ type Aliases = HashMap<String, ImportAliasRef>;
 /// `peer_files` copies), recording each rewritten reference in
 /// `Module::import_alias_refs` (the unused-import lint counts it as a use).
 pub fn rewrite_type_aliases(module: &mut Module) {
+    let identities = super::effect_owners::EffectIdentities::new(module);
     let mut per_file = super::aliases_of_kind(module, super::AliasKind::Type);
     // A qualified reference to a colliding alias has its own owner even
     // when the file also declares the same bare name (#2630).
@@ -126,7 +127,7 @@ pub fn rewrite_type_aliases(module: &mut Module) {
     }
     // A code literal is rewritten in every file, with or without an alias to
     // carry: the walk must reach it.
-    if !literals.is_empty() {
+    if !literals.is_empty() || !identities.is_empty() {
         for fid in module.items.iter().map(super::item_file).chain(module.peer_files.iter().map(|p| p.file_id)) {
             per_file.entry(fid).or_default();
         }
@@ -135,21 +136,50 @@ pub fn rewrite_type_aliases(module: &mut Module) {
         return;
     }
     let mut refs: HashMap<crate::diag::Span, ImportAliasRef> = HashMap::new();
-    for item in &mut module.items {
-        if let Some(a) = per_file.get(&super::item_file(item)) {
-            let modules = qualifiers.get(&super::item_file(item));
-            Rw { literals: &literals, aliases: a, refs: &mut refs, modules, duplicates: &duplicates }.item(item);
+    let mut resolved_effect_refs = HashMap::new();
+    let mut effect_member_refs = HashMap::new();
+    // Keep only declaration snapshots while the shared resolver sees the original
+    // names. The same visitor updates the merged items and their per-file copies.
+    let declarations: Vec<_> = if identities.is_empty() {
+        Vec::new()
+    } else {
+        module.items.iter().filter_map(|item| match item {
+            Item::Type(decl) => Some(decl.clone()),
+            _ => None,
+        }).collect()
+    };
+    let mut items = std::mem::take(&mut module.items);
+    let mut peer_items: Vec<_> = module.peer_files.iter_mut()
+        .map(|peer| std::mem::take(&mut peer.items_here))
+        .collect();
+    let owners = (!identities.is_empty()).then(|| super::effect_owners::EffectOwners {
+        identities: &identities,
+        names: crate::types::ScopedTypeNames::with_declarations(module, declarations.iter()),
+    });
+    for item in items.iter_mut().chain(peer_items.iter_mut().flatten()) {
+        let file = super::item_file(item);
+        if let Some(aliases) = per_file.get(&file) {
+            Rw {
+                literals: &literals,
+                aliases,
+                refs: &mut refs,
+                modules: qualifiers.get(&file),
+                duplicates: &duplicates,
+                owners: owners.as_ref(),
+                resolved_effect_refs: &mut resolved_effect_refs,
+                effect_member_refs: &mut effect_member_refs,
+                generics: Vec::new(),
+            }.item(item);
         }
     }
-    for pf in &mut module.peer_files {
-        for item in &mut pf.items_here {
-            if let Some(a) = per_file.get(&super::item_file(item)) {
-                let modules = qualifiers.get(&pf.file_id);
-                Rw { literals: &literals, aliases: a, refs: &mut refs, modules, duplicates: &duplicates }.item(item);
-            }
-        }
+    module.items = items;
+    for (peer, items) in module.peer_files.iter_mut().zip(peer_items) {
+        peer.items_here = items;
     }
     module.import_alias_refs.extend(refs);
+    module.resolved_effect_refs.extend(resolved_effect_refs);
+    module.effect_member_refs.extend(effect_member_refs);
+    module.effect_source_names.extend(identities.source_names);
 }
 
 /// Every declared type name of the unit (after the merge).
@@ -170,6 +200,10 @@ struct Rw<'a> {
     duplicates: &'a HashSet<String>,
     aliases: &'a Aliases,
     refs: &'a mut HashMap<crate::diag::Span, ImportAliasRef>,
+    owners: Option<&'a super::effect_owners::EffectOwners<'a>>,
+    resolved_effect_refs: &'a mut HashMap<crate::diag::Span, crate::diag::Span>,
+    effect_member_refs: &'a mut HashMap<crate::diag::Span, (String, ImportAliasRef)>,
+    generics: Vec<String>,
 }
 
 impl<'a> Rw<'a> {
@@ -181,8 +215,26 @@ impl<'a> Rw<'a> {
         }
     }
 
+    fn effect_name(&mut self, path: &[String], at: crate::diag::Span) -> Option<String> {
+        if let [name] = path {
+            if self.generics.contains(name) {
+                return None;
+            }
+        }
+        let (name, owner, import) = self.owners?.resolve(at, path)?;
+        if let Some(import) = import {
+            self.refs.insert(at, import);
+        }
+        self.resolved_effect_refs.insert(at, owner);
+        Some(name.to_string())
+    }
+
     /// A type path: `U` or `facade.U` (the last segment names the type).
-    fn type_path(&mut self, path: &mut [String], at: crate::diag::Span) {
+    fn type_path(&mut self, path: &mut Vec<String>, at: crate::diag::Span) {
+        if let Some(name) = self.effect_name(path, at) {
+            *path = vec![name];
+            return;
+        }
         if let Some((name, qualifier)) = path.split_last() {
             if !qualifier.is_empty() && self.duplicates.contains(name) {
                 let owner = match qualifier {
@@ -203,7 +255,13 @@ impl<'a> Rw<'a> {
     }
 
     /// A value path head: `U.Variant`, `U.method` -- the first segment.
-    fn head(&mut self, path: &mut [String], at: crate::diag::Span) {
+    fn head(&mut self, path: &mut Vec<String>, at: crate::diag::Span) {
+        if let Some((member, owner)) = path.split_last() {
+            if let Some(effect) = self.effect_name(owner, at) {
+                *path = vec![effect, member.clone()];
+                return;
+            }
+        }
         if path.len() >= 2 {
             self.name(&mut path[0], at);
         }
@@ -211,15 +269,27 @@ impl<'a> Rw<'a> {
 
     /// Run `f` with the aliases a generic parameter list shadows removed.
     fn scoped(&mut self, generics: &[GenericParam], f: impl FnOnce(&mut Rw<'_>)) {
+        let outer = self.generics.len();
+        if self.owners.is_some() {
+            self.generics.extend(generics.iter().map(|g| g.name.clone()));
+        }
         if generics.iter().any(|g| self.aliases.contains_key(&g.name)) {
             let mut narrowed = self.aliases.clone();
             for g in generics {
                 narrowed.remove(&g.name);
             }
-            f(&mut Rw { aliases: &narrowed, refs: &mut *self.refs, ..*self });
+            f(&mut Rw {
+                aliases: &narrowed,
+                refs: &mut *self.refs,
+                resolved_effect_refs: &mut *self.resolved_effect_refs,
+                effect_member_refs: &mut *self.effect_member_refs,
+                generics: self.generics.clone(),
+                ..*self
+            });
         } else {
             f(self);
         }
+        self.generics.truncate(outer);
     }
 
     fn item(&mut self, item: &mut Item) {
@@ -298,6 +368,9 @@ impl<'a> Rw<'a> {
     }
 
     fn type_decl(&mut self, t: &mut TypeDecl) {
+        if let Some(owners) = self.owners {
+            owners.identities.rename(t);
+        }
         self.generics(&mut t.generics);
         match &mut t.kind {
             TypeDeclKind::Record(fields) => self.record_fields(fields),
@@ -638,7 +711,16 @@ impl<'a> Rw<'a> {
                 }
             }
             ExprKind::TupleLit(xs) => self.exprs(xs),
-            ExprKind::Member { obj, .. } => self.expr(obj),
+            ExprKind::Member { obj, .. } => {
+                if let (Some(owners), ExprKind::Member { obj: prefix, name }) = (self.owners, &obj.kind) {
+                    if let ExprKind::Ident(prefix) = &prefix.kind {
+                        if let Some((effect, _, Some(import))) = owners.resolve(at, &[prefix.clone(), name.clone()]) {
+                            self.effect_member_refs.insert(at, (effect.to_string(), import));
+                        }
+                    }
+                }
+                self.expr(obj);
+            }
             // D483: the `p*.` deref place rewrites through its root.
             ExprKind::PtrDeref { obj, .. } => self.expr(obj),
             ExprKind::Index { obj, index } => {

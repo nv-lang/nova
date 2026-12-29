@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module effect_owner_dispatch.facade
+
+export import ./right.owner.{SharedDispatch as RightDispatch, from_right}

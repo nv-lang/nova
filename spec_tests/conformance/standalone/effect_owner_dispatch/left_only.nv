@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 17
+module effect_owner_dispatch.left_only
+
+import ./left.owner as left
+
+fn main() Io -> () {
+    with left.SharedDispatch = effect left.SharedDispatch { read() -> int => 17 } {
+        println(left.from_left())
+    }
+}

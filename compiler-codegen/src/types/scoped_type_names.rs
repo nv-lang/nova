@@ -3,7 +3,7 @@
 use super::*;
 use crate::diag::FileId;
 
-pub(super) struct ScopedTypeNames<'a> {
+pub(crate) struct ScopedTypeNames<'a> {
     module: &'a Module,
     files: HashMap<FileId, &'a PeerFile>,
     declarations: HashMap<FileId, HashMap<&'a str, &'a TypeDecl>>,
@@ -11,14 +11,28 @@ pub(super) struct ScopedTypeNames<'a> {
 
 impl<'a> ScopedTypeNames<'a> {
     pub(super) fn new(module: &'a Module) -> Self {
+        Self::with_declarations(
+            module,
+            module.items.iter().filter_map(|item| {
+                if let Item::Type(decl) = item {
+                    Some(decl)
+                } else {
+                    None
+                }
+            }),
+        )
+    }
+
+    pub(crate) fn with_declarations(
+        module: &'a Module,
+        types: impl Iterator<Item = &'a TypeDecl>,
+    ) -> Self {
         let mut declarations = HashMap::<_, HashMap<_, _>>::new();
-        for item in &module.items {
-            if let Item::Type(decl) = item {
-                declarations
-                    .entry(decl.span.file_id)
-                    .or_default()
-                    .insert(decl.name.as_str(), decl);
-            }
+        for decl in types {
+            declarations
+                .entry(decl.span.file_id)
+                .or_default()
+                .insert(decl.name.as_str(), decl);
         }
         Self {
             module,
@@ -147,12 +161,25 @@ impl<'a> ScopedTypeNames<'a> {
     /// D289: a bare import binds a namespace prefix, and only a selective
     /// import binds a bare member. Follow the resolver's actual file edges,
     /// including each facade's own export edges and public spellings.
-    pub(super) fn resolve(
+    pub(crate) fn resolve(
         &self,
         name: &str,
         qualifier: &[String],
         at: Span,
     ) -> Option<&'a TypeDecl> {
+        if qualifier.is_empty() {
+            if let Some(owner) = self.module.resolved_effect_refs.get(&at) {
+                if let Some(decl) = self
+                    .declarations
+                    .get(&owner.file_id)
+                    .and_then(|types| types.get(name))
+                {
+                    if decl.span == *owner {
+                        return Some(*decl);
+                    }
+                }
+            }
+        }
         let imports = self.imports(at.file_id);
         let mut frontier = Vec::new();
         match qualifier {

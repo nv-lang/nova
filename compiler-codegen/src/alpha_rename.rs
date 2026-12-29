@@ -56,6 +56,7 @@ pub struct RebindTables {
     pub cur_file: crate::diag::FileId,
     /// Output: every free Ident rewritten from an alias to the declared name.
     pub alias_refs: HashMap<Span, crate::ast::ImportAliasRef>,
+    effect_member_refs: HashMap<Span, (String, crate::ast::ImportAliasRef)>,
     /// Optional lexical declaration channel for the in-out placement pass.
     binding_sites: Option<HashMap<(Span, String), Span>>,
 
@@ -81,6 +82,7 @@ pub(crate) fn binding_sites(mut item: Item) -> HashMap<(Span, String), Span> {
 pub fn alpha_rename(module: &mut Module) -> RebindTables {
     let mut tables = RebindTables::default();
     tables.file_aliases = crate::import_alias::file_aliases(module);
+    tables.effect_member_refs = std::mem::take(&mut module.effect_member_refs);
     for item in &mut module.items {
         tables.cur_file = crate::import_alias::item_file(item);
         rename_item(item, &mut tables);
@@ -91,6 +93,7 @@ pub fn alpha_rename(module: &mut Module) -> RebindTables {
             rename_item(item, &mut tables);
         }
     }
+    tables.effect_member_refs.clear();
     // Extend, not replace: a second run finds `f` already rewritten.
     module.import_alias_refs.extend(std::mem::take(&mut tables.alias_refs));
     // Publish the shadow map on the module so the consume-checker (R2) can read
@@ -102,7 +105,14 @@ pub fn alpha_rename(module: &mut Module) -> RebindTables {
     // so diagnostics strip ONLY names this pass actually minted — never a
     // look-alike user identifier such as `buf__s1` (§0). Replaces any prior
     // module's map (one compilation per thread).
-    set_demangle_map(&tables.originals);
+    if module.effect_source_names.is_empty() {
+        set_demangle_map(&tables.originals);
+    } else {
+        let mut display_names = tables.originals.clone();
+        display_names.extend(module.effect_source_names.iter()
+            .map(|(internal, source)| (internal.clone(), source.diagnostic_label.clone())));
+        set_demangle_map(&display_names);
+    }
     tables
 }
 
@@ -1169,7 +1179,16 @@ impl<'t> Renamer<'t> {
                     self.expr(x);
                 }
             }
-            ExprKind::Member { obj, .. } => self.expr(obj),
+            ExprKind::Member { obj, name } => {
+                if let Some((effect, import)) = self.tables.effect_member_refs.get(&e.span) {
+                    if self.resolve(&import.alias).is_none() {
+                        self.tables.alias_refs.insert(e.span, import.clone());
+                        e.kind = ExprKind::Path(vec![effect.clone(), name.clone()]);
+                        return;
+                    }
+                }
+                self.expr(obj);
+            }
             // D483: the `p*.` deref place renames through its root.
             ExprKind::PtrDeref { obj, .. } => self.expr(obj),
             ExprKind::Index { obj, index } => {
@@ -1918,8 +1937,8 @@ pub fn set_demangle_map(originals: &HashMap<String, String>) {
     });
 }
 
-/// Rewrite a rendered diagnostic message so any synthesized same-scope-rebind
-/// name (`x__s1`) is shown as its original user name (`x`) — plan acceptance
+/// Rewrite a rendered diagnostic message so synthesized identifiers show
+/// their source names. For same-scope rebinds (`x__s1`), this is plan acceptance
 /// criterion #4. Only identifiers the current [`alpha_rename`] pass actually
 /// minted (present in the thread-local [`REBIND_ORIGINALS`] map) are rewritten;
 /// a user identifier that merely *looks* synthesized (`buf__s1`, never minted)
@@ -1927,7 +1946,7 @@ pub fn set_demangle_map(originals: &HashMap<String, String>) {
 /// no-op.
 pub fn demangle_rebind_names(msg: &str) -> String {
     // Cheap early-out: the reserved marker cannot be present.
-    if !msg.contains("__s") {
+    if !msg.contains("__s") && !msg.contains("__nova_effect_") {
         return msg.to_string();
     }
     REBIND_ORIGINALS.with(|cell| {

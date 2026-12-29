@@ -118,6 +118,19 @@ pub struct Module {
     pub static_pack_params: HashMap<Span, HashMap<String, Span>>,
     /// The files selected by each written import, before name filtering.
     pub resolved_import_files: HashMap<Span, Vec<crate::diag::FileId>>,
+    /// References already bound to a collision-free effect declaration.
+    pub resolved_effect_refs: HashMap<Span, Span>,
+    /// Qualified effect receivers to rewrite if alpha renaming finds no local
+    /// binding for the namespace prefix.
+    pub effect_member_refs: HashMap<Span, (String, ImportAliasRef)>,
+    /// Internal effect names paired with source declaration labels for diagnostics.
+    pub effect_source_names: HashMap<String, EffectSourceName>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EffectSourceName {
+    pub name: String,
+    pub diagnostic_label: String,
 }
 
 /// A module's ordered items and the lazily built first-declaration index.
