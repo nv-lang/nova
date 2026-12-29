@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC nova: unhandled typed Fail (NovaVtable_Meter): <NovaVtable_Meter>
+module standalone.effect_payload_report
+
+type Meter effect { fn read() -> int }
+
+fn main() Fail[Effect[Meter]] -> () {
+    ro handler = effect Meter { read() -> int => 1 }
+    throw handler
+}

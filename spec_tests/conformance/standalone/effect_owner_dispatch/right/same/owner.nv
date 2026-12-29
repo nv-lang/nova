@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-module owner
+module same.owner
 
 export type SharedDispatch effect {
     fn read() -> int

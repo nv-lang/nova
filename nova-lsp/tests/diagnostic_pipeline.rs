@@ -432,7 +432,7 @@ fn effect_surface_hover_keeps_public_names() {
         use nova_lsp::hover::compute_hover;
         use tower_lsp::lsp_types::{HoverContents, Position};
 
-        let path = repo_root().join("spec_tests/conformance/standalone/effect_owner_dispatch/left/owner.nv");
+        let path = repo_root().join("spec_tests/conformance/standalone/effect_owner_dispatch/left/same/owner.nv");
         let src = std::fs::read_to_string(&path).unwrap();
         let uri = file_uri(&path);
         for declaration in ["type SharedDispatch", "fn from_left"] {

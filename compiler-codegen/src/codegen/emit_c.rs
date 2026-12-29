@@ -2522,6 +2522,7 @@ pub struct CEmitter {
     /// nova-side type name, e.g. `ParseError`, `Result_nova_int_nova_str`).
     /// Значение — monotonic ID starting from NOVA_TID_USER_BASE (17).
     type_id_registry: HashMap<String, u32>,
+    effect_source_names: HashMap<String, EffectSourceName>,
     /// Plan 61 Ф.1: next free TID (counter); starts at USER_BASE.
     next_type_id: u32,
 
@@ -3464,6 +3465,7 @@ impl CEmitter {
             /* Plan 61 Ф.1: TypeId registry; starts at USER_BASE = 17
              * (1..16 reserved для primitives). */
             type_id_registry: HashMap::new(),
+            effect_source_names: HashMap::new(),
             next_type_id: 17,
             any_typeinfos: std::collections::BTreeMap::new(),
             fail_e_map: HashMap::new(),
@@ -3676,11 +3678,34 @@ impl CEmitter {
             // Registry 221.1 №1916 (D63 runtime barrier).
             out.push_str("    NOVA_FORBID_CHECK(\"Fail\");\n");
             out.push_str(&format!(
-                "    return nova_throw_typed(nova_str_from_cstr(\"<{m}>\"), (void*)payload, NOVA_TID_USER_{m});\n",
-                m = mangled));
+                "    return nova_throw_typed(nova_str_from_cstr(\"<{label}>\"), (void*)payload, NOVA_TID_USER_{m});\n",
+                m = mangled, label = self.runtime_type_label(&mangled)));
             out.push_str("}\n\n");
         }
         out
+    }
+
+    /// Render a diagnostic label for a runtime type, including effect names
+    /// embedded in a C vtable or monomorphized type name. Type IDs and their
+    /// C keys continue to use the original encoded type.
+    fn runtime_type_label(&self, encoded: &str) -> String {
+        if !encoded.contains("__nova_effect_") || self.effect_source_names.is_empty() {
+            return Self::escape_c_str(encoded);
+        }
+
+        let mut rest = encoded;
+        let mut label = String::new();
+        // Search only the original spelling, never the substituted label.
+        while let Some((start, key, source)) = self.effect_source_names.iter()
+            .filter_map(|(key, source)| rest.find(key).map(|start| (start, key, source)))
+            .min_by_key(|(start, key, _)| (*start, std::cmp::Reverse(key.len())))
+        {
+            label.push_str(&rest[..start]);
+            label.push_str(&source.diagnostic_label);
+            rest = &rest[start + key.len()..];
+        }
+        label.push_str(rest);
+        Self::escape_c_str(&label)
     }
 
     /// Plan 61 Ф.1: Register a TypeId for a user-defined type name.
@@ -6293,6 +6318,7 @@ impl CEmitter {
     }
 
     fn emit_module_inner(&mut self, module: &Module) -> Result<(String, Vec<String>), String> {
+        self.effect_source_names.clone_from(&module.effect_source_names);
         self.note_families(module);
         self.same_thread_types = module.items.iter().filter_map(|item| match item {
             Item::Type(td) if td.attrs.contains(&TypeAttr::ThreadSame) => Some(td.name.clone()),
@@ -10907,7 +10933,8 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
             tid_defines.push_str("    switch (tid) {\n");
             for (name, _) in &entries {
                 tid_defines.push_str(&format!(
-                    "        case NOVA_TID_USER_{}: return \"{}\";\n", name, name
+                    "        case NOVA_TID_USER_{}: return \"{}\";\n",
+                    name, self.runtime_type_label(name)
                 ));
             }
             tid_defines.push_str("        default: return NULL;\n");
@@ -10933,7 +10960,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
             for (sani, (tid_macro, name)) in &self.any_typeinfos {
                 tid_defines.push_str(&format!(
                     "{}const NovaTypeInfo NOVA_TYPEINFO_{} = {{ {}, \"{}\" }};\n",
-                    self.top_level_storage(), sani, tid_macro, name
+                    self.top_level_storage(), sani, tid_macro, self.runtime_type_label(name)
                 ));
             }
         }
@@ -14240,9 +14267,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let _ = writeln!(self.deferred_impls, "    }}");
                         let _ = writeln!(self.deferred_impls,
                             "    NovaVtable_Fail* legacy = (NovaVtable_Fail*)ctx;");
+                        let label = self.runtime_type_label(&mangled_e);
                         let _ = writeln!(self.deferred_impls,
-                            "    return legacy->fail(legacy->ctx, nova_str_from_cstr(\"<typed-{m}>\"));",
-                            m = mangled_e);
+                            "    return legacy->fail(legacy->ctx, nova_str_from_cstr(\"<typed-{label}>\"));");
                         let _ = writeln!(self.deferred_impls, "}}");
                         let _ = writeln!(self.deferred_impls);
                         // Allocate per-E vtable + dual-install в per-E slot.
@@ -20650,6 +20677,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     fn emit_effect_type(&mut self, name: &str, methods: &[EffectMethod]) -> Result<(), String> {
+        let source = self.effect_source_names.get(name);
+        let lowered = source.is_some();
+        let display = Self::escape_c_str(source.map_or(name, |source| &source.diagnostic_label));
+        let spelling = Self::escape_c_str(source.map_or(name, |source| &source.name));
         // Pre-compute C param types for all methods (needed for mangle_op).
         let mut method_param_c: Vec<(String, Vec<String>)> = Vec::new();
         for m in methods {
@@ -20783,7 +20814,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Registry 221.1 №1916 (D63 runtime barrier): refuse a forbidden
             // effect BEFORE the `#default_handler` lazy install below, so an
             // ambient default cannot stand in for the refused capability.
-            self.line(&format!("NOVA_FORBID_CHECK(\"{}\");", name));
+            if lowered {
+                self.line(&format!("NOVA_FORBID_CHECK_NAMED(\"{name}\", \"{display}\");"));
+            } else {
+                self.line(&format!("NOVA_FORBID_CHECK(\"{name}\");"));
+            }
             // Plan 175 Ф.2-v2 (`#default_handler`, GENERIC — any effect may opt
             // in): if this effect has a registered default-handler factory,
             // lazily construct + install it the first time ANY op dispatches
@@ -20899,8 +20934,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // A partial literal can leave this operation unset even when the
                 // effect has a handler. Never call a null slot (D62, #2601).
                 self.line(&format!(
-                    "if (!_nv_h || !_nv_h->{field}) {{ nv_panic(nova_str_from_cstr(\"unhandled effect `{name}.{op}`: no active handler (missing `with {name} = …` around this call)\")); return ({ret}){{0}}; }} return _nv_h->{field}({args});",
-                    name = name, op = m.name, ret = ret, field = Self::mangle_field_name(&mangled), args = call_args_str
+                    "if (!_nv_h || !_nv_h->{field}) {{ nv_panic(nova_str_from_cstr(\"unhandled effect `{display}.{op}`: no active handler (missing `with {spelling} = …` around this call)\")); return ({ret}){{0}}; }} return _nv_h->{field}({args});",
+                    op = m.name, ret = ret, field = Self::mangle_field_name(&mangled), args = call_args_str
                 ));
             }
             self.indent -= 1;
