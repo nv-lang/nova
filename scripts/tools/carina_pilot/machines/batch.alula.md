@@ -2,7 +2,7 @@
 
 - machine: CarinaBatch
 - revision: 2
-- alula_version: 0.35
+- alula_version: 0.38
 - language: en
 
 ## Types

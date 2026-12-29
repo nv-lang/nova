@@ -2,7 +2,7 @@
 
 - machine: CarinaVerify
 - revision: 3
-- alula_version: 0.35
+- alula_version: 0.38
 - language: en
 
 ## Tools

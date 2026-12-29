@@ -2,7 +2,7 @@
 
 - machine: CarinaSeries
 - revision: 11
-- alula_version: 0.35
+- alula_version: 0.38
 - language: en
 
 ## Types

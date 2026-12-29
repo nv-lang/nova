@@ -2,7 +2,7 @@
 
 - machine: PilotAgent
 - revision: 1
-- alula_version: 0.36
+- alula_version: 0.38
 - language: en
 
 ## Types
