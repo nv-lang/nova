@@ -547,6 +547,35 @@ impl<'a> TypeCheckCtx<'a> {
         ));
     }
 
+    /// D289: the header names an effect in its own scope, even when the
+    /// handler's type refers to a declaration in another module.
+    pub(super) fn check_with_effect_visibility(
+        &self,
+        effect: &TypeRef,
+        errors: &mut Vec<Diagnostic>,
+    ) -> bool {
+        let TypeRef::Named { path, span, .. } = effect else { return true };
+        let Some((name, qualifier)) = path.split_last() else { return true };
+        let name = self.type_names.written_name(name, *span);
+        if self.type_names.resolve(name, qualifier, *span).is_some()
+            || (qualifier.is_empty()
+                && (BUILTIN_EFFECT_NAMES.contains(&name)
+                    || crate::strict_effects::MARKER_EFFECTS.contains(&name)))
+        {
+            return true;
+        }
+
+        let written = qualifier.iter().map(String::as_str).chain([name]).collect::<Vec<_>>().join(".");
+        errors.push(Diagnostic::new(
+            format!(
+                "[E_WITH_UNKNOWN_EFFECT] `{written}` is not a visible effect in this `with` header. \
+                 Check the spelling, import the effect by name, or use its qualified name (D289).",
+            ),
+            *span,
+        ));
+        false
+    }
+
     /// Registry 221.1 №2653: the handler of a `with` binding must be a handler
     /// of the effect the binding names -- `with Fail[int] = h` takes a
     /// `Fail[int]` handler. `check_handler_value` asks only whether it is
