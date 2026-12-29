@@ -107,48 +107,60 @@ impl SymbolInfo {
 
 /// Render a `TypeRef` to a human-readable Nova type string.
 pub fn format_type_ref(ty: &TypeRef) -> String {
+    format_type_ref_for_annotation(ty, false)
+}
+
+/// Render a type annotation, using D239 slice syntax when `Vec` denotes the standard type.
+pub(crate) fn format_type_ref_for_annotation(ty: &TypeRef, use_slice_syntax: bool) -> String {
+    let format_nested = |inner: &TypeRef| format_type_ref_for_annotation(inner, use_slice_syntax);
     match ty {
+        // D239: the checker uses nominal Vec[T] for both spellings. Display
+        // the canonical use-site spelling, including inside composite types.
+        TypeRef::Named { path, generics, .. } if use_slice_syntax && path == &["Vec"] && generics.len() == 1 =>
+        {
+            format!("[]{}", format_nested(&generics[0]))
+        }
         TypeRef::Named { path, generics, .. } => {
             let base = path.join(".");
             if generics.is_empty() {
                 base
             } else {
-                let arg_strs: Vec<_> = generics.iter().map(format_type_ref).collect();
+                let arg_strs: Vec<_> = generics.iter().map(format_nested).collect();
                 format!("{}[{}]", base, arg_strs.join(", "))
             }
         }
         TypeRef::Array(inner, _) => {
-            format!("[]{}", format_type_ref(inner))
+            format!("[]{}", format_nested(inner))
         }
         TypeRef::FixedArray(n, inner, _) => {
-            format!("[{}]{}", n, format_type_ref(inner))
+            format!("[{}]{}", n, format_nested(inner))
         }
         TypeRef::Tuple(elems, _) => {
-            let parts: Vec<_> = elems.iter().map(format_type_ref).collect();
+            let parts: Vec<_> = elems.iter().map(format_nested).collect();
             format!("({})", parts.join(", "))
         }
         TypeRef::Func { params, return_type, effects, .. } => {
-            let p: Vec<_> = params.iter().map(format_type_ref).collect();
+            let p: Vec<_> = params.iter().map(format_nested).collect();
             let eff = if effects.is_empty() {
                 String::new()
             } else {
-                let es: Vec<_> = effects.iter().map(format_type_ref).collect();
+                let es: Vec<_> = effects.iter().map(format_nested).collect();
                 format!(" {}", es.join(" "))
             };
             match return_type {
-                Some(r) => format!("fn({}){} -> {}", p.join(", "), eff, format_type_ref(r)),
+                Some(r) => format!("fn({}){} -> {}", p.join(", "), eff, format_nested(r)),
                 None => format!("fn({}){}", p.join(", "), eff),
             }
         }
         TypeRef::Unit(_) => "()".to_string(),
         TypeRef::Pointer(inner, _) => {
-            format!("*{}", format_type_ref(inner))
+            format!("*{}", format_nested(inner))
         }
         TypeRef::Readonly(inner, _) => {
-            format!("ro {}", format_type_ref(inner))
+            format!("ro {}", format_nested(inner))
         }
         TypeRef::Mut(inner, _) => {
-            format!("mut {}", format_type_ref(inner))
+            format!("mut {}", format_nested(inner))
         }
         // §10a rename (Plan 174.5, 2026-07-11): `Uninit` wrapping `Func`
         // keeps the `unsafe` spelling (D216 §10 legacy fn-pointer shape);
@@ -156,10 +168,10 @@ pub fn format_type_ref(ty: &TypeRef) -> String {
         // data modifier).
         TypeRef::Uninit(inner, _) => {
             let kw = if matches!(inner.as_ref(), TypeRef::Func { .. }) { "unsafe" } else { "uninit" };
-            format!("{} {}", kw, format_type_ref(inner))
+            format!("{} {}", kw, format_nested(inner))
         }
         TypeRef::Ref(inner, _) => {
-            format!("&{}", format_type_ref(inner))
+            format!("&{}", format_nested(inner))
         }
         TypeRef::Protocol { methods, .. } => {
             format!("protocol {{ {} method(s) }}", methods.len())
@@ -1371,6 +1383,19 @@ mod tests {
         };
         let ty = TypeRef::Array(Box::new(inner), Span::dummy());
         assert_eq!(format_type_ref(&ty), "[]int");
+    }
+
+    #[test]
+    fn test_format_nominal_vec_in_composite_types() {
+        let ty = nova_codegen::parser::parse_type_str(
+            "ro Vec[(Vec[int], foreign.Vec[str], [2]u8)]",
+        )
+        .expect("valid type syntax");
+        assert_eq!(
+            format_type_ref_for_annotation(&ty, true),
+            "ro []([]int, foreign.Vec[str], [2]u8)"
+        );
+        assert_eq!(format_type_ref(&ty), "ro Vec[(Vec[int], foreign.Vec[str], [2]u8)]");
     }
 
     #[test]

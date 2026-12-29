@@ -65,7 +65,7 @@ use nova_codegen::types::ModuleEnv;
 
 use crate::diagnostic_mapping::byte_offset_to_position;
 use crate::provenance::ResolvedModule;
-use crate::symbol::{find_fn_by_name, find_method_by_name, format_type_ref};
+use crate::symbol::{find_fn_by_name, find_method_by_name, format_type_ref_for_annotation};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Config
@@ -144,8 +144,22 @@ pub fn compute_inlay_hints_in(
     }
     let rope = Rope::from_str(src);
     let start = resolved.items_start.min(resolved.module.items.len());
+    let module = &resolved.module;
+    // A user declaration can shadow the standard Vec, including at the same
+    // arity. Its bare TypeRef has the same shape as the checker's slice carrier.
+    let use_slice_syntax = cfg.type_hints
+        && !module.stdlib_files.get(&MAIN_FILE_ID).is_some_and(|path| {
+            path.starts_with("collections/vec")
+        })
+        && !module.items.iter().any(|item| {
+            matches!(item, Item::Type(ty) if ty.name == "Vec"
+                && !module.stdlib_files.get(&ty.span.file_id).is_some_and(|path| {
+                    path == std::path::Path::new("collections/vec/core.nv")
+                }))
+        });
     let mut cx = Ctx {
-        module: &resolved.module,
+        use_slice_syntax,
+        module,
         env: resolved.env.as_ref(),
         rope: &rope,
         src,
@@ -164,6 +178,7 @@ pub fn compute_inlay_hints_in(
 // ─────────────────────────────────────────────────────────────────────────────
 
 struct Ctx<'a> {
+    use_slice_syntax: bool,
     module: &'a nova_codegen::ast::Module,
     env: Option<&'a ModuleEnv>,
     rope: &'a Rope,
@@ -443,7 +458,7 @@ impl<'a> Ctx<'a> {
                 _ => break,
             }
         }
-        let ty = format_type_ref(shown);
+        let ty = format_type_ref_for_annotation(shown, self.use_slice_syntax);
         let label = format!(" {}", nova_codegen::diag::source_effect_spellings(&ty, self.module));
         self.out.push(mk_hint(pos, label, InlayHintKind::TYPE, false, false));
     }
@@ -926,6 +941,27 @@ mod tests {
             vec![" []Node".to_string()],
             "the binding's `ro` must not be repeated by the hint"
         );
+    }
+
+    #[test]
+    fn edge_user_vec_type_hint_preserves_nominal_name() {
+        let src = concat!(
+            "#no_prelude\n",
+            "module basics.lsp\n",
+            "type Vec[T] { count int }\n",
+            "fn count_vec(value Vec[int]) -> Vec[int] => value\n",
+            "fn main() -> () {\n",
+            "    ro value Vec[int] = { count: 1 }\n",
+            "    ro result = count_vec(value)\n",
+            "}\n",
+        );
+        let hs = hints("edge_user_vec_hint", src, InlayHintConfig::default());
+        let tys: Vec<String> = hs
+            .iter()
+            .filter(|h| h.kind == Some(InlayHintKind::TYPE))
+            .map(label_str)
+            .collect();
+        assert_eq!(tys, [" Vec[int]"]);
     }
 
     // ── EDGE: range filtering ──────────────────────────────────────────────────
