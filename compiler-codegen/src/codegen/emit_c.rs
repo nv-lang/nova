@@ -3011,35 +3011,8 @@ struct WithLeave {
     forbid_prev: Option<String>,
 }
 
-#[derive(Debug)]
-pub enum EmissionError {
-    Diagnostic(Box<crate::diag::Diagnostic>),
-    Message(String),
-}
-
-impl From<String> for EmissionError {
-    fn from(message: String) -> Self {
-        Self::Message(message)
-    }
-}
-
-impl std::fmt::Display for EmissionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Diagnostic(diagnostic) => write!(f, "{diagnostic}"),
-            Self::Message(message) => f.write_str(message),
-        }
-    }
-}
-
-impl EmissionError {
-    pub fn render_with_map(&self, source_map: &crate::diag::SourceMap) -> String {
-        match self {
-            Self::Diagnostic(diagnostic) => diagnostic.render_with_map(source_map),
-            Self::Message(message) => format!("codegen error: {message}"),
-        }
-    }
-}
+mod emission_error;
+pub use self::emission_error::EmissionError;
 
 /// Plan 209 Ф.1 (A4): result of `CEmitter::emit_module_multi_tu`. See that
 /// function's doc for the byte-identity guarantee on the `Single` arm.
