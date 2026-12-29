@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+// EXPECT_STDOUT 28
+module standalone.effect_value_literal_inferred_rows
+
+type Db effect { fn load() -> int }
+type Clock effect { fn tick() -> int }
+
+type Entry[E effects] value { ro work fn() E -> int }
+type Wrapped[E effects] value { ro entry Entry[E] }
+type Fixed[E effects] value { ro work fn() Db E -> int }
+
+fn work() Db Clock -> int => Db.load() + Clock.tick()
+fn full() Db Clock -> int => work()
+fn pure() -> int => 8
+
+fn generic[E effects](callback fn() E -> int) E -> int {
+    ro entry = Entry { work: callback }
+    entry.work()
+}
+
+fn run_fixed(value Fixed[Clock]) Db Clock -> int => value.work()
+
+fn run_nested(value Wrapped[Db Clock]) Db Clock -> int => value.entry.work()
+
+fn run() Db Clock -> int {
+    ro written = Entry { work: full }
+    ro shorthand = Entry { work }
+    ro fixed = Fixed { work }
+    ro entry Entry[Db Clock] = { work: pure }
+    ro nested = Wrapped { entry }
+    written.work() + shorthand.work() + run_fixed(fixed) + run_nested(nested) + generic(work)
+}
+
+fn main() Io {
+    with Db = effect Db { load() -> int => 2 } {
+        with Clock = effect Clock { tick() -> int => 3 } {
+            print("${run()}")
+        }
+    }
+}

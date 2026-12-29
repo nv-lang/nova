@@ -280,17 +280,10 @@ impl<'a> TypeCheckCtx<'a> {
                 continue;
             }
             // `{ name }` punning (D52): the value is the binding of that name.
-            let punned;
-            let value = match &f.value {
-                Some(v) => v,
-                None => {
-                    punned = Expr::new(ExprKind::Ident(f.name.clone()), f.span);
-                    &punned
-                }
-            };
+            let value = f.initializer();
             let field = &f.name;
             let shown = typeref_display(&declared);
-            match self.assignable(value, &declared, expr_gs, exp_gs, scope) {
+            match self.assignable(&value, &declared, expr_gs, exp_gs, scope) {
                 Compat::Ok | Compat::Unknown => {}
                 Compat::Bad { found } => faults.push(Diagnostic::new(
                     format!(
@@ -363,7 +356,7 @@ impl<'a> TypeCheckCtx<'a> {
         // D525: the literal of a record family is checked against the
         // composition of the specialization the expected type names, and this
         // door owns its completeness.
-        let named = self.effect_record_literal_schema(e, path, fields, gs, scope, expected)
+        let named = self.effect_record_literal_schema(e, path, fields, scope, expected)
             .or_else(|| self.named_lit_schema(path, e.span));
         let (schema, owns_missing, family) = match self.family_lit_schema(path, e) {
             Some(schema) => (schema, true, true),
@@ -434,7 +427,7 @@ impl<'a> TypeCheckCtx<'a> {
                 if args.iter().cloned().eq(rows.iter().map(super::ResolvedType::from_type_ref)));
         if !same_rows {
             if let Some((schema, owns_missing)) =
-                self.effect_record_literal_schema(value, path, fields, gs, scope, Some(expected))
+                self.effect_record_literal_schema(value, path, fields, scope, Some(expected))
             {
                 errors.extend(self.record_lit_faults(fields, &schema, value.span, owns_missing, gs, gs, scope));
             }
@@ -443,13 +436,12 @@ impl<'a> TypeCheckCtx<'a> {
 
     /// Use the same row arguments for field checking and native construction.
     /// A written target owns its rows. Otherwise the callback fields can
-    /// provide lower bounds from the caller's open rows.
+    /// provide lower bounds and nested carriers can bind exact rows.
     fn effect_record_literal_schema(
         &self,
         literal: &Expr,
         path: &[String],
         fields: &[RecordLitField],
-        gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         expected: Option<&TypeRef>,
     ) -> Option<(LitSchema<'a>, bool)> {
@@ -461,34 +453,52 @@ impl<'a> TypeCheckCtx<'a> {
         let args = if let Some(args) = contextual {
             if args.is_empty() { vec![TypeRef::Unit(at); arity] } else { args }
         } else {
-            let mut forwarded: HashMap<String, Vec<TypeRef>> = HashMap::new();
-            // The declaration fixes the order of the requirements regardless
-            // of the order in which the literal writes its field initializers.
+            let row_names: HashSet<_> = decl.generics.iter().map(|g| g.name.clone()).collect();
+            let mut lower = HashMap::<String, Vec<TypeRef>>::new();
+            let mut exact = HashMap::new();
+            // The declaration fixes row ordering independently of initializer order.
             for slot in declared_fields {
                 let Some(field) = fields.iter().find(|field| !field.is_spread && field.name == slot.name) else { continue };
                 let expected = self.fn_alias_expand(&slot.ty, 0).unwrap_or_else(|| slot.ty.clone());
-                let TypeRef::Func { effects, .. } = expected else { continue };
-                let [TypeRef::Named { path, generics, .. }] = effects.as_slice() else { continue };
-                let [param] = path.as_slice() else { continue };
-                if !generics.is_empty() || !decl.generics.iter().any(|g| g.name == *param) {
-                    continue;
-                }
-                let value = field.value.as_ref().map_or_else(
-                    || scope.get(&field.name).cloned(),
-                    |value| self.infer_expr_type(value, scope),
-                );
-                let Some(value) = value else { continue };
-                let actual = self.fn_alias_expand(&value, 0).unwrap_or(value);
-                let TypeRef::Func { effects, .. } = actual else { continue };
-                let [row @ TypeRef::Named { path, generics, .. }] = effects.as_slice() else { continue };
-                let [row_name] = path.as_slice() else { continue };
-                if generics.is_empty() && gs.get(row_name).is_some_and(super::is_row_var) {
-                    let required = forwarded.entry(param.clone()).or_default();
-                    *required = super::union_rows(std::mem::take(required), vec![row.clone()]);
+                let value = field.initializer();
+                let actual = self.fn_slot_value_type(&value, scope);
+                if let TypeRef::Func { effects, .. } = expected.strip_modifiers() {
+                    let mut variables = row_names.iter().filter(|name| effects.iter().any(|e| effect_named(e, name)));
+                    let Some(param) = variables.next() else { continue };
+                    if variables.next().is_some() { return None; }
+                    let actual = match (actual, &value.kind) {
+                        (_, ExprKind::ClosureFull(body)) => body.effects.clone(),
+                        (ty, _) => {
+                            let ty = ty?;
+                            let ty = self.fn_alias_expand(&ty, 0).unwrap_or(ty);
+                            let TypeRef::Func { effects, .. } = ty.strip_modifiers() else { return None };
+                            effects.clone()
+                        }
+                    };
+                    let residual = effect_row_residual(&actual, effects, |name| row_names.contains(name));
+                    let required = lower.entry(param.clone()).or_default();
+                    *required = union_rows(std::mem::take(required), residual);
+                } else if let Some(actual) = actual {
+                    // A nested carrier already has a nominal instance. Preserve
+                    // its argument exactly and check the other fields against it.
+                    let expected = self.spell_through_aliases(&expected);
+                    let actual = self.spell_through_aliases(&actual);
+                    let mut inferred = HashMap::new();
+                    if crate::const_fn_trampoline::unify_type(
+                        expected.strip_modifiers(), actual.strip_modifiers(), &row_names, &mut inferred,
+                    ).is_ok() {
+                        for (name, arg) in inferred {
+                            if row_of_type_arg(&arg).is_some() {
+                                exact.entry(name).or_insert(arg);
+                            }
+                        }
+                    }
                 }
             }
             decl.generics.iter().map(|param| {
-                super::effect_row_argument(forwarded.remove(&param.name).unwrap_or_default(), at)
+                exact.remove(&param.name).unwrap_or_else(|| {
+                    effect_row_argument(lower.remove(&param.name).unwrap_or_default(), at)
+                })
             }).collect()
         };
         let schema = self.record_schema_for_decl(decl, &decl.name, Some(&args), at, 0)?;
