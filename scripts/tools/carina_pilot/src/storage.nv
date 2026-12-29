@@ -62,13 +62,14 @@ fn storage_input(mut host Host, a []str) Fs Os Io -> () {
         validate(one_line("${saved}/repository") == repo && one_line("${saved}/owner") == owner,
             "Pilot: сохранённая серия из другого дерева или потока")
         attached = present("${saved}/current")
+        validate(attached || !present("${saved}/predecessor"),"missing transferred batch")
         mut key = "first"
         if attached {
             ro path = one_line("${saved}/current")
             ro suffix = checked_child(path, "${home}/managed.")
             key = "managed.${suffix}"
             one_line("${path}/base")
-            validate(one_line("${path}/sent") == saved, "unconfirmed delivery")
+            validate(one_line("${path}/sent") == transfer_origin(home,owner,saved,path), "unconfirmed delivery")
         }
         reserved = present("${saved}/send-${key}", directory: true)
     }

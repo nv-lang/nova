@@ -197,6 +197,7 @@ fn main() Os Fs Io -> () {
     if a.len() == 3 && a[1] == "--stamp" { println(pilot_log_line(a[2])); return }
     if a.len() >= 4 && a[1] == "--read" { print(pilot_bb(a[0],a[2],a[3],a[4..])); return }
     if a.len() == 1 && (a[0] == "go" || a[0].ends_with("/go")) { exit_process(pilot_start(a)) }
+    if a.len() == 5 && ["--transfer","--inspect-transfer","--transfer-held"].contains(a[1]) { exit_process(transfer_cli(a)) }
     if a.len() == 4 && a[1] == "--cycle" { exit_process(pilot_cycle(a)) }
     if a.len() > 1 {
         if a[1] == "--architecture" { exit_process(pilot_architecture(a)) }

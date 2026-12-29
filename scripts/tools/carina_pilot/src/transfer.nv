@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs}
+import std.os.{Command, pid}
+
+/// Every old reservation must belong to the single confirmed delivery chain.
+/// A broken chain is not evidence that it is safe to submit another request.
+fn transfer_chain(home str, old str, batch str) Fs Os Io -> bool {
+    ro entries = pilot_require("/usr/bin/find",[old,"-mindepth","1","-maxdepth","1","-name","send-*","-printf","%f\\n"])
+    mut key = "first"
+    mut seen = []str.new()
+    for _entry in entries.split("\n") {
+        ro send = "${old}/send-${key}"
+        if !present(send,directory: true) || !present("${send}/target") { return false }
+        ro target = one_line("${send}/target")
+        ro suffix = checked_child(target,"${home}/managed.")
+        if seen.contains(target) || worker_exists("${target}/sending") || one_line("${target}/sent") != old { return false }
+        seen.push(target)
+        key = "managed.${suffix}"
+    }
+    seen.len() > 0 && seen[seen.len() - 1] == batch && !worker_exists("${old}/send-${key}")
+}
+
+/// The inherited batch keeps its original sent receipt and review evidence.
+fn transfer_origin(home str, owner str, session str, batch str) Fs Os Io -> str {
+    if !present("${session}/predecessor") { return session }
+    ro old = one_line("${session}/predecessor")
+    ro _ = checked_child(old,"${home}/series.")
+    validate(old != session && one_line("${old}/owner") == owner && !present("${old}/executor.pin"),"transfer predecessor")
+    ro inherited = one_line("${session}/inherited")
+    ro _ = checked_child(inherited,"${home}/managed.")
+    validate(one_line("${old}/current") == inherited && transfer_chain(home,old,inherited),"transfer history")
+    validate(pilot_field(source("${session}/transfer.result"),"next") == "Transfer","missing transfer verdict")
+    if batch == inherited && !present("${batch}/accepted") && pilot_field(source("${batch}/run/decision"),"next") == "ReviewBlocked" {
+        validate(source("${session}/evidence") == "${transfer_frozen(batch)}\n","changed transfer evidence")
+    }
+    if batch == inherited { old } else { session }
+}
+
+fn transfer_frozen(batch str) Fs Os Io -> str {
+    ro plan = "${batch}/run/plan"
+    ro review = "${batch}/run/wave-1/task-1/try-1"
+    ro digest = pilot_digest("${plan}/1.patch")
+    validate(one_line("${review}/reviewer.verified") == "true" &&
+        source("${review}/reviewer.report").trim().ends_with("REVISE ${digest}") &&
+        pilot_digest("${batch}/pending.patch") == digest && one_line("${plan}/focus") == one_line("${batch}/focus.key") &&
+        one_line("${plan}/base") == one_line("${batch}/base"),"frozen review")
+    ro check = pilot_capture("/usr/bin/sha256sum",["--check","--status","manifest"],cwd: plan)
+    validate(check.code == 0,"frozen plan")
+    "${digest}\n${pilot_digest("${plan}/manifest")}\n${pilot_digest("${review}/reviewer.report")}\n${pilot_digest("${batch}/run/decision")}"
+}
+
+/// A new series observes an existing rejected batch. It never imports an
+/// executor instance, creates an acceptance receipt, or calls the transport.
+fn transfer_cli(a []str) Fs Os Io -> int {
+    if a.len() != 5 { return 2 }
+    ro home = a[2]
+    ro owner = a[3]
+    ro old = a[4]
+    validate(pilot_valid_id(owner,"thr_") && delivery_session_valid(home,old),"transfer arguments")
+    if a[1] == "--transfer" {
+        mut cmd = Command.new("/usr/bin/flock")
+        cmd.args(["-F","-n","-E","73","${home}/managed.lock",a[0],"--transfer-held",home,owner,old])
+        return pilot_run(cmd)
+    }
+    if a[1] == "--transfer-held" {
+        ro held = pilot_require("/usr/bin/lslocks",["-n","-r","-u","-p","${pid()}","-o","TYPE,MODE,PATH"])
+        validate(held.split("\n").collect().contains("FLOCK WRITE ${home}/managed.lock"),"transfer requires the observer lock")
+    }
+    ro here = pilot_home(a[0])
+    executor_select(here)
+    ro pin = executor_pair(a[0])
+    ro repo = pilot_git(["rev-parse","--show-toplevel"])
+    ro pointer = "${home}/${owner}.series"
+    ro current = one_line(pointer)
+    ro _ = checked_child(current,"${home}/series.")
+    ro _ = checked_child(old,"${home}/series.")
+    ro batch = one_line("${old}/current")
+    ro _ = checked_child(batch,"${home}/managed.")
+    if current != old {
+        validate(one_line("${current}/predecessor") == old && one_line("${current}/owner") == owner &&
+            one_line("${current}/repository") == repo && one_line("${current}/executor.pin") == pin &&
+            one_line("${current}/current") == batch && transfer_origin(home,owner,current,batch) == old,"stale transfer")
+        println(current)
+        return 0
+    }
+    ro base = one_line("${batch}/base")
+    ro prior = one_line("${old}/repository")
+    validate(full_oid(base) && prior.starts_with("/") && !present("${old}/executor.pin"),"legacy transfer only")
+    ro head = pilot_git(["-C",prior,"rev-parse","HEAD"])
+    ro compatible = pilot_capture("/usr/bin/git",["merge-base","--is-ancestor",base,head]).code == 0 &&
+        pilot_capture("/usr/bin/git",["merge-base","--is-ancestor",head,"HEAD"]).code == 0
+    ro bound = one_line("${old}/owner") == owner && one_line("${batch}/focus.owner") == owner &&
+        one_line("${batch}/run/base") == base
+    ro frozen = transfer_frozen(batch)
+    ro decision = source("${batch}/run/decision")
+    ro pending = pilot_field(decision,"next") == "ReviewBlocked" && pilot_field(decision,"status") == "14" &&
+        pilot_field(decision,"total") == "1" && pilot_field(decision,"wave") == "1"
+    ro result = source("${old}/result")
+    ro idle = pilot_field(result,"next") == "Wait" && pilot_field(result,"failed") == "0" &&
+        pilot_field(result,"stop") == "0" && pilot_field(result,"observed") == "1"
+    mut reserved = !transfer_chain(home,old,batch) || worker_exists("${old}/queue.tsv")
+    for item in ["stop","accepted","build.action","sending","watch.executor","independent"] {
+        if worker_exists("${batch}/${item}") { reserved = true }
+    }
+    ro prefix = if a[1] == "--inspect-transfer" { "inspection" } else { "series" }
+    ro fresh = pilot_require("/usr/bin/mktemp",["-d","${home}/${prefix}.XXXXXXXX"])
+    ro facts = "bound\t${pilot_bit(bound)}\nfrozen\t${pilot_bit(frozen != "")}\npending\t${pilot_bit(pending)}\nreserved\t${pilot_bit(reserved)}\nidle\t${pilot_bit(idle)}\ncompatible\t${pilot_bit(compatible)}\n"
+    pilot_save("${fresh}/transfer.facts",facts)
+    ro choice = pilot_capture(a[0],["--supervise","${here}/machines/transfer.alula.md","${here}/registry/series.md","${fresh}/transfer.facts"])
+    pilot_save("${fresh}/transfer.result",choice.body)
+    if choice.code != 0 || pilot_field(choice.body,"next") != "Transfer" { println(choice.body); return 2 }
+    put_line("${fresh}/owner",owner)
+    put_line("${fresh}/repository",repo)
+    put_line("${fresh}/executor.pin",pin)
+    put_line("${fresh}/predecessor",old)
+    put_line("${fresh}/inherited",batch)
+    put_line("${fresh}/current",batch)
+    put_line("${fresh}/evidence",frozen)
+    validate(Fs.fsync_dir(fresh.bytes()) == 0 && Fs.fsync_dir(home.bytes()) == 0 &&
+        one_line(pointer) == old && transfer_origin(home,owner,fresh,batch) == old &&
+        transfer_frozen(batch) == frozen && !worker_exists("${batch}/accepted") && !worker_exists("${batch}/stop"),"transfer changed")
+    if a[1] == "--inspect-transfer" { println("Transfer"); return 0 }
+    put_line(pointer,fresh)
+    validate(Fs.fsync_dir(home.bytes()) == 0,"verify the published series pointer")
+    println(fresh)
+    0
+}

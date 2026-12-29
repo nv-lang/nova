@@ -102,6 +102,11 @@ fn delivery_submit(action str, pilot str) Fs Os Io -> int {
     ro previous = env("previous") ?? ""
     ro log = if thread != "" { "${session}/delivery.err" } else { "" }
     if !delivery_session_valid(home, session) { return 2 }
+    if pilot_valid_id(thread,"thr_") && present("${home}/${thread}.series") && one_line("${home}/${thread}.series") != session { return 2 }
+    if present("${session}/predecessor") {
+        if action == "Start" || one_line("${session}/current") != previous { return 2 }
+        ro _ = transfer_origin(home,thread,session,previous)
+    }
     ro key = if action == "Start" { "first" } else { delivery_path(previous).file_name() ?? "" }
     if !delivery_key_valid(key) { return 2 }
     ro send = "${session}/send-${key}"
