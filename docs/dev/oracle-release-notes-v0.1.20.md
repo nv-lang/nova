@@ -15,6 +15,11 @@ signatures and folds with mutable accumulators.
   Rebuild native code against the matching headers. Check application,
   generated and dependency sources, and build each target and feature
   configuration you ship.
+- Check the versions in your application lockfile. The examples use
+  Polaris 0.4.0, HTTP 0.5.2, Compress 0.4.1, TLS 0.5.0 and SOCKS 0.2.0.
+  Older packages can fail on attribute syntax or missing effect imports.
+  Resolve dependencies from the published tags and repeat the build
+  from a clean checkout with the resulting lockfile.
 - Under [D524](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d524), change named attribute arguments from
   `name = value` to `name: value`. Start with diagnostics reporting
   `E_ATTR_ARGUMENT_EQUALS`. Review built-in directives and user-defined
@@ -190,6 +195,13 @@ signatures and folds with mutable accumulators.
 - Handler checking validates the named effect and the operation
   parameter and result types. Native lowering preserves tail exits
   through precomputed handlers.
+- Calling a function field through a nested record now uses the concrete
+  parameter and result types of the record instance. This also applies
+  when a factory returns the record directly to the caller.
+- A value record parameterized only by effects uses empty rows when its
+  arguments are omitted. For example, a literal assigned to `Input`
+  has the same specialization as one assigned to `Input[()]` when
+  `Input` has one effect parameter.
 - Native specialization preserves imported nominal type identities and
   resolved overloads. Mutable callback arguments and specialized
   in-out calls preserve writes to the original caller's storage.
@@ -235,14 +247,6 @@ signatures and folds with mutable accumulators.
 - Derived cloning can produce separate copies of an object reached
   through two fields. If the copy needs to preserve that relationship,
   implement `clone` explicitly and reuse the cloned object in both fields.
-- Source compatibility of the official locked dependency sets still
-  needs verification. A package pinned to old attribute syntax can fail
-  before C generation. Migrated local pins are useful for diagnosis.
-  Check a clean checkout with the actual lockfile before relying on
-  a consumer build. [Dependency compatibility tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md)
-- The TLS migration has an open native code-generation failure involving
-  `Chan[T]`. Dependency builds with local substitutions do not establish
-  compatibility of the official lockfile. [TLS migration tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md#L328)
 - Function metadata requires a statically identifiable declaration.
   Closures, opaque wrappers, factory results and runtime-selected
   functions can still be called through their function types. Pass a
