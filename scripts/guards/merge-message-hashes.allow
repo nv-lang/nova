@@ -22,3 +22,7 @@ fbdc495dc7c98e898f8b28c5d375f9a5b6c5255a — сообщение слияния �
 5f34aabd1387959091a113fcafcec184d5d74fed — сообщение слияния 0.1.6-конвоя («Merge the Oracle 0.1.6 tag content into main») называет `6ee4d5865` — это локальный синк-мерж рабочей копии владельца, откуда взята разрешённая версия реестра 221.1; родители слияния — 670756351 и 155bc51f5, локальный мерж недостижим. История не переписывается (№994).
 
 8c859ddc035e3e0a3cc190e4ddc79588fab074c5 — historical body explicitly says carrier cdfce4afb stays out until X5c; the subject names actual parent4048df99d correctly. The carrier is not claimed merged; preserve the immutable published message and record the scanner ambiguity.
+
+0425b98e9412bc471a2621447c31f6d287254eb4 — сообщение называет 7d06357b0. Его diff для compiler-codegen/src/types/record_lit_schema.rs совпадает с diff слияния относительно первого родителя. Оба восстанавливают Diagnostic::new для E_FIELD_MODULE_PRIVATE. Сам 7d06357b0 в историю слияния не входит.
+0c06a03d5b6cb745c5a37b8c90e8ed7bd430a7e0 — сообщение называет 17cdcc8a9. Второй родитель f49cd8a4d содержит проверку эффекта в тестовом блоке №2670. git range-diff показывает различие только в scripts/guards/strict_effects_smoke.sh.
+23b43ea9eefc86c20877e1930246901dffd2c41f — сообщение называет e900891e5. Второй родитель b70862313 содержит реализацию D483 для p*. В git range-diff различается только docs/plans/221.1-bug-sweep.md.
