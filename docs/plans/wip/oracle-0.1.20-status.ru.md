@@ -1017,3 +1017,9 @@ export fn routes(funcs ...Handler[E]) -> RouteTable[funcs.effects]
 - [ ] Проверить повторы №2161 в обоих профилях и учёт времени таймаута. Строка killed after включает сборку.
 - [x] GitHub oracle-preview 52495820007 на 469d7c4fb прошёл со второй попытки после отмены macOS ARM64. Polaris 7fd8de96b прошёл §8 на Windows и Selectel 28/28 и 8/8 с прежним HTTP.
 - [ ] HTTP 7f268fc3 для 0.5.2 добавляет Proc в 13 тестовых файлов. На Selectel pkg-gate и оба строгих профиля прошли по 7/7 с worker Compress 0.4.1. Windows Dev 7/7. После публикации обновить все 13 lock-файлов Polaris.
+
+### Windows. Повтор №2161 и остаток приёмки
+
+- [x] №2161 без изменений прошла 12/12. Для каждого из single TU и multi TU выполнены три Dev и три Release Full LTO. Сборка заняла 5618–27567 мс, исполнение 462–903 мс при EXPECT_TIMEOUT_MS 5000. Протоколы 2830-real-*.json сохранены в scratch интегратора.
+- [ ] В полном Windows Release на 5db229992 у park_predicates_complete обнаружен TIMEOUT при исполнении. В дампе stdout и stderr пусты. На новой сборке первые два адресных запуска прошли за 1247 и 11113 мс при лимите 20000 мс. Причина открыта.
+- [ ] HTTP 7f268fc3 прошёл GitHub Actions 52501142611. Windows strict Release дал 6/7. В production_test.nv:93 при проверке зависшего чтения сервер получил пустой запрос. Публикация 0.5.2 остановлена до выяснения причины.
