@@ -45,6 +45,8 @@ export fn arm_once() -> () {
 const READ: &str = "\
 module timer_probe.read
 
+import std.prelude.effects.{TimerMetrics}
+
 // Independent of timer_probe.arm: in the multi-TU build this is its own
 // translation unit, so these reads reach the counter through that unit's
 // view of the runtime headers.
