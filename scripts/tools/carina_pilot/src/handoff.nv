@@ -25,51 +25,104 @@ fn handoff_in(folder str, cli str, arguments []str) -> Option[str] {
     }
 }
 
-/// A reservation has one stable executor instance. The transport must attest
-/// the exact operation, including the body, even when it refused before dispatch.
-fn handoff_cli(a []str) Fs Os Io -> int {
+type HandoffBundle value {
+    folder str
+    id str
+    identity str
+    request str
+    grant str
+}
+
+/// The reservation derives from the frozen intent alone.
+fn handoff_bundle(a []str) Fs Os Io -> Option[HandoffBundle] {
     ro session = a[2]
     ro key = a[3]
     ro thread = a[4]
-    ro program = a[5]
-    ro cli = env("PILOT_ALULA_CLI") ?? ""
     ro home = env("home") ?? ""
-    if !delivery_session_valid(home, session) || !delivery_key_valid(key) ||
-        !pilot_valid_id(thread, "thr_") || !delivery_executable(program) || !delivery_executable(cli) { return 2 }
-    ro here = pilot_home(a[0])
+    if !delivery_session_valid(home, session) || !delivery_key_valid(key) || !pilot_valid_id(thread, "thr_") ||
+        !delivery_executable(a[5]) { return None }
     ro send = "${session}/send-${key}"
     ro folder = "${send}/executor"
-    if !present(folder, directory: true) && !delivery_make_dir(folder) { return 2 }
     ro body = source("${send}/intent/body")
     if body.byte_len() == 0 || body.byte_len() > 65536 ||
         source("${send}/intent/session") != session || source("${send}/intent/predecessor") != key ||
         source("${send}/intent/thread") != thread || source("${send}/intent/target") != source("${send}/target") ||
-        source("${send}/intent/sha256") != Sha256.hash_str(body.bytes()) { return 2 }
+        source("${send}/intent/sha256") != Sha256.hash_str(body.bytes()) { return None }
     ro id = "pilot-${Sha256.hash_str("${session}/send-${key}".bytes())}"
     ro argv = "[\"thread\",\"tell\",${handoff_quote(thread)},\"--mode\",\"auto\",\"--message-file\",\"-\"]"
-    ro fields = "\"program\":${handoff_quote(program)},\"folder\":${handoff_quote(folder)},\"argv\":${argv},\"stdin\":${handoff_quote(body)}"
+    ro fields = "\"program\":${handoff_quote(a[5])},\"folder\":${handoff_quote(folder)},\"argv\":${argv},\"stdin\":${handoff_quote(body)}"
     ro grant = "{${fields},\"lifetime\":\"foreground\"}"
-    ro fingerprint = Sha256.hash_str(grant.bytes())
-    ro identity = "${id} ${fingerprint}"
-    ro applied = Hex.encode("Applied ${identity}\n".bytes())
-    ro rejected = Hex.encode("Rejected ${identity}\n".bytes())
-    ro request = "{${fields},\"applied\":\"${applied}\",\"rejected\":\"${rejected}\"}"
-    ro settings = "authority = ${handoff_quote(folder)}\ngrant_sha256 = \"${fingerprint}\"\ntimeout_ms = 5000\nstdout_limit = 1024\nstderr_limit = 512\n"
-    if !handoff_pin("${folder}/identity", identity) ||
+    ro identity = "${id} ${Sha256.hash_str(grant.bytes())}"
+    ro request = "{${fields},\"applied\":\"${Hex.encode("Applied ${identity}\n".bytes())}\",\"rejected\":\"${Hex.encode("Rejected ${identity}\n".bytes())}\"}"
+    Some(HandoffBundle { folder, id, identity, request, grant })
+}
+
+/// A confirmed outcome is bound to the identity of the operation it settles. 2: no trusted outcome.
+fn handoff_verdict(identity str, saved str) -> int {
+    mut verdict = 2
+    if saved == "Applied ${identity}\n" { verdict = 0 }
+    if saved == "Rejected ${identity}\n" { verdict = 1 }
+    verdict
+}
+
+/// A reservation has one stable executor instance. The transport must attest
+/// the exact operation, including the body, even when it refused before dispatch.
+fn handoff_cli(a []str) Fs Os Io -> int {
+    ro cli = env("PILOT_ALULA_CLI") ?? ""
+    if !delivery_executable(cli) { return 2 }
+    ro b = match handoff_bundle(a) {
+        Some(found) => found
+        None => return 2
+    }
+    ro folder = b.folder
+    ro send = "${a[2]}/send-${a[3]}"
+    ro here = pilot_home(a[0])
+    if !present(folder, directory: true) && !delivery_make_dir(folder) { return 2 }
+    ro settings = "authority = ${handoff_quote(folder)}\ngrant_sha256 = \"${Sha256.hash_str(b.grant.bytes())}\"\ntimeout_ms = 5000\nstdout_limit = 1024\nstderr_limit = 512\n"
+    if !handoff_pin("${folder}/identity", b.identity) ||
         !handoff_pin("${folder}/machine.md", source("${here}/machines/handoff.alula.md")) ||
         !handoff_pin("${folder}/registry.md", source("${here}/registry/handoff.md")) ||
-        !handoff_pin("${folder}/input.json", request) || !handoff_pin("${folder}/grant.json", grant) ||
+        !handoff_pin("${folder}/input.json", b.request) || !handoff_pin("${folder}/grant.json", b.grant) ||
         !handoff_pin("${folder}/executor.toml", settings) ||
         Fs.fsync_dir(folder.bytes()) != 0 || Fs.fsync_dir(send.bytes()) != 0 { return 2 }
+    // A repeat never dispatches again: without a confirmed outcome the reservation stays Unknown.
     if present("${folder}/submitted") { println("Unknown"); return 3 }
-    ro ready = handoff_in(folder, cli, ["prepare", "machine.md", "--id", id, "--registry", "registry.md",
-        "--config", "executor.toml", "--input", "input.json"])
-    if (ready ?? "failed") != "" { return 2 }
-    if !delivery_exclusive("${folder}/submitted", identity.bytes(), true) ||
+    if !executor_prepare(folder, cli, b.id) { return 2 }
+    if !delivery_exclusive("${folder}/submitted", b.identity.bytes(), true) ||
         Fs.fsync_dir(folder.bytes()) != 0 { println("Unknown"); return 3 }
-    ro output = handoff_in(folder, cli, ["resume", id]) ?? ""
-    if output == "instance ${id}\nfinished Applied\nApplied\n" { println("Applied"); return 0 }
-    if output == "instance ${id}\nfinished Rejected\nRejected\n" { println("Rejected"); return 1 }
+    ro output = handoff_in(folder, cli, ["resume", b.id]) ?? ""
+    mut receipt = ""
+    mut verdict = 3
+    if output == "instance ${b.id}\nfinished Applied\nApplied\n" { receipt = "Applied ${b.identity}\n"; verdict = 0 }
+    if output == "instance ${b.id}\nfinished Rejected\nRejected\n" { receipt = "Rejected ${b.identity}\n"; verdict = 1 }
+    // The outcome outlives the executor: one that could not be persisted is still Unknown.
+    if receipt != "" && delivery_exclusive("${folder}/outcome", receipt.bytes(), true) &&
+        Fs.fsync_dir(folder.bytes()) == 0 {
+        println(if verdict == 0 { "Applied" } else { "Rejected" })
+        return verdict
+    }
     println("Unknown")
     3
+}
+
+/// Read-only: the confirmed outcome of a reservation under its identity. Nothing is
+/// prepared, resumed or written here; a reservation without one is Unknown.
+fn handoff_result(a []str) Fs Os Io -> int {
+    ro b = match handoff_bundle(a) {
+        Some(found) => found
+        None => return 2
+    }
+    // The pinned bundle must still be the reconstruction; a damaged file is not a confirmed outcome.
+    ro files = ["identity", "submitted", "grant.json", "input.json"]
+    ro expected = [b.identity, b.identity, b.grant, b.request]
+    for i in 0..files.len() {
+        ro path = "${b.folder}/${files[i]}"
+        if !present(path) || !delivery_bytes_equal(source(path).bytes(), expected[i].bytes()) { return 2 }
+    }
+    ro outcome = "${b.folder}/outcome"
+    if !present(outcome) { println("Unknown"); return 3 }
+    ro verdict = handoff_verdict(b.identity, source(outcome))
+    if verdict == 2 { return 2 }
+    println(if verdict == 0 { "Applied" } else { "Rejected" })
+    verdict
 }

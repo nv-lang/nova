@@ -105,6 +105,9 @@ fn pilot_start(a []str) Fs Os Io -> int {
     ro owner = env("PILOT_THREAD") ?? (env("BB_THREAD_ID") ?? "")
     validate(pilot_valid_id(owner,"thr_"), "PILOT_THREAD")
     ro here = pilot_home(a[0])
+    executor_select(here)
+    ro digest = worker_env("PILOT_EXECUTOR_DIGEST")
+    pilot_env("PILOT_SERIES_EXECUTOR", "${pilot_digest(a[0])}-${digest}")
     ro user = env("HOME") ?? ""
     validate(user.starts_with("/"), "HOME")
     ro search = env("PATH") ?? ""
@@ -132,6 +135,7 @@ fn pilot_observe(a []str) Fs Os Io -> int {
     ro home = a[3]
     ro binary = if a.len() == 5 { a[4] } else { a[0] }
     ro here = pilot_home(binary)
+    executor_select(here)
     ro mode = env("PILOT_MODE") ?? "continuous"
     validate(mode == "continuous" || mode == "once", "PILOT_MODE")
     ro ptr = "${home}/${owner}.series"
@@ -252,6 +256,7 @@ fn pilot_observe(a []str) Fs Os Io -> int {
         ro result = pilot_capture(binary,["--supervise","${here}/machines/series.alula.md","${here}/registry/observer.md",
             "${session}/facts","native:delivery"])
         pilot_save("${session}/result",result.body)
+        if result.errors != "" { pilot_observer_messages(result.errors, errors: true) }
         pilot_env("PILOT_QUEUE","")
         if result.code != 0 {
             ro errors = pilot_optional("${session}/delivery.err")

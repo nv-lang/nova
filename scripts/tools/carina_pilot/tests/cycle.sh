@@ -50,6 +50,7 @@ set -eu
 grep -qx changed a
 grep -qx changed b
 echo "gate feedback"
+CASE=$(cat "$(dirname "$0")/fixture-case")
 case "$CASE:$PWD" in
     retry:*wave-1/candidate|exhaust:*) exit 10 ;;
     dirty:*) echo dirty >> a ;;
@@ -61,6 +62,7 @@ cat > ../check-double <<'CHECK'
 #!/usr/bin/env bash
 set -euo pipefail
 grep -qx changed a
+CASE=$(cat "$(dirname "$0")/fixture-case")
 case $CASE:$PWD in
     recurring:*/try-[12]/*) echo 'check feedback'; echo "  FAIL: D38 substitution — location $PWD"; exit 1 ;;
     check-limit:*|check-fail:*/try-1/*|check-repeat:*/try-[1-4]/*) echo 'check feedback'; exit 1 ;;
@@ -74,6 +76,7 @@ printf "grep\t-qx\tchanged\tb\n" > ../plan/2.check
 cat > ../bb <<'DOUBLE'
 #!/usr/bin/env bash
 set -euo pipefail
+CASE=${CASE:-$(cat "$(dirname "$0")/fixture-case")}
 [[ $1 == thread ]]
 cmd=$2
 shift 2
@@ -223,7 +226,7 @@ spawn)
     fi
     if [[ $CASE == extra && $tree == */review ]]; then echo keep > "$tree/unexpected"; fi
     echo "$tree" > "$PILOT_ROOT/$id.path"
-    if [[ -n ${PILOT_TEST_EXECUTOR:-} ]]; then echo "$id" >> "$PILOT_ROOT/effects"; fi
+    echo "$id" >> "$PILOT_ROOT/effects"
     if [[ $CASE == agent-lost ]]; then exit 1; fi
     jq -nc --arg id "$id" '{id:$id}'
     ;;
@@ -292,8 +295,10 @@ archive)
 esac
 DOUBLE
 chmod +x ../bb
+echo default > ../fixture-case
 run_case() {
     export CASE=$1
+    echo "$CASE" > "$sandbox/fixture-case"
     local expected=$2 rc=0 root=$sandbox/$1
     "$pilot" --cycle "${plansrc:-$sandbox/plan}" "$root" > "$sandbox/$1.log" || rc=$?
     [[ $rc == "$3" ]] && grep -Fxq $'next\t'"$expected" "$root/decision" ||
@@ -304,6 +309,7 @@ run_case() {
 if [[ ${PILOT_TEST_ARCH:-} == 1 ]]; then source "$here/tests/architecture.sh"; exit 0; fi
 if [[ ${PILOT_TEST_QUEUE:-} == 1 ]]; then
     export CASE=backlog previous=$sandbox/managed.abcdefgh thread=thr_testparent
+    echo "$CASE" > "$sandbox/fixture-case"
     session=$sandbox/series.abcdefgh
     mkdir -p "$session" "$previous/run/plan" "$previous/plan"
     echo "$session" > "$sandbox/$thread.series"
@@ -482,7 +488,12 @@ CHECK
     run_case happy ReadyForIntegrator 0
     [[ $(wc -l < ../happy/effects) == 4 ]]
     [[ $(find ../happy -name completed | wc -l) == 4 ]]
-    [[ $(find ../happy -name grant.json | wc -l) == 3 ]]
+    [[ $(find ../happy/wave-1 -name grant.json | wc -l) == 3 ]]
+    [[ $(find ../happy -path "*/perform-*/grant.json" | wc -l) == 15 ]]
+    while read -r stage slot attempt wave; do
+        grant="../happy/perform-$stage-$slot-$attempt-$wave/grant.json"
+        jq -e --arg key "$stage $slot $attempt $wave" '(.argv[1:5] | join(" ")) == $key and .argv[0] == "--worker" and (.argv | length) == 7' "$grant" >/dev/null
+    done < ../happy/events
     run_case agent-lost TransportFailure 2
     [[ $(wc -l < ../agent-lost/effects) == 1 ]]
     cd ../agent-lost/wave-1/task-1/try-1/author.agent
@@ -858,6 +869,7 @@ echo L001 > "$sandbox/plan/focus"
 echo L002 > "$sandbox/thr_testparent.focus"
 git rev-parse HEAD > "$sandbox/managed/base"
 run_managed() {
+    echo happy > "$sandbox/fixture-case"
     CASE=happy "$pilot" --cycle "$sandbox/plan" "$sandbox/managed/$1" > "$sandbox/$1.log" 2>&1
 }
 echo 'stale-revision' > "$sandbox/managed/base"
@@ -920,15 +932,17 @@ printf 'L001\n' > "$sandbox/verify/focus"
 touch "$sandbox/verify/verify-only"
 cat > "$sandbox/verify-double" <<'CHECK'
 #!/bin/sh
-echo "$1 $2 $3 $4" >> "$PILOT_ROOT/checks"
-exit "${VERIFY_RC:-0}"
+echo "$1 $2 $3 $4" >> "$(cat "$(dirname "$0")/fixture-path")/checks"
+exit "$(cat "$(dirname "$0")/fixture-rc")"
 CHECK
 chmod +x "$sandbox/verify-double"
 printf "%s\tverify\t0\t0\t1\n" "$sandbox/verify-double" > "$sandbox/verify/accept"
 git rev-parse HEAD > "$sandbox/managed/base"
 verify_plan() {
     local rc=0 dir=$sandbox/managed/$1
-    VERIFY_RC=$2 "$pilot" --cycle "$sandbox/verify" "$dir" > "$dir.log" 2>&1 || rc=$?
+    echo "$2" > "$sandbox/fixture-rc"
+    echo "$dir" > "$sandbox/fixture-path"
+    "$pilot" --cycle "$sandbox/verify" "$dir" > "$dir.log" 2>&1 || rc=$?
     [[ $rc == "$3" && ! -e $dir/events ]]
     grep -Fxq $'next\t'"$4" "$dir/decision"
     if [[ $5 == yes ]]; then
@@ -965,6 +979,7 @@ source "$here/tests/architecture.sh"
 # Carry the original four attempts across a scope split, including their receipts.
 (
     export CASE=continued
+    echo "$CASE" > "$sandbox/fixture-case"
     sub=$sandbox/continued
     mkdir -p "$sub/plan" "$sub/prior"
     cp -a "$sandbox/limit" "$sub/prior/run"

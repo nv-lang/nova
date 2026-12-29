@@ -355,7 +355,7 @@ fn worker_defer(w PilotWorker) Fs Os Io -> int {
             ro module_path = path.starts_with("novac/src/") && path.ends_with(".nv")
             ro shared = path == "docs/plans/221.1-bug-sweep.md" ||
                 (path.starts_with("scripts/guards/") && path.ends_with(".baseline"))
-            if present("${w.plan}/1.patch") && !shared { analyzable = false }
+            if (report == reviewer || present("${w.plan}/1.patch")) && !shared { analyzable = false }
             if !pilot_valid_path(path) || (!module_path && !shared) ||
                 path.contains("//") || path.contains("/.") || worker_exact("${w.task}/granted", path) ||
                 worker_exact("${w.plan}/${w.slot}.paths", path) ||

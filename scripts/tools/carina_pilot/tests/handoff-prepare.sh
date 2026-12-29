@@ -65,7 +65,7 @@ session=$home/series.test
 mkdir "$session"
 invoke() {
     local rc=0
-    "$pilot" deliver "$session" "$key" thr_test "$home/bb" > "$send/result" || rc=$?
+    "$pilot" "${3:-deliver}" "$session" "$key" thr_test "$home/bb" > "$send/result" || rc=$?
     test "$rc" = "$1"
     test "$(cat "$send/result")" = "$2"
 }
@@ -125,6 +125,20 @@ for scenario in applied reject lost wrong stale destroy; do
       .argv == ["thread","tell","thr_test","--mode","auto","--message-file","-"]
     ' "$send/executor/grant.json" >/dev/null
     invoke 3 Unknown
+    case "$scenario" in
+        applied) invoke 0 Applied delivery-result ;;
+        reject) invoke 1 Rejected delivery-result ;;
+        *) invoke 3 Unknown delivery-result ;;
+    esac
+    if [[ $scenario == applied || $scenario == reject ]]; then
+        for field in identity submitted grant.json input.json outcome; do
+            file="$send/executor/$field"
+            cp "$file" "$send/original-$field"
+            printf x >> "$file"
+            invoke 2 '' delivery-result
+            mv "$send/original-$field" "$file"
+        done
+    fi
     cmp "$send/intent/body" "$send/executor/received"
     if test "$scenario" = destroy; then cmp "$send/original" "$send/executor/identity"; fi
     test "$(wc -l < "$send/requests")" = "$count"

@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module carina_pilot.main
+
+import std.text
+import std.fs.{Fs, remove_dir_all}
+import std.time.duration
+import std.os.{env}
+import std.crypto.sha256.{Sha256}
+import std.encoding.hex.{Hex}
+import std.net.{Net, real_net}
+
+/// Select the release executor before creating a session or claiming a job.
+fn executor_select(here str) Fs Os Io -> str {
+    ro cli = env("PILOT_EXECUTOR_CLI") ?? "${here}/target/alula"
+    validate(delivery_executable(cli), "missing Alula 0.38.0 executor at ${cli}")
+    ro version = pilot_require(cli, ["--version"])
+    validate(version.starts_with("alula 0.38.0 "), "unexpected Alula executor version")
+    ro digest = pilot_digest(cli)
+    validate((env("PILOT_EXECUTOR_DIGEST") ?? digest) == digest, "executor changed during the operation")
+    pilot_env("PILOT_EXECUTOR_CLI", cli)
+    pilot_env("PILOT_EXECUTOR_DIGEST", digest)
+    cli
+}
+
+/// The same operation may be prepared again only by the same executor.
+fn executor_prepare(dir str, cli str, id str) Fs Os Io -> bool {
+    if !delivery_executable(cli) { return false }
+    ro hash = pilot_digest(cli)
+    if hash != (env("PILOT_EXECUTOR_DIGEST") ?? hash) ||
+        !handoff_pin("${dir}/executor.pin", "${id}\n${hash}\n${cli}\n") ||
+        Fs.fsync_dir(dir.bytes()) != 0 { return false }
+    // A lost store after admission must not turn a replay into a new instance.
+    ro marker = "${dir}/executor.ready"
+    if present(marker) { return source(marker) == id }
+    ro ready = handoff_in(dir, cli, ["prepare", "machine.md", "--id", id, "--registry", "registry.md",
+        "--config", "executor.toml", "--input", "input.json"])
+    (ready ?? "failed") == "" && hash == pilot_digest(cli) &&
+        handoff_pin(marker, id) && Fs.fsync_dir(dir.bytes()) == 0
+}
+
+/// BB needs the operator environment. The local Agent party runs only the
+/// frozen tell, with stdin taken from the copy named in the manifest.
+fn executor_tell(here str, cli str, send str, thread str, body str) Fs Os Io -> int {
+    ro bb = delivery_bb()
+    ro dir = "${send}/tell.agent"
+    if bb == "" || !pilot_valid_id(thread, "thr_") || !delivery_make_dir(dir) { return 2 }
+    ro manifest = "${handoff_quote(bb)}\n${handoff_quote(thread)}\n${handoff_quote(send)}\n${Sha256.hash_str(body.bytes())}"
+    ro digest = Sha256.hash_str(manifest.bytes())
+    ro request = "{\"instruction\":\"PilotTell\",\"input\":\"${digest}\"}"
+    ro input = "{\"instruction\":\"PilotTell\",\"digest\":\"${digest}\",\"manifest\":\"${Hex.encode(manifest.bytes())}\"}"
+    if !handoff_pin("${dir}/prompt", body) || !handoff_pin("${dir}/manifest", manifest) ||
+        !handoff_pin("${dir}/input.json", input) || Fs.fsync_dir(send.bytes()) != 0 { return 2 }
+    ro grant = PilotGrant { tell: true, folder: dir, program: bb, argv: [thread], fingerprint: Sha256.hash_str(request.bytes()), request }
+    ro result = with Net = real_net() { agent_execute(grant, cli, here) } ?? ""
+    if result == thread { 0 } else { 3 }
+}
+
+/// Process pins the values in its private instance. Never copy the whole
+/// environment to the grant or forward the worker profile to a check.
+fn executor_profile(series bool) -> str {
+    mut required = ["PATH","HOME","PILOT_BIN","PILOT_ROOT","PILOT_REPO","PILOT_BASE","PILOT_EXECUTOR_CLI","PILOT_EXECUTOR_DIGEST"]
+    mut optional = ["BB_SERVER_URL","BB_THREAD_ID","PILOT_PROJECT","PILOT_COUNT","PILOT_SERIES_LOG",
+        "PILOT_PARENT_LOG","PILOT_TIMEOUT","PILOT_INDEPENDENT","PILOT_LEDGER","PILOT_EXECUTOR_NOVA_HOME",
+        "PILOT_CHECK2","PILOT_ASSERTION_NEXT","PILOT_ARCHITECTURE","PILOT_QUEUE","PILOT_JOB","TZ","LANG","LC_ALL"]
+    if series {
+        required.push("PILOT_STORE")
+        for name in ["previous","session","project","thread","pilot","here","mode","state","pointer"] { optional.push(name) }
+    }
+    mut names = []str.new()
+    for name in required { names.push(handoff_quote(name)) }
+    mut extra = []str.new()
+    for name in optional { extra.push(handoff_quote(name)) }
+    ",\"env\":{\"inherit\":[${names.join(",")}],\"optional\":[${extra.join(",")}]}"
+}
+
+/// One workflow coordinate is one Process instance. An interrupted resume
+/// never falls back to running the worker in the coordinator.
+fn executor_stage(a []str) Fs Os Io -> int {
+    validate(a.len() == 8, "stage coordinates")
+    ro binary = worker_env("PILOT_BIN")
+    ro root = worker_env("PILOT_ROOT")
+    ro cli = worker_env("PILOT_EXECUTOR_CLI")
+    ro repo = worker_env("PILOT_REPO")
+    validate(binary == a[0] && root.starts_with("/") && repo.starts_with("/"), "stage identity")
+    ro name = "${a[2]}-${a[3]}-${a[4]}-${a[5]}"
+    for c in name { validate(c.is_ascii_alphanumeric() || c == '-', "stage name") }
+    ro fields = [binary, "--worker", a[2], a[3], a[4], a[5], a[6], a[7]]
+    ro dir = "${root}/perform-${name}"
+    match executor_check(cli, repo, fields, dir, stage: true) {
+        None => { delivery_error("Unknown stage outcome at ${dir}"); 255 }
+        Some(out) => {
+            if out.body != "" { println(out.body) }
+            if out.errors != "" { delivery_error(out.errors) }
+            out.code
+        }
+    }
+}
+
+/// The observer owns the series lock. The timer survives a restart and is
+/// discarded only after the executor has confirmed the end of the interval.
+fn executor_wait(here str, session str, cli str) Fs Os Io -> int {
+    ro dir = "${session}/poll"
+    ro id = "poll-${Sha256.hash_str(session.bytes())}"
+    if (!present(dir, directory: true) && !delivery_make_dir(dir)) ||
+        !handoff_pin("${dir}/machine.md", source("${here}/machines/timer.alula.md")) ||
+        !handoff_pin("${dir}/registry.md", source("${here}/registry/timer.md")) ||
+        !handoff_pin("${dir}/input.json", "{\"interval_ms\":4000}") ||
+        !handoff_pin("${dir}/executor.toml", "timer = true\n") ||
+        !executor_prepare(dir, cli, id) { return 2 }
+    ro done = "instance ${id}\nfinished Done\nReady\n"
+    mut response = handoff_in(dir, cli, ["resume", id]) ?? ""
+    if response.starts_with("instance ${id}\nwaiting timer-1 until ") &&
+        response.ends_with(" - resume ${id}\n") {
+        4.to_seconds().sleep()
+        response = handoff_in(dir, cli, ["resume", id]) ?? ""
+    }
+    if response != done || !remove_dir_all(delivery_path(dir)).is_ok() { return 2 }
+    0
+}
+
+/// Delegate long-running queue and review operations under a stable key.
+/// Start, Next and Park already use the frozen Agent transport.
+fn executor_dispatch(a []str) Fs Os Io -> int {
+    validate(a.len() == 3, "series action")
+    ro action = a[2]
+    ro session = worker_env("session")
+    ro store = worker_env("home")
+    validate(delivery_session_valid(store, session), "series directory")
+    ro cli = worker_env("PILOT_EXECUTOR_CLI")
+    if action == "Wait" { return executor_wait(pilot_home(a[0]), session, cli) }
+    if action != "Independent" && action != "ResumeReview" { return delivery_cli(a) }
+    ro previous = worker_env("previous")
+    ro key = if action == "Independent" { worker_env("PILOT_JOB") } else {
+        ro manifest = pilot_digest("${previous}/architecture.ready/manifest")
+        ro decision = pilot_optional("${previous}/run/decision")
+        "${manifest}\n${decision}"
+    }
+    ro scope = Sha256.hash_str("${action}\n${previous}\n${key}".bytes())
+    ro dir = "${session}/dispatch-${scope}"
+    ro repo = pilot_git(["rev-parse","--show-toplevel"])
+    pilot_env("PILOT_STORE", store)
+    pilot_env("PILOT_BIN", a[0])
+    pilot_env("PILOT_ROOT", session)
+    pilot_env("PILOT_REPO", repo)
+    pilot_env("PILOT_BASE", pilot_git(["rev-parse","HEAD"]))
+    match executor_check(cli, repo, [a[0], "--series-step", action], dir, stage: true) {
+        None => { delivery_error("Unknown series action at ${dir}"); 255 }
+        Some(out) => {
+            if out.body != "" { println(out.body) }
+            if out.errors != "" { delivery_error(out.errors) }
+            out.code
+        }
+    }
+}

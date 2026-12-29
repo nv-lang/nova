@@ -95,7 +95,7 @@ fn worker_submit(w PilotWorker, role str, tree str, visible_attempt int = 0) Fs 
         "--provider", "acp-codex-davidanderson-selectel", "--model", w.model, "--reasoning-level", w.effort,
         "--title", worker_bb_title(w, role, attempt), "--prompt-file", "${w.dir}/${role}.prompt", "--json")
     ro cli = env("PILOT_EXECUTOR_CLI") ?? ""
-    ro out = if cli == "" { pilot_capture("bb", argv) } else { pilot_agent(w, role, argv, cli) }
+    ro out = pilot_agent(w, role, argv, cli)
     pilot_save("${w.dir}/${role}.json", out.body)
     validate(out.code == 0, "spawn ${role}: ${out.errors}")
     ro id = pilot_get(pilot_json(out.body), "id").str() ?? ""

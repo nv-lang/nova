@@ -134,6 +134,7 @@ fn pilot_changed_review(root str) Fs Os Io -> bool {
 }
 
 fn pilot_architecture(a []str) Fs Os Io -> int {
+    executor_select(pilot_home(a[0]))
     validate(a.len() >= 4 && a[3].starts_with("/"),"architecture batch")
     ro root = a[3]
     ro ready = "${root}/architecture.ready"
@@ -275,31 +276,14 @@ fn pilot_checks(file str, cwd str, log str) Fs Os Io -> int {
     mut data = ""
     for line in pilot_commands(file) {
         ro fields = line.split("\t").collect()
-        if cli != "" {
-            ordinal += 1
-            match executor_check(cli, cwd, fields, "${log}.process-${ordinal}") {
-                None => { pilot_save(log, "${data}Unknown process result for ${fields[0]}\n"); return 2 }
-                Some(out) => {
-                    data = "${data}${out.body}${out.errors}"
-                    pilot_save(log, data)
-                    if out.code != 0 { return out.code }
-                }
-            }
-            continue
-        }
-        mut cmd = Command.new("/usr/bin/timeout")
-        cmd.arg("1200").args(fields).dir(Path.from_bytes(cwd.bytes()))
-        ro result = with Proc = real_proc() { cmd.output() }
-        match result {
-            Err(_) => {
-                pilot_save(log,"${data}Cannot start ${fields[0]}\n")
-                return 2
-            }
-            Ok(out) => {
-                data = "${data}${out.stdout.to_str_lossy()}${out.stderr.to_str_lossy()}"
-                pilot_save(log,data)
-                if out.status.sig != 0 { return 128 + out.status.sig }
-                if out.status.code != 0 { return out.status.code }
+        ordinal += 1
+        ro prefix = if log.ends_with("/check.log") { "${log.strip_suffix("/check.log") ?? log}/process-check" } else { log }
+        match executor_check(cli, cwd, fields, "${prefix}.process-${ordinal}") {
+            None => { pilot_save(log, "${data}Unknown process result for ${fields[0]}\n"); return 2 }
+            Some(out) => {
+                data = "${data}${out.body}${out.errors}"
+                pilot_save(log, data)
+                if out.code != 0 { return out.code }
             }
         }
     }
@@ -556,6 +540,7 @@ fn pilot_series_log(batch str) Fs Os Io -> str {
 fn pilot_cycle(a []str) Fs Os Io -> int {
     ro here = pilot_home(a[0])
     ro binary = "${here}/target/pilot"
+    executor_select(here)
     ro plan = a[2]
     ro root = a[3]
     validate(root.starts_with("/") && (env("PILOT_PROJECT") ?? "") != "","cycle arguments")

@@ -2,6 +2,7 @@
 module carina_pilot.main
 
 import std.text
+import std.os.{env}
 import std.io.{ErrorKind}
 import std.fs.{Fs, Path, symlink_metadata, write_atomic}
 import alula.machine.{Int, Value, record_get}
@@ -52,6 +53,10 @@ fn storage_input(mut host Host, a []str) Fs Os Io -> () {
     if known {
         ro saved = one_line(pointer)
         checked_child(saved, "${home}/series.")
+        if Some(pin) = env("PILOT_SERIES_EXECUTOR") {
+            validate(present("${saved}/executor.pin") && one_line("${saved}/executor.pin") == pin,
+                "Pilot: resume this series with its original executor")
+        }
         validate(one_line("${saved}/repository") == repo && one_line("${saved}/owner") == owner,
             "Pilot: сохранённая серия из другого дерева или потока")
         attached = present("${saved}/current")
@@ -78,6 +83,7 @@ fn put_line(name str, line str) Fs Os Io -> () {
 fn publish_snapshot(a []str) Fs Os Io -> () {
     put_line("${a[6]}/repository", a[7])
     put_line("${a[6]}/owner", a[5])
+    if Some(pin) = env("PILOT_SERIES_EXECUTOR") { put_line("${a[6]}/executor.pin", pin) }
     put_line("${a[4]}/${a[5]}.series", a[6])
 }
 

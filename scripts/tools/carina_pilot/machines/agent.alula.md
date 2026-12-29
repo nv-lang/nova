@@ -1,7 +1,7 @@
 # Machine: PilotAgent
 
 - machine: PilotAgent
-- revision: 1
+- revision: 2
 - alula_version: 0.38
 - language: en
 
@@ -32,6 +32,7 @@ FilesResult enum
 
 | name | type | note |
 |---|---|---|
+| instruction | str | Frozen BB operation |
 | digest | str | Frozen BB command and prompt |
 | manifest | str | Exact frozen manifest bytes in hex |
 
@@ -71,7 +72,7 @@ FilesResult enum
 
 | Condition | Actions | To |
 |---|---|---|
-| output == input.manifest && output != "" | | Run |
+| output == input.manifest && output != "" && (input.instruction == "PilotSpawn" \|\| input.instruction == "PilotTell") | | Run |
 | else | output = "manifest mismatch" | Failed |
 
 
@@ -81,7 +82,7 @@ FilesResult enum
 
 | request_field | expression |
 |---|---|
-| call | AgentCall.Ask { instruction: "PilotSpawn", input: input.digest } |
+| call | AgentCall.Ask { instruction: input.instruction, input: input.digest } |
 
 | Event | Condition | Actions | To |
 |---|---|---|---|

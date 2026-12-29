@@ -66,7 +66,7 @@ fn delivery_bb() Fs Os -> str {
     ""
 }
 
-fn delivery_tell(thread str, body str) Fs -> int {
+fn delivery_tell(program str, thread str, body str) Fs -> int {
     consume input = match OpenOptions.new().read(true).regular(true).no_follow_final(true).open(delivery_path(body)) {
         Ok(consume file) => file
         Err(_) => return 1
@@ -80,7 +80,7 @@ fn delivery_tell(thread str, body str) Fs -> int {
             return 1
         }
     }
-    ro cmd = Command.new("bb").args(["thread", "tell", thread, "--mode", "auto", "--message-file", "-"])
+    ro cmd = Command.new(program).args(["thread", "tell", thread, "--mode", "auto", "--message-file", "-"])
     with Proc = real_proc() { delivery_tell_wait(cmd, ports) }
 }
 
@@ -131,7 +131,10 @@ fn delivery_submit(action str, pilot str) Fs Os Io -> int {
     if !delivery_freeze(session, key, thread, root, body.bytes()) { return 1 }
     ro handoff = env("PILOT_ALULA_HANDOFF") ?? ""
     mut code = 1
-    if handoff != "" {
+    ro cli = env("PILOT_EXECUTOR_CLI") ?? ""
+    if cli != "" && handoff == "" {
+        code = executor_tell(pilot_home(pilot), cli, send, thread, body)
+    } else if handoff != "" {
         ro bb = delivery_bb()
         if bb != "" && delivery_executable(handoff) &&
             create_dir_all(delivery_path("${session}/alula-claims")).is_ok() &&
@@ -139,7 +142,8 @@ fn delivery_submit(action str, pilot str) Fs Os Io -> int {
             code = delivery_exec(Command.new(handoff).args(["deliver", session, key, thread, bb]))
         }
     } else {
-        code = delivery_tell(thread, "${send}/intent/body")
+        delivery_error("Pilot: executor required", log: log)
+        return 2
     }
     if code != 0 {
         delivery_error("Pilot: delivery failed (${code})", log: log)

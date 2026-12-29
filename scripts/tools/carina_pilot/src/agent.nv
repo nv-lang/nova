@@ -4,18 +4,51 @@ module carina_pilot.main
 import std.text
 import std.crypto.sha256.{Sha256}
 import std.encoding.hex.{Hex}
-import std.fs.{Fs}
+import std.fs.{Fs, Path, read, symlink_metadata}
 import std.net.{Net, TcpListener, TcpStream, SocketAddr, real_net}
 import std.time.duration
 import std.os.{Command, Stdio, Signal, real_proc}
 import std.io.{read_to_end}
 
 type PilotGrant value {
+    tell bool
     folder str
     program str
     argv []str
     fingerprint str
     request str
+}
+
+/// A missing, unreadable or damaged record reads as absent, never as a crash.
+fn agent_file(path str) Fs Os Io -> str {
+    match symlink_metadata(Path.from_bytes(path.bytes())) {
+        Ok(meta) => {
+            if !meta.is_file() { return "" }
+            match read(Path.from_bytes(path.bytes())) {
+                Ok(bytes) => bytes.to_str_lossy()
+                Err(_) => ""
+            }
+        }
+        Err(_) => ""
+    }
+}
+
+/// The receipt is the key that issued the fence, the digest and nothing else.
+fn agent_answer(key str, raw str, fingerprint str) -> str {
+    ro saved = pilot_json(raw)
+    ro thread = pilot_get(saved, "answer").str() ?? ""
+    ro intact = key.byte_len() == 64 && full_oid(key) && (pilot_get(saved, "key").str() ?? "") == key &&
+        (pilot_get(saved, "digest").str() ?? "") == fingerprint && pilot_valid_id(thread, "thr_")
+    if intact { thread } else { "" }
+}
+
+fn agent_saved(g PilotGrant) Fs Os Io -> str =>
+    agent_answer(agent_file("${g.folder}/issued"), agent_file("${g.folder}/receipt"), g.fingerprint)
+
+/// The machine must finish Done with exactly the thread the receipt recorded.
+fn agent_complete(g PilotGrant, id str, outcome str) Fs Os Io -> bool {
+    ro thread = agent_saved(g)
+    thread != "" && outcome == "instance ${id}\nfinished Done\n${thread}\n"
 }
 
 /// No command is accepted from the socket. Only the exact frozen local request
@@ -31,17 +64,33 @@ fn agent_receipt(g PilotGrant, head str, body str) Fs Os Io -> Option[str] {
         if !frozen.ends_with("\n${Sha256.hash_str(source("${g.folder}/prompt").bytes())}") ||
             (pilot_get(pilot_json(g.request), "input").str() ?? "") != Sha256.hash_str(frozen.bytes()) { return None }
         if body != expected || source("${g.folder}/agent.json") != g.request { return None }
+        // The fence is closed: only the key that issued it, with an intact receipt,
+        // gets the recorded answer again. Any other key is refused. Never a second spawn.
+        if agent_file(mark) != "" {
+            if key != agent_file(mark) { return None }
+            ro saved = agent_file(result)
+            return if agent_answer(key, saved, g.fingerprint) == "" { None } else { Some(saved) }
+        }
         if !delivery_exclusive(mark, key.bytes(), true) || Fs.fsync_dir(g.folder.bytes()) != 0 { return None }
-        ro out = pilot_capture(g.program, g.argv)
-        if out.code != 0 { return None }
-        ro thread = pilot_get(pilot_json(out.body), "id").str() ?? ""
+        mut thread = ""
+        if g.tell {
+            if delivery_tell(g.program, g.argv[0], "${g.folder}/prompt") != 0 { return None }
+            thread = g.argv[0]
+        } else {
+            ro out = pilot_capture(g.program, g.argv)
+            if out.code != 0 { return None }
+            thread = pilot_get(pilot_json(out.body), "id").str() ?? ""
+        }
         if !pilot_valid_id(thread, "thr_") { return None }
         ro answer = "{\"key\":\"${key}\",\"digest\":\"${g.fingerprint}\",\"answer\":\"${thread}\"}"
         if !delivery_exclusive(result, answer.bytes(), true) || Fs.fsync_dir(g.folder.bytes()) != 0 { return None }
         return Some(answer)
     }
-    if !present(mark) || !present(result) || head != "GET /agent/result/${source(mark)} HTTP/1.1" { return None }
-    Some(source(result))
+    ro issued_key = agent_file(mark)
+    ro saved = agent_file(result)
+    ro thread = agent_answer(issued_key, saved, g.fingerprint)
+    if thread == "" || head != "GET /agent/result/${issued_key} HTTP/1.1" { return None }
+    Some(saved)
 }
 
 fn agent_read(g PilotGrant, mut socket TcpStream) Net Fs Os Io -> Option[str] {
@@ -100,19 +149,16 @@ fn agent_execute(g PilotGrant, cli str, home str) Fs Os Io Net -> Option[str] {
         !handoff_pin("${dir}/machine.md", source("${home}/machines/agent.alula.md")) ||
         !handoff_pin("${dir}/registry.md", source("${home}/registry/agent.md")) ||
         !handoff_pin("${dir}/agent.json", g.request) || Fs.fsync_dir(dir.bytes()) != 0 { return None }
-    if handoff_in(dir, cli, ["prepare", "machine.md", "--id", id, "--registry", "registry.md",
-        "--config", "executor.toml", "--input", "input.json"])? != "" { return None }
+    if !executor_prepare(dir, cli, id) { return None }
     mut outcome = with Proc = real_proc() { agent_resume(g, cli, id, listener) }
-    // Resume only a recorded effect. The issued fence forbids a second spawn.
-    if outcome == "" && present("${dir}/issued") && present("${dir}/receipt") {
+    // A broken answer leaves a valid receipt behind: resume once more so the
+    // machine records it. Without a receipt nothing is resumed and nothing is spawned.
+    if !agent_complete(g, id, outcome) && agent_saved(g) != "" {
         outcome = with Proc = real_proc() { agent_resume(g, cli, id, listener) }
     }
     listener.close()
-    if outcome == "" { return None }
-    if !handoff_pin("${dir}/completed", outcome) { return None }
-    ro thread = pilot_get(pilot_json(pilot_optional("${dir}/receipt")), "answer").str()?
-    if !pilot_valid_id(thread, "thr_") || pilot_optional("${dir}/completed") != "instance ${id}\nfinished Done\n${thread}\n" { return None }
-    Some(thread)
+    if !agent_complete(g, id, outcome) || !handoff_pin("${dir}/completed", outcome) { return None }
+    Some(agent_saved(g))
 }
 
 fn pilot_agent(w PilotWorker, role str, argv []str, cli str) Fs Os Io -> PilotOutput {
@@ -132,9 +178,9 @@ fn pilot_agent(w PilotWorker, role str, argv []str, cli str) Fs Os Io -> PilotOu
     manifest = "${manifest}${Sha256.hash_str(prompt.bytes())}"
     ro digest = Sha256.hash_str(manifest.bytes())
     ro request = "{\"instruction\":\"PilotSpawn\",\"input\":\"${digest}\"}"
-    validate(manifest.byte_len() < 65536 && handoff_pin("${dir}/manifest", manifest) && handoff_pin("${dir}/input.json", "{\"digest\":\"${digest}\",\"manifest\":\"${Hex.encode(manifest.bytes())}\"}") &&
+    validate(manifest.byte_len() < 65536 && handoff_pin("${dir}/manifest", manifest) && handoff_pin("${dir}/input.json", "{\"instruction\":\"PilotSpawn\",\"digest\":\"${digest}\",\"manifest\":\"${Hex.encode(manifest.bytes())}\"}") &&
         Fs.fsync_dir(w.dir.bytes()) == 0, "agent intent")
-    ro grant = PilotGrant { folder: dir, program: bb, argv: args, fingerprint: Sha256.hash_str(request.bytes()), request }
+    ro grant = PilotGrant { tell: false, folder: dir, program: bb, argv: args, fingerprint: Sha256.hash_str(request.bytes()), request }
     ro id = with Net = real_net() { agent_execute(grant, cli, w.home) } ?? ""
     if id == "" { return PilotOutput { code: 3, body: "", errors: "Unknown: inspect ${dir}" } }
     PilotOutput { code: 0, body: "{\"id\":\"${id}\"}", errors: "" }

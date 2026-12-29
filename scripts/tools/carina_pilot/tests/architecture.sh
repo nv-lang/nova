@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Sourced in the isolated repository and bb double from cycle.sh.
 export CASE=architecture previous=$sandbox/managed.abcdefgh here pilot project=local-test thread=thr_testparent
+echo "$CASE" > "$sandbox/fixture-case"
 export session=$sandbox/series.abcdefgh
 mkdir "$session"
 echo "$session" > "$sandbox/$thread.series"
@@ -48,6 +49,7 @@ if "$pilot" --architecture resume "$previous"; then exit 1; fi
 echo 'PASS architecture recovery without author replay'
 # A scope request is a verified rejection. Route it once, without reissuing the review.
 for CASE in review-path blocked; do
+echo "$CASE" > "$sandbox/fixture-case"
     previous=$sandbox/managed.$CASE
     mkdir -p "$previous/plan"
     cp "$plan/focus" "$previous/plan/"
@@ -77,6 +79,7 @@ for CASE in review-path blocked; do
         test ! -e "$previous/resolution.claim"
         echo novac/src/sem/value_recv.nv > "$previous/allocation"
         CASE=solve
+echo "$CASE" > "$sandbox/fixture-case"
         "$pilot" --delivery Resolve "$previous" "$previous/allocation"
         replay=$previous/resolution/run
         grep -Fxq novac/src/sem/value_recv.nv "$replay/plan/1.paths"
@@ -85,12 +88,15 @@ for CASE in review-path blocked; do
         "$pilot" --delivery Resolve "$previous" "$previous/allocation"
         cmp "$replay/events" "$previous/events.before"
         CASE=review-path
+echo "$CASE" > "$sandbox/fixture-case"
         echo "PASS checked reviewer allocation and restart"
     fi
 done
 CASE=architecture
+echo "$CASE" > "$sandbox/fixture-case"
 # A failed targeted check must never allocate a reviewer.
 CASE=arch-negative
+echo "$CASE" > "$sandbox/fixture-case"
 previous=$sandbox/managed.arch-negative
 mkdir -p "$previous/plan"
 cp "$plan/focus" "$previous/plan/"
@@ -134,6 +140,7 @@ cmp "$rename/allowed/plan/1.paths" "$rename/allowed/wave-1/task-1/try-1/paths"
 echo 'PASS frozen rename requires both source and destination paths'
 cp "$plan/accept" "$plan/1.check"
 for CASE in arch-fix arch-repeat arch-change arch-six; do
+echo "$CASE" > "$sandbox/fixture-case"
     if [[ $CASE == arch-fix ]]; then echo control_test.nv >> "$plan/1.paths"; fi
     previous=$sandbox/managed.$CASE
     mkdir -p "$previous/plan"
@@ -185,6 +192,7 @@ done
 # A v3 pre-review check has no analyst, author retry or review to duplicate.
 if [[ -n ${PILOT_TEST_PREVIOUS:-} ]]; then
     CASE=arch-check
+echo "$CASE" > "$sandbox/fixture-case"
     previous=$sandbox/managed.arch-check
     mkdir -p "$previous/plan"
     cp "$plan/focus" "$previous/plan/"
@@ -212,6 +220,7 @@ if [[ -n ${PILOT_TEST_PREVIOUS:-} ]]; then
 fi
 if [[ -n ${PILOT_TEST_CHECK2:-} ]]; then
     CASE=arch-check3
+echo "$CASE" > "$sandbox/fixture-case"
     for verdict in pass blocked; do
         previous=$sandbox/managed.arch-check3-$verdict
         mkdir -p "$previous/plan"
@@ -250,6 +259,7 @@ CHECK
 fi
 if [[ -n ${PILOT_TEST_CHECK2:-} ]]; then
     CASE=arch-guard
+echo "$CASE" > "$sandbox/fixture-case"
     for mode in migration fresh; do
         previous=$sandbox/managed.arch-guard-$mode
         mkdir -p "$previous/plan"
@@ -277,6 +287,7 @@ fi
 
 if [[ -n ${PILOT_TEST_DOT:-} ]]; then
     CASE=arch-dot
+echo "$CASE" > "$sandbox/fixture-case"
     previous=$sandbox/managed.arch-dot
     mkdir -p "$previous/plan"
     cp "$plan/focus" "$previous/plan/"
@@ -297,6 +308,7 @@ if [[ -n ${PILOT_TEST_DOT:-} ]]; then
 fi
 # A different blocker may continue from the archived second review.
 CASE=arch-new
+echo "$CASE" > "$sandbox/fixture-case"
 for mode in migration fresh; do
     if [[ $mode == migration && -z ${PILOT_TEST_PRIOR:-} ]]; then continue; fi
     previous=$sandbox/managed.arch-new-$mode
@@ -362,6 +374,7 @@ done
 # A sealed rejection must cause a genuinely new plan, never another regular
 # author retry or an approval of the rejected patch.
 for CASE in solve same-resolution; do
+echo "$CASE" > "$sandbox/fixture-case"
     outer=$sandbox/managed.$CASE
     job=$outer/detached
     mkdir -p "$job/plan"

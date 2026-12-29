@@ -41,8 +41,8 @@ fn measure(env ReadEnv, argv []Value) -> Value {
 fn invoke(mut env ActEnv, argv []Value) -> Value {
     if Text(path) = env.read("runner") {
         mut cmd = Command.new(if path == "native:delivery" || path == "native:worker" { args()[0] } else { path })
-        if path == "native:delivery" { cmd.arg("--delivery") }
-        if path == "native:worker" { cmd.arg("--worker") }
+        if path == "native:delivery" { cmd.arg("--dispatch") }
+        if path == "native:worker" { cmd.arg("--perform") }
         for v in argv {
             match v {
                 Text(t) => { cmd.arg(t) }
@@ -192,6 +192,7 @@ fn review_input(mut host Host, path str) Fs Os Io -> () {
 fn main() Os Fs Io -> () {
     ro a = args()
     if a.len() == 6 && a[1] == "deliver" { exit_process(handoff_cli(a)) }
+    if a.len() == 6 && a[1] == "delivery-result" { exit_process(handoff_result(a)) }
     if a.len() > 1 && a[1] == "--examples" { exit_process(pilot_examples(a)) }
     if a.len() == 3 && a[1] == "--stamp" { println(pilot_log_line(a[2])); return }
     if a.len() >= 4 && a[1] == "--read" { print(pilot_bb(a[0],a[2],a[3],a[4..])); return }
@@ -199,6 +200,12 @@ fn main() Os Fs Io -> () {
     if a.len() == 4 && a[1] == "--cycle" { exit_process(pilot_cycle(a)) }
     if a.len() > 1 {
         if a[1] == "--architecture" { exit_process(pilot_architecture(a)) }
+        if a[1] == "--dispatch" { exit_process(executor_dispatch(a)) }
+        if a[1] == "--series-step" {
+            pilot_env("home", worker_env("PILOT_STORE"))
+            exit_process(delivery_cli(a))
+        }
+        if a[1] == "--perform" { exit_process(executor_stage(a)) }
         if a[1] == "--worker" { exit_process(worker_cli(a)) }
         if a[1] == "--delivery" || a[1] == "--focus" { exit_process(delivery_cli(a)) }
         if a[1] == "--metrics" || a[1] == "--summary" { exit_process(report_cli(a)) }

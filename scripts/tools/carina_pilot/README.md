@@ -296,9 +296,9 @@ Python. Для замены нужны привязки команд по ID с 
 ## Сборка и тест
 
 Pilot — отдельный пакет Nova. Имя каталога carina_pilot совпадает с именем
-пакета по D78. Для проверки 0.36.1 используйте ревизию Алулы
-baf81fd42d86c04fb1b26fdc101fc3678516e9e5 (публичный тег v0.36.1) и зависимости из nova.lock.toml.
-Сверяйте SHA до сборки. Машины цикла сохраняют формат 0.35.
+пакета по D78. Используйте публичный тег v0.38.0 Алулы, коммит
+9703ea14dfbb83dc0fd0f60e7299526c2be0929c. Машины и реестры имеют формат 0.38.
+Сверьте git rev-parse HEAD в копии Алулы и зависимости обоих пакетов до сборки.
 
 Для проверки использован SDK Oracle 5813ace76 с соответствующей std.
 Самосборка Карины от Pilot не зависит.
@@ -307,7 +307,12 @@ SCRATCH должен указывать на каталог текущей се�
 
 ```bash
 # Use the matching SDK environment (including std and runtime).
+ALULA_SRC=${ALULA_SRC:?path to the pinned Alula checkout}
+test "$(git -C "$ALULA_SRC" rev-parse HEAD)" = 9703ea14dfbb83dc0fd0f60e7299526c2be0929c
 p=scripts/tools/carina_pilot
+mkdir -p "$p/target"
+(cd "$ALULA_SRC" && nova-heavy-slot --targeted nova build src/alula.nv -o target/alula)
+cp "$ALULA_SRC/target/alula" "$p/target/alula"
 (cd "$p" && mkdir -p target && nova-heavy-slot --targeted nova build src/main.nv -o target/pilot)
 bash "$p/tests/batch.sh" "$p/target/pilot" "$SCRATCH/test"
 bash "$p/tests/cycle.sh" "$p/target/pilot" "$SCRATCH/cycle-test"
@@ -1454,14 +1459,14 @@ Astra low. Только SOLUTION с проверенной суммой патч
 остаётся ReviewBlocked. Для проверки используйте tests/cycle.sh с локальным
 двойником BB. Тесты сверяют число выдач и отсутствие кандидата после отказа.
 
-### Проверка двухфазной передачи Pilot на Алуле 0.36
+### Проверка двухфазной передачи Pilot на Алуле 0.38
 
 В отдельной копии соберите target/pilot и запустите из каталога Pilot
 
 ```sh
 unset PILOT_ALULA_HANDOFF PILOT_ALULA_CLI
-bash tests/handoff-prepare.sh "$scratch/cli" "$PWD/target/pilot" "$alula036" cli
-bash tests/handoff-prepare.sh "$scratch/stub" "$PWD/target/pilot" "$alula036" stub
+bash tests/handoff-prepare.sh "$scratch/cli" "$PWD/target/pilot" "$alula038" cli
+bash tests/handoff-prepare.sh "$scratch/stub" "$PWD/target/pilot" "$alula038" stub
 bash tests/handoff.sh "$scratch/series" "$PWD/target/pilot"
 ```
 
@@ -1482,7 +1487,36 @@ grant.json. Транспорт сверяет запрос и печатает �
 при потере ответа. До этой записи допустим повтор подготовки того же
 комплекта. Восстановление после submitted требует сверки журнала транспорта.
 
-### Проверка штатного исполнителя Алулы 0.36
+### Исполнение заданий на 0.38
+
+Новые серии через `go` закрепляют SHA-256 Pilot и CLI в `executor.pin` до публикации
+указателя. Незавершённую серию открывайте прежним комплектом из её каталога.
+Отдельный каталог для нового комплекта нужен и при проверке обновления.
+Не копируйте новый CLI поверх работающего.
+
+| Операция | Что выполняет Алула | Что сохраняет адаптер Nova |
+|---|---|---|
+| Шаг цикла | Process запускает Pilot с `--worker` по шести полям шага | Команду, базу, профиль окружения и ответ в `perform-*` |
+| Проверка | Process с отдельным допуском и очищенным окружением | Состояние отслеживаемых файлов, код, stdout и stderr |
+| Создание потока и передача | Files сверяет манифест, Agent вызывает локальный адаптер BB | Тело, ключ выдачи и квитанцию |
+| Очередь и разбор | Process исполняет Independent и ResumeReview | Привязку к предыдущей партии и ключу работы |
+| Ожидание | Timer хранит срок опроса | Каталог poll до подтверждения Done |
+
+Встроенный интерпретатор Алулы по-прежнему вычисляет решения по таблицам Pilot.
+Реестр CLI 0.38 описывает инструменты, реализации произвольных acting и volatile
+предоставляет Nova. Внешние шаги получают отдельные экземпляры через prepare и
+resume. После записи executor.ready допустим только resume. При потере каталога
+.alula восстанавливайте исходный журнал. Новая выдача при неизвестном результате
+запрещена. Для протокола с квитанциями `delivery-result` принимает аргументы
+`deliver` и читает сохранённый результат без вызова транспорта.
+
+Проверка из каталога пакета использует только локальные двойники BB.
+
+```sh
+bash tests/executor-pin.sh "$PWD/target/pilot" "$PWD/target/alula" "$SCRATCH/pin"
+bash tests/check-process-replay.sh "$PWD/target/pilot" "$PWD/target/alula" "$SCRATCH/process"
+bash tests/executor-replay.sh "$PWD/target/pilot" "$PWD/target/alula" "$SCRATCH/replay"
+```
 
 В отдельной копии задайте абсолютный путь к CLI. Тест использует локальный
 двойник BB и новый каталог в scratch текущего сеанса.
@@ -1491,8 +1525,8 @@ grant.json. Транспорт сверяет запрос и печатает �
 PILOT_TEST_EXECUTOR=/absolute/path/to/alula bash tests/cycle.sh target/pilot "$scratch/agent-cycle"
 ```
 
-Переменная PILOT_EXECUTOR_CLI в процессе Pilot включает prepare/resume для
-создания потоков и команд проверок. Files сверяет манифест перед вызовом Agent.
+По умолчанию Pilot берёт target/alula из каталога пакета. Для другой копии
+той же версии задайте абсолютный путь в PILOT_EXECUTOR_CLI. Files сверяет манифест перед вызовом Agent.
 Локальный адаптер фиксирует issued до вызова BB. Если квитанция сохранена,
 но ответ потерян, повторный resume читает результат. При отсутствии квитанции
 исход остаётся Unknown, повторная выдача запрещена. Ошибка CLI не переключает
@@ -1515,8 +1549,8 @@ Process требует абсолютных путей к программам (
 не принимает новый формат. Повтор через другой исполнитель запрещён.
 
 Для теста с локальным двойником nova добавьте к команде tests/cycle.sh
-переменную PILOT_TEST_PROFILE=legacy для тега 0.36.0 или
-PILOT_TEST_PROFILE=supported для тега 0.36.1.
+переменную PILOT_TEST_PROFILE=supported. Профиль legacy предназначался для старого CLI.
+Вход Pilot 0.38 отклоняет несовместимую версию до выдачи работы.
 При чистом запуске Oracle 0.1.19 без NOVA_STD_PATH разместите std из
 того же SDK в каталоге пакета одноразовой копии перед nova check src/main.nv.
 
