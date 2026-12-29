@@ -1,0 +1,106 @@
+Linux / Clang 18.1.3 / Oracle d57855fb8
+Paths abbreviated. One copy of repeated status lines.
+
+TU=0 completes --positive
+PASS           <probe>/completes  # (stdout/stderr)
+  stdout: finished
+PASS: 1  FAIL: 0
+exit=0
+compile_ms=1403 run_ms=845
+C: *_completes.c
+
+TU=0 expires --positive
+TIMEOUT        <probe>/expires  # killed after 211ms
+PASS: 0  FAIL: 1
+exit=1
+compile_ms=1446 run_ms=211
+C: *_expires.c
+
+TU=0 stdout_mismatch --positive
+NEG-WRONG-STDOUT <probe>/stdout_mismatch  # expected stdout pattern 'wrong' not found in: finished
+PASS: 0  FAIL: 1
+exit=1
+compile_ms=1344 run_ms=846
+C: *_stdout_mismatch.c
+
+TU=0 expected --timeout-type
+TIMEOUT        <probe>/expected  # killed after 211ms
+PASS: 0  FAIL: 1
+exit=1
+compile_ms=1397 run_ms=211
+C: *_expected.c
+
+TU=0 budget_only --positive
+PASS           <probe>/budget_only
+  stdout: finished
+PASS: 1  FAIL: 0
+exit=0
+compile_ms=1317 run_ms=845
+C: *_budget_only.c
+
+TU=0 cli_default --positive
+TIMEOUT        <probe>/cli_default  # killed after 2011ms
+PASS: 0  FAIL: 1
+exit=1
+compile_ms=1347 run_ms=2011
+C: *_cli_default.c
+
+TU=0 longer_override --positive
+PASS           <probe>/longer_override
+  stdout: finished
+PASS: 1  FAIL: 0
+exit=0
+compile_ms=1358 run_ms=3251
+C: *_longer_override.c
+
+TU=1 completes --positive
+PASS           <probe>/completes  # (stdout/stderr)
+  stdout: finished
+PASS: 1  FAIL: 0
+exit=0
+compile_ms=1562 run_ms=897
+C: obj/*_part0.c, obj/*_common.h, obj/*_part0.o
+
+TU=1 expires --positive
+TIMEOUT        <probe>/expires  # killed after 211ms
+PASS: 0  FAIL: 1
+exit=1
+compile_ms=1591 run_ms=212
+C: obj/*_part0.c, obj/*_common.h, obj/*_part0.o
+
+TU=1 stdout_mismatch --positive
+NEG-WRONG-STDOUT <probe>/stdout_mismatch  # expected stdout pattern 'wrong' not found in: finished
+PASS: 0  FAIL: 1
+exit=1
+compile_ms=1568 run_ms=845
+C: obj/*_part0.c, obj/*_common.h, obj/*_part0.o
+
+TU=1 expected --timeout-type
+TIMEOUT        <probe>/expected  # killed after 211ms
+PASS: 0  FAIL: 1
+exit=1
+compile_ms=1533 run_ms=211
+C: obj/*_part0.c, obj/*_common.h, obj/*_part0.o
+
+TU=1 budget_only --positive
+PASS           <probe>/budget_only
+  stdout: finished
+PASS: 1  FAIL: 0
+exit=0
+compile_ms=1604 run_ms=846
+C: obj/*_part0.c, obj/*_common.h, obj/*_part0.o
+
+TU=1 cli_default --positive
+TIMEOUT        <probe>/cli_default  # killed after 2010ms
+PASS: 0  FAIL: 1
+exit=1
+compile_ms=1538 run_ms=2010
+C: obj/*_part0.c, obj/*_common.h, obj/*_part0.o
+
+TU=1 longer_override --positive
+PASS           <probe>/longer_override
+  stdout: finished
+PASS: 1  FAIL: 0
+exit=0
+compile_ms=1555 run_ms=3250
+C: obj/*_part0.c, obj/*_common.h, obj/*_part0.o
