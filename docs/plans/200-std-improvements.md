@@ -794,7 +794,7 @@ std/src/time/civil` зелёный; conformance δ0 (аддитив). **Моде
 | **slice-to-end** | `s[a..s.byte_len()]` / `v[a..v.len()]` · `x[0..b]` | `s[a..]` · `x[..b]` · `[..]` | 37 + ~96 | `[M-manual-slice-bounds-lint-missing]` (`W_MANUAL_SLICE_TO_END`) |
 | **coalesce** ✅ | `match X { Ok(v)=>v, Err(_)=>D }` | `X ?? D` | 37 мигрировано | `W_MANUAL_COALESCE` ВЛИТ (Haiku-волна), остаток `[M-manual-coalesce-corpus-remainder]` (121) |
 
-**Проверено пробами (бинарь `f7f99cec2`):** `scheme.chars().collect()` компилируется без аннотации
+**Проверено пробами (бинарь f7f99cec2 (те же изменения в `53f6b059e`)):** `scheme.chars().collect()` компилируется без аннотации
 (тип `[]char` выводится) и равен ручному циклу; `s[2..] == s[2..s.byte_len()]`; `X ?? D` — уже канон
 (D86). Условия линтов БЕЗ ложных срабатываний — в маркерах (пустой ctor + тело ровно `push(loop_var)`;
 end — голый `len()`/`byte_len()` на том же receiver; identity-рука match).
