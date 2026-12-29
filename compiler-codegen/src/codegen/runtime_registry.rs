@@ -470,7 +470,6 @@ pub fn render_nv(module: &str, fns: &[&RuntimeFn]) -> String {
     };
     out.push_str(&format!("module {}\n", decl));
     out.push('\n');
-    out.push('\n');
     let mut last_recv: Option<&str> = None;
     for f in fns {
         if last_recv != f.receiver {
@@ -548,4 +547,23 @@ pub fn render_nv(module: &str, fns: &[&RuntimeFn]) -> String {
         out.push_str("\n\n");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{math_runtime, render_nv};
+
+    #[test]
+    fn runtime_module_has_one_blank_line_after_declaration() {
+        let registry = math_runtime();
+        let functions: Vec<_> = registry.iter().collect();
+        let rendered = render_nv("std.runtime.math", &functions);
+        let (_, after_module) = rendered
+            .split_once("module runtime.math\n")
+            .expect("generated math module declaration");
+        assert!(
+            after_module.starts_with("\n// ─── f64 ───\n"),
+            "expected one blank line before the first receiver section"
+        );
+    }
 }
