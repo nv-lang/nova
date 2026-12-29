@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for operation_markers/operation_markers.nv.
 module operation_markers.worker
 
 extern "C" fn abs(value i32) SameThread -> i32

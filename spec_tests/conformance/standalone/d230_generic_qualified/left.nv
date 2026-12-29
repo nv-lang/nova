@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for d230_generic_qualified/plain.nv.
 module d230_generic_qualified.left
 export type Card[T Clone] { mut n T }
 export fn make(n int) -> Card[int] => { n }

@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for d230_nominal_clone/nested_derived.nv.
 module d230_nominal_clone.derived_leaf
 
 #impl(Clone)

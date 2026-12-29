@@ -1,3 +1,4 @@
+// no-marker: Test blocks check fold and sum take independent seeds across all receiver forms; forwarding preserves proofs through nested generic value records.
 module standalone.d38_independent_folds
 import std.collections.vec_seq
 import std.collections.vec_lazy

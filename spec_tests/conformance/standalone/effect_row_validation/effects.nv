@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for effect_row_validation/check.nv.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module effect_row_validation.effects
 

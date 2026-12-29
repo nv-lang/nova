@@ -1,3 +1,4 @@
+// no-marker: Test blocks check inferred operands satisfy fixed, mixed and inferred protocol arguments.
 module standalone.d514_protocol_bound_inferred_operand
 
 type Converter[T] protocol { @convert() -> T }

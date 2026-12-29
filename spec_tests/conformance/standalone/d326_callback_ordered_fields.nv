@@ -1,3 +1,4 @@
+// no-marker: Main asserts both callback paths mutate the original field and evaluate the operand once.
 module standalone.d326_callback_ordered_fields
 
 type Counter { mut value int }

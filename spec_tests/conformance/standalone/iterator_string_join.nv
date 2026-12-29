@@ -1,3 +1,4 @@
+// no-marker: Test blocks check join drains a VecIter and preserves empty items; join drives a map and filter chain in order; join evaluates the boxed map once per input.
 module standalone.iterator_string_join
 
 import std.collections.vec.{Vec}

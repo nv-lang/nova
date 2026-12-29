@@ -1,3 +1,4 @@
+// no-marker: Compilation checks std.io protocol resolution; main asserts both paths dispatch the local Write witness.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module p2457_consumer.check
 
@@ -17,8 +18,8 @@ fn renamed[S streamio.Write](mut s S) -> () {}
 fn selected[S IoWrite](mut s S) -> () {}
 fn mixed[S Read + std.io.Write](mut s S) Net -> Result[int, IoError] => s.write("x")
 fn nested[S Outer](mut s S) -> () {}
-fn other_selected[S OtherWrite](s S) -> () {}
-fn other_qualified[S other_io.Write](s S) -> () {}
+fn other_selected[S OtherWrite](s S) -> int => s.measure()
+fn other_qualified[S other_io.Write](s S) -> int => s.measure()
 
 fn inspect(mut s TcpStream) Net -> () {
     full(s)
@@ -32,6 +33,6 @@ type Local { value int }
 fn Local @measure() -> int => @value
 fn main() -> () {
     ro s = Local { value: 1 }
-    other_selected(s)
-    other_qualified(s)
+    assert(other_selected(s) == 1)
+    assert(other_qualified(s) == 1)
 }

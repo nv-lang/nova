@@ -1,3 +1,4 @@
+// no-marker: Main asserts both the omitted nested default and the explicitly supplied override.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // D520 section 3 item 5: a default that an application really takes is judged
 // there: computable statically, without effects, the defaults it builds
@@ -15,8 +16,10 @@ export type Card {
 }
 
 fn main() Io -> () {
-    // Both take the default `Style {}`, and its default `"red"`.
+    // Omission takes the nested default; an explicit style takes precedence.
     ro a = Card { }
     ro b = Card { style: Style { tone: "blue" } }
+    assert(a.style.tone == "red")
+    assert(b.style.tone == "blue")
     println("built")
 }

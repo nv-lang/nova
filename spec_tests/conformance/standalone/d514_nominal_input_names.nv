@@ -1,3 +1,4 @@
+// no-marker: Test blocks check nominal acronym inputs and single-letter binders retain their identities.
 module standalone.d514_nominal_input_names
 
 type RJ enum

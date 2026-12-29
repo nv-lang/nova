@@ -1,3 +1,4 @@
+// no-marker: Compilation checks doc comments interleaved with directives and attribute declarations and applications.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // D96 as amended (2026-12-24), D104: a doc-comment and the attributes of one
 // declaration stand in either order, for a directive, the declaration of an

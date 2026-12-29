@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for p2457_consumer/check.nv.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 module p2457_consumer.other
 

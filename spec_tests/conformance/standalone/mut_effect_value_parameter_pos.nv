@@ -1,3 +1,4 @@
+// no-marker: Test blocks check a generic function mutates the caller's effect carrier; an explicit effect row retains the same in-out ABI; a bare mutable type parameter passes a specialized value by address.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Registry 221.1 No. 2705.
 module standalone.mut_effect_value_parameter_pos

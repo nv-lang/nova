@@ -1,3 +1,4 @@
+// no-marker: Main asserts both branches reach the nested leaf default.
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // §3 item 5: two fields of one record take defaults that take the same
 // defaults; each default is walked once, with no limit on the depth.
@@ -73,4 +74,8 @@ type Task {
     title str
 }
 
-fn main() -> () {}
+fn main() -> () {
+    ro tree = T0 {}
+    assert(tree.a.a.a.a.a.a.a.a.a.a.a.a.v == 1)
+    assert(tree.b.a.a.a.a.a.a.a.a.a.a.a.v == 1)
+}

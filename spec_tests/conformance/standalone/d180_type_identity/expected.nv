@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for d180_type_identity/ordinary_test.nv and d180_type_identity/swapped_test.nv.
 module d180_type_identity.expected
 
 export fn expected_code() -> int => 21

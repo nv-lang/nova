@@ -1,3 +1,4 @@
+// no-marker: Imported fixture for d381_structural_generic_sum/tag_eq_test.nv and d381_structural_generic_sum/tag_eq_swapped_test.nv.
 module d381_structural_generic_sum.left
 
 export type Ticket[T] enum
