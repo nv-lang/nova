@@ -1,0 +1,12 @@
+// EXPECT_STDOUT 42
+
+module standalone.pos_d52_callable_sum_shorthand
+type Wrapped enum Empty | Item { apply fn(int) -> int }
+fn apply(n int) -> int => n + 1
+fn main() Io {
+    ro wrapped = Wrapped.Item { apply }
+    match wrapped {
+        Item { apply } => println(apply(41))
+        Empty => println(0)
+    }
+}

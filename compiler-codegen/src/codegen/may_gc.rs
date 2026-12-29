@@ -1544,6 +1544,7 @@ mod tests {
                     name: "id".to_string(),
                     value: Some(int_lit(1)),
                     is_spread: false,
+                    shorthand_id: Default::default(),
                     at_shorthand: false,
                     span: sp(),
                 }],

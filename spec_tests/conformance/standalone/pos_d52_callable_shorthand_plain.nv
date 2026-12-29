@@ -1,0 +1,20 @@
+// EXPECT_STDOUT 42
+
+module standalone.pos_d52_callable_shorthand_plain
+
+type Input { ro apply fn(int) -> int }
+type ValueInput value { ro apply fn(int) -> int }
+
+fn apply(n int) -> int => n + 1
+fn downgrade(n int) -> int => n - 1
+
+fn main() Io {
+    ro named = Input { apply }
+    ro value = ValueInput { apply }
+    ro baseline = Input { apply: downgrade }
+    ro copied = { ...baseline, apply }
+    ro offset = 2
+    ro apply fn(int) -> int = |n| n + offset
+    ro local Input = { apply }
+    println(named.apply(1) + value.apply(2) + copied.apply(3) + local.apply(31))
+}

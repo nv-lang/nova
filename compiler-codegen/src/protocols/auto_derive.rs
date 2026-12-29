@@ -1910,6 +1910,7 @@ fn synth_clone_record_body(
                 name: f.name.clone(),
                 value: Some(cloned),
                 is_spread: false,
+                shorthand_id: Default::default(),
                 at_shorthand: false,
                 span: span_dummy(),
             }
@@ -2351,6 +2352,7 @@ fn variant_construct(v: &SumVariant, values: Vec<Expr>) -> Expr {
                     name: f.name.clone(),
                     value: Some(val),
                     is_spread: false,
+                    shorthand_id: Default::default(),
                     at_shorthand: false,
                     span: span_dummy(),
                 })
@@ -3301,9 +3303,9 @@ fn deerror_unknown_variant(tag_local: &str, variant_names: &[String]) -> Expr {
         type_name: Some(vec!["UnknownVariant".to_string()]),
         fields: vec![
             RecordLitField { name: "name".to_string(), value: Some(ident(tag_local)),
-                is_spread: false, at_shorthand: false, span: span_dummy() },
+                is_spread: false, shorthand_id: Default::default(), at_shorthand: false, span: span_dummy() },
             RecordLitField { name: "expected".to_string(), value: Some(expected),
-                is_spread: false, at_shorthand: false, span: span_dummy() },
+                is_spread: false, shorthand_id: Default::default(), at_shorthand: false, span: span_dummy() },
         ],
         inferred_map_v: None,
         inferred_target_type: None,
@@ -3413,6 +3415,7 @@ fn variant_ctor_expr(v: &SumVariant) -> Expr {
             type_name: Some(vec![v.name.clone()]),
             fields: fields.iter().map(|f| RecordLitField {
                 name: f.name.clone(), value: None, is_spread: false,
+                shorthand_id: Default::default(),
                 at_shorthand: false, span: span_dummy(),
             }).collect(),
             inferred_map_v: None,
@@ -3828,6 +3831,7 @@ pub fn synthesize_deserialize<Q: DeriveQuery>(
             // same name; the explicit `f: f` form is rejected by the type checker.
             value: None,
             is_spread: false,
+            shorthand_id: Default::default(),
             at_shorthand: false,
             span: span_dummy(),
         });

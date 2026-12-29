@@ -1680,6 +1680,7 @@ impl<'a> TypeCheckCtx<'a> {
                         name: name.clone(),
                         value: Some(literal(v, at)),
                         is_spread: false,
+                        shorthand_id: Default::default(),
                         at_shorthand: false,
                         span: at,
                     })
@@ -1998,6 +1999,7 @@ fn literal(v: &ConstValue, at: Span) -> Expr {
                     name: name.clone(),
                     value: Some(literal(v, at)),
                     is_spread: false,
+                    shorthand_id: Default::default(),
                     at_shorthand: false,
                     span: at,
                 })

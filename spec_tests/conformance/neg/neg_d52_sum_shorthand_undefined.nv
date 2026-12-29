@@ -1,0 +1,9 @@
+// EXPECT_COMPILE_ERROR undefined identifier
+
+module neg.neg_d52_sum_shorthand_undefined
+
+type Wrapped enum Empty | Item { apply fn(int) -> int }
+
+fn main() {
+    ro wrapped = Wrapped.Item { apply }
+}

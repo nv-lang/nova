@@ -3623,6 +3623,8 @@ pub struct RecordLitField {
     pub name: String,
     /// None — shorthand `{ name }` (D52 field punning)
     pub value: Option<Expr>,
+    /// Identity of the implicit identifier in a plain shorthand initializer.
+    pub shorthand_id: ExprId,
     /// Spread `...expr` — D60. Если `is_spread = true`, то `name` = ""
     /// и `value = Some(expr)`.
     pub is_spread: bool,
@@ -3633,6 +3635,22 @@ pub struct RecordLitField {
     /// на parser-generated `@field` shorthand.
     pub at_shorthand: bool,
     pub span: Span,
+}
+
+impl RecordLitField {
+    pub fn initializer(&self) -> std::borrow::Cow<'_, Expr> {
+        match &self.value {
+            Some(value) => std::borrow::Cow::Borrowed(value),
+            None => std::borrow::Cow::Owned(self.shorthand_value()),
+        }
+    }
+
+    /// The implicit binding read for D52's plain shorthand form.
+    pub fn shorthand_value(&self) -> Expr {
+        let mut value = Expr::new(ExprKind::Ident(self.name.clone()), self.span);
+        value.id = self.shorthand_id;
+        value
+    }
 }
 
 #[derive(Debug, Clone)]

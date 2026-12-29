@@ -60,3 +60,10 @@ test "a same-signature pair on the collision route: call and value through an im
     assert(k() == 22)
     assert(mark_here_alpha() == 11)
 }
+
+type MarkReader value { ro p1097_mark fn() -> int }
+
+test "a shorthand field keeps the selected module of its function value" {
+    ro reader MarkReader = { p1097_mark }
+    assert(reader.p1097_mark() == 22)
+}

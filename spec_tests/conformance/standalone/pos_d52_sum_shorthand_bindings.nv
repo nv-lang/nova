@@ -1,0 +1,27 @@
+// EXPECT_STDOUT 42
+
+module standalone.pos_d52_sum_shorthand_bindings
+
+type Callback enum Empty | Entry { apply fn(int) -> int, offset int }
+
+fn apply(n int) -> int => n + 1
+
+fn local_callback(apply fn(int) -> int, offset int) -> Callback =>
+    Callback.Entry { offset, apply }
+
+fn evaluate(callback Callback) -> int => match callback {
+    Entry { apply, offset } => apply(offset)
+    Empty => 0
+}
+
+fn main() Io {
+    ro offset = 40
+    ro shorthand = Callback.Entry { offset, apply }
+    ro source = apply
+    ro explicit = Callback.Entry { apply: source, offset }
+    assert(evaluate(shorthand) == 41)
+    assert(evaluate(explicit) == 41)
+    ro increment = 2
+    ro captured fn(int) -> int = |n| n + increment
+    println(evaluate(local_callback(captured, offset)))
+}

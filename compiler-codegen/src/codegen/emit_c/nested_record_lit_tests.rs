@@ -46,6 +46,7 @@ fn field(name: &str, value: Expr) -> RecordLitField {
         name: name.to_string(),
         value: Some(value),
         is_spread: false,
+        shorthand_id: Default::default(),
         at_shorthand: false,
         span: span(),
     }

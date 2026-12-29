@@ -136,6 +136,7 @@ impl ConstValue {
                         name: k.clone(),
                         value: Some(v.to_literal_expr(span)),
                         is_spread: false,
+                        shorthand_id: Default::default(),
                         at_shorthand: false,
                         span,
                     }
