@@ -6,7 +6,7 @@
 module novac.check
 
 import ../tree.{Node, NodeKind, no_node}
-import ../sem.{branch_children, is_never_ty}
+import ../sem.{branch_children, is_never_ty, is_any_ty}
 import ../types.{TyId, is_ty, no_ty}
 
 const NEVER_HANDLER_RETURN_MSG = "a handler for an operation returning never cannot complete normally (D61)"
@@ -21,14 +21,27 @@ fn Checker mut @type_interrupt(st Node) -> () {
     ro payload = kids[1]
     ro mark = @out.len()
     ro saved = @value_expect
-    @value_expect = no_ty()
+    ro want = @interrupt_expect
+    @value_expect = if is_ty(want) && !is_never_ty(@ctx.tys, want) && !is_any_ty(@ctx.tys, want) {
+        want
+    } else if !is_never_ty(@ctx.tys, @handler_irt) {
+        @handler_irt
+    } else {
+        no_ty()
+    }
     @type_expr(payload)
     @value_expect = saved
     // SILENT-OK: the operand already has its diagnostic.
     if @out.len() != mark { return }
-    ro ty = @tail_type_of(payload, TypeRead.Tail)
+    // A contextual record must have been settled by type_expr. Tail's
+    // fallback is the operation return, which is not the interrupt result.
+    ro ty = if payload.kind_of() == NodeKind.RecordCtor && ctor_is_srcless(payload) {
+        @tail_type_of(payload, TypeRead.Recorded)
+    } else {
+        @tail_type_of(payload, TypeRead.Tail)
+    }
     if !is_ty(ty) {
-        @reject_first_leaf_of(kids, "outside the subset: an interrupt operand needs a checked type")
+        @reject_first_leaf_of([]Node.of(payload), "cannot infer the interrupt result type; name the operand type or declare the handler's interrupt result (D87)")
         return
     }
     if is_never_ty(@ctx.tys, ty) {

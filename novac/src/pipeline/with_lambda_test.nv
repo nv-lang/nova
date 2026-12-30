@@ -207,4 +207,31 @@ test "D31: a tail interrupt in a statement handler requires a unit operand" {
     assert(mismatch.len() == 1, messages(mismatch))
     assert(messages(mismatch).contains("cannot unify with-block body and interrupt types"), messages(mismatch))
 
+    ro negative = "type Stop effect { fn stop() -> never }\ntype Problem value { n int }\ntype Other value { msg str }\nfn untyped() {\n ro h = effect Stop { stop() -> never => interrupt { code: 42 } }\n}\nfn recover() -> Effect[Fail[Problem], ()] => effect Fail[Problem] { fail(_e) -> never => interrupt () }\nfn wrong() {\n with Fail[Other] = recover() {}\n}\nfn invalid() {\n ro h = effect Fail[int, str] { fail(_e) -> never => interrupt () }\n}\nfn main() {}\n"
+    ro (lang, no_c) = compile_to_c_with(negative, decls, interop_surface())
+    assert(lang.len() == 3, messages(lang))
+    assert(no_c == "")
+    for d in lang { assert(d.code == "E_NOVAC_LANG", d.message) }
+    assert(lang[0].message.contains("cannot infer the interrupt result type"), messages(lang))
+    assert(lang[1].message.contains("Fail handler payload type differs"), messages(lang))
+    assert(lang[2].message.contains("must name a valid application"), messages(lang))
+
+    ro reader = "type Reader[T] effect { fn read(x T) -> never }\n"
+    ro use_reader = "fn main() {\n ro v = with Reader[int] = effect Reader[int] { read(x) -> never => interrupt x } { Reader.read(7) }\n println(v)\n}\n"
+    ro (local, local_c) = compile_to_c("${reader}${use_reader}", std_decls())
+    assert(local.len() > 0, "an unsupported local effect must fail before C")
+    assert(local_c == "")
+    for d in local { assert(d.code == "E_NOVAC_SUBSET", d.message) }
+    mut foreign = std_decls()
+    foreign.push("module std.fx\nexport ${reader}")
+    ro imported = parse_decls(foreign)
+    ro make_reader = "fn make() -> Effect[Reader[int], int] => effect Reader[int] { read(x) -> never => interrupt x }\nfn main() { ro h = make() }\n"
+    ro lambda = "fn main() {\n ro v = with Reader[int] = |x| interrupt x { Reader.read(7) }\n println(v)\n}\n"
+    for source in []str.of(use_reader, make_reader, lambda) {
+        ro (blocked, c) = compile_to_c_with("import std.fx.{Reader}\n${source}", imported, interop_surface())
+        assert(blocked.len() == 1, messages(blocked))
+        assert(blocked[0].code == "E_NOVAC_SUBSET", messages(blocked))
+        assert(blocked[0].message.contains("specialized runtime ABI (274.11 E5)"), messages(blocked))
+        assert(c == "")
+    }
 }

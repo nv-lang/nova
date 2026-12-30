@@ -168,6 +168,10 @@ fn Checker mut @type_with_stmt(st Node) -> () {
             break
         }
         ro hexpr_at = hj + 1
+        // A literal, a contextual lambda and an opaque handler value all
+        // need the same applied effect ABI when installed.
+        // SILENT-OK: the runtime boundary already refused the application.
+        if @refuse_applied_user_effect(nk, name, eff_applied) { return }
         ro hmark = @out.len()
         if !@type_contextual_handler(kids[hexpr_at], nk, name, eff_tparams, eff_applied) {
             @type_expr(kids[hexpr_at])
@@ -177,14 +181,12 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         if @out.len() == hmark {
             ro hty = @tail_type_of(kids[hexpr_at], TypeRead.Tail)
             ro irt = if handled_effect_name(@ctx, hty) != "" { @ctx.tys.arg(hty, 1) } else { no_ty() }
-            @judge_with_interrupt(kids[hexpr_at], name, bound_effect, hty, irt, as_value)
-            if name == FAIL_EFFECT && is_ty(irt) && is_ty(eff_applied) &&
-                @ctx.tys.kind_of(eff_applied) == TypeKind.TkApp &&
-                @ctx.tys.arg(hty, 0) != eff_applied {
-                @reject_first_leaf_of([]Node.of(kids[hexpr_at]), "Fail handler payload type differs from the binding")
-            } else {
-                // A compatible or unparameterized binding.
+            if is_ty(irt) && @ctx.tys.decl_head_of(@ctx.tys.arg(hty, 0)) == bound_effect &&
+                    @refuse_applied_user_effect(nk, name, @ctx.tys.arg(hty, 0)) {
+                // SILENT-OK: the runtime boundary already refused the handler type.
+                return
             }
+            @judge_with_interrupt(kids[hexpr_at], name, bound_effect, eff_applied, hty, irt, as_value)
             if as_value {
                 interrupt_ty = @join_with_types(kids[hexpr_at], interrupt_ty, irt)
             } else if name == FAIL_EFFECT || !is_never_ty(@ctx.tys, irt) {
@@ -260,7 +262,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
 }
 
 /// Judge the handler against an already resolved binding.
-fn Checker mut @judge_with_interrupt(site Node, name str, bound DeclId,
+fn Checker mut @judge_with_interrupt(site Node, name str, bound DeclId, applied TyId,
                                      handler TyId, irt TyId, as_value bool) -> () {
     if bound == no_decl() || !is_ty(irt) { return }
     ro implemented = @ctx.tys.decl_head_of(@ctx.tys.arg(handler, 0))
@@ -268,9 +270,19 @@ fn Checker mut @judge_with_interrupt(site Node, name str, bound DeclId,
         @reject_first_leaf_of([]Node.of(site), "the handler does not implement `${name}`")
         return
     }
+    if is_ty(applied) && @ctx.tys.kind_of(applied) == TypeKind.TkApp &&
+            @ctx.tys.arg(handler, 0) != applied {
+        @reject_first_leaf_of([]Node.of(site), effect_binding_mismatch(name))
+        return
+    }
     if as_value { return }
     if is_never_ty(@ctx.tys, irt) || @returns_unit(irt) { return }
     @reject_first_leaf_of([]Node.of(site), "a with statement requires an interrupt result of type () (E7301)")
+}
+
+fn effect_binding_mismatch(name str) -> str {
+    if name == FAIL_EFFECT { return "Fail handler payload type differs from the binding" }
+    "handler effect arguments differ from the binding (D523)"
 }
 
 /// Join the known handler and normal result types for a scalar with value.

@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_HANDLER_EFFECT_MISMATCH
+module neg.d87_carina_interrupt_context_neg
+
+type Stop effect { fn stop() -> never }
+type Problem value { n int }
+type Other value { msg str }
+
+fn untyped() -> () {
+    ro handler = effect Stop {
+        stop() -> never => interrupt { code: 42 }
+    }
+}
+
+fn recovery() -> Effect[Fail[Problem], ()] => effect Fail[Problem] {
+    fail(_e) -> never => interrupt ()
+}
+
+fn mismatch() -> () {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH
+    with Fail[Other] = recovery() {}
+}
+
+fn invalid_application() -> () {
+    ro handler = effect Fail[int, str] { fail(_e) -> never => interrupt () }
+}

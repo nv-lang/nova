@@ -95,19 +95,33 @@ fn Checker mut @type_handler_lit(e Node) -> () {
                 }
             } else {
                 ro applied = kids[2].kind_of() == NodeKind.Generics
+                ro parts = if applied { kids[1..3] } else { kids[1..2] }
+                ro decl = @ctx.types[raw_decl(d)]
                 ro eff_ty = if applied {
-                    @effect_term(kids[1..3])
+                    @effect_term(parts)
                 } else {
-                    @ctx.types[raw_decl(d)].ty_id
+                    decl.ty_id
                 }
-                if !is_ty(eff_ty) || (applied && name != FAIL_EFFECT) {
-                    @reject_first_leaf_of(kids, "outside the subset: unreadable or unsupported handler effect application")
-                } else {
-                    @type_handler_resolved(e, kids, name, eff_ty)
+                if !is_ty(eff_ty) || (!applied && decl.tparam_cnt != 0 && name != FAIL_EFFECT) {
+                    @reject_first_leaf_of(parts, "a handler literal must name a valid application of its effect (D61)")
+                    return
                 }
+                // SILENT-OK: the runtime boundary already refused the application.
+                if @refuse_applied_user_effect(parts, name, eff_ty) { return }
+                @type_handler_resolved(e, kids, name, eff_ty)
             }
         }
     }
+}
+
+/// Until the runtime specializes operation tables, dispatchers and slots for
+/// each application, only Fail has an applied effect ABI (plan 274.11 E5).
+fn Checker mut @refuse_applied_user_effect(parts []Node, name str, ty TyId) -> bool {
+    if name == FAIL_EFFECT || !is_ty(ty) || @ctx.tys.kind_of(ty) != TypeKind.TkApp {
+        return false
+    }
+    @report_first_leaf_of(parts, "outside the subset: applied user effects need a specialized runtime ABI (274.11 E5)")
+    true
 }
 
 /// THE LITERAL, RESOLVED: the effect declaration is a TkEffect row, so the
@@ -130,6 +144,14 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, eff_ty TyId
     ro saved_fail = @scope.fail_base
     @scope.fail_base = @scope.fail_keys.len()
     ro saved_irt = @handler_irt
+    ro saved_interrupt_expect = @interrupt_expect
+    ro wanted = @concrete(@value_expect)
+    @interrupt_expect = if handled_effect_name(@ctx, wanted) == name &&
+            @ctx.tys.arg(wanted, 0) == eff_ty {
+        @ctx.tys.arg(wanted, 1)
+    } else {
+        no_ty()
+    }
     @handler_irt = @ctx.prims.never_id
     for c in kids {
         if c.kind_of() != NodeKind.HandlerOp { continue }
@@ -144,6 +166,7 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, eff_ty TyId
     ro _ = @cap_owners.pop()
     ro irt = @handler_irt
     @handler_irt = saved_irt
+    @interrupt_expect = saved_interrupt_expect
     if @out.len() > before { return }
     // THE LITERAL'S OWN TYPE is the handler-type application `Effect[Fs]`,
     // interned through the one door (the Effect seed's row, the effect's
@@ -430,6 +453,8 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     @cap_owners.push(lit.id_of())
     ro pmark = @scope.mark()
     ro saved_irt = @handler_irt
+    ro saved_interrupt_expect = @interrupt_expect
+    @interrupt_expect = no_ty()
     @handler_irt = @ctx.prims.never_id
     // Params ride between the pipes as Ident leaves; `_` binds nothing.
     mut pi = 0
@@ -482,6 +507,7 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     ro _ = @cap_owners.pop()
     ro irt = @handler_irt
     @handler_irt = saved_irt
+    @interrupt_expect = saved_interrupt_expect
     if @out.len() > before { return }
     // THE HANDLER VALUE'S TYPE: the handler-type application `Effect[E]`,
     // the same term the handler literal records (one concept, one term) --
