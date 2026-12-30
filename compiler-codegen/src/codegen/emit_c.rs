@@ -814,6 +814,7 @@ struct LocalBindings {
     arrays: scoped_bindings::ScopedBindings<(Vec<String>, String)>,
     light: scoped_bindings::ScopedBindings<(Vec<String>, Expr)>,
     returns: scoped_bindings::ScopedBindings<(Vec<String>, String)>,
+    tuples: scoped_bindings::ScopedBindings<Vec<String>>,
 }
 
 pub struct CEmitter {
@@ -1322,9 +1323,8 @@ pub struct CEmitter {
     /// for the unrelated CancelToken cross-type cascade compile-time check
     /// (`.cancelled_by`, naming-convention precondition, not a protocol).
     from_targets: HashMap<String, Vec<String>>,
-    /// Maps tuple variable name → per-element C types.
-    /// Used at field access `pair.0` to cast back to the original element type when needed.
-    tuple_element_types: HashMap<String, Vec<String>>,
+    /// Local tuple bindings and temporaries whose fields need representation metadata.
+    tuple_element_types: scoped_bindings::ScopedBindings<Vec<String>>,
     /// Maps (type_name, variant_name, field_name) key → C type for record variants.
     /// Key format: "TypeName::VariantName::field_name"
     record_variant_field_types: HashMap<String, String>,
@@ -3221,7 +3221,7 @@ impl CEmitter {
             all_method_recv_types: HashSet::new(),
             iter_returns: HashMap::new(),
             from_targets: HashMap::new(),
-            tuple_element_types: HashMap::new(),
+            tuple_element_types: Default::default(),
             record_variant_field_types: HashMap::new(),
             record_variant_field_order: HashMap::new(),
             record_field_order: HashMap::new(),
@@ -23003,6 +23003,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         Some(elems)
     }
 
+    /// The concrete C struct fixes the field representation. Only erased
+    /// and legacy tuples need metadata from the current binding.
+    fn tuple_projection_elements(&self, obj: &Expr, obj_ty: &str) -> Option<Vec<String>> {
+        Self::parse_mono_tuple_elements(obj_ty.trim_end_matches('*')).or_else(|| {
+            if let ExprKind::Ident(name) = &obj.kind {
+                self.tuple_element_types.get(name.as_str()).cloned()
+            } else {
+                None
+            }
+        })
+    }
+
     /// Plan 63 Fix F+ [M-result-erased-no-mono]: try to determine the boxed
     /// inner C type для Result Ok payload of an expression. Production-grade
     /// closure of Fix F's gap — supports propagation через function calls
@@ -30628,23 +30640,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     }
 
     /// D43: a block restores the outer function ABI along with the local C types.
-    fn enter_local_types(&mut self) -> [scoped_bindings::ScopeMark; 5] {
+    fn enter_local_types(&mut self) -> [scoped_bindings::ScopeMark; 6] {
         [
             self.var_types.begin_scope(),
             self.fn_param_sigs.begin_scope(),
             self.array_param_fn_sigs.begin_scope(),
             self.local_fn_returns.begin_scope(),
             self.unanno_light_clos.begin_scope(),
+            self.tuple_element_types.begin_scope(),
         ]
     }
 
-    fn leave_local_types(&mut self, saved: [scoped_bindings::ScopeMark; 5]) {
-        let [vars, fns, arrays, returns, light] = saved;
+    fn leave_local_types(&mut self, saved: [scoped_bindings::ScopeMark; 6]) {
+        let [vars, fns, arrays, returns, light, tuples] = saved;
         self.var_types.restore(vars);
         self.fn_param_sigs.restore(fns);
         self.array_param_fn_sigs.restore(arrays);
         self.local_fn_returns.restore(returns);
         self.unanno_light_clos.restore(light);
+        self.tuple_element_types.restore(tuples);
     }
 
     /// [race-198 class-closure 2026-07-13] Per-function scoping for the two
@@ -30697,6 +30711,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 arrays: std::mem::take(&mut self.array_param_fn_sigs),
                 light: std::mem::take(&mut self.unanno_light_clos),
                 returns: std::mem::take(&mut self.local_fn_returns),
+                tuples: std::mem::take(&mut self.tuple_element_types),
             },
         )
     }
@@ -30750,6 +30765,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.array_param_fn_sigs = saved.3.arrays;
         self.unanno_light_clos = saved.3.light;
         self.local_fn_returns = saved.3.returns;
+        self.tuple_element_types = saved.3.tuples;
     }
 
     // Keep the public signature and all ABI decisions in one place. The
@@ -35629,8 +35645,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
                 // Propagate tuple element types so pair.0 can be correctly typed.
                 // Mirror the result_ok_inner_types pattern: always update (insert or remove)
-                // to prevent stale entries from a prior binding with the same name in a
-                // sibling fn / test body (global maps are not scope-keyed).
+                // so a shadowing non-tuple binding hides the outer tuple metadata.
                 if let Some(elem_tys) = self.tuple_element_types.get(&val).cloned() {
                     // RHS is a rebind of another known tuple var — propagate its elements.
                     self.tuple_element_types.insert(binding.clone(), elem_tys);
@@ -40068,23 +40083,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     }
                     let accessor = if Self::is_value_type(&obj_ty) { "." } else { "->" };
                     let raw = format!("({}{}{} )", o, accessor, field_name);
-                    // Plan 148 Ф.4 [M-codegen-unify-tuple-repr]: recover the
-                    // element C type for cast-back. Source it from EITHER the
-                    // `tuple_element_types` side-table (keyed by Ident — set on
-                    // TupleLit temps) OR — crucially for fn-params, call-result
-                    // tuples, and **nested** `t.0.1` access where `obj` is itself
-                    // a Member/Index expr — by decoding the mono'd struct name
-                    // directly out of `obj_ty` (`_NovaTuple_<arity>_<L>_<T>...`).
-                    // The latter makes the typed representation self-describing:
-                    // no reliance on a per-Ident side-table.
-                    let elem_tys: Option<Vec<String>> = match &obj.kind {
-                        ExprKind::Ident(var_name) => self
-                            .tuple_element_types
-                            .get(var_name.as_str())
-                            .cloned()
-                            .or_else(|| Self::parse_mono_tuple_elements(&obj_ty)),
-                        _ => Self::parse_mono_tuple_elements(&obj_ty),
-                    };
+                    let elem_tys = self.tuple_projection_elements(obj, &obj_ty);
                     if let Some(elem_tys) = elem_tys {
                         if let Some(elem_ty) = elem_tys.get(idx) {
                             if elem_ty != "nova_int" && !elem_ty.is_empty() {
@@ -40200,7 +40199,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
 
             ExprKind::For { pattern, iter, body, .. } => {
-                self.emit_for(pattern, iter, body, false)
+                let saved = self.enter_local_types();
+                let result = self.emit_for(pattern, iter, body, false);
+                self.leave_local_types(saved);
+                result
             }
 
             ExprKind::While { cond, body, .. } => {
@@ -67633,27 +67635,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     {
                         return "void*".into();
                     }
-                    // Tuple field access: check element type registry first (works for void* too)
                     if name.chars().all(|c| c.is_ascii_digit()) {
                         let idx: usize = name.parse().unwrap_or(0);
-                        // Plan 148 Ф.4 [M-codegen-unify-tuple-repr]: recover the
-                        // element type from the mono'd struct name carried in
-                        // `obj_ty` (self-describing) OR — fallback — from the
-                        // `tuple_element_types` side-table (TupleLit temps, keyed
-                        // by Ident). The mono name is AUTHORITATIVE: it reflects the
-                        // actual C struct, whereas the side-table may carry a stale
-                        // best-effort inference recorded at the let-binding (e.g. a
-                        // tuple of closures bound as `nova_int` slots there while the
-                        // real struct is `_NovaTuple_2_6_void_p_6_void_p`). Decoding
-                        // `obj_ty` first prevents `t.0`/`t.1` collapsing to nova_int.
-                        let elem_tys: Option<Vec<String>> = Self::parse_mono_tuple_elements(&obj_ty)
-                            .or_else(|| match &obj.kind {
-                                ExprKind::Ident(var_name) => self
-                                    .tuple_element_types
-                                    .get(var_name.as_str())
-                                    .cloned(),
-                                _ => None,
-                            });
+                        let elem_tys = self.tuple_projection_elements(obj, &obj_ty);
                         if let Some(elem_tys) = elem_tys {
                             if let Some(elem_ty) = elem_tys.get(idx) {
                                 if !elem_ty.is_empty() {

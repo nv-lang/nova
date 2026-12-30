@@ -1,0 +1,9 @@
+// EXPECT_STDOUT left right left loop right loop inner outer
+module oracle_tuple_scope.oracle_tuple_scope
+
+import oracle_tuple_scope.tuple_scope_left as left
+import oracle_tuple_scope.tuple_scope_right as right
+
+fn main() Io -> () {
+    println("${left.vector_field()} ${right.vector_field()} ${right.string_field()} ${left.string_field()} ${right.shadow()}")
+}
