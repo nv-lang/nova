@@ -4564,13 +4564,7 @@ static int _nova_exit_detached_settle(void) {
     /* [221.1 #2050] the settle delivered the scope cancel itself; the latch
      * those deliveries counted on the owner's slot must not outlive it. */
     nova_scope_release_pre_cancel(osc);
-    {
-        const char* atomic_err = (const char*)nova_aptr_load(&osc->first_error_atomic);
-        const char* err = osc->first_error ? osc->first_error : atomic_err;
-        if (err) {
-            fprintf(stderr, "nova: detach-fiber error after main: %s\n", err);
-        }
-    }
+    nova_print_drained_error("nova: detach-fiber error after main: ", nova_orphan_drain_error_str(osc));
     osc->count = 0;
     return 0;
 }

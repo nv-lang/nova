@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT scope error bytes ok
+module standalone.oracle_scope_error_bytes
+
+fn same_bytes(got str, want str) -> () {
+    assert(got.byte_len() == want.byte_len())
+    for i in 0..want.byte_len() {
+        assert(got.bytes()[i] == want.bytes()[i])
+    }
+}
+
+fn check_errors(message str, expected str) -> () {
+    ro body_error = with Fail[str] = |err| interrupt err {
+        supervised { throw message }
+        "missing body error"
+    }
+    same_bytes(body_error, expected)
+    ro child_error = with Fail[str] = |err| interrupt err {
+        supervised { spawn { throw message } }
+        "missing child error"
+    }
+    same_bytes(child_error, expected)
+    ro escalated = with Fail[str] = |err| interrupt err {
+        with Supervisor = effect Supervisor {
+            on_child_fail(_idx, err) -> Decision {
+                if err is str { same_bytes(err, expected) }
+                else { panic("expected a string error") }
+                Decision.Escalate
+            }
+        } {
+            supervised { spawn { throw message } }
+        }
+        "missing escalated error"
+    }
+    same_bytes(escalated, expected)
+}
+
+fn main() Io -> () {
+    ro backing = "xprefix-suffix"
+    check_errors(backing[1..7], "prefix")
+    check_errors("é\0文", "é\0文")
+    check_errors("", "")
+    println("scope error bytes ok")
+}

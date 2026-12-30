@@ -956,7 +956,8 @@ static inline void nv_compose_suppressed(NovaFailFrame* primary,
     int depth = 0;
     for (NovaErrorChain* it = primary->error_suppressed; it && depth < 256; it = it->next, depth++) {
         /* Identity check: existing node points к same payload? */
-        if (it->msg.ptr == msg.ptr && it->kind == kind && it->user_payload == user_payload) {
+        if (it->msg.ptr == msg.ptr && it->msg.len == msg.len
+            && it->kind == kind && it->user_payload == user_payload) {
             return;  /* duplicate — silently skip (cycle-safety) */
         }
     }
