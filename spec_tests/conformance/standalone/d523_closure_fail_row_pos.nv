@@ -1,0 +1,44 @@
+// EXPECT_STDOUT 11 22 33 44 55
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d523_closure_fail_row_pos
+
+fn bare_outer() -> int {
+    with Fail = |_e| interrupt 99 {
+        ro f = fn(x Result[int, int]) Fail[int] -> int => x!!
+        with Fail[int] = |e| interrupt e { f(Err(11)) }
+    }
+}
+
+fn typed_outer() -> int {
+    with Fail[str] = |_e| interrupt 99 {
+        ro f = fn() Fail[int] -> int { throw 22 }
+        with Fail[int] = |e| interrupt e { f() }
+    }
+}
+
+fn handler_in_closure() -> int {
+    with Fail = |_e| interrupt 99 {
+        ro f = fn(x Result[int, str]) Fail[int] -> int {
+            with Fail[str] = |e| interrupt e.byte_len() + 30 { x!! }
+        }
+        f(Err("abc"))
+    }
+}
+
+fn light_uses_ambient(x Result[int, str]) -> int {
+    with Fail[str] = |_e| interrupt 44 {
+        ro f = || x!!
+        f()
+    }
+}
+
+fn outer_still_binds(x Result[int, int]) -> int {
+    with Fail = |e| interrupt e {
+        ro _f = fn(other Result[int, str]) Fail[str] -> int => other!!
+        x!!
+    }
+}
+
+fn main() Io -> () {
+    println("${bare_outer()} ${typed_outer()} ${handler_in_closure()} ${light_uses_ambient(Err("light"))} ${outer_still_binds(Err(55))}")
+}
