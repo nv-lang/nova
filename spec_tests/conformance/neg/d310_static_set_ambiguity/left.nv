@@ -1,0 +1,9 @@
+// no-marker: imported by the order fixtures.
+module d310_static_set_ambiguity.left
+
+export type LeftOverlap set i32 | i64
+export fn gen[L LeftOverlap].p2839_overlap(n int) -> int => n
+export type LeftEqualMembers set i32 | i64
+export fn gen[L LeftEqualMembers].p2839_equal_members(n int) -> int => n
+export type LeftNarrow set i32 | i64
+export fn gen[L LeftNarrow].p2839_narrow(n int) -> int => n

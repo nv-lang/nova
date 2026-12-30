@@ -4935,6 +4935,7 @@ struct TypeCheckCtx<'a> {
     /// #1419: alias references rewritten by `alpha_rename` (`Module::import_alias_refs`).
     import_alias_refs: HashMap<Span, crate::ast::ImportAliasRef>,
     type_names: ScopedTypeNames<'a>,
+    static_blanket_bounds: std::cell::OnceCell<BoundCtx<'a, 'a>>,
     /// Registry 221.1 #2057: `Module::wide_int_spans` -- integer tokens written
     /// above `i64::MAX`, carried wrapped by the lexer.
     wide_int_spans: std::collections::HashSet<Span>,
@@ -6462,6 +6463,7 @@ impl<'a> TypeCheckCtx<'a> {
                 if methods.iter().any(|m| m.return_type.as_ref().and_then(TypeRef::gen_result_bound).is_some())));
         TypeCheckCtx { clone_bounds, pack_parameter_origins: None, pack_caller: std::cell::Cell::new(None), arity, entry_type_files, sig, synth_methods, blanket_method_names, module_const_names, types: TypeTable::new(types, colliding_type_names.clone()), const_types, assoc_const_types, coerce_pairs, generic_coerce_patterns, current_coerce_decl_span: std::cell::RefCell::new(None), variant_owners, file_local_types, file_imports, file_pack_namespaces, file_fn_imports, channel_name_imports,
             type_names: ScopedTypeNames::new(module),
+            static_blanket_bounds: std::cell::OnceCell::new(),
             attr_type_aliases: crate::import_alias::aliases_of_kind(module, crate::import_alias::AliasKind::Type), import_alias_refs: module.import_alias_refs.clone(), wide_int_spans: module.wide_int_spans.clone(), file_paths,
             colliding_type_names, file_method_table, methods_by_decl,
             current_recv_decl: std::cell::Cell::new(None), imported_modules,
@@ -24083,13 +24085,6 @@ impl<'a> TypeCheckCtx<'a> {
                 let visible = self.method_overloads(&parts[0], &parts[1])
                     .map(|fs| self.visible_call_methods(fs, base.span));
                 let overloads = visible.as_deref();
-                if let Some([]) = overloads {
-                    errors.push(Diagnostic::new(
-                        format!("[E_UNKNOWN_STATIC_METHOD] no visible static method `{}.{}`", parts[0], parts[1]),
-                        base.span,
-                    ));
-                    return;
-                }
                 let is_primitive_recv = matches!(
                     parts[0].as_str(),
                     "str" | "int" | "char" | "bool" | "f32" | "f64"
@@ -24101,7 +24096,16 @@ impl<'a> TypeCheckCtx<'a> {
                         methods.iter().any(|f| f.receiver.as_ref()
                             .is_some_and(|r| r.kind == ReceiverKind::Static))
                     });
-                    if !has_static {
+                    let applicable_static = overloads.is_some_and(|methods| {
+                        methods.iter().any(|f| f.receiver.as_ref().is_some_and(|r|
+                            r.kind == ReceiverKind::Static)
+                            && self.overload_applicability(f, args, gs, scope) == Some(true)
+                            && expected.is_none_or(|ty| f.return_type.as_ref().map_or_else(
+                                || matches!(ty, TypeRef::Unit(_)),
+                                |ret| !f.generics.is_empty() || self.static_type_accepts(ty, ret, gs),
+                            )))
+                    });
+                    if !applicable_static {
                         let receiver = &parts[0];
                         if scope.contains_key(receiver)
                             || self.module_values.contains_key(receiver)
@@ -24113,23 +24117,38 @@ impl<'a> TypeCheckCtx<'a> {
                         if parts[0] == "int" && parts[1] == "to_bits" {
                             return;
                         }
-                        if !self.record_static_set_blanket_call(&parts[0], &parts[1], base.span, call_id) {
-                            errors.push(Diagnostic::new(
-                                format!(
-                                    "[E_UNKNOWN_STATIC_METHOD] no visible static method `{}.{}`; \
-                                     check the name or import the module that defines the method",
-                                    parts[0], parts[1],
-                                ),
-                                base.span,
-                            ));
+                        if self.record_static_set_blanket_call(
+                            &parts[0], &parts[1], func.span, call_id, args,
+                            explicit_type_args.map(Vec::as_slice).unwrap_or_default(),
+                            expected, gs, scope, errors,
+                        ) {
+                            return;
                         }
-                        return;
+                        if !has_static {
+                            let hint = if matches!(overloads, Some([])) {
+                                ""
+                            } else {
+                                "; check the name or import the module that defines the method"
+                            };
+                            errors.push(Diagnostic::new(format!(
+                                "[E_UNKNOWN_STATIC_METHOD] no visible static method `{}.{}`{hint}",
+                                parts[0], parts[1],
+                            ), base.span));
+                            return;
+                        }
                     }
                     // Keep the existing single-overload policy. Runtime signatures
                     // and local overloads may be assembled separately.
                     if !matches!(overloads, Some(methods) if methods.len() >= 2) {
                         return;
                     }
+                }
+                if let Some([]) = overloads {
+                    errors.push(Diagnostic::new(
+                        format!("[E_UNKNOWN_STATIC_METHOD] no visible static method `{}.{}`", parts[0], parts[1]),
+                        base.span,
+                    ));
+                    return;
                 }
                 // №729 [M-196-static-miss-not-diagnosed]: вызов НЕСУЩЕСТВУЮЩЕГО
                 // СТАТИКА на типе, ОБЪЯВЛЕННОМ В ЭТОМ ЖЕ CU, обязан отвергаться

@@ -1,0 +1,12 @@
+// no-marker: imported by the order fixtures.
+module d310_static_set_applicability.left
+
+export type LeftSet set i32 | i64
+export fn gen[L LeftSet].p2839_count(n int) -> int => n + 10
+export fn gen[L LeftSet].p2839_arg(n int) -> int => n + 20
+export fn gen[L LeftSet].p2839_result(n int) -> int => n + 30
+export fn gen[L LeftSet].p2839_structural(n L) -> int => 91
+export fn gen[L LeftSet].p2839_pack(n int) -> int => n + 50
+export fn gen[L LeftSet].p2839_membership(n int) -> int => n + 60
+export fn gen[L LeftSet].p2839_concrete(n int) -> int => 99
+export fn gen[L LeftSet].p2839_fallback(n int) -> int => n + 90

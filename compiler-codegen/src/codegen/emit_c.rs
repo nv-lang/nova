@@ -60552,6 +60552,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 return decl.params.last()?.is_variadic.then(|| decl.params.len() - 1);
             }
         }
+        if matches!(&base.kind, ExprKind::Path(parts) if parts.len() == 2) {
+            if let Some(decl) = self.resolved_callees.get(&call_id)
+                .and_then(|span| self.mono_method_decls_by_span.get(span))
+                .filter(|decl| decl.receiver.as_ref().is_some_and(|recv|
+                    recv.kind == crate::ast::ReceiverKind::Static
+                        && decl.generics.iter().any(|g| g.name == recv.type_name)))
+            {
+                return decl.params.last()?.is_variadic.then(|| decl.params.len() - 1);
+            }
+        }
         // 1. Top-level user fn: `name(...)` где name — известный variadic.
         if let ExprKind::Ident(name) = &func.kind {
             if self.user_fn_variadic.contains(name) {

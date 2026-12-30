@@ -1,0 +1,22 @@
+// EXPECT_COMPILE_ERROR E_OVERLOAD_AMBIGUOUS
+module d310_static_set_ambiguity.left_first
+
+import ./left
+import ./right
+
+fn main() Io {
+    // nova:expect E_OVERLOAD_AMBIGUOUS -- intersecting, incomparable sets
+    println(i64.p2839_overlap(0))
+    // nova:expect E_OVERLOAD_AMBIGUOUS -- distinct sets with equal members
+    println(i64.p2839_equal_members(0))
+    // nova:expect E_OVERLOAD_AMBIGUOUS -- membership does not rank a narrower set
+    println(i64.p2839_narrow(0))
+    // nova:expect E_NO_MATCHING_OVERLOAD -- neither declaration accepts a string
+    println(i64.p2839_overlap("text"))
+    // nova:expect E_NO_MATCHING_OVERLOAD -- neither declaration is nullary
+    println(i64.p2839_overlap())
+    // nova:expect E_NO_MATCHING_OVERLOAD -- neither declaration returns a string
+    ro wrong str = i64.p2839_overlap(0)
+    // nova:expect E_BOUND_NOT_SATISFIED -- neither set contains f64
+    println(f64.p2839_overlap(0))
+}
