@@ -1,4 +1,5 @@
 #!/bin/sh
+# План 274 (docs/plans/274-novac-self-hosted-compiler.md) — нативный прогон модулей Карины.
 # scripts/guards/check-novac-module-tests.sh — модульные тесты novac идут в
 # ГЕЙТЕ, а не только в CI.
 #
