@@ -30,6 +30,7 @@
 # Выход: 0 -- скрипт исправен, 1 -- сломан (печатает, какое свойство упало).
 
 import contextlib
+import gzip
 import hashlib
 import importlib.util
 import io
@@ -37,10 +38,13 @@ import json
 import os
 import pathlib
 import re
+import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.error
+import zipfile
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -108,11 +112,16 @@ REPO = "example/nova"
 SHA = "0" * 39 + "1"
 VER = "0.1.99"
 TAG = "oracle-v" + VER
-FILES = {"nova-oracle-%s-linux-x86_64.tar.gz" % VER: b"linux archive bytes\x00\x01",
-         "nova-oracle-%s-windows-x86_64.zip" % VER: b"windows archive bytes\x00\x02",
-         "nova-oracle-%s-macos-arm64.tar.gz" % VER: b"macos archive bytes\x00\x04",
-         "nova-oracle-%s-macos-x86_64.tar.gz" % VER: b"macos intel archive bytes",
-         "nova-oracle-%s-src.tar.gz" % VER: b"sources bytes\x00\x03"}
+RUNTIME = "compiler-codegen/nova_rt"
+SOURCES = {
+    "nova-cli/Cargo.toml": f'version = "{VER}"\n'.encode(),
+    "std/src/probe.nv": b"// std fixture\n",
+    **{f"{RUNTIME}/{name}": b"/* runtime fixture */\n" for name in (
+        "eventloop.c", "runq.h", "vela_runq.h", "libuv/include/uv.h",
+        "libuv/src/win/core.c", "libuv/src/unix/core.c")},
+    **{f"{RUNTIME}/{module}/README.md": b"vendor fixture\n"
+       for module in ("gc", "libatomic_ops", "libuv")},
+}
 NOTES = ("# Nova Oracle %s (alpha)\n\nThis alpha fixes interrupted operations.\n\n## Fixed\n\n" % VER +
          "- An interrupted operation now completes its cleanup before the scope exits.\n\n" +
          "## Artifacts\n\nRun `sha256sum -c SHA256SUMS`.\n\n" +
@@ -154,6 +163,11 @@ def notes_root(content=NOTES, present=True, mutation=None):
             review["tag"] = "oracle-v0.1.98"
         record.write_text(json.dumps(review), encoding="utf-8")
         files.append(str(record.relative_to(root)))
+    for name, data in SOURCES.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        files.append(name)
     subprocess.run(["git", "-C", str(root), "add", "--", *files], check=True)
     env = os.environ.copy()
     env.update(GIT_AUTHOR_NAME="release-test", GIT_AUTHOR_EMAIL="release-test@example.invalid",
@@ -166,6 +180,61 @@ def notes_root(content=NOTES, present=True, mutation=None):
 NOTES_ROOT = notes_root()
 SOURCE_SHA = subprocess.check_output(["git", "-C", str(NOTES_ROOT), "rev-parse", "HEAD"],
                                      text=True).strip()
+
+def package(platform, members):
+    prefix = f"nova-oracle-{VER}-{platform}/"
+    result = io.BytesIO()
+    if platform == "windows-x86_64":
+        with zipfile.ZipFile(result, "w") as archive:
+            for name, data in members.items():
+                archive.writestr(prefix + name, data)
+    else:
+        with tarfile.open(fileobj=result, mode="w:gz") as archive:
+            for name, data in members.items():
+                entry = tarfile.TarInfo(prefix + name)
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+    return result.getvalue()
+
+
+def binary_members(platform):
+    windows = platform == "windows-x86_64"
+    members = {name: data for name, data in SOURCES.items() if name.startswith("std/")}
+    for name, data in SOURCES.items():
+        if name.startswith(RUNTIME + "/") and not (windows and "/src/unix/" in name):
+            members[name.removeprefix("compiler-codegen/")] = data
+    required = ("setup-env.ps1 gc/lib/gc.lib nova-lsp.exe migrate_d43.exe" if windows else
+                "setup-env.sh gc/lib/libgc.a")
+    for name in (required + " gc/include/gc.h LICENSE-MIT LICENSE-APACHE THIRD_PARTY/go-LICENSE").split():
+        members[name] = b"fixture\n"
+    # Minimal executable headers for the real file(1) architecture check.
+    if windows:
+        members["nova.exe"] = (b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" +
+                               struct.pack("<HHIIIHHH", 0x8664, 0, 0, 0, 0, 112, 2, 0x20b) + bytes(110))
+        members["std/src/probe.nv"] = members["std/src/probe.nv"].replace(b"\n", b"\r\n")
+    elif platform.startswith("macos-"):
+        cpu, subtype = (0x100000C, 0) if platform == "macos-arm64" else (0x1000007, 3)
+        members["nova"] = struct.pack("<8I", 0xFEEDFACF, cpu, subtype, 2, 0, 0, 0, 0)
+    else:
+        members["nova"] = (b"\x7fELF" + bytes([2, 1, 1]) + bytes(9) +
+                           struct.pack("<HHI", 2, 62, 1) + bytes(40))
+    return members
+
+
+FILES = {
+    f"nova-oracle-{VER}-{platform}.{extension}": package(platform, binary_members(platform))
+    for platform, extension in (("linux-x86_64", "tar.gz"), ("windows-x86_64", "zip"),
+                                ("macos-arm64", "tar.gz"), ("macos-x86_64", "tar.gz"))
+}
+SOURCE_ARCHIVE = f"nova-oracle-{VER}-src.tar.gz"
+def source_tar(root):
+    return subprocess.check_output(
+        ["git", "-C", str(root), "archive", f"--prefix=nova-oracle-{VER}-src/", "HEAD"])
+
+
+SOURCE_TAR = source_tar(NOTES_ROOT)
+FILES[SOURCE_ARCHIVE] = gzip.compress(SOURCE_TAR)
+
 
 
 class GitHub:
@@ -312,12 +381,14 @@ def run(argv):
     return rc, out.getvalue(), err.getvalue()
 
 
-def stage(tmp):
+def stage(tmp, root=NOTES_ROOT):
     directory = pathlib.Path(tmp) / "release"
     directory.mkdir(exist_ok=True)
     for name, data in FILES.items():
+        if name == SOURCE_ARCHIVE and root != NOTES_ROOT:
+            data = gzip.compress(source_tar(root))
         (directory / name).write_bytes(data)
-        if "-macos-" in name:
+        if "-macos-" in name or "-windows-" in name:
             (directory / (name + ".sha256")).write_bytes(
                 ("%s  %s\n" % (hashlib.sha256(data).hexdigest(), name)).encode("ascii"))
     return directory
@@ -549,8 +620,10 @@ subprocess.run(["git", "-C", str(pinned_root), "commit", "-q", "--amend", "--no-
 gh = GitHub(); fresh_runs(gh)
 pinned_sha = subprocess.check_output(["git", "-C", str(pinned_root), "rev-parse", "HEAD"], text=True).strip()
 gh.tag_target = pinned_sha
-case("заметки с заглушкой", ATTACH[:5] + ["--source-sha", pinned_sha, "--root", str(pinned_root)], 0,
-     "publication not requested", gh, tempfile.mkdtemp(prefix="test-oracle-release."))
+pinned_tmp = tempfile.mkdtemp(prefix="test-oracle-release.")
+stage(pinned_tmp, pinned_root)
+rc, _, _ = case("заметки с заглушкой", ATTACH[:5] + ["--source-sha", pinned_sha, "--root", str(pinned_root)], 0,
+     "publication not requested", gh, pinned_tmp, staged=False)
 draft = gh.releases[-1] if gh.releases else {}
 want86 = "[D86](https://github.com/%s/blob/%s/spec/decisions/01-philosophy.md#current-d86)" % (REPO, pinned_sha)
 if (rc == 0 and "blob/%s/" % pinned_sha in draft.get("body", "") and "PLACEHOLDER" not in draft.get("body", "")
@@ -695,6 +768,63 @@ if not gh.releases:
     ok("без архива черновик не создаётся")
 else:
     bad("без архива создан черновик")
+
+for platform, member, error in (
+    ("linux-x86_64", "std/src/probe.nv", "std/src/probe.nv"),
+    ("windows-x86_64", "nova_rt/eventloop.c", "runtime content mismatch"),
+    ("macos-arm64", "nova_rt/libuv/src/win/core.c", "runtime inventory mismatch"),
+    ("macos-x86_64", "std/src/probe.nv", "std/src/probe.nv"),
+    ("src", None, "source archive commit does not match HEAD"),
+):
+    gh = GitHub()
+    tmp = tempfile.mkdtemp()
+    directory = stage(tmp)
+    extension = "zip" if platform.startswith("windows") else "tar.gz"
+    archive = directory / f"nova-oracle-{VER}-{platform}.{extension}"
+    if platform == "src":
+        mutated = gzip.compress(SOURCE_TAR.replace(SOURCE_SHA.encode(), SHA.encode(), 1))
+    else:
+        members = binary_members(platform)
+        if "inventory" in error:
+            del members[member]
+        else:
+            members[member] += b"changed\n"
+        mutated = package(platform, members)
+    archive.write_bytes(mutated)
+    sidecar = archive.with_name(archive.name + ".sha256")
+    if sidecar.exists():
+        sidecar.write_text(f"{hashlib.sha256(mutated).hexdigest()}  {archive.name}\n", encoding="ascii")
+    case(f"{platform}: rejects mutated package with matching checksums", ATTACH, 1, error,
+         gh, tmp, staged=False, in_text=["archive verification failed"])
+    if any(line.startswith(("POST", "PATCH", "DELETE")) for line in gh.log):
+        bad("invalid package caused a draft write")
+
+gh = GitHub()
+tmp = tempfile.mkdtemp()
+directory = stage(tmp)
+(directory / "SHA256SUMS").write_text("stale manifest\n", encoding="ascii")
+case("rejects stale SHA256SUMS", ATTACH, 1, "archive verification failed",
+     gh, tmp, staged=False)
+if gh.releases:
+    bad("stale manifest created a draft")
+
+
+class ChangedAfterVerification(GitHub):
+    def __call__(self, request, timeout=None):
+        if request.method == "POST" and request.full_url.endswith("/releases"):
+            archive = directory / next(iter(FILES))
+            archive.write_bytes(archive.read_bytes() + b"changed")
+        return super().__call__(request, timeout)
+
+
+gh = ChangedAfterVerification()
+tmp = tempfile.mkdtemp()
+directory = stage(tmp)
+case("rejects changed upload bytes", ATTACH, 1, "changed after archive verification",
+     gh, tmp, staged=False)
+if not gh.releases or names(gh):
+    bad("changed archive bytes were uploaded")
+
 
 for arch, other in (("arm64", "x86_64"), ("x86_64", "arm64")):
     name = "nova-oracle-%s-macos-%s.tar.gz" % (VER, arch)

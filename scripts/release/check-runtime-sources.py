@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Compare runtime C sources and headers shipped in Oracle preview archives."""
+"""Compare runtime C sources and headers shipped in Oracle archives."""
 from pathlib import Path
 import sys
 
