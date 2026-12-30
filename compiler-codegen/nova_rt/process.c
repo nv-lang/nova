@@ -962,6 +962,55 @@ static wchar_t* _pc_group_exe(const wchar_t* name, const wchar_t* cwd, const wch
     return NULL;
 }
 
+/* A monotonic counter cannot identify a previous boot. Keep the optional
+ * native API out of the import table. Unknown layouts fail closed. */
+nova_int nova_proc_boot_id_v1(uint8_t *dst, nova_int size) {
+    typedef LONG (WINAPI *query_fn)(ULONG, PVOID, ULONG, PULONG);
+    HMODULE lib = GetModuleHandleW(L"ntdll.dll");
+    query_fn query = lib ? (query_fn)GetProcAddress(lib, "NtQuerySystemInformation") : NULL;
+    struct { GUID id; ULONG firmware; ULONG pad; ULONGLONG flags; } info = {0};
+    ULONG written = 0;
+    GUID zero = {0};
+    if (!query || !dst || size != sizeof(GUID)) return 0;
+    /* SystemBootEnvironmentInformation, Windows 10+. */
+    if (query(90, &info, sizeof(info), &written) != 0 ||
+        written != sizeof(info) || !memcmp(&info.id, &zero, sizeof(GUID))) return 0;
+    memcpy(dst, &info.id, sizeof(GUID));
+    return sizeof(GUID);
+}
+
+/* The observer owns its payload job independently of the dispatcher.
+ * UV_PROCESS_DETACHED excludes the libuv dispatcher job. It does not
+ * request breakaway from an administrative job enclosing the executor. */
+static void _observer_spawn_closed(uv_handle_t *handle) { free(handle); }
+
+nova_int nova_proc_observe_v1(const uint8_t *exe, const uint8_t *config,
+                              const uint8_t *key) {
+    uv_process_t *child = calloc(1, sizeof(*child));
+    if (!child) return UV_ENOMEM;
+    char *args[] = {(char *)exe, "observe-job", (char *)config, (char *)key, NULL};
+    uv_stdio_container_t io[3] = {0};
+    uv_process_options_t opts = {0};
+    opts.file = (const char *)exe;
+    opts.args = args;
+    opts.stdio = io;
+    opts.stdio_count = 3;
+    opts.flags = UV_PROCESS_DETACHED | UV_PROCESS_WINDOWS_HIDE;
+    uv_loop_t *loop = nova_current_loop();
+    PROC_SPAWN_SHARED_BEGIN();
+    int rc = uv_spawn(loop, child, &opts);
+    PROC_SPAWN_SHARED_END();
+    uv_close((uv_handle_t *)child, _observer_spawn_closed);
+    return rc;
+}
+
+/* D492 internal link contract for consumers requiring atomic group launch.
+ * This is the attribute actually used by the launcher, not an SDK version.
+ * The operating system can still refuse the attribute at launch time. */
+nova_int nova_proc_group_job_list_v1(void) {
+    return (nova_int)PROC_THREAD_ATTRIBUTE_JOB_LIST;
+}
+
 static int _pc_group_start(NovaProcChild* c, uv_stdio_container_t* io,
                            const uint8_t* program, nova_int program_len,
                            const uint8_t* argv_blob, nova_int argv_blob_len, nova_int argc,
@@ -1006,7 +1055,7 @@ static int _pc_group_start(NovaProcChild* c, uv_stdio_container_t* io,
     if (!ready ||
         !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                                    streams, sizeof streams, NULL, NULL) ||
-        !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+        !UpdateProcThreadAttribute(si.lpAttributeList, 0, (DWORD_PTR)nova_proc_group_job_list_v1(),
                                    &c->job, sizeof c->job, NULL, NULL)) goto fail;
     if (!CreateProcessW(app, line, NULL, NULL, TRUE, flags, env, dir, &si.StartupInfo, &pi)) goto fail;
     if (!IsProcessInJob(pi.hProcess, c->job, &member)) goto fail;
