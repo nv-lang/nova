@@ -18,6 +18,8 @@ fn main() Io -> () {
     assert(present() != None)
     assert(None != present())
     assert(absent() == None)
+    assert(None == absent())
+    // nova:allow W_REDUNDANT_PAREN -- exercise is_equality_none through a Paren node (D363).
     assert((None) == absent())
     assert(absent() == absent())
     assert(number() == Some(42))
