@@ -11,13 +11,13 @@ fn empty() -> Option[str] => None
 
 fn credentials(authority str) -> (Option[str], Option[str]) {
     ro (part, host) = match authority.find("@") {
-        Some(i) => (Some(authority[0..i]), authority[i + 1..authority.byte_len()])
+        Some(i) => (Some(authority[..i]), authority[i + 1..])
         None => (empty(), authority)
     }
     ro (user, password) = match part {
         None => (empty(), empty())
         Some(ui) => match ui.find(":") {
-            Some(i) => (Some(ui[0..i]), Some(ui[i + 1..ui.byte_len()]))
+            Some(i) => (Some(ui[..i]), Some(ui[i + 1..]))
             None => (Some(ui), empty())
         }
     }

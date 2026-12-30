@@ -1,3 +1,4 @@
+// no-marker: d289_match_binding_shadows_module.nv imports side_fallback to bring ui into the compilation unit transitively.
 module d289_match_binding_support.side
 
 import ./ui
