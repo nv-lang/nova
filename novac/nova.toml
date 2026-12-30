@@ -612,7 +612,7 @@
 # Cross-references between D63, D493, D184, D326 and D480.
 # D355 section 3 identifies blanket specializations by the selected declaration.
 #   spec-queue: 402
-#   oracle-pin: 61998693d510840131757d084e012c1c06df45ef
+#   oracle-pin: 1c971c89035d22c6adbd50b7184e149a2cc864f4
 #   stage: E2
 # stage is the CURRENT stage of plan 274 (E1, E2, E2b1, E2b2, E2b3, E3, E4, E5,
 # E6). It anchors self-expiring records: a temporary edge in the architecture's
