@@ -1,0 +1,56 @@
+// EXPECT_STDOUT shared handler restored
+module standalone.d87_reinstall_payload
+
+type Payload value { code int, text str }
+type Stop effect { fn stop(code int) -> never }
+type Meter effect { fn read() -> int }
+
+fn make_handler() -> Effect[Stop, Payload] {
+    ro h = effect Stop {
+        stop(code int) -> never => interrupt Payload { code, text: "original" }
+    }
+    h
+}
+
+fn main() Io -> () {
+    ro h = make_handler()
+    ro outer = with Stop = h {
+        ro inner = with Stop = h { Stop.stop(7) }
+        assert(inner.code == 7 && inner.text == "original")
+        with Meter = || 42 {
+            assert(Meter.read() == 42)
+            Stop.stop(9)
+        }
+    }
+    assert(outer.code == 9 && outer.text == "original")
+    ro after_interrupt = after_nested_call(h, true)
+    assert(after_interrupt.code == 12 && after_interrupt.text == "restored")
+    ro after_return = after_nested_call(h, false)
+    assert(after_return.code == 12 && after_return.text == "restored")
+    println("shared handler restored")
+}
+
+type Driver effect { fn run() -> never }
+
+fn make_driver(h Effect[Stop, Payload], recover bool) -> Effect[Driver, Payload] {
+    effect Driver {
+        run() -> never {
+            if recover {
+                ro caught = with Stop = h { Stop.stop(11) }
+                assert(caught.code == 11 && caught.text == "original")
+            }
+            // The unrelated live frame distinguishes its owner from Driver's.
+            with Meter = || 42 {
+                if !recover {
+                    assert(Meter.read() == 42)
+                }
+                interrupt Payload { code: 12, text: "restored" }
+            }
+            panic("interrupt resumed the unrelated with")
+        }
+    }
+}
+
+fn after_nested_call(h Effect[Stop, Payload], recover bool) -> Payload {
+    with Driver = make_driver(h, recover) { Driver.run() }
+}

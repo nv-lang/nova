@@ -14070,10 +14070,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     /// A divergent `with` body supplies no value for the result slot. Use
     /// the interrupt type published by the checker for this expression.
-    fn checked_with_interrupt_type(&self, id: ExprId, body: &Block) -> Option<String> {
-        if !crate::types::with_body_exits(body) {
-            return None;
-        }
+    fn checked_with_interrupt_type(&self, id: ExprId) -> Option<String> {
         self.resolved_types.get(&id).and_then(|ty| self.resolved_type_to_c(ty).ok())
     }
 
@@ -14369,7 +14366,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // handler interrupt-VAL type — это semantically тип W (D61 §10).
         // Probe handler-лямбды на interrupt VAL — fallback тип W (D61 §10)
         // когда trailing отсутствует ИЛИ divergent (см. ниже).
-        let checked_interrupt_type = self.checked_with_interrupt_type(id, body);
+        let checked_interrupt_type = self.checked_with_interrupt_type(id);
         let trail_ty = checked_interrupt_type.clone().unwrap_or_else(|| match &body.trailing {
             // A divergent trailing (`throw` / `interrupt` / panic) infers as
             // `Nova_never*` — which is NOT a real C type. The with-block's value
@@ -68654,7 +68651,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Inline handler-лямбда (D31) — body содержит `interrupt VAL` —
                 // ищем рекурсивно.
                 ExprKind::With { bindings, body } => {
-                    if let Some(ty) = self.checked_with_interrupt_type(expr.id, body) {
+                    if let Some(ty) = self.checked_with_interrupt_type(expr.id) {
                         return ty;
                     }
                     if let Some(trailing) = &body.trailing {

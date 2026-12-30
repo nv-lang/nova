@@ -17536,7 +17536,9 @@ impl<'a> TypeCheckCtx<'a> {
                 if bindings.iter().any(Self::bare_fail_header) {
                     self.bind_bare_header(errors);
                 }
-                let body_diverges = with_body_exits(body);
+                let body_diverges = body_type.as_ref().is_some_and(|ty| {
+                    type_ref_is_never(&self.spell_through_aliases(ty))
+                });
                 let result = self.check_with_result(bindings, body_type, scope, errors);
                 if let Some(result) = result.filter(|_| e.id.is_set()) {
                     // The emitter needs the checker-selected interrupt slot
@@ -54573,7 +54575,7 @@ enum ExitProof { Any, Return, WithBody }
 /// The ordinary path of a `with` cannot supply a value. A throw caught
 /// here lands in the fail/interrupt frame, outside the ordinary path.
 /// In particular, a nested `with` can recover and a call can return.
-pub(crate) fn with_body_exits(body: &Block) -> bool {
+fn with_body_exits(body: &Block) -> bool {
     block_exits(body, ExitProof::WithBody)
 }
 
