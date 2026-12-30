@@ -60,6 +60,18 @@ for log in "$T/no-such-file.log" "$T/empty.log"; do
     fi
 done
 printf 'linked b2\n' > "$T/b2.log"
+export CARINA_BOOTSTRAP_DIR="$T"
+for state in absent empty warning; do
+    case "$state" in
+        empty) : > "$T/prototypes.log" ;;
+        warning) printf 'C2.c:3:7: warning: incompatible pointer types\n' > "$T/prototypes.log" ;;
+    esac
+    if CARINA_BUILD_LOG="$T/b2.log" sh "$G" "$T/tree" >/dev/null 2>&1; then
+        echo "  FAIL: accepted prototype log ($state)" >&2
+        fails=$((fails+1))
+    fi
+done
+printf '[check prototypes C2.c]\n' > "$T/prototypes.log"
 if ! CARINA_BUILD_LOG="$T/b2.log" sh "$G" "$T/tree" >/dev/null 2>&1; then
     echo "  FAIL: did not use independent bootstrap log" >&2
     fails=$((fails+1))

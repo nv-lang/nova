@@ -28,14 +28,21 @@ ROOT="$(cd "$ROOT" 2>/dev/null && pwd || printf '%s' "$ROOT")"
 LOG="${2:-${CARINA_BUILD_LOG:-$ROOT/target/novac-build.log}}"
 NAME=check-novac-build-clean
 
-if [ ! -s "$LOG" ] || [ ! -r "$LOG" ]; then
-    echo "$NAME: FAIL — missing or empty Carina build log: $LOG" >&2
-    exit 1
+if [ "$#" -ge 2 ]; then
+    set -- "$LOG"
+else
+    set -- "$LOG" "${CARINA_BOOTSTRAP_DIR:?missing bootstrap directory}/prototypes.log"
 fi
-if [ -d "$ROOT/novac/src" ] && [ -n "$(find "$ROOT/novac/src" -name '*.nv' -newer "$LOG" -print -quit)" ]; then
-    echo "$NAME: FAIL — stale Carina build log: $LOG" >&2
-    exit 1
-fi
+for evidence do
+    if [ ! -s "$evidence" ] || [ ! -r "$evidence" ]; then
+        echo "$NAME: FAIL — missing or empty Carina build log: $evidence" >&2
+        exit 1
+    fi
+    if [ -d "$ROOT/novac/src" ] && [ -n "$(find "$ROOT/novac/src" -name '*.nv' -newer "$evidence" -print -quit)" ]; then
+        echo "$NAME: FAIL — stale Carina build log: $evidence" >&2
+        exit 1
+    fi
+done
 
 # Предупреждение НАШЕ, если оно не указывает в чужую землю. Прежний фильтр
 # отбрасывал строки со словами novac/target и nova-cli/target — то есть по
@@ -44,12 +51,13 @@ fi
 # vcpkg и любые target/: предупреждения оттуда не наш красный. Всё
 # остальное, включая строки без пути (оракул печатает span без файла), —
 # наше, потому что собираем мы novac.
-W="${TMPDIR:-/tmp}/novac-build-clean.$$"
-grep -i "warning" "$LOG" \
-    | grep -vE "(^|[^a-z])(std/|nova-cli/|compiler-codegen/|vcpkg|nova_tests/|[A-Za-z0-9_.-]*target/)" \
-    > "$W" 2>/dev/null
-n=$(grep -c . "$W" 2>/dev/null)
-[ -n "$n" ] || n=0
+W=$(mktemp "${TMPDIR:-/tmp}/novac-build-clean.XXXXXXXX") || exit 1
+trap 'rm -f "$W"' 0
+awk '
+    FILENAME == ARGV[2] && tolower($0) ~ /warning:/ { print; next }
+    FILENAME == ARGV[1] && tolower($0) ~ /warning/ && $0 !~ /(^|[^a-z])(std\/|nova-cli\/|compiler-codegen\/|vcpkg|nova_tests\/|[A-Za-z0-9_.-]*target\/)/ { print }
+' "$@" > "$W" || exit 1
+n=$(wc -l < "$W") || exit 1
 
 if [ "$n" -gt 0 ]; then
     echo "$NAME: FAIL — сборка novac печатает $n предупреждени(й) (П30):" >&2
@@ -57,9 +65,7 @@ if [ "$n" -gt 0 ]; then
     echo "  Предупреждение, на котором никто не краснеет, — правило, которого нет." >&2
     echo "  Почини причину; если предупреждение чужое и неустранимое — оно" >&2
     echo "  подавляется маркером [LEGACY-#NNN] со сроком, а не привычкой." >&2
-    rm -f "$W"
     exit 1
 fi
-rm -f "$W"
 echo "$NAME ok: предупреждений сборки novac: 0 (лог $(basename "$LOG"))"
 exit 0
