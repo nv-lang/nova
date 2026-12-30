@@ -1,0 +1,39 @@
+// EXPECT_STDOUT a b 0 2
+//
+// The side module brings ui into the compilation unit. The checker may
+// lack receiver types after tuple destructuring and in a multi-field
+// variant, but both patterns still introduce local bindings.
+module standalone.d289_match_binding_shadows_module
+
+import ./d289_match_binding_support.side.{side_fallback}
+
+fn empty() -> Option[str] => None
+
+fn credentials(authority str) -> (Option[str], Option[str]) {
+    ro (part, host) = match authority.find("@") {
+        Some(i) => (Some(authority[..i]), authority[i + 1..])
+        None => (empty(), authority)
+    }
+    ro (user, password) = match part {
+        None => (empty(), empty())
+        Some(ui) => match ui.find(":") {
+            Some(i) => (Some(ui[..i]), Some(ui[i + 1..]))
+            None => (Some(ui), empty())
+        }
+    }
+    (user, password)
+}
+
+fn main() Io -> () {
+    ro (user, password) = credentials("a:b@host")
+    println("${user ?? ""} ${password ?? ""} ${side_fallback()} ${length(Item.Pair("xy", 1))}")
+}
+
+type Item enum
+    | Pair(str, int)
+    | Empty
+
+fn length(item Item) -> int => match item {
+    Pair(ui, _) => ui.to_ascii_upper().byte_len()
+    Empty => side_fallback()
+}

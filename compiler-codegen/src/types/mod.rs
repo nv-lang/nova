@@ -23513,6 +23513,7 @@ impl<'a> TypeCheckCtx<'a> {
                 // receiver, not a module.
                 let ExprKind::Ident(prefix) = &obj.kind else { return None };
                 if scope.contains_key(prefix)
+                    || scope.contains_key(&local_shadow_key(prefix))
                     || !self.imported_modules.contains(prefix)
                     || is_intrinsic_namespace(prefix)
                 {
@@ -24491,9 +24492,9 @@ impl<'a> TypeCheckCtx<'a> {
                 );
                 self.check_receiver_method_exists(obj, name, scope, func.span, errors);
                 let ExprKind::Ident(prefix) = &obj.kind else { return; };
-                // Локальная переменная перекрывает имя → это instance-
-                // метод на значении, не module-call.
-                if scope.contains_key(prefix) {
+                // Lexical bindings shadow module names even when inference
+                // has only recorded a shadow key for the receiver.
+                if scope.contains_key(prefix) || scope.contains_key(&local_shadow_key(prefix)) {
                     return;
                 }
                 // Не импортированный модуль → instance-метод (codegen).

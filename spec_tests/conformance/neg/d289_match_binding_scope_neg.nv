@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E7401
+module neg.d289_match_binding_scope_neg
+
+import spec_tests.conformance.plan70_1.helper_mod as ui
+
+fn pick(value Option[str]) -> int => match value {
+    Some(ui) => ui.byte_len()
+    None => ui.d289_missing_member() // nova:expect E7401
+}
+
+fn main() Io -> () => println(pick(None).to_str())

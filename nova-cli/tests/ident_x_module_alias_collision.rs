@@ -200,3 +200,21 @@ fn nova_build_control_non_x_module_name_always_works() {
         combined
     );
 }
+
+#[test]
+fn nova_build_preserves_untyped_match_bindings_that_shadow_module_names() {
+    let repo = repo_root();
+    let dir = unique("match_binding");
+    fs::create_dir(&dir).expect("create output directory");
+    let fixture = repo.join("spec_tests/conformance/standalone/d289_match_binding_shadows_module.nv");
+    let out = Command::new(env!("CARGO_BIN_EXE_nova"))
+        .arg("build")
+        .arg(fixture)
+        .arg("-o")
+        .arg(dir.join(if cfg!(windows) { "fixture.exe" } else { "fixture" }))
+        .current_dir(&repo)
+        .output();
+    fs::remove_dir_all(&dir).ok();
+    let out = out.expect("run nova build");
+    assert!(out.status.success(), "{}", combined_output(&out));
+}

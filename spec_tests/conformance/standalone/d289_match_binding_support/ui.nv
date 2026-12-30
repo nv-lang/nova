@@ -1,0 +1,4 @@
+// no-marker: side.nv imports this namespace to create the module-name collision in d289_match_binding_shadows_module.nv.
+module d289_match_binding_support.ui
+
+export fn fallback() -> int => 0
