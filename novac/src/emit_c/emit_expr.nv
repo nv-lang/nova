@@ -867,7 +867,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         // decision: recorded for an operator that dispatches,
         // absent where a primitive C form comes out.
         ro opt_eq = if is_equality_bin(op) {
-            option_eq_symbol(@ctx, @out.type_of(kids[0].id_of()))
+            option_eq_symbol(@ctx, @out.type_of(kids[0].id_of())) ?? ""
         } else { "" }
         if opt_eq != "" {
             @body.append("((nova_int)(")

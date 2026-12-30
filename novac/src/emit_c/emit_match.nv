@@ -62,13 +62,13 @@ fn Emitter mut @emit_pattern_test(pattern Pattern, scr Local) -> () {
         Lit(n) => {
             if leaf_kind(n) == TokenKind.StrLit || leaf_kind(n) == TokenKind.CharLit {
                 @emit_text_lit_test(n, scr)
-            } else {
+            } else if is_bool_literal(leaf_text(n)) {
                 @body.append("${@lo.ir.decl_of(scr).name} == ")
-                if is_bool_literal(leaf_text(n)) {
-                    @body.append(bool_c_literal(is_true_literal(leaf_text(n))))
-                } else {
-                    @body.append("${int_literal_c_text(leaf_text(n))}LL")
-                }
+                @body.append(bool_c_literal(is_true_literal(leaf_text(n))))
+            } else if leaf_kind(n) == TokenKind.IntLit {
+                @body.append("${@lo.ir.decl_of(scr).name} == ${int_literal_c_text(leaf_text(n))}LL")
+            } else {
+                ice_at("novac/src/emit_c/emit_match.nv:71", "emit_c: unsupported literal pattern")
             }
         }
         Variant(vm) => {

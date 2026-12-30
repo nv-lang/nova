@@ -875,6 +875,8 @@ fn Lowerer mut @lower_value_source(e Node, ty TyId) -> Option[Local] {
         ro bounds = branch_children(kids[2])
         if is_ty(@out.type_if_known(bounds[0].id_of())) {
             @place_operand_once(bounds[0])
+        } else {
+            // An omitted lower bound has no expression to evaluate.
         }
         ro result = @ir.temp(ty)
         @ir.place(e, result)

@@ -335,7 +335,7 @@ fn Checker mut @report_if_operator_needs_protocol(kids []Node) -> bool {
     match op {
         Add | Sub | Mul | Div | Modulo => { if numeric || same_nt { return false } }
         Less | LessEq | Greater | GreaterEq => { if numeric || same_nt || @is_str_pair(kids) { return false } }
-        Equal | NotEqual => { if same_prim || same_nt || tag_eq || vec_eq || (lt == rt && option_eq_symbol(@ctx, lt) != "") { return false } }
+        Equal | NotEqual => { if same_prim || same_nt || tag_eq || vec_eq || (lt == rt && option_eq_symbol(@ctx, lt).is_some()) { return false } }
         AndAlso | OrElse => { if bools { return false } }
         BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => { if ints { return false } }
         Range => { if numeric { return false } }
