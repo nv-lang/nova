@@ -101,7 +101,11 @@ def read_exceptions(path, c1_hash, today):
             r"221\.1-bug-sweep\.md#L[1-9][0-9]*", entry["registry"]
         ):
             raise ValueError("registry must identify a pinned Nova registry line")
+        if entry["owner"] != "Carina team":
+            raise ValueError("C1 exception owner must be Carina team")
         expiry = date.fromisoformat(entry["expires"])
+        if expiry > date(2027, 2, 1):
+            raise ValueError("C1 exception exceeds the approved January 2027 window")
         if expiry.isoformat() != entry["expires"] or expiry <= today:
             raise ValueError(f"expired or invalid exception date: {entry['expires']}")
         key = (entry["log"], entry["line"], entry["column"], entry["message"])

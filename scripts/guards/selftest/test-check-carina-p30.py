@@ -77,7 +77,7 @@ class TestP30(unittest.TestCase):
             "column": 5,
             "message": MESSAGE,
             "reason": "Synthetic inherited emission",
-            "owner": "Test owner",
+            "owner": "Carina team",
             "registry": "https://github.com/nv-lang/nova/blob/" + "a" * 40 + "/docs/plans/221.1-bug-sweep.md#L123",
             "expires": "2026-12-31",
             **changes,
@@ -115,6 +115,17 @@ class TestP30(unittest.TestCase):
         result = "\n".join(self.check(approved=True))
         self.assertIn("unapproved", result)
         self.assertIn("stale", result)
+
+    def test_approved_c1_window(self):
+        self.warning("p30-C1.c.log")
+        self.exceptions(self.entry(expires="2027-02-01"))
+        self.assertEqual(P30.check(self.root, self.root, self.policy, date(2027, 1, 31)), [])
+        with self.assertRaisesRegex(ValueError, "expired"):
+            P30.check(self.root, self.root, self.policy, date(2027, 2, 1))
+        for change in ({"expires": "2027-02-02"}, {"owner": "Other team"}):
+            self.exceptions(self.entry(**change))
+            with self.assertRaises(ValueError):
+                self.check(approved=True)
 
     def test_expired_and_invalid_metadata(self):
         for changes in ({"expires": TODAY.isoformat()}, {"reason": ""}, {"owner": " "},
