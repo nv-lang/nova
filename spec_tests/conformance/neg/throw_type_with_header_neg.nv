@@ -30,12 +30,12 @@ fn by_typed_lambda() -> int {
     with Fail[str] = fn(e str) -> never { interrupt 0 } { throw 7; 0 }
 }
 
-fn for_neither(h Effect[Fail[str]]) Fail[int] -> int {
+fn for_neither(h Effect[Fail[str], int]) Fail[int] -> int {
     // nova:expect E_THROW_TYPE_MISMATCH -- for neither the header's `str` nor the row's `int`: the row's refusal
     with Fail[str] = h { throw true; 0 }
 }
 
-fn after_inner_block(h Effect[Fail[str]]) -> int {
+fn after_inner_block(h Effect[Fail[str], int]) -> int {
     with Fail[str] = h {
         ro inner = with Fail[int] = |e| { interrupt e } { throw 5; 0 }
         if inner > 0 {
@@ -46,7 +46,7 @@ fn after_inner_block(h Effect[Fail[str]]) -> int {
     }
 }
 
-fn other_record(h Effect[Fail[ThrownKind]]) -> ThrownKind {
+fn other_record(h Effect[Fail[ThrownKind], ThrownKind]) -> ThrownKind {
     // nova:expect E_THROW_TYPE_MISMATCH -- the header names `ThrownKind`, an `OtherKind` is thrown
     with Fail[ThrownKind] = h { throw OtherKind { at: 1 }; ThrownKind { code: 1 } }
 }

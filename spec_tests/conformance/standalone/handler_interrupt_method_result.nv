@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT derived 71 / derived 71
+// D87: method results supply the interrupt type directly and through a local.
+module standalone.handler_interrupt_method_result
+
+type IrtProbe value { code int, text str }
+fn IrtProbe @derive_code() -> int => @code + 1
+fn IrtProbe @derive_text() -> str => @text
+fn main() Io {
+    ro text_handler = effect Fail[IrtProbe] { fail(e) -> never { interrupt e.derive_text() } }
+    ro code_handler = effect Fail[IrtProbe] { fail(e) -> never { interrupt e.derive_code() } }
+    ro indirect = effect Fail[IrtProbe] { fail(e) -> never {
+        ro code = e.derive_code()
+        interrupt code
+    } }
+    ro p = IrtProbe { code: 70, text: "derived" }
+    ro word = with Fail[IrtProbe] = text_handler { throw p }
+    ro code = with Fail[IrtProbe] = code_handler { throw p }
+    ro other = with Fail[IrtProbe] = indirect { throw p }
+    println("${word} ${code} / derived ${other}")
+}
