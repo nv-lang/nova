@@ -1,3 +1,4 @@
+// no-marker: Imported by oracle_tuple_scope.nv, which checks this peer's vector and loop results in stdout.
 module oracle_tuple_scope.tuple_scope_left
 
 export fn vector_field() -> str {
