@@ -55,6 +55,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           path: tagged
+          submodules: recursive
           persist-credentials: false
 
       - name: Wait for all packaging runs of this commit

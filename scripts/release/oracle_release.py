@@ -22,12 +22,11 @@
 #      nova-oracle-<ver>-linux-x86_64.tar.gz,
 #      nova-oracle-<ver>-windows-x86_64.zip,
 #      nova-oracle-<ver>-macos-{arm64,x86_64}.tar.gz, nova-oracle-<ver>-src.tar.gz;
-#   2. find the draft release of the tag, or create one (draft, prerelease);
+#   2. check the archives against the tagged checkout using the preview checker;
+#      find the draft release of the tag, or create one (draft, prerelease);
 #   3. upload the five archives, replacing assets of the same names;
-#   4. SHA256SUMS from the bytes that were uploaded: the hash of each local
-#      file, checked against what GitHub reports for the uploaded asset (its
-#      digest, or at least its size). A mismatch stops the chain -- the sums
-#      are computed from what is on the server, never from what was expected;
+#   4. compare the upload bytes with the verified SHA256SUMS and check what
+#      GitHub reports for the uploaded asset (digest when available and size);
 #   5. upload SHA256SUMS, replacing the old one;
 #   6. the guard with --draft on this real draft: red -- exit 1, the draft
 #      stays for inspection, nothing is published. "No verdict" (2) stops the
@@ -425,24 +424,21 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
     if missing:
         raise Stopped("archive(s) missing or empty, no draft is touched: %s" % ", ".join(missing))
 
-    # Bind each shasum record to its exact filename before touching a draft.
-    hashes = {path: sha256(path) for path in files}
-    macos_hashes = set()
-    for path, digest in hashes.items():
-        if "-macos-" not in path.name:
-            continue
-        checksum = path.with_name(path.name + ".sha256")
-        expected = ("%s  %s\n" % (digest, path.name)).encode("ascii")
-        if not checksum.is_file() or checksum.read_bytes() != expected:
-            raise Stopped("missing or invalid macOS checksum: %s" % checksum.name)
-        if digest in macos_hashes:
-            raise Stopped("identical macOS archives for different architectures")
-        macos_hashes.add(digest)
-
     verify_source(repo, tag, source_sha, repo_root)
     title, body = notes_for(tag, source_sha, repo_root, repo)
     review = check_pages(repo_root, tag, source_sha)
     check_live_pages(repo, review, False)
+
+    hashes = {path: sha256(path) for path in files}
+    sums = "".join("%s  %s\n" % (digest, path.name) for path, digest in hashes.items()).encode("ascii")
+    checker = pathlib.Path(__file__).resolve().with_name("check-oracle-packages.sh")
+    check = subprocess.run(["bash", str(checker), str(directory.resolve())],
+                           cwd=repo_root, capture_output=True, text=True)
+    if check.returncode:
+        raise Stopped("archive verification failed:\n" + check.stdout + check.stderr)
+    print(check.stdout, end="")
+    if (directory / SUMS).read_bytes() != sums:
+        raise Stopped("verified SHA256SUMS differs from the archives selected for upload")
 
     release = draft_of(tag)
     created = release is None
@@ -465,12 +461,14 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
     release["assets"] = [a for a in (release.get("assets") or [])
                          if a.get("name") not in [p.name for p in files] + [SUMS]]
 
-    sums = []
     for path in files:
         local = hashes[path]
-        size = path.stat().st_size
+        payload = path.read_bytes()
+        if hashlib.sha256(payload).hexdigest() != local:
+            raise Stopped("%s changed after archive verification" % path.name)
+        size = len(payload)
         asset = api("POST", release["upload_url"].split("{")[0] + "?name=" + path.name,
-                    raw=path.read_bytes())
+                    raw=payload)
         reported = (asset.get("digest") or "").removeprefix("sha256:").lower()
         if reported and reported != local:
             raise Stopped("%s: uploaded bytes hash to %s, the local file to %s -- the chain "
@@ -478,10 +476,7 @@ def attach(repo, tag, source_sha, directory, publish, repo_root):
         if asset.get("size") not in (None, size):
             raise Stopped("%s: GitHub holds %s bytes, the local file has %s"
                           % (path.name, asset.get("size"), size))
-        sums.append("%s  %s\n" % (local, path.name))
-    sums_path = directory / SUMS
-    sums_path.write_text("".join(sums), encoding="utf-8", newline="\n")
-    api("POST", release["upload_url"].split("{")[0] + "?name=" + SUMS, raw=sums_path.read_bytes())
+    api("POST", release["upload_url"].split("{")[0] + "?name=" + SUMS, raw=sums)
     release["assets"] = release["assets"] + [{"name": p.name} for p in files] + [{"name": SUMS}]
     print("%s: draft carries %s and %s" % (NAME, ", ".join(p.name for p in files), SUMS))
 
