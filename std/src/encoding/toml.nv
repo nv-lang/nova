@@ -324,7 +324,7 @@ fn TomlParser mut @parse_basic_string() Fail[ParseTomlError] -> str {
         }
     }
     ro s = buf.into_str()
-    if err != None { throw err.unwrap() }
+    if Some(e) = err { throw e }
     s
 }
 

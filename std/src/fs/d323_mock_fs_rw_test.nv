@@ -13,7 +13,13 @@ test "mock_fs: write -> read -> metadata -> remove round-trip" {
     with Fs = mock_fs(fs) {
         match write(p, "hi bytes") { Ok(()) => assert(true), Err(_) => assert(false) }
         match read(p) { Ok(b) => assert(b.len() == 8), Err(_) => assert(false) }
-        match read(p, buffer_size: 3) { Ok(b) => assert(b.to_str().unwrap() == "hi bytes"), Err(_) => assert(false) }
+        match read(p, buffer_size: 3) {
+            Ok(b) => match b.to_str() {
+                Ok(s) => assert(s == "hi bytes")
+                Err(e) => assert(false, "invalid UTF-8 at byte ${e.byte_offset}")
+            }
+            Err(e) => assert(false, e.to_str())
+        }
         match read(p, buffer_size: 0) {
             Ok(_) => assert(false)
             Err(e) => match e.kind { ErrorKind.InvalidInput => assert(true), _ => assert(false) }
