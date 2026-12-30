@@ -140,13 +140,13 @@ impl super::CEmitter {
         }
 
         if legacy_type_argument(ok, true) && legacy_type_argument(err, true) {
-            let error = Self::sanitize_for_novaopt(err);
-            if error_start(&error)
-                && !error
+            let error_type = Self::sanitize_for_novaopt(err);
+            if error_start(&error_type)
+                && !error_type
                     .match_indices('_')
-                    .any(|(i, _)| error_start(&error[i + 1..]))
+                    .any(|(i, _)| error_start(&error_type[i + 1..]))
             {
-                return format!("{}_{error}", Self::sanitize_for_novaopt(ok));
+                return format!("{}_{error_type}", Self::sanitize_for_novaopt(ok));
             }
         }
         Self::frame_type_arguments([ok, err])
