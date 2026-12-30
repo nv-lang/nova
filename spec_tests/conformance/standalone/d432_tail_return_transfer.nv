@@ -95,9 +95,12 @@ fn pass_or_throw(consume t D432Tr, throw_it bool) Fail -> D432Tr {
 }
 
 fn thrown_before_tail(hits AtomicIntCell) -> () {
-    with Fail = effect Fail { fail(_msg) -> never { interrupt () } } {
-        pass_or_throw(D432Tr { hits }, true)
+    ro caught = with Fail = effect Fail { fail(_msg) -> never { interrupt true } } {
+        consume returned = pass_or_throw(D432Tr { hits }, true)
+        returned.close()
+        false
     }
+    assert(caught)
     cell(hits, "thrown before the tail")
     with Fail = effect Fail { fail(_msg) -> never { interrupt () } } {
         consume b = pass_or_throw(D432Tr { hits }, false)

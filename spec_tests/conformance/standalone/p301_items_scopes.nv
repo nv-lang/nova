@@ -22,10 +22,11 @@ fn collect() Io -> Batch {
         println(1)
         87
     }
-    with Fail[MyErr] = |_e| { interrupt () } {
+    ro result = with Fail[MyErr] = |_e| { interrupt (-1) } {
         println(3)
         88
     }
+    assert(result == 88)
     ro s = "4"
     unsafe {
         ro digit = s.ptr().read_at(0)

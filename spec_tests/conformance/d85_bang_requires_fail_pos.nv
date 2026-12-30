@@ -64,15 +64,17 @@ test "d85 №113: private fn `!!` без Fail — D28 auto-inference (exempt)" {
 }
 
 test "d85 №113: exported fn с явным Fail[E] — Result `!!` легален" {
-    with Fail[ParseErr] = |_| interrupt (-1) {
-        assert(ok_result_with_fail("x") == 1)
+    ro result = with Fail[ParseErr] = |_| interrupt (-1) {
+        ok_result_with_fail("x")
     }
+    assert(result == 1)
 }
 
 test "d85 №113: exported fn с явным Fail[RuntimeNoneError] — Option `!!` легален" {
-    with Fail[RuntimeNoneError] = |_| interrupt (-1) {
-        assert(ok_option_with_fail([1, 2]) == 1)
+    ro result = with Fail[RuntimeNoneError] = |_| interrupt (-1) {
+        ok_option_with_fail([1, 2])
     }
+    assert(result == 1)
 }
 
 test "d85 №113: `?? panic` fallback — Fail не требуется" {
@@ -139,21 +141,24 @@ export fn ok_transitive_chain_with_handler(s str) -> int {
 }
 
 test "d85 №428: transitive 3-hop private chain, Fail declared once at boundary" {
-    with Fail[ParseErr] = |_| interrupt (-1) {
-        assert(ok_transitive_chain_declared("x") == 1)
+    ro result = with Fail[ParseErr] = |_| interrupt (-1) {
+        ok_transitive_chain_declared("x")
     }
+    assert(result == 1)
 }
 
 test "d85 №428: transitive chain through a METHOD call, Fail declared" {
-    with Fail[ParseErr] = |_| interrupt (-1) {
-        assert(ok_method_chain_declared("x") == 1)
+    ro result = with Fail[ParseErr] = |_| interrupt (-1) {
+        ok_method_chain_declared("x")
     }
+    assert(result == 1)
 }
 
 test "d85 №428: `!!` inside a synchronously-invoked closure, Fail declared" {
-    with Fail[ParseErr] = |_| interrupt (-1) {
-        assert(ok_closure_bang_declared("x") == 1)
+    ro result = with Fail[ParseErr] = |_| interrupt (-1) {
+        ok_closure_bang_declared("x")
     }
+    assert(result == 1)
 }
 
 test "d85 №428: transitive chain wrapped in ONE outer `with Fail = ...`" {
