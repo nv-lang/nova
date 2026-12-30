@@ -1,0 +1,16 @@
+module viewer_codegen_identity.callback
+
+export type ViewerSlot[E forbid Exclusive] fn(int) E -> int
+
+export fn apply_slot(slot ViewerSlot[()], n int) -> int => slot(n)
+
+export fn make_slot() -> ViewerSlot[()] => fn(n int) -> int { n + 1 }
+
+export type SlotBox[E effects] value { slot Option[ViewerSlot[E]] }
+
+export fn make_box() -> SlotBox[()] => { slot: Some(make_slot()) }
+
+export fn apply_box(box SlotBox[()], n int) -> int => match box.slot {
+    Some(slot) => slot(n)
+    None => 0
+}

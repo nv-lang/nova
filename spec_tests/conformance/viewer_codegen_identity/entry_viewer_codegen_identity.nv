@@ -1,0 +1,12 @@
+// TEST_STRICT_EFFECTS
+// callback.nv and record.nv declare different modules in the same C unit.
+// The callback's shared typedef and Option must retain the callback identity.
+module viewer_codegen_identity.entry_viewer_codegen_identity
+
+import callback.{apply_slot, make_slot, apply_box, make_box}
+import record.{make_record, read_record}
+
+test "Row-erased callable and record with the same name keep separate C types" {
+    assert(apply_slot(make_slot(), read_record(make_record(41))) == 42)
+    assert(apply_box(make_box(), 41) == 42)
+}

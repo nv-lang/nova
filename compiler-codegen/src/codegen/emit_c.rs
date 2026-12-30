@@ -7176,6 +7176,8 @@ impl CEmitter {
                     || heap_record
                     || value_record
                     || plain_newtype;
+                // Row-only callable newtypes emit one shared C typedef.
+                let shared_row_newtype = plain_newtype && Self::decl_is_row_only_fn_type(td);
                 if !td.generics.is_empty()
                     && !matches!(td.kind, TypeDeclKind::Protocol { .. })
                     && td.name != "Option"
@@ -7183,7 +7185,9 @@ impl CEmitter {
                     && !RUNTIME_DEFINED_TYPES.contains(&td.name.as_str())
                 {
                     generic_def_modules.entry(td.name.clone()).or_default().insert(m.to_vec());
-                    return false;
+                    if !shared_row_newtype {
+                        return false;
+                    }
                 }
                 if qualifiable
                     && !RUNTIME_DEFINED_TYPES.contains(&td.name.as_str())
@@ -7231,11 +7235,19 @@ impl CEmitter {
             }
             let generic_only: Vec<(String, BTreeSet<Vec<String>>)> = generic_def_modules
                 .iter()
-                .filter(|(name, gens)| gens.len() >= 2 && !type_def_modules.contains_key(*name))
+                .filter(|(name, gens)| {
+                    // A shared row typedef belongs to both maps, but must
+                    // still participate in collisions between generic templates.
+                    gens.len() >= 2
+                        && type_def_modules.get(*name).is_none_or(|defs| defs.is_subset(gens))
+                })
                 .map(|(name, gens)| (name.clone(), gens.clone()))
                 .collect();
-            for (name, _) in generic_only {
-                self.generic_colliding_names.insert(name.clone());
+            for (name, modules) in generic_only {
+                if let Some(defs) = type_def_modules.get_mut(&name) {
+                    defs.extend(modules);
+                }
+                self.generic_colliding_names.insert(name);
             }
             if !self.generic_colliding_names.is_empty() {
                 self.generic_std_files.extend(module.stdlib_files.keys().copied());
@@ -20445,16 +20457,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Ok(inner_c) = self.type_ref_to_c(inner) {
                         if !inner_c.is_empty() {
                             // Plan 134: inner *() → "void*"; inner *T → "const T*"; etc.
-                            if Self::decl_is_row_only_fn_type(t) {
-                                // A row-parameterized callable newtype is
-                                // referenced by value records emitted early.
-                                self.user_type_fwd_decls.push_str(&format!(
-                                    "typedef {} Nova_{};\n", inner_c, t.name,
-                                ));
+                            let base = if Self::decl_is_row_only_fn_type(t) {
+                                // Value records can reference the shared typedef early.
+                                let base = self.def_type_base(&t.name, t.span.file_id);
+                                let _ = writeln!(self.user_type_fwd_decls, "typedef {inner_c} Nova_{base};");
+                                base
                             } else {
                                 self.line(&format!("typedef {} Nova_{};", inner_c, t.name));
-                            }
-                            self.type_aliases.insert(t.name.clone(), inner_c);
+                                t.name.clone()
+                            };
+                            self.type_aliases.insert(base, inner_c);
                         }
                     }
                 }
