@@ -1,0 +1,45 @@
+// EXPECT_STDOUT slice ok
+module carina_vec_open_slice
+
+type Entry value {
+    code int
+}
+
+type EntryId int
+
+fn receiver(xs []Entry, mut calls []int) -> ro []Entry {
+    calls.push(1)
+    xs
+}
+
+fn start(mut calls []int) -> int {
+    calls.push(2)
+    1
+}
+
+fn main() {
+    ro entries = []Entry.of(Entry { code: 10 }, Entry { code: 20 }, Entry { code: 30 })
+    ro empty = entries[3..]
+    assert(empty.len() == 0)
+    ro closed = entries[1..3]
+    assert(closed.len() == 2)
+    assert(closed[1].code == 30)
+    mut calls = []int.new()
+    ro open = receiver(entries, calls)[start(calls)..]
+    assert(calls.len() == 2)
+    assert(calls[0] == 1)
+    assert(calls[1] == 2)
+    assert(open.len() == 2)
+    assert(open[0].code == 20)
+    assert(open[1].code == 30)
+
+    ro ids = []EntryId.of(EntryId(1), EntryId(2), EntryId(3))
+    ro all = ids[..]
+    assert(all.len() == 3)
+    ro tail = ids[2..]
+    assert(tail.len() == 1)
+    assert(tail[0] == EntryId(3))
+    ro text = "abc"
+    assert(text[1..] == "bc")
+    println("slice ok")
+}

@@ -54,7 +54,11 @@ fn Emitter mut @emit_slice(kids []Node) -> () {
     @body.append(", ")
     if sh.hi_open {
         // Lowering placed the receiver once; both calls read that local.
-        @body.append("${c_method_symbol(@ctx, st, END_INDEX_METHOD)}(")
+        ro shell_end = c_method_symbol(@ctx, st, END_INDEX_METHOD)
+        ro end = if @ctx.interop.has(shell_end) { shell_end } else {
+            vec_op_c(@ctx, st, END_INDEX_METHOD, @out.vec_op_row(END_INDEX_METHOD))
+        }
+        @body.append("${end}(")
         @emit_expr(kids[0])
         @body.append(")")
     } else {
