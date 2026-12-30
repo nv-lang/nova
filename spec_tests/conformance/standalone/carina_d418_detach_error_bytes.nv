@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDERR after NUL
+// EXPECT_EXIT_CODE 0
+module standalone.carina_d418_detach_error_bytes
+
+import std.time.duration
+
+fn raise(message str) Fail[str] -> () { throw message }
+
+fn main() Time Detach -> () {
+    detach {
+        50.to_millis().sleep()
+        ro source = "[a\u{0}after NUL]"
+        raise(source[1..12])
+    }
+}
