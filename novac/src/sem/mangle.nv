@@ -370,12 +370,18 @@ fn c_layout(ctx Ctx, t TyId) -> CLayout {
             // struct name, no pointer -- the same word `value` means on a
             // record, and the shell's own pair typedefs are structs by value.
             TkTuple => { return CLayout { base: c_struct(ctx, t), by_ptr: false } }
-            // A POINTER is its pointee's C type with a star -- `*mut T` is `T*`,
-            // `*T` is `const T*` (the oracle's spelling, read off the shell:
-            // `copy_n_nonoverlapping(const nova_int* src, nova_int* dst, ..)`).
+            // D216: a read-only pointer qualifies its immediate pointee.
+            // If that pointee is itself represented by a C pointer, put
+            // const after its star so the deeper pointee keeps its qualifiers.
             TkPtr => {
-                ro under = c_type(ctx, ctx.tys.arg(t, 0))
-                return CLayout { base: if ctx.tys.ptr_is_mut(t) { under } else { "const ${under}" }, by_ptr: true }
+                ro pointee = c_layout(ctx, ctx.tys.arg(t, 0))
+                ro writable = ctx.tys.ptr_is_mut(t)
+                ro base = if pointee.by_ptr {
+                    if writable { "${pointee.base}*" } else { "${pointee.base}* const" }
+                } else {
+                    if writable { pointee.base } else { "const ${pointee.base}" }
+                }
+                return CLayout { base: base, by_ptr: true }
             }
             // A FUNCTION type is the runtime's closure pointer (the
             // supervised-value wave, D22/D449): `NovaClosBase*` -- INTEROP, the
