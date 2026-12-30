@@ -266,6 +266,9 @@ jobs:
       - name: Interrupted pool diagnostic selftest (no compiler)
         run: python scripts/guards/selftest/test-gate-novac-par-partial.py "$RUNNER_TEMP"
 
+      - name: Check b2 refusal and advisory summary (no compiler)
+        run: python3 scripts/guards/selftest/test-carina-ci-b2.py
+
       - name: Bootstrap and verify Carina b2 from the pinned release seed
         run: bash scripts/tools/ci-carina-bootstrap.sh
       - name: Verify native bootstrap and module runner controls
