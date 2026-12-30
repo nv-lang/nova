@@ -38,7 +38,7 @@ fn main() Io -> () {
     mut word = previous
     word.mark_string("string literal receiver", trace, 0).set_text("дом")
     assert(word == "дом")
-    ((word.mark_string("string call receiver", trace, 1))).set_text(replacement(trace, 2))
+    (word.mark_string("string call receiver", trace, 1)).set_text(replacement(trace, 2))
     assert(word == "машина")
     assert(previous == "кот")
     mut holder = Holder { word: previous }
