@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_REF_ALIAS_OVERLAP
+
+module neg.d326_inout_ro_overlap_neg
+
+fn combine(x int, mut y int) -> int {
+    y += 1
+    x
+}
+
+fn main() Io {
+    mut n = 5
+    combine(n, n)
+}

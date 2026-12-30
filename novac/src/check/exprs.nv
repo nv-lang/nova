@@ -728,10 +728,9 @@ fn Checker mut @type_expr(e Node) -> () {
             }
             Branch { .. } => {}
         }
-    } else if k == NodeKind.MethodCall {
-        @type_method_call(e)
-    } else if k == NodeKind.Call {
-        @type_free_call(e)
+    } else if k == NodeKind.MethodCall || k == NodeKind.Call {
+        if k == NodeKind.MethodCall { @type_method_call(e) } else { @type_free_call(e) }
+        @judge_inout_args(e)
     } else if k == NodeKind.Cast {
         @type_cast(e)
     } else if k == NodeKind.IsTest {
