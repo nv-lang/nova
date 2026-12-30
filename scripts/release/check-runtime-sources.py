@@ -36,4 +36,5 @@ def verify(platform, source, package):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     verify(sys.argv[1], Path("compiler-codegen/nova_rt"), Path(sys.argv[2]))
