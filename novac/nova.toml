@@ -611,7 +611,7 @@
 # Seven further decision commits through 3710d6589, including D89 test timeouts.
 # Cross-references between D63, D493, D184, D326 and D480.
 # D355 section 3 identifies blanket specializations by the selected declaration.
-#   spec-queue: 402
+#   spec-queue: 403
 #   oracle-pin: 7d6bca793effd50e1e6a6b545213f59bbdaa839f
 #   stage: E2
 # stage is the CURRENT stage of plan 274 (E1, E2, E2b1, E2b2, E2b3, E3, E4, E5,

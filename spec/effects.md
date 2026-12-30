@@ -184,11 +184,14 @@ every other handler value before code generation
 Each `with` install keeps its own link fields, so one `Effect[Fail]` value
 shared by two fibers works in both.
 
-A `with Fail` header without a type argument is bound by what names the
-payload: the header's argument, or the first `throw` of the block to reach
-the header; every throw that reaches it carries one type. A handler of another instantiation is rejected
-(`E_HANDLER_EFFECT_MISMATCH`), and one that reads a payload the block's
-`throw` left unnamed with `E_HANDLER_PAYLOAD_UNTYPED`. A failure that comes
+A bare `with Fail` takes its payload type from the first `throw` or `!!`
+in source order that reaches it. For `Option[int]`, `!!` contributes
+`RuntimeNoneError`. For `Result[int, str]`, it contributes `str`.
+Mixing these types under one bare header gives `E_THROW_TYPE_MISMATCH`.
+Handle one case with `match` or install separate handlers.
+ A handler of another instantiation is rejected
+(`E_HANDLER_EFFECT_MISMATCH`), and one that reads a payload neither
+`throw` nor `!!` identified with `E_HANDLER_PAYLOAD_UNTYPED`. A failure that comes
 from a called function is not judged under a bare header
 ([D523, §2a](decisions/04-effects.md#current-d523)).
 The capture rule of D441 is also judged where a handler passed as `Effect[E]` is
