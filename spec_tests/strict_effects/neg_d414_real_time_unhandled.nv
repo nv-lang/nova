@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+// EXPECT_COMPILE_ERROR E_UNDECLARED_TRANSITIVE_EFFECT
+module strict_effects.neg_d414_real_time_unhandled
+
+import std.time.duration.{Time}
+
+fn read_clock() Time -> bool {
+    ro first = Time.now_monotonic()
+    Time.now_monotonic().nanos() >= first.nanos()
+}
+
+test "the default clock does not discharge a test effect" {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- Time requires a handler in a test block.
+    assert(read_clock())
+}

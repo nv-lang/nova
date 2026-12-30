@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// TEST_STRICT_EFFECTS
+module strict_effects.pos_d414_real_time
+
+import std.time.duration.{Time, real_time}
+
+fn read_clock() Time -> bool {
+    ro first = Time.now_monotonic()
+    Time.now_monotonic().nanos() >= first.nanos()
+}
+
+test "explicit real clock satisfies the test effect boundary" {
+    with Time = real_time() {
+        assert(read_clock())
+    }
+}
