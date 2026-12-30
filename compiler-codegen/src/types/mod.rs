@@ -6758,8 +6758,9 @@ impl<'a> TypeCheckCtx<'a> {
                 HeaderPayload::Typed { payload, .. } => expected.push(payload),
                 HeaderPayload::Bare { .. } => {
                     drop(headers);
-                    self.record_bare_fail(index, site.span, Some(payload), gs);
-                    self.bang_caught.borrow_mut().insert(site.id, true);
+                    if self.record_bare_fail(index, site.span, Some(payload), gs) {
+                        self.bang_caught.borrow_mut().insert(site.id, true);
+                    }
                     return;
                 }
             }
@@ -6846,13 +6847,16 @@ impl<'a> TypeCheckCtx<'a> {
             Some(HeaderPayload::Bare { bound: None, sources }) if !sources.is_empty())
     }
 
-    fn record_bare_fail(&self, index: usize, site: Span, payload: Option<TypeRef>, gs: &GenericScope) {
-        if index < self.bare_fail_floor.get() { return; }
+    fn record_bare_fail(&self, index: usize, site: Span, payload: Option<TypeRef>, gs: &GenericScope) -> bool {
+        if index < self.bare_fail_floor.get() { return false; }
         let payload = payload.map(|ty| self.spell_through_aliases_in(&ty, Some(ty.span().file_id)))
             .filter(|ty| !is_unknown_type(ty) && !typeref_mentions_any(ty, gs));
         let names_payload = payload.as_ref().is_some_and(|ty| self.names_bare_fail_payload(ty));
         if let HeaderPayload::Bare { sources, .. } = &mut self.header_fail_payloads.borrow_mut()[index] {
             sources.push(BareFailSource { site, payload, names_payload });
+            true
+        } else {
+            false
         }
     }
 
@@ -17779,9 +17783,11 @@ impl<'a> TypeCheckCtx<'a> {
                 ..FnDecl::default()
             });
         }
-        // [#441] У вложенной сигнатуры СВОЙ ряд эффектов: нагрузка внешней
-        // функции сюда не распространяется, иначе бросок внутри замыкания
-        // судился бы чужим объявлением.
+        // D22 gives closure-full its own effect row. Handlers around the
+        // literal's construction belong to the caller, even when the value
+        // happens to be invoked within the same with.
+        let headers = self.header_fail_payloads.take();
+        let floor = self.bare_fail_floor.replace(0);
         let _fail_payload = self.enter_fail_payload(&sb.effects, sb.span);
         // Resolve calls against the closure's own parameters before looking
         // up outer bindings or free functions. The scope ends with the body.
@@ -17795,6 +17801,8 @@ impl<'a> TypeCheckCtx<'a> {
             FnBody::Block(b) => self.f1_block(b, gs, &mut inner, errors),
             FnBody::External => {}
         }
+        self.bare_fail_floor.set(floor);
+        self.header_fail_payloads.replace(headers);
     }
 
     /// D246-амендмент ([M-ro-launder-via-mut-binding], Ф.1, 2026-07-23):

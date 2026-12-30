@@ -1,0 +1,31 @@
+// EXPECT_COMPILE_ERROR E_THROW_TYPE_MISMATCH
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d523_closure_fail_row_neg
+
+fn bare_outer() -> int {
+    with Fail = |_e| interrupt 99 {
+        ro _bang = fn(x Result[int, str]) Fail[int] -> int {
+            // nova:expect E_THROW_TYPE_MISMATCH -- the caller's bare handler cannot satisfy the closure's declared row.
+            x!!
+        }
+        ro _throw = fn() Fail[int] -> int {
+            // nova:expect E_THROW_TYPE_MISMATCH -- an explicit throw belongs to the same closure row.
+            throw "bad"
+        }
+        1
+    }
+}
+
+fn typed_outer() -> int {
+    with Fail[str] = |_e| interrupt 99 {
+        ro _bang = fn(x Result[int, str]) Fail[int] -> int {
+            // nova:expect E_THROW_TYPE_MISMATCH -- the matching outer handler belongs to the caller.
+            x!!
+        }
+        ro _throw = fn() Fail[int] -> int {
+            // nova:expect E_THROW_TYPE_MISMATCH -- the outer header cannot override Fail[int].
+            throw "bad"
+        }
+        1
+    }
+}
