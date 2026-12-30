@@ -1795,7 +1795,11 @@ no_caveat=0
 # Row 2830 adds one release blocker until both build paths pass the timeout regression.
 # Oracle 0.1.20: 230 -> 228 after joint acceptance of 2839 and 2841.
 # Oracle 0.1.20: 228 -> 225 after joint acceptance of 2842-2844.
-blockers=228
+# 2026-12-30. После нумерации 24 записей Oracle 0.1.20 учитываем ещё пять
+# открытых блокеров К1 (228 -> 233). №2854 — границы сообщения, №2855 —
+# ABI примитивного получателя, №2865 и №2867 — место записи в Oracle
+# и Карине, №2869 — владелец interrupt. Все ждут общего прогона.
+blockers=233
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
