@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT oracle unit tails ok
+module standalone.oracle_unit_tail_effect_order
+
+import std.runtime.sync.{AtomicInt}
+
+fn append(mut log AtomicInt, digit int) -> () => log.store(log.load() * 10 + digit)
+
+fn block_tail(mut log AtomicInt, take bool) -> () {
+    append(log, 1)
+    if take {
+        append(log, 2)
+    } else {
+        append(log, 3)
+    }
+}
+
+fn main() Io -> () {
+    mut log = AtomicInt.new(0)
+    block_tail(log, true)
+    assert(log.load() == 12)
+    block_tail(log, false)
+    assert(log.load() == 1213)
+    print("oracle unit tails ok")
+}

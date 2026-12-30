@@ -22949,7 +22949,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.emit_source_annotation_for_expr(e);
                 let val = self.emit_expr_in_place(e, &ret_c)?;
                 if ret_c == "nova_unit" {
-                    self.line(&format!("{};", val));
+                    self.emit_unused_value(&val);
                     self.line("return NOVA_UNIT;");
                 } else {
                     self.line(&format!("return {};", val));
@@ -28849,7 +28849,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 let val = self.emit_expr_in_place(e, &ret_c)?;
                 self.sret_disarm_tail();
                 if ret_c == "nova_unit" {
-                    self.line(&format!("{};", val));
+                    self.emit_unused_value(&val);
                     // Plan 140 cgfix: ensures on a unit-return expr body.
                     if mono_has_ensures {
                         self.emit_ensures_checks(fn_decl)?;
@@ -28890,12 +28890,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let trailing_ty = self.infer_expr_c_type(trailing);
                     let val = self.emit_specialized_tail(trailing, &ret_c, false)?;
                     if ret_c == "nova_unit" {
-                        self.line(&format!("{};", val));
+                        self.emit_unused_value(&val);
                     } else if trailing_ty == "nova_unit" && ret_c != "nova_unit" {
                         // Divergent trailing (e.g. loop {} with internal returns):
                         // no fallthrough value — the post-label is reached only
                         // via the routed returns. Emit side-effect only.
-                        self.line(&format!("{};", val));
+                        self.emit_unused_value(&val);
                     } else if Self::needs_tuple_field_copy(&ret_c, &trailing_ty) {
                         let tmp = self.fresh_tmp();
                         self.emit_tuple_return_stash(&ret_c, &tmp, &val, &trailing_ty);
@@ -28958,12 +28958,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.disarm_returned_value(trailing, ret_c == "nova_unit");
                     self.leave_defer_scope(block_id);
                     if ret_c == "nova_unit" {
-                        self.line(&format!("{};", val));
+                        self.emit_unused_value(&val);
                         self.line("return NOVA_UNIT;");
                     } else if trailing_ty == "nova_unit" && ret_c != "nova_unit" {
                         // Trailing is unit (e.g. infinite loop with internal returns)
                         // but fn returns non-unit. Emit side-effect + dummy unreachable return.
-                        self.line(&format!("{};", val));
+                        self.emit_unused_value(&val);
                         self.line(&format!("return ({})0; /* unreachable */", ret_c));
                     } else if Self::needs_tuple_field_copy(&ret_c, &trailing_ty) {
                         // Plan 59: mono'd tuple return type mismatch — field-wise.
@@ -30114,7 +30114,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.emit_source_annotation_for_expr(e);
                 let val = self.emit_expr_in_place(e, &ret_c)?;
                 if ret_c == "nova_unit" {
-                    self.line(&format!("{};", val));
+                    self.emit_unused_value(&val);
                     self.line("return NOVA_UNIT;");
                 } else {
                     self.line(&format!("return {};", val));
@@ -30161,10 +30161,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.disarm_returned_value(trailing, ret_c == "nova_unit");
                     self.leave_defer_scope(block_id);
                     if ret_c == "nova_unit" {
-                        self.line(&format!("{};", val));
+                        self.emit_unused_value(&val);
                         self.line("return NOVA_UNIT;");
                     } else if trailing_ty == "nova_unit" && ret_c != "nova_unit" {
-                        self.line(&format!("{};", val));
+                        self.emit_unused_value(&val);
                         self.line(&format!("return ({})0; /* unreachable */", ret_c));
                     } else if Self::needs_tuple_field_copy(&ret_c, &trailing_ty) {
                         // Plan 59: mono'd tuple return type mismatch — field-wise.
@@ -31511,7 +31511,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     val
                 };
                 if ret == "nova_unit" {
-                    self.line(&format!("{};", val));
+                    self.emit_unused_value(&val);
                     if has_ensures {
                         self.emit_ensures_checks(f)?;
                     }
@@ -31685,7 +31685,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             FnBody::Expr(e) => {
                 self.emit_source_annotation_for_expr(e);
                 let val = self.emit_expr(e)?;
-                self.line(&format!("{};", val));
+                self.emit_unused_value(&val);
                 self.line("return NOVA_UNIT;");
             }
             FnBody::Block(block) => {
@@ -34492,14 +34492,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             if let Some(label) = post_label {
                 // Contracts mode: trailing → _nova_result; goto post.
                 if ret_ty == "nova_unit" {
-                    self.line(&format!("{};", val));
+                    self.emit_unused_value(&val);
                 } else {
                     self.line(&format!("_nova_result = {};", val));
                 }
                 self.leave_defer_scope(block_id);
                 self.line(&format!("goto {};", label));
             } else if ret_ty == "nova_unit" {
-                self.line(&format!("{};", val));
+                self.emit_unused_value(&val);
                 self.leave_defer_scope(block_id);
                 self.line("return NOVA_UNIT;");
             } else {
@@ -34958,6 +34958,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             }
         }
         Ok(())
+    }
+
+    /// Evaluate an already lowered expression once and explicitly discard its value.
+    fn emit_unused_value(&mut self, value: &str) {
+        self.line(&format!("(void)({value});"));
     }
 
     /// Shared by ordinary statements and discarded anonymous record fields.
@@ -42644,7 +42649,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 v
             };
             if ret_ty == "nova_unit" {
-                self.line(&format!("{};", v));
+                self.emit_unused_value(&v);
                 self.leave_defer_scope(block_id);
                 self.line("return NOVA_UNIT;");
             } else if v == "NOVA_UNIT" {
@@ -59362,7 +59367,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.current_spawn_captures = prev_spawn_caps;
         self.current_spawn_capture_by_value = prev_spawn_by_value;
         if ret_c_ty == "nova_unit" {
-            self.line(&format!("{};", body_val));
+            self.emit_unused_value(&body_val);
             self.line("return NOVA_UNIT;");
         } else {
             self.line(&format!("return {};", body_val));
