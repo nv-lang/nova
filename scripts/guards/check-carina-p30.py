@@ -168,6 +168,8 @@ def check(built, logs, exceptions_path, today):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace", newline="\n")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--built", required=True, type=Path)
     parser.add_argument("--logs", required=True, type=Path)
