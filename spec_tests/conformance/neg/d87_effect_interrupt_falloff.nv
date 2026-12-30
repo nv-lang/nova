@@ -5,6 +5,7 @@ module neg.d87_effect_interrupt_falloff
 type ErrorD87 value { message str }
 
 fn incomplete() -> int {
+    // nova:expect E7301 -- interrupt () leaves a unit path in an int function
     with Fail[ErrorD87] = |_e| interrupt () {
         return 42
     }
@@ -12,6 +13,7 @@ fn incomplete() -> int {
 
 fn nested(choice Option[int]) -> int {
     if Some(value) = choice {
+        // nova:expect E7301 -- interrupt () leaves a unit path in an int function
         with Fail[ErrorD87] = |_e| interrupt () {
             return value
         }

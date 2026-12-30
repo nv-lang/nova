@@ -7,30 +7,35 @@ type StopD61 effect { fn stop(code int) -> never }
 type ReadD61 effect { fn read() -> int }
 
 fn empty() -> () {
+    // nova:expect E_FAIL_HANDLER_RETURN -- Fail cannot resume the throwing operation
     with Fail[ErrorD61] = |_e| {} {
         throw ErrorD61 { code: 1 }
     }
 }
 
 fn last_expression() -> () {
+    // nova:expect E_FAIL_HANDLER_RETURN -- Fail cannot resume the throwing operation
     with Fail[ErrorD61] = |_e| { 42 } {
         throw ErrorD61 { code: 1 }
     }
 }
 
 fn expression_body() -> () {
+    // nova:expect E_FAIL_HANDLER_RETURN -- Fail cannot resume the throwing operation
     with Fail[ErrorD61] = |_e| 42 {
         throw ErrorD61 { code: 1 }
     }
 }
 
 fn returns() -> () {
+    // nova:expect E_FAIL_HANDLER_RETURN -- Fail cannot resume the throwing operation
     with Fail[ErrorD61] = |_e| { return 42 } {
         throw ErrorD61 { code: 1 }
     }
 }
 
 fn incomplete_branch() -> () {
+    // nova:expect E_FAIL_HANDLER_RETURN -- Fail cannot resume the throwing operation
     with Fail[ErrorD61] = |e| {
         if e.code == 1 { interrupt () }
     } {
@@ -39,6 +44,7 @@ fn incomplete_branch() -> () {
 }
 
 fn incomplete_match() -> () {
+    // nova:expect E_FAIL_HANDLER_RETURN -- Fail cannot resume the throwing operation
     with Fail[ErrorD61] = |e| {
         match e.code {
             1 => interrupt ()
@@ -50,6 +56,7 @@ fn incomplete_match() -> () {
 }
 
 fn local_lambda() -> () {
+    // nova:expect E_NEVER_HANDLER_RETURN -- StopD61.stop cannot return normally
     with StopD61 = |_code| {} {
         StopD61.stop(1)
     }
@@ -57,6 +64,7 @@ fn local_lambda() -> () {
 
 fn local_literal() -> () {
     with StopD61 = effect StopD61 {
+        // nova:expect E_NEVER_HANDLER_RETURN -- StopD61.stop cannot return normally
         stop(_code int) -> never {}
     } {
         StopD61.stop(1)
@@ -64,6 +72,7 @@ fn local_literal() -> () {
 }
 
 fn nested_scope_can_finish() -> () {
+    // nova:expect E_NEVER_HANDLER_RETURN -- StopD61.stop cannot return normally
     with StopD61 = |_code| {
         with ReadD61 = || 8 {
             assert(ReadD61.read() == 8)

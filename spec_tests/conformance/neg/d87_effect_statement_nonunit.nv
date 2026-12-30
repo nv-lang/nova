@@ -7,6 +7,7 @@ type MeterD87 effect {
 }
 
 fn run(h Effect[MeterD87, int]) -> () {
+    // nova:expect E_INTERRUPT_WITH_TYPE -- an int interrupt cannot supply a unit result
     with MeterD87 = h {
         println(MeterD87.read())
     }

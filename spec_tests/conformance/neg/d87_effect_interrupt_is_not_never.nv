@@ -6,4 +6,5 @@ type PulseD87 effect {
     fn pulse() -> ()
 }
 
+// nova:expect E7301 -- a unit interrupt cannot be erased to never
 fn erase(h Effect[PulseD87, ()]) -> ro Effect[PulseD87] => h
