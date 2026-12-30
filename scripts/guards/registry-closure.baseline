@@ -228,3 +228,5 @@
 1030 1040 1055
 # Oracle draft verification against the tagged tree.
 2882
+# The mutation runner honors the bootstrap compiler.
+2883
