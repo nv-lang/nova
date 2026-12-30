@@ -18,6 +18,7 @@ import ../sem.{LitArg, leaf_kind, leaf_text, expr_leaf_name}
 import ../sem.{carrier_of, is_int_prim, is_numeric_prim, prim_row_of}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{EQUAL_METHOD, EQUAL_PROTO, BuiltinType, TypeKind, SLICE_HEAD, COMPARE_METHOD}
+import ../builtins.{OPTION_NONE_VARIANT}
 import ../sem.{gate_names, decl_of_ty, is_payload_free_sum, option_payload, option_eq_symbol}
 import ../resolve.{FnLookup}
 import ../sem.{ArgSpec, ArgClass, CallForm, CalleeTarget, ty_source_name, c_method_symbol}
@@ -190,9 +191,11 @@ fn Checker @is_equality_none(e Node) -> bool {
     if e.kind_of() == NodeKind.Paren {
         return @is_equality_none(branch_children(e)[1])
     }
-    e.kind_of() == NodeKind.Name && expr_leaf_name(e) == "None" && !@scope.is_bound("None")
+    e.kind_of() == NodeKind.Name && expr_leaf_name(e) == OPTION_NONE_VARIANT &&
+        !@scope.is_bound(OPTION_NONE_VARIANT)
 }
 
+/// Infer a single bare None from its peer. Otherwise check both operands in source order.
 fn Checker mut @type_equality_operands(kids []Node) -> () {
     ro lhs = kids[0]
     ro rhs = kids[2]
@@ -201,18 +204,18 @@ fn Checker mut @type_equality_operands(kids []Node) -> () {
     if left_none == right_none {
         @type_expr(lhs)
         @type_expr(rhs)
-        return
-    }
-    ro known = if left_none { rhs } else { lhs }
-    ro bare = if left_none { lhs } else { rhs }
-    ro before = @out.len()
-    @type_expr(known)
-    if @out.len() > before { return }
-    ro peer = type_of(known, @ctx, @scope, @chan)
-    if is_ty(option_payload(@ctx, peer)) {
-        @type_arg_expecting(bare, peer)
     } else {
-        @type_expr(bare)
+        ro known = if left_none { rhs } else { lhs }
+        ro bare = if left_none { lhs } else { rhs }
+        ro before = @out.len()
+        @type_expr(known)
+        if @out.len() > before { return }
+        ro peer = type_of(known, @ctx, @scope, @chan)
+        if is_ty(option_payload(@ctx, peer)) {
+            @type_arg_expecting(bare, peer)
+        } else {
+            @type_expr(bare)
+        }
     }
 }
 

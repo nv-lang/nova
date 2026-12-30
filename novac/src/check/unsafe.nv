@@ -23,12 +23,16 @@ import ../types.{TyId, is_ty}
 
 /// D26: the str lang-item's pointer is visible only to methods of str.
 fn Checker mut @type_string_pointer_field(e Node, owner TyId, name str) -> bool {
-    if name != "ptr" || owner != @ctx.prims.str_id || !@scope.is_bound(RECV_BINDING) { return false }
-    if @scope.type_of_name(RECV_BINDING) != owner { return false }
-    ro byte_ty = @ctx.ty_of_name_or_ice(BYTE_TYPE)
-    ro ptr_ty = @ctx.tys.ptr(byte_ty, false)
-    @record(e, ptr_ty)
-    true
+    if name == "ptr" && owner == @ctx.prims.str_id && @scope.is_bound(RECV_BINDING) &&
+       @scope.type_of_name(RECV_BINDING) == owner {
+        ro byte_ty = @ctx.ty_of_name_or_ice(BYTE_TYPE)
+        ro ptr_ty = @ctx.tys.ptr(byte_ty, false)
+        @record(e, ptr_ty)
+        true
+    } else {
+        // The caller resolves ordinary fields and diagnoses inaccessible ones.
+        false
+    }
 }
 
 /// `unsafe { ... }`: the block typed inside an unsafe context; its value, when

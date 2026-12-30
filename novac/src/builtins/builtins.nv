@@ -122,6 +122,9 @@ export const OPTION_SOME_TAG_C = "NOVA_TAG_Option_Some"
 export const OPTION_NONE_TAG_C = "NOVA_TAG_Option_None"
 export const OPTION_SOME_VARIANT = "Some"
 
+/// Payload-free constructor whose type can come from the other equality operand.
+export const OPTION_NONE_VARIANT = "None"
+
 /// THE OTHER CONTAINER `??` UNWRAPS (D86: the operator is a fallback for `Result` AND
 /// `Option`). Written 2026-09-13 for registry 1084: `Result` had no name here at all,
 /// while `Option` had five -- the same halfness that row records. Only the two names
@@ -656,6 +659,16 @@ export type BuiltinType value {
     family PrimFamily /// which rules apply to it
     bits int /// width in bits for a numeric row (int/uint: 64 on every target novac emits for -- address-sized, D129/D130); 0 otherwise
     signed bool /// a signed integer; false for unsigned and for every non-integer row
+}
+
+/// Scalar Option equality helpers in nova_rt/array.h. At 64 bits the
+/// runtime provides int and u64 only. Their equal-width peers use other ABIs.
+export fn has_option_equality(row BuiltinType) -> bool {
+    match row.family {
+        PfInt => row.bits < 64 || row.name == "int" || row.name == "u64"
+        PfFloat | PfStr | PfBool | PfChar => true
+        PfUnit | PfNever | PfAny => false
+    }
 }
 
 // The universe, in Prims order; the seed hands the ACTUAL ids back

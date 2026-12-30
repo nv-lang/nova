@@ -26,7 +26,8 @@ module novac.lower
 
 import ../tree.{Node, NodeKind, bin_op_of}
 import ../types.{is_ty}
-import ../sem.{branch_children, contains_call, is_expr_kind, is_printer_build_kind, leaf_kind, option_eq_symbol, slice_shape_of}
+import ../sem.{branch_children, contains_call, is_expr_kind, is_printer_build_kind}
+import ../sem.{leaf_kind, option_eq_symbol, slice_shape_of}
 import ../sem.{is_place_expr, row_recv_by_pointer, raw_row, no_row, call_returns_recv_ref}
 
 /// A form whose value is laid down by blocks of the lowering and so cannot be
@@ -73,6 +74,7 @@ fn Lowerer @is_open_slice(e Node) -> bool {
     }
 }
 
+/// Materialize the operand once so repeated reads reuse its original value.
 fn Lowerer mut @place_operand_once(operand Node) -> () {
     if @ir.local_of_node(operand.id_of()) != no_local() { return }
     ro value = @ir.temp(@out.type_of(operand.id_of()))

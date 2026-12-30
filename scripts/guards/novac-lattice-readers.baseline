@@ -15,6 +15,7 @@ arg_expect.nv	@type_arg_expecting	1	type_if_known	K	channel read: absence is an 
 assert_call.nv	@type_assert	1	type_of	M	refusal mark compared above in this function on the dominating path
 assert_call.nv	@type_assert	2	type_of	M	refusal mark compared above in this function on the dominating path
 assert_call.nv	@type_panic_call	1	type_of	M	refusal mark compared above in this function on the dominating path
+assign_rules.nv	@is_string_pointer_target	1	type_if_known	K	An unknown owner cannot identify the private str pointer. Ordinary assignment rules still apply.
 assign_rules.nv	@hands_ro_view	1	type_if_known	K	channel read: absence is an answer and the consumer branches on it; a field view of an untyped owner reads as not a view
 assign_rules.nv	@assigned_operand_type	1	type_of	C	the caller returns on a refusal before calling: the assignment arm of type_stmt_in_scope (typing_stmt.nv)
 assign_rules.nv	@assigned_operand_type	2	type_of	C	the caller returns on a refusal before calling: the assignment arm of type_stmt_in_scope (typing_stmt.nv)
@@ -56,6 +57,7 @@ destructure.nv	@bind_names_untyped	1	type_if_known	K	channel read: absence is an
 destructure.nv	@bind_names_untyped	2	type_if_known	K	channel read: absence is an answer and the consumer branches on it; a binder is recorded or already typed; absence keeps it unbound
 disj_pattern.nv	@same_binder_types	1	type_if_known	K	channel read: absence is an answer and the consumer branches on it; binder types the pattern doors recorded
 disj_pattern.nv	@same_binder_types	2	type_if_known	K	channel read: absence is an answer and the consumer branches on it; binder types the pattern doors recorded
+exhaustive.nv	@covers_product_or_array	1	type_if_known	K	Unknown field types admit only default coverage in covers_rows before constructor specialization.
 exprs.nv	@is_poisoned_module_value	1	type_if_known	K	channel read: absence is an answer and the consumer branches on it; this read IS the poison test: absence means refused
 exprs.nv	@type_expr	1	type_of	M	refusal mark compared above in this function on the dominating path
 exprs.nv	@type_expr	2	type_of	M	refusal mark compared above in this function on the dominating path
@@ -86,6 +88,7 @@ module_values.nv	@type_module_value	1	type_if_known	M	refusal mark compared abov
 numeric_positions.nv	@literal_takes	1	type_of	S	the asked node is a literal whose type the node itself gives
 numeric_positions.nv	@judge_value_in	1	type_if_known	K	channel read: absence is an answer and the consumer branches on it; the recorded type is read and checked with is_ty
 numeric_positions.nv	@judge_value_in	2	type_of	C	the caller returns on a refusal before calling: record-constructor, variant, qualified-payload and declared-bind doors all check a mark first
+operators.nv	@type_equality_operands	1	type_of	M	The typed peer supplies the expected Option only after the refusal count check.
 operators.nv	@record_operator_callee	1	type_of	C	the caller returns on a refusal before calling: the binary arm of type_expr returns on a refused operand
 operators.nv	@record_operator_callee	2	type_of	C	the caller returns on a refusal before calling: the binary arm of type_expr returns on a refused operand
 operators.nv	@record_str_ordering	1	type_of	C	the caller returns on a refusal before calling: reached from the binary arm of type_expr after its mark

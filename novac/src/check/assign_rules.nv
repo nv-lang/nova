@@ -18,7 +18,8 @@ import ../tree.{Node, NodeKind, assign_op_of}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{TypeKind, RECV_BINDING}
 import ../lex.{TokenKind}
-import ../sem.{leaf_kind, carrier_of, is_numeric_prim, ty_source_name, expr_leaf_name, branch_children, leaf_text, ParamMode}
+import ../sem.{leaf_kind, carrier_of, is_numeric_prim, ty_source_name, expr_leaf_name}
+import ../sem.{branch_children, leaf_text, ParamMode}
 
 /// The root NAME of an assignment TARGET -- the identifier at the bottom of
 /// any field/index chain (`b.n`, `arr[0].n`), or the target itself when it

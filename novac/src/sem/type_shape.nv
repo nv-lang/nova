@@ -35,7 +35,7 @@ import ../tree.{Node}
 import ../types.{TyId, no_ty, is_ty, Interner}
 import ../builtins.{TypeKind, OPTION_SUM, OPTION_SOME_VARIANT, RESULT_SUM, RESULT_OK_VARIANT, RESULT_ERR_VARIANT}
 import ../builtins.{OUTCOME_TYPE}
-import ../builtins.{BuiltinType, prim_row}
+import ../builtins.{BuiltinType, prim_row, has_option_equality}
 
 /// The ONE type argument of an arity-one instance, or no type: the question
 /// both the for-head judge and the Option judge ask (the second-door guard
@@ -83,16 +83,11 @@ export fn option_payload(ctx Ctx, t TyId) -> TyId {
 /// Runtime equality is available for these tagged scalar Options. Pointer,
 /// aggregate and nested payloads need their own equality dispatch.
 export fn option_eq_symbol(ctx Ctx, t TyId) -> str {
-    ro payload = option_payload(ctx, t)
-    if !is_ty(payload) || ctx.tys.kind_of(payload) != TypeKind.TkPrim { return "" }
-    ro c = c_type(ctx, payload)
-    if c == "nova_int" || c == "nova_char" || c == "nova_str" || c == "nova_bool" ||
-       c == "nova_byte" || c == "nova_f64" || c == "nova_f32" ||
-       c == "int32_t" || c == "int16_t" || c == "int8_t" ||
-       c == "uint32_t" || c == "uint16_t" || c == "uint64_t" {
-        return "nova_opt_eq_${c}"
+    if Some(row) = prim_row_of(ctx.tys, option_payload(ctx, t)) {
+        if has_option_equality(row) { return "nova_opt_eq_${row.c_name}" }
     }
-    ""
+    // No runtime symbol exists for this payload. The checker rejects the operation.
+    return ""
 }
 
 /// Is this pattern `Some(..)` over an Option -- the one test the Option door
