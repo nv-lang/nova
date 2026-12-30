@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // EXPECT_STDOUT windows process contracts ok
 #cfg(os.windows)
-module standalone.d492_windows_contract
+module standalone.d492_contract_windows
 
 extern "C" fn nova_proc_group_job_list_v1() -> int
 extern "C" fn nova_proc_boot_id_v1(buf *mut u8, size int) -> int
