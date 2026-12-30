@@ -59,7 +59,7 @@ test "handler-lambda: the value is the effect's TABLE with one synthesized op (E
     ro ctx = context(parse(lex("type MyErr value { msg str }\n")),
                      parse_decls(fail_decl()), interop_surface())
     ro decl = ctx.defs.type_decl("MyErr") ?? ice_at(
-        "novac/src/pipeline/with_lambda_test.nv:56", "test: expected MyErr declaration is absent")
+        "novac/src/pipeline/with_lambda_test.nv:61", "test: expected MyErr declaration is absent")
     ro expected = c_type(ctx, ctx.types[raw_decl(decl)].ty_id)
     // The slot's shape: the message second, the answer a unit -- the type the
     // dispatch calls through, which is the only type it may call through.
