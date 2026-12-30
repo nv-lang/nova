@@ -108,7 +108,7 @@ fn Emitter mut @emit_ptr_bulk_op(kids []Node) -> () {
         }
         @body.append("), (")
         @emit_expr(call_arg_at(kids, 3, 1))
-        @body.append("), sizeof(${elem_c})), ${bulk_fn}, NOVA_UNIT)")
+        @body.append("), sizeof(${elem_c})), NOVA_UNIT)")
     } else if name == PTR_ZERO_ELEMENTS {
         @body.append("(nova_ptr_bulk_fill((void*)(")
         @emit_expr(kids[0])

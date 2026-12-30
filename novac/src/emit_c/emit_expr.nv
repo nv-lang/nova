@@ -938,16 +938,9 @@ fn Emitter mut @emit_expr(e Node) -> () {
     }
 }
 
-/// Emit a CALL STATEMENT. The subset knows exactly one callee here,
-/// `println`, and check refuses the rest — the ice below is the second
-/// floor, not the first answer (owner's question 2026-08-16: the name
-/// `emit_println` read as if every Call were a println).
-/// One printer per argument by its type, then a newline.
-/// AN EXPRESSION IN STATEMENT POSITION WHOSE RESULT IS DISCARDED (wave B12): emitting a call
-/// as a VALUE is something this file already does, and a statement is that plus a semicolon.
-/// No temporary is declared, because nobody asked this call for an answer. Measured with the
-/// oracle BEFORE it was written: discarding a result is legal there and silent, so warning
-/// about it here would be our invention rather than the language's rule.
+/// A statement discards the call's result. The value printer may produce a
+/// comma expression ending in a synthetic unit value, so the C statement
+/// explicitly discards the whole expression.
 fn Emitter mut @emit_call_stmt(call Node) -> () {
     if is_print_fn(call_callee_text(branch_children(call))) {
         // `println` IS LOWERED, NOT PRINTED FROM HERE (M3a). Its output interleaves with the
@@ -966,9 +959,9 @@ fn Emitter mut @emit_call_stmt(call Node) -> () {
         // An ordinary call: the lines below own it.
     }
     @hoist_array_lits(call)
-    @body.append("    ")
+    @body.append("    (void)(")
     @emit_expr(call)
-    @body.append(";\n")
+    @body.append(");\n")
 }
 
 /// `==` / `!=` whose operands are a payload-free sum (274.7 wave R): the checker
