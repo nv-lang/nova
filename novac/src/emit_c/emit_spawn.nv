@@ -158,9 +158,9 @@ fn Emitter mut @emit_spawn_entry(n int) -> () {
         @body.append("            if (_ff.error_msg.ptr && _ff.error_msg.len == 18 && memcmp(_ff.error_msg.ptr, \"__nova_interrupt__\", 18) == 0) {\n")
         @body.append("                /* an interrupt: the scope already knows, the fiber dies cleanly */\n")
         @body.append("            } else if (${b}_nova_parent_scope) {\n")
-        @body.append("                nova_fiber_report_child_diag(&_c->_nova_base, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);\n")
+        @body.append("                nova_fiber_report_child_str(&_c->_nova_base, _ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);\n")
         @body.append("            } else {\n")
-        @body.append("                nova_fiber_report_error_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_suppressed);\n")
+        @body.append("                nova_fiber_report_error_payload_str(_ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);\n")
         @body.append("            }\n        }\n")
     }
     @body.append("    } else {\n        /* a late cancel with no handler: retire this fiber only */\n")
