@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT slice order ok
+module standalone.d470_open_slice_order
+
+fn source(mut calls []int) -> str {
+    calls.push(1)
+    "abcd"
+}
+
+fn lower(mut calls []int, n int) -> int {
+    calls.push(n)
+    1
+}
+
+fn replace(mut text str) -> int {
+    text = "xyz123"
+    1
+}
+
+fn main() Io -> () {
+    mut calls = []int.new()
+    ro nested = source(calls)[lower(calls, 2)..][lower(calls, 3)..]
+    assert(calls.len() == 3)
+    assert(calls[0] == 1)
+    assert(calls[1] == 2)
+    assert(calls[2] == 3)
+    assert(nested == "cd")
+
+    // The lower bound changes the binding after the slice captured its receiver.
+    mut text = "abcd"
+    ro cut = text[replace(text)..]
+    assert(cut == "bcd")
+    assert(text == "xyz123")
+    println("slice order ok")
+}
