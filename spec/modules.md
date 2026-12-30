@@ -261,6 +261,12 @@ receiver and method name. For example, each module may see its own
 selected in its scope. Importing the same declaration through another
 path preserves its identity (D355 §3).
 
+The conflict rule in D355 §5 compares resolved protocols. Two aliases
+of the same protocol refer to one declaration. Distinct protocols can
+share a short name. For static methods on a type set, repeating the same
+D84 signature on the same set in another module instead triggers
+`E_METHOD_REDEFINITION` at the second declaration (D267).
+
 ## Package dependencies
 
 When importing a module from another package, declare that package

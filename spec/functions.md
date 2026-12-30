@@ -556,6 +556,12 @@ signature including the name identify the declaration. With the same selection
 and substitution, changing comments, LF versus CRLF or import order preserves
 the C symbol across declarations, definitions and calls.
 
+Static methods on distinct type sets can overlap (D310, D355 §5).
+For example, the sets {i32, i64} and {i64, u64} both admit i64.
+Membership filters candidates without ranking the sets by size (D464).
+If the visible candidates still tie under D84, the compiler reports
+`E_OVERLOAD_AMBIGUOUS` at the call and lists them in a stable order.
+
 A method type parameter can have its own bounds. If the arguments do not
 determine `U`, supply it explicitly, as in `w.count[str]()` for a method
 returning `Option[U]`. An explicit type must agree with the arguments.
