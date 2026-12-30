@@ -1,5 +1,5 @@
 // EXPECT_STDOUT slice ok
-module carina_vec_open_slice
+module standalone.carina_vec_open_slice
 
 type Entry value {
     code int
