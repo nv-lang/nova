@@ -1,0 +1,11 @@
+// EXPECT_COMPILE_ERROR E_METHOD_REDEFINITION
+module neg.d310_set_coherence_local
+
+type LocalSet set i32 | i64
+fn gen[T LocalSet].p_d267_local(n T) -> ro T => n
+// nova:expect E_METHOD_REDEFINITION -- same set and signature after renaming T to U
+fn gen[U LocalSet].p_d267_local(n U) -> ro U => n
+
+fn gen[SignedInts].p_d267_local(n int) -> int => n
+// nova:expect E_METHOD_REDEFINITION -- the implicit prelude set resolves to one declaration
+fn gen[SignedInts].p_d267_local(n int) -> int => n

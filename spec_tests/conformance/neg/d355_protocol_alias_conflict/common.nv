@@ -1,0 +1,3 @@
+// no-marker: imported by the order fixtures.
+module d355_protocol_alias_conflict.common
+export type Source protocol { @payload() -> int }

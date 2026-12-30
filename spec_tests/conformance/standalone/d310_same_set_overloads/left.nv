@@ -1,0 +1,10 @@
+// no-marker: imported by the order fixtures.
+module d310_same_set_overloads.left
+import ./common.{SharedSet as LeftAlias}
+
+export fn gen[LeftAlias].p_d267_type(n int) -> int => n + 10
+export fn gen[LeftAlias].p_d267_arity(n int) -> int => n + 20
+export fn gen[LeftAlias].p_d267_result(n int) -> int => n + 30
+export fn gen[SignedInts].p_d267_signed(n int) -> int => n + 40
+export type LeftOnly set i32 | i64
+export fn gen[T LeftOnly].p_d267_distinct(n T) -> int => (n as int) + 60

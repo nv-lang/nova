@@ -64,6 +64,37 @@ struct Decl<'m> {
 /// mode, linearity marks, arity, argument types and modes, and result type all
 /// coincide. Shared with the registration loop in `check_module_impl`.
 pub(crate) fn same_overload_sig(a: &FnDecl, b: &FnDecl) -> bool {
+    same_overload_sig_by(a, b, typeref_equal)
+}
+
+/// Compare D84 axes after making the receiver and method type parameter
+/// spellings independent of the declaration that introduced them.
+pub(super) fn same_set_overload_sig(a: &FnDecl, b: &FnDecl) -> bool {
+    let (Some(ar), Some(br)) = (&a.receiver, &b.receiver) else { return false };
+    if ar.kind != br.kind || a.params.iter().zip(&b.params).any(|(p, q)|
+        p.is_variadic != q.is_variadic || p.is_static_pack != q.is_static_pack)
+    {
+        return false;
+    }
+    let normalize = |f: &FnDecl, recv: &Receiver| {
+        let receiver = prim_ref("$receiver", Span::dummy());
+        let mut subst = HashMap::from([
+            (recv.type_name.clone(), receiver.clone()),
+            ("Self".into(), receiver),
+        ]);
+        subst.extend(f.generics.iter().filter(|g| g.name != recv.type_name).enumerate()
+            .map(|(index, g)| (g.name.clone(), prim_ref(&format!("$generic{index}"), Span::dummy()))));
+        subst
+    };
+    let a_subst = normalize(a, ar);
+    let b_subst = normalize(b, br);
+    same_overload_sig_by(a, b, |x, y|
+        typeref_equal(&subst_typeref(x, &a_subst), &subst_typeref(y, &b_subst)))
+}
+
+fn same_overload_sig_by(
+    a: &FnDecl, b: &FnDecl, equal: impl Fn(&TypeRef, &TypeRef) -> bool,
+) -> bool {
     let mode = |f: &FnDecl| f.receiver.as_ref().map(|r| (r.mutable, r.consume)).unwrap_or((false, false));
     if mode(a) != mode(b) || linearity_pair_differs(a, b) {
         return false;
@@ -73,18 +104,18 @@ pub(crate) fn same_overload_sig(a: &FnDecl, b: &FnDecl) -> bool {
         a.receiver.as_ref().and_then(|r| r.receiver_ty.as_ref()),
         b.receiver.as_ref().and_then(|r| r.receiver_ty.as_ref()),
     ) {
-        if !typeref_equal(shape, other) {
+        if !equal(shape, other) {
             return false;
         }
     }
     let args_equal = a.params.len() == b.params.len()
         && a.params.iter().zip(b.params.iter()).all(|(p, q)| {
-            typeref_equal(&p.ty, &q.ty) && p.is_mut == q.is_mut && p.consume == q.consume
+            equal(&p.ty, &q.ty) && p.is_mut == q.is_mut && p.consume == q.consume
         });
     args_equal
         && match (&a.return_type, &b.return_type) {
             (None, None) => true,
-            (Some(x), Some(y)) => typeref_equal(x, y),
+            (Some(x), Some(y)) => equal(x, y),
             _ => false,
         }
 }
@@ -124,12 +155,14 @@ fn anonymous_receiver_label(f: &FnDecl) -> Option<String> {
     Some(format!("gen[{bounds}].{}", f.name))
 }
 
-fn collides(a: &Decl, b: &Decl) -> bool {
+fn collides(a: &Decl, b: &Decl, names: &ScopedTypeNames<'_>) -> bool {
     if a.file_private && b.file_private && a.span.file_id != b.span.file_id {
         return false;
     }
     match (a.func, b.func) {
-        (Some(fa), Some(fb)) => !(fa.is_external && fb.is_external) && same_overload_sig(fa, fb),
+        (Some(fa), Some(fb)) => !(fa.is_external && fb.is_external)
+            && !(names.set_receiver(fa).is_some() && names.set_receiver(fb).is_some())
+            && same_overload_sig(fa, fb),
         (None, None) => true,
         _ => false,
     }
@@ -142,7 +175,9 @@ fn collides(a: &Decl, b: &Decl) -> bool {
 /// file leads it) and the note on the repeat; the message names both files.
 /// Anchoring on the first keeps the refusal in the file the user compiled, which
 /// is also the only file a fixture's line-pinned `nova:expect` is read from.
-pub(super) fn check_duplicate_decls(module: &Module, errors: &mut Vec<Diagnostic>) -> HashSet<String> {
+pub(super) fn check_duplicate_decls(
+    module: &Module, names: &ScopedTypeNames<'_>, errors: &mut Vec<Diagnostic>,
+) -> HashSet<String> {
     let file_name = |id: crate::diag::FileId| {
         module
             .peer_files
@@ -172,7 +207,7 @@ pub(super) fn check_duplicate_decls(module: &Module, errors: &mut Vec<Diagnostic
         keys.sort_by_key(|(_, v)| (v[1].span.file_id, v[1].span.start));
         for (key, decls) in keys {
             for (i, d) in decls.iter().enumerate().skip(1) {
-                let Some(first) = decls[..i].iter().find(|e| collides(e, d)) else { continue };
+                let Some(first) = decls[..i].iter().find(|e| collides(e, d, names)) else { continue };
                 let source_label = d.func.and_then(anonymous_receiver_label);
                 let label = source_label.as_deref().unwrap_or(key);
                 let head = if d.kind == Kind::Fn {

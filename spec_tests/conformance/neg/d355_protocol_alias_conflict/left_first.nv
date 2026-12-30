@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_BLANKET_CONFLICT
+module d355_protocol_alias_conflict.left_first
+
+import ./left
+import ./right
+
+fn main() {}

@@ -1750,7 +1750,8 @@ fn check_module_impl(
     // #1179/#1183/#1186: duplicates among the module's OWN declarations are
     // judged once, by `duplicate_decls`, whatever the imports merged in; the
     // loop below only classifies collisions with imported (merged) items.
-    let refused_dups = duplicate_decls::check_duplicate_decls(module, &mut errors);
+    let scoped_types = ScopedTypeNames::new(module);
+    let refused_dups = duplicate_decls::check_duplicate_decls(module, &scoped_types, &mut errors);
     duplicate_decls::check_field_names(module, &mut errors);
 
     // #2094: compare inherent generic methods only within their receiver
@@ -1849,6 +1850,9 @@ fn check_module_impl(
                 // `[T consume]` of the same name are a pair, not a duplicate.
                 let dup_pos = entry.iter().position(|existing| {
                     duplicate_decls::same_overload_sig(existing, fd)
+                        // Set receivers are checked by resolved declaration identity.
+                        && !(scoped_types.set_receiver(existing).is_some()
+                            && scoped_types.set_receiver(fd).is_some())
                         && !matches!((inherent_receiver(existing), inherent_receiver(fd)),
                             (Some(a), Some(b)) if a != b)
                         // Реестр 221.1 №2494 (D381 × D84): одноимённые типы в
@@ -21156,12 +21160,10 @@ impl<'a> TypeCheckCtx<'a> {
     /// Registry 221.1 #2057: `42` or `-42` as a whole expression.
     // D464 filter 2b. Unknown argument types stay undecided. Follow
     // nested type sets with the declaring file's visibility (D310).
-    fn set_accepts(&self, bound: &TypeRef, concrete: &str, seen: &mut HashSet<String>) -> Option<bool> {
-        let TypeRef::Named { path, span, .. } = bound else { return None };
-        let name = path.last()?;
-        let td = self.types_get_for_file(name, span.file_id)?;
+    fn set_accepts(&self, bound: &TypeRef, concrete: &str, seen: &mut HashSet<Span>) -> Option<bool> {
+        let td = self.type_names.type_set(bound)?;
         let TypeDeclKind::TypeSet(members) = &td.kind else { return None };
-        if !seen.insert(name.clone()) { return Some(false); }
+        if !seen.insert(td.span) { return Some(false); }
         Some(members.iter().any(|m| {
             Self::typeref_named_base(m) == Some(concrete)
                 || self.set_accepts(m, concrete, seen) == Some(true)
@@ -26634,17 +26636,33 @@ impl<'a> TypeCheckCtx<'a> {
         }
     }
 
-    /// D355 §5: compare the resolved bound declaration across import spellings
-    /// and keep identically named protocols from different modules separate.
+    /// D355 §5 groups protocols by resolved declaration identity. D267
+    /// checks duplicate D84 signatures on a single resolved type set.
     fn check_blanket_conflict(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
         let mut seen: HashMap<(Span, &str), &FnDecl> = HashMap::new();
+        let mut set_methods: HashMap<(Span, &str), Vec<&FnDecl>> = HashMap::new();
         for item in &module.items {
             let Item::Fn(fd) = item else { continue; };
+            if let Some(set) = self.type_names.set_receiver(fd) {
+                let declarations = set_methods.entry((set.span, fd.name.as_str())).or_default();
+                if declarations.iter().any(|prev| prev.span == fd.span) {
+                    continue;
+                }
+                if declarations.iter().any(|prev| duplicate_decls::same_set_overload_sig(prev, fd)) {
+                    errors.push(Diagnostic::new(format!(
+                        "[E_METHOD_REDEFINITION] method `{}` is already declared on type set `{}` with the same signature (D267).",
+                        fd.name, set.name
+                    ), fd.span));
+                }
+                declarations.push(fd);
+                continue;
+            }
             let Some(recv) = &fd.receiver else { continue; };
             let Some(gp) = fd.generics.iter().find(|g| g.name == recv.type_name) else { continue; };
             let Some(bound) = gp.first_bound() else { continue; };
             let Some(proto_base) = Self::typeref_named_base(bound) else { continue; };
             let Some(protocol) = self.type_names.bound(bound) else { continue; };
+            if !matches!(protocol.kind, TypeDeclKind::Protocol { .. }) { continue; }
             let key = (protocol.span, fd.name.as_str());
             match seen.get(&key) {
                 Some(prev) if prev.span != fd.span => {

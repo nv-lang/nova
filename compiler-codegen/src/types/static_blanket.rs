@@ -204,6 +204,18 @@ impl<'a> TypeCheckCtx<'a> {
             }
         }
         let [chosen] = best.as_slice() else {
+            // A repeated signature on one set is already diagnosed on the
+            // declaration. Reserve call-site ambiguity for distinct overloads.
+            if best.iter().enumerate().any(|(index, candidate)| {
+                let set = self.type_names.set_receiver(candidate.decl);
+                best[index + 1..].iter().any(|other| {
+                    set.zip(self.type_names.set_receiver(other.decl))
+                        .is_some_and(|(left, right)| left.span == right.span)
+                        && duplicate_decls::same_set_overload_sig(candidate.decl, other.decl)
+                })
+            }) {
+                return true;
+            }
             let modules = self.file_modules.borrow();
             let mut descriptions = best.iter().map(|candidate| {
                 let f = candidate.decl;

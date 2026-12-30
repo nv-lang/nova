@@ -1,0 +1,10 @@
+// no-marker: imported by the order fixtures.
+module d310_same_set_overloads.right
+import ./common.{SharedSet as RightAlias}
+
+export fn gen[RightAlias].p_d267_type(s str) -> int => 12
+export fn gen[RightAlias].p_d267_arity(n int, m int) -> int => n + m + 20
+export fn gen[RightAlias].p_d267_result(n int) -> str => "right"
+export fn gen[SignedInts].p_d267_signed(n int, m int) -> int => n + m + 40
+export type RightOnly set i64 | u64
+export fn gen[T RightOnly].p_d267_distinct(n T) -> int => (n as int) + 70

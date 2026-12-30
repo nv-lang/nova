@@ -1,0 +1,19 @@
+// EXPECT_STDOUT 11 12 23 24 35 right 46 47 68 79
+module d310_same_set_overloads.right_first
+
+import ./right
+import ./left
+
+fn main() Io {
+    ro i = i64.p_d267_type(1)
+    ro s = i64.p_d267_type("text")
+    ro a = i64.p_d267_arity(3)
+    ro b = i64.p_d267_arity(2, 2)
+    ro c int = i64.p_d267_result(5)
+    ro d str = i64.p_d267_result(5)
+    ro e = i64.p_d267_signed(6)
+    ro f = i64.p_d267_signed(3, 4)
+    ro g = i32.p_d267_distinct(8 as i32)
+    ro h = u64.p_d267_distinct(9 as u64)
+    println("${i} ${s} ${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h}")
+}

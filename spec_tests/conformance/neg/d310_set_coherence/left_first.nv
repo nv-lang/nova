@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_ERROR E_METHOD_REDEFINITION
+module d310_set_coherence.left_first
+
+import ./left
+import ./right
+
+fn main() {}
