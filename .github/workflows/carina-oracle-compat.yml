@@ -78,15 +78,21 @@ jobs:
       # Advisory by construction: a failing guard is reported, never fails the
       # job. The summary table is the deliverable of the run.
       - name: Oracle-backed guards (advisory)
+        if: always()
         env:
           NOVAC_SMOKE_EXE_CACHE: ~/.cache/novac-oracle-exe
         run: |
           set -u
-          source scripts/tools/carina-verify-b2.sh "$PWD" || exit 1
-          mkdir -p "$NOVAC_SMOKE_EXE_CACHE"
           GUARDS="check-novac-oracle-fresh.sh check-novac-differential.sh check-novac-module-tests.sh check-novac-lint.sh check-novac-build-clean.sh check-novac-cli-surface.sh check-novac-shell-freshness.sh"
           echo "| guard | verdict |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          if ! source scripts/tools/carina-verify-b2.sh "$PWD"; then
+            for g in $GUARDS; do
+              echo "| $g | SKIP (verified Carina b2 unavailable) |" >> "$GITHUB_STEP_SUMMARY"
+            done
+            exit 0
+          fi
+          mkdir -p "$NOVAC_SMOKE_EXE_CACHE"
           red=0
           for g in $GUARDS; do
             echo "=== $g ==="
