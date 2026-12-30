@@ -13,12 +13,12 @@
 
 module novac.check
 
-import ../tree.{Node, BinOp, bin_op_of, un_op_of}
-import ../sem.{LitArg, leaf_kind, leaf_text}
+import ../tree.{Node, NodeKind, BinOp, bin_op_of, un_op_of}
+import ../sem.{LitArg, leaf_kind, leaf_text, expr_leaf_name}
 import ../sem.{carrier_of, is_int_prim, is_numeric_prim, prim_row_of}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{EQUAL_METHOD, EQUAL_PROTO, BuiltinType, TypeKind, SLICE_HEAD, COMPARE_METHOD}
-import ../sem.{gate_names, decl_of_ty, is_payload_free_sum}
+import ../sem.{gate_names, decl_of_ty, is_payload_free_sum, option_payload, option_eq_symbol}
 import ../resolve.{FnLookup}
 import ../sem.{ArgSpec, ArgClass, CallForm, CalleeTarget, ty_source_name, c_method_symbol}
 import ../sem.{identity_slots, branch_children, ParamMode, raw_row}
@@ -185,6 +185,37 @@ fn is_equality(op BinOp) -> bool {
     }
 }
 
+/// Defer only a bare, unshadowed None until its equality peer has a type.
+fn Checker @is_equality_none(e Node) -> bool {
+    if e.kind_of() == NodeKind.Paren {
+        return @is_equality_none(branch_children(e)[1])
+    }
+    e.kind_of() == NodeKind.Name && expr_leaf_name(e) == "None" && !@scope.is_bound("None")
+}
+
+fn Checker mut @type_equality_operands(kids []Node) -> () {
+    ro lhs = kids[0]
+    ro rhs = kids[2]
+    ro left_none = @is_equality_none(lhs)
+    ro right_none = @is_equality_none(rhs)
+    if left_none == right_none {
+        @type_expr(lhs)
+        @type_expr(rhs)
+        return
+    }
+    ro known = if left_none { rhs } else { lhs }
+    ro bare = if left_none { lhs } else { rhs }
+    ro before = @out.len()
+    @type_expr(known)
+    if @out.len() > before { return }
+    ro peer = type_of(known, @ctx, @scope, @chan)
+    if is_ty(option_payload(@ctx, peer)) {
+        @type_arg_expecting(bare, peer)
+    } else {
+        @type_expr(bare)
+    }
+}
+
 /// The key of the synthesised `equal` call: the receiver in
 /// position zero, the right-hand side after it. Both positions
 /// are `ro` -- `equal` READS its operands, and `ro` is the class
@@ -301,7 +332,7 @@ fn Checker mut @report_if_operator_needs_protocol(kids []Node) -> bool {
     match op {
         Add | Sub | Mul | Div | Modulo => { if numeric || same_nt { return false } }
         Less | LessEq | Greater | GreaterEq => { if numeric || same_nt || @is_str_pair(kids) { return false } }
-        Equal | NotEqual => { if same_prim || same_nt || tag_eq || vec_eq { return false } }
+        Equal | NotEqual => { if same_prim || same_nt || tag_eq || vec_eq || (lt == rt && option_eq_symbol(@ctx, lt) != "") { return false } }
         AndAlso | OrElse => { if bools { return false } }
         BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => { if ints { return false } }
         Range => { if numeric { return false } }

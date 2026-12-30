@@ -20,6 +20,7 @@ import ../sem.{effect_op_dispatcher_c}
 import ../lower.{no_local}
 
 import ../lex.{TokenKind}
+import ../sem.{option_eq_symbol}
 import ../tree.{Node, NodeKind, BinOp, UnOp, bin_op_of, un_op_of, raw_node, is_node, no_node}
 import ../diag.{ice_at}
 import ../sem.{raw_crow, carrier_of, c_callable, c_method_symbol, c_overload_symbol, Ctx}
@@ -854,7 +855,18 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // first candidate. Now the PRESENCE of a callee is the
         // decision: recorded for an operator that dispatches,
         // absent where a primitive C form comes out.
-        if @out.has_callee(e.id_of()) {
+        ro opt_eq = if is_equality_bin(op) {
+            option_eq_symbol(@ctx, @out.type_of(kids[0].id_of()))
+        } else { "" }
+        if opt_eq != "" {
+            @body.append("((nova_int)(")
+            @body.append(if op_is_not_equal(op) { "!" } else { "" })
+            @body.append("${opt_eq}(")
+            @emit_expr(kids[0])
+            @body.append(", ")
+            @emit_expr(kids[2])
+            @body.append(")))")
+        } else if @out.has_callee(e.id_of()) {
             ro row = @out.callee_of(e.id_of()).callable_row()
             // `equal` for `==`/`!=`, `compare` for an ordering (D46): the row says
             // which, and an ordering reads `compare(a, b) <op> 0` (the oracle's).
@@ -966,5 +978,13 @@ fn is_sum_equality(op BinOp, ctx Ctx, t TyId) -> bool {
         Equal | NotEqual => is_payload_free_sum(ctx, t)
         Add | Sub | Mul | Div | Modulo | Less | LessEq | Greater | GreaterEq | AndAlso | OrElse => false
         BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight | Range => false
+    }
+}
+
+fn is_equality_bin(op BinOp) -> bool {
+    match op {
+        Equal | NotEqual => true
+        Add | Sub | Mul | Div | Modulo | Range | Less | LessEq | Greater | GreaterEq |
+        AndAlso | OrElse | BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => false
     }
 }
