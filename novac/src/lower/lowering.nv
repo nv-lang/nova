@@ -863,13 +863,18 @@ fn Lowerer mut @lower_value_source(e Node, ty TyId) -> Option[Local] {
     if k == NodeKind.Try { return Some(@lower_try(e)) }
     if @is_option_equality(e) {
         ro kids = branch_children(e)
-        for i in [0, 2] {
-            ro operand = kids[i]
-            if @ir.local_of_node(operand.id_of()) == no_local() {
-                ro local = @ir.temp(@out.type_of(operand.id_of()))
-                @lower_place(operand, local)
-                @ir.remember_hoist(operand.id_of(), local)
-            }
+        @place_operand_once(kids[0])
+        @place_operand_once(kids[2])
+        ro result = @ir.temp(ty)
+        @ir.place(e, result)
+        return Some(result)
+    }
+    if @is_open_slice(e) {
+        ro kids = branch_children(e)
+        @place_operand_once(kids[0])
+        ro bounds = branch_children(kids[2])
+        if is_ty(@out.type_if_known(bounds[0].id_of())) {
+            @place_operand_once(bounds[0])
         }
         ro result = @ir.temp(ty)
         @ir.place(e, result)

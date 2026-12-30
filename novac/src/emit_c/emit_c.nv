@@ -683,7 +683,9 @@ fn Emitter mut @emit_callable(f Node, name str, row FnRow, subst []TyId, ptypes 
     ro has_value_recv = @ctx.fns.rows[raw_row(row)].has_recv && ptypes.len() > 0 &&
                         is_value_record(@ctx, ptypes[0].type_id)
     ro by_ptr = has_value_recv && recv_by_pointer_of(@ctx, row, ptypes[0].type_id, ptypes[0].mode)
-    @recv_copy = has_value_recv && !by_ptr
+    ro has_str_recv = @ctx.fns.rows[raw_row(row)].has_recv && ptypes.len() > 0 &&
+                      ptypes[0].type_id == @ctx.prims.str_id
+    @recv_copy = has_str_recv || (has_value_recv && !by_ptr)
     @recv_ptr_value = by_ptr
     @emit_requires_prologue(kids, name)
     mut has_expr_body = false

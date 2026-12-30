@@ -478,7 +478,8 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // checker, nobody infers. A position the channel has no answer for
         // keeps the pointer form, which is what every record was before the
         // layout existed.
-        @body.append(if is_value_record(@ctx, @out.type_if_known(kids[0].id_of())) { "." } else { "->" })
+        ro owner = @out.type_if_known(kids[0].id_of())
+        @body.append(if owner == @ctx.prims.str_id || is_value_record(@ctx, owner) { "." } else { "->" })
         @body.append(c_ident(leaf_text(kids[2])))
         @body.append(")")
     } else if k == NodeKind.MethodCall {

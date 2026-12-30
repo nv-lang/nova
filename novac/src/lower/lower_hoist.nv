@@ -26,7 +26,7 @@ module novac.lower
 
 import ../tree.{Node, NodeKind, bin_op_of}
 import ../types.{is_ty}
-import ../sem.{branch_children, contains_call, is_expr_kind, is_printer_build_kind, leaf_kind, option_eq_symbol}
+import ../sem.{branch_children, contains_call, is_expr_kind, is_printer_build_kind, leaf_kind, option_eq_symbol, slice_shape_of}
 import ../sem.{is_place_expr, row_recv_by_pointer, raw_row, no_row, call_returns_recv_ref}
 
 /// A form whose value is laid down by blocks of the lowering and so cannot be
@@ -64,6 +64,22 @@ fn Lowerer @is_option_equality(e Node) -> bool {
     }
 }
 
+/// A D470 open end calls end_index on the same evaluated receiver as index.
+fn Lowerer @is_open_slice(e Node) -> bool {
+    if e.kind_of() != NodeKind.Index || !is_ty(@out.type_if_known(e.id_of())) { return false }
+    match slice_shape_of(branch_children(e)[2]) {
+        Some(shape) => shape.hi_open
+        None => false
+    }
+}
+
+fn Lowerer mut @place_operand_once(operand Node) -> () {
+    if @ir.local_of_node(operand.id_of()) != no_local() { return }
+    ro value = @ir.temp(@out.type_of(operand.id_of()))
+    @lower_place(operand, value)
+    @ir.remember_hoist(operand.id_of(), value)
+}
+
 /// Does this expression hold a block form that `@hoist_block_forms` must lay down?
 /// The forms that lower their own insides -- an `if` value, a `match`, `unsafe`, a
 /// handler literal, a closure, a supervised value -- stop the search: their branches
@@ -73,7 +89,7 @@ fn Lowerer @contains_block_form(e Node) -> bool {
     match e {
         Leaf(_) => false
         Branch { kind, children, .. } => {
-            if is_block_form(kind) || @is_option_equality(e) { return true }
+            if is_block_form(kind) || @is_option_equality(e) || @is_open_slice(e) { return true }
             if kind == NodeKind.IfExpr || kind == NodeKind.MatchExpr || kind == NodeKind.Unsafe ||
                kind == NodeKind.HandlerLit || kind == NodeKind.Block ||
                kind == NodeKind.ClosureLit || kind == NodeKind.SupervisedStmt {
@@ -122,7 +138,7 @@ fn Lowerer @cond_needs_place(e Node) -> bool => @contains_block_form(e) || conta
 /// Does this NODE itself need the lowering (rather than a walk of its insides)?
 /// A block form, or a short-circuit whose right side holds one.
 fn Lowerer @needs_own_lowering(e Node) -> bool {
-    if is_block_form(e.kind_of()) || @is_option_equality(e) { return true }
+    if is_block_form(e.kind_of()) || @is_option_equality(e) || @is_open_slice(e) { return true }
     is_short_circuit(e) && @contains_block_form(branch_children(e)[2])
 }
 
