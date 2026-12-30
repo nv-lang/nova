@@ -44405,18 +44405,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             // #1598 (D488 rule 2): the callee may take its receiver by
                             // copy while this body holds `nova_self` as a pointer (a `mut @`
                             // or a large `ro @` caller), or the other way round.
-                            let callee_mut = self.method_overloads
+                            let (callee_mut, forced_ptr) = self.method_overloads
                                 .get(&(recv_type.clone(), method_stripped.clone()))
                                 .and_then(|sigs| sigs.iter().find(|s| s.c_name == c_fn))
-                                .map_or(false, |s| s.recv_mutable || self.sig_recv_forced_ptr(s));
+                                .map_or((false, false), |s| (s.recv_mutable, self.sig_recv_forced_ptr(s)));
                             let self_c = self.var_types.get("nova_self").cloned().unwrap_or_default();
-                            let self_is_ptr = self_c.trim_end().ends_with('*');
-                            let callee_by_copy = self.recv_by_copy(&self_c, callee_mut);
-                            let self_arg = match (Self::is_value_struct(self_c.trim_end_matches('*')), callee_by_copy, self_is_ptr) {
-                                (true, true, true) => "(*nova_self)".to_string(),
-                                (true, false, false) => "(&nova_self)".to_string(),
-                                _ => "nova_self".to_string(),
-                            };
+                            let self_arg = self.self_call_argument(&self_c, callee_mut, forced_ptr);
                             let mut full_args = vec![self_arg];
                             full_args.extend(arg_strs);
                             return Ok(format!("{}({})", c_fn, full_args.join(", ")));

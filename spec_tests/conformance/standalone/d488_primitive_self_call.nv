@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT primitive self calls ok
+module standalone.d488_primitive_self_call
+
+fn str mut @swap_same_size(next str) -> () {
+    if @byte_len() == next.byte_len() {
+        @ = next
+    }
+}
+
+fn int @scaled_by(k int) -> int => @ * k
+
+fn int mut @scale_here(k int) -> () {
+    @ = @scaled_by(k)
+}
+
+fn int mut @scale_twice() -> () {
+    @scale_here(2)
+    @scale_here(3)
+}
+
+fn bool @inverted_copy() -> bool => !@
+
+fn bool mut @toggle_here() -> () {
+    @ = @inverted_copy()
+}
+
+fn main() Io -> () {
+    mut word = "cat"
+    ro original = word
+    word.swap_same_size("dog")
+    word.swap_same_size("longer")
+    assert(word == "dog")
+    assert(original == "cat")
+    mut number = 7
+    number.scale_twice()
+    assert(number == 42)
+    mut flag = true
+    flag.toggle_here()
+    assert(!flag)
+    println("primitive self calls ok")
+}

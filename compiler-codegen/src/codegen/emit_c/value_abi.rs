@@ -48,6 +48,26 @@ impl super::CEmitter {
         v
     }
 
+    /// Adapt the caller's receiver slot to the selected method's ABI (D488).
+    /// Heap handles already carry the object address in either mode.
+    pub(super) fn self_call_argument(&self, self_c: &str, callee_mut: bool, forced_ptr: bool) -> String {
+        let storage = self_c.trim_end();
+        let base = storage.strip_suffix('*').unwrap_or(storage);
+        let by_copy = if Self::is_primitive_mut_recv_base(base) {
+            !callee_mut
+        } else if Self::is_value_struct(base) {
+            self.recv_by_copy(storage, callee_mut || forced_ptr)
+        } else {
+            return "nova_self".into();
+        };
+        match (by_copy, storage.ends_with('*')) {
+            (true, true) => "(*nova_self)",
+            (false, false) => "(&nova_self)",
+            _ => "nova_self",
+        }
+        .into()
+    }
+
     /// Is `nova_self` of the method being emitted a POINTER to the receiver? Read from its
     /// registered C type (`receiver_c_type` decided it, #1598: a small `ro @` value record is
     /// a copy now). The receiver type's NAME used to answer "pointer" for every value record;
