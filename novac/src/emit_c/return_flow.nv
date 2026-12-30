@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none — this walk follows the emitted C edges of Carina's lowered body.
+// Role: decide whether the C function can reach its closing brace.
+// Used by: emit_c.nv before emitting the legacy int fallback.
+// Guarded by: d87_with_return_paths.nv and check-novac-branch-complete.py.
+module novac.emit_c
+
+import ../lower.{BlockId, Fn, Local, raw_block}
+
+/// The normal entry is the only starting point. In particular a detached
+/// block after a return proves nothing about the reachable C.
+fn body_may_fall_through(body Fn) -> bool {
+    mut seen = []bool.new()
+    for _ in body.blocks { seen.push(false) }
+    block_may_fall_through(body, BlockId(0), seen)
+}
+
+/// A return-place assignment emits a C return. Follow both setjmp successors
+/// when lowering kept them. A proved never frame only has its normal edge.
+fn block_may_fall_through(body Fn, id BlockId, mut seen []bool) -> bool {
+    ro i = raw_block(id)
+    if seen[i] { return false }
+    seen[i] = true
+    ro block = body.blocks[i]
+    for stmt in block.stmts {
+        match stmt {
+            Assign(assign) => { if assign.dest == Local(0) { return false } }
+            _ => {} // Other statements do not write the C return place.
+        }
+    }
+    match block.term {
+        Return | Unreached => true
+        Raise(_) | InterruptUnit => false
+        Goto(next) => block_may_fall_through(body, next, seen)
+        If(branch) => block_may_fall_through(body, branch.then, seen) || block_may_fall_through(body, branch.els, seen)
+        Loop(turn) => block_may_fall_through(body, turn.exit, seen) || block_may_fall_through(body, turn.body, seen)
+        // The printer's match flag can leave the entire arm chain. The join
+        // is therefore a possible C successor even for a source-level match.
+        Switch(sw) => {
+            if block_may_fall_through(body, sw.join, seen) { return true }
+            for arm in sw.arms {
+                if block_may_fall_through(body, arm.body, seen) { return true }
+            }
+            false
+        }
+        // The enclosing Loop already accounts for both its head and exit.
+        Break | Continue => false
+    }
+}

@@ -6,24 +6,10 @@
 module novac.emit_c
 
 import ../builtins.{FAIL_EFFECT}
-import ../lower.{Fn, WithScope}
+import ../lower.{WithScope}
 import ../tree.{Node, NodeKind}
 import ../types.{is_ty}
 import ../sem.{CheckOut, CNames, c_ident, effect_slot_c, effect_vtable_c, branch_children, first_ident_of}
-
-/// The frame proof comes from lowering. An int function using these frames
-/// does not need the legacy catch-all result after the checked body.
-fn has_noninterrupting_with(body Fn) -> bool {
-    for block in body.blocks {
-        for stmt in block.stmts {
-            match stmt {
-                PushFrame(setup) => { if setup.no_interrupt { return true } }
-                _ => {} // Only a frame setup carries the interrupt proof.
-            }
-        }
-    }
-    false
-}
 
 /// Form the C symbol from the ordered effect slots of a with scope.
 fn with_restorer_name(tag str, effects []str) -> str {
@@ -43,7 +29,6 @@ fn Emitter mut @emit_frame_restore(setup WithScope) -> () {
     mut slots = []str.new()
     for swap in setup.swaps { slots.push(swap.eff) }
     ro name = with_restorer_name(@tag, slots)
-    @body.append("    extern void ${name}(void **);\n")
     @body.append("    void *_novac_prev${frame}[] = {")
     for eff in slots {
         @body.append(" (void*)${effect_slot_c(eff)},")

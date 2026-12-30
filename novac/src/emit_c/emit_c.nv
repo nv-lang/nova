@@ -234,6 +234,7 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
     // prototypes, so every call site below compiles against a declaration.
     e.emit_extern_c_protos()
     ro at_bodies = e.body.byte_len()
+    e.emit_with_restorers(file, out, insts, ours)
     mut field_calls = []TyId.new()
     e.emit_field_helpers(out.field_calls, field_calls)
     for k in 0..insts.len() {
@@ -248,7 +249,6 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
     e.emit_spawn_fns()
     e.emit_closure_fns()
     e.emit_module_value_inits()
-    e.emit_with_restorers(file, out, insts, ours)
     ro init = e.module_value_init_calls()
     // The blobs `embed` named (D412), before every function that reads them.
     ro blobs = blob_defs(e.ctx.embeds, e.blobs, tag)
@@ -741,14 +741,11 @@ fn Emitter mut @emit_callable(f Node, name str, row FnRow, subst []TyId, ptypes 
         // the type of the return place. Printing it here as well would emit it twice.
         @body.append("}\n")
     } else {
-        // Trailing safety return only for block bodies of int fns (the E1
-        // shape); an expression body IS the return, and non-int returns
-        // never fall through in the subset.
-        if !has_expr_body && ret == @ctx.prims.int_id && !has_noninterrupting_with(lowered) {
+        // Preserve the legacy int fallback only for a reachable C fall-through.
+        if !has_expr_body && ret == @ctx.prims.int_id && body_may_fall_through(lowered) {
             @body.append("    return (nova_int)0LL;\n")
         } else {
-            // An expression body already emitted its return, and a non-int
-            // block body cannot reach the closing brace in the subset.
+            // The body supplies its own result, or the legacy fallback does not apply.
         }
         @body.append("}\n")
     }
