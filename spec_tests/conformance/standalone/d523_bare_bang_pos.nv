@@ -1,0 +1,73 @@
+// EXPECT_STDOUT 11 12 13 14 15 16 17 18 19
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d523_bare_bang_pos
+
+type D523Issue value { code int }
+type D523Alias alias D523Issue
+type D523Carrier alias Result[int, D523Alias]
+
+fn from_alias(x D523Carrier) -> int {
+    with Fail = |e| interrupt e.code { x!! }
+}
+
+fn from_typed(x Result[int, int]) -> int {
+    with Fail = fn(e int) -> never { interrupt e } { x!! }
+}
+
+fn from_literal(x Result[int, int]) -> int {
+    with Fail = effect Fail { fail(e) -> never { interrupt e } } { x!! }
+}
+
+fn none_code(_e RuntimeNoneError) -> int => 14
+
+fn from_option(x Option[int]) -> int {
+    with Fail = |e| interrupt none_code(e) { x!! }
+}
+
+fn mixed_first_throw(flag bool, x Result[int, int]) -> int {
+    with Fail = |e| interrupt e {
+        if flag { throw 15 }
+        x!!
+    }
+}
+
+fn mixed_first_bang(flag bool, x Result[int, int]) -> int {
+    with Fail = |e| interrupt e {
+        if flag { ro _ = x!! }
+        throw 16
+    }
+}
+
+fn nested(x Result[int, int], inner Result[int, str]) -> int {
+    with Fail = |e| interrupt e {
+        ro _ = with Fail[str] = |e| interrupt e.byte_len() { inner!! }
+        x!!
+    }
+}
+
+fn nested_any(x Result[int, int], inner Result[int, str]) -> int {
+    with Fail = |e| interrupt e {
+        ro _ = with Fail[any] = |_e| interrupt 0 { inner!! }
+        x!!
+    }
+}
+
+fn nested_bare(x Result[int, int], inner Result[int, str]) -> int {
+    with Fail = |e| interrupt e {
+        ro _ = with Fail = |e| interrupt e.byte_len() { inner!! }
+        x!!
+    }
+}
+
+fn main() Io -> () {
+    ro a = from_alias(Err(D523Issue { code: 11 }))
+    ro b = from_typed(Err(12))
+    ro c = from_literal(Err(13))
+    ro d = from_option(None)
+    ro e = mixed_first_throw(false, Err(15))
+    ro f = mixed_first_bang(false, Ok(0))
+    ro g = nested(Err(17), Err("inner"))
+    ro h = nested_any(Err(18), Err("inner"))
+    ro i = nested_bare(Err(19), Err("inner"))
+    println("${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i}")
+}

@@ -1,0 +1,16 @@
+// EXPECT_STDOUT 1 2
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d523_bare_bang_utf8
+
+fn offset_or_length(bytes []u8) -> int {
+    with Fail = |e| interrupt e.byte_offset {
+        ro text = bytes.to_str()!!
+        text.byte_len()
+    }
+}
+
+fn main() Io -> () {
+    ro invalid []u8 = [65, 255]
+    ro valid []u8 = [65, 66]
+    println("${offset_or_length(invalid)} ${offset_or_length(valid)}")
+}
