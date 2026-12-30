@@ -55437,6 +55437,10 @@ impl EffectConsumeModes {
 struct ConsumeRegistry {
     /// Receiver mode of the actual structural overload, by checked call.
     structural_modes: HashMap<crate::ast::ExprId, bool>,
+    /// Selected instance method: receiver mutability and fluent return.
+    fluent_place_methods: HashMap<crate::ast::ExprId, (bool, bool)>,
+    /// D246: a projection through a mutable pointer starts a new place.
+    mutable_pointer_places: HashSet<crate::ast::ExprId>,
     effect_modes: EffectConsumeModes,
     /// `(receiver_type, method_name)` — consume-методы.
     methods: HashSet<(String, String)>,
@@ -55907,7 +55911,7 @@ impl ConsumeRegistry {
     /// as overload resolution. Unselected calls retain the builtin and
     /// nominal checks below, including their arity and mode exemptions.
     fn record_structural_modes(&mut self, types: &TypeCheckCtx<'_>) {
-        let declarations: HashMap<Span, bool> = types.sig.method_table.values()
+        let declarations: HashMap<Span, (bool, bool, bool)> = types.sig.method_table.values()
             .flat_map(|methods| methods.values().flatten())
             .filter_map(|f| {
                 let r = f.receiver.as_ref()?;
@@ -55915,15 +55919,37 @@ impl ConsumeRegistry {
                 let structural = f.slice_element().is_some()
                     || f.generics.iter().any(|g| g.name == r.type_name)
                     || matches!(r.receiver_ty.as_ref(), Some(TypeRef::Tuple(..)));
-                structural.then_some((f.span, r.mutable))
+                Some((f.span, (r.mutable, f.returns_receiver, structural)))
             })
             .collect();
-        if declarations.is_empty() { return; }
         for (&id, span) in types.resolved_callees.borrow().iter() {
-            if let Some(&mutable) = declarations.get(span) {
-                self.structural_modes.insert(id, mutable);
+            if let Some(&(mutable, fluent, structural)) = declarations.get(span) {
+                self.fluent_place_methods.insert(id, (mutable, fluent));
+                if structural {
+                    self.structural_modes.insert(id, mutable);
+                }
             }
         }
+        self.mutable_pointer_places.extend(
+            types.resolved_types_buf.borrow().iter().filter_map(|(&id, ty)| {
+                matches!(ty.peel_view(), ResolvedType::TypedPtr(PointerModifier::Mut, _))
+                    .then_some(id)
+            }),
+        );
+    }
+
+    /// The invocation supplying a projected readonly fluent receiver.
+    fn projected_readonly_fluent(&self, receiver: &Expr) -> bool {
+        let mut current = receiver;
+        let mut projected = false;
+        while let ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } = &current.kind {
+            if self.mutable_pointer_places.contains(&obj.id) {
+                return false;
+            }
+            projected = true;
+            current = obj;
+        }
+        projected && matches!(self.fluent_place_methods.get(&current.id), Some((false, true)))
     }
 
     fn named_receiver_is_mut(&self, call: &Expr, ty: Option<&str>, method: &str,
@@ -56446,6 +56472,8 @@ impl ConsumeRegistry {
         effect_modes.collect(module);
         ConsumeRegistry {
             structural_modes: HashMap::new(),
+            fluent_place_methods: HashMap::new(),
+            mutable_pointer_places: HashSet::new(),
             effect_modes,
             method_param_output_keys,
             methods, fn_params, method_params, fn_return_types, recv_returning,
@@ -63537,6 +63565,17 @@ fn consume_walk_expr(ctx: &mut ConsumeCtx, e: &Expr, errors: &mut Vec<Diagnostic
             match &func.kind {
                 // Method call: obj.method(args).
                 ExprKind::Member { obj, name: method } => {
+                    if matches!(ctx.reg.fluent_place_methods.get(&e.id), Some((true, _)))
+                        && ctx.reg.projected_readonly_fluent(obj)
+                    {
+                        errors.push(Diagnostic::new(
+                            format!(
+                                "[E_RECEIVER_BINDING_NOT_MUT] cannot call mut-method `{method}` through a projection of a read-only `-> @` receiver (D326).",
+                            ),
+                            e.span,
+                        ));
+                    }
+
                     // Plan 128.2 Ф.1 — chain-receiver mut enforcement.
                     // `b.field.sub.mut_m()` где `b` — `ro` binding: чистый Ident
                     // path ниже видит `obj.kind == Member`, не `Ident`, и пропускает

@@ -38039,7 +38039,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     ExprKind::Ident(name) if self.lazy_const_sym(inner.span.file_id, name).is_some());
                 // Адресуемое место (включая ref-параметры: `&((*p))` ≡ `p`) —
                 // прямое взятие адреса (легаси-поведение, Р10/D326).
-                if !is_lazy_const_ident && Self::is_lvalue_receiver(inner) {
+                if !is_lazy_const_ident && (Self::is_lvalue_receiver(inner) || self.is_fluent_projection(inner)) {
                     return Ok(format!("(&({}))", place));
                 }
                 // Plan 172.14 Ф.1: rvalue-аргумент к by-ref параметру —

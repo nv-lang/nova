@@ -201,7 +201,7 @@ impl super::CEmitter {
         let is_lazy_const_ident = matches!(&obj_ast.map(|e| &e.kind),
             Some(ExprKind::Ident(name)) if obj_ast.map_or(false, |e| self.lazy_const_sym(e.span.file_id, name).is_some()));
         let addressable = !is_lazy_const_ident && obj_ast
-            .map(|e| Self::is_lvalue_receiver(e))
+            .map(|e| Self::is_lvalue_receiver(e) || self.is_fluent_projection(e))
             .unwrap_or_else(|| Self::looks_like_ident_str(obj_c));
 
         // A resolved fluent call can already carry its pointer ABI in
