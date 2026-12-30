@@ -1,4 +1,4 @@
-//! D448/D497 compatibility before type categories erase nested rows.
+//! D448/D497 and D87 compatibility before type categories erase nested contracts.
 
 use super::{array_elem_type, bare_effect_value_arity, is_row_var, GenericScope, TypeCheckCtx};
 use crate::ast::{TypeDecl, TypeDeclKind, TypeRef};
@@ -248,6 +248,32 @@ impl<'a, 'module: 'a> Walk<'a, 'module> {
                         (None, None) if ep == ap => None,
                         _ => continue,
                     };
+                    if decl.is_none() && ep.as_slice() == ["Effect"]
+                        && (1..=2).contains(&ea.len()) && (1..=2).contains(&aa.len())
+                    {
+                        // D87/D88: an omitted IRT promises the same thing as never.
+                        // An actual handler with a potentially interrupting contract
+                        // cannot be used where the block assumes no interrupt edge.
+                        let never = |cursor: Cursor<'_>| super::type_ref_is_never(cursor.ty);
+                        let exp_irt = ea.get(1).map(|t| self.peel(expected.at(t))).transpose()?;
+                        let act_irt = aa.get(1).map(|t| self.peel(actual.at(t))).transpose()?;
+                        if exp_irt.is_none_or(never) && !act_irt.is_none_or(never) {
+                            return Ok(true);
+                        }
+                        if let (Some(e), Some(a)) = (exp_irt, act_irt) {
+                            let e = self.checker.resolved_cat_of(e.ty, exp_scope);
+                            let a = self.checker.resolved_cat_of(a.ty, act_scope);
+                            use super::ResolvedType::{Any, Unit};
+                            if matches!((&e, &a), (Unit, t) | (t, Unit) if !matches!(t, Unit | Any)) {
+                                return Ok(true);
+                            }
+                        }
+                        descend(&ea[0], &aa[0]);
+                        if let Some((e, a)) = ea.get(1).zip(aa.get(1)) {
+                            descend(e, a);
+                        }
+                        continue;
+                    }
                     let params = decl.map_or(&[][..], |decl| decl.generics.as_slice());
                     let empty_arity = decl.and_then(bare_effect_value_arity).unwrap_or(0);
                     let arity = |args: &[TypeRef]| {
