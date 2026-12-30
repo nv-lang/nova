@@ -96,11 +96,12 @@ fn Emitter mut @print_lowered_head(cond Cond, chained bool) -> () {
             @body.append(@option_some_test(d.ty, d.name))
         }
         NotSome(l) => {
-            // The negation of the same door's test (wave P4's while-let exit):
-            // `!nova_opt_..._is_some(x)` -- one door, two polarities.
+            // Both the tag and pointer layouts emit a comparison. In C,
+            // unary ! binds more tightly than either == or !=.
             ro d = @lo.ir.decl_of(l)
-            @body.append("!")
+            @body.append("!(")
             @body.append(@option_some_test(d.ty, d.name))
+            @body.append(")")
         }
         // The `with` body runs when its frame's setjmp returned 0 (E.9 step 2).
         FrameEntered(f) => @body.append("setjmp(_novac_f${f}.jmp) == 0")

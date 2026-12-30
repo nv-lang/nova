@@ -383,6 +383,7 @@ fn main() {\n\
 }", std)
     assert(d.len() == 0, messages(d))
     assert(c.contains("while (1) {"), c)
+    assert(c.contains(".tag == NOVA_TAG_Option_Some)) {"), c)
     assert(c.contains("break;"), c)
     assert(c.contains(".value"), c)
 
