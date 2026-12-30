@@ -15,7 +15,7 @@ fn str mut @retarget_text(next str) -> () {
 
 fn str @retarget_local(next str) -> str {
     mut local = @
-    ((local).ptr) = next.ptr
+    (local.ptr) = next.ptr
     local
 }
 
