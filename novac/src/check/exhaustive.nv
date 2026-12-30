@@ -16,6 +16,7 @@ import ../sem.{PatShape, pattern_shape, pattern_head_text, pattern_subpatterns, 
 import ../sem.{pattern_fields, patfield_name, patfield_sub, pattern_rest}
 import ../sem.{variant_range_of, variant_in_sum, raw_vrow, VariantRow, payload_as_seen, no_vrow}
 import ../types.{TyId, is_ty}
+import ../names.{NameTable, NamespaceId}
 
 /// A pattern constraint on one column of the matrix.
 type CoverageCell value {
@@ -25,12 +26,6 @@ type CoverageCell value {
 /// The remaining constraints of one unguarded arm.
 type CoverageRow value {
     cells []CoverageCell /// Constraints in the same order as the column types.
-}
-
-/// A record field tested by at least one row.
-type CoverageField value {
-    name str /// Field spelling in a record pattern.
-    ty TyId /// Field type seen through the scrutinee.
 }
 
 /// One constructor class of values for the active column.
@@ -144,7 +139,8 @@ fn Checker @covers_rows(rows []CoverageRow, tys []TyId) -> bool {
 
 /// Partition named records by tested columns and arrays by length.
 fn Checker @covers_product_or_array(rows []CoverageRow, t TyId, tail []TyId) -> bool {
-    mut named = []CoverageField.new()
+    mut named = NameTable.new(NamespaceId.NsFields)
+    mut columns = []TyId.new()
     mut prefix = 0
     mut suffix = 0
     mut saw_array = false
@@ -156,10 +152,9 @@ fn Checker @covers_product_or_array(rows []CoverageRow, t TyId, tail []TyId) -> 
                 for field in pattern_fields(p) {
                     if patfield_sub(field).is_none() { continue }
                     ro name = patfield_name(field)
-                    mut seen = false
-                    for f in named { seen = seen || f.name == name }
-                    if seen { continue }
-                    named.push(CoverageField { name, ty: @chan.type_if_known(field.id_of()) })
+                    if cover_field_column(named, name) >= 0 { continue }
+                    named.put(name, columns.len())
+                    columns.push(@chan.type_if_known(field.id_of()))
                 }
             } else if pattern_shape(p) == PatShape.Array {
                 saw_array = true
@@ -185,8 +180,6 @@ fn Checker @covers_product_or_array(rows []CoverageRow, t TyId, tail []TyId) -> 
         return true
     }
     if !saw_record { return false }
-    mut columns = []TyId.new()
-    for f in named { columns.push(f.ty) }
     mut specialized = []CoverageRow.new()
     for row in rows {
         if Some(p) = row.cells[0].pat {
@@ -196,12 +189,10 @@ fn Checker @covers_product_or_array(rows []CoverageRow, t TyId, tail []TyId) -> 
             // An unconstrained cell matches this record.
         }
         mut cells = []CoverageCell.new()
-        for f in named {
-            ro sub = match row.cells[0].pat {
-                Some(p) => record_cover_field(p, f.name)
-                None => None
-            }
-            cells.push(CoverageCell { pat: sub })
+        for _ in 0..columns.len() { cells.push(CoverageCell { pat: None }) }
+        match row.cells[0].pat {
+            Some(p) => project_cover_fields(p, named, cells)
+            None => {}
         }
         append_cover_row(cells, row, specialized)
     }
@@ -219,12 +210,17 @@ fn array_prefix(p Node) -> int {
     n
 }
 
-/// Find the constraint on a named field, if any.
-fn record_cover_field(p Node, name str) -> Option[Node] {
+/// Resolve a field to a column in the current product.
+#realtime nogc
+fn cover_field_column(named NameTable, name str) -> int => named.find(name)
+
+/// Scatter a row's field constraints into the current product's columns.
+fn project_cover_fields(p Node, named NameTable, mut cells []CoverageCell) -> () {
     for f in pattern_fields(p) {
-        if patfield_name(f) == name { return patfield_sub(f) }
+        ro column = cover_field_column(named, patfield_name(f))
+        if column < 0 { continue }
+        cells[column] = CoverageCell { pat: patfield_sub(f) }
     }
-    None
 }
 
 /// Append the untouched suffix of the row and store the specialized row.
@@ -279,7 +275,12 @@ fn Checker @specialize_cover_pattern(p Node, t TyId, head CoverageHead, n int, m
             if (variant_in_sum(@ctx, t, pattern_head_text(p)) ?? no_vrow()) != v { return false }
             if shape == PatShape.Record {
                 ro off = @ctx.variant_rows[raw_vrow(v)].payload_off
-                for i in 0..n { cells.push(CoverageCell { pat: record_cover_field(p, @ctx.payload_names[off + i]) }) }
+                mut named = NameTable.new(NamespaceId.NsFields)
+                for i in 0..n {
+                    named.put(@ctx.payload_names[off + i], i)
+                    cells.push(CoverageCell { pat: None })
+                }
+                project_cover_fields(p, named, cells)
             } else {
                 for sub in pattern_subpatterns(p) { cells.push(CoverageCell { pat: Some(sub) }) }
             }

@@ -43,6 +43,21 @@ fn diagonal_coverage_controls() -> () {
     assert(diagnose("${head}${diag}${upper}${lower}${end}") == 0, "both cross terms complete the product")
 }
 
+fn record_coverage_controls() -> () {
+    ro head = "type Left { flag bool, extra bool }\ntype Right { extra bool, flag bool }\ntype Entry enum | Pair(Left, Right)\nfn score(x Entry) -> int {\n match x {\n"
+    ro tt = "Pair(Left { flag: true, extra: _ }, Right { extra: _, flag: true }) => 1\n"
+    ro ff = "Pair(Left { extra: _, flag: false }, Right { flag: false, extra: _ }) => 2\n"
+    ro tf = "Pair(Left { extra: _, flag: true }, Right { flag: false, extra: _ }) => 3\n"
+    ro ft = "Pair(Left { flag: false, extra: _ }, Right { extra: _, flag: true }) => 4\n"
+    ro end = "}\n}\n"
+    ro missing_ft = diagnose_first_msg("${head}${tt}${ff}${tf}${end}")
+    ro missing_tf = diagnose_first_msg("${head}${ft}${ff}${tt}${end}")
+    assert(missing_ft.contains("variant uncovered"), "the second cross term is required across distinct records")
+    assert(missing_tf.contains("variant uncovered"), "the first cross term is required after permuting arms")
+    assert(diagnose("${head}${tt}${ff}${tf}${ft}${end}") == 0, "mixed field order covers the product")
+    assert(diagnose("${head}${ft}${tf}${ff}${tt}${end}") == 0, "permuting arms preserves record coverage")
+}
+
 test "match exhaustiveness: a later match is still checked after an earlier one's own refusal (registry #1242)" {
     // @type_match/@type_match_stmt compared `@out.len()` against a LITERAL
     // 0 (absolute -- "has anything at all been refused in this file since
@@ -64,4 +79,5 @@ test "match exhaustiveness: a later match is still checked after an earlier one'
     guarded_coverage_control()
     alternative_and_array_controls()
     diagonal_coverage_controls()
+    record_coverage_controls()
 }
