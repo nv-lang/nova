@@ -141,9 +141,9 @@ test "D63 barrier: nested blocks -- leaving the inner one keeps the outer" panic
 test "D63: a typed throw in a spawned fiber sees an empty chain" {
     supervised {
         spawn {
-            ro caught = with Fail = effect Fail { fail(_msg) -> never { interrupt () } } {
+            ro caught = with Fail = effect Fail { fail(_msg) -> never { interrupt 0 } } {
                 ro _ = r1916_run(r1916_thrower)
-                0
+                1
             }
             assert(caught == 0)
         }

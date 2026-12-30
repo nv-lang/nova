@@ -26,8 +26,11 @@ fn main() Io -> () {
     consume c = select_one(Ticket { hits }, true)
     c.close()
     ro selected = hits.load()
-    with Fail = effect Fail { fail(_msg) -> never { interrupt () } } {
-        cut(Ticket { hits }, true)
+    ro caught = with Fail = effect Fail { fail(_msg) -> never { interrupt true } } {
+        consume returned = cut(Ticket { hits }, true)
+        returned.close()
+        false
     }
+    assert(caught)
     println("left=${left} right=${right} match=${selected} throw=${hits.load()}")
 }
