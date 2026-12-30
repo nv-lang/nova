@@ -28,7 +28,7 @@ fn main() Io Detach Time -> () {
             spawn { service(done.tx) }
             #thread(main)
             spawn {
-                assert(done.rx.recv().unwrap() == 7)
+                assert(done.rx.recv() == Some(7))
                 e6_total += e6_tag
             }
             #thread(same)

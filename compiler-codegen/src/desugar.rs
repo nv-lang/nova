@@ -555,7 +555,7 @@ impl DesugarCtx {
                     //
                     //   let _src = <spread-expr>;
                     //   for _k in _src.keys() {
-                    //       let _v = _src.get(_k).unwrap()
+                    //       let _v = _src.get(_k) ?? panic("missing spread key")
                     //       _mN.insert(_k, _v)
                     //   }
                     let src_tmp = format!("{}_spr{}", tmp, idx);
@@ -585,7 +585,7 @@ impl DesugarCtx {
                         },
                         span,
                     );
-                    // let _v = _src.get(_k).unwrap()
+                    // let _v = _src.get(_k) ?? panic("missing spread key")
                     let get_call = Expr::new(
                         ExprKind::Call {
                             func: Box::new(Expr::new(
@@ -600,25 +600,26 @@ impl DesugarCtx {
                         },
                         span,
                     );
-                    let unwrap_call = Expr::new(
+                    // The key comes from this same map. An absent value violates
+                    // that invariant, not a caller-visible Fail effect (D85).
+                    let missing = Expr::new(
                         ExprKind::Call {
-                            func: Box::new(Expr::new(
-                                ExprKind::Member {
-                                    obj: Box::new(get_call),
-                                    name: "unwrap".to_string(),
-                                },
-                                span,
-                            )),
-                            args: vec![],
+                            func: Box::new(Expr::new(ExprKind::Ident("panic".into()), span)),
+                            args: vec![CallArg::Item(Expr::new(
+                                ExprKind::StrLit("missing spread key".into()), span,
+                            ))],
                             trailing: None,
                         },
                         span,
+                    );
+                    let value = Expr::new(
+                        ExprKind::Coalesce(Box::new(get_call), Box::new(missing)), span,
                     );
                     let v_let = Stmt::Let(LetDecl {
                         mutable: false,
                         pattern: Pattern::Ident { name: v_name.clone(), span, is_mut: false, is_consume: false },
                         ty: None,
-                        value: unwrap_call,
+                        value,
                         span,
                         thread_storage: None,
                         is_ghost: false,

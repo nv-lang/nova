@@ -50,7 +50,7 @@ fn wrapped(k int) -> Result[Val, str] {
         }
         _ => Val.Num(k)
     })
-    Ok(o.unwrap())
+    match o { Some(v) => Ok(v), None => Err("missing wrapped value") }
 }
 
 fn diverging_arm(k int) -> Result[Val, str] {

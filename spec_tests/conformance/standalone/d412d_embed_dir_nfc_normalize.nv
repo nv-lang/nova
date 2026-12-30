@@ -22,7 +22,7 @@ test "embed_dir NFC-normalizes an on-disk NFD file name — NFC-literal lookup h
     assert(d.has("café.txt"))
     ro got = d.get("café.txt")
     assert(got.is_some())
-    ro bytes = got.unwrap()
+    ro bytes = got ?? panic("missing normalized key")
     ro want = x"6E 66 63 2D 6F 6B"   // "nfc-ok"
     assert(bytes.len() == want.len())
     mut i = 0

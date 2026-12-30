@@ -12,5 +12,6 @@ fn label(s State) -> str => s.clone().label()
 
 fn main() Io -> () {
     ro row JsonObject = { iid: JsonValue.str(label(Waiting(1))) }
-    println(row.get("iid").unwrap().str().unwrap())
+    ro iid = row.get("iid") ?? panic("missing iid")
+    println(iid.str() ?? panic("iid is not a string"))
 }

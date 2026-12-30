@@ -9,4 +9,7 @@ module derive_seed_combined_cu.dsc_b
 import ./dsc_a.{DscRec, dsc_make}
 import std.encoding.serde.{json_encode}
 
-export fn dsc_to_json() -> str => json_encode(dsc_make()).unwrap()
+export fn dsc_to_json() -> str => match json_encode(dsc_make()) {
+    Ok(json) => json
+    Err(_) => panic("cannot encode derived fixture")
+}

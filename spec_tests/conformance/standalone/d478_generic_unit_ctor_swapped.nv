@@ -57,11 +57,11 @@ fn main() Io -> () {
     ro admission Admission = Admission.Unknown
     match admission { Unknown => (), _ => assert(false) }
 
-    ro first = observe(0).unwrap()
+    ro first = match observe(0) { Ok(s) => s, Err(e) => panic(e) }
     assert_observation(first, 0)
-    ro second = observe(97).unwrap()
+    ro second = match observe(97) { Ok(s) => s, Err(e) => panic(e) }
     assert_observation(second, 97)
-    ro third = observe(99).unwrap()
+    ro third = match observe(99) { Ok(s) => s, Err(e) => panic(e) }
     assert_observation(third, 99)
     assert_observation(first, 0)
     assert_observation(second, 97)

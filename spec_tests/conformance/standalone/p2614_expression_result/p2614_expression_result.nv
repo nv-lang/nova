@@ -15,13 +15,15 @@ fn main() Io Time -> () {
     ro label = sample.text()
     ro title = caption(sample)
     ro row JsonObject = { title, checked_at: now, value: n, label, local: local.amount() }
-    assert(row.get("checked_at").unwrap().int().unwrap() == now)
+    ro stamp = row.get("checked_at") ?? panic("missing checked_at")
+    assert(stamp.int() == Some(now))
     ro nested JsonObject = { row, }
-    ro inner = nested.get("row").unwrap().object().unwrap()
-    ro text = inner.get("label").unwrap().str().unwrap()
-    assert(inner.get("title").unwrap().str().unwrap() == text)
-    ro num = inner.get("value").unwrap().int().unwrap()
-    ro value = inner.get("local").unwrap().int().unwrap()
+    ro entry = nested.get("row") ?? panic("missing row")
+    ro inner = entry.object() ?? panic("row is not an object")
+    ro text = (inner.get("label") ?? panic("missing label")).str() ?? panic("invalid label")
+    assert((inner.get("title") ?? panic("missing title")).str() == Some(text))
+    ro num = (inner.get("value") ?? panic("missing value")).int() ?? panic("invalid value")
+    ro value = (inner.get("local") ?? panic("missing local")).int() ?? panic("invalid local")
     assert(JsonValue.object(inner).to_str() == JsonValue.object(row).to_str())
     println("wrapped ${num} ${text} ${value}")
 }

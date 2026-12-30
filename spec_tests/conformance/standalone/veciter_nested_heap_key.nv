@@ -8,7 +8,7 @@ type Key { name str, number int }
 fn main() Io -> () {
     mut values = HashMap[Key, str].new()
     values.insert(Key { name: "one", number: 1 }, "va")
-    ro value = values.get(Key { name: "one", number: 1 }).unwrap()
+    ro value = values.get(Key { name: "one", number: 1 }) ?? panic("missing key one")
     assert(value == "va")
     println("heap key: va")
 }

@@ -12,7 +12,7 @@ fn main() Io -> () {
     ro outer Layer[Layer[Cell]] = { item: inner }
     items.push(outer)
     mut cursor = items.iter()
-    ro layer = cursor.next().unwrap()
+    ro layer = cursor.next() ?? panic("missing first layer")
     assert(layer.item.item.n == 23)
     println("nested cursor: 23")
 }

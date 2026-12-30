@@ -27,7 +27,7 @@ fn main() Io Time -> () {
         spawn { assert(answers.tx.send(snapshot(25))) }
     }
     if e6_owner_id != 0 { panic("main was used as a dedicated thread") }
-    ro a = answers.rx.recv().unwrap()
-    ro b = answers.rx.recv().unwrap()
+    ro a = answers.rx.recv() ?? panic("missing first answer")
+    ro b = answers.rx.recv() ?? panic("missing second answer")
     print("${a + b}")
 }

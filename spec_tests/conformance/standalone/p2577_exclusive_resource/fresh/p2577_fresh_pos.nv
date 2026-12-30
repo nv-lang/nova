@@ -21,6 +21,6 @@ fn main() Io -> () {
     // The join has happened: both objects are created and released.
     ro first = done.rx.recv()
     ro second = done.rx.recv()
-    if !first.unwrap() || !second.unwrap() { panic("object was not released") }
+    if first != Some(true) || second != Some(true) { panic("object was not released") }
     print("ok")
 }

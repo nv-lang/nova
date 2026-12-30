@@ -16,7 +16,7 @@ test "embed_dir(glob: \"*.png\") — '*' does not cross '/' (top-level only, D41
     assert(!d412e_top_pngs.has("b.txt"))
 
     // Round-trip byte-check on the one surviving entry.
-    ro d412e_bytes = d412e_top_pngs.get("a.png").unwrap()
+    ro d412e_bytes = d412e_top_pngs.get("a.png") ?? panic("glob omitted a.png")
     ro d412e_want []u8 = [0x50, 0x4E, 0x47, 0x54, 0x4F, 0x50]   // "PNGTOP"
     assert(d412e_bytes.len() == d412e_want.len())
     mut d412e_i = 0

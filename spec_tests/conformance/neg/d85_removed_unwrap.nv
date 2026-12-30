@@ -1,0 +1,29 @@
+// EXPECT_COMPILE_ERROR E7320
+module neg.d85_removed_unwrap
+
+type Maybe[T] alias Option[T]
+type Reply[T] alias Result[T, str]
+type Packet { data Option[int] }
+
+fn reject(o Option[int], r Result[int, str], a Maybe[int], b Reply[int], p Packet, xs []Option[int]) {
+    // nova:expect E7320 -- D85 removes unwrap on the Option parameter
+    ro _o = o.unwrap()
+    // nova:expect E7320 -- D85 removes unwrap on the Result parameter
+    ro _r = r.unwrap()
+    // nova:expect E7320 -- D85 removes unwrap on the transparent Option alias
+    ro _a = a.unwrap()
+    // nova:expect E7320 -- D85 removes unwrap on the transparent Result alias
+    ro _b = b.unwrap()
+    // nova:expect E7320 -- D85 removes unwrap on the record field holding Option
+    ro _p = p.data.unwrap()
+    // nova:expect E7320 -- D85 removes unwrap on the indexed Option element
+    ro _x = xs[0].unwrap()
+    // nova:expect E7320 -- D85 removes unwrap on the inferred Some constructor
+    ro _c = Some(42).unwrap()
+    // nova:expect E7320 -- D85 removes unwrap on the Ok constructor before error type inference
+    ro _ok = Ok(42).unwrap()
+    // nova:expect E7320 -- D85 removes unwrap on the Err constructor before success type inference
+    ro _err = Err("missing").unwrap()
+}
+
+fn main() {}

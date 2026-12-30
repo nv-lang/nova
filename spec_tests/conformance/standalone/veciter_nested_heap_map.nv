@@ -9,7 +9,7 @@ fn main() Io -> () {
     mut values = HashMap[int, []Card].new()
     values.insert(0, [Card { n: 17 }])
     assert(values.len() == 1)
-    ro cards = values.get(0).unwrap()
+    ro cards = values.get(0) ?? panic("missing cards at key zero")
     assert(cards[0].n == 17)
     println("nested map: 17")
 }

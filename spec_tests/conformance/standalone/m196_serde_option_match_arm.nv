@@ -31,14 +31,14 @@ type M196Rec { ro tag str, ro note Option[str] }
 // per field rather than the whole-string literal so this pin isn't flaky.
 test "Option[str]@serialize match-arm-bound receiver — Some(v) (196-capstone B11ai)" {
     ro r = M196Rec { tag: "a", note: Some("hi") }
-    ro j = json_encode(r).unwrap()
+    ro j = json_encode(r) ?? panic("cannot encode optional field")
     assert(j.contains("\"tag\":\"a\""))
     assert(j.contains("\"note\":\"hi\""))
 }
 
 test "Option[str]@serialize match-arm-bound receiver — None (196-capstone B11ai)" {
     ro r = M196Rec { tag: "b", note: None }
-    ro j = json_encode(r).unwrap()
+    ro j = json_encode(r) ?? panic("cannot encode optional field")
     assert(j.contains("\"tag\":\"b\""))
     assert(j.contains("\"note\":null"))
 }

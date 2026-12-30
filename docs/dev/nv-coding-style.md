@@ -577,8 +577,7 @@ fn Locale @to_lower() -> str => "custom"
 ```nv
 // universal: статический моно-диспетч, zero-cost, hot-path (как std/sort.nv:184):
 fn []gen[T Compare] @min_of() -> Option[T] {
-    if @is_empty() { return None }
-    mut m = @get(0).unwrap()
+    mut m = @get(0)?
     for x in @ { if x.compare(m) < 0 { m = x } }
     Some(m)
 }

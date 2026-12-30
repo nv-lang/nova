@@ -19,5 +19,7 @@ fn main() {
     ro s = Some(5)
     ro o Result[int, str] = Ok(3)
     ro x = 4
-    print("m=${m.len()} d=${d.len()} s=${s.unwrap()} o=${o.unwrap()} x=${x}")
+    ro some_value = s ?? panic("missing constructor value")
+    ro ok_value = match o { Ok(v) => v, Err(e) => panic(e) }
+    print("m=${m.len()} d=${d.len()} s=${some_value} o=${ok_value} x=${x}")
 }

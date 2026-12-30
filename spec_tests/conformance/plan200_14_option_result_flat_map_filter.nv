@@ -62,7 +62,8 @@ test "Option.flat_map[U]: chained through env-like lookup, resolves via ?? defau
 test "Option.flat_map[U]: type-changing T -> record U (D119 method-level generic)" {
     ro o = Some(4)
     ro w = o.flat_map{|x| Some(p200_14_wrap(x))}
-    assert(w.unwrap().n == 40)
+    ro wrapped = w ?? panic("flat_map lost Some")
+    assert(wrapped.n == 40)
 }
 
 test "Option.filter: Some passing predicate stays Some" {
@@ -99,13 +100,13 @@ test "Result.flat_map[U]: Ok -> f(v), no nested Result[Result[U,E],E] (Plan 200 
     ro r = p200_14_check_positive(6)
     ro w = r.flat_map{|x| p200_14_check_positive(x - 10)}
     assert(w.is_err())
-    assert(w.err().unwrap() == "not positive")
+    assert(w.err() == Some("not positive"))
 }
 
 test "Result.flat_map[U]: Ok -> f(v) -> Ok stays Ok, value transformed" {
     ro r = p200_14_check_positive(6)
     ro w = r.flat_map{|x| p200_14_check_positive(x + 100)}
-    assert(w.unwrap() == 106)
+    match w { Ok(n) => assert(n == 106), Err(e) => panic(e) }
 }
 
 test "Result.flat_map[U]: Err short-circuits, f never called, E untouched" {
@@ -113,12 +114,12 @@ test "Result.flat_map[U]: Err short-circuits, f never called, E untouched" {
     mut called = false
     ro w = r.flat_map{|x| { called = true; p200_14_check_positive(x) }}
     assert(w.is_err())
-    assert(w.err().unwrap() == "not positive")
+    assert(w.err() == Some("not positive"))
     assert(!called)
 }
 
 test "Result.flat_map[U]: type-changing T -> record U (D119 method-level generic)" {
     ro r = p200_14_check_positive(4)
     ro w = r.flat_map{|x| Ok(p200_14_wrap(x)) as Result[P200_14Wrapped, str]}
-    assert(w.unwrap().n == 40)
+    match w { Ok(v) => assert(v.n == 40), Err(e) => panic(e) }
 }

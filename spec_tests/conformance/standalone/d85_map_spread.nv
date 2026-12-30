@@ -1,0 +1,10 @@
+// EXPECT_EXIT 0
+module standalone.d85_map_spread
+import std.collections.hash_map.{HashMap}
+
+fn main() {
+    ro source HashMap[str, int] = ["one": 1]
+    ro both HashMap[str, int] = [...source, "two": 2]
+    assert(both.get("one") == Some(1))
+    assert(both.get("two") == Some(2))
+}

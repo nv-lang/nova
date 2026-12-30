@@ -1,0 +1,15 @@
+// EXPECT_STDOUT 42
+module standalone.d85_unwrap_user_method
+
+type Parcel { value int }
+fn Parcel @unwrap() -> int => @value
+
+type Choice enum Ok(int) | Lost
+fn Choice @unwrap() -> int => match @ { Ok(v) => v, Lost => 0 }
+
+fn main() Io -> () {
+    ro choice Choice = Ok(42)
+    assert(choice.unwrap() == 42)
+    ro parcel = Parcel { value: 42 }
+    println(parcel.unwrap())
+}

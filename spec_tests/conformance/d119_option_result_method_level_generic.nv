@@ -43,55 +43,59 @@ fn d119m_check_positive(n int) -> Result[int, str] {
 test "Option.map[U] type-changing int -> record, not collapsed to nova_int (D119/D85)" {
     ro o = Some(41)
     ro w = o.map{|x| d119m_wrap(x + 1)}
-    assert(w.unwrap().n == 42)
-    assert(w.unwrap().tag == "wrapped")
+    ro payload = w ?? panic("missing mapped record")
+    assert(payload.n == 42)
+    assert(payload.tag == "wrapped")
 }
 
 test "Option.map[U] chain int -> str -> record, no erasure across two hops (D119/D85)" {
     ro o = Some(9)
     ro w = o.map{|x| x.to_str()}.map{|s| d119m_wrap(s.byte_len())}
-    assert(w.unwrap().n == 1)
-    assert(w.unwrap().tag == "wrapped")
+    ro payload = w ?? panic("missing mapped record")
+    assert(payload.n == 1)
+    assert(payload.tag == "wrapped")
 }
 
 test "Option.ok_or[E] converts Option[int] -> Result[int,str], both Some/None paths (D85)" {
     ro some_val = Some(7)
     ro r1 = some_val.ok_or("missing")
-    assert(r1.unwrap() == 7)
+    match r1 { Ok(n) => assert(n == 7), Err(e) => panic(e) }
 
     ro none_val = None as Option[int]
     ro r2 = none_val.ok_or("missing")
     assert(r2.is_err())
-    assert(r2.err().unwrap() == "missing")
+    assert(r2.err() == Some("missing"))
 }
 
 test "Option.ok_or[E] with a RECORD error type, cross-boundary E (D85)" {
     ro none_val = None as Option[int]
     ro r = none_val.ok_or(d119m_wrap_err("no value"))
     assert(r.is_err())
-    assert(r.err().unwrap().msg == "no value")
-    assert(r.err().unwrap().code == 1)
+    ro failure = r.err() ?? panic("missing record error")
+    assert(failure.msg == "no value")
+    assert(failure.code == 1)
 }
 
 test "Result.map[U] type-changing int -> record on the Ok path (D119/D85)" {
     ro r = d119m_check_positive(6)
     ro w = r.map{|x| d119m_wrap(x)}
-    assert(w.unwrap().n == 6)
-    assert(w.unwrap().tag == "wrapped")
+    ro payload = w ?? panic("missing mapped record")
+    assert(payload.n == 6)
+    assert(payload.tag == "wrapped")
 }
 
 test "Result.map[U] short-circuits on the Err path, E untouched (D119/D85)" {
     ro r = d119m_check_positive(-3)
     ro w = r.map{|x| d119m_wrap(x)}
     assert(w.is_err())
-    assert(w.err().unwrap() == "not positive")
+    assert(w.err() == Some("not positive"))
 }
 
 test "Result.map_err[F] type-changing str -> record on the Err path (D119/D85)" {
     ro r = d119m_check_positive(-5)
     ro w = r.map_err{|e| d119m_wrap_err(e)}
     assert(w.is_err())
-    ro e = w.err().unwrap()
+    ro e = w.err() ?? panic("missing mapped error")
     assert(e.msg == "not positive")
     assert(e.code == 1)
 }
@@ -99,5 +103,5 @@ test "Result.map_err[F] type-changing str -> record on the Err path (D119/D85)" 
 test "Result.map_err[F] short-circuits on the Ok path, T untouched (D119/D85)" {
     ro r = d119m_check_positive(4)
     ro w = r.map_err{|e| d119m_wrap_err(e)}
-    assert(w.unwrap() == 4)
+    match w { Ok(n) => assert(n == 4), Err(e) => panic(e.msg) }
 }

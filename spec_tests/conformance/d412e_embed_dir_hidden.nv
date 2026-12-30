@@ -24,7 +24,7 @@ test "embed_dir(hidden: true) includes dot-files opt-in (Go-паритет+, D41
     assert(d412e_shown.len() == 2)
     assert(d412e_shown.has("visible.txt"))
     assert(d412e_shown.has(".secret"))
-    ro d412e_secret_bytes = d412e_shown.get(".secret").unwrap()
+    ro d412e_secret_bytes = d412e_shown.get(".secret") ?? panic("missing hidden fixture")
     ro d412e_want []u8 = [0x53, 0x45, 0x43, 0x52, 0x45, 0x54]   // "SECRET"
     assert(d412e_secret_bytes.len() == d412e_want.len())
     mut d412e_i = 0

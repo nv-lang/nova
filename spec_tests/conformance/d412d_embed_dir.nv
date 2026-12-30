@@ -25,7 +25,7 @@ test "embed_dir(\"d412d_dir\") round-trips bytes, sorted paths, len/has/get (D41
     ro d412d_alpha = d412d_all.get("alpha.txt")
     ro d412d_want_alpha = x"41 42 43"                 // "ABC"
     assert(d412d_alpha.is_some())
-    ro d412d_alpha_bytes = d412d_alpha.unwrap()
+    ro d412d_alpha_bytes = d412d_alpha ?? panic("missing alpha.txt")
     assert(d412d_alpha_bytes.len() == d412d_want_alpha.len())
     mut d412d_i = 0
     while d412d_i < d412d_alpha_bytes.len() {
@@ -33,14 +33,14 @@ test "embed_dir(\"d412d_dir\") round-trips bytes, sorted paths, len/has/get (D41
         d412d_i = d412d_i + 1
     }
 
-    ro d412d_beta = d412d_all.get("beta.txt").unwrap()
+    ro d412d_beta = d412d_all.get("beta.txt") ?? panic("missing beta.txt")
     ro d412d_want_beta = x"58 59"                     // "XY"
     assert(d412d_beta.len() == d412d_want_beta.len())
     assert(d412d_beta[0] == d412d_want_beta[0])
     assert(d412d_beta[1] == d412d_want_beta[1])
 
     // Рекурсия: вложенный nested/gamma.txt тоже встроен.
-    ro d412d_gamma = d412d_all.get("nested/gamma.txt").unwrap()
+    ro d412d_gamma = d412d_all.get("nested/gamma.txt") ?? panic("missing nested/gamma.txt")
     ro d412d_want_gamma = x"57 58 59 5A"              // "WXYZ"
     assert(d412d_gamma.len() == d412d_want_gamma.len())
     mut d412d_j = 0

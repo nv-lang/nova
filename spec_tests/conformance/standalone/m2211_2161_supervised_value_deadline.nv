@@ -37,5 +37,6 @@ fn main() {
     // This nonblocking read succeeds because supervised has joined the child.
     ro answer = ready.rx.try_recv()
     assert(answer == Some(42))
-    println("child reply after join: ${answer.unwrap()}")
+    ro reply = answer ?? panic("missing child reply after join")
+    println("child reply after join: ${reply}")
 }

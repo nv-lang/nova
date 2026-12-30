@@ -13,7 +13,7 @@ test "embed_dir finds non-ASCII file name by exact byte key (D412-amendment)" {
     assert(d.has("café.txt"))
     ro got = d.get("café.txt")
     assert(got.is_some())
-    ro bytes = got.unwrap()
+    ro bytes = got ?? panic("missing non-ASCII key")
     ro want = x"75 6E 69 63 6F 64 65 2D 6F 6B"   // "unicode-ok"
     assert(bytes.len() == want.len())
     mut i = 0

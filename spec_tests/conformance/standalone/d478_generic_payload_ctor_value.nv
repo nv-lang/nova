@@ -11,7 +11,8 @@ fn report() -> Result[Outcome[str], str] {
 }
 
 fn main() Io -> () {
-    match report().unwrap() {
+    ro outcome = match report() { Ok(value) => value, Err(e) => panic(e) }
+    match outcome {
         Rejected(witness) => assert(witness.epoch == 19)
         _ => assert(false)
     }

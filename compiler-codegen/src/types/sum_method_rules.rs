@@ -12,11 +12,10 @@
 //! bare-`T` blankets (`fn[T] T @m`) and the compiler's intrinsics -- nothing else answers a call
 //! on them. The receiver is typed by the full inference (the checker channel when it is silent),
 //! so every receiver shape is judged: a binding, a constructor call, an index, a field.
-//! `unwrap` is retracted too (D85/D86) but is still served by the emitter (the map-spread
-//! desugaring synthesises `.get(k).unwrap()`); refusing it is a decision of its own.
+//! D85 removes unwrap only from the two builtin sums, including aliases.
 //!
 //! Registry 221.1 #2615 extends the existence check to declared sums. A
-//! receiver may be the result of a call such as `item.get(key).unwrap()`.
+//! receiver may be the result of a call such as `item.get(key)!!`.
 //! Look up both declared and synthesized methods, protocol defaults and
 //! generic extensions before refusing it. The receiver form `@.method()`
 //! already has a check in the member pass (#2529).
@@ -52,16 +51,34 @@ impl<'a> TypeCheckCtx<'a> {
         span: crate::diag::Span,
         errors: &mut Vec<Diagnostic>,
     ) {
-        if method == "unwrap" {
-            return;
-        }
         // The full inference first; the checker channel when it is silent (an element
         // read out of `Vec[Option[int]]` by index is typed there).
         let channel = || {
             obj.id.is_set().then(|| self.resolved_types_buf.borrow().get(&obj.id).cloned()).flatten()
                 .and_then(|rt| Self::resolved_to_typeref(&rt, obj.span))
         };
-        let Some(t) = self.infer_expr_type(obj, scope).or_else(channel) else { return };
+        let inferred = self.infer_expr_type(obj, scope).or_else(channel);
+        if method == "unwrap" {
+            // A bare Ok(v) has no error argument yet. Resolve the constructor
+            // by its declaration, never by spelling alone (D478).
+            let owner = inferred.as_ref().and_then(|ty| {
+                let expanded = self.spell_through_aliases(ty.strip_modifiers());
+                let TypeRef::Named { path, .. } = expanded.strip_modifiers() else { return None };
+                match path.as_slice() {
+                    [owner] => Some(owner.clone()),
+                    _ => None,
+                }
+            }).or_else(|| self.variant_ctor_use(obj, scope).map(|ctor| ctor.sum));
+            if let Some(owner @ ("Option" | "Result")) = owner.as_deref() {
+                errors.push(Diagnostic::new(
+                    format!("[E7320] `{owner}.unwrap()` was removed (D85). Use `!!` with a compatible \
+                             Fail handler or effect, or handle the value explicitly with `match`."),
+                    span,
+                ));
+            }
+            return;
+        }
+        let Some(t) = inferred else { return };
         let peeled = t.strip_modifiers();
         // D483 (§4.1): a `.` member on a raw pointer is the REMOVED auto-deref
         // spelling — `check_member` is the ONE verdict there

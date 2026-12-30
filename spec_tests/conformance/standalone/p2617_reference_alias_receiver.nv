@@ -16,6 +16,7 @@ fn main() Io -> () {
     assert(obj.len() == 1)
     ro _old = obj.insert("n", JsonValue.int(view.read_value()))
     assert(obj.len() == 2)
-    assert(obj.get("n").unwrap().int().unwrap() == 9)
+    ro n = obj.get("n") ?? panic("missing n")
+    assert(n.int() == Some(9))
     println("ok")
 }

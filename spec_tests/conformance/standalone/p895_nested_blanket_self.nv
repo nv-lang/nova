@@ -7,9 +7,9 @@ fn gen[SignedInts].p895_maybe(i int) -> Option[Self] => Some(i as Self)
 fn gen[T SignedInts].p895_checked(i int) -> Result[Self, str] => Ok(i as T)
 
 fn main() Io -> () {
-    ro a = i64.p895_maybe(3).unwrap()
-    ro b = i32.p895_maybe(-7).unwrap()
-    ro c = i32.p895_checked(41).unwrap()
-    ro d = i64.p895_checked(-17).unwrap()
+    ro a = i64.p895_maybe(3) ?? panic("missing i64")
+    ro b = i32.p895_maybe(-7) ?? panic("missing i32")
+    ro c = match i32.p895_checked(41) { Ok(v) => v, Err(e) => panic(e) }
+    ro d = match i64.p895_checked(-17) { Ok(v) => v, Err(e) => panic(e) }
     println("${a} ${b} ${c} ${d}")
 }

@@ -7,8 +7,8 @@ type State enum
     | Waiting(int)
 
 fn reject(s State, item JsonObject, v JsonValue) -> () {
-    // nova:expect E7320 -- a method on the sum returned by unwrap must exist
-    ro _bad = item.get("iid").unwrap().str_val().unwrap()
+    // nova:expect E7320 -- a method on the extracted sum must exist
+    ro _bad = (item.get("iid") ?? panic("missing iid")).str_val()
     // nova:expect E7320 -- the same mistake on a declared parameter
     ro _b = v.str_val()
     // nova:expect E7320 -- user-defined sum

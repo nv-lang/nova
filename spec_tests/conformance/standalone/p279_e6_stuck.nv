@@ -12,5 +12,5 @@ fn main() Detach -> () {
         uv_sleep(60000)
         panic("process waited for an uninterruptible call")
     }
-    assert(ack.rx.recv().unwrap() == 1)
+    assert(ack.rx.recv() == Some(1))
 }

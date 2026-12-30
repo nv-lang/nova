@@ -9,5 +9,6 @@ fn main() Io -> () {
     ro channel = Chan[int].new(1)
     ro item = OwnedNumber { number: 42 }
     assert(channel.tx.send(item.number))
-    print("${channel.rx.recv().unwrap()}")
+    ro snapshot = channel.rx.recv() ?? panic("missing snapshot")
+    print("${snapshot}")
 }
