@@ -571,12 +571,6 @@ impl ExternalRegistry {
         })
     }
 
-    /// Plan 83.12: sanitize C-type string for use in `NovaRes_<ok_s>_<err_s>` name.
-    /// Mirrors `CEmitter::sanitize_for_novaopt` (defined there as an associated fn).
-    fn sanitize_for_novares(c_ty: &str) -> String {
-        c_ty.replace('*', "_p").replace(' ', "_")
-    }
-
     /// Type mapping из Nova TypeRef в C-имя. Соответствует
     /// `CEmitter::type_ref_to_c`, но в standalone-форме (не требует
     /// CEmitter state — эта функция запускается ДО того, как CEmitter
@@ -629,14 +623,7 @@ impl ExternalRegistry {
                         } else {
                             "nova_str".to_string()
                         };
-                        if ok_c == "nova_int" && err_c == "nova_str" {
-                            // Canonical erased pair — pre-defined in array.h.
-                            "NovaRes_nova_int_nova_str*".into()
-                        } else {
-                            let ok_s = Self::sanitize_for_novares(&ok_c);
-                            let err_s = Self::sanitize_for_novares(&err_c);
-                            format!("NovaRes_{}_{}*", ok_s, err_s)
-                        }
+                        super::emit_c::CEmitter::novares_c_type(&ok_c, &err_c)
                     }
                     "Option" => {
                         // Plan 103.5: preserve inner type param for generic methods.

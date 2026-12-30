@@ -22014,9 +22014,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     Some(t) => t,
                     None => return format!("Nova_{}*", type_name),
                 };
-                format!("NovaRes_{}_{}*",
-                    Self::sanitize_for_novaopt(&ok_c),
-                    Self::sanitize_for_novaopt(&err_c))
+                Self::novares_c_type(&ok_c, &err_c)
             }
             _ => format!("Nova_{}*", type_name),
         }
@@ -27976,9 +27974,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             {
                 let ok_c = self.apply_type_subst_to_ref(&generics[0], subst)?;
                 let err_c = self.apply_type_subst_to_ref(&generics[1], subst)?;
-                let ok_s = Self::sanitize_for_novaopt(&ok_c);
-                let err_s = Self::sanitize_for_novaopt(&err_c);
-                Some(format!("NovaRes_{}_{}*", ok_s, err_s))
+                Some(Self::novares_c_type(&ok_c, &err_c))
             }
             crate::ast::TypeRef::Array(inner, _) => {
                 // [M-91.1-composite-array-storage] Plan 91 Ф.1 lesson: this
@@ -45606,7 +45602,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         // comment / `debt_rebind_nested_receiver_
                                         // typevars` doc.
                                         self.debt_rebind_nested_receiver_typevars(
-                                            &fn_decl, &format!("NovaRes_{}_{}*", ok_c, err_c));
+                                            &fn_decl, &Self::novares_c_type(&ok_c, &err_c));
                                         if let Some(ret) = &fn_decl.return_type {
                                             self.ensure_novaopt_decls_for_typeref(ret);
                                         }
@@ -61496,14 +61492,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         (Self::is_result_like(&ret_c) && !self.debt_is_generic_stub_c(&ret_c)).then_some(ret_c)
     }
 
-    /// Plan 59 Ф.7.5: mangled `<ok_s>_<err_s>` для пары C-типов (без
-    /// `NovaRes_` префикса и `*`).
-    fn novares_name(ok_c: &str, err_c: &str) -> String {
-        format!("{}_{}",
-            Self::sanitize_for_novaopt(ok_c),
-            Self::sanitize_for_novaopt(err_c))
-    }
-
     /// Plan 59 Ф.7.5: если `c_ty` — mono'd Result `NovaRes_<n>*`, вернуть
     /// concrete (ok_c, err_c) через `novares_value_types`.
     fn novares_ok_err(&self, c_ty: &str) -> Option<(String, String)> {
@@ -61516,7 +61504,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if n == "nova_int_nova_str" {
             return Some(("nova_int".to_string(), "nova_str".to_string()));
         }
-        self.novares_value_types.borrow().get(n).cloned()
+        self.novares_value_types.borrow().get(n).cloned().or_else(|| {
+            let [ok, err]: [String; 2] = Self::decode_framed_type_arguments(n)?.try_into().ok()?;
+            Some((ok, err))
+        })
     }
 
     /// Plan 59 Ф.7.5: распознаёт C-тип как Result — legacy `Nova_Result*`
@@ -61645,7 +61636,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.register_novares_decl(ok_c, err_c);
         // Plan 59 Ф.7.5 D3: флип на mono — `Result[T,E]` → `NovaRes_<n>*`
         // (per-(T,E) тип). До D3 здесь был хардкод `Nova_Result*`.
-        format!("NovaRes_{}*", Self::novares_name(ok_c, err_c))
+        Self::novares_c_type(ok_c, err_c)
     }
 
     /// [M-196-gen] `opt_repr_c_type` — Option-twin of `result_repr_c_type`
@@ -61780,7 +61771,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     fn register_novares_decl(&self, ok_c: &str, err_c: &str) {
         let ok_s = Self::sanitize_for_novaopt(ok_c);
         let err_s = Self::sanitize_for_novaopt(err_c);
-        let name = format!("{}_{}", ok_s, err_s);
+        let name = Self::novares_name(ok_c, err_c);
         {
             let mut seen = self.novares_decls_seen.borrow_mut();
             if seen.contains(&name) { return; }
@@ -61877,7 +61868,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // collision если оставить.
         //
         // (Также Plan 95 Ф.5.2: `is_ok` / `is_err` — тот же канал.)
-        let _ = ok_s; let _ = err_s;
     }
 
 

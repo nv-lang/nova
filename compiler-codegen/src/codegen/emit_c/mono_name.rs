@@ -80,6 +80,10 @@ impl super::CEmitter {
         {
             return Self::legacy_type_argument_suffix(args);
         }
+        Self::frame_type_arguments(args.iter().map(String::as_str))
+    }
+
+    fn frame_type_arguments<'a>(args: impl IntoIterator<Item = &'a str>) -> String {
         let mut suffix = FRAMED_ARGS.to_owned();
         for ty in args {
             let stem = ty.trim_end_matches('*');
@@ -109,6 +113,47 @@ impl super::CEmitter {
             }
         }
         suffix
+    }
+
+    pub(super) fn novares_name(ok: &str, err: &str) -> String {
+        // The last separator followed by a recognized error-type prefix
+        // belongs to the pair. Frame an error spelling with another such
+        // separator inside it so no two pairs can keep the same legacy name.
+        fn error_start(ty: &str) -> bool {
+            ["Nova", "_Nova", "nova_"]
+                .iter()
+                .any(|prefix| ty.starts_with(prefix))
+                || matches!(
+                    ty.trim_end_matches("_p"),
+                    "int8_t"
+                        | "int16_t"
+                        | "int32_t"
+                        | "int64_t"
+                        | "uint8_t"
+                        | "uint16_t"
+                        | "uint32_t"
+                        | "uint64_t"
+                        | "void"
+                        | "float"
+                        | "double"
+                )
+        }
+
+        if legacy_type_argument(ok, true) && legacy_type_argument(err, true) {
+            let error = Self::sanitize_for_novaopt(err);
+            if error_start(&error)
+                && !error
+                    .match_indices('_')
+                    .any(|(i, _)| error_start(&error[i + 1..]))
+            {
+                return format!("{}_{error}", Self::sanitize_for_novaopt(ok));
+            }
+        }
+        Self::frame_type_arguments([ok, err])
+    }
+
+    pub(crate) fn novares_c_type(ok: &str, err: &str) -> String {
+        format!("NovaRes_{}*", Self::novares_name(ok, err))
     }
 
     pub(super) fn legacy_type_argument_suffix(args: &[String]) -> String {
@@ -206,6 +251,29 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn result_names_keep_runtime_spelling_and_distinguish_payload_pairs() {
+        let name = CEmitter::novares_name;
+        assert_eq!(name("nova_int", "nova_str"), "nova_int_nova_str");
+        assert_eq!(
+            name("Nova_Vec____Nova_DirEntry_p*", "NovaValue_IoError"),
+            "Nova_Vec____Nova_DirEntry_p_p_NovaValue_IoError",
+        );
+        let cases = [
+            ("NovaValue_Alpha", "NovaValue_Beta_NovaValue_Gamma"),
+            ("NovaValue_Alpha_NovaValue_Beta", "NovaValue_Gamma"),
+        ];
+        assert_ne!(name(cases[0].0, cases[0].1), name(cases[1].0, cases[1].1));
+        assert_eq!(
+            CEmitter::decode_framed_type_arguments(&name(cases[0].0, cases[0].1)),
+            Some(vec![cases[0].0.to_owned(), cases[0].1.to_owned()]),
+        );
+        assert_ne!(
+            name("NovaValue_Alpha*", "nova_str"),
+            name("NovaValue_Alpha_p", "nova_str")
+        );
     }
 
     #[test]
