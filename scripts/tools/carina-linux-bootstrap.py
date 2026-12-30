@@ -120,6 +120,45 @@ def seed_identity() -> dict:
             "exe_sha256": SEED_EXE_SHA}
 
 
+def bootstrap_env(repo: Path, out: Path) -> dict[str, str]:
+    return {
+        "HOME": str(out / "home"), "TMPDIR": str(out / "tmp"),
+        "PATH": os.defpath, "LC_ALL": "C", "TZ": "UTC", "NOVA_MAXPROCS": "2",
+        "NOVA_TARGET_OS": "linux", "NOVAC_SELF_PATH": str(repo / "novac/src"),
+        "NOVA_STD_PATH": str(repo / "std/src"),
+    }
+
+
+def tool_identity(env: dict[str, str]) -> dict:
+    tools = {}
+    for name in ("clang", "cmake", "make", "ld", "ar"):
+        found = shutil.which(name, path=env["PATH"])
+        if found is None:
+            raise ValueError(f"required tool is missing: {name}")
+        path = Path(found).resolve(strict=True)
+        version = subprocess.check_output(
+            [found, "--version"], env=env, stderr=subprocess.STDOUT, timeout=60,
+        ).decode("utf-8", "replace").splitlines()
+        if not version or not version[0].strip():
+            raise ValueError(f"required tool returned no version: {name}")
+        tools[name] = {"path": str(path), "sha256": sha256(path), "version": version[0]}
+    return tools
+
+
+def run_logged(label, argv, *, env, cwd, log, diagnostics, stdout_file=None):
+    argv = [str(arg) for arg in argv]
+    print(f"[{label}] {shlex.join(argv)}", file=log, flush=True)
+    result = NATIVE["run"](argv, env=env, cwd=cwd, timeout=900, what=label)
+    print(f"[{label}]", file=diagnostics)
+    if result.stderr:
+        print(result.stderr.decode("utf-8", "replace").rstrip("\n"), file=diagnostics, flush=True)
+    if stdout_file is not None:
+        stdout_file.write_bytes(result.stdout)
+    elif result.stdout:
+        print(result.stdout.decode("utf-8", "replace").rstrip("\n"), file=diagnostics, flush=True)
+    return result
+
+
 def verify(repo: Path, revision: str, out: Path) -> Path:
     identity = source_identity(repo, revision)
     receipt = json.loads((out / "receipt.json").read_text(encoding="utf-8"))
@@ -127,6 +166,8 @@ def verify(repo: Path, revision: str, out: Path) -> Path:
         raise ValueError("bootstrap receipt does not match the source checkout or profile")
     if receipt["driver"] != driver_identity() or receipt["seed"] != seed_identity():
         raise ValueError("bootstrap receipt does not match the driver or seed")
+    if receipt["tools"] != tool_identity(bootstrap_env(repo, out)):
+        raise ValueError("bootstrap receipt does not match the current build tools")
     if receipt["artifacts"] != artifact_hashes(out):
         raise ValueError("bootstrap artifact SHA256 mismatch")
     return out / "b2"
@@ -154,33 +195,16 @@ def build_stages(repo, revision, archive, out, log, prototypes):
     seed = extract_seed(archive, out)
     for name in ("home", "tmp"):
         (out / name).mkdir()
-    env = {
-        "HOME": str(out / "home"), "TMPDIR": str(out / "tmp"),
-        "PATH": os.defpath, "LC_ALL": "C", "TZ": "UTC", "NOVA_MAXPROCS": "2",
-        "NOVA_TARGET_OS": "linux", "NOVAC_SELF_PATH": str(repo / "novac/src"),
-        "NOVA_STD_PATH": str(repo / "std/src"),
-    }
+    env = bootstrap_env(repo, out)
+    tools = tool_identity(env)
+    for name, tool in tools.items():
+        print(f"[tool {name}] {tool['path']} ({tool['version']})", file=log, flush=True)
 
     def run(label, argv, *, stdout_file=None, diagnostics=log, cwd=out):
-        argv = [str(arg) for arg in argv]
-        print(f"[{label}] {shlex.join(argv)}", file=log, flush=True)
-        result = NATIVE["run"](argv, env=env, cwd=cwd, timeout=900, what=label)
-        print(f"[{label}]", file=diagnostics)
-        print(result.stderr.decode("utf-8", "replace"), end="", file=diagnostics, flush=True)
-        if stdout_file is not None:
-            stdout_file.write_bytes(result.stdout)
-        elif result.stdout:
-            print(result.stdout.decode("utf-8", "replace"), end="", file=diagnostics, flush=True)
-        return result
-
-    tools = {}
-    for name in ("clang", "cmake", "make", "ld", "ar"):
-        found = shutil.which(name, path=env["PATH"])
-        if found is None:
-            raise ValueError(f"required tool is missing: {name}")
-        path = Path(found).resolve(strict=True)
-        version = run(name, [found, "--version"]).stdout.decode().splitlines()[0]
-        tools[name] = {"path": str(path), "sha256": sha256(path), "version": version}
+        return run_logged(
+            label, argv, env=env, cwd=cwd, log=log, diagnostics=diagnostics,
+            stdout_file=stdout_file,
+        )
 
     rt = repo / RUNTIME
     for name, options, target in (
