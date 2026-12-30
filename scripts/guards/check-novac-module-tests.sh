@@ -50,7 +50,8 @@ else
     OUT=$(python3 "$ROOT/scripts/tools/carina-module-tests.py" \
         --repo "$ROOT" --b2 "${NOVAC:?missing verified Carina b2}" \
         --std "$ROOT/std/src" --runtime "$ROOT/compiler-codegen/nova_rt" \
-        --libuv "$DIR/libuv/libuv.a" --work-dir "$DIR/module-tests" 2>&1) || rc=$?
+        --libuv "$DIR/libuv/libuv.a" --work-dir "$DIR/module-tests" \
+        --progress-dir "$ROOT/target/novac-partial" 2>&1) || rc=$?
     printf '%s\n' "$OUT"
 fi
 SUMMARY=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^PASS: [0-9]+  FAIL: [0-9]+' | tail -n 1)
