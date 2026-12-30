@@ -24585,7 +24585,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Fallback: depth-aware split of the args substring after the base `____`.
         if let Some(sep_pos) = stripped.find("____") {
-            return Self::split_top_level_mono_args(&stripped[sep_pos + 4..]);
+            let suffix = &stripped[sep_pos + 4..];
+            return Self::decode_framed_type_arguments(suffix)
+                .unwrap_or_else(|| Self::split_top_level_mono_args(suffix));
         }
         Vec::new()
     }
@@ -44644,8 +44646,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             let mono_args = &recv_type[idx + 4..];
                             let key = (base_recv.to_string(), method_name.clone());
                             if let Some(fn_decl) = self.self_method_decls.get(&key).cloned() {
-                                let mono_parts: Vec<String> = mono_args.split("__")
-                                    .map(|s| s.to_string()).collect();
+                                let mono_parts: Vec<String> = Self::decode_framed_type_arguments(mono_args)
+                                    .unwrap_or_else(|| mono_args.split("__").map(str::to_owned).collect());
                                 let recv_generics: Vec<String> = fn_decl.receiver.as_ref()
                                     .map(|r| r.generics.iter().filter_map(|tr| {
                                         if let crate::ast::TypeRef::Named { path, .. } = tr {
@@ -46337,9 +46339,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         .cloned()
                                         .zip(type_args_c.iter().cloned())
                                         .collect();
-                                    let t_suffix = type_args_c.iter()
-                                        .map(|c| Self::sanitize_c_for_ident(c))
-                                        .collect::<Vec<_>>().join("__");
+                                    let t_suffix = if type_name == "Option" {
+                                        Self::type_argument_suffix(&type_args_c)
+                                    } else {
+                                        Self::legacy_type_argument_suffix(&type_args_c)
+                                    };
                                     let mono_name = format!(
                                         "Nova_{}_static_{}_{}", type_name, method, t_suffix);
                                     self.register_mono_method_instance(
@@ -50056,8 +50060,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let mono_args = &recv_type[idx + 4..];
                         let key = (base_recv.to_string(), method_name.clone());
                         if let Some(fn_decl) = self.self_method_decls.get(&key).cloned() {
-                            let mono_parts: Vec<String> = mono_args.split("__")
-                                .map(|s| s.to_string()).collect();
+                            let mono_parts: Vec<String> = Self::decode_framed_type_arguments(mono_args)
+                                .unwrap_or_else(|| mono_args.split("__").map(str::to_owned).collect());
                             let recv_generics: Vec<String> = fn_decl.receiver.as_ref()
                                 .map(|r| r.generics.iter().filter_map(|tr| {
                                     if let crate::ast::TypeRef::Named { path, .. } = tr {
@@ -55370,10 +55374,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Mangled HashMap[str, V] type name + static_with_capacity ctor.
         // Mirror как для MapLit с turbofish — codegen monomorph даёт
         // Nova_HashMap____nova_str__<V_c>.
-        let v_mangled = v_c
-            .replace('*', "")
-            .replace(' ', "_");
-        let map_ty = format!("Nova_HashMap____nova_str__{}", v_mangled);
+        let map_ty = self.compute_generic_type_c_name("HashMap", &["nova_str".to_owned(), v_c]);
         let with_cap_fn = format!("{}_static_with_capacity", map_ty);
         let insert_fn = format!("{}_method_insert", map_ty);
 
@@ -57270,7 +57271,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // A1‴: registry arg is `ResolvedType` — lower to C-name.
                 return args.into_iter().next().map(|rt| self.arg_c(&rt));
             }
-            return Some(rest.to_string());
+            return Self::decode_framed_type_arguments(rest)
+                .and_then(|args| args.into_iter().next()).or_else(|| Some(rest.to_owned()));
         }
         if let Some(rest) = Self::debt_strip_novaarray_prefix_opt(trimmed) {
             return Some(rest.to_string());

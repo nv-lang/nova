@@ -12,7 +12,7 @@
 //! (№157).
 
 use crate::ast::{BinOp, UnOp, FnDecl, TypeRef};
-use super::emit_c::MethodSig;
+use super::emit_c::{CEmitter, MethodSig};
 
 /// Shape of the second operand for a binary operator-overload dispatch (D46,
 /// `03-syntax.md`). Drives which flat (non-generic-receiver) resolution
@@ -195,7 +195,8 @@ pub(crate) fn resolve_binop_dispatch(
     if let Some(idx) = recv_short.find("____") {
         let Some(fn_decl) = mono_fn_decl else { return BinOpResolution::NotFound; };
         let mono_args = &recv_short[idx + 4..];
-        let mono_parts: Vec<String> = mono_args.split("__").map(|s| s.to_string()).collect();
+        let mono_parts: Vec<String> = CEmitter::decode_framed_type_arguments(mono_args)
+            .unwrap_or_else(|| mono_args.split("__").map(str::to_owned).collect());
         let recv_generics: Vec<String> = fn_decl.receiver.as_ref()
             .map(|r| r.generics.iter().filter_map(|tr| {
                 if let TypeRef::Named { path, .. } = tr { path.first().cloned() } else { None }
