@@ -147,9 +147,9 @@ test "the COLLECTOR gives a type parameter a type, so an instance can be named" 
             assert(ctx.fns.rows[raw_row(row)].ret_id == pt)
             // And the instance is nameable: the substitution decides both the
             // parameter and the return in the emitted name.
-            ro at_int = c_callable(ctx, FnRow(row), []TyId.of(ctx.prims.int_id))
+            ro at_int = c_callable(ctx, row, []TyId.of(ctx.prims.int_id))
             assert(at_int == "novac_fn_id__nova_int__to_nova_int__nova_int")
-            ro at_str = c_callable(ctx, FnRow(row), []TyId.of(ctx.prims.str_id))
+            ro at_str = c_callable(ctx, row, []TyId.of(ctx.prims.str_id))
             assert(at_str == "novac_fn_id__nova_str__to_nova_str__nova_str")
         }
     }
