@@ -119,17 +119,6 @@ impl super::CEmitter {
         let Some(mut type_subst) = self.tuple_receiver_c_bindings(&decl, subst) else {
             return Ok(None);
         };
-        // Two declarations of one method on receivers of one arity and kind are
-        // told apart by their number, as every other overload is.
-        let same_shape = |f: &FnDecl| {
-            f.name == method && f.receiver.as_ref().zip(decl.receiver.as_ref()).is_some_and(|(r, d)| {
-                r.kind == d.kind && r.tuple_arity() == d.tuple_arity()
-            })
-        };
-        let mut siblings: Vec<crate::diag::Span> = self.mono_method_decls_by_span.values()
-            .filter(|f| same_shape(f)).map(|f| f.span).collect();
-        siblings.sort_by_key(|sp| (sp.file_id, sp.start));
-        let overload_index = siblings.iter().position(|sp| *sp == decl.span).unwrap_or(0);
         // The receiver parameter itself, and `Self` in the signature and body.
         type_subst.push((key.clone(), tuple_c.clone()));
         type_subst.push(("Self".to_string(), tuple_c.clone()));
@@ -141,7 +130,6 @@ impl super::CEmitter {
             method,
             call_id,
         )?;
-        let mono_name = if overload_index > 0 { format!("{mono_name}__ov{overload_index}") } else { mono_name };
         self.register_mono_method_instance(&decl, type_subst, &mono_name, &key);
         let mut arg_strs = Vec::new();
         if !statics {

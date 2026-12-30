@@ -6700,6 +6700,161 @@ mod tests {
         std::fs::remove_dir_all(scratch).unwrap();
     }
 
+    fn claim_d355_test_root(path: PathBuf) -> std::io::Result<TempSubdir> {
+        // Only a directory created by this call may be removed by the guard.
+        std::fs::create_dir(&path)?;
+        Ok(TempSubdir { path, keep: false })
+    }
+
+    #[test]
+    fn d355_test_root_collision_preserves_existing_contents() {
+        let root = claim_d355_test_root(
+            std::env::temp_dir().join(format!("nova_d355_root_collision_{}", std::process::id())),
+        ).unwrap();
+        let occupied = root.path().join("occupied");
+        std::fs::create_dir(&occupied).unwrap();
+        let marker = occupied.join("marker");
+        std::fs::write(&marker, b"existing contents").unwrap();
+
+        // Dropping the result also catches an erroneous success that adopted
+        // the existing directory and accepted responsibility for cleanup.
+        let result = claim_d355_test_root(occupied);
+        let error = result.as_ref().err().map(std::io::Error::kind);
+        drop(result);
+        assert_eq!(std::fs::read(&marker).unwrap(), b"existing contents");
+        assert_eq!(error, Some(std::io::ErrorKind::AlreadyExists));
+    }
+
+    fn emit_d355_c(path: &Path, repo: &Path, stdlib: &Path, out: &Path) -> String {
+        crate::testing::on_compiler_stack(|| {
+            std::fs::create_dir_all(out).unwrap();
+            let source = std::fs::read_to_string(path).unwrap();
+            let (_, _, _, artifact) = codegen_to_c(
+                path, &source, None, ast::ContractsMode::Checked, repo, stdlib, out, false,
+            ).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            generated_c_text(&artifact, out)
+        })
+    }
+
+    fn method_definitions<'c>(c: &'c str, methods: &[&str]) -> std::collections::BTreeSet<&'c str> {
+        c.lines()
+            .filter(|line| line.ends_with(" {"))
+            .filter_map(|line| line.split_once('(')?.0.split_whitespace().last())
+            .filter(|symbol| symbol.split_once("_method_").is_some_and(|(_, method)| {
+                methods.contains(&method.split("__").next().unwrap_or(method))
+            }))
+            .collect()
+    }
+
+    #[test]
+    fn d355_specialization_symbols_survive_source_edits() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let stdlib = repo.join("std/src");
+        let fixtures = repo.join("spec_tests/conformance/standalone");
+        let blankets = fixtures.join("d355_blanket_identity");
+        let slice = std::fs::read_to_string(fixtures.join("p301_slice_overload_choice.nv")).unwrap();
+        let body = slice.replace(
+            "module standalone.p301_slice_overload_choice", "module identityprobe.main",
+        ).replace("fn main() Io -> () {", "fn main() Io -> () {\n    println(left())\n    println(right())");
+        let root = claim_d355_test_root(
+            std::env::temp_dir().join(format!("nova_d355_source_edits_{}", std::process::id())),
+        ).unwrap();
+
+        let mut baseline = None;
+        for (case, crlf, reversed, comments) in [
+            ("lf", false, false, false),
+            ("crlf", true, false, false),
+            ("imports", false, true, false),
+            ("comments", false, false, true),
+        ] {
+            let input = root.path().join(case);
+            std::fs::create_dir(&input).unwrap();
+            std::fs::write(input.join("nova.toml"), "[package]\nname = \"identityprobe\"\n").unwrap();
+            let write_source = |name: &str, source: String| {
+                let mut source = source.replace("\r\n", "\n");
+                if comments {
+                    source.insert_str(0, "// Shift declaration locations.\n\n");
+                }
+                if crlf {
+                    source = source.replace('\n', "\r\n");
+                }
+                std::fs::write(input.join(name), source).unwrap();
+            };
+            for module in ["common.nv", "left.nv", "right.nv"] {
+                write_source(module, std::fs::read_to_string(blankets.join(module)).unwrap());
+            }
+            let imports = if reversed {
+                "import ./right.{right}\nimport ./left.{left}"
+            } else {
+                "import ./left.{left}\nimport ./right.{right}"
+            };
+            write_source("main.nv", body.replace(
+                "module identityprobe.main", &format!("module identityprobe.main\n{imports}"),
+            ));
+            let c = emit_d355_c(&input.join("main.nv"), repo, &stdlib, &input.join("out"));
+            let methods = ["render", "pick", "plain", "mark"];
+            let names = method_definitions(&c, &methods);
+            for method in methods {
+                assert_eq!(
+                    method_definitions(&c, &[method]).len(), 2,
+                    "{case}: expected two definitions of {method}, got {names:?}",
+                );
+            }
+            // Comparing the set alone would miss two symbols exchanged between callers.
+            let calls = ["4left4left(void) {", "5right5right(void) {"].map(|definition| {
+                let body = c_function_body(&c, definition);
+                let name = body.lines().find_map(|line| {
+                    let target = line.trim().strip_prefix("return ")?;
+                    let (name, _) = target.split_once('(')?;
+                    names.contains(name).then_some(name)
+                }).expect("the caller uses its blanket specialization");
+                name.to_owned()
+            });
+            assert_ne!(calls[0], calls[1], "{case}: both calls use the same declaration");
+            let names = names.into_iter().map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+            let result = (names, calls);
+            assert_eq!(baseline.get_or_insert_with(|| result.clone()), &result, "{case}");
+        }
+    }
+
+    #[test]
+    fn d355_std_specialization_symbols_match_installed_sources() {
+        fn copy_sources(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                let destination = to.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    copy_sources(&entry.path(), &destination);
+                } else {
+                    std::fs::copy(entry.path(), destination).unwrap();
+                }
+            }
+        }
+
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let checkout = repo.join("std/src");
+        let root = claim_d355_test_root(
+            std::env::temp_dir().join(format!("nova_d355_std_layout_{}", std::process::id())),
+        ).unwrap();
+        // Install the source tree only, as in the standalone distribution.
+        let installed = root.path().join("installed/stdlib");
+        copy_sources(&checkout, &installed);
+        let entry = root.path().join("main.nv");
+        std::fs::write(&entry, r#"module identityprobe.main
+fn main() Io {
+    ro a = [1, 2].collect()
+    ro b = "a,b".split(",").collect()
+    println("${a.len()} ${b.len()}")
+}
+"#).unwrap();
+        let checkout_c = emit_d355_c(&entry, repo, &checkout, &root.path().join("checkout"));
+        let installed_c = emit_d355_c(&entry, repo, &installed, &root.path().join("installed-c"));
+        let checkout_names = method_definitions(&checkout_c, &["collect"]);
+        assert_eq!(checkout_names.len(), 3, "{checkout_names:?}");
+        assert_eq!(checkout_names, method_definitions(&installed_c, &["collect"]));
+    }
+
     // D488 (registry 221.1 №2178): the stack slot under the descriptor of
     // `str.bytes()` is lent ONLY against the declaration the call provably
     // goes to. Checked on the C itself -- a run can read a stale slot and
