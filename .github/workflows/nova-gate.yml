@@ -36,23 +36,8 @@ name: nova-gate
 # `toolchain: 1.85`) даёт детерминизм независимо от того, какой rustc когда-
 # нибудь окажется в образе GH-раннера.
 #
-# ВАЖНАЯ НАХОДКА (не в исходном тех-задании): examples/nova.toml объявляет
-# `http = { path = "../../nova-http" }` — это НЕ git-зависимость (в отличие
-# от `tls`/`compress`, которые `{ git = ..., version = "0.1" }` и тянутся
-# нашим же резолвером из GitHub по тегам «из коробки», см. examples/
-# nova.lock: source="git" для tls/compress, source="path" для http). Путь
-# `../../nova-http` резолвится относительно `examples/nova.toml`, то есть
-# ожидает `nova-http` СИБЛИНГОМ каталога `nova` на диске — ровно так, как
-# лежат рабочие копии локально: один каталог, в нём сиблингами `nova`,
-# `nova-http`, `nova-tls` и остальные. Поскольку `examples` — один workspace-package, ЛЮБАЯ
-# сборка чего-либо внутри examples/ (включая echo_server.nv/echo_client.nv,
-# которые `http` даже не импортируют) требует, чтобы манифест целиком
-# зарезолвился — то есть требует физического наличия `../nova-http` рядом с
-# чекаутом `nova`. Поэтому шаг «Checkout nova-http sibling» ниже — не
-# опциональная деталь, а обязательное условие, без которого весь
-# flagship-job упадёт на резолве манифеста ДО первой строки кода. Ref не
-# пиннится (нет version у path-зависимости) — берётся дефолтная ветка
-# (`main`), как и локальный sibling-чекаут у разработчика.
+# The package sweep needs sibling checkouts for HTTP and the Compress
+# decode worker. Both jobs verify the release tags against examples/nova.lock.toml.
 #
 # `--strict-effects` — clap-флаг `global = true` (nova-cli/src/main.rs),
 # валиден и до, и после сабкоманды; здесь — после (см. прецедент
@@ -356,7 +341,7 @@ jobs:
   # WHY HERE AND NOT IN A FILE OF ITS OWN. `push` needs exactly the toolchain
   # recipe this file already carries — the 1.85 rustup pin, the apt line from
   # docs/guide/linux-build.md, recursive submodules, the cargo cache and the
-  # nova-http sibling clone. A second file would be a second copy of that
+  # locked package checkouts. A second file would be a second copy of that
   # recipe, and copies of a recipe drift silently: this repository has paid for
   # that class twice already (#509, #524), which is why the flagship target
   # list and the package list are single files read by both gate and CI.
@@ -451,16 +436,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gate-push-cargo-
 
-      # examples/nova.toml declares `http = { path = "../../nova-http" }`, so
-      # every build inside examples/ needs that sibling physically on disk —
-      # see the long note above the `gate` job.
-      - name: Clone nova-http sibling (path-dependency of examples/nova.toml)
-        run: |
-          git clone --depth 1 https://github.com/nv-lang/nova-http "${GITHUB_WORKSPACE}/../nova-http"
-          # The packages sweep (check-packages-sweep.sh) builds the compress
-          # decode worker from this sibling and exports COMPRESS_WORKER_EXE --
-          # http 0.3.2+ owned-decompress tests panic without it (by design).
-          git clone --depth 1 https://github.com/nv-lang/nova-compress "${GITHUB_WORKSPACE}/../nova-compress"
+      - name: Verify the package checkout controls
+        run: python3 scripts/guards/selftest/test-gate-packages.py
+
+      - name: Check out HTTP and Compress at the examples lock commits
+        run: python3 scripts/tools/checkout-gate-packages.py
 
       # ЯРУС ЗАВИСИТ ОТ ТРИГГЕРА, А НЕ ОТ ВТОРОГО JOB'А. Ярусы накопительные
       # (loop ⊂ push ⊂ full), поэтому ночью тот же job просит БОЛЬШИЙ ярус, и
@@ -618,21 +598,8 @@ jobs:
           exit "${code}"
 
       # ── Флагман-examples — app-регрессии, которые conformance не ловит ─
-      # examples/nova.toml -> `http = { path = "../../nova-http" }` требует
-      # физического сиблинга на диске (см. header-комментарий выше).
-      # `path: ../nova-http` у actions/checkout кладёт чекаут в
-      # $GITHUB_WORKSPACE/../nova-http — то есть РОВНО сиблингом каталога,
-      # в который зачекаучен сам `nova` (тот же трюк, что checkout'ы
-      # нескольких репозиториев в один job).
-      # actions/checkout запрещает path вне GITHUB_WORKSPACE (проверено живым
-      # прогоном run 29514085351) — сиблинга кладём обычным git clone.
-      - name: Clone nova-http sibling (path-dependency of examples/nova.toml)
-        run: |
-          git clone --depth 1 https://github.com/nv-lang/nova-http "${GITHUB_WORKSPACE}/../nova-http"
-          # The packages sweep (check-packages-sweep.sh) builds the compress
-          # decode worker from this sibling and exports COMPRESS_WORKER_EXE --
-          # http 0.3.2+ owned-decompress tests panic without it (by design).
-          git clone --depth 1 https://github.com/nv-lang/nova-compress "${GITHUB_WORKSPACE}/../nova-compress"
+      - name: Check out HTTP and Compress at the examples lock commits
+        run: python3 scripts/tools/checkout-gate-packages.py
 
       - name: Flagship examples gate — build under --strict-effects (5 targets)
         run: |
