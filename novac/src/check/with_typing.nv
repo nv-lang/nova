@@ -280,6 +280,7 @@ fn Checker mut @judge_with_interrupt(site Node, name str, bound DeclId, applied 
     @reject_first_leaf_of([]Node.of(site), "a with statement requires an interrupt result of type () (E7301)")
 }
 
+/// Describe mismatched type arguments in a with binding.
 fn effect_binding_mismatch(name str) -> str {
     if name == FAIL_EFFECT { return "Fail handler payload type differs from the binding" }
     "handler effect arguments differ from the binding (D523)"
