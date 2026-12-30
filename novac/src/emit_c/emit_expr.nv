@@ -37,7 +37,7 @@ import ../builtins.{EQUAL_METHOD, RECV_C_NAME, VEC_INDEX_METHOD, PANIC_FN}
 import ../builtins.{is_print_fn}
 import ../types.{TyId, is_ty}
 import ../sem.{prim_row_of, is_int_prim}
-import ../sem.{is_const_int_expr}
+import ../sem.{is_const_int_expr, sole_expr_of_unsafe}
 import ../builtins.{BuiltinType}
 
 
@@ -235,12 +235,14 @@ fn c_unary_form(op UnOp) -> str {
 
 
 /// Emit one expression: literals, names, fields, method/fn calls, binary ops.
-fn Emitter mut @emit_expr(e Node) -> () {
+fn Emitter mut @emit_expr(e Node, condition bool = false) -> () {
     // A NODE THE LOWERING PUT IN A TEMPORARY (registry 1619) prints as it -- except
     // the value of the assignment that defines it, which would read `x = x`.
     ro hl = if e.id_of() != @hoist_root { @lo.ir.local_of_node(e.id_of()) } else { no_local() }
     if hl != no_local() {
+        if condition { @body.append("(") }
         @body.append(@lo.ir.decl_of(hl).name)
+        if condition { @body.append(")") }
         return
     } else {
         // Not laid down, or the defining value: printed from the tree below.
@@ -265,6 +267,30 @@ fn Emitter mut @emit_expr(e Node) -> () {
         // The move inside its own flag set: printed bare below.
     }
     ro k = e.kind_of()
+    if condition {
+        // The C head supplies the outer group. Keep grouping in operands,
+        // and reuse a tag test's own group when it is the entire condition.
+        if k == NodeKind.Paren {
+            @emit_expr(branch_children(e)[1], condition: true)
+            return
+        }
+        if k == NodeKind.Unsafe {
+            if Some(value) = sole_expr_of_unsafe(e) {
+                @emit_expr(value, condition: true)
+                return
+            }
+        }
+        if k == NodeKind.IsTest {
+            @emit_is_test(e, condition: true)
+            return
+        }
+        @body.append("(")
+    }
+    @emit_expr_kind(e, k)
+    if condition { @body.append(")") }
+}
+
+fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
     if k == NodeKind.UnitLit {
         // The unit literal `()` (E12 wave): the runtime's one unit value.
         @body.append("NOVA_UNIT")

@@ -22,16 +22,18 @@ import ../sem.{is_target_of, is_shell_applied_sum}
 
 /// `x is T`: `nova_any_is(x, NOVA_TID_<T>)` on an `any`, `(x.tag == TAG)` on
 /// a sum (`->` for a heap sum -- the access follows the placement).
-fn Emitter mut @emit_is_test(e Node) -> () {
+fn Emitter mut @emit_is_test(e Node, condition bool = false) -> () {
     ro kids = branch_children(e)
     ro lt = @out.type_of(kids[0].id_of())
     if is_any_ty(@ctx.tys, lt) {
+        if condition { @body.append("(") }
         ro tid = any_tid_c(@ctx, is_target_of(e, @ctx)) ?? ice_at(
             "novac/src/emit_c/emit_is.nv:29",
             "emit: an is-test on an any whose target has no fixed type id reached the emitter")
         @body.append("nova_any_is(")
         @emit_expr(kids[0])
         @body.append(", ${tid})")
+        if condition { @body.append(")") }
         return
     }
     ro vrow = variant_in_sum(@ctx, lt, type_ref_last_ident(kids[2])) ?? ice_at(
