@@ -1,6 +1,7 @@
 #ifndef NOVA_RT_SCHED_H
 #define NOVA_RT_SCHED_H
 
+#include "env_read.h"
 #include <stdio.h>    /* fprintf — abort-path diagnostics (grow_state/get_state/park/gopark) */
 #include <stdlib.h>   /* abort — invariant-violation fail-fast */
 #include "test_park_door.h"  /* Vela W1: park-core test door state */
@@ -1435,7 +1436,7 @@ static inline void nova_sched_wait_interrupt_note(NovaFiberQueue* scope, int slo
 
 static inline void nova_sched_direct_after(void) {
     if (nova_cancel_mask_load(mco_running()) != 0) return;
-    if (getenv("NOVA_DEBUG_DIRECT_THROW")) nova_dbg_dump_current_fiber("CANCEL delivered by the owning frame");
+    if (nova_env_present("NOVA_DEBUG_DIRECT_THROW")) nova_dbg_dump_current_fiber("CANCEL delivered by the owning frame");
     nova_sched_note_set();
     /* unreachable */
 }

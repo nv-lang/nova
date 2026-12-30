@@ -1,6 +1,7 @@
 #ifndef NOVA_RT_EFFECTS_H
 #define NOVA_RT_EFFECTS_H
 
+#include "env_read.h"
 #include "nova_rt.h"
 #include <setjmp.h>
 #if defined(_WIN32)
@@ -198,7 +199,7 @@ static inline NovaFailFrame* nova_fail_landing(void) {
     NovaFailFrame* f = _nova_fail_top;
     /* Kill-switch: pre-fix behaviour on the same binary, for the both-ways
      * proof the fixtures need. */
-    if (getenv("NOVA_KILL_ARM_SHIELD")) {
+    if (nova_env_present("NOVA_KILL_ARM_SHIELD")) {
         return f;
     }
     while (f && f->arm_shield) {
@@ -645,8 +646,8 @@ static inline void nova_throw_site_dump(void);
 static inline int nova_report_json_mode(void) {
     static int cached = -1;
     if (cached < 0) {
-        const char* v = getenv("NOVA_PANIC_FORMAT");
-        cached = (v && v[0] == 'j') ? 1 : 0;   /* "json" */
+        char v = nova_env_first("NOVA_PANIC_FORMAT");
+        cached = (v == 'j') ? 1 : 0;   /* "json" */
     }
     return cached;
 }
@@ -1464,7 +1465,7 @@ static inline void nova_assert_fail(char* msg)
     }
     /* №679 kill-switch: hand out the STACK buffer, exactly as before the
      * fix, so the fixtures can be shown to redden on the same binary. */
-    if (getenv("NOVA_KILL_ASSERT_MSG_HEAP")) { msg_heap = msg; }
+    if (nova_env_present("NOVA_KILL_ASSERT_MSG_HEAP")) { msg_heap = msg; }
     /* Inside a fiber: route through the nearest NovaFailFrame so longjmp
      * stays on the fiber's own stack — never crosses the mco boundary.
      * Spawn-entry pushes a per-fiber fail-frame; supervised_run re-throws

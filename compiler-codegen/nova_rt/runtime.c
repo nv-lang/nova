@@ -16,6 +16,7 @@
  */
 
 /* Include umbrella для правильного ordering (fibers.h → nova_sched.h → ...). */
+#include "env_read.h"
 #include "nova_rt.h"
 #include "runtime.h"
 #include "diag656.h"
@@ -880,11 +881,8 @@ static void _auto_arm_if_needed(void) {
  * Иначе (unset / "1" / "true" / garbage) returns false — auto-arm
  * enabled (default per D138). */
 static bool _nova_autoarm_env_disabled(void) {
-    const char* env = getenv("NOVA_AUTOARM");
-    if (!env || env[0] == '\0') return false;  /* unset → enabled (default) */
-    /* "0", "false", "no", "n", "f" (case-insensitive) → disable. */
-    return (env[0] == '0' || env[0] == 'f' || env[0] == 'F'
-            || env[0] == 'n' || env[0] == 'N');
+    char first = nova_env_first("NOVA_AUTOARM");
+    return first == '0' || first == 'f' || first == 'F' || first == 'n' || first == 'N';
 }
 
 /* The startup thread is known even with NOVA_AUTOARM=0. A negative
@@ -1824,8 +1822,8 @@ static nova_atomic_int _sleep_door_claimed;
 static nova_atomic_int _sleep_door_held;
 static nova_atomic_int _sleep_door_published;
 static void _sleep_door_env_init(void) {
-    const char* e = getenv("NOVA_TEST_SLEEP_DOOR");
-    if (e && e[0] == '1') nova_aint_store(&_sleep_door_armed, 1);
+    char e = nova_env_first("NOVA_TEST_SLEEP_DOOR");
+    if (e == '1') nova_aint_store(&_sleep_door_armed, 1);
 }
 /* Called by the cross-thread publisher of worker 0 AFTER its signal, while
  * the door holds it: the publish the fixture wants to land in the window.
@@ -2961,8 +2959,8 @@ static int _nova_clamp_maxprocs(int n, const char* source) {
  * Невалидное значение НЕ abort'ит процесс — резолвер делает fallback на
  * auto-detect (Plan 83.1 Ф.2: «понятная диагностика + fallback»). */
 static int _nova_parse_maxprocs_env(void) {
-    const char* env = getenv("NOVA_MAXPROCS");
-    if (!env || env[0] == '\0') return 0;
+    const char* env = nova_env_read("NOVA_MAXPROCS");
+    if (!env || !*env) { nova_env_release(env); return 0; }
     errno = 0;
     char* end = NULL;
     long v = strtol(env, &end, 10);
@@ -2972,8 +2970,10 @@ static int _nova_parse_maxprocs_env(void) {
         fprintf(stderr,
                 "nova: invalid NOVA_MAXPROCS=\"%s\" (expected integer >= 1); "
                 "falling back to auto-detect\n", env);
+        nova_env_release(env);
         return -1;
     }
+    nova_env_release(env);
     return (int)v;
 }
 
@@ -4278,7 +4278,7 @@ long nova_runtime_parallel_inline_threshold(void) {
     static long _cached_threshold = -1;
     long v = _cached_threshold;
     if (v >= 0) return v;
-    const char* env = getenv("NOVA_PARALLEL_INLINE_THRESHOLD");
+    const char* env = nova_env_read("NOVA_PARALLEL_INLINE_THRESHOLD");
     if (env && env[0] != '\0') {
         char* end = NULL;
         long parsed = strtol(env, &end, 10);
@@ -4286,6 +4286,7 @@ long nova_runtime_parallel_inline_threshold(void) {
     } else {
         v = 32;  /* default: ~16-32 worker overhead × default 16-32 short iters */
     }
+    nova_env_release(env);
     _cached_threshold = v;
     return v;
 }
@@ -4334,12 +4335,13 @@ static uv_once_t exit_grace_once = UV_ONCE_INIT;
 static int exit_grace_ms = NOVA_EXIT_GRACE_DEFAULT_MS;
 
 static void exit_grace_init(void) {
-    const char *env = getenv("NOVA_EXIT_GRACE_MS");
-    if (!env || !*env) return;
+    const char *env = nova_env_read("NOVA_EXIT_GRACE_MS");
+    if (!env || !*env) { nova_env_release(env); return; }
     char *end = NULL;
     long parsed = strtol(env, &end, 10);
     if (*end == '\0' && parsed >= 0 && parsed <= INT_MAX / 4)
         exit_grace_ms = (int)parsed;
+    nova_env_release(env);
 }
 
 static int _nova_exit_grace_ms(void) {

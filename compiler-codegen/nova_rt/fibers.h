@@ -25,6 +25,7 @@
  * The codegen stores the result as nova_int in the ctx.
  */
 
+#include "env_read.h"
 /* Pull in minicoro — define implementation in exactly one .c file. */
 #ifndef MINICORO_INCLUDED_IMPL
 #include "minicoro.h"
@@ -3973,11 +3974,12 @@ static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
     const bool _ods_is_orphan = (q == (NovaFiberQueue*)nova_runtime_orphan_scope());
     int      _ods_secs   = 10;
     {
-        const char* _ods_env = getenv("NOVA_ORPHAN_DRAIN_GRACE_SECS");
+        const char* _ods_env = nova_env_read("NOVA_ORPHAN_DRAIN_GRACE_SECS");
         if (_ods_env && _ods_env[0]) {
             int _v = atoi(_ods_env);
             if (_v >= 0) _ods_secs = _v;
         }
+        nova_env_release(_ods_env);
     }
     /* [reg 2001, owner word 2026-11-20: the hub must exit without a pre-exit
      * dump within 10s] The periodic orphan stop above waits `grace` (default
@@ -3993,11 +3995,12 @@ static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
      * grace-only behaviour. */
     int      _ods_early_ms = 1000;
     {
-        const char* _ods_early_env = getenv("NOVA_ORPHAN_EARLY_CANCEL_MS");
+        const char* _ods_early_env = nova_env_read("NOVA_ORPHAN_EARLY_CANCEL_MS");
         if (_ods_early_env && _ods_early_env[0]) {
             int _v = atoi(_ods_early_env);
             if (_v >= 0) _ods_early_ms = _v;
         }
+        nova_env_release(_ods_early_env);
     }
     uint64_t _ods_first = uv_hrtime();
     bool     _ods_early_done = false;
@@ -4022,18 +4025,20 @@ static inline void nova_supervised_drain_main_scope(NovaFiberQueue* q) {
      * structured children and keeps its existing semantics. */
     static int _gu_secs = -1;   /* parsed once; the drain runs on main only */
     if (_gu_secs < 0) {
-        const char* _gu_env = getenv("NOVA_ORPHAN_DRAIN_GIVEUP_SECS");
+        const char* _gu_env = nova_env_read("NOVA_ORPHAN_DRAIN_GIVEUP_SECS");
         int _v = (_gu_env && _gu_env[0]) ? atoi(_gu_env) : 60;
+        nova_env_release(_gu_env);
         _gu_secs = (_v >= 0) ? _v : 60;
     }
     uint64_t _gu_mark = uv_hrtime();
     int      _gu_last = -1;
     {
-        const char* _pxwd_env = getenv("NOVA_WATCHDOG_DUMP_SECS");
+        const char* _pxwd_env = nova_env_read("NOVA_WATCHDOG_DUMP_SECS");
         if (_pxwd_env && _pxwd_env[0]) {
             int _v = atoi(_pxwd_env);
             if (_v >= 0) _pxwd_secs = _v;
         }
+        nova_env_release(_pxwd_env);
     }
     for (;;) {
         int alive = nova_supervised_step(q);
@@ -4825,11 +4830,12 @@ static inline void _nova_idledump_touch(int alive) {
     }
     if (st->secs < 0) {
         st->secs = 0;
-        const char* env = getenv("NOVA_WATCHDOG_DUMP_IDLE_SECS");
+        const char* env = nova_env_read("NOVA_WATCHDOG_DUMP_IDLE_SECS");
         if (env && env[0]) {
             int v = atoi(env);
             if (v > 0) st->secs = v;
         }
+        nova_env_release(env);
     }
     /* A coroutine may already have read the option on a different worker.
      * The diagnostic handle still belongs to this thread and its own loop. */
@@ -4912,11 +4918,12 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
     _nova_idledump_arm(&_watchdog_idle_state);
     int      _watchdog_threshold_secs = 5;
     {
-        const char* env = getenv("NOVA_WATCHDOG_DUMP_SECS");
+        const char* env = nova_env_read("NOVA_WATCHDOG_DUMP_SECS");
         if (env && env[0]) {
             int v = atoi(env);
             if (v >= 0) _watchdog_threshold_secs = v;
         }
+        nova_env_release(env);
     }
     bool _watchdog_enabled = !_nova_on_worker_thread()
                               && _watchdog_threshold_secs > 0;

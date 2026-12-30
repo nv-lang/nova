@@ -38,6 +38,7 @@
  *
  * Файл компилируется на всех платформах; вне _WIN32 — пустой TU. */
 
+#include "env_read.h"
 #include "fiber_arena.h"
 
 #if defined(_WIN32) && NOVA_FIBER_ARENA_ENABLED
@@ -415,9 +416,8 @@ static void _nova_fw_warn(const char* prefix, int has_val, size_t val,
 /* Parse human-friendly size/count env var (mirror of POSIX
  * _nova_parse_size_env). Returns value or 0 (unset/invalid); *is_invalid set
  * for garbage. */
-static size_t _nova_fw_parse_size_env(const char* name, int* is_invalid) {
+static size_t _nova_fw_parse_size_value(const char* env, int* is_invalid) {
     *is_invalid = 0;
-    const char* env = getenv(name);
     if (!env || env[0] == '\0') return 0;
 
     errno = 0;
@@ -444,6 +444,13 @@ static size_t _nova_fw_parse_size_env(const char* name, int* is_invalid) {
     unsigned long long total = uval * mult;
     if (total > (unsigned long long)SIZE_MAX) return (size_t)SIZE_MAX;
     return (size_t)total;
+}
+
+static size_t _nova_fw_parse_size_env(const char* name, int* is_invalid) {
+    const char* env = nova_env_read(name);
+    size_t result = _nova_fw_parse_size_value(env, is_invalid);
+    nova_env_release(env);
+    return result;
 }
 
 /* Round UP to page (NOVA_FW_PAGE=4096) then clamp to [MIN, MAX]; warn. */

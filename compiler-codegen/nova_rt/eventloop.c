@@ -22,6 +22,7 @@
 #  error "Plan 22 F2: NOVA_USE_LIBUV is mandatory."
 #endif
 
+#include "env_read.h"
 #include "eventloop.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,7 +76,7 @@ static void _nova_init_blocking_threadpool(void) {
     }
     const char* size = "64";
     char nbuf[16];
-    const char* n = getenv("NOVA_BLOCKING_THREADS");
+    const char* n = nova_env_read("NOVA_BLOCKING_THREADS");
     if (n && *n) {
         char* end = NULL;
         long v = strtol(n, &end, 10);
@@ -88,6 +89,7 @@ static void _nova_init_blocking_threadpool(void) {
                 "(expected integer 1..1024), using default 64\n", n);
         }
     }
+    nova_env_release(n);
     uv_os_setenv("UV_THREADPOOL_SIZE", size);
 }
 

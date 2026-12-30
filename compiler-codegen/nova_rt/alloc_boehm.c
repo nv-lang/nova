@@ -17,6 +17,7 @@
  * exact live count requires finalizer cooperation which Boehm does not provide.
  * _alloc_count is an upper bound; GC may have freed some objects since. */
 
+#include "env_read.h"
 #include "alloc.h"
 
 /* GC_THREADS defined by -DGC_THREADS compile flag (Plan 44.5): exposes
@@ -229,9 +230,9 @@ static int _nova_gc_incremental_needs_no_protection(void) {
 #endif
 
 static int _nova_gc_incremental_wanted(void) {
-    const char* e = getenv("NOVA_GC_INCREMENTAL");
-    if (e && strcmp(e, "0") == 0) return 0;
-    if (e && strcmp(e, "1") == 0) return 1;
+    const char* e = nova_env_read("NOVA_GC_INCREMENTAL");
+    if (e && strcmp(e, "0") == 0) { nova_env_release(e); return 0; }
+    if (e && strcmp(e, "1") == 0) { nova_env_release(e); return 1; }
 #if defined(__linux__)
     /* Linux: OFF by default -- the owner's decision of 2026-12-09 keeps the
      * decision of 2026-12-08. The cause of the SIGSEGV is named (registry
@@ -245,14 +246,20 @@ static int _nova_gc_incremental_wanted(void) {
      * have no frame. The mode is turned on again after a soak on the
      * reworked runtime shows none. `NOVA_GC_INCREMENTAL=auto` asks the libgc
      * probe, `=1` forces the mode on, `=0` the full collector. */
-    if (e && strcmp(e, "auto") == 0) return _nova_gc_incremental_needs_no_protection();
+    int automatic = e && strcmp(e, "auto") == 0;
+    nova_env_release(e);
+    if (automatic) return _nova_gc_incremental_needs_no_protection();
     return 0;
+#else
+    nova_env_release(e);
 #endif
 #if defined(_WIN32)
     /* GWW_VDB: ядро ведёт журнал записи, страницы не защищаются — если libgc
      * не велели обойтись без него (тот же ключ, что она читает сама). */
-    const char* g = getenv("GC_USE_GETWRITEWATCH");
-    return !(g && strcmp(g, "0") == 0);
+    const char* g = nova_env_read("GC_USE_GETWRITEWATCH");
+    int enabled = !(g && strcmp(g, "0") == 0);
+    nova_env_release(g);
+    return enabled;
 #else
     return 0;   /* macOS и прочие: только защита страниц */
 #endif
@@ -319,8 +326,8 @@ void nova_gc_init(void) {
      * slice views point into the middle of a Vec backing, so turning interior
      * pointers off is NOT correctness-preserving in general. */
     {
-        const char* e = getenv("NOVA_GC_NO_INTERIOR");
-        GC_set_all_interior_pointers((e && e[0] == '1') ? 0 : 1);
+        char e = nova_env_first("NOVA_GC_NO_INTERIOR");
+        GC_set_all_interior_pointers((e == '1') ? 0 : 1);
     }
 
 }
@@ -541,8 +548,8 @@ void nova_free_uncollectable(void* ptr) {
         static int _quar = -1;
         int q = __atomic_load_n(&_quar, __ATOMIC_RELAXED);
         if (q < 0) {
-            const char* e = getenv("NOVA_UNCOLL_QUAR");
-            q = (e && e[0] == '1') ? 1 : 0;
+            char e = nova_env_first("NOVA_UNCOLL_QUAR");
+            q = (e == '1') ? 1 : 0;
             __atomic_store_n(&_quar, q, __ATOMIC_RELAXED);
         }
         if (q) {

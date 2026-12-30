@@ -19,6 +19,7 @@
  * CLI orchestrator парсит эти строки, агрегирует с raw samples в стат.
  */
 
+#include "env_read.h"
 #include "nova_rt.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -375,13 +376,14 @@ static inline void nova_bench_heap_sampler_stop(void) {}
 /* Read uint64_t из env var, fallback на default. Простой parser, без error
  * propagation: при невалидном — silent fallback. */
 static inline uint64_t nova_bench_env_u64(const char* name, uint64_t def) {
-    const char* v = getenv(name);
-    if (!v || !*v) return def;
+    const char* v = nova_env_read(name);
+    if (!v || !*v) { nova_env_release(v); return def; }
     uint64_t r = 0;
     for (const char* p = v; *p; ++p) {
-        if (*p < '0' || *p > '9') return def;
+        if (*p < '0' || *p > '9') { nova_env_release(v); return def; }
         r = r * 10 + (uint64_t)(*p - '0');
     }
+    nova_env_release(v);
     return r;
 }
 

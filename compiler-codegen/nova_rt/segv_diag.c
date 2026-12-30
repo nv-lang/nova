@@ -13,6 +13,7 @@
  *
  * Linked via dbghelp.lib (already in test_runner.rs windows_libs). */
 
+#include "env_read.h"
 #include "alloc.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -161,13 +162,15 @@ void _nova_install_segv_handler(void) {
     if (InterlockedCompareExchange(&_nova_segv_installed, 1, 0) != 0) {
         return;
     }
-    const char* env = getenv("NOVA_DIAG_SEGV");
+    const char* env = nova_env_read("NOVA_DIAG_SEGV");
     if (!env || env[0] == '\0' || env[0] == '0') {
+        nova_env_release(env);
         return;
     }
     /* First arg = 1 → "call me FIRST", before any C++ SEH or CRT handlers. */
     AddVectoredExceptionHandler(1, _nova_segv_veh);
     fprintf(stderr, "[segv-diag] handler installed (NOVA_DIAG_SEGV=%s)\n", env);
+    nova_env_release(env);
     fflush(stderr);
 }
 

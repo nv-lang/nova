@@ -123,10 +123,19 @@ static inline wchar_t* _os_to_wide(const char* s) {
 /* #1590: _wgetenv of a UTF-8 key, as UTF-8 (NULL-ness reported through `found`). */
 static inline nova_str _os_wgetenv(const char* key, int* found) {
     wchar_t* wk = _os_to_wide(key);
+#if defined(_MSC_VER)
+    wchar_t* v = NULL;
+    if (wk && _wdupenv_s(&v, NULL, wk) != 0) v = NULL;
+#else
     const wchar_t* v = wk ? _wgetenv(wk) : NULL;
+#endif
     free(wk);
     if (found) *found = v != NULL;
-    return v ? _os_from_wide(v, -1) : _os_str("");
+    nova_str result = v ? _os_from_wide(v, -1) : _os_str("");
+#if defined(_MSC_VER)
+    free(v);
+#endif
+    return result;
 }
 #endif
 

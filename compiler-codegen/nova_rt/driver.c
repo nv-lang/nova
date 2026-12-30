@@ -10,6 +10,7 @@
  *
  * Tokio reference: tokio/src/runtime/driver.rs */
 
+#include "env_read.h"
 #include "nova_rt.h"   /* full chain — needs NovaSleepState fields + nova_goready */
 #include "timer_start.h"
 #include "driver.h"
@@ -114,8 +115,8 @@ static nova_atomic_int _nova_driver_door_armed;
 static nova_atomic_int _nova_driver_door_claimed;
 static bool              _nova_driver_door_after_batch; /* driver thread only */
 static void _nova_driver_door_env_init(void) {
-    const char* e = getenv("NOVA_TEST_DRIVER_SLEEP_DOOR");
-    if (e && e[0] == '1') nova_aint_store(&_nova_driver_door_armed, 1);
+    char e = nova_env_first("NOVA_TEST_DRIVER_SLEEP_DOOR");
+    if (e == '1') nova_aint_store(&_nova_driver_door_armed, 1);
 }
 /* The window itself, called by the driver right before its block, after a
  * take that took nothing. Returns true when the door played. */
