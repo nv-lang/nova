@@ -390,7 +390,13 @@ impl CEmitter {
         // ends when its wait is cancelled (at exit, after the grace -- V8,
         // owner's decision of 2026-12-09). Nothing is printed for it; every
         // other outcome keeps the D50 LogAndDrop line.
-        self.line("if (_ff.error_kind != NOVA_THROW_CANCEL) fprintf(stderr, \"nova: detach orphan fiber error (LogAndDrop): %.*s\\n\", (int)_ff.error_msg.len, _ff.error_msg.ptr ? _ff.error_msg.ptr : \"<no message>\");");
+        self.line("if (_ff.error_kind != NOVA_THROW_CANCEL) {");
+        self.indent += 1;
+        self.line("fputs(\"nova: detach orphan fiber error (LogAndDrop): \", stderr);");
+        self.line("if (_ff.error_msg.ptr) fwrite(_ff.error_msg.ptr, 1, (size_t)_ff.error_msg.len, stderr);");
+        self.line("fputc('\\n', stderr);");
+        self.indent -= 1;
+        self.line("}");
         self.indent -= 1;
         self.line("}");
         // [221.1 №431 остаток] Close the anchor region + disarm before the

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDERR detach after NUL
+module standalone.oracle_detach_error_bytes
+
+import std.time.duration
+
+fn main() Time Io Detach Fail[str] -> () {
+    detach {
+        50.to_millis().sleep()
+        throw "é\0detach after NUL"
+    }
+    println("main done")
+}

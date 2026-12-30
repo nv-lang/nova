@@ -31830,8 +31830,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.indent -= 1;
                     self.line("} else {");
                     self.indent += 1;
-                    self.line("const char* _tf_msg = _tf.fail_msg ? _tf.fail_msg : (_tf_fail.error_msg.ptr ? _tf_fail.error_msg.ptr : \"assertion failed\");");
-                    self.line(&format!("printf(\"  FAIL: %s — %s\\n\", \"{}\", _tf_msg);", escaped));
+                    self.line(&format!("printf(\"  FAIL: %s — \", \"{}\");", escaped));
+                    self.line("if (_tf.fail_msg) fputs(_tf.fail_msg, stdout);");
+                    self.line("else if (_tf_fail.error_msg.ptr) fwrite(_tf_fail.error_msg.ptr, 1, (size_t)_tf_fail.error_msg.len, stdout);");
+                    self.line("else fputs(\"assertion failed\", stdout);");
+                    self.line("fputc('\\n', stdout);");
                     self.line("_nova_tests_failed++;");
                     self.indent -= 1;
                     self.line("}");
