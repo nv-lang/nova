@@ -6,15 +6,11 @@ import std.collections.vec.{Vec}
 type HeapEntry { ro n int }
 type ValueEntry_p value { ro n int }
 
-fn address(n int) -> *mut int {
-    mut value = n
-    return &value
-}
-
 fn main() Io {
     ro heaps = Vec[HeapEntry].of(HeapEntry { n: 11 })
     ro values = Vec[ValueEntry_p].of(ValueEntry_p { n: 22 })
-    ro pointers = Vec[*mut int].of(address(33))
+    mut value = 33
+    ro pointers = Vec[*mut int].of(&value)
 
     ro heap_copy = heaps.collect()
     ro value_copy = values.collect()
