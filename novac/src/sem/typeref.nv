@@ -402,10 +402,10 @@ fn app_term_of(head_name str, args []TyId, types []TypeDef, defs DefTable,
                mut tys Interner) -> TyId {
     if Some(d) = defs.type_decl(head_name) {
         if raw_decl(d) >= types.len() { return no_ty() }
-        mut actual = args
-        if head_name == HANDLER_CTOR && args.len() == 1 {
-            ro never_ty = ty_of_type_name("never", []str.new(), []TyId.new(), types, defs)
-            actual = []TyId.of(args[0], never_ty)
+        ro actual = if head_name == HANDLER_CTOR && args.len() == 1 {
+            []TyId.of(args[0], tys.prim(17))
+        } else {
+            args
         }
         if types[raw_decl(d)].tparam_cnt != actual.len() { return no_ty() }
         if actual.len() == 0 { return no_ty() }

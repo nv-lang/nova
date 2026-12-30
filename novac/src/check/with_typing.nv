@@ -16,8 +16,8 @@ module novac.check
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{FAIL_EFFECT, TypeKind, TIMEOUT_ERROR_TYPE, CANCEL_TOKEN_TYPE, OUTCOME_TYPE}
-import ../names.{raw_decl}
-import ../sem.{handler_interrupt_type, is_never_ty, handled_effect_name, WithEffects}
+import ../names.{raw_decl, no_decl, DeclId}
+import ../sem.{is_never_ty, handled_effect_name}
 import ../sem.{branch_children, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name}
 import ../sem.{ParamMode}
@@ -62,7 +62,6 @@ fn Checker mut @type_with_stmt(st Node) -> () {
     // error node the walk reported, and typing leaves it alone.
     ro wmark = @out.len()
     mut no_interrupt = true
-    mut installed = []str.new()
     mut bi = 1
     while bi + 2 < kids.len() {
         ro nm = kids[bi]
@@ -76,7 +75,6 @@ fn Checker mut @type_with_stmt(st Node) -> () {
             break
         }
         ro name = first_ident_of(nm)
-        installed.push(name)
         if name == "" {
             // An effect item with no name: the walk's Err child spoke.
             break
@@ -91,6 +89,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         // declaration's own term; `Fail[MyErr]` answers the application --
         // and an application novac cannot read answers no type, which the
         // handler-lambda door below names.
+        mut bound_effect = no_decl()
         mut eff_applied = no_ty()
         mut eff_tparams = 0
         match @ctx.defs.type_decl(name) {
@@ -124,6 +123,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
                     // target, and the handler expression is typed below
                     // regardless of which arm of this match ran.
                     ro row = @ctx.types[raw_decl(d)]
+                    bound_effect = d
                     eff_tparams = row.tparam_cnt
                     if name == FAIL_EFFECT && nk.len() == 1 && eff_tparams == 1 &&
                             bare_fail_exit(kids[bi + 2]) {
@@ -175,13 +175,9 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         }
         if @out.len() == hmark {
             ro hty = @tail_type_of(kids[hexpr_at], TypeRead.Tail)
-            ro irt = handler_interrupt_type(@ctx, hty)
+            ro irt = if handled_effect_name(@ctx, hty) != "" { @ctx.tys.arg(hty, 1) } else { no_ty() }
             no_interrupt = no_interrupt && name != FAIL_EFFECT && is_never_ty(@ctx.tys, irt)
-            if is_ty(irt) && handled_effect_name(@ctx, hty) != name {
-                @reject_first_leaf_of([]Node.of(kids[hexpr_at]), "the handler does not implement `${name}`")
-            } else if is_ty(irt) && !is_never_ty(@ctx.tys, irt) && !@returns_unit(irt) {
-                @reject_first_leaf_of([]Node.of(kids[hexpr_at]), "a with statement requires an interrupt result of type ()")
-            }
+            @judge_with_interrupt(kids[hexpr_at], name, bound_effect, hty, irt)
             if is_ty(hty) {
                 ro hk = @ctx.tys.kind_of(hty)
                 // A VALUE-TYPE kind is refused. The condition names the kinds
@@ -225,12 +221,9 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         }
     }
     ro body = kids[kids.len() - 1]
-    if @out.len() == wmark && no_interrupt {
-        // This is the statement's interrupt type, independent of body exits.
-        @record(st, @ctx.prims.never_id)
-    }
     if @out.len() == wmark && body.kind_of() == NodeKind.Block {
-        @chan.with_effects.push(WithEffects { slots: installed })
+        // This is the statement's interrupt type, independent of body exits.
+        @record(st, if no_interrupt { @ctx.prims.never_id } else { @ctx.prims.unit_id })
         // D493 §4, entry (c): the handler of a `with` around a body holding a
         // fiber boundary runs in the fiber of the failing operation, so its
         // captures are judged by the closure table BEFORE the body is typed
@@ -252,6 +245,18 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         // shape walk's generic Err arm, `@report_err_branch`
         // (check/rules.nv:791, called from check/check.nv:185).
     }
+}
+
+/// Judge the handler against an already resolved binding.
+fn Checker mut @judge_with_interrupt(site Node, name str, bound DeclId, handler TyId, irt TyId) -> () {
+    if bound == no_decl() || !is_ty(irt) { return }
+    ro implemented = @ctx.tys.decl_head_of(@ctx.tys.arg(handler, 0))
+    if implemented != bound {
+        @reject_first_leaf_of([]Node.of(site), "the handler does not implement `${name}`")
+        return
+    }
+    if is_never_ty(@ctx.tys, irt) || @returns_unit(irt) { return }
+    @reject_first_leaf_of([]Node.of(site), "a with statement requires an interrupt result of type ()")
 }
 
 /// Does a fiber boundary (`spawn`, `detach`, the implicit spawn of `parallel

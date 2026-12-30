@@ -72,7 +72,8 @@ fn Checker @stmt_terminates(st Node, checked bool = false) -> bool {
     if k == NodeKind.IfLet {
         ro lk = branch_children(st)
         if lk.len() <= iflet_else_at(lk) { return false }
-        return @block_terminates(lk[iflet_body_at(lk)], checked: checked) && @block_terminates(lk[iflet_else_at(lk)], checked: checked)
+        return @block_terminates(lk[iflet_body_at(lk)], checked: checked) &&
+               @block_terminates(lk[iflet_else_at(lk)], checked: checked)
     }
     // A `with` ends the function when its BODY does (E4 wave, 274.11 -- the
     // form-6 carrier measurement): the body is an ordinary block from
@@ -88,7 +89,7 @@ fn Checker @stmt_terminates(st Node, checked bool = false) -> bool {
     // it terminates the enclosing fn would need a semantics proof this
     // task does not have -- only what the carrier needs, per the wave.
     if k == NodeKind.WithStmt {
-        if checked && !is_never_ty(@ctx.tys, @chan.type_if_known(st.id_of())) { return false }
+        if checked && !is_never_ty(@ctx.tys, @tail_type_of(st, TypeRead.Recorded)) { return false }
         ro wk = branch_children(st)
         if wk.len() < 2 { return false }
         return @block_terminates(wk[wk.len() - 1], checked: checked)

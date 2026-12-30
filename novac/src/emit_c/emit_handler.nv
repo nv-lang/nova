@@ -26,8 +26,8 @@ import ../diag.{ice_at}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, decl_fn_row, file_decls, c_type, is_unit_ty}
 import ../sem.{ty_source_name}
 import ../sem.{effect_vtable_c, effect_slot_c, effect_op_dispatcher_c, CaptureRow, EffectDef, EffectOpSig}
-import ../sem.{applied_args, subst_type, is_never_ty, is_any_ty, handler_interrupt_type}
-import ../builtins.{TypeKind, UNIT_C_NAME, FAIL_EFFECT}
+import ../sem.{applied_args, subst_type, is_never_ty, is_any_ty}
+import ../builtins.{TypeKind, UNIT_C_NAME, FAIL_EFFECT, INTERRUPT_WORD}
 import ../sem.{c_ident, c_is_pointer}
 import ../types.{TyId, is_ty}
 import ../lower.{FnBuilder}
@@ -412,12 +412,13 @@ fn Emitter mut @emit_hlam_op_fn(n int, lit Node, sig EffectOpSig, has_caps bool)
     } else {
         @lower_op_body(body, ret)
     }
-    ro irt = handler_interrupt_type(@ctx, @out.type_of(lit.id_of()))
-    mut interrupt_unit = false
-    for handler in @out.unit_interrupt_handlers {
-        interrupt_unit = interrupt_unit || handler == lit.id_of()
+    ro irt = @ctx.tys.arg(@out.type_of(lit.id_of()), 1)
+    ro explicit_exit = if body.kind_of() == NodeKind.Block {
+        is_unit_ty(@ctx, @out.type_if_known(body.id_of()))
+    } else {
+        leaf_text(kids[kids.len() - 2]) == INTERRUPT_WORD
     }
-    @lo.ir.end_body(interrupt_unit: interrupt_unit && is_unit_ty(@ctx, irt))
+    @lo.ir.end_body(interrupt_unit: @is_fail_lambda(lit) && explicit_exit && is_unit_ty(@ctx, irt))
     @print_body(@lo.ir.finish())
     @cur_lit = 0 - 1
     @body.append("}\n")

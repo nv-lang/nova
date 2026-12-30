@@ -480,7 +480,8 @@ fn struct_scheme(ctx Ctx, t TyId) -> str {
 /// harvested), so nothing carrying one is ever emitted.
 /// The EFFECT a handler type `Effect[E]` handles, or "" for any other type.
 export fn handled_effect_name(ctx Ctx, t TyId) -> str {
-    if !is_ty(handler_interrupt_type(ctx, t)) { return "" }
+    if !is_ty(t) || ctx.tys.kind_of(t) != TypeKind.TkApp { return "" }
+    if ctx.tys.arg_count(t) != 2 || decl_of_ty(ctx, t).name != HANDLER_CTOR { return "" }
     ro eff = ctx.tys.arg(t, 0)
     if !ctx.tys.names_a_decl(eff) { return "" }
     ro decl = decl_of_ty(ctx, eff)
@@ -534,7 +535,7 @@ export fn vec_op_c(ctx Ctx, vec_t TyId, name str, row FnRow) -> str {
     if ctx.interop.has(shell) { return shell }
     if raw_row(row) < 0 {
         ice_at(
-            "novac/src/sem/mangle.nv:534",
+            "novac/src/sem/mangle.nv:537",
             "mangle: an implicit vector operation the shell lacks reached emission with no row recorded")
     } else {
         // The row the checker recorded for this operation.
@@ -839,7 +840,7 @@ export fn subst_type(ctx Ctx, t TyId, subst []TyId) -> TyId {
             ro r = ctx.tys.subst_known(t, subst)
             if !is_ty(r) {
                 ice_at(
-                    "novac/src/sem/mangle.nv:839",
+                    "novac/src/sem/mangle.nv:842",
                     "mangle: a substituted type the checker never interned -- the instance was not typed through it")
             } else {
                 // Interned: the one id this term has.

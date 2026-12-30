@@ -528,9 +528,11 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
     if @out.len() > before { return }
-    if explicit_exit || (eff_name == FAIL_EFFECT && body.kind_of() == NodeKind.Block &&
-        fail_interrupt_at(branch_children(body)) >= 0) {
-        @chan.unit_interrupt_handlers.push(lit.id_of())
+    if eff_name == FAIL_EFFECT && body.kind_of() == NodeKind.Block &&
+        fail_interrupt_at(branch_children(body)) >= 0 {
+        @record(body, @ctx.prims.unit_id)
+    } else {
+        // Only a block needs an annotation: the arrow form keeps its interrupt prefix.
     }
     // THE HANDLER VALUE'S TYPE: the handler-type application `Effect[E]`,
     // the same term the handler literal records (one concept, one term) --
@@ -539,7 +541,7 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     match @ctx.defs.type_decl(eff_name) {
         Some(edecl) => {
             ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-                "novac/src/check/handler.nv:537",
+                "novac/src/check/handler.nv:543",
                 "check: the Effect seed is not registered")
             ro eff_ty = if is_ty(applied) { applied } else { @ctx.types[raw_decl(edecl)].ty_id }
             // Fail's dispatcher exits the statement after running this handler.

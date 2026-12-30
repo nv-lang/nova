@@ -33,19 +33,12 @@ export type HandlerSwap value {
 /// its interrupt frame, and how many loops were open when it began -- a `break`
 /// or `continue` leaves exactly the scopes opened inside the loop it leaves.
 export type WithScope {
+    no_interrupt bool /// all installed handlers are proved to have interrupt type never
     swaps []HandlerSwap /// installed in order, restored in reverse
     frame int /// the interrupt frame's number
     loops int /// open loops at entry
     sup int /// a `supervised` scope's number (E.9 step 4), -1 for a `with`: its exit joins the children instead
     fail int /// a `with Fail`'s fail frame number (registry 221.1 No.2052), -1 for any other `with`
-}
-
-/// How a with scope establishes its interrupt frame.
-export type FrameSetup value {
-    frame int
-    no_interrupt bool
-    effects []str
-    owns_fail bool
 }
 
 /// What `begin_with` hands back and `end_with` takes.
@@ -69,9 +62,7 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap, no_interrupt bool = fal
     // in -- the oracle's fail frame under the interrupt one. The frames are
     // declared before the handlers that name them.
     mut owns = false
-    mut effects = []str.new()
     for s in swaps {
-        effects.push(s.eff)
         if s.owner >= 0 {
             owns = true
         } else {
@@ -86,20 +77,15 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap, no_interrupt bool = fal
         // Any other `with` has no fail frame to push.
     }
     ro checked_never = no_interrupt && !owns
-    @cur.push(Stmt.PushFrame(FrameSetup { frame: f, no_interrupt: checked_never, effects, owns_fail: owns }))
+    ro fail = if owns { f } else { 0 - 1 }
+    ro scope = WithScope { swaps, frame: f, @loops, sup: 0 - 1, fail, no_interrupt: checked_never }
+    @cur.push(Stmt.PushFrame(scope))
     for s in swaps {
         @cur.push(Stmt.SetHandler(s))
     }
-    mut landed Option[IfCtx] = None
-    if owns {
-        landed = Some(@begin_if(Cond.FailFrameEntered(f), ElseShape.Braced))
-    }
-    mut cond Option[IfCtx] = None
-    if !checked_never {
-        cond = Some(@begin_if(Cond.FrameEntered(f), ElseShape.NoElse))
-    }
-    ro fail = if owns { f } else { 0 - 1 }
-    @scopes.push(WithScope { swaps, frame: f, @loops, sup: 0 - 1, fail })
+    ro landed = if owns { Some(@begin_if(Cond.FailFrameEntered(f), ElseShape.Braced)) } else { None }
+    ro cond = if checked_never { None } else { Some(@begin_if(Cond.FrameEntered(f), ElseShape.NoElse)) }
+    @scopes.push(scope)
     WithCtx { cond, scope: @scopes.len() - 1, landed }
 }
 
@@ -107,9 +93,12 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap, no_interrupt bool = fal
 /// are restored in reverse and the frame is popped -- also the path an
 /// interrupt (a longjmp into the frame) takes.
 export fn FnBuilder mut @end_with(c WithCtx) -> () {
-    if Some(cond) = c.cond { @end_if(cond) }
+    match c.cond {
+        Some(cond) => @end_if(cond)
+        None => {} // A proved noninterrupting frame has no returning alternate edge.
+    }
     if @scopes.len() - 1 != c.scope {
-        ice_at("novac/src/lower/ir_with.nv:107", "lower: a with scope closed out of order")
+        ice_at("novac/src/lower/ir_with.nv:101", "lower: a with scope closed out of order")
     }
     @leave_scope(c.scope)
     // The fail frame's other branch is the LANDING (registry 221.1 No.2052): the
@@ -186,7 +175,9 @@ export fn FnBuilder mut @begin_supervised() -> int {
     ro q = @frames
     @frames += 1
     @cur.push(Stmt.ScopeOpen(q))
-    @scopes.push(WithScope { swaps: []HandlerSwap.new(), frame: 0 - 1, @loops, sup: q, fail: 0 - 1 })
+    @scopes.push(WithScope {
+        swaps: []HandlerSwap.new(), frame: 0 - 1, @loops, sup: q, fail: 0 - 1, no_interrupt: false
+    })
     @scopes.len() - 1
 }
 
@@ -204,7 +195,9 @@ export fn FnBuilder mut @end_supervised(at int) -> ()
 /// records the scope for `spawn` dispatch only. The body's `spawn`s must still
 /// find `q` as their innermost supervised scope (`@spawn_site`).
 export fn FnBuilder mut @push_sup_scope(q int) -> int {
-    @scopes.push(WithScope { swaps: []HandlerSwap.new(), frame: 0 - 1, @loops, sup: q, fail: 0 - 1 })
+    @scopes.push(WithScope {
+        swaps: []HandlerSwap.new(), frame: 0 - 1, @loops, sup: q, fail: 0 - 1, no_interrupt: false
+    })
     @scopes.len() - 1
 }
 
