@@ -167,6 +167,15 @@ impl super::CEmitter {
             ExprKind::Member { obj, .. } if is_hoistable(obj) && !matches!(obj.kind, ExprKind::TurboFish { .. }) => Some(obj),
             _ => None,
         };
+        if let Some(obj) = recv {
+            if let Some(place) = self.stage_scalar_fluent_receiver(obj)? {
+                let mut ordered = e.clone();
+                let ExprKind::Call { func, .. } = &mut ordered.kind else { unreachable!() };
+                let ExprKind::Member { obj, .. } = &mut func.kind else { unreachable!() };
+                **obj = place;
+                return Ok(Some(ordered));
+            }
+        }
         let offset = usize::from(recv.is_some());
         let mut ops: Vec<&Expr> = Vec::with_capacity(args.len() + offset);
         if let Some(r) = recv {
@@ -225,7 +234,17 @@ impl super::CEmitter {
                 && !matches!(refs.as_deref().unwrap_or(args)[i - offset].expr().kind, ExprKind::RefArg(_))
                 && self.is_scalar_read(op);
             if snapshot || ((before_read || statement.is_some_and(|last| i <= last)) && is_hoistable(op)) {
-                hoisted[i] = Some(self.hoist_operand(op, i < offset)?);
+                if i < offset && self.is_fluent_projection(op)
+                    && self.checked_method_signature(e).is_some_and(|sig| {
+                        let ty = self.infer_expr_c_type(op);
+                        sig.recv_mutable || (Self::is_value_struct_val(&ty)
+                            && (self.sig_recv_forced_ptr(sig) || !self.recv_by_copy(&ty, false)))
+                    })
+                {
+                    hoisted[i] = Some(self.hoist_receiver_place(op)?);
+                } else {
+                    hoisted[i] = Some(self.hoist_operand(op, i < offset)?);
+                }
             }
         }
         // Nothing moved: the call is unchanged, and rebuilding it would only
@@ -293,6 +312,73 @@ impl super::CEmitter {
             return None;
         }
         self.callee_inout_flags(name, call_id)
+    }
+
+    /// The signature selected by the checker, independent of homonymous methods.
+    pub(super) fn checked_method_signature(&self, call: &Expr) -> Option<&super::MethodSig> {
+        let span = self.resolved_callees.get(&call.id)?;
+        let ExprKind::Call { func, .. } = &call.kind else { return None };
+        let ExprKind::Member { name, .. } = &func.unwrap_turbofish().kind else { return None };
+        self.method_overloads.iter()
+            .filter(|((_, method), _)| method == name)
+            .flat_map(|(_, sigs)| sigs)
+            .find(|sig| sig.is_instance && sig.fn_span == Some(*span))
+    }
+
+    /// A field or index through a fluent result still denotes storage.
+    pub(super) fn is_fluent_projection(&self, e: &Expr) -> bool {
+        let mut current = e;
+        while let ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } = &current.kind {
+            current = obj;
+        }
+        !std::ptr::eq(e, current) && self.checked_method_signature(current).is_some_and(|sig| {
+            sig.fn_span.is_some_and(|span| self.fluent_recv_fn_spans.contains(&span))
+        })
+    }
+
+    fn hoist_receiver_place(&mut self, obj: &Expr) -> Result<Expr, String> {
+        let borrowed = self.hoist_inout_operand(obj)?;
+        let ExprKind::RefArg(place) = borrowed.kind else { unreachable!() };
+        if let ExprKind::PtrDeref { obj, .. } = &place.kind {
+            if let ExprKind::Ident(name) = &obj.kind {
+                self.var_mutable.insert(name.clone());
+            }
+        }
+        Ok(*place)
+    }
+
+    /// Scalar fluent methods keep their value-return ABI. In receiver position
+    /// execute the inner call once and use its original mutable place again.
+    fn stage_scalar_fluent_receiver(&mut self, call: &Expr) -> Result<Option<Expr>, String> {
+        let ExprKind::Call { func, .. } = &call.kind else { return Ok(None) };
+        let ExprKind::Member { obj, .. } = &func.kind else { return Ok(None) };
+        let Some(sig) = self.checked_method_signature(call) else { return Ok(None) };
+        if !sig.recv_mutable || !sig.fn_span.is_some_and(|sp| self.fluent_recv_fn_spans.contains(&sp)) {
+            return Ok(None);
+        }
+        let ty = self.infer_expr_c_type(obj);
+        if !Self::is_primitive_mut_recv_base(&ty) {
+            return Ok(None);
+        }
+        let place = if let Some(place) = self.stage_scalar_fluent_receiver(obj)? {
+            place
+        } else if Self::is_lvalue_receiver(obj) || self.is_fluent_projection(obj) {
+            self.hoist_receiver_place(obj)?
+        } else {
+            let code = self.emit_expr(obj)?;
+            let tmp = self.fresh_tmp();
+            self.line(&format!("{ty} {tmp} = {code};"));
+            self.var_types.insert(tmp.clone(), ty);
+            self.var_mutable.insert(tmp.clone());
+            Expr::new(ExprKind::Ident(tmp), obj.span)
+        };
+        let mut inner_call = call.clone();
+        let ExprKind::Call { func, .. } = &mut inner_call.kind else { unreachable!() };
+        let ExprKind::Member { obj, .. } = &mut func.kind else { unreachable!() };
+        **obj = place.clone();
+        let code = self.emit_expr(&inner_call)?;
+        self.line(&format!("(void)({code});"));
+        Ok(Some(place))
     }
 
     /// Save the address at this operand's position. Inference still sees

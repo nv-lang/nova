@@ -331,6 +331,12 @@ fn normalize_chains_stmt(s: &mut Stmt, counter: &mut ChainCounter, ctx: &ChainNo
 }
 
 fn normalize_chains_expr(e: &mut Expr, counter: &mut ChainCounter, ctx: &ChainNormCtx<'_>) {
+    normalize_chains_expr_in_position(e, counter, ctx, false);
+}
+
+fn normalize_chains_expr_in_position(
+    e: &mut Expr, counter: &mut ChainCounter, ctx: &ChainNormCtx<'_>, receiver: bool,
+) {
     // Top-down: check if THIS Expr is the outermost frame of a fluent
     // chain. If so, wrap in Block. Otherwise descend into children.
     // Top-down ordering ensures the outermost chain captures all
@@ -349,6 +355,12 @@ fn normalize_chains_expr(e: &mut Expr, counter: &mut ChainCounter, ctx: &ChainNo
             // value. Neither a copied local nor nested calls preserve the
             // place. The extractor admits only simple names and fields.
             let reuse_place = root_ty.is_some_and(|ty| ctx.needs_place(ty));
+            if receiver && reuse_place {
+                // A scalar chain used as a receiver still needs its place.
+                // Operand ordering evaluates the calls on that place.
+                normalize_chains_expr_children(e, counter, ctx);
+                return;
+            }
             *e = build_chain_block(chain_info, counter, reuse_place);
             // Descend into the wrapped Block — its stmts/trailing may
             // contain further chains (e.g., method args themselves
@@ -440,7 +452,11 @@ fn normalize_chains_expr_children(e: &mut Expr, counter: &mut ChainCounter, ctx:
             normalize_chains_expr(index, counter, ctx);
         }
         ExprKind::Call { func, args, trailing } => {
-            normalize_chains_expr(func, counter, ctx);
+            if let ExprKind::Member { obj, .. } = &mut func.kind {
+                normalize_chains_expr_in_position(obj, counter, ctx, true);
+            } else {
+                normalize_chains_expr(func, counter, ctx);
+            }
             for arg in args.iter_mut() {
                 let inner = match arg {
                     CallArg::Item(e) | CallArg::Spread(e) => e,
