@@ -62,6 +62,38 @@ extract_door() {
 }
 
 cases=0
+# Run the actual entry point in a scratch checkout layout. A missing corpus
+# stops execution after the binary check, before any compiler can be invoked.
+run_binary_case() {
+    local name="$1" explicit="$2" inherited="$3" want_rc="$4" want="$5"
+    local got rc=0
+    cases=$((cases+1))
+    got=$(NOVAC_BIN="$explicit" NOVAC="$inherited" TMPDIR="$T" \
+        sh "$T/checkout/scripts/tools/novac-fuzz-mutations.sh" 40 "$T/no-corpus" 2>&1) || rc=$?
+    if [ "$rc" -eq "$want_rc" ] && [ "$got" = "$want" ]; then
+        echo "  ok: $name"
+    else
+        echo "  FAIL: $name -> rc=$rc, '$got'; expected rc=$want_rc, '$want'" >&2
+        fails=$((fails+1))
+    fi
+}
+
+mkdir -p "$T/checkout/scripts/tools" "$T/checkout/scripts/guards/lib" "$T/checkout/novac/target"
+cp "$TOOL" "$T/checkout/scripts/tools/"
+cp "$ROOT/scripts/guards/lib/novac.sh" "$T/checkout/scripts/guards/lib/"
+fallback="$T/checkout/novac/target/novac"
+b2="$T/b2"
+missing="$T/no-binary"
+no_corpus="novac-fuzz: нет корпуса $T/no-corpus"
+: > "$fallback"
+: > "$b2"
+run_binary_case "explicit binary wins over missing inherited path" "$b2" "$missing" 2 "$no_corpus"
+run_binary_case "missing explicit binary wins over inherited b2 and fallback" "$missing" "$b2" 2 "novac-fuzz: нет $missing"
+run_binary_case "missing inherited b2 wins over fallback" "" "$missing" 2 "novac-fuzz: нет $missing"
+run_binary_case "target fallback without a supplied path" "" "" 2 "$no_corpus"
+rm "$fallback"
+run_binary_case "verified b2 works without target fallback" "" "$b2" 2 "$no_corpus"
+
 run_case() {   # $1 имя, $2 check-rc, $3 emit-rc, $4 oracle-rc, $5 ожидаемая корзина
     name="$1"; crc="$2"; erc="$3"; orc="$4"; want="$5"
     cases=$((cases+1))

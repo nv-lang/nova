@@ -28,19 +28,9 @@
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/scripts/guards/lib/novac.sh"   # novac_is_panic_rc: контракт §7 — только 0/1
-# OBA NAPISANIYA BINARYA, i env-override sverh nih (pravka 2026-09-09).
-# Bylo `novac.exe` odnoy strokoy: na Linux instrument ne nashyol by nichego i
-# skazal by ob etom "net $NOVAC" -- gromko, no o NE TOY prichine. Za dvoe sutok
-# eto CHETVYORTYY nositel odnoy slepoty (dezhurstvo kontrolyora, novac-corpus-diff,
-# machine-watch, teper zdes) -- reestr No847.
-# NOVAC_BIN/ORACLE_BIN sverhu nuzhny ne tolko dlya perenosimosti: oni ZASHIVAYUT
-# SHOV, cherez kotoryy samotest podsovyvaet zaglushki i proveryaet klassifikaciyu
-# krasnyh v obe storony. Bez shva novaya faza emit byla by nedokazuema.
-NOVAC="${NOVAC_BIN:-}"
-if [ -z "$NOVAC" ]; then
-    . "$ROOT/scripts/guards/lib/novac.sh"
-    NOVAC="$(novac_bin "$ROOT")"
-fi
+# NOVAC_BIN is the explicit selftest seam. Otherwise novac_bin must see
+# the inherited NOVAC exported by the verified Carina bootstrap.
+NOVAC="${NOVAC_BIN:-$(novac_bin "$ROOT")}"
 STEP="${1:-40}"
 CORPUS="${2:-$ROOT/examples/basics}"
 CHUNK="${3:-150}"
