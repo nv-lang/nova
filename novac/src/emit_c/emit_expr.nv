@@ -37,7 +37,7 @@ import ../builtins.{EQUAL_METHOD, RECV_C_NAME, VEC_INDEX_METHOD, PANIC_FN}
 import ../builtins.{is_print_fn}
 import ../types.{TyId, is_ty}
 import ../sem.{prim_row_of, is_int_prim}
-import ../sem.{is_const_int_expr, sole_expr_of_unsafe}
+import ../sem.{is_const_int_expr}
 import ../builtins.{BuiltinType}
 
 
@@ -110,7 +110,7 @@ fn c_binary_form(op BinOp, row BuiltinType) -> str {
         ShiftLeft => "<<"
         ShiftRight => ">>"
         Range => ice_at(
-            "novac/src/emit_c/emit_expr.nv:111",
+            "novac/src/emit_c/emit_expr.nv:112",
             "emit_c: a range reached expression emission -- for-heads consume it")
     }
 }
@@ -131,7 +131,7 @@ fn is_float_row(r BuiltinType) -> bool {
 /// is a broken invariant, not a shape to guess about.
 fn Emitter @arith_row(t TyId) -> BuiltinType =>
     prim_row_of(@ctx.tys, carrier_of(@ctx, t)) ?? ice_at(
-        "novac/src/emit_c/emit_expr.nv:132",
+        "novac/src/emit_c/emit_expr.nv:133",
         "emit_c: arith_row on a carrier that is no primitive")
 
 /// The runtime PRINTER of a carrier type -- the oracle prints each argument of
@@ -148,7 +148,7 @@ fn Emitter @printer_of(t TyId) -> str {
     if t == @ctx.prims.str_id { return "nova_print_str" }
     if t == @ctx.prims.bool_id { return "nova_print_bool" }
     ro row = prim_row_of(@ctx.tys, t) ?? ice_at(
-        "novac/src/emit_c/emit_expr.nv:149",
+        "novac/src/emit_c/emit_expr.nv:150",
         "emit_c: printer_of on a carrier that is no primitive row")
     match row.family {
         PfFloat => {
@@ -163,7 +163,7 @@ fn Emitter @printer_of(t TyId) -> str {
         PfStr | PfBool | PfUnit | PfAny | PfNever => {}
     }
     ice_at(
-        "novac/src/emit_c/emit_expr.nv:164",
+        "novac/src/emit_c/emit_expr.nv:165",
         "emit_c: printer_of reached a primitive family without a printer (unit; str, bool and char are answered above)")
 }
 
@@ -195,7 +195,7 @@ fn is_call_form(op BinOp, is_float bool) -> bool {
         Less | LessEq | Greater | GreaterEq | Equal | NotEqual | AndAlso | OrElse => false
         BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => false
         Range => ice_at(
-            "novac/src/emit_c/emit_expr.nv:196",
+            "novac/src/emit_c/emit_expr.nv:197",
             "emit_c: a range has no binary form -- for-heads consume it")
     }
 }
@@ -240,9 +240,8 @@ fn Emitter mut @emit_expr(e Node, condition bool = false) -> () {
     // the value of the assignment that defines it, which would read `x = x`.
     ro hl = if e.id_of() != @hoist_root { @lo.ir.local_of_node(e.id_of()) } else { no_local() }
     if hl != no_local() {
-        if condition { @body.append("(") }
-        @body.append(@lo.ir.decl_of(hl).name)
-        if condition { @body.append(")") }
+        ro name = @lo.ir.decl_of(hl).name
+        @body.append(if condition { "(${name})" } else { name })
         return
     } else {
         // Not laid down, or the defining value: printed from the tree below.
@@ -268,28 +267,13 @@ fn Emitter mut @emit_expr(e Node, condition bool = false) -> () {
     }
     ro k = e.kind_of()
     if condition {
-        // The C head supplies the outer group. Keep grouping in operands,
-        // and reuse a tag test's own group when it is the entire condition.
-        if k == NodeKind.Paren {
-            @emit_expr(branch_children(e)[1], condition: true)
-            return
-        }
-        if k == NodeKind.Unsafe {
-            if Some(value) = sole_expr_of_unsafe(e) {
-                @emit_expr(value, condition: true)
-                return
-            }
-        }
-        if k == NodeKind.IsTest {
-            @emit_is_test(e, condition: true)
-            return
-        }
-        @body.append("(")
+        @emit_condition(e, k)
+    } else {
+        @emit_expr_kind(e, k)
     }
-    @emit_expr_kind(e, k)
-    if condition { @body.append(")") }
 }
 
+/// Emit the expression kind after handling placement and condition grouping.
 fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
     if k == NodeKind.UnitLit {
         // The unit literal `()` (E12 wave): the runtime's one unit value.
@@ -349,7 +333,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
                 // hoist walks every statement -- a miss here is a hole, not
                 // a shape to print from the pool.
                 ice_at(
-                    "novac/src/emit_c/emit_expr.nv:324",
+                    "novac/src/emit_c/emit_expr.nv:335",
                     "emit_c: an interpolated literal the hoist never built (I1)")
             } else {
                 // A plain literal: the pool owns it, below.
@@ -360,7 +344,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
             ro idx = @pool.slot(leaf_text(t))
             @body.append("_novac_strlit_${@tag}${idx}")
         } else {
-            ice_at("novac/src/emit_c/emit_expr.nv:336", "emit_c: literal kind outside the subset")
+            ice_at("novac/src/emit_c/emit_expr.nv:347", "emit_c: literal kind outside the subset")
         }
     } else if k == NodeKind.ArrayLit {
         // Printed as the TEMPORARY its hoist built (wave B8): the literal is
@@ -370,7 +354,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         ro tmp = @lit_tmp[raw_node(e.id_of())]
         if tmp == "" {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:345",
+                "novac/src/emit_c/emit_expr.nv:356",
                 "emit: an array literal in expression position was never hoisted (wave B8)")
         } else {
             // Hoisted: the temporary carries the built vector.
@@ -383,7 +367,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         ro ttmp = @lit_tmp[raw_node(e.id_of())]
         if ttmp == "" {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:358",
+                "novac/src/emit_c/emit_expr.nv:369",
                 "emit: a tuple literal in expression position was never hoisted (B15 step 4a)")
         } else {
             // Hoisted: the temporary carries the built pair.
@@ -396,7 +380,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         ro rtmp = @lit_tmp[raw_node(e.id_of())]
         if rtmp == "" {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:371",
+                "novac/src/emit_c/emit_expr.nv:382",
                 "emit: a record constructor in expression position was never hoisted (wave B13)")
         } else {
             // Hoisted: the temporary carries the built record.
@@ -409,7 +393,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
     } else if k == NodeKind.InterpStr {
         ro itmp2 = @lit_tmp[raw_node(e.id_of())]
         if itmp2 == "" {
-            ice_at("novac/src/emit_c/emit_expr.nv:385", "emit_c: an interpolated string the hoist never built (I2)")
+            ice_at("novac/src/emit_c/emit_expr.nv:396", "emit_c: an interpolated string the hoist never built (I2)")
         }
         @body.append(itmp2)
     } else if k == NodeKind.Coalesce || k == NodeKind.Try {
@@ -418,7 +402,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         // IS that name.
         ro qtmp = @lit_tmp[raw_node(e.id_of())]
         if qtmp == "" {
-            ice_at("novac/src/emit_c/emit_expr.nv:394", "emit_c: a `??` the hoist never built (coalesce wave)")
+            ice_at("novac/src/emit_c/emit_expr.nv:405", "emit_c: a `??` the hoist never built (coalesce wave)")
         }
         @body.append(qtmp)
     } else if k == NodeKind.SelfExpr {
@@ -470,7 +454,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
                     return
                 }
                 CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) =>
-                    ice_at("novac/src/emit_c/emit_expr.nv:446", "emit: a field access resolved to a non-variant callee")
+                    ice_at("novac/src/emit_c/emit_expr.nv:457", "emit: a field access resolved to a non-variant callee")
             }
         } else {
             // An ordinary field access: the shapes below own it.
@@ -551,7 +535,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
                 // An ordinary method call: the row below is the decision.
             }
             CalleeSynthDisplay(_) => ice_at(
-                "novac/src/emit_c/emit_expr.nv:525",
+                "novac/src/emit_c/emit_expr.nv:537",
                 "emit: a method call resolved to a synthesized display -- the synthesis is recorded on an INTERPOLATION SLOT, and a written call has a row")
             CalleeLocal(t) => {
                 @emit_field_call(e, kids, t)
@@ -664,10 +648,10 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
             // its C 2026-09-03), never a call to a C function that exists
             // nowhere. One expression, so nothing is hoisted (274.6 V2b).
             CalleeSynthDisplay(_) => ice_at(
-                "novac/src/emit_c/emit_expr.nv:638",
+                "novac/src/emit_c/emit_expr.nv:650",
                 "emit: a call hoist for a synthesized display -- the synthesis is a slot, not a written call")
             CalleeEffectOp(_) => ice_at(
-                "novac/src/emit_c/emit_expr.nv:641",
+                "novac/src/emit_c/emit_expr.nv:653",
                 "emit: a call hoist for an effect operation -- an operation call is a method-call form, printed by its own arm")
             CalleeFn(row) => {
                 ro rt = @ctx.fns.rows[raw_row(row)].ret_id
@@ -758,7 +742,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         ro kids = branch_children(e)
         if kids.len() < 3 {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:732",
+                "novac/src/emit_c/emit_expr.nv:744",
                 "emit: an index with fewer than a receiver, `[` and an operand reached emission")
         } else {
             // The three children the checker judged.
@@ -770,7 +754,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
             ro rt = @out.type_if_known(kids[0].id_of())
             if !is_ty(rt) {
                 ice_at(
-                    "novac/src/emit_c/emit_expr.nv:744",
+                    "novac/src/emit_c/emit_expr.nv:756",
                     "emit: an index whose receiver type the checker did not record reached emission")
             } else {
                 // The receiver's type decides the symbol, below.
@@ -823,7 +807,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         }
         if neg_int && !@arith_row(carrier).signed {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:797",
+                "novac/src/emit_c/emit_expr.nv:809",
                 "emit_c: unary minus on an unsigned operand passed the checker -- spec/conversions.md defines it for signed types only")
         }
         if neg_int {
@@ -960,7 +944,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
             @body.append(")")
         }
     } else {
-        ice_at("novac/src/emit_c/emit_expr.nv:924", "emit: expression kind outside the subset")
+        ice_at("novac/src/emit_c/emit_expr.nv:947", "emit: expression kind outside the subset")
     }
 }
 
@@ -979,7 +963,7 @@ fn Emitter mut @emit_call_stmt(call Node) -> () {
         // of step 3b. A dead printer that restores retired behaviour is worse than none -- it
         // turns a hole into a silent divergence.
         ice_at(
-            "novac/src/emit_c/emit_expr.nv:949",
+            "novac/src/emit_c/emit_expr.nv:965",
             "emit_c: a println reached the call-statement door -- it is lowered, not printed (M3a)")
     } else {
         // An ordinary call: the lines below own it.
@@ -1001,6 +985,7 @@ fn is_sum_equality(op BinOp, ctx Ctx, t TyId) -> bool {
     }
 }
 
+/// Return whether the operator tests equality or inequality.
 fn is_equality_bin(op BinOp) -> bool {
     match op {
         Equal | NotEqual => true
