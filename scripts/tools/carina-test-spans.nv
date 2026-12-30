@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Lex the original files and report byte offsets of top-level test headers.
+
+module ci_harness
+import ./lex.{lex, TokenKind}
+import std.fs.{read, real_fs}
+import std.os.{args, real_os}
+
+fn scan(path str) Fs Io -> () {
+    ro bytes = match read(path.to_path()) {
+        Ok(value) => value
+        Err(_) => panic("cannot read test source")
+    }
+    ro source = match bytes.to_str() {
+        Ok(value) => value
+        Err(_) => panic("test source is not UTF-8")
+    }
+    ro tokens = lex(source)
+    mut depth = 0
+    mut offset = 0
+    for i in 0..tokens.len() {
+        ro token = tokens[i]
+        offset += token.leading.byte_len()
+        if token.kind == TokenKind.KwTest && depth == 0 {
+            assert(i + 2 < tokens.len())
+            ro name = tokens[i + 1]
+            ro brace = tokens[i + 2]
+            assert(name.kind == TokenKind.StrLit && brace.kind == TokenKind.LBrace)
+            ro body = offset + token.text.byte_len() + name.leading.byte_len() + name.text.byte_len() + brace.leading.byte_len()
+            println("${offset} ${body}")
+        }
+        if token.kind == TokenKind.LBrace { depth += 1 }
+        if token.kind == TokenKind.RBrace { depth -= 1 }
+        assert(depth >= 0)
+        offset += token.text.byte_len()
+    }
+    assert(depth == 0 && offset == source.byte_len())
+}
+
+fn main() {
+    with Fs = real_fs(), Os = real_os() {
+        ro argv = args()
+        for i in 1..argv.len() {
+            println("FILE ${i}")
+            scan(argv[i])
+        }
+    }
+}
