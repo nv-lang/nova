@@ -9609,13 +9609,13 @@ static NovaValue_IoError nova_fn_3std2os14output_missing(nova_str what) {
 }
 
 typedef struct {
-    NovaSpawnCtxBase base;
+    NovaSpawnCtxBase _ctx_base;
     Nova_ChanWriter* bytes_tx;
     Nova_ChanWriter* code_tx;
     NovaValue_ChildStderr se;
     NovaFiberQueue* _nova_captured_scope_q;
 } NovaSpawnCtx_nova_spawn_0;
-_Static_assert(offsetof(NovaSpawnCtx_nova_spawn_0, base) == 0, "spawn context base must be first");
+_Static_assert(offsetof(NovaSpawnCtx_nova_spawn_0, _ctx_base) == 0, "spawn context base must be first");
 static NovaRes_NovaValue_Output_NovaValue_IoError* Nova_Command_method_output(NovaValue_Command* nova_self) {
     nova_preempt_check();
     NovaValue_Child child = {0};  /* Plan 217: hoisted for auto-cleanup FAIL/INTERRUPT run-site */
@@ -10232,16 +10232,16 @@ static NovaRes_NovaValue_Output_NovaValue_IoError* Nova_Command_method_output(No
                 _nova_spawn_0_ctx->code_tx = code_tx;
                 _nova_spawn_0_ctx->se = se;
                 _nova_spawn_0_ctx->_nova_captured_scope_q = &_nova_scope_q_0;
-                _nova_spawn_0_ctx->base._nova_worker_slot = -1;
-                _nova_spawn_0_ctx->base._nova_parent_slot = -1;
+                _nova_spawn_0_ctx->_ctx_base._nova_worker_slot = -1;
+                _nova_spawn_0_ctx->_ctx_base._nova_parent_slot = -1;
                 if (_nova_is_init_0) {
-                    _nova_spawn_0_ctx->base._nova_parent_scope = &_nova_scope_q_0;
-                    _nova_spawn_0_ctx->base._nova_init_snapshot = (NovaEffectSnapshot*)nova_alloc(sizeof(NovaEffectSnapshot));
-                    nova_effect_snapshot_save(_nova_spawn_0_ctx->base._nova_init_snapshot);
+                    _nova_spawn_0_ctx->_ctx_base._nova_parent_scope = &_nova_scope_q_0;
+                    _nova_spawn_0_ctx->_ctx_base._nova_init_snapshot = (NovaEffectSnapshot*)nova_alloc(sizeof(NovaEffectSnapshot));
+                    nova_effect_snapshot_save(_nova_spawn_0_ctx->_ctx_base._nova_init_snapshot);
                     nova_runtime_spawn_into(&_nova_scope_q_0, _nova_spawn_0, _nova_spawn_0_ctx);
                 } else {
-                    _nova_spawn_0_ctx->base._nova_parent_scope = NULL;
-                    _nova_spawn_0_ctx->base._nova_init_snapshot = NULL;
+                    _nova_spawn_0_ctx->_ctx_base._nova_parent_scope = NULL;
+                    _nova_spawn_0_ctx->_ctx_base._nova_init_snapshot = NULL;
                     nova_fiber_spawn_into(&_nova_scope_q_0, _nova_spawn_0, _nova_spawn_0_ctx);
                 }
                 _defer_se_active = 0;  /* №379: spawn/detach-consume — outer auto-cleanup дизармлен перед файбером */
@@ -23483,11 +23483,11 @@ static nova_int nova_fn_11shell_probe8eff_door(Nova_Vec____nova_str* a) {
 
 static Nova_Decision* _nova_handler_lit_7_impl_Supervisor_on_child_fail(void* _ctx, nova_int idx, void* err);
 typedef struct {
-    NovaSpawnCtxBase base;
+    NovaSpawnCtxBase _ctx_base;
     NovaValue_AtomicInt* code;
     NovaFiberQueue* _nova_captured_scope_q;
 } NovaSpawnCtx_nova_spawn_1;
-_Static_assert(offsetof(NovaSpawnCtx_nova_spawn_1, base) == 0, "spawn context base must be first");
+_Static_assert(offsetof(NovaSpawnCtx_nova_spawn_1, _ctx_base) == 0, "spawn context base must be first");
 static nova_unit nova_fn_11shell_probe15supervise_probe(void) {
     nova_preempt_check();
     /* SRC: mut code = AtomicInt.new(0) */
@@ -23531,16 +23531,16 @@ static nova_unit nova_fn_11shell_probe15supervise_probe(void) {
                     NovaSpawnCtx_nova_spawn_1* _nova_spawn_1_ctx = (NovaSpawnCtx_nova_spawn_1*)(_nova_is_init_1 ? nova_spawn_pool_acquire(sizeof(NovaSpawnCtx_nova_spawn_1)) : nova_alloc(sizeof(NovaSpawnCtx_nova_spawn_1)));
                     _nova_spawn_1_ctx->code = &code;
                     _nova_spawn_1_ctx->_nova_captured_scope_q = &_nova_scope_q_1;
-                    _nova_spawn_1_ctx->base._nova_worker_slot = -1;
-                    _nova_spawn_1_ctx->base._nova_parent_slot = -1;
+                    _nova_spawn_1_ctx->_ctx_base._nova_worker_slot = -1;
+                    _nova_spawn_1_ctx->_ctx_base._nova_parent_slot = -1;
                     if (_nova_is_init_1) {
-                        _nova_spawn_1_ctx->base._nova_parent_scope = &_nova_scope_q_1;
-                        _nova_spawn_1_ctx->base._nova_init_snapshot = (NovaEffectSnapshot*)nova_alloc(sizeof(NovaEffectSnapshot));
-                        nova_effect_snapshot_save(_nova_spawn_1_ctx->base._nova_init_snapshot);
+                        _nova_spawn_1_ctx->_ctx_base._nova_parent_scope = &_nova_scope_q_1;
+                        _nova_spawn_1_ctx->_ctx_base._nova_init_snapshot = (NovaEffectSnapshot*)nova_alloc(sizeof(NovaEffectSnapshot));
+                        nova_effect_snapshot_save(_nova_spawn_1_ctx->_ctx_base._nova_init_snapshot);
                         nova_runtime_spawn_into(&_nova_scope_q_1, _nova_spawn_1, _nova_spawn_1_ctx);
                     } else {
-                        _nova_spawn_1_ctx->base._nova_parent_scope = NULL;
-                        _nova_spawn_1_ctx->base._nova_init_snapshot = NULL;
+                        _nova_spawn_1_ctx->_ctx_base._nova_parent_scope = NULL;
+                        _nova_spawn_1_ctx->_ctx_base._nova_init_snapshot = NULL;
                         nova_fiber_spawn_into(&_nova_scope_q_1, _nova_spawn_1, _nova_spawn_1_ctx);
                     }
                     (void)(NOVA_UNIT); NOVA_DIRECT_AFTER();
@@ -28558,19 +28558,19 @@ static NovaRes_Nova_ShutdownReason_p_NovaValue_IoError* _nova_handler_lit_4_impl
 static void _nova_spawn_0(mco_coro* _co) {
     NovaSpawnCtx_nova_spawn_0* _c = (NovaSpawnCtx_nova_spawn_0*)mco_get_user_data(_co);
     NovaFiberAnchor _nv_anchor;
-    _c->base._nova_fiber_anchor = &_nv_anchor;
+    _c->_ctx_base._nova_fiber_anchor = &_nv_anchor;
     if (setjmp(_nv_anchor.jmp) == 0) {
         nova_preempt_check();
-        if (_c->base._nova_parent_scope) {
+        if (_c->_ctx_base._nova_parent_scope) {
             _nova_active_slot = nova_scope_alloc_slot(_nova_active_scope, _co);
-            _c->base._nova_worker_slot = _nova_active_slot;
-            _c->base._nova_fiber_scope = _nova_active_scope;
-            if (_c->base._nova_init_snapshot && _nova_active_slot >= 0) {
-                _nova_active_scope->fiber_effect_snapshot[_nova_active_slot] = _c->base._nova_init_snapshot;
-                _c->base._nova_init_snapshot = NULL;
+            _c->_ctx_base._nova_worker_slot = _nova_active_slot;
+            _c->_ctx_base._nova_fiber_scope = _nova_active_scope;
+            if (_c->_ctx_base._nova_init_snapshot && _nova_active_slot >= 0) {
+                _nova_active_scope->fiber_effect_snapshot[_nova_active_slot] = _c->_ctx_base._nova_init_snapshot;
+                _c->_ctx_base._nova_init_snapshot = NULL;
             }
         } else {
-            _c->base._nova_worker_slot = -1;
+            _c->_ctx_base._nova_worker_slot = -1;
         }
         NovaFailFrame _ff;
         nova_fail_push(&_ff);
@@ -28809,8 +28809,8 @@ static void _nova_spawn_0(mco_coro* _co) {
                     if (_ff.error_msg.ptr && _ff.error_msg.len == 18 && memcmp(_ff.error_msg.ptr, "__nova_interrupt__", 18) == 0) {
                         /* interrupt: scope state already set, fiber dies cleanly */
                     } else {
-                        if (_c->base._nova_parent_scope) {
-                            nova_fiber_report_child_str(&_c->base, _ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
+                        if (_c->_ctx_base._nova_parent_scope) {
+                            nova_fiber_report_child_str(&_c->_ctx_base, _ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                         } else {
                             nova_fiber_report_error_payload_str(_ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                         }
@@ -28823,15 +28823,15 @@ static void _nova_spawn_0(mco_coro* _co) {
                 _nova_interrupt_top = NULL;
                 _nova_current_handler_iframe = NULL;
             }
-            _c->base._nova_fiber_anchor = NULL;
-            if (_c->base._nova_parent_scope) {
-                if (_c->base._nova_worker_slot >= 0) {
-                    nova_scope_free_slot(_nova_active_scope, _c->base._nova_worker_slot);
+            _c->_ctx_base._nova_fiber_anchor = NULL;
+            if (_c->_ctx_base._nova_parent_scope) {
+                if (_c->_ctx_base._nova_worker_slot >= 0) {
+                    nova_scope_free_slot(_nova_active_scope, _c->_ctx_base._nova_worker_slot);
                     _nova_active_slot = -1;
-                    _c->base._nova_worker_slot = -1;
+                    _c->_ctx_base._nova_worker_slot = -1;
                 }
-                (void)nova_aint_inc(&_c->base._nova_parent_scope->pending_sweeps);
-                (void)nova_aint_fetch_sub_release(&_c->base._nova_parent_scope->pending_remote);
+                (void)nova_aint_inc(&_c->_ctx_base._nova_parent_scope->pending_sweeps);
+                (void)nova_aint_fetch_sub_release(&_c->_ctx_base._nova_parent_scope->pending_remote);
                 nova_runtime_signal_main();
             }
         }
@@ -29102,19 +29102,19 @@ void _nv_with_restore__nv_tmp_3185(void** p) {
 static void _nova_spawn_1(mco_coro* _co) {
     NovaSpawnCtx_nova_spawn_1* _c = (NovaSpawnCtx_nova_spawn_1*)mco_get_user_data(_co);
     NovaFiberAnchor _nv_anchor;
-    _c->base._nova_fiber_anchor = &_nv_anchor;
+    _c->_ctx_base._nova_fiber_anchor = &_nv_anchor;
     if (setjmp(_nv_anchor.jmp) == 0) {
         nova_preempt_check();
-        if (_c->base._nova_parent_scope) {
+        if (_c->_ctx_base._nova_parent_scope) {
             _nova_active_slot = nova_scope_alloc_slot(_nova_active_scope, _co);
-            _c->base._nova_worker_slot = _nova_active_slot;
-            _c->base._nova_fiber_scope = _nova_active_scope;
-            if (_c->base._nova_init_snapshot && _nova_active_slot >= 0) {
-                _nova_active_scope->fiber_effect_snapshot[_nova_active_slot] = _c->base._nova_init_snapshot;
-                _c->base._nova_init_snapshot = NULL;
+            _c->_ctx_base._nova_worker_slot = _nova_active_slot;
+            _c->_ctx_base._nova_fiber_scope = _nova_active_scope;
+            if (_c->_ctx_base._nova_init_snapshot && _nova_active_slot >= 0) {
+                _nova_active_scope->fiber_effect_snapshot[_nova_active_slot] = _c->_ctx_base._nova_init_snapshot;
+                _c->_ctx_base._nova_init_snapshot = NULL;
             }
         } else {
-            _c->base._nova_worker_slot = -1;
+            _c->_ctx_base._nova_worker_slot = -1;
         }
         NovaFailFrame _ff;
         nova_fail_push(&_ff);
@@ -29128,8 +29128,8 @@ static void _nova_spawn_1(mco_coro* _co) {
             if (_ff.error_msg.ptr && _ff.error_msg.len == 18 && memcmp(_ff.error_msg.ptr, "__nova_interrupt__", 18) == 0) {
                 /* interrupt: scope state already set, fiber dies cleanly */
             } else {
-                if (_c->base._nova_parent_scope) {
-                    nova_fiber_report_child_str(&_c->base, _ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
+                if (_c->_ctx_base._nova_parent_scope) {
+                    nova_fiber_report_child_str(&_c->_ctx_base, _ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                 } else {
                     nova_fiber_report_error_payload_str(_ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);
                 }
@@ -29142,15 +29142,15 @@ static void _nova_spawn_1(mco_coro* _co) {
         _nova_interrupt_top = NULL;
         _nova_current_handler_iframe = NULL;
     }
-    _c->base._nova_fiber_anchor = NULL;
-    if (_c->base._nova_parent_scope) {
-        if (_c->base._nova_worker_slot >= 0) {
-            nova_scope_free_slot(_nova_active_scope, _c->base._nova_worker_slot);
+    _c->_ctx_base._nova_fiber_anchor = NULL;
+    if (_c->_ctx_base._nova_parent_scope) {
+        if (_c->_ctx_base._nova_worker_slot >= 0) {
+            nova_scope_free_slot(_nova_active_scope, _c->_ctx_base._nova_worker_slot);
             _nova_active_slot = -1;
-            _c->base._nova_worker_slot = -1;
+            _c->_ctx_base._nova_worker_slot = -1;
         }
-        (void)nova_aint_inc(&_c->base._nova_parent_scope->pending_sweeps);
-        (void)nova_aint_fetch_sub_release(&_c->base._nova_parent_scope->pending_remote);
+        (void)nova_aint_inc(&_c->_ctx_base._nova_parent_scope->pending_sweeps);
+        (void)nova_aint_fetch_sub_release(&_c->_ctx_base._nova_parent_scope->pending_remote);
         nova_runtime_signal_main();
     }
 }
