@@ -161,14 +161,14 @@ impl CEmitter {
             for bound in &g.bounds {
                 let TypeRef::Named { path: bpath, generics: bgens, .. } = bound else { continue };
                 let proto = bpath.last().cloned().unwrap_or_default();
-                let elem = self.infer_mono_method_ret_with_args(&c, &proto.to_lowercase(), &[]).or_else(|| {
+                let elem = self.infer_mono_method_return(&c, &proto.to_lowercase(), &[], true).or_else(|| {
                     let specs = self.type_impl_protocols.get(&key).or_else(|| self.type_impl_protocols.get(base))?;
                     let s = specs.iter().find(|s| impl_spec_base_name(s) == proto.as_str())?;
                     let arg = s[s.find('[')? + 1..s.rfind(']')?].split(',').next()?.trim().to_string();
                     let tr = TypeRef::Named { path: vec![arg], generics: vec![], span: crate::diag::Span::dummy() };
                     self.type_ref_to_c(&tr).ok().filter(|c| !c.is_empty() && c != "void*")
                 });
-                let Some(elem) = elem.map(|r| r.strip_prefix("NovaOpt_").map_or(r.clone(), str::to_string)) else { continue };
+                let Some(elem) = elem else { continue };
                 for bg in bgens {
                     let TypeRef::Named { path: gp, generics: gg, .. } = bg else { continue };
                     let Some(v) = gp.last().filter(|v| gg.is_empty() && v.len() <= 2 && v.chars().all(|c| c.is_ascii_uppercase())) else { continue };

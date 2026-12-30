@@ -286,12 +286,7 @@ impl CEmitter {
         if type_args_c.is_empty() {
             return format!("Nova_{}", base);
         }
-        let args: String = type_args_c
-            .iter()
-            .map(|c_ty| Self::sanitize_c_for_ident(c_ty))
-            .collect::<Vec<_>>()
-            .join("__");
-        format!("Nova_{}____{}", base, args)
+        format!("Nova_{}____{}", base, Self::type_argument_suffix(type_args_c))
     }
 
     /// U.4.6: the `Named` ABI dispatch of `resolved_type_to_c`, mirroring `type_ref_to_c`'s

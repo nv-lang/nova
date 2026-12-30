@@ -1,0 +1,13 @@
+// EXPECT_STDOUT 42|42
+module standalone.mono_option_arg_boundaries
+
+// The two type arguments used to share the suffix NovaValue_Alpha_p.
+type Alpha value { ro n int }
+type Alpha_p value { ro n int }
+fn Option[T].pick(t T) -> int => 42
+fn main() Io {
+    mut a = Alpha { n: 1 }
+    print(Option[*mut Alpha].pick(&a))
+    print("|")
+    print(Option[Alpha_p].pick(Alpha_p { n: 2 }))
+}

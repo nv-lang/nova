@@ -30,6 +30,7 @@ mod field_family; // D525: a record family and the composition of its specializa
 mod blanket_bindings;
 mod method_decl_symbol;
 pub use sum_placement::ValueSumPlan; // Plan 172.14 F.2 A4, see its doc
+mod mono_name;
 mod mono_nominal; // registry 221.1 #895, see its doc
 mod static_blanket; // registry 221.1 #895 (second carrier), see its doc
 mod self_value; // #1395: `Self` by position, see its doc
@@ -22013,9 +22014,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     Some(t) => t,
                     None => return format!("Nova_{}*", type_name),
                 };
-                format!("NovaRes_{}_{}*",
-                    Self::sanitize_for_novaopt(&ok_c),
-                    Self::sanitize_for_novaopt(&err_c))
+                Self::novares_c_type(&ok_c, &err_c)
             }
             _ => format!("Nova_{}*", type_name),
         }
@@ -24584,7 +24583,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         }
         // Fallback: depth-aware split of the args substring after the base `____`.
         if let Some(sep_pos) = stripped.find("____") {
-            return Self::split_top_level_mono_args(&stripped[sep_pos + 4..]);
+            let suffix = &stripped[sep_pos + 4..];
+            return Self::decode_framed_type_arguments(suffix)
+                .unwrap_or_else(|| Self::split_top_level_mono_args(suffix));
         }
         Vec::new()
     }
@@ -25122,19 +25123,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // ref-ness of the target participates in structural distinction).
             T::Ref(inner, _) => format!("ref {}", Self::type_ref_overload_key(inner)),
         }
-    }
-
-    /// Plan 48: compute the monomorphized C name.
-    /// compute_mono_name("nova_fn_within", [("T","nova_int")]) → "nova_fn_within____nova_int"
-    fn compute_mono_name(base_c_name: &str, type_subst: &[(String, String)]) -> String {
-        if type_subst.is_empty() {
-            return base_c_name.to_string();
-        }
-        let args: String = type_subst.iter()
-            .map(|(_, c_ty)| Self::sanitize_c_for_ident(c_ty))
-            .collect::<Vec<_>>()
-            .join("__");
-        format!("{}____{}", base_c_name, args)
     }
 
     /// [M-176-generic-wrapper-mono-inference] Does the generic type `type_name`
@@ -25934,34 +25922,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     for (pos, u_name) in &unresolved_at {
                         for (_, ret_c) in &methods {
                             if ret_c.is_empty() || ret_c == "void*" { continue; }
-                            // Position 0 in bound (e.g., Iter[U]): the return type wraps U
-                            // in Option → `NovaOpt_X*` or directly `Nova_X*`.
                             if *pos == 0 {
-                                if let Some(rest) = ret_c.strip_prefix("NovaOpt_") {
-                                    // `next() -> Option[U]` lowers to the value
-                                    // type `NovaOpt_<U>` (no `*`); a boxed form
-                                    // `NovaOpt_<U>*` may also occur. Accept both.
-                                    // [items 12/13 chat-shape, task 282] The Option
-                                    // struct id is SANITIZED: a pointer payload
-                                    // `Nova_ChatState*` is spelled `Nova_ChatState_p`
-                                    // in the id, and that sanitized remainder is NOT a
-                                    // C type (no such typedef exists). Binding the
-                                    // slot to it emits params/locals like
-                                    // `Nova_ChatState_p state` -- CC-FAIL
-                                    // `unknown type name 'Nova_ChatState_p'` (and the
-                                    // same call in an IMPORTED module's unit poisons
-                                    // every importing unit's C). Recover the REAL
-                                    // payload c-type via `novaopt_value_types` (the
-                                    // same recovery `infer_type_param_binding`'s
-                                    // Option arm and `pattern_bind_typed` use;
-                                    // `Nova_ChatState_p` -> `Nova_ChatState*`); a map
-                                    // miss keeps the sanitized remainder (for
-                                    // primitives sanitized == real, e.g. `nova_int`).
-                                    let inner_raw = rest.strip_suffix('*').unwrap_or(rest);
-                                    let inner = self.novaopt_value_types.borrow()
-                                        .get(inner_raw).cloned()
-                                        .or_else(|| self.desanitize_pointer_id(inner_raw))
-                                        .unwrap_or_else(|| inner_raw.to_string());
+                                if let Some(inner) = self.pattern_option_payload(ret_c.trim_end_matches('*')) {
                                     if !inner.is_empty() && inner != "void" {
                                         candidates.push((u_name.clone(), inner));
                                         break;
@@ -26857,16 +26819,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 match nova_name.as_str() {
                     // Option[T]: concrete_c = "NovaOpt_<sani>" (или "NovaOpt_<sani>*")
                     "Option" if generics.len() == 1 => {
-                        let stripped = concrete_c.trim_end_matches('*').trim();
-                        if let Some(sani) = stripped.strip_prefix("NovaOpt_") {
-                            // Recovery: novaopt_value_types map'ит sanitized
-                            // в реальный c_ty (`Nova_Foo_p` → `Nova_Foo*`).
-                            // Для примитивов (`nova_int`/etc) sanitized ==
-                            // real, fallback на сам sanitized — корректно.
-                            let real_t = self.novaopt_value_types.borrow()
-                                .get(sani).cloned()
-                                .unwrap_or_else(|| sani.to_string());
-                            self.infer_type_param_binding(&generics[0], &real_t, subst);
+                        if let Some(payload) = self.pattern_option_payload(concrete_c.trim_end_matches('*').trim()) {
+                            self.infer_type_param_binding(&generics[0], &payload, subst);
                         }
                     }
                     // Result[T,E]: concrete_c = "NovaRes_<ok>_<err>*"
@@ -27986,9 +27940,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             {
                 let ok_c = self.apply_type_subst_to_ref(&generics[0], subst)?;
                 let err_c = self.apply_type_subst_to_ref(&generics[1], subst)?;
-                let ok_s = Self::sanitize_for_novaopt(&ok_c);
-                let err_s = Self::sanitize_for_novaopt(&err_c);
-                Some(format!("NovaRes_{}_{}*", ok_s, err_s))
+                Some(Self::novares_c_type(&ok_c, &err_c))
             }
             crate::ast::TypeRef::Array(inner, _) => {
                 // [M-91.1-composite-array-storage] Plan 91 Ф.1 lesson: this
@@ -44656,8 +44608,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             let mono_args = &recv_type[idx + 4..];
                             let key = (base_recv.to_string(), method_name.clone());
                             if let Some(fn_decl) = self.self_method_decls.get(&key).cloned() {
-                                let mono_parts: Vec<String> = mono_args.split("__")
-                                    .map(|s| s.to_string()).collect();
+                                let mono_parts: Vec<String> = Self::decode_framed_type_arguments(mono_args)
+                                    .unwrap_or_else(|| mono_args.split("__").map(str::to_owned).collect());
                                 let recv_generics: Vec<String> = fn_decl.receiver.as_ref()
                                     .map(|r| r.generics.iter().filter_map(|tr| {
                                         if let crate::ast::TypeRef::Named { path, .. } = tr {
@@ -45616,7 +45568,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         // comment / `debt_rebind_nested_receiver_
                                         // typevars` doc.
                                         self.debt_rebind_nested_receiver_typevars(
-                                            &fn_decl, &format!("NovaRes_{}_{}*", ok_c, err_c));
+                                            &fn_decl, &Self::novares_c_type(&ok_c, &err_c));
                                         if let Some(ret) = &fn_decl.return_type {
                                             self.ensure_novaopt_decls_for_typeref(ret);
                                         }
@@ -46349,9 +46301,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                                         .cloned()
                                         .zip(type_args_c.iter().cloned())
                                         .collect();
-                                    let t_suffix = type_args_c.iter()
-                                        .map(|c| Self::sanitize_c_for_ident(c))
-                                        .collect::<Vec<_>>().join("__");
+                                    let t_suffix = if type_name == "Option" {
+                                        Self::type_argument_suffix(&type_args_c)
+                                    } else {
+                                        Self::legacy_type_argument_suffix(&type_args_c)
+                                    };
                                     let mono_name = format!(
                                         "Nova_{}_static_{}_{}", type_name, method, t_suffix);
                                     self.register_mono_method_instance(
@@ -50068,8 +50022,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         let mono_args = &recv_type[idx + 4..];
                         let key = (base_recv.to_string(), method_name.clone());
                         if let Some(fn_decl) = self.self_method_decls.get(&key).cloned() {
-                            let mono_parts: Vec<String> = mono_args.split("__")
-                                .map(|s| s.to_string()).collect();
+                            let mono_parts: Vec<String> = Self::decode_framed_type_arguments(mono_args)
+                                .unwrap_or_else(|| mono_args.split("__").map(str::to_owned).collect());
                             let recv_generics: Vec<String> = fn_decl.receiver.as_ref()
                                 .map(|r| r.generics.iter().filter_map(|tr| {
                                     if let crate::ast::TypeRef::Named { path, .. } = tr {
@@ -55382,10 +55336,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Mangled HashMap[str, V] type name + static_with_capacity ctor.
         // Mirror как для MapLit с turbofish — codegen monomorph даёт
         // Nova_HashMap____nova_str__<V_c>.
-        let v_mangled = v_c
-            .replace('*', "")
-            .replace(' ', "_");
-        let map_ty = format!("Nova_HashMap____nova_str__{}", v_mangled);
+        let map_ty = self.compute_generic_type_c_name("HashMap", &["nova_str".to_owned(), v_c]);
         let with_cap_fn = format!("{}_static_with_capacity", map_ty);
         let insert_fn = format!("{}_method_insert", map_ty);
 
@@ -57282,7 +57233,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // A1‴: registry arg is `ResolvedType` — lower to C-name.
                 return args.into_iter().next().map(|rt| self.arg_c(&rt));
             }
-            return Some(rest.to_string());
+            return Self::decode_framed_type_arguments(rest)
+                .and_then(|args| args.into_iter().next()).or_else(|| Some(rest.to_owned()));
         }
         if let Some(rest) = Self::debt_strip_novaarray_prefix_opt(trimmed) {
             return Some(rest.to_string());
@@ -60121,6 +60073,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         method: &str,
         args: &[crate::ast::CallArg],
     ) -> Option<String> {
+        self.infer_mono_method_return(obj_ty, method, args, false)
+    }
+
+    fn infer_mono_method_return(
+        &self, obj_ty: &str, method: &str, args: &[CallArg], unwrap_option: bool,
+    ) -> Option<String> {
         // Формат: "Nova_X____A__B*" или без суффикса "*".
         // Plan 153.2 Ф.1 (STAGE 1 — point E): a by-value generic value-record
         // receiver is "NovaValue_X____A__B" (no `*`) — strip THAT prefix first,
@@ -60177,6 +60135,24 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // `MapIter[I,U] @vfilter(..) -> FilterIter[MapIter[I,U]]`) embeds the
         // `NovaValue_<short>` arg prefix in the mangled name — matching the
         // worklist instance / field type.
+        if unwrap_option {
+            let shape = self.expand_generic_alias_ref(&ret_ref).unwrap_or_else(|| ret_ref.clone());
+            if let TypeRef::Named { path, generics, .. } = &shape {
+                if path.last().is_some_and(|name| name == "Option") && generics.len() == 1 {
+                    // The declared payload and receiver substitutions are
+                    // available even before the Option's C type is registered.
+                    let mut overrides = self.type_subst_overrides.borrow().clone();
+                    overrides.extend(subst.iter().filter_map(|(name, ty)| {
+                        Some((name.clone(), ty.clone()?))
+                    }));
+                    let saved = self.type_subst_overrides.replace(overrides);
+                    let payload = self.type_ref_to_c(&generics[0]).ok();
+                    self.type_subst_overrides.replace(saved);
+                    self.register_generic_instances_in_typeref(&ret_ref, &subst);
+                    return payload;
+                }
+            }
+        }
         let ret_c = self.value_aware_subst_to_ref(&ret_ref, &subst)?;
         // Plan 153.2 gap A (registration-timing fix): eagerly register the
         // return type's generic instance(s) as a side-effect of inferring it.
@@ -60192,6 +60168,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // the erased base method. abort-on-unresolved inside the helper keeps
         // placeholder (`Nova_U`) instances out of the registry.
         self.register_generic_instances_in_typeref(&ret_ref, &subst);
+        if unwrap_option && ret_c.starts_with("NovaOpt_") {
+            return self.pattern_option_payload(&ret_c);
+        }
         // Если return type совпадает с самим типом (Self), используем mono тип
         if ret_c == format!("Nova_{}*", base_name) {
             // Возвращается Self → нужен конкретный mono тип.
@@ -61506,14 +61485,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         (Self::is_result_like(&ret_c) && !self.debt_is_generic_stub_c(&ret_c)).then_some(ret_c)
     }
 
-    /// Plan 59 Ф.7.5: mangled `<ok_s>_<err_s>` для пары C-типов (без
-    /// `NovaRes_` префикса и `*`).
-    fn novares_name(ok_c: &str, err_c: &str) -> String {
-        format!("{}_{}",
-            Self::sanitize_for_novaopt(ok_c),
-            Self::sanitize_for_novaopt(err_c))
-    }
-
     /// Plan 59 Ф.7.5: если `c_ty` — mono'd Result `NovaRes_<n>*`, вернуть
     /// concrete (ok_c, err_c) через `novares_value_types`.
     fn novares_ok_err(&self, c_ty: &str) -> Option<(String, String)> {
@@ -61526,7 +61497,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if n == "nova_int_nova_str" {
             return Some(("nova_int".to_string(), "nova_str".to_string()));
         }
-        self.novares_value_types.borrow().get(n).cloned()
+        self.novares_value_types.borrow().get(n).cloned().or_else(|| {
+            let [ok, err]: [String; 2] = Self::decode_framed_type_arguments(n)?.try_into().ok()?;
+            Some((ok, err))
+        })
     }
 
     /// Plan 59 Ф.7.5: распознаёт C-тип как Result — legacy `Nova_Result*`
@@ -61655,7 +61629,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.register_novares_decl(ok_c, err_c);
         // Plan 59 Ф.7.5 D3: флип на mono — `Result[T,E]` → `NovaRes_<n>*`
         // (per-(T,E) тип). До D3 здесь был хардкод `Nova_Result*`.
-        format!("NovaRes_{}*", Self::novares_name(ok_c, err_c))
+        Self::novares_c_type(ok_c, err_c)
     }
 
     /// [M-196-gen] `opt_repr_c_type` — Option-twin of `result_repr_c_type`
@@ -61790,7 +61764,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     fn register_novares_decl(&self, ok_c: &str, err_c: &str) {
         let ok_s = Self::sanitize_for_novaopt(ok_c);
         let err_s = Self::sanitize_for_novaopt(err_c);
-        let name = format!("{}_{}", ok_s, err_s);
+        let name = Self::novares_name(ok_c, err_c);
         {
             let mut seen = self.novares_decls_seen.borrow_mut();
             if seen.contains(&name) { return; }
@@ -61887,7 +61861,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // collision если оставить.
         //
         // (Также Plan 95 Ф.5.2: `is_ok` / `is_err` — тот же канал.)
-        let _ = ok_s; let _ = err_s;
     }
 
 

@@ -1,0 +1,13 @@
+// EXPECT_STDOUT 1|4
+module standalone.result_family_boundaries_forward
+type Alpha value { ro n int }
+type Beta_NovaValue_Gamma value { ro n int }
+type Alpha_NovaValue_Beta value { ro n int }
+type Gamma value { ro n int }
+fn main() Io {
+    ro first Result[Alpha, Beta_NovaValue_Gamma] = Ok(Alpha { n: 1 })
+    ro second Result[Alpha_NovaValue_Beta, Gamma] = Err(Gamma { n: 4 })
+    ro left = match first { Ok(v) => v.n, Err(err) => err.n }
+    ro right = match second { Ok(v) => v.n, Err(err) => err.n }
+    print("${left}|${right}")
+}

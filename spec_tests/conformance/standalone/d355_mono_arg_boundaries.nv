@@ -1,0 +1,21 @@
+// EXPECT_STDOUT 42 42
+module standalone.d355_mono_arg_boundaries
+
+type Widget value { ro n int }
+type Source protocol { @payload() -> int }
+fn Widget @payload() -> int => @n
+
+// The two argument lists used to produce the same C symbol.
+type Alpha value { ro n int }
+type Beta__NovaValue_Gamma value { ro n int }
+type Alpha__NovaValue_Beta value { ro n int }
+type Gamma value { ro n int }
+
+fn gen[Source] @combine[U, V](u U, v V) -> int => @payload()
+
+fn main() Io -> () {
+    ro w = Widget { n: 42 }
+    ro first = w.combine(Alpha { n: 1 }, Beta__NovaValue_Gamma { n: 2 })
+    ro second = w.combine(Alpha__NovaValue_Beta { n: 3 }, Gamma { n: 4 })
+    print("${first} ${second}")
+}

@@ -1,0 +1,14 @@
+// EXPECT_STDOUT 1 4
+module standalone.mono_pair_arg_boundaries
+
+// The two Pair instantiations used to share one C struct layout.
+type Alpha value { ro n int }
+type Beta__NovaValue_Gamma value { ro n int }
+type Alpha__NovaValue_Beta value { ro n int }
+type Gamma value { ro n int }
+type Pair[T, U] value { ro left T, ro right U }
+fn main() Io {
+    ro a Pair[Alpha, Beta__NovaValue_Gamma] = { left: Alpha { n: 1 }, right: Beta__NovaValue_Gamma { n: 2 } }
+    ro b Pair[Alpha__NovaValue_Beta, Gamma] = { left: Alpha__NovaValue_Beta { n: 3 }, right: Gamma { n: 4 } }
+    println("${a.left.n} ${b.right.n}")
+}
