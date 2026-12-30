@@ -1,0 +1,4 @@
+// no-marker: imported by the visibility probe.
+module d310_static_blanket_hidden.owner
+fn gen[T SignedInts].p2839_hidden(n int) -> T => n as T
+export fn local() -> int => i64.p2839_hidden(11) as int

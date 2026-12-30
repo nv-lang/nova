@@ -1,0 +1,8 @@
+// EXPECT_COMPILE_ERROR E_UNKNOWN_STATIC_METHOD
+module d310_static_blanket_hidden.main
+import ./owner.{local}
+import ./other.{offset}
+fn main() -> int {
+    // nova:expect E_UNKNOWN_STATIC_METHOD -- the static blanket is module-private
+    return local() + offset() + (i64.p2839_hidden(1) as int)
+}

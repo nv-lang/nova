@@ -1,0 +1,20 @@
+// EXPECT_STDOUT 11 22 33 right 44 55 106 67 78 89 100
+module d310_static_set_applicability.left_first
+
+import ./left
+import ./right
+
+fn main() Io {
+    ro a = i64.p2839_count(1)
+    ro b = i64.p2839_arg(2)
+    ro c int = i64.p2839_result(3)
+    ro d str = i64.p2839_result(3)
+    ro e = i64.p2839_structural(4 as i64)
+    ro f = i64.p2839_pack(5)
+    ro g = i64.p2839_pack(6, 0)
+    ro h = i32.p2839_membership(7)
+    ro i = u64.p2839_membership(8)
+    ro j = i64.p2839_concrete(9)
+    ro k = i64.p2839_fallback(10)
+    println("${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i} ${j} ${k}")
+}

@@ -1,0 +1,9 @@
+// no-marker: imported by the order fixtures.
+module d310_static_set_ambiguity.right
+
+export type RightOverlap set i64 | u64
+export fn gen[R RightOverlap].p2839_overlap(n int) -> int => n
+export type RightEqualMembers set i64 | i32
+export fn gen[R RightEqualMembers].p2839_equal_members(n int) -> int => n
+export type RightNarrow set i64
+export fn gen[R RightNarrow].p2839_narrow(n int) -> int => n

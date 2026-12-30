@@ -1,0 +1,8 @@
+// EXPECT_STDOUT 11 22 11
+// The imported private candidate overlaps with the visible blanket on i64.
+module d310_static_blanket_visibility.right_first
+import ./right.{right}
+import ./left.{left}
+fn main() Io {
+    println("${left()} ${right()} ${i64.p2839_probe(1)}")
+}

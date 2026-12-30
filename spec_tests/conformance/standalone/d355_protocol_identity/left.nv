@@ -1,0 +1,9 @@
+// no-marker: imported by the order fixtures.
+module d355_protocol_identity.left
+import ./common.{Widget}
+type Source protocol { @left_payload() -> int }
+type LeftRender protocol { @render() -> int }
+fn Widget @left_payload() -> int => @n + 10
+#impl(LeftRender)
+fn gen[Source] @render() -> int => @left_payload()
+export fn left() -> int => Widget { n: 1 }.render()

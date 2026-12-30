@@ -1,0 +1,3 @@
+// no-marker: imported by the visibility probes.
+module d310_static_blanket_hidden.other
+export fn offset() -> int => 0

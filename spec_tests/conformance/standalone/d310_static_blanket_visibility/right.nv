@@ -1,0 +1,4 @@
+// no-marker: imported by the order fixtures.
+module d310_static_blanket_visibility.right
+export fn right() -> int => 22
+fn gen[V Ints].p2839_probe(n int) -> V => (n + 20) as V

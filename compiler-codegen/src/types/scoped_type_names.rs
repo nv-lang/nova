@@ -10,6 +10,10 @@ pub(crate) struct ScopedTypeNames<'a> {
 }
 
 impl<'a> ScopedTypeNames<'a> {
+    pub(super) fn module(&self) -> &'a Module {
+        self.module
+    }
+
     pub(super) fn new(module: &'a Module) -> Self {
         Self::with_declarations(
             module,

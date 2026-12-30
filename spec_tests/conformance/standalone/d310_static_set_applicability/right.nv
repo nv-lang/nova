@@ -1,0 +1,12 @@
+// no-marker: imported by the order fixtures.
+module d310_static_set_applicability.right
+
+export type RightSet set i64 | u64
+export fn gen[RightSet].p2839_count(n int, m int) -> int => n + m
+export fn gen[RightSet].p2839_arg(s str) -> int => 92
+export fn gen[RightSet].p2839_result(n int) -> str => "right"
+export fn gen[RightSet].p2839_structural(n i64) -> int => (n as int) + 40
+export fn gen[RightSet].p2839_pack(...ns []int) -> int => 100 + ns[0]
+export fn gen[RightSet].p2839_membership(n int) -> int => n + 70
+export fn i64.p2839_concrete(n int) -> int => n + 80
+export fn i64.p2839_fallback(s str) -> int => 77
