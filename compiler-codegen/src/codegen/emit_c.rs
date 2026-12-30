@@ -15872,6 +15872,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.emit_spawn_ctx_layout_check(ctx_ty);
     }
 
+    /// The runtime addresses the first member through minicoro user data.
+    fn emit_embedded_spawn_ctx_close(&mut self, ctx_ty: &str) {
+        let _ = writeln!(self.lambda_forward_decls, "}} {ctx_ty};");
+        let _ = writeln!(
+            self.lambda_forward_decls,
+            "_Static_assert(offsetof({ctx_ty}, base) == 0, \"spawn context base must be first\");"
+        );
+    }
+
     /// Vela V1: the mirror checks itself. The runtime reaches a spawned
     /// fiber's context through `NovaSpawnCtxBase*` (mco_get_user_data), so a
     /// mirror that drifted by one field is not a type error in C — it is a
@@ -15916,9 +15925,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// it — so no object this branch depends on is modified inside the
     /// guarded region (C11 7.13.2.1p3: otherwise its value after a longjmp
     /// would be indeterminate).
-    fn emit_fiber_anchor_arm(&mut self) {
+    fn emit_fiber_anchor_arm(&mut self, base_access: &str) {
         self.line("NovaFiberAnchor _nv_anchor;");
-        self.line("_c->_nova_fiber_anchor = &_nv_anchor;");
+        self.line(&format!("{base_access}_nova_fiber_anchor = &_nv_anchor;"));
         self.line("if (setjmp(_nv_anchor.jmp) == 0) {");
         self.indent += 1;
     }
@@ -15941,7 +15950,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// thread and be dereferenced by the next `nova_interrupt` that reads it.
     /// The per-fiber error/trace bucket needs no reset: it dies with the
     /// fiber (`_nova_error_state_p`, effects.h).
-    fn emit_fiber_anchor_close(&mut self) {
+    fn emit_fiber_anchor_close(&mut self, base_access: &str) {
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
@@ -15953,7 +15962,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("_nova_current_handler_iframe = NULL;");
         self.indent -= 1;
         self.line("}");
-        self.line("_c->_nova_fiber_anchor = NULL;");
+        self.line(&format!("{base_access}_nova_fiber_anchor = NULL;"));
     }
 
     /// reg 2003: a `spawn` body that evaluates to a zero-argument fn VALUE
@@ -16283,14 +16292,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Plan 44.5 Layer 5 fix: initialize _nova_worker_slot = -1 explicitly.
         // nova_alloc zero-initializes (slot=0), but 0 is a valid slot index —
         // -1 is required as "not yet set" sentinel for the worker loop restore logic.
-        self.line(&format!("{ctx}->_nova_worker_slot = -1;", ctx = ctx_var));
+        self.line(&format!("{ctx}->base._nova_worker_slot = -1;", ctx = ctx_var));
         // Plan 173.0 Ф.2 (A2.2): same sentinel discipline for the retention
         // slot — 0 is a valid child index too. nova_runtime_spawn_into
         // (runtime.c) overwrites this with the real
         // nova_scope_alloc_child_slot() index on the M:N remote path;
         // stays -1 on the single-thread/bootstrap path (nova_fiber_spawn_into
         // never touches it — that path doesn't use Ф.2 retention).
-        self.line(&format!("{ctx}->_nova_parent_slot = -1;", ctx = ctx_var));
+        self.line(&format!("{ctx}->base._nova_parent_slot = -1;", ctx = ctx_var));
         // Plan 44.5 Layer 5: implicit M:N — runtime initialized → push в worker
         // deque; иначе single-thread path unchanged.
         // Plan 83.2 Ф.1 примечание: чтобы supervised{spawn} попал в M:N
@@ -16304,7 +16313,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // с allocation выбором (см. above).
         self.line(&format!("if (_nova_is_init_{ctr}) {{", ctr = self.spawn_counter - 1));
         self.indent += 1;
-        self.line(&format!("{ctx}->_nova_parent_scope = &{q};",
+        self.line(&format!("{ctx}->base._nova_parent_scope = &{q};",
             ctx = ctx_var, q = queue));
         // Plan 83.4.5.4 (2026-05-23): spawn-time TLS handler-snapshot capture
         // на parent thread'е — fiber inherit'ит outer `with X = h` биндинги.
@@ -16314,20 +16323,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // через scope->fiber_effect_snapshot[slot] (scope в worker struct,
         // GC-rooted via Plan 82 Ф.3) после preamble. GC reclaim'ит когда
         // slot reused либо worker shutdown.
-        self.line(&format!("{ctx}->_nova_init_snapshot = (NovaEffectSnapshot*)nova_alloc(sizeof(NovaEffectSnapshot));",
+        self.line(&format!("{ctx}->base._nova_init_snapshot = (NovaEffectSnapshot*)nova_alloc(sizeof(NovaEffectSnapshot));",
             ctx = ctx_var));
-        self.line(&format!("nova_effect_snapshot_save({ctx}->_nova_init_snapshot);",
+        self.line(&format!("nova_effect_snapshot_save({ctx}->base._nova_init_snapshot);",
             ctx = ctx_var));
         self.line(&format!("nova_runtime_spawn_into(&{q}, {id}, {ctx});",
             q = queue, id = spawn_id, ctx = ctx_var));
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line(&format!("{ctx}->_nova_parent_scope = NULL;", ctx = ctx_var));
+        self.line(&format!("{ctx}->base._nova_parent_scope = NULL;", ctx = ctx_var));
         // Single-thread path: nova_fiber_spawn_into внутри себя save'ит
         // snapshot directly в q->fiber_effect_snapshot[count] (line 1009-1011
         // в fibers.h). Init_snapshot тут не нужен.
-        self.line(&format!("{ctx}->_nova_init_snapshot = NULL;", ctx = ctx_var));
+        self.line(&format!("{ctx}->base._nova_init_snapshot = NULL;", ctx = ctx_var));
         self.line(&format!("nova_fiber_spawn_into(&{q}, {id}, {ctx});",
             q = queue, id = spawn_id, ctx = ctx_var));
         self.indent -= 1;
@@ -16337,90 +16346,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // current function in `out`, so the typedef is visible at the spawn-instance
         // declaration site (and also for the entry fn body which lives in deferred_impls).
         //
-        // Plan 44.5 Layer 5 fix: base fields MUST be FIRST so NovaSpawnCtxBase* cast
-        // in runtime.c worker loop is safe (fixed offsets). User captures follow.
+        // Plan 44.5 Layer 5: minicoro user data starts with the runtime base.
         let _ = writeln!(self.lambda_forward_decls, "typedef struct {{");
-        // Base fields first (NovaSpawnCtxBase layout — must match fibers.h).
-        // Plan 44.5 Layer 5: parent scope для remote-spawn tracking.
-        // NULL = single-thread (без runtime.init). Always present.
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaFiberQueue* _nova_parent_scope;");
-        // Plan 173.0 Ф.2 (A2.2): retention-slot index into
-        // _nova_parent_scope's child_error[]/child_ctx[] arrays — MUST
-        // immediately follow _nova_parent_scope (mirrors NovaSpawnCtxBase
-        // field order in fibers.h exactly; the worker loop casts this ctx
-        // to NovaSpawnCtxBase* by common-initial-sequence, so every base
-        // field here must match fibers.h's order/type 1:1). -1 = unset.
-        let _ = writeln!(self.lambda_forward_decls,
-            "    int _nova_parent_slot;");
-        // Plan 44.5 Layer 5 park/wake: slot index в worker scope.
-        // Initialized to -1; set by preamble on first run. -1 = not yet set.
-        let _ = writeln!(self.lambda_forward_decls,
-            "    int _nova_worker_slot;");
-        // Plan 44.5 Layer 5 fix: per-fiber fail/interrupt-top chain snapshot.
-        // Worker saves/restores these around mco_resume to isolate fiber fail-stacks.
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaFailFrame* _nova_saved_fail_top;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaInterruptFrame* _nova_saved_interrupt_top;");
-        // Registry 221.1 №1988 (class): fiber-scoped handler context restored
-        // on every resume. MUST mirror NovaSpawnCtxBase (fibers.h).
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaInterruptFrame* _nova_saved_handler_iframe;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaFinalizerStack* _nova_saved_finalizer_stack;");
-        // Plan 44.5 Layer 5 deadlock fix: home worker scope for work-stealing.
-        // Set once in preamble; worker restores _nova_active_scope from this
-        // before each mco_resume so channel ops always capture the correct scope.
-        // NULL before preamble runs (_nova_worker_slot == -1 guards that path).
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaFiberQueue* _nova_fiber_scope;");
-        // Plan 83.4.5.4 (2026-05-23): spawn-time TLS handler-snapshot capture.
-        // Allocated + saved BEFORE nova_runtime_spawn_into на parent thread'е
-        // (где TLS handlers видимы). Worker preamble adopts его в
-        // fiber_effect_snapshot[slot] чтобы fiber видел inherited handler-state
-        // (Node AsyncLocalStorage / Kotlin CoroutineContext semantics).
-        // NULL для single-thread spawn (nova_fiber_spawn_into сам save'ит
-        // directly в scope's parallel array).
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaEffectSnapshot* _nova_init_snapshot;");
-        // Legacy ABI name. The owner generation is zero in worker contexts.
-        // The only park status word remains _nova_park_state.
-        let _ = writeln!(self.lambda_forward_decls,
-            "    nova_atomic_int _nova_fiber_state;");
-        // Plan 83.6 (2026-05-24): allocation size — used by free path для
-        // routing ctx обратно в P-local SpawnCtx pool. Set по nova_spawn_pool_acquire.
-        let _ = writeln!(self.lambda_forward_decls,
-            "    size_t _nova_pool_size;");
-        // Plan 110.2.1.a (D188 R3) [M-110.x-cleanup-shield-deadline-underflow]
-        // supervised(cancel:) fix (2026-06-05): cancel-shield mask + deadline
-        // fields. MUST be в codegen layout — иначе runtime reads past struct
-        // (Boehm GC garbage bytes) → mask=garbage > 0 → nv_shield_check_deadline
-        // enters slow path → deadline=garbage triggers bogus watchdog-варн
-        // (было: bogus CleanupTimeoutError, 720M+ ms "over budget" в 6s tests;
-        // D192-ретракт Plan 173 Ф.5 п.2 заменил throw на one-shot варн).
-        let _ = writeln!(self.lambda_forward_decls,
-            "    nova_atomic_int _nova_cancel_mask_count;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    int64_t _nova_cancel_deadline_ns;");
-        // Plan 83-go-cmn Ф.2: gopark/goready 4-state park-latch. MUST be in the
-        // codegen layout (mirrors NovaSpawnCtxBase._nova_park_state in fibers.h)
-        // and MUST be inserted BEFORE schedlink (which stays second-to-last,
-        // ahead of the #431 fiber-anchor). Zero-init = NOVA_PARK_NIL. Omitting
-        // it shifts schedlink onto a user capture field → silent corruption
-        // (same FATAL as Ф.1a).
-        let _ = writeln!(self.lambda_forward_decls,
-            "    nova_atomic_int _nova_park_state;");
-        // Plan 83-go-cmn Ф.1: intrusive overflow link — mirrors
-        // NovaSpawnCtxBase.schedlink in fibers.h. Without it the overflow path
-        // (nova_co_schedlink) would write onto the first user capture field →
-        // silent corruption / heap overflow past the pool class.
-        let _ = writeln!(self.lambda_forward_decls,
-            "    mco_coro* schedlink;");
-        // [221.1 №431 остаток] Fiber-exit anchor + Plan 244 Ф.2
-        // _nova_select_pool (the LAST base field) — same FATAL-if-omitted
-        // property as schedlink above.
-        self.emit_spawn_ctx_anchor_field();
+        let _ = writeln!(self.lambda_forward_decls, "    NovaSpawnCtxBase base;");
         if matches!(match &body.kind { ExprKind::Block(b) => b.placement, _ => None }, Some(TaskPlacement::Main | TaskPlacement::Same)) {
             self.lambda_forward_decls.push_str("    int _nova_target_owner;\n");
         }
@@ -16447,7 +16375,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 "    Nova_ChanWriter* _nova_par_tx;");
         }
         // Note: no `_nova_result` field — spawn returns unit (D50/D71).
-        self.emit_spawn_ctx_typedef_close(&ctx_ty);
+        self.emit_embedded_spawn_ctx_close(&ctx_ty);
         // №379 fix (`disarm_outer_auto_cleanup_for_fiber_body`, emit_detach.rs) — MUST run before the `self.out` swap below.
         if let ExprKind::Block(b) = &body.kind { self.disarm_outer_auto_cleanup_for_fiber_body(b); }
 
@@ -16480,7 +16408,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line(&format!("{}void {}(mco_coro* _co) {{", self.top_level_storage(), spawn_id));
         self.indent += 1;
         // Plan 44.5 Layer 5: _c всегда нужен — entry function reads
-        // _c->_nova_parent_scope для remote-fiber cleanup (decrement
+        // _c->base._nova_parent_scope для remote-fiber cleanup (decrement
         // pending_remote + signal_main). Раньше для empty-capture spawn
         // было `(void)_co;` — теперь _c always.
         self.line(&format!("{ctx}* _c = ({ctx}*)mco_get_user_data(_co);", ctx = ctx_ty));
@@ -16491,7 +16419,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // fail-frame (`_ff`, pushed further down) does not exist yet — which
         // is precisely the "nobody left to catch it" state this anchor
         // exists to survive.
-        self.emit_fiber_anchor_arm();
+        self.emit_fiber_anchor_arm("_c->base.");
         // Plan 143.2: prologue safepoint — unconditional. This is a FIBER-ENTRY
         // function reached indirectly via the scheduler; its body is user Nova
         // code that may run straight-line work before the first loop/call. KEEP
@@ -16501,25 +16429,25 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Required so _nova_active_slot >= 0 (D92 invariant) when fiber calls
         // Time.sleep / Channel.recv in worker context.
         // Single-thread path: _nova_parent_scope == NULL → skip.
-        self.line("if (_c->_nova_parent_scope) {");
+        self.line("if (_c->base._nova_parent_scope) {");
         self.indent += 1;
         self.line("_nova_active_slot = nova_scope_alloc_slot(_nova_active_scope, _co);");
-        self.line("_c->_nova_worker_slot = _nova_active_slot;");
-        self.line("_c->_nova_fiber_scope = _nova_active_scope;");
+        self.line("_c->base._nova_worker_slot = _nova_active_slot;");
+        self.line("_c->base._nova_fiber_scope = _nova_active_scope;");
         // Plan 83.4.5.4 (2026-05-23): adopt spawn-time captured snapshot
         // в worker's home scope's fiber_effect_snapshot[slot]. Worker loop
         // restore'ит из него перед mco_resume → fiber видит parent's TLS
         // handler-state inherited.
-        self.line("if (_c->_nova_init_snapshot && _nova_active_slot >= 0) {");
+        self.line("if (_c->base._nova_init_snapshot && _nova_active_slot >= 0) {");
         self.indent += 1;
-        self.line("_nova_active_scope->fiber_effect_snapshot[_nova_active_slot] = _c->_nova_init_snapshot;");
-        self.line("_c->_nova_init_snapshot = NULL;"); /* ownership transferred */
+        self.line("_nova_active_scope->fiber_effect_snapshot[_nova_active_slot] = _c->base._nova_init_snapshot;");
+        self.line("_c->base._nova_init_snapshot = NULL;"); /* ownership transferred */
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line("_c->_nova_worker_slot = -1;");
+        self.line("_c->base._nova_worker_slot = -1;");
         self.indent -= 1;
         self.line("}");
         // Activate capture rewriting: ExprKind::Ident → `(*_c->name)` or `_c->name`.
@@ -16703,18 +16631,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Local path: USER-precedence через nova_fiber_report_error_kinded.
         // Remote path: kinded atomic report (compare-kind CAS-loop —
         // CANCEL→USER overwrite, иначе keep).
-        self.line("if (_c->_nova_parent_scope) {");
+        self.line("if (_c->base._nova_parent_scope) {");
         self.indent += 1;
         // Plan 83.10 (2026-05-25): fix [M-83.10-armed-user-throw-routing] —
         // typed throw payload + tid тоже propagate в atomic, чтобы main
         // re-throw мог dispatch через nova_throw_typed handler chain.
         // Plan 173.0 Ф.2 (A2.3): nova_fiber_report_child_kinded wraps the
         // existing atomic report (unchanged fast path) with a per-slot
-        // write into _c->_nova_parent_scope->child_error[_c->_nova_parent_slot]
+        // write into _c->base._nova_parent_scope->child_error[_c->base._nova_parent_slot]
         // — replaces N-simultaneous-failure collapse with genuine per-child
-        // retention. Takes `_c` (not `_c->_nova_parent_scope`) since it
+        // retention. Takes the base subobject since it
         // needs both the parent scope AND this child's own slot index.
-        self.line("nova_fiber_report_child_diag(_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
+        self.line("nova_fiber_report_child_diag(&_c->base, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
@@ -16728,7 +16656,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // [221.1 №431 остаток] Close the anchor region and disarm. Everything
         // below is the epilogue, which every exit path — normal return,
         // caught throw, interrupt, AND late-cancel retirement — shares.
-        self.emit_fiber_anchor_close();
+        self.emit_fiber_anchor_close("_c->base.");
 
         // Plan 173.1 Ф.2: the child OWNS its Sender clone — close it on EVERY
         // fiber-exit path (this point is reached on success, throw, cancel and
@@ -16748,18 +16676,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         //     thread в supervised_run wait-loop увидит decrement через
         //     nova_aint_load(acquire). signal_main wake'ом wake'ает main
         //     thread'а из uv_run(UV_RUN_ONCE).
-        self.line("if (_c->_nova_parent_scope) {");
+        self.line("if (_c->base._nova_parent_scope) {");
         self.indent += 1;
-        self.line("if (_c->_nova_worker_slot >= 0) {");
+        self.line("if (_c->base._nova_worker_slot >= 0) {");
         self.indent += 1;
-        self.line("nova_scope_free_slot(_nova_active_scope, _c->_nova_worker_slot);");
+        self.line("nova_scope_free_slot(_nova_active_scope, _c->base._nova_worker_slot);");
         self.line("_nova_active_slot = -1;");
         // Retire the ctx's own claim on the slot too: the slot is reusable
-        // from here on, and post-mortem readers of `_c->_nova_worker_slot`
+        // from here on, and post-mortem readers of `_c->base._nova_worker_slot`
         // (the resumer's save_ctx_tls, a spurious goready's parked[] clear)
         // must not touch what is now another fiber's slot (221.1 0.1.13,
         // TSan: alloc_slot reuse vs _nova_resume_save_ctx_tls).
-        self.line("_c->_nova_worker_slot = -1;");
+        self.line("_c->base._nova_worker_slot = -1;");
         self.indent -= 1;
         self.line("}");
         // [196.6 / D466 §6 class]: pending_sweeps++ strictly BEFORE the
@@ -16769,8 +16697,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (nova_scope_sweep_dead_child) release-decrements it. Closes the
         // stack-scope use-after-return in the sweep (Plan 198 floating AV;
         // docs/plans/196.6-race-state-dump-notes.md).
-        self.line("(void)nova_aint_inc(&_c->_nova_parent_scope->pending_sweeps);");
-        self.line("(void)nova_aint_fetch_sub_release(&_c->_nova_parent_scope->pending_remote);");
+        self.line("(void)nova_aint_inc(&_c->base._nova_parent_scope->pending_sweeps);");
+        self.line("(void)nova_aint_fetch_sub_release(&_c->base._nova_parent_scope->pending_remote);");
         self.line("nova_runtime_signal_main();");
         self.indent -= 1;
         self.line("}");
@@ -17911,10 +17839,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// `emit_detach`), (b) the spawn-into-scope call at the CURRENT emission
     /// point, and (c) the entry function into `deferred_impls`.
     ///
-    /// The ctx base fields MUST mirror `NovaSpawnCtxBase` (fibers.h) 1:1 —
-    /// identical discipline to `emit_spawn`/`emit_detach` (the worker loop
-    /// casts the ctx by common-initial-sequence; a missing/misordered field
-    /// silently corrupts the first payload field).
+    /// The context starts with a `NovaSpawnCtxBase` subobject, like a spawn
+    /// context. The worker loop accesses it through minicoro user data.
     ///
     /// Body: `for(;;) { recv → None? break : push(unrepr(value)) }` wrapped in
     /// the standard fiber fail-frame. `recv()` throws on scope cancel (child
@@ -17936,51 +17862,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let ctx_ty = format!("NovaParforDrainCtx_{}", id);
         let ctx_var = format!("{}_ctx", drain_id);
 
-        // ── (a) ctx typedef + entry forward-decl (file scope). Base fields
-        // mirror NovaSpawnCtxBase exactly — see emit_spawn for the per-field
-        // rationale (parent_scope/parent_slot/worker_slot/fail-tops/fiber_scope/
-        // init_snapshot/fiber_state/pool_size/cancel-shield pair/park_state/
-        // schedlink/#431 fiber-anchor — the anchor LAST).
+        // ── (a) ctx typedef + entry forward-decl (file scope).
         let _ = writeln!(self.lambda_forward_decls, "typedef struct {{");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaFiberQueue* _nova_parent_scope;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    int _nova_parent_slot;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    int _nova_worker_slot;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaFailFrame* _nova_saved_fail_top;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaInterruptFrame* _nova_saved_interrupt_top;");
-        // Registry 221.1 №1988 (class): mirror NovaSpawnCtxBase (fibers.h).
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaInterruptFrame* _nova_saved_handler_iframe;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaFinalizerStack* _nova_saved_finalizer_stack;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaFiberQueue* _nova_fiber_scope;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    NovaEffectSnapshot* _nova_init_snapshot;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    nova_atomic_int _nova_fiber_state;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    size_t _nova_pool_size;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    nova_atomic_int _nova_cancel_mask_count;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    int64_t _nova_cancel_deadline_ns;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    nova_atomic_int _nova_park_state;");
-        let _ = writeln!(self.lambda_forward_decls,
-            "    mco_coro* schedlink;");
-        // [221.1 №431 остаток] Fiber-exit anchor + Plan 244 Ф.2
-        // _nova_select_pool (the LAST base field).
-        self.emit_spawn_ctx_anchor_field();
+        let _ = writeln!(self.lambda_forward_decls, "    NovaSpawnCtxBase base;");
         let _ = writeln!(self.lambda_forward_decls,
             "    Nova_ChanReader* _nova_pf_rx;");
         let _ = writeln!(self.lambda_forward_decls,
             "    {}* _nova_pf_acc;", vec_mangled);
-        self.emit_spawn_ctx_typedef_close(&ctx_ty);
+        self.emit_embedded_spawn_ctx_close(&ctx_ty);
         let _ = writeln!(self.lambda_forward_decls,
             "{}void {}(mco_coro* _co);", self.top_level_storage(), drain_id);
 
@@ -17994,22 +17883,22 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             ty = ctx_ty, var = ctx_var, id = id));
         self.line(&format!("{}->_nova_pf_rx = {};", ctx_var, rx_var));
         self.line(&format!("{}->_nova_pf_acc = {};", ctx_var, acc_var));
-        self.line(&format!("{}->_nova_worker_slot = -1;", ctx_var));
-        self.line(&format!("{}->_nova_parent_slot = -1;", ctx_var));
+        self.line(&format!("{}->base._nova_worker_slot = -1;", ctx_var));
+        self.line(&format!("{}->base._nova_parent_slot = -1;", ctx_var));
         self.line(&format!("if (_nova_is_init_pfd_{}) {{", id));
         self.indent += 1;
-        self.line(&format!("{}->_nova_parent_scope = &{};", ctx_var, queue_var));
+        self.line(&format!("{}->base._nova_parent_scope = &{};", ctx_var, queue_var));
         self.line(&format!(
-            "{}->_nova_init_snapshot = (NovaEffectSnapshot*)nova_alloc(sizeof(NovaEffectSnapshot));",
+            "{}->base._nova_init_snapshot = (NovaEffectSnapshot*)nova_alloc(sizeof(NovaEffectSnapshot));",
             ctx_var));
-        self.line(&format!("nova_effect_snapshot_save({}->_nova_init_snapshot);", ctx_var));
+        self.line(&format!("nova_effect_snapshot_save({}->base._nova_init_snapshot);", ctx_var));
         self.line(&format!("nova_runtime_spawn_into(&{}, {}, {});",
             queue_var, drain_id, ctx_var));
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line(&format!("{}->_nova_parent_scope = NULL;", ctx_var));
-        self.line(&format!("{}->_nova_init_snapshot = NULL;", ctx_var));
+        self.line(&format!("{}->base._nova_parent_scope = NULL;", ctx_var));
+        self.line(&format!("{}->base._nova_init_snapshot = NULL;", ctx_var));
         self.line(&format!("nova_fiber_spawn_into(&{}, {}, {});",
             queue_var, drain_id, ctx_var));
         self.indent -= 1;
@@ -18032,23 +17921,23 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // [221.1 №431 остаток] Anchor first — see emit_spawn's identical
         // ordering note (the prologue safepoint below can deliver a cancel
         // before the root fail-frame exists).
-        self.emit_fiber_anchor_arm();
+        self.emit_fiber_anchor_arm("_c->base.");
         self.emit_prologue_preempt_check_unconditional();
-        self.line("if (_c->_nova_parent_scope) {");
+        self.line("if (_c->base._nova_parent_scope) {");
         self.indent += 1;
         self.line("_nova_active_slot = nova_scope_alloc_slot(_nova_active_scope, _co);");
-        self.line("_c->_nova_worker_slot = _nova_active_slot;");
-        self.line("_c->_nova_fiber_scope = _nova_active_scope;");
-        self.line("if (_c->_nova_init_snapshot && _nova_active_slot >= 0) {");
+        self.line("_c->base._nova_worker_slot = _nova_active_slot;");
+        self.line("_c->base._nova_fiber_scope = _nova_active_scope;");
+        self.line("if (_c->base._nova_init_snapshot && _nova_active_slot >= 0) {");
         self.indent += 1;
-        self.line("_nova_active_scope->fiber_effect_snapshot[_nova_active_slot] = _c->_nova_init_snapshot;");
-        self.line("_c->_nova_init_snapshot = NULL;");
+        self.line("_nova_active_scope->fiber_effect_snapshot[_nova_active_slot] = _c->base._nova_init_snapshot;");
+        self.line("_c->base._nova_init_snapshot = NULL;");
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line("_c->_nova_worker_slot = -1;");
+        self.line("_c->base._nova_worker_slot = -1;");
         self.indent -= 1;
         self.line("}");
         self.line("NovaFailFrame _ff;");
@@ -18095,9 +17984,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line("if (_c->_nova_parent_scope) {");
+        self.line("if (_c->base._nova_parent_scope) {");
         self.indent += 1;
-        self.line("nova_fiber_report_child_diag(_c, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
+        self.line("nova_fiber_report_child_diag(&_c->base, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
@@ -18110,20 +17999,20 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.line("}");
         // [221.1 №431 остаток] Close the anchor region + disarm before the
         // shared epilogue — identical protocol to emit_spawn.
-        self.emit_fiber_anchor_close();
+        self.emit_fiber_anchor_close("_c->base.");
         // Remote fiber post-completion cleanup — identical to emit_spawn.
-        self.line("if (_c->_nova_parent_scope) {");
+        self.line("if (_c->base._nova_parent_scope) {");
         self.indent += 1;
-        self.line("if (_c->_nova_worker_slot >= 0) {");
+        self.line("if (_c->base._nova_worker_slot >= 0) {");
         self.indent += 1;
-        self.line("nova_scope_free_slot(_nova_active_scope, _c->_nova_worker_slot);");
+        self.line("nova_scope_free_slot(_nova_active_scope, _c->base._nova_worker_slot);");
         self.line("_nova_active_slot = -1;");
         // Retire the ctx's own claim on the slot too: the slot is reusable
-        // from here on, and post-mortem readers of `_c->_nova_worker_slot`
+        // from here on, and post-mortem readers of `_c->base._nova_worker_slot`
         // (the resumer's save_ctx_tls, a spurious goready's parked[] clear)
         // must not touch what is now another fiber's slot (221.1 0.1.13,
         // TSan: alloc_slot reuse vs _nova_resume_save_ctx_tls).
-        self.line("_c->_nova_worker_slot = -1;");
+        self.line("_c->base._nova_worker_slot = -1;");
         self.indent -= 1;
         self.line("}");
         // [196.6 / D466 §6 class]: pending_sweeps++ strictly BEFORE the
@@ -18133,8 +18022,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (nova_scope_sweep_dead_child) release-decrements it. Closes the
         // stack-scope use-after-return in the sweep (Plan 198 floating AV;
         // docs/plans/196.6-race-state-dump-notes.md).
-        self.line("(void)nova_aint_inc(&_c->_nova_parent_scope->pending_sweeps);");
-        self.line("(void)nova_aint_fetch_sub_release(&_c->_nova_parent_scope->pending_remote);");
+        self.line("(void)nova_aint_inc(&_c->base._nova_parent_scope->pending_sweeps);");
+        self.line("(void)nova_aint_fetch_sub_release(&_c->base._nova_parent_scope->pending_remote);");
         self.line("nova_runtime_signal_main();");
         self.indent -= 1;
         self.line("}");
