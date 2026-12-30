@@ -1799,7 +1799,8 @@ no_caveat=0
 # открытых блокеров К1 (228 -> 233). №2854 — границы сообщения, №2855 —
 # ABI примитивного получателя, №2865 и №2867 — место записи в Oracle
 # и Карине, №2869 — владелец interrupt. Все ждут общего прогона.
-blockers=233
+# 2026-12-30: count #2874 (method result lost in handler IRT) as a tag blocker pending full acceptance, 233 -> 234.
+blockers=234
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
