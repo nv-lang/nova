@@ -228,6 +228,21 @@ static inline void nova_fiber_yield(void);
  * so grow-during-drain is structurally unreachable; the assert in
  * `nova_scope_grow_children` proves it stays that way. */
 typedef struct {
+    size_t size; /* byte length plus one; zero for a genuine C string */
+    uintptr_t identity; /* source address for equality only */
+} NovaFiberErrorMeta;
+
+static inline NovaFiberErrorMeta nova_fiber_error_meta(nova_str message) {
+    NovaFiberErrorMeta meta = {(size_t)message.len + 1, (uintptr_t)message.ptr};
+    return meta;
+}
+
+static inline NovaFiberErrorMeta nova_fiber_c_error_meta(void) {
+    NovaFiberErrorMeta meta = {0, 0};
+    return meta;
+}
+
+typedef struct {
     const char*   msg;      /* NULL = empty slot (no error recorded yet) */
     NovaThrowKind kind;      /* USER / CANCEL / USER_TYPED */
     void*         reason;    /* boxed T for CANCEL (GC-managed) */
@@ -260,7 +275,7 @@ typedef struct {
      * ЛОВЛЕ, а рука — не ловля. Пишется ПОД ЗАМКОМ и СТРОГО ДО
      * release-стора `published` — тогда едет по существующему happens-before. */
     NovaErrorChain* suppressed;
-    nova_str message; /* original view; null ptr for legacy C strings */
+    NovaFiberErrorMeta message;
 } NovaChildError;
 
 /* ─── Plan 175 (owner TODO closure, 2026-07-10): virtual-clock auto-idle-
@@ -353,7 +368,7 @@ typedef struct NovaFiberQueue {
      * USER (re-throw) от CANCEL (silent return). USER-precedence: реальная
      * ошибка может overwrite предыдущую CANCEL (см. nova_fiber_report_error). */
     const char*     first_error;
-    nova_str        first_error_message;
+    NovaFiberErrorMeta first_error_message;
     NovaThrowKind   first_error_kind;     /* USER (default) или CANCEL */
     void*           first_error_reason;   /* box'нутый T для CANCEL, NULL для USER */
     void*           first_error_payload;
@@ -483,7 +498,7 @@ typedef struct NovaFiberQueue {
      * nova_fiber_report_atomic_kinded
      * — compare-kind CAS-loop overwrite CANCEL→USER. */
     nova_atomic_ptr first_error_atomic;
-    nova_str        first_error_atomic_message; /* protected by child_lock */
+    NovaFiberErrorMeta first_error_atomic_message; /* protected by child_lock */
     NovaThrowKind   first_error_atomic_kind;     /* USER (default) или CANCEL */
     void*           first_error_atomic_reason;   /* box'нутый T для CANCEL */
     /* Plan 83.10 (2026-05-25): fix [M-83.10-armed-user-throw-routing].
@@ -1063,7 +1078,7 @@ static inline void nova_scope_init(NovaFiberQueue* q) {
     q->fiber_error = NULL;
     q->fiber_did_throw = NULL;
     q->first_error = NULL;
-    q->first_error_message = nova_str_of(NULL, 0);
+    q->first_error_message = nova_fiber_c_error_meta();
     q->first_error_payload = NULL;
     q->first_error_tid = NOVA_TID_NONE;
     q->first_error_suppressed = NULL;  /* 173.4 Ф.2(а) */
@@ -1083,7 +1098,7 @@ static inline void nova_scope_init(NovaFiberQueue* q) {
     nova_aint_init(&q->pending_remote, 0);
     nova_aint_init(&q->pending_sweeps, 0);   /* [196.6 / D466 §6 class] */
     nova_aptr_init(&q->first_error_atomic, NULL);
-    q->first_error_atomic_message = nova_str_of(NULL, 0);
+    q->first_error_atomic_message = nova_fiber_c_error_meta();
     q->first_error_atomic_kind = NOVA_THROW_USER;
     q->first_error_atomic_reason = NULL;
     q->first_error_atomic_payload = NULL;     /* Plan 83.10 */
@@ -3173,16 +3188,20 @@ static inline const char* nova_fiber_error_copy(nova_str message) {
     return bytes;
 }
 
-static inline nova_str nova_fiber_error_message(const char* bytes, nova_str message) {
-    if (message.ptr || !bytes) return message;
-    return nova_str_from_cstr(bytes);
+static inline nova_str nova_fiber_error_message(const char* bytes, NovaFiberErrorMeta meta) {
+    if (!bytes) return nova_str_of(NULL, 0);
+    return meta.size ? nova_str_of(bytes, (int64_t)(meta.size - 1)) : nova_str_from_cstr(bytes);
+}
+
+static inline uintptr_t nova_fiber_error_identity(const char* bytes, NovaFiberErrorMeta meta) {
+    return meta.size ? meta.identity : (uintptr_t)bytes;
 }
 
 static inline nova_str nova_child_error_message(const NovaChildError* error) {
     return nova_fiber_error_message(error->msg, error->message);
 }
 
-static inline void nova_fiber_report_error_payload_bytes(const char* msg, nova_str message,
+static inline void nova_fiber_report_error_payload_bytes(const char* msg, NovaFiberErrorMeta message,
                                                        NovaThrowKind kind,
                                                        void* reason_ptr,
                                                        void* payload, NovaTypeId tid,
@@ -3224,7 +3243,7 @@ static inline void nova_fiber_report_error_payload_diag(const char* msg,
                                                        NovaThrowKind kind, void* reason_ptr,
                                                        void* payload, NovaTypeId tid,
                                                        NovaErrorChain* suppressed) {
-    nova_fiber_report_error_payload_bytes(msg, nova_str_of(NULL, 0), kind, reason_ptr, payload, tid, suppressed);
+    nova_fiber_report_error_payload_bytes(msg, nova_fiber_c_error_meta(), kind, reason_ptr, payload, tid, suppressed);
 }
 
 static inline void nova_fiber_report_error_payload_str(nova_str msg,
@@ -3232,7 +3251,7 @@ static inline void nova_fiber_report_error_payload_str(nova_str msg,
                                                       void* payload, NovaTypeId tid,
                                                       NovaErrorChain* suppressed) {
     if (!_nova_active_scope || _nova_active_slot < 0) return;
-    nova_fiber_report_error_payload_bytes(nova_fiber_error_copy(msg), msg,
+    nova_fiber_report_error_payload_bytes(nova_fiber_error_copy(msg), nova_fiber_error_meta(msg),
                                          kind, reason_ptr, payload, tid, suppressed);
 }
 
@@ -3281,7 +3300,7 @@ static inline void nova_fiber_report_error(const char* msg) {
  * (string throws). Worker catch passes _ff.error_user_payload +
  * _ff.error_user_type_id. */
 static inline void nova_fiber_report_atomic_bytes(NovaFiberQueue* parent,
-                                                  const char* msg, nova_str message,
+                                                  const char* msg, NovaFiberErrorMeta message,
                                                    NovaThrowKind kind,
                                                    void* reason_ptr,
                                                    void* payload,
@@ -3336,14 +3355,14 @@ static inline void nova_fiber_report_atomic_bytes(NovaFiberQueue* parent,
 static inline void nova_fiber_report_atomic_kinded(NovaFiberQueue* parent,
                                                    const char* msg, NovaThrowKind kind,
                                                    void* reason_ptr, void* payload, NovaTypeId tid) {
-    nova_fiber_report_atomic_bytes(parent, msg, nova_str_of(NULL, 0), kind, reason_ptr, payload, tid);
+    nova_fiber_report_atomic_bytes(parent, msg, nova_fiber_c_error_meta(), kind, reason_ptr, payload, tid);
 }
 
 static inline void nova_fiber_report_atomic_str(NovaFiberQueue* parent,
                                                 nova_str msg, NovaThrowKind kind,
                                                 void* reason_ptr, void* payload, NovaTypeId tid) {
     if (!parent) return;
-    nova_fiber_report_atomic_bytes(parent, nova_fiber_error_copy(msg), msg,
+    nova_fiber_report_atomic_bytes(parent, nova_fiber_error_copy(msg), nova_fiber_error_meta(msg),
                                   kind, reason_ptr, payload, tid);
 }
 
@@ -3352,7 +3371,7 @@ static inline const char* nova_scope_first_error_snapshot_message(NovaFiberQueue
                                                                 NovaThrowKind* kind,
                                                                 void** payload,
                                                                 NovaTypeId* tid,
-                                                                nova_str* message) {
+                                                                NovaFiberErrorMeta* message) {
     if (!q || !nova_aptr_load(&q->first_error_atomic)) return NULL;
     int expected = 0;
     while (!__atomic_compare_exchange_n(&q->child_lock, &expected, 1, false,
@@ -3374,7 +3393,7 @@ static inline const char* nova_scope_first_error_snapshot(NovaFiberQueue* q,
                                                           NovaThrowKind* kind,
                                                           void** payload,
                                                           NovaTypeId* tid) {
-    nova_str message;
+    NovaFiberErrorMeta message;
     return nova_scope_first_error_snapshot_message(q, kind, payload, tid, &message);
 }
 
@@ -3396,7 +3415,7 @@ static inline const char* nova_scope_first_error_snapshot(NovaFiberQueue* q,
  * pending_remote == 0 — корректный happens-before", NovaFiberQueue comment
  * above); child_error[] rides the same established guarantee. */
 static inline void nova_fiber_report_child_bytes(NovaSpawnCtxBase* base,
-                                                const char* msg, nova_str message,
+                                                const char* msg, NovaFiberErrorMeta message,
                                                 NovaThrowKind kind,
                                                 void* reason_ptr,
                                                 void* payload,
@@ -3476,7 +3495,7 @@ static inline void nova_fiber_report_child_diag(NovaSpawnCtxBase* base,
                                                 const char* msg, NovaThrowKind kind,
                                                 void* reason_ptr, void* payload, NovaTypeId tid,
                                                 NovaErrorChain* suppressed) {
-    nova_fiber_report_child_bytes(base, msg, nova_str_of(NULL, 0), kind, reason_ptr, payload, tid, suppressed);
+    nova_fiber_report_child_bytes(base, msg, nova_fiber_c_error_meta(), kind, reason_ptr, payload, tid, suppressed);
 }
 
 static inline void nova_fiber_report_child_str(NovaSpawnCtxBase* base,
@@ -3484,7 +3503,7 @@ static inline void nova_fiber_report_child_str(NovaSpawnCtxBase* base,
                                                void* reason_ptr, void* payload, NovaTypeId tid,
                                                NovaErrorChain* suppressed) {
     if (!base || !base->_nova_parent_scope) return;
-    nova_fiber_report_child_bytes(base, nova_fiber_error_copy(msg), msg,
+    nova_fiber_report_child_bytes(base, nova_fiber_error_copy(msg), nova_fiber_error_meta(msg),
                                  kind, reason_ptr, payload, tid, suppressed);
 }
 
@@ -3844,11 +3863,11 @@ void nova_runtime_main_epilogue_note(void);
 /* D92: the main join consumes structural cancellation but leaves its
  * report in the queue. After the sweeps, compare both sources by D414
  * rank before deciding whether there is a failure to print. */
-static inline nova_str nova_main_drain_error_str(NovaFiberQueue* q) {
+static inline const char* nova_main_drain_error_select(NovaFiberQueue* q, NovaFiberErrorMeta* meta) {
     NovaThrowKind kind = NOVA_THROW_USER;
     void* payload;
     NovaTypeId tid;
-    nova_str message = nova_str_of(NULL, 0);
+    NovaFiberErrorMeta message = nova_fiber_c_error_meta();
     const char* err = nova_scope_first_error_snapshot_message(q, &kind, &payload, &tid, &message);
     if (q->first_error && (!err ||
             nova_throw_kind_precedence(q->first_error_kind) >= nova_throw_kind_precedence(kind))) {
@@ -3856,11 +3875,19 @@ static inline nova_str nova_main_drain_error_str(NovaFiberQueue* q) {
         message = q->first_error_message;
         kind = q->first_error_kind;
     }
-    return kind == NOVA_THROW_CANCEL ? nova_str_of(NULL, 0) : nova_fiber_error_message(err, message);
+    *meta = message;
+    return kind == NOVA_THROW_CANCEL ? NULL : err;
+}
+
+static inline nova_str nova_main_drain_error_str(NovaFiberQueue* q) {
+    NovaFiberErrorMeta meta;
+    const char* err = nova_main_drain_error_select(q, &meta);
+    return nova_fiber_error_message(err, meta);
 }
 
 static inline const char* nova_main_drain_error(NovaFiberQueue* q) {
-    return (const char*)nova_main_drain_error_str(q).ptr;
+    NovaFiberErrorMeta meta;
+    return nova_main_drain_error_select(q, &meta);
 }
 
 static inline void nova_print_drained_error(const char* prefix, nova_str error) {
@@ -3875,7 +3902,7 @@ static inline nova_str nova_orphan_drain_error_str(NovaFiberQueue* q) {
     NovaThrowKind kind;
     void* payload;
     NovaTypeId tid;
-    nova_str message = nova_str_of(NULL, 0);
+    NovaFiberErrorMeta message = nova_fiber_c_error_meta();
     const char* err = nova_scope_first_error_snapshot_message(q, &kind, &payload, &tid, &message);
     return nova_fiber_error_message(err, message);
 }
@@ -5225,7 +5252,7 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
     NovaThrowKind _nv_afe_kind = NOVA_THROW_USER;
     void* _nv_afe_payload = NULL;
     NovaTypeId _nv_afe_tid = NOVA_TID_NONE;
-    nova_str err_message = q->first_error_message;
+    NovaFiberErrorMeta err_message = q->first_error_message;
     const char* _nv_afe = q->first_error ? NULL
         : nova_scope_first_error_snapshot_message(q, &_nv_afe_kind, &_nv_afe_payload,
                                                 &_nv_afe_tid, &err_message);
@@ -5285,16 +5312,17 @@ static inline void nova_supervised_run_impl(NovaFiberQueue* q,
                     if (_nv_ce->kind == NOVA_THROW_CANCEL) continue;
                     if (q->has_supervisor && !_nv_ce->escalated) continue;
                     nova_str secondary_message = nova_child_error_message(_nv_ce);
-                    if (secondary_message.ptr == primary_message.ptr
-                        && secondary_message.len == primary_message.len
+                    uintptr_t secondary_identity = nova_fiber_error_identity(_nv_ce->msg, _nv_ce->message);
+                    if (nova_error_message_same(secondary_message, secondary_identity,
+                                                primary_message, nova_fiber_error_identity(err, err_message))
                         && (_nv_prim_local
                             || (_nv_ce->payload == _nv_afe_payload
                                 && _nv_ce->tid  == _nv_afe_tid
                                 && _nv_ce->kind == _nv_afe_kind))) {
                         continue;  /* primary сам */
                     }
-                    nv_compose_suppressed(&_nv_aggf,
-                                          secondary_message,
+                    nv_compose_suppressed_identified(&_nv_aggf,
+                                          secondary_message, secondary_identity,
                                           _nv_ce->kind,
                                           _nv_ce->payload,
                                           _nv_ce->tid);
