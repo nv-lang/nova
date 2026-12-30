@@ -75,13 +75,6 @@ fn Checker @sum_range(t TyId) -> (VariantRow, int) {
     (no_vrow(), 0)
 }
 
-/// Copy the column types after the active column.
-fn cover_tail(tys []TyId) -> []TyId {
-    mut rest = []TyId.new()
-    for i in 1..tys.len() { rest.push(tys[i]) }
-    rest
-}
-
 /// Expand only the first column. Later alternatives are expanded after their
 /// predecessors are consumed, avoiding the eager Cartesian product.
 fn expand_cover_head(row CoverageRow, pat Node, mut out []CoverageRow) -> () {
@@ -90,8 +83,7 @@ fn expand_cover_head(row CoverageRow, pat Node, mut out []CoverageRow) -> () {
         return
     }
     mut cells = []CoverageCell.of(CoverageCell { pat: Some(pat) })
-    for i in 1..row.cells.len() { cells.push(row.cells[i]) }
-    out.push(CoverageRow { cells })
+    append_cover_row(cells, row, out)
 }
 
 /// Test whether the remaining rows cover the product of the column types.
@@ -99,7 +91,7 @@ fn Checker @covers_rows(rows []CoverageRow, tys []TyId) -> bool {
     if rows.len() == 0 { return false }
     if tys.len() == 0 { return true }
     ro t = tys[0]
-    ro tail = cover_tail(tys)
+    ro tail = tys.split_at(1).1
     mut expanded = []CoverageRow.new()
     for row in rows {
         match row.cells[0].pat {
@@ -160,8 +152,8 @@ fn Checker @covers_product_or_array(rows []CoverageRow, t TyId, tail []TyId) -> 
                 saw_array = true
                 ro front = array_prefix(p)
                 ro back = pattern_subpatterns(p).len() - front
-                prefix = if front > prefix { front } else { prefix }
-                suffix = if back > suffix { back } else { suffix }
+                prefix = front.max(prefix)
+                suffix = back.max(suffix)
             } else {
                 // A binder contributes no columns.
             }
@@ -225,7 +217,7 @@ fn project_cover_fields(p Node, named NameTable, mut cells []CoverageCell) -> ()
 
 /// Append the untouched suffix of the row and store the specialized row.
 fn append_cover_row(mut cells []CoverageCell, row CoverageRow, mut out []CoverageRow) -> () {
-    for i in 1..row.cells.len() { cells.push(row.cells[i]) }
+    cells.append(row.cells.split_at(1).1)
     out.push(CoverageRow { cells })
 }
 

@@ -421,7 +421,7 @@ fn Cursor mut @stmt() -> Node {
     }
     if @peek() == TokenKind.KwFor { return @for_form(false) }
     // WITH (wave 274.11 Э.4): `with Fs = real_fs(), Os = real_os() { ... }`.
-    if @starts_with_scope() { return @with_scope(NodeKind.WithStmt) }
+    if @starts_with_scope() { return @parse_with_scope(NodeKind.WithStmt) }
     // SUPERVISED (wave 274.11 Э.7 item 4; the supervised-value wave):
     // `supervised { body }` or `supervised(timeout: d, on_timeout: |e| f)
     // { body }` -- the D13 supervision form the carrier writes. The door is
@@ -590,7 +590,7 @@ fn Cursor @starts_with_scope() -> bool =>
         (@peek(skip: 2) == TokenKind.Assign || @peek(skip: 2) == TokenKind.LBracket)
 
 /// The header and body are shared by both positions of with.
-fn Cursor mut @with_scope(kind NodeKind) -> Node {
+fn Cursor mut @parse_with_scope(kind NodeKind) -> Node {
     mut kids = []Node.of(@take()) // `with`
     while true {
         // THE EFFECT'S NAME IS A TYPE REFERENCE, kept whole: `Fs` and

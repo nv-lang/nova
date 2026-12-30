@@ -20,7 +20,7 @@ fn with_restorer_name(tag str, effects []str) -> str {
         ro id = c_ident(eff)
         name.append("_${id.byte_len()}_${id}")
     }
-    name.into_str()
+    name
 }
 
 /// A jump to an outer interrupt owner runs this frame's restorer before
