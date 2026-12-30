@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 11 22 33 44
+module standalone.d61_never_handler_paths
+
+type D61Abort effect {
+    fn stop(x int) -> never
+}
+type D61Mixed effect {
+    fn stop(x int) -> never
+    fn read() -> int
+}
+
+fn stop_for_good() -> never => panic("unexpected handler branch")
+
+fn literal(x int) -> int {
+    with D61Abort = effect D61Abort {
+        stop(err int) -> never {
+            match err {
+                1 => interrupt 11
+                _ => stop_for_good()
+            }
+        }
+    } { D61Abort.stop(x); 0 }
+}
+
+fn light(flag bool) -> int {
+    with D61Abort = |x| {
+        if flag { interrupt x }
+        interrupt 22
+    } { D61Abort.stop(22); 0 }
+}
+
+fn full() -> int {
+    with D61Abort = fn(x int) -> never {
+        ro local = fn(y int) -> int { return y }
+        interrupt local(x)
+    } { D61Abort.stop(33); 0 }
+}
+
+fn mixed() -> int {
+    with D61Mixed = effect D61Mixed {
+        stop(x int) -> never { interrupt x }
+        read() -> int { return 44 }
+    } { D61Mixed.read() }
+}
+
+fn main() Io -> () {
+    print("${literal(1)} ${light(false)} ${full()} ${mixed()}")
+}

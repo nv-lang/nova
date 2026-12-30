@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_NEVER_HANDLER_RETURN
+module neg.d61_never_handler_returns
+
+type D61Abort effect {
+    fn stop(x int) -> never
+}
+
+fn literal_nested(flag bool) -> int {
+    with D61Abort = effect D61Abort {
+        // nova:expect E_NEVER_HANDLER_RETURN -- an early return survives the later interrupt.
+        stop(x int) -> never {
+            match x {
+                1 => { if flag { return 11 } }
+                _ => ()
+            }
+            interrupt 7
+        }
+    } { D61Abort.stop(1); 0 }
+}
+
+fn light_nested(flag bool) -> int {
+    // nova:expect E_NEVER_HANDLER_RETURN -- the same operation through D31 light sugar.
+    with D61Abort = |x| {
+        if flag { return x }
+        interrupt 7
+    } { D61Abort.stop(1); 0 }
+}
+
+fn full_nested(flag bool) -> int {
+    // nova:expect E_NEVER_HANDLER_RETURN -- a correct signature still needs a non-returning body.
+    with D61Abort = fn(x int) -> never {
+        if flag { return x }
+        interrupt 7
+    } { D61Abort.stop(1); 0 }
+}
+
+fn light_implicit_unit() -> int {
+    // nova:expect E_NEVER_HANDLER_RETURN -- reaching the end of an empty arm resumes the operation.
+    with D61Abort = |_x| {} { D61Abort.stop(1); 0 }
+}
+
+fn literal_branch_falls_through(flag bool) -> int {
+    with D61Abort = effect D61Abort {
+        // nova:expect E_NEVER_HANDLER_RETURN -- one tail branch can finish normally.
+        stop(x int) -> never { if flag { interrupt x } }
+    } { D61Abort.stop(1); 0 }
+}
+
+fn recovered_inner_with() -> int {
+    // nova:expect E_NEVER_HANDLER_RETURN -- the inner handler supplies the value of its own with.
+    with D61Abort = |_x| {
+        with Fail[int] = |_e| { interrupt () } { throw 7 }
+    } { D61Abort.stop(1); 0 }
+}

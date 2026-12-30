@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC diverging helper reached
+module standalone.d61_never_handler_never_call
+
+type D61Stop effect {
+    fn stop() -> never
+}
+
+fn terminate() -> never => panic("diverging helper reached")
+
+fn main() -> () {
+    with D61Stop = effect D61Stop {
+        stop() -> never => terminate()
+    } {
+        D61Stop.stop()
+    }
+}
