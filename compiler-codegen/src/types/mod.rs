@@ -12283,7 +12283,9 @@ impl<'a> TypeCheckCtx<'a> {
                 self.f1_expr_expected(&d.value, gs, scope, errors, d.ty.as_ref());
                 self.f4_check_value(&d.value, scope, errors);
                 // №2357 (D87): the name a handler literal is bound to.
+                let before_handler = errors.len();
                 self.note_handler_binding(d, scope, errors);
+                let handler_rejected = errors.len() != before_handler;
                 // Registry 221.1 #2057 (D489): no annotation -- the binding and
                 // each element of a bare `[...]` take the default `int` (D44).
                 if d.ty.is_none() {
@@ -12456,9 +12458,11 @@ impl<'a> TypeCheckCtx<'a> {
                     // E_READONLY_COERCE content-view check honours P7 (bare
                     // `ro x` = freeze) — a ro source into `ro a T` is OK, into
                     // `mut a T` is a coercion error.
-                    self.f1_check_assign_let(
-                        &d.value, ann, &name, d.mutable, gs, scope, errors,
-                    );
+                    if !handler_rejected {
+                        self.f1_check_assign_let(
+                            &d.value, ann, &name, d.mutable, gs, scope, errors,
+                        );
+                    }
                     // Registry 221.1 (plan 279 P31), the sibling of #2055: under an
                     // annotation that does not instantiate the call's own type the
                     // bracket-less constructor is as open as with no annotation.
@@ -28444,7 +28448,11 @@ impl<'a> TypeCheckCtx<'a> {
         assign_value::check_contextual_closure(value, ret, errors);
         self.check_light_closure_result(value, ret, gs, &GenericScope::new(), scope, errors);
         // №2357 (D87): a handler literal returned as `Effect[E]` / `Effect[E, IRT]`.
+        let before_handler = errors.len();
         self.check_handler_factory(value, ret, scope, errors);
+        if errors.len() != before_handler {
+            return;
+        }
         // `-> ()` — значение тела не возвращается; о лишнем значении говорит
         // `f4_check_value`, и говорить о нём вторым голосом незачем.
         if matches!(ret, TypeRef::Unit(_)) {
@@ -33289,6 +33297,7 @@ impl<'a> TypeCheckCtx<'a> {
             // D61 §8, №2668: the walk resolves the tail in its local scope and
             // the handler exits in theirs. Preserve the full TypeRef for #1390.
             ExprKind::With { .. } => self.with_result_types.borrow().get(&expr.id).cloned(),
+            ExprKind::HandlerLit { .. } => self.inferred_handler_literal_type(expr),
             // Plan 172.1 §0a: `if cond { then } else { … }` expression type = type of
             // then-branch trailing expr (branches must be type-compatible per checker).
             // Gate: else_ must exist (otherwise If = unit, no value type).

@@ -22,6 +22,7 @@ fn sites(
     match &e.kind {
         ExprKind::Interrupt(Some(v)) => {
             let ty = env.infer_expr_type(v, scope)
+                .or_else(|| matches!(v.kind, ExprKind::UnitLit).then_some(TypeRef::Unit(v.span)))
                 .map(|tr| ResolvedType::from_type_ref(&env.spell_through_aliases(&tr)))
                 .unwrap_or(ResolvedType::Any);
             out.push((ty, e.span));
@@ -153,7 +154,7 @@ fn instantiated(
 
 /// `Effect[E, IRT]` -> `IRT`; a bare `Effect[E]` is `Effect[E, never]` (D87).
 fn declared_irt(tr: &TypeRef) -> Option<ResolvedType> {
-    let TypeRef::Named { path, generics, .. } = tr else { return None };
+    let TypeRef::Named { path, generics, .. } = tr.strip_modifiers() else { return None };
     if path.last().map(String::as_str) != Some("Effect") {
         return None;
     }
@@ -289,6 +290,25 @@ fn op_signature(op: &crate::ast::EffectMethod) -> String {
 }
 
 impl<'a> TypeCheckCtx<'a> {
+    /// Keep a literal's checked interrupt contract when the value is bound
+    /// locally, passed to another function, or returned from a factory.
+    pub(super) fn inferred_handler_literal_type(&self, expr: &Expr) -> Option<TypeRef> {
+        let ExprKind::HandlerLit { effect_name, generics, .. } = &expr.kind else { return None };
+        let checked = self.handler_lit_sites.borrow();
+        let sites = checked.get(&expr.id)?;
+        let effect = TypeRef::Named {
+            path: effect_name.clone(),
+            generics: generics.clone(),
+            span: expr.span,
+        };
+        let mut args = vec![effect];
+        if let Some((ty, span)) = sites.iter().find(|(ty, _)| !matches!(ty.peel_view(), ResolvedType::Never)) {
+            args.push(Self::resolved_to_typeref_tp(ty, *span)
+                .unwrap_or_else(|| prim_ref("any", *span)));
+        }
+        Some(TypeRef::Named { path: vec!["Effect".into()], generics: args, span: expr.span })
+    }
+
     /// Every `interrupt v` of a handler literal. Empty = the literal never interrupts.
     fn interrupt_sites(
         &self,
@@ -326,13 +346,8 @@ impl<'a> TypeCheckCtx<'a> {
         if absorbs(&w_rt) {
             return;
         }
-        // A `with` in statement position yields no value: there is nothing for
-        // the `interrupt` to be the result of (`with Fail[E] = |_| interrupt (-1) { .. }`).
-        if matches!(w_rt.peel_view(), ResolvedType::Unit) {
-            return;
-        }
         for (ty, span) in sites.iter().filter(|(t, _)| !absorbs(t)) {
-            if !cat_compatible_rt(ty, &w_rt) {
+            if !cat_compatible_rt(ty.peel_view(), w_rt.peel_view()) {
                 errors.push(Diagnostic::new(
                     format!(
                         "[E_INTERRUPT_WITH_TYPE] `interrupt` value has type `{}`, but {} \
@@ -458,10 +473,7 @@ impl<'a> TypeCheckCtx<'a> {
 
         // An explicitly declared IRT speaks for an opaque handler value. A
         // locally bound literal can also contribute its own interrupt sites.
-        let hty = self.handler_value_type(handler, scope);
-        if let Some(irt) = hty.as_ref().and_then(declared_irt).filter(|t| !absorbs(t)) {
-            return vec![(irt, handler.span)];
-        }
+        let irt = self.handler_value_type(handler, scope).as_ref().and_then(declared_irt);
         if let ExprKind::Ident(name) = &handler.kind {
             if self.named_bare_literal_reads(binding).is_some() {
                 return vec![(ResolvedType::Any, handler.span)];
@@ -469,11 +481,18 @@ impl<'a> TypeCheckCtx<'a> {
             let lit = self.handler_lit_bindings.borrow().iter().rev()
                 .find(|(n, _)| n == name).map(|(_, id)| *id);
             if let Some(sites) = lit.and_then(|id| self.handler_lit_sites.borrow().get(&id).cloned()) {
-                return sites;
+                if irt.as_ref().filter(|ty| !absorbs(ty)).is_none_or(|ty| {
+                    sites.iter().any(|(site, _)| site.peel_view() == ty.peel_view())
+                        && sites.iter().all(|(site, _)| {
+                            matches!(site.peel_view(), ResolvedType::Never)
+                                || site.peel_view() == ty.peel_view()
+                        })
+                }) {
+                    return sites;
+                }
             }
         }
-        hty.as_ref().and_then(declared_irt)
-            .map(|irt| vec![(irt, handler.span)])
+        irt.map(|irt| vec![(irt, handler.span)])
             .unwrap_or_else(|| vec![(ResolvedType::Any, handler.span)])
     }
 
@@ -482,6 +501,7 @@ impl<'a> TypeCheckCtx<'a> {
             return Some(prim_ref("never", body.span));
         }
         match body.trailing.as_deref() {
+            Some(t) if matches!(t.kind, ExprKind::UnitLit) => Some(TypeRef::Unit(t.span)),
             Some(t) => self.infer_expr_type(t, scope),
             None => Some(TypeRef::Unit(body.span)),
         }
@@ -1005,14 +1025,12 @@ impl<'a> TypeCheckCtx<'a> {
         // Through a type alias: `type H alias Effect[E, IRT]` is `Effect[E, IRT]`.
         let spelled = self.spell_through_aliases(ret);
         let ret = &spelled;
-        let TypeRef::Named { generics, .. } = ret else { return };
+        let TypeRef::Named { generics, .. } = ret.strip_modifiers() else { return };
         let Some(irt) = declared_irt(ret) else { return };
-        let sites: Sites = self.interrupt_sites(effect_name, lit_generics, methods, scope)
-            .into_iter()
-            .filter(|(t, _)| !absorbs(t))
-            .collect();
-        let Some((first, span)) = sites.first() else { return };
+        let sites = self.interrupt_sites(effect_name, lit_generics, methods, scope);
         if matches!(irt.peel_view(), ResolvedType::Never) {
+            let Some((first, span)) = sites.iter()
+                .find(|(t, _)| !matches!(t.peel_view(), ResolvedType::Never)) else { return };
             errors.push(Diagnostic::new(
                 format!(
                     "[E_EFFECT_NEVER_INTERRUPTS] handler interrupts with `{}`, but the \
@@ -1089,7 +1107,9 @@ impl<'a> TypeCheckCtx<'a> {
         let spelled = decl.ty.as_ref().map(|t| self.spell_through_aliases(t));
         if let Some(irt) = spelled.as_ref().and_then(declared_irt) {
             if matches!(irt.peel_view(), ResolvedType::Never) {
-                if let Some((ty, span)) = self.interrupt_sites(effect_name, lit_generics, methods, scope).into_iter().find(|(t, _)| !absorbs(t)) {
+                if let Some((ty, span)) = self.interrupt_sites(effect_name, lit_generics, methods, scope)
+                    .into_iter().find(|(t, _)| !matches!(t.peel_view(), ResolvedType::Never))
+                {
                     errors.push(Diagnostic::new(
                         format!(
                             "[E_EFFECT_NEVER_INTERRUPTS] handler interrupts with `{}`, but the \
@@ -1102,7 +1122,7 @@ impl<'a> TypeCheckCtx<'a> {
                     ));
                 }
             } else if !absorbs(&irt) {
-                let TypeRef::Named { generics, .. } = spelled.as_ref().unwrap() else { return };
+                let TypeRef::Named { generics, .. } = spelled.as_ref().unwrap().strip_modifiers() else { return };
                 let Some(irt_ref) = generics.get(1) else { return };
                 let sites: Sites = self.interrupt_sites(effect_name, lit_generics, methods, scope)
                     .into_iter()
