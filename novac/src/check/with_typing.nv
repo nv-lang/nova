@@ -181,7 +181,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
             if name == FAIL_EFFECT && is_ty(irt) && is_ty(eff_applied) &&
                 @ctx.tys.kind_of(eff_applied) == TypeKind.TkApp &&
                 @ctx.tys.arg(hty, 0) != eff_applied {
-                @reject_first_leaf_of([]Node.of(kids[hexpr_at]), "the Fail handler does not match the bound payload type")
+                @reject_first_leaf_of([]Node.of(kids[hexpr_at]), "Fail handler payload type differs from the binding")
             } else {
                 // A compatible or unparameterized binding.
             }
