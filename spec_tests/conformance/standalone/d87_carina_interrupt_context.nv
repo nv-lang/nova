@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT interrupt context ok
+module standalone.d87_carina_interrupt_context
+
+type Stop effect { fn stop() -> never }
+type Payload value { code int }
+type Problem value { n int }
+
+fn stop_handler() -> Effect[Stop, Payload] => effect Stop {
+    stop() -> never => interrupt { code: 42 }
+}
+
+fn recovery() -> Effect[Fail[Problem], Option[int]] => effect Fail[Problem] {
+    fail(e) -> never {
+        assert(e.n == 7)
+        interrupt None
+    }
+}
+
+fn main() Io -> () {
+    ro stopped = with Stop = stop_handler() { Stop.stop() }
+    assert(stopped.code == 42)
+    ro recovered = with Fail[Problem] = recovery() {
+        throw Problem { n: 7 }
+    }
+    assert(recovered.is_none())
+    println("interrupt context ok")
+}
