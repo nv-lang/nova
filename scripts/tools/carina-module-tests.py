@@ -9,12 +9,15 @@ The work directory retains the inventory and diagnostics for each run.
 # SPDX-License-Identifier: MIT OR Apache-2.0
 import argparse
 from collections import defaultdict
+from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 
 # Coverage for the 61998693d CI inventory. An intentional change to the
@@ -30,6 +33,38 @@ RUNTIME_UNITS = (
 
 class HarnessError(Exception):
     pass
+
+
+class Progress:
+    """Append diagnostic facts independently of the guard's captured stdout."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def record(self, **fields):
+        if self.path is None:
+            return
+        try:
+            with self.path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(fields) + "\n")
+        except OSError as exc:
+            print(f"WARNING: module test progress unavailable: {exc}", flush=True)
+            self.path = None
+
+    @contextmanager
+    def stage(self, stage, **details):
+        self.record(event="started", stage=stage, **details)
+        started = time.monotonic()
+        result = {}
+        try:
+            yield result
+        except Exception as exc:
+            self.record(event="failed", stage=stage, elapsed_s=time.monotonic() - started,
+                        error=type(exc).__name__, **details)
+            raise
+        else:
+            self.record(event="finished", stage=stage, elapsed_s=time.monotonic() - started,
+                        **details, **result)
 
 
 def invoke(argv, env, cwd, output, timeout=600):
@@ -50,7 +85,8 @@ def build(entry, root, scratch, name, args, env, logs):
     generated = scratch / "unit.c"
     unit_env = dict(env, NOVAC_SELF_PATH=str(root))
     try:
-        invoke([args.b2, "emit", entry], unit_env, args.repo, generated)
+        with args.progress.stage("emit", module=name):
+            invoke([args.b2, "emit", entry], unit_env, args.repo, generated)
     except HarnessError as exc:
         shutil.copyfile(generated, logs / f"{name}.emit.stdout")
         shutil.copyfile(generated.with_suffix(".c.stderr"), logs / f"{name}.emit.stderr")
@@ -75,9 +111,10 @@ def build(entry, root, scratch, name, args, env, logs):
     (headers / "gc").symlink_to(args.runtime / "gc/include", target_is_directory=True)
     flags.extend(["-I", args.runtime / "gc/include", "-I", headers])
     units = [args.runtime / f"{unit}.c" for unit in RUNTIME_UNITS]
-    invoke(["clang", *flags, generated, *units, args.libuv, args.gc,
-            "-pthread", "-ldl", "-lrt", "-lm",
-            "-o", exe], env, args.repo, logs / f"{name}.clang")
+    with args.progress.stage("clang-link", module=name):
+        invoke(["clang", *flags, generated, *units, args.libuv, args.gc,
+                "-pthread", "-ldl", "-lrt", "-lm",
+                "-o", exe], env, args.repo, logs / f"{name}.clang")
     return exe
 
 
@@ -91,7 +128,8 @@ def discover(source, files, args, env, logs):
         shutil.copyfile(Path(__file__).with_name("carina-test-spans.nv"), entry)
         lexer = build(entry, root, scratch, "lexer", args, env, logs)
         output = logs / "test-spans"
-        invoke([lexer, *files], env, args.repo, output)
+        with args.progress.stage("scan", module="lexer", files=len(files)):
+            invoke([lexer, *files], env, args.repo, output)
     positions = {}
     for line in output.read_text().splitlines():
         if line.startswith("FILE "):
@@ -196,14 +234,16 @@ def run_module(directory, files, positions, source, args, env, logs):
             output = scratch / "case.stdout"
             expected = b"named api ok" if control else f"CARINA-CI-PASS {test}".encode()
             try:
-                invoke([exe] if control else [exe, test], env, args.repo, output)
-                lines = output.read_bytes().splitlines()
-                observed = lines if control else [
-                    line for line in lines if line.startswith(b"CARINA-CI-PASS ")
-                ]
-                if observed != [expected]:
-                    raise HarnessError("missing or unexpected completion output")
-                passed += 1
+                with args.progress.stage("case", module=name, case=test,
+                                         file=path.relative_to(args.repo).as_posix(), line=line):
+                    invoke([exe] if control else [exe, test], env, args.repo, output)
+                    lines = output.read_bytes().splitlines()
+                    observed = lines if control else [
+                        line for line in lines if line.startswith(b"CARINA-CI-PASS ")
+                    ]
+                    if observed != [expected]:
+                        raise HarnessError("missing or unexpected completion output")
+                    passed += 1
             except HarnessError as exc:
                 failed += 1
                 prefix = logs / f"{name}-{test}"
@@ -235,19 +275,21 @@ def require_count(positions, expected):
 def execute(args, logs):
     env = make_env(args, logs)
     source = args.repo / "novac/src"
-    files = sorted(source.rglob("*_test.nv"))
-    positions = discover(source, files, args, env, logs)
-    count = require_count(positions, EXPECTED_BLOCKS)
-    control = source / CONTROL
-    if control not in positions or positions[control]:
-        raise HarnessError(f"missing standalone control or unexpected blocks: {CONTROL}")
-    groups = defaultdict(list)
-    for path in files:
-        if path != control and not positions[path]:
-            raise HarnessError(f"test file has no discovered blocks: {path}")
-        groups[path.parent].append(path)
-    if groups[control.parent] != [control]:
-        raise HarnessError(f"control must be the only test entry in {control.parent}")
+    with args.progress.stage("inventory") as inventory:
+        files = sorted(source.rglob("*_test.nv"))
+        positions = discover(source, files, args, env, logs)
+        count = require_count(positions, EXPECTED_BLOCKS)
+        control = source / CONTROL
+        if control not in positions or positions[control]:
+            raise HarnessError(f"missing standalone control or unexpected blocks: {CONTROL}")
+        groups = defaultdict(list)
+        for path in files:
+            if path != control and not positions[path]:
+                raise HarnessError(f"test file has no discovered blocks: {path}")
+            groups[path.parent].append(path)
+        if groups[control.parent] != [control]:
+            raise HarnessError(f"control must be the only test entry in {control.parent}")
+        inventory.update(modules=len(groups), files=len(files), blocks=count)
 
     outcomes = defaultdict(int)
     passed_blocks = failed_blocks = unrun_blocks = 0
@@ -259,14 +301,16 @@ def execute(args, logs):
         blocks = sum(len(positions[path]) for path in peers)
         print(f"Running {name} ({blocks} blocks)", flush=True)
         try:
-            passed, failed = run_module(directory, peers, positions, source, args, env, logs)
-            verdict = "PASS" if failed == 0 else "FAIL"
-            if peers == [control]:
-                control_result = verdict
-            else:
-                passed_blocks += passed
-                failed_blocks += failed
-            print(f"{verdict} {name}: passed={passed} failed={failed}", flush=True)
+            with args.progress.stage("module", module=name, blocks=blocks) as result:
+                passed, failed = run_module(directory, peers, positions, source, args, env, logs)
+                verdict = "PASS" if failed == 0 else "FAIL"
+                if peers == [control]:
+                    control_result = verdict
+                else:
+                    passed_blocks += passed
+                    failed_blocks += failed
+                print(f"{verdict} {name}: passed={passed} failed={failed}", flush=True)
+                result.update(verdict=verdict, passed=passed, failed=failed)
         except HarnessError as exc:
             unrun_blocks += blocks
             verdict = "FAIL"
@@ -277,7 +321,12 @@ def execute(args, logs):
           f"  CONTROL {control_result}")
     print(f"PASS: {outcomes['PASS']}  FAIL: {outcomes['FAIL']}  SKIP: 0")
     complete = passed_blocks + failed_blocks + unrun_blocks == count
-    return 0 if complete and control_result == "PASS" and passed_blocks == count else 1
+    rc = 0 if complete and control_result == "PASS" and passed_blocks == count else 1
+    args.progress.record(event="summary", exit_code=rc, modules_passed=outcomes["PASS"],
+                         modules_failed=outcomes["FAIL"], blocks_passed=passed_blocks,
+                         blocks_failed=failed_blocks, blocks_unrun=unrun_blocks,
+                         control=control_result)
+    return rc
 
 
 def self_test(args, logs):
@@ -334,10 +383,19 @@ def main():
         help_text = "bootstrap libuv/libuv.a, with gc/libgc.a in the same bootstrap directory" if key == "libuv" else None
         parser.add_argument(f"--{key}", type=lambda path: Path(path).resolve(),
                             required=True, help=help_text)
+    parser.add_argument("--progress-dir", type=Path, help="directory for diagnostic-only JSONL progress")
     parser.add_argument("--self-test", action="store_true", help="run scratch deletion and assertion mutations")
     args = parser.parse_args()
     args.work_dir.mkdir(parents=True, exist_ok=True)
     logs = Path(tempfile.mkdtemp(prefix="module-tests-", dir=args.work_dir))
+    args.progress = Progress(None)
+    if args.progress_dir is not None:
+        try:
+            args.progress_dir.mkdir(parents=True, exist_ok=True)
+            partial = Path(tempfile.mkdtemp(prefix="module-tests.", dir=args.progress_dir))
+            args.progress = Progress(partial / "progress.jsonl")
+        except OSError as exc:
+            print(f"WARNING: module test progress unavailable: {exc}", flush=True)
     try:
         args.gc = args.libuv.parent.parent / "gc/libgc.a"
         for path in (args.b2, args.libuv, args.gc, args.runtime / "gc/include/gc_mark.h"):

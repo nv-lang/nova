@@ -1,10 +1,50 @@
 """Exercise the real pool/trap functions, without running a compiler or gate."""
+import json
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+
+
+def test_module_progress(root, work):
+    runner = root / "scripts/tools/carina-module-tests.py"
+    payload = """
+import os
+import pathlib
+import runpy
+import signal
+import sys
+
+progress = runpy.run_path(sys.argv[1])["Progress"](pathlib.Path(sys.argv[2]))
+with progress.stage("module", module="check", blocks=1) as result:
+    with progress.stage("case", module="check", file="check_test.nv", line=4):
+        pass
+    result.update(verdict="PASS", passed=1, failed=0)
+with progress.stage("module", module="pipeline", blocks=1):
+    with progress.stage(sys.argv[3], module="pipeline", file="pipeline_test.nv", line=8):
+        os.kill(os.getpid(), signal.SIGTERM)
+progress.record(event="summary", exit_code=0)
+"""
+    for stage in ("emit", "case"):
+        journal = work / f"{stage}.jsonl"
+        result = subprocess.run([sys.executable, "-c", payload, runner, journal, stage],
+                                capture_output=True, timeout=30)
+        assert result.returncode == -signal.SIGTERM, result
+        entries = [json.loads(line) for line in journal.read_text().splitlines()]
+        assert [(entry["event"], entry["stage"], entry["module"]) for entry in entries] == [
+            ("started", "module", "check"),
+            ("started", "case", "check"),
+            ("finished", "case", "check"),
+            ("finished", "module", "check"),
+            ("started", "module", "pipeline"),
+            ("started", stage, "pipeline"),
+        ], entries
+        assert entries[3]["verdict"] == "PASS" and entries[3]["passed"] == 1, entries
+        assert entries[-1]["file"] == "pipeline_test.nv" and entries[-1]["line"] == 8, entries
+        print(f"PASS module progress on TERM during {stage}; completed module retained")
 
 
 def main():
@@ -12,6 +52,7 @@ def main():
     # The caller supplies its session scratch (CI supplies RUNNER_TEMP).
     with tempfile.TemporaryDirectory(dir=sys.argv[1]) as tmp:
         work = pathlib.Path(tmp)
+        test_module_progress(root, work)
         source = (root / "scripts/gate-novac.sh").read_text(encoding="utf-8")
         # Run 50215114979 reached 312 of 353 behaviour verdicts in the
         # 1410 seconds left after phase 1. Replay that rate without a compiler.
