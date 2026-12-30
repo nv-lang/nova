@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_READONLY_FIELD
+
+fn str @retarget_ro_local(next str) -> () {
+    ro local = @
+    ((local).ptr) = next.ptr // nova:expect E_READONLY_FIELD
+}
+
+fn main() -> () {
+    "кот".retarget_ro_local("дом")
+}

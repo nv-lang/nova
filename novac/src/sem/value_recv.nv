@@ -58,7 +58,14 @@ export fn row_recv_by_pointer(ctx Ctx, row FnRow) -> bool {
     ro fd = ctx.fns.rows[raw_row(row)]
     if !fd.has_recv || fd.param_cnt == 0 { return false }
     ro p = ctx.fns.params[fd.param_off]
-    is_value_record(ctx, p.type_id) && recv_by_pointer_of(ctx, row, p.type_id, p.mode)
+    receiver_uses_address(ctx, row, p.type_id, p.mode)
+}
+
+/// The receiver ABI for both a declared slot and its concrete instance.
+export fn receiver_uses_address(ctx Ctx, row FnRow, t TyId, m ParamMode) -> bool {
+    // The D26 lang-item has a runtime record layout, even though its type term is primitive.
+    if t == ctx.prims.str_id { return m == ParamMode.ModeMut }
+    is_value_record(ctx, t) && recv_by_pointer_of(ctx, row, t, m)
 }
 
 /// Does `row` RETURN its `value` receiver by pointer -- a fluent `-> @` whose
