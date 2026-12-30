@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// E.13 wave (D31, narrowed A): a handler-lambda body that names `interrupt`
-// is refused BY NAME -- the word is not lexed (lex.nv:380, the keyword-parity
-// E2 debt), so nothing in novac can compile it. The narrowed D31 leaves
-// `interrupt` a named refusal of the E2 horizon.
-// NOVAC_EXPECT unknown name: nothing with this name is bound
+// D61/D87: a handler lambda can interrupt, but a with statement needs a unit result.
+// NOVAC_EXPECT a with statement requires an interrupt result of type () (E7301)
 module with_lambda.neg_2
 
 type MyErr value { msg str }
