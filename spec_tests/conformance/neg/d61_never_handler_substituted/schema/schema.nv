@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module d61_never_handler_substituted.schema
+
+export type D61Bottom[T] alias T
+export type D61AliasEffect effect {
+    fn get() -> D61Bottom[never]
+}

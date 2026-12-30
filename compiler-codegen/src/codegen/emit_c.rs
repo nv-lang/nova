@@ -15376,8 +15376,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let v = self.emit_expr_nested(e, &ret_ty)?;
                     if ret_ty == "nova_unit" {
                         self.line(&format!("(void)({}); return NOVA_UNIT;", v));
-                    } else if v == "NOVA_UNIT" {
-                        // Body was interrupt/throw (unreachable); emit a type-correct zero.
+                    } else if v == "NOVA_UNIT" || self.expr_diverges_125(e) {
+                        // An all-diverging match can leave a unit-typed C temporary.
+                        // Evaluate the expression, then use an ABI-compatible dummy.
+                        self.line(&format!("(void)({v});"));
                         let zero = Self::zero_literal_for_type(&ret_ty);
                         self.line(&format!("return {};", zero));
                     } else {
@@ -15405,11 +15407,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if let Some(trailing) = &b.trailing {
                         if ret_ty != "nova_unit" { self.mark_return_branches(trailing); }
                         let v = self.emit_expr_nested(trailing, &ret_ty)?;
+                        let diverges = self.expr_diverges_125(trailing);
                         self.disarm_returned_value(trailing, ret_ty == "nova_unit");
                         // The C expression can still read a parameter. Finish
                         // evaluating it before running that parameter's cleanup.
                         let v = if owns_params && v != "NOVA_UNIT" {
-                            if ret_ty == "nova_unit" {
+                            if ret_ty == "nova_unit" || diverges {
                                 self.line(&format!("(void)({v});"));
                                 "NOVA_UNIT".to_string()
                             } else {
@@ -15421,8 +15424,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.leave_defer_scope(hm_block_id);
                         if ret_ty == "nova_unit" {
                             self.line(&format!("(void)({}); return NOVA_UNIT;", v));
-                        } else if v == "NOVA_UNIT" {
-                            // Trailing was interrupt/throw (unreachable); emit type-correct zero.
+                        } else if v == "NOVA_UNIT" || diverges {
+                            self.line(&format!("(void)({v});"));
                             let zero = Self::zero_literal_for_type(&ret_ty);
                             self.line(&format!("return {};", zero));
                         } else {

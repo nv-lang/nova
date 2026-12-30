@@ -24,7 +24,7 @@ mod fiber_transfer;
 /// reachability over the resolved call graph — see `fail_reach.rs`'s own
 /// module doc for the full design/rationale.
 mod fail_reach;
-mod fail_handler;
+mod never_handler;
 mod operation_requirements;
 mod interrupt_handler; // №2357/№2358: `interrupt` type vs `with` type, code after an exit
 
@@ -2111,20 +2111,8 @@ fn check_module_impl(
     check_defer_bodies(module, &mut errors);
     perf.mark("check_defer_bodies (D90/D158)");
 
-    // D61 §1430-1434 / D90 Ф.8 (1): handler-method для эффект-операции
-    // с return type `never` ОБЯЗАН закончиться exit-control'ом
-    // (`interrupt v` или `throw err` / `panic` / `exit`). Рначе нет
-    // значения типа never для возврата — handler не может законно
-    // завершиться normally.
-    //
-    // Применяется к: Fail.fail (built-in, return never), любым
-    // user-defined effect-operations с return type never.
-    //
-    // Walks все handler-литералы в module, проверяет для каждого
-    // method'а, является ли соответствующая operation never-возврат-
-    // ной, и если да — body должен diverge (static analysis).
-    check_handler_never_ops(module, &mut errors);
-    perf.mark("check_handler_never_ops");
+    check_supervisor_handlers(module, &mut errors);
+    perf.mark("check_supervisor_handlers");
 
     // Plan 77 (D132): `-> @` fluent-return — тело метода обязано
     // вернуть `@`. Делает гарантию проверяемой для consume-checker.
@@ -17400,15 +17388,18 @@ impl<'a> TypeCheckCtx<'a> {
                     ));
                     self.f1_expr(&b.handler, gs, scope, errors);
                     self.handler_position.replace(false);
-                    fail_handler::check(b, &self.resolved_types_buf.borrow(), errors);
                     // D523 §2: the type of a handler value that is neither a
                     // D31 lambda nor a literal -- before codegen.
                     self.check_handler_value(b, scope, errors);
                     // It must be a handler of the effect this binding names. A `Fail`
                     // header that wrote no argument is judged after the block: what
                     // names its payload is in the block (D523 §2a).
+                    let before_signature = errors.len();
                     if self.check_with_effect_visibility(&b.effect, errors) && !Self::bare_fail_header(b) {
                         self.check_handler_effect(b, scope, errors);
+                    }
+                    if errors.len() == before_signature {
+                        self.check_never_lambda(b, errors);
                     }
                 }
                 // Registry 221.1 №2562 (D25): a `with Fail[E]` header names the payload
@@ -17444,7 +17435,7 @@ impl<'a> TypeCheckCtx<'a> {
             }
             // Plan 97 Ф.4 (D142): protocol-литерал — f1_expr walk
             // идентичен.
-            ExprKind::HandlerLit { methods, .. } => {
+            ExprKind::HandlerLit { effect_name, generics, methods } => {
                 // №2358 (D61 §7): code after an exit in a handler operation.
                 errors.extend(self.check_handler_dead_code(methods));
                 for m in methods {
@@ -17509,6 +17500,7 @@ impl<'a> TypeCheckCtx<'a> {
                         }
                     }
                 }
+                self.check_never_methods(effect_name, generics, methods, e.span, errors);
                 // №2357: the literal's interrupt sites, for a `with` that names it.
                 self.note_handler_literal(e, scope, errors);
             }
@@ -53582,51 +53574,18 @@ fn is_suspend_expr_kind(kind: &ExprKind) -> bool {
     )
 }
 
-/// D90 Ф.8 (1): walk модуля, для каждого `HandlerLit { methods }`
-/// проверяет, что methods обрабатывающие never-operations завершаются
-/// exit-control'ом.
-///
-/// never-operation = operation, чей return type — `never`. Handler-method
-/// для такой operation не может завершиться normally (нет значения типа
-/// never). По D61 (стр. 1430-1434) body обязан `interrupt v`, `throw err`,
-/// `panic(...)` или `exit(...)`.
-///
-/// Bootstrap-stage: знаем что built-in `Fail.fail(value) -> never` —
-/// единственная never-operation в prelude. Hardcoded effect_name="Fail",
-/// method_name="fail". User-defined effects с never-methods будут покрыты
-/// общей effect-schema-аналитикой (Plan 25+).
-fn check_handler_never_ops(module: &Module, errors: &mut Vec<Diagnostic>) {
-    // Сбор: какие user-defined effect-methods имеют return type never.
-    // Bootstrap: только Fail.fail — встроенный. User effects парсятся
-    // через TypeDecl::Effect — анализируем их EffectMethod.return_type.
-    let mut never_ops: HashSet<(String, String)> = HashSet::new();
-    // Always-true: built-in Fail.fail.
-    never_ops.insert(("Fail".to_string(), "fail".to_string()));
-    // User-defined effects.
-    for item in &module.items {
-        if let Item::Type(td) = item {
-            if let TypeDeclKind::Effect(methods) = &td.kind {
-                for m in methods {
-                    if let Some(rt) = &m.return_type {
-                        if type_ref_is_never(rt) {
-                            never_ops.insert((td.name.clone(), m.name.clone()));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // Walk all expressions, найдём HandlerLit'ы.
+/// Check the syntax restrictions of Supervisor handlers before F1.
+fn check_supervisor_handlers(module: &Module, errors: &mut Vec<Diagnostic>) {
     for item in &module.items {
         match item {
             Item::Fn(f) => {
                 if let FnBody::Block(b) = &f.body {
-                    walk_block_for_handler_lits(b, &never_ops, false, errors);
+                    walk_block_for_handler_lits(b, false, errors);
                 } else if let FnBody::Expr(e) = &f.body {
-                    walk_expr_for_handler_lits(e, &never_ops, false, errors);
+                    walk_expr_for_handler_lits(e, false, errors);
                 }
             }
-            Item::Test(t) => walk_block_for_handler_lits(&t.body, &never_ops, false, errors),
+            Item::Test(t) => walk_block_for_handler_lits(&t.body, false, errors),
             _ => {}
         }
     }
@@ -54141,55 +54100,55 @@ fn check_axiom_expr(
     }
 }
 
-/// Walk block recursively: ищет HandlerLit, проверяет never-ops.
+/// Walk nested Supervisor handler bodies.
 ///
 /// Plan 173.2: `in_supervisor` — true, когда обход находится ВНУТРИ тела
 /// `Supervisor`-хендлера (handler-lit эффекта `Supervisor`). В этом режиме
 /// дополнительно применяются supervisor-ограничения (см. HandlerLit-ветку
 /// walk_expr_for_handler_lits): запрет `interrupt` и `Time.sleep`.
 /// Флаг наследуется вложенными телами (консервативно).
-fn walk_block_for_handler_lits(b: &Block, never_ops: &HashSet<(String, String)>, in_supervisor: bool, errors: &mut Vec<Diagnostic>) {
+fn walk_block_for_handler_lits(b: &Block, in_supervisor: bool, errors: &mut Vec<Diagnostic>) {
     for s in &b.stmts {
         match s {
-            Stmt::Let(decl) => walk_expr_for_handler_lits(&decl.value, never_ops, in_supervisor, errors),
+            Stmt::Let(decl) => walk_expr_for_handler_lits(&decl.value, in_supervisor, errors),
             Stmt::Const(_) => {}
-            Stmt::Expr(e) => walk_expr_for_handler_lits(e, never_ops, in_supervisor, errors),
+            Stmt::Expr(e) => walk_expr_for_handler_lits(e, in_supervisor, errors),
             Stmt::Assign { target, value, .. } => {
-                walk_expr_for_handler_lits(target, never_ops, in_supervisor, errors);
-                walk_expr_for_handler_lits(value, never_ops, in_supervisor, errors);
+                walk_expr_for_handler_lits(target, in_supervisor, errors);
+                walk_expr_for_handler_lits(value, in_supervisor, errors);
             }
             Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
-                if let Some(v) = value { walk_expr_for_handler_lits(v, never_ops, in_supervisor, errors); }
+                if let Some(v) = value { walk_expr_for_handler_lits(v, in_supervisor, errors); }
             }
-            Stmt::Throw { value, .. } => walk_expr_for_handler_lits(value, never_ops, in_supervisor, errors),
+            Stmt::Throw { value, .. } => walk_expr_for_handler_lits(value, in_supervisor, errors),
             Stmt::Defer { body, .. } => {
-                walk_expr_for_handler_lits(body, never_ops, in_supervisor, errors);
+                walk_expr_for_handler_lits(body, in_supervisor, errors);
             }
             // Plan 110 D188: walk init + body block recursively.
             Stmt::ConsumeScope { init, body, .. } => {
-                walk_expr_for_handler_lits(init, never_ops, in_supervisor, errors);
-                walk_block_for_handler_lits(body, never_ops, in_supervisor, errors);
+                walk_expr_for_handler_lits(init, in_supervisor, errors);
+                walk_block_for_handler_lits(body, in_supervisor, errors);
             }
-            Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => walk_expr_for_handler_lits(expr, never_ops, in_supervisor, errors),
+            Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => walk_expr_for_handler_lits(expr, in_supervisor, errors),
             Stmt::ConsumeReceiver(_) | Stmt::Continue(_) => {}
             Stmt::Apply { args, .. } => {
-                for a in args { walk_expr_for_handler_lits(a, never_ops, in_supervisor, errors); }
+                for a in args { walk_expr_for_handler_lits(a, in_supervisor, errors); }
             }
             Stmt::Calc { steps, .. } => {
-                for step in steps { walk_expr_for_handler_lits(&step.expr, never_ops, in_supervisor, errors); }
+                for step in steps { walk_expr_for_handler_lits(&step.expr, in_supervisor, errors); }
             }
             Stmt::Reveal { .. } => {}
             // Plan 136: tuple destructuring assignment.
             Stmt::TupleAssign { lhs, rhs, .. } => {
-                for e in lhs { walk_expr_for_handler_lits(e, never_ops, in_supervisor, errors); }
-                for e in rhs { walk_expr_for_handler_lits(e, never_ops, in_supervisor, errors); }
+                for e in lhs { walk_expr_for_handler_lits(e, in_supervisor, errors); }
+                for e in rhs { walk_expr_for_handler_lits(e, in_supervisor, errors); }
             }
         }
     }
-    if let Some(t) = &b.trailing { walk_expr_for_handler_lits(t, never_ops, in_supervisor, errors); }
+    if let Some(t) = &b.trailing { walk_expr_for_handler_lits(t, in_supervisor, errors); }
 }
 
-fn walk_expr_for_handler_lits(e: &Expr, never_ops: &HashSet<(String, String)>, in_supervisor: bool, errors: &mut Vec<Diagnostic>) {
+fn walk_expr_for_handler_lits(e: &Expr, in_supervisor: bool, errors: &mut Vec<Diagnostic>) {
     // Plan 173.2: supervisor-handler ограничения (Q-блок 173.2).
     // Применяются к выражениям ВНУТРИ тела `Supervisor`-хендлера.
     // (Гейт E_SUPERVISOR_RESTART_GATED удалён: Restart-семейство
@@ -54267,31 +54226,14 @@ fn walk_expr_for_handler_lits(e: &Expr, never_ops: &HashSet<(String, String)>, i
         ExprKind::ProtocolLit { methods, .. } => {
             for m in methods {
                 match &m.body {
-                    HandlerMethodBody::Expr(ex) => walk_expr_for_handler_lits(ex, never_ops, in_supervisor, errors),
-                    HandlerMethodBody::Block(b) => walk_block_for_handler_lits(b, never_ops, in_supervisor, errors),
+                    HandlerMethodBody::Expr(ex) => walk_expr_for_handler_lits(ex, in_supervisor, errors),
+                    HandlerMethodBody::Block(b) => walk_block_for_handler_lits(b, in_supervisor, errors),
                 }
             }
         }
         ExprKind::HandlerLit { effect_name, generics: _, methods } => {
             // effect_name — Vec<String>, последний компонент = effect's last name.
             let eff_last = effect_name.last().cloned().unwrap_or_default();
-            for m in methods {
-                let key = (eff_last.clone(), m.name.clone());
-                if never_ops.contains(&key) {
-                    if !handler_body_diverges(&m.body) {
-                        errors.push(Diagnostic::new(
-                            format!(
-                                "handler-method `{}.{}` обрабатывает операцию с возвращаемым типом `never` \
-                                 (D61 §1430-1434, D65): body обязан завершиться через `interrupt v`, \
-                                 `throw err`, `panic(...)` или `exit(...)`. Нельзя завершить handler-method \
-                                 normally — нет значения типа `never` для return.",
-                                eff_last, m.name
-                            ),
-                            m.span,
-                        ));
-                    }
-                }
-            }
             // Также recurse в bodies handler-методов (могут содержать nested
             // HandlerLit). Plan 173.2: тело `Supervisor`-хендлера включает
             // supervisor-режим ограничений (Restart-гейт, interrupt/suspend);
@@ -54300,159 +54242,159 @@ fn walk_expr_for_handler_lits(e: &Expr, never_ops: &HashSet<(String, String)>, i
             let sup = in_supervisor || eff_last == "Supervisor";
             for m in methods {
                 match &m.body {
-                    HandlerMethodBody::Expr(ex) => walk_expr_for_handler_lits(ex, never_ops, sup, errors),
-                    HandlerMethodBody::Block(b) => walk_block_for_handler_lits(b, never_ops, sup, errors),
+                    HandlerMethodBody::Expr(ex) => walk_expr_for_handler_lits(ex, sup, errors),
+                    HandlerMethodBody::Block(b) => walk_block_for_handler_lits(b, sup, errors),
                 }
             }
         }
         // Recurse в остальные expr-kinds (используем существующий walk
         // через ExprKind::Block + остальные expressions).
-        ExprKind::Block(b) => walk_block_for_handler_lits(b, never_ops, in_supervisor, errors),
+        ExprKind::Block(b) => walk_block_for_handler_lits(b, in_supervisor, errors),
         ExprKind::With { bindings, body } => {
-            for bd in bindings { walk_expr_for_handler_lits(&bd.handler, never_ops, in_supervisor, errors); }
-            walk_block_for_handler_lits(body, never_ops, in_supervisor, errors);
+            for bd in bindings { walk_expr_for_handler_lits(&bd.handler, in_supervisor, errors); }
+            walk_block_for_handler_lits(body, in_supervisor, errors);
         }
         ExprKind::If { cond, then, else_ } => {
-            walk_expr_for_handler_lits(cond, never_ops, in_supervisor, errors);
-            walk_block_for_handler_lits(then, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(cond, in_supervisor, errors);
+            walk_block_for_handler_lits(then, in_supervisor, errors);
             match else_ {
-                Some(ElseBranch::Block(b)) => walk_block_for_handler_lits(b, never_ops, in_supervisor, errors),
-                Some(ElseBranch::If(e2)) => walk_expr_for_handler_lits(e2, never_ops, in_supervisor, errors),
+                Some(ElseBranch::Block(b)) => walk_block_for_handler_lits(b, in_supervisor, errors),
+                Some(ElseBranch::If(e2)) => walk_expr_for_handler_lits(e2, in_supervisor, errors),
                 None => {}
             }
         }
         ExprKind::IfLet { scrutinee, then, else_, .. } => {
-            walk_expr_for_handler_lits(scrutinee, never_ops, in_supervisor, errors);
-            walk_block_for_handler_lits(then, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(scrutinee, in_supervisor, errors);
+            walk_block_for_handler_lits(then, in_supervisor, errors);
             match else_ {
-                Some(ElseBranch::Block(b)) => walk_block_for_handler_lits(b, never_ops, in_supervisor, errors),
-                Some(ElseBranch::If(e2)) => walk_expr_for_handler_lits(e2, never_ops, in_supervisor, errors),
+                Some(ElseBranch::Block(b)) => walk_block_for_handler_lits(b, in_supervisor, errors),
+                Some(ElseBranch::If(e2)) => walk_expr_for_handler_lits(e2, in_supervisor, errors),
                 None => {}
             }
         }
         ExprKind::Match { scrutinee, arms } => {
-            walk_expr_for_handler_lits(scrutinee, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(scrutinee, in_supervisor, errors);
             for a in arms {
                 match &a.body {
-                    MatchArmBody::Expr(ex) => walk_expr_for_handler_lits(ex, never_ops, in_supervisor, errors),
-                    MatchArmBody::Block(b) => walk_block_for_handler_lits(b, never_ops, in_supervisor, errors),
+                    MatchArmBody::Expr(ex) => walk_expr_for_handler_lits(ex, in_supervisor, errors),
+                    MatchArmBody::Block(b) => walk_block_for_handler_lits(b, in_supervisor, errors),
                 }
-                if let Some(g) = &a.guard { walk_expr_for_handler_lits(g, never_ops, in_supervisor, errors); }
+                if let Some(g) = &a.guard { walk_expr_for_handler_lits(g, in_supervisor, errors); }
             }
         }
         ExprKind::For { iter, body, .. } => {
-            walk_expr_for_handler_lits(iter, never_ops, in_supervisor, errors);
-            walk_block_for_handler_lits(body, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(iter, in_supervisor, errors);
+            walk_block_for_handler_lits(body, in_supervisor, errors);
         }
         ExprKind::While { cond, body, .. } | ExprKind::WhileLet { scrutinee: cond, body, .. } => {
-            walk_expr_for_handler_lits(cond, never_ops, in_supervisor, errors);
-            walk_block_for_handler_lits(body, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(cond, in_supervisor, errors);
+            walk_block_for_handler_lits(body, in_supervisor, errors);
         }
-        ExprKind::Loop { body, .. } => walk_block_for_handler_lits(body, never_ops, in_supervisor, errors),
+        ExprKind::Loop { body, .. } => walk_block_for_handler_lits(body, in_supervisor, errors),
         ExprKind::Select { arms } => {
             for arm in arms {
                 match &arm.op {
-                    SelectOp::Recv { chan, .. } => walk_expr_for_handler_lits(chan, never_ops, in_supervisor, errors),
+                    SelectOp::Recv { chan, .. } => walk_expr_for_handler_lits(chan, in_supervisor, errors),
                     SelectOp::Send { chan, value } => {
-                        walk_expr_for_handler_lits(chan, never_ops, in_supervisor, errors);
-                        walk_expr_for_handler_lits(value, never_ops, in_supervisor, errors);
+                        walk_expr_for_handler_lits(chan, in_supervisor, errors);
+                        walk_expr_for_handler_lits(value, in_supervisor, errors);
                     }
                     SelectOp::Default => {}
                 }
-                if let Some(g) = &arm.guard { walk_expr_for_handler_lits(g, never_ops, in_supervisor, errors); }
-                walk_block_for_handler_lits(&arm.body, never_ops, in_supervisor, errors);
+                if let Some(g) = &arm.guard { walk_expr_for_handler_lits(g, in_supervisor, errors); }
+                walk_block_for_handler_lits(&arm.body, in_supervisor, errors);
             }
         }
         ExprKind::Forbid { body, .. } | ExprKind::Realtime { body, .. } => {
-            walk_block_for_handler_lits(body, never_ops, in_supervisor, errors);
+            walk_block_for_handler_lits(body, in_supervisor, errors);
         }
-        ExprKind::Detach(b) | ExprKind::Blocking(b) => walk_block_for_handler_lits(b, never_ops, in_supervisor, errors),
+        ExprKind::Detach(b) | ExprKind::Blocking(b) => walk_block_for_handler_lits(b, in_supervisor, errors),
         ExprKind::Supervised { body, cancel, deadline, on_timeout } => {
-            if let Some(c) = cancel { walk_expr_for_handler_lits(c, never_ops, in_supervisor, errors); }
-            if let Some(_dl) = deadline { walk_expr_for_handler_lits(&_dl.expr, never_ops, in_supervisor, errors); }
-            if let Some(oh) = on_timeout { walk_expr_for_handler_lits(oh, never_ops, in_supervisor, errors); }
-            walk_block_for_handler_lits(body, never_ops, in_supervisor, errors);
+            if let Some(c) = cancel { walk_expr_for_handler_lits(c, in_supervisor, errors); }
+            if let Some(_dl) = deadline { walk_expr_for_handler_lits(&_dl.expr, in_supervisor, errors); }
+            if let Some(oh) = on_timeout { walk_expr_for_handler_lits(oh, in_supervisor, errors); }
+            walk_block_for_handler_lits(body, in_supervisor, errors);
         }
-        ExprKind::Spawn(ex) => walk_expr_for_handler_lits(ex, never_ops, in_supervisor, errors),
+        ExprKind::Spawn(ex) => walk_expr_for_handler_lits(ex, in_supervisor, errors),
         ExprKind::ParallelFor { iter, body, .. } => {
-            walk_expr_for_handler_lits(iter, never_ops, in_supervisor, errors);
-            walk_block_for_handler_lits(body, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(iter, in_supervisor, errors);
+            walk_block_for_handler_lits(body, in_supervisor, errors);
         }
         ExprKind::Call { func, args, trailing } => {
-            walk_expr_for_handler_lits(func, never_ops, in_supervisor, errors);
-            for a in args { walk_expr_for_handler_lits(a.expr(), never_ops, in_supervisor, errors); }
+            walk_expr_for_handler_lits(func, in_supervisor, errors);
+            for a in args { walk_expr_for_handler_lits(a.expr(), in_supervisor, errors); }
             if let Some(tr) = trailing {
                 match tr {
-                    Trailing::Block(b) => walk_block_for_handler_lits(b, never_ops, in_supervisor, errors),
+                    Trailing::Block(b) => walk_block_for_handler_lits(b, in_supervisor, errors),
                     Trailing::Fn(fsb) => match &fsb.body {
-                        FnBody::Block(b) => walk_block_for_handler_lits(b, never_ops, in_supervisor, errors),
-                        FnBody::Expr(e2) => walk_expr_for_handler_lits(e2, never_ops, in_supervisor, errors),
+                        FnBody::Block(b) => walk_block_for_handler_lits(b, in_supervisor, errors),
+                        FnBody::Expr(e2) => walk_expr_for_handler_lits(e2, in_supervisor, errors),
                         FnBody::External => {}
                     },
-                    Trailing::LegacyBlockWithParams(tb) => walk_block_for_handler_lits(&tb.body, never_ops, in_supervisor, errors),
+                    Trailing::LegacyBlockWithParams(tb) => walk_block_for_handler_lits(&tb.body, in_supervisor, errors),
                 }
             }
         }
         ExprKind::Binary { left, right, .. } => {
-            walk_expr_for_handler_lits(left, never_ops, in_supervisor, errors);
-            walk_expr_for_handler_lits(right, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(left, in_supervisor, errors);
+            walk_expr_for_handler_lits(right, in_supervisor, errors);
         }
-        ExprKind::Unary { operand, .. } => walk_expr_for_handler_lits(operand, never_ops, in_supervisor, errors),
+        ExprKind::Unary { operand, .. } => walk_expr_for_handler_lits(operand, in_supervisor, errors),
         ExprKind::Coalesce(a, b) => {
-            walk_expr_for_handler_lits(a, never_ops, in_supervisor, errors);
-            walk_expr_for_handler_lits(b, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(a, in_supervisor, errors);
+            walk_expr_for_handler_lits(b, in_supervisor, errors);
         }
-        ExprKind::As(e2, _) | ExprKind::Is(e2, _) => walk_expr_for_handler_lits(e2, never_ops, in_supervisor, errors),
+        ExprKind::As(e2, _) | ExprKind::Is(e2, _) => walk_expr_for_handler_lits(e2, in_supervisor, errors),
         ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } | ExprKind::TurboFish { base: obj, .. } => {
-            walk_expr_for_handler_lits(obj, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(obj, in_supervisor, errors);
         }
         // D483: the `p*.` deref place walks through its root.
         ExprKind::PtrDeref { obj, .. } => {
-            walk_expr_for_handler_lits(obj, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(obj, in_supervisor, errors);
         }
         ExprKind::Range { start, end, .. } => {
-            if let Some(s) = start { walk_expr_for_handler_lits(s, never_ops, in_supervisor, errors); }
-            if let Some(e) = end { walk_expr_for_handler_lits(e, never_ops, in_supervisor, errors); }
+            if let Some(s) = start { walk_expr_for_handler_lits(s, in_supervisor, errors); }
+            if let Some(e) = end { walk_expr_for_handler_lits(e, in_supervisor, errors); }
         }
         ExprKind::ArrayLit(elems) => {
             for el in elems {
                 match el {
-                    ArrayElem::Item(e2) | ArrayElem::Spread(e2) => walk_expr_for_handler_lits(e2, never_ops, in_supervisor, errors),
+                    ArrayElem::Item(e2) | ArrayElem::Spread(e2) => walk_expr_for_handler_lits(e2, in_supervisor, errors),
                 }
             }
         }
         ExprKind::MapLit { elems, .. } => {
                 let pairs = crate::ast::MapElem::cloned_pairs(&elems);
             for (k, v) in pairs.iter() {
-                walk_expr_for_handler_lits(k, never_ops, in_supervisor, errors);
-                walk_expr_for_handler_lits(v, never_ops, in_supervisor, errors);
+                walk_expr_for_handler_lits(k, in_supervisor, errors);
+                walk_expr_for_handler_lits(v, in_supervisor, errors);
             }
         }
-        ExprKind::TupleLit(elems) => { for el in elems { walk_expr_for_handler_lits(el, never_ops, in_supervisor, errors); } }
+        ExprKind::TupleLit(elems) => { for el in elems { walk_expr_for_handler_lits(el, in_supervisor, errors); } }
         ExprKind::RecordLit { fields, .. } => {
-            for f in fields { if let Some(v) = &f.value { walk_expr_for_handler_lits(v, never_ops, in_supervisor, errors); } }
+            for f in fields { if let Some(v) = &f.value { walk_expr_for_handler_lits(v, in_supervisor, errors); } }
         }
         ExprKind::Throw(v) | ExprKind::Try(v) | ExprKind::Bang(v) | ExprKind::RefArg(v) | ExprKind::Interrupt(Some(v))
         // [E_COALESCE_RETURN_FALLBACK]: checker-rejected before this pass.
         | ExprKind::CoalesceReturnFallback(Some(v)) => {
-            walk_expr_for_handler_lits(v, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(v, in_supervisor, errors);
         }
         ExprKind::Interrupt(None) | ExprKind::CoalesceReturnFallback(None) => {}
-        ExprKind::Lambda { body, .. } => walk_expr_for_handler_lits(body, never_ops, in_supervisor, errors),
+        ExprKind::Lambda { body, .. } => walk_expr_for_handler_lits(body, in_supervisor, errors),
         ExprKind::ClosureLight { body, .. } => match body {
-            ClosureBody::Expr(e2) => walk_expr_for_handler_lits(e2, never_ops, in_supervisor, errors),
-            ClosureBody::Block(b) => walk_block_for_handler_lits(b, never_ops, in_supervisor, errors),
+            ClosureBody::Expr(e2) => walk_expr_for_handler_lits(e2, in_supervisor, errors),
+            ClosureBody::Block(b) => walk_block_for_handler_lits(b, in_supervisor, errors),
         },
         ExprKind::ClosureFull(fsb) => match &fsb.body {
-            FnBody::Block(b) => walk_block_for_handler_lits(b, never_ops, in_supervisor, errors),
-            FnBody::Expr(e2) => walk_expr_for_handler_lits(e2, never_ops, in_supervisor, errors),
+            FnBody::Block(b) => walk_block_for_handler_lits(b, in_supervisor, errors),
+            FnBody::Expr(e2) => walk_expr_for_handler_lits(e2, in_supervisor, errors),
             FnBody::External => {}
         },
         // Interpolated string — recurse в её parts (могут содержать expressions).
         ExprKind::InterpolatedStr { parts } => {
             for p in parts {
                 if let InterpStrPart::Expr { expr: e2, spec: _ } = p {
-                    walk_expr_for_handler_lits(e2, never_ops, in_supervisor, errors);
+                    walk_expr_for_handler_lits(e2, in_supervisor, errors);
                 }
             }
         }
@@ -54461,34 +54403,14 @@ fn walk_expr_for_handler_lits(e: &Expr, never_ops: &HashSet<(String, String)>, i
         ExprKind::TaggedTemplate { .. } => {}
         // D.1.3: квантор — только в контрактах; обходим range и body.
         ExprKind::Forall { range, body, .. } | ExprKind::Exists { range, body, .. } => {
-            walk_expr_for_handler_lits(range, never_ops, in_supervisor, errors);
-            walk_expr_for_handler_lits(body, never_ops, in_supervisor, errors);
+            walk_expr_for_handler_lits(range, in_supervisor, errors);
+            walk_expr_for_handler_lits(body, in_supervisor, errors);
         }
         // Leaf expressions — nothing to recurse into.
         ExprKind::IntLit(_) | ExprKind::FloatLit(_) | ExprKind::CharLit(_) | ExprKind::StrLit(_)
         | ExprKind::BoolLit(_) | ExprKind::Ident(_) | ExprKind::Path(_) | ExprKind::UnitLit
         | ExprKind::HexBlobLit(_) | ExprKind::NullPtrLit
         | ExprKind::SelfAccess => {}
-    }
-}
-
-/// Static analysis: завершается ли handler-method body через exit-control?
-///
-/// Exit-control = `interrupt`, `throw`, `panic(...)`, `exit(...)` —
-/// expressions/stmts которые гарантированно НЕ возвращают control в
-/// caller операции (never-returning).
-///
-/// Bootstrap conservative: проверяем самые частые паттерны:
-///   - Expr body = exit-control expression.
-///   - Block body = последний stmt/trailing — exit-control.
-///   - Conditional structures (if/match) — ВСЕ ветки exit-control.
-///
-/// Если не уверены — возвращаем `false` (нечасто-используемый граничный
-/// случай → программист обязан явно exit'нуть).
-fn handler_body_diverges(body: &HandlerMethodBody) -> bool {
-    match body {
-        HandlerMethodBody::Expr(e) => expr_diverges(e),
-        HandlerMethodBody::Block(b) => block_diverges(b),
     }
 }
 

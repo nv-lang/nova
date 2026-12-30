@@ -109,7 +109,12 @@ extern "nova" fn println(...items []any) Io -> ()
 /// # Examples
 /// ```nova
 /// mut primary_code = 0
-/// with Fail[DbErr] = effect Fail[DbErr] { fail(e) -> never { primary_code = e.code } } {
+/// with Fail[DbErr] = effect Fail[DbErr] {
+///     fail(e) -> never {
+///         primary_code = e.code
+///         interrupt ()
+///     }
+/// } {
 ///     do_tx()            // the body threw DbErr; @cleanup threw Cleanup2
 /// }
 /// for s in suppressed() {          // == [Cleanup2]
