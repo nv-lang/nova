@@ -17022,6 +17022,11 @@ export     fn api() …           // публичный (как сейчас)
 
 > [D514](#current-d514). Запись `gen[View]` также объявляет обобщённый получатель.
 
+> До проверки повторных объявлений по D267 источники одного пакета разрешаются
+> по правилам зависимостей [D420](09-tooling.md#current-d420). В описанном там
+> случае `tls` корневая подстановка объединяет прямую и транзитивную зависимости
+> в одном узле графа, поэтому два источника не дают двух копий одного объявления метода.
+
 > **Renumber 2026-07-03:** блок был **D282** — номер коллидировал с [D282 extern "nova"/"C" fn](08-runtime.md#d282) (двух-ABI FFI, Plan 91.12; тот сохраняет D282 — канон README-индекса, амендится Plan 174.6). Перенумерован в D355 (Plan 174 §6).
 
 **Status:** ACTIVE (Plan 161 Ф.0-Ф.4, 2026-06-15). **Amends:** [D241](03-syntax.md#d241) (добавлен §3 «≤1 impl, cross-ref D355 (ex-D282)»). **Зависит от:** [D72](#d72-generic-bounds-через-t-protocol--protocol-как-тип) (generic bounds), [D119](#d119-method-level-type-parameters-в-generic-methods) (method-level type params), [D277](#d277-by-value-мономорфизация-generic-value-records--generic-over-source-zero-cost-адаптеры-plan-1532-ф2) (D277/vec_iter_zc). **Маркеры:** `[M-161-blanket-receiver]` → ✅ Ф.0-Ф.4 CLOSED; `[M-161-parametric-return]` (V2 followup).

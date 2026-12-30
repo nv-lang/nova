@@ -556,6 +556,10 @@ signature including the name identify the declaration. With the same selection
 and substitution, changing comments, LF versus CRLF or import order preserves
 the C symbol across declarations, definitions and calls.
 
+Package sources are resolved before checking for duplicate method declarations
+under D267. In the D420 example, the root replacement resolves the direct
+and transitive dependencies on `tls` to one package node (D355).
+
 Static methods on distinct type sets can overlap (D310, D355 §5).
 For example, the sets {i32, i64} and {i64, u64} both admit i64.
 Membership filters candidates without ranking the sets by size (D464).

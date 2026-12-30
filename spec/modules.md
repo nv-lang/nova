@@ -267,6 +267,10 @@ share a short name. For static methods on a type set, repeating the same
 D84 signature on the same set in another module instead triggers
 `E_METHOD_REDEFINITION` at the second declaration (D267).
 
+Package sources are resolved before the D267 check. In the D420 example,
+the root replacement merges the direct and transitive dependencies on
+`tls` into one package node.
+
 ## Package dependencies
 
 When importing a module from another package, declare that package
