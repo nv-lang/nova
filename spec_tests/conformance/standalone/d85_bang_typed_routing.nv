@@ -1,0 +1,28 @@
+// EXPECT_STDOUT 17 23 31 41
+// TEST_STRICT_EFFECTS
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d85_bang_typed_routing
+
+type D85Number alias int
+
+fn locally_handled(x Result[int, D85Number]) -> int {
+    with Fail[int] = |e| interrupt e {
+        with Fail[str] = |_e| interrupt 0 { x!! }
+    }
+}
+
+export fn call_handled(x Result[int, D85Number]) -> int => locally_handled(x)
+
+fn option_handler(x Option[int]) -> int {
+    with Fail[RuntimeNoneError] = |_e| interrupt 23 { x!! }
+}
+
+fn from_row(x Result[int, int]) Fail[str] Fail[int] -> int => x!!
+
+fn main() Io -> () {
+    ro a = call_handled(Err(17))
+    ro b = option_handler(None)
+    ro c = with Fail[int] = |e| interrupt e { from_row(Err(31)) }
+    ro d = with Fail[any] = |_e| interrupt 41 { from_row(Err(99)) }
+    println("${a} ${b} ${c} ${d}")
+}

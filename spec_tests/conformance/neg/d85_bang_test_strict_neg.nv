@@ -1,0 +1,20 @@
+// EXPECT_COMPILE_ERROR E_UNDECLARED_TRANSITIVE_EFFECT
+// TEST_STRICT_EFFECTS
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d85_bang_test_strict_neg
+
+fn unwrap_for_test(x Option[int]) -> int => x!!
+
+test "a test does not implicitly handle Fail" {
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the direct operation needs a Fail handler.
+    assert(Some(1)!! == 1)
+    // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- the same requirement reaches this test through a call.
+    assert(unwrap_for_test(Some(2)) == 2)
+}
+
+test "the test needs a handler for the actual payload" {
+    with Fail[str] = |_e| interrupt () {
+        // nova:expect E_UNDECLARED_TRANSITIVE_EFFECT -- a string handler cannot catch RuntimeNoneError.
+        assert(Some(1)!! == 1)
+    }
+}

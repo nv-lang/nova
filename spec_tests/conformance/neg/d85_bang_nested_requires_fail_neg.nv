@@ -1,0 +1,15 @@
+// EXPECT_COMPILE_ERROR E_BANG_REQUIRES_FAIL
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d85_bang_nested_requires_fail_neg
+
+export fn wrong_handler_body(x Result[int, int]) -> int {
+    with Fail[int] = |_e| {
+        // nova:expect E_BANG_REQUIRES_FAIL -- the handler is not installed for its own body.
+        interrupt x!!
+    } { throw 7 }
+}
+
+export fn index_operand(xs []int, x Option[int]) -> int {
+    // nova:expect E_BANG_REQUIRES_FAIL -- the index is evaluated too.
+    xs[x!!]
+}

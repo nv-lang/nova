@@ -14218,8 +14218,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 if let TypeRef::Named { generics, .. } = &binding.effect {
                     if let Some(g) = generics.first() {
                         if let Ok(e_c) = self.type_ref_to_c(g) {
-                            let base = e_c.trim_end_matches('*').trim();
-                            if !base.is_empty() && base != "void*" {
+                            let e_c = e_c.trim();
+                            if !e_c.is_empty() && e_c != "void*" {
                                 let tid = self.debt_typeid_macro_for(&e_c);
                                 self.line(&format!(
                                     "{hv}->handled_tid = {tid};",
@@ -40740,9 +40740,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let (bfile, bline) = self.loc_for_span(expr.span);
                     // Plan 280 E3-b: same door, the RuntimeNoneError origin.
                     let stamp = self.throw_stamp("nova_throw_site_set", &bfile, bline)?;
+                    let tid = self.debt_typeid_macro_for("Nova_RuntimeNoneError");
+                    // Unit declarations use the nova_int representation. Keep
+                    // the payload in traced storage across the Fail transfer.
                     self.line(&format!(
-                        "if ({}) {{ {} nova_throw_runtime_none_error(); }}",
-                        none_check, stamp
+                        "if ({none_check}) {{ {stamp} nova_throw_typed(nova_str_from_cstr(\"RuntimeNoneError\"), \
+                         nova_box_value((nova_int[1]){{0}}, sizeof(nova_int)), {tid}); }}"
                     ));
                     Ok(format!("({}.value)", bang_tmp))
                 } else if Self::is_result_like(&inner_ty) {

@@ -107,13 +107,7 @@ export type ReadBufferError enum
 /// Unit type (no variants / fields) — it carries the bare fact "an None
 /// was unwrapped", no payload.
 ///
-/// **Bootstrap:** the actual throw in `nova_rt/effects.h` is a string
-/// payload (`nova_throw(nova_str_from_cstr("RuntimeNoneError"))`); no
-/// structured `Nova_RuntimeNoneError*` payload is built. This Nova-level
-/// declaration gives the type-checker a canonical type name for
-/// `Fail[RuntimeNoneError]` signatures / pattern-matching. Conversion to a
-/// structured payload is deferred (same mechanism as `ReadBufferError` —
-/// see spec/decisions/08-runtime.md §«Bootstrap-ограничения»).
+/// A typed handler can catch this error as `Fail[RuntimeNoneError]`.
 ///
 /// # Examples
 ///
