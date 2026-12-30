@@ -90,6 +90,7 @@ export fn RetryPolicy.custom(max_attempts int, backoff Backoff, jitter Jitter) -
 // исчерпаны — пробрасывает последний throw.
 /// Execute `body` with retry logic per policy. On each Fail[E] — sleep + retry.
 /// After `max_attempts` are exhausted — rethrows the last throw.
+/// A non-positive attempt limit panics before the body is called.
 ///
 /// Uses Time and Random effects — deterministic under `th.fixed_ms` + `th.seeded`.
 ///
@@ -128,7 +129,7 @@ export fn RetryPolicy @execute[T, E](body fn() Fail[E] -> T) Time Random Fail[E]
 
     result ?? match last_error {
         Some(e) => throw e
-        None    => throw last_error!!      // unreachable
+        None    => panic("retry policy requires at least one attempt")
     }
 }
 
