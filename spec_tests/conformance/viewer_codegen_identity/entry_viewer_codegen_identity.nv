@@ -1,4 +1,5 @@
 // TEST_STRICT_EFFECTS
+// no-marker: The test blocks assert the callable results and the payload values.
 // callback.nv and record.nv declare different modules in the same C unit.
 // The callback's shared typedef and Option must retain the callback identity.
 module viewer_codegen_identity.entry_viewer_codegen_identity

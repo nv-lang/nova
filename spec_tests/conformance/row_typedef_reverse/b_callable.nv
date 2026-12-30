@@ -1,0 +1,13 @@
+// no-marker: Imported by the entry fixture, which asserts the results.
+module row_typedef_reverse.b_callable
+
+export type SharedCallback[E forbid Exclusive] fn(int) E -> int
+export type MixedCallback[E forbid Exclusive] fn(int) E -> int
+
+export fn wide_call(h SharedCallback[()], n int) -> int => h(n)
+
+export fn wide_callback() -> SharedCallback[()] => fn(n int) -> int { n + 1 }
+
+export fn mixed_call(h MixedCallback[()], n int) -> int => h(n)
+
+export fn mixed_callback() -> MixedCallback[()] => fn(n int) -> int { n + 2 }

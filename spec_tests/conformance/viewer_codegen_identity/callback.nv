@@ -1,3 +1,4 @@
+// no-marker: Imported by the entry fixture, which asserts the results.
 module viewer_codegen_identity.callback
 
 export type ViewerSlot[E forbid Exclusive] fn(int) E -> int
