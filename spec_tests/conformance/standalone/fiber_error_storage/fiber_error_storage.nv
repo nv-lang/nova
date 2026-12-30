@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT fiber error storage ok
+module fiber_error_storage.fiber_error_storage
+
+extern "C" fn fiber_error_storage_probe() -> int
+
+fn main() Io -> () {
+    assert(fiber_error_storage_probe() == 0)
+    println("fiber error storage ok")
+}

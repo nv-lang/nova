@@ -55,6 +55,7 @@ typedef struct NovaErrorChain {
     void*                  user_payload;
     NovaTypeId             user_type_id;
     struct NovaErrorChain* next;
+    uintptr_t              message_identity;
 } NovaErrorChain;
 
 typedef struct NovaFailFrame {
@@ -941,11 +942,18 @@ static inline void nova_throw_cancel_reason(nova_str msg, void* reason_ptr) {
  * `_unwinding` — codegen-emitted local флаг, set'нут когда fn's outer
  * fail-frame caught error и идёт cleanup-chain (LIFO defer execution).
  */
-static inline void nv_compose_suppressed(NovaFailFrame* primary,
-                                          nova_str msg,
-                                          NovaThrowKind kind,
-                                          void* user_payload,
-                                          NovaTypeId tid) {
+/* Identity uses the original address as a number, never to read bytes.
+ * Comparing the owned bytes distinguishes changed contents at reused addresses. */
+static inline bool nova_error_message_same(nova_str a, uintptr_t a_identity,
+                                           nova_str b, uintptr_t b_identity) {
+    return a_identity == b_identity && a.len == b.len
+        && (a.ptr == b.ptr || a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0);
+}
+
+static inline void nv_compose_suppressed_identified(NovaFailFrame* primary,
+                                                     nova_str msg, uintptr_t identity,
+                                                     NovaThrowKind kind, void* user_payload,
+                                                     NovaTypeId tid) {
     if (!primary) return;
     /* Plan 110.4.2 (D193): cycle-safety + depth-limit.
      * - Cycle-safety: identity check на msg.ptr + kind + user_payload
@@ -956,7 +964,8 @@ static inline void nv_compose_suppressed(NovaFailFrame* primary,
     int depth = 0;
     for (NovaErrorChain* it = primary->error_suppressed; it && depth < 256; it = it->next, depth++) {
         /* Identity check: existing node points к same payload? */
-        if (it->msg.ptr == msg.ptr && it->kind == kind && it->user_payload == user_payload) {
+        if (it->kind == kind && it->user_payload == user_payload
+            && nova_error_message_same(it->msg, it->message_identity, msg, identity)) {
             return;  /* duplicate — silently skip (cycle-safety) */
         }
     }
@@ -965,11 +974,17 @@ static inline void nv_compose_suppressed(NovaFailFrame* primary,
     }
     NovaErrorChain* node = (NovaErrorChain*)nova_alloc(sizeof(NovaErrorChain));
     node->msg          = msg;
+    node->message_identity = identity;
     node->kind         = kind;
     node->user_payload = user_payload;
     node->user_type_id = tid;
     node->next         = primary->error_suppressed;
     primary->error_suppressed = node;
+}
+
+static inline void nv_compose_suppressed(NovaFailFrame* primary, nova_str msg,
+                                         NovaThrowKind kind, void* user_payload, NovaTypeId tid) {
+    nv_compose_suppressed_identified(primary, msg, (uintptr_t)msg.ptr, kind, user_payload, tid);
 }
 
 /* `nova_rethrow_with_suppressed(frame)` — re-throw из inner frame в outer,

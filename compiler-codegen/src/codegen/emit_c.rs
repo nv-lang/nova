@@ -10886,7 +10886,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
     if (_err->payload != NULL && _err->tid != 0) {{\n\
         _e_any = nova_any_from_boxed(_err->payload, _err->tid);\n\
     }} else {{\n\
-        nova_str _m = nova_str_from_cstr(_err->msg ? _err->msg : \"\");\n\
+        nova_str _m = nova_child_error_message(_err);\n\
         _e_any = nova_any_box(&{ti}, &_m, sizeof(nova_str));\n\
     }}\n\
     /* Q-block (173.2): `Fail` is allowed inside the handler = Escalate-with-\n\
@@ -10921,7 +10921,7 @@ static nova_int _nova_supervisor_decide_impl(void* _scope_v, nova_int _idx, cons
     }} else {{\n\
         nova_supervisor_failure_swap(_previous);\n\
         nova_fail_pop();\n\
-        nova_fiber_report_atomic_kinded(_scope, _sf.error_msg.ptr, _sf.error_kind,\n\
+        nova_fiber_report_atomic_str(_scope, _sf.error_msg, _sf.error_kind,\n\
                                         _sf.error_reason_ptr, _sf.error_user_payload,\n\
                                         _sf.error_user_type_id);\n\
         return (nova_int)NOVA_SUPERVISE_ESCALATE;\n\
@@ -16654,11 +16654,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // — replaces N-simultaneous-failure collapse with genuine per-child
         // retention. Takes the base subobject since it
         // needs both the parent scope AND this child's own slot index.
-        self.line("nova_fiber_report_child_diag(&_c->base, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
+        self.line("nova_fiber_report_child_str(&_c->base, _ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line("nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
+        self.line("nova_fiber_report_error_payload_str(_ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
@@ -17367,7 +17367,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
         if let Some(g) = &guard_var {
             self.line(&format!(
-                "if ({g}_body_failed) nova_rethrow_scope({g}.error_msg.ptr, {g}.error_kind, \
+                "if ({g}_body_failed) nova_rethrow_scope_str({g}.error_msg, {g}.error_kind, \
                  {g}.error_user_payload, {g}.error_user_type_id, {g}.error_suppressed);"
             ));
             self.line(&format!(
@@ -17439,7 +17439,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             self.indent += 1;
             self.emit_landing_refresh();
             self.line(&format!(
-                "nova_rethrow_scope({f}.error_msg.ptr, {f}.error_kind, \
+                "nova_rethrow_scope_str({f}.error_msg, {f}.error_kind, \
                  {f}.error_user_payload, {f}.error_user_type_id, {f}.error_suppressed);",
                 f = f
             ));
@@ -17998,11 +17998,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         self.indent += 1;
         self.line("if (_c->base._nova_parent_scope) {");
         self.indent += 1;
-        self.line("nova_fiber_report_child_diag(&_c->base, _ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
+        self.line("nova_fiber_report_child_str(&_c->base, _ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("} else {");
         self.indent += 1;
-        self.line("nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
+        self.line("nova_fiber_report_error_payload_str(_ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
@@ -31848,8 +31848,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     self.indent -= 1;
                     self.line("} else {");
                     self.indent += 1;
-                    self.line("const char* _tf_msg = _tf.fail_msg ? _tf.fail_msg : (_tf_fail.error_msg.ptr ? _tf_fail.error_msg.ptr : \"assertion failed\");");
-                    self.line(&format!("printf(\"  FAIL: %s — %s\\n\", \"{}\", _tf_msg);", escaped));
+                    self.line(&format!("printf(\"  FAIL: %s — \", \"{}\");", escaped));
+                    self.line("if (_tf.fail_msg) fputs(_tf.fail_msg, stdout);");
+                    self.line("else if (_tf_fail.error_msg.ptr) fwrite(_tf_fail.error_msg.ptr, 1, (size_t)_tf_fail.error_msg.len, stdout);");
+                    self.line("else fputs(\"assertion failed\", stdout);");
+                    self.line("fputc('\\n', stdout);");
                     self.line("_nova_tests_failed++;");
                     self.indent -= 1;
                     self.line("}");
@@ -32034,7 +32037,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // (`_c->_nova_parent_scope` is always NULL here, so the
         // `nova_fiber_report_child_kinded` remote-report branch `emit_spawn`
         // needs never applies to main).
-        self.line("nova_fiber_report_error_payload_diag(_ff.error_msg.ptr, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
+        self.line("nova_fiber_report_error_payload_str(_ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);");
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
