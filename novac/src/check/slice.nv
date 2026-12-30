@@ -18,7 +18,7 @@
 module novac.check
 
 import ../tree.{Node}
-import ../builtins.{END_INDEX_METHOD, VEC_INDEX_METHOD, VEC_INDEX_RANGE_OP, TypeKind}
+import ../builtins.{END_INDEX_METHOD, VEC_INDEX_METHOD, VEC_INDEX_RANGE_OP}
 import ../sem.{SliceShape, range_index_symbol, c_method_symbol, branch_children, ty_source_name}
 import ../types.{TyId, no_ty, is_ty}
 
@@ -29,7 +29,7 @@ fn Checker mut @type_slice(kids []Node, recv_t TyId, sh SliceShape) -> TyId {
     // (registry 1557: `@subst[a..b]` over `[]TyId` was refused here, three
     // times over novac's own source, while the body was there to make).
     ro carried = range_index_symbol(@ctx, recv_t).is_some() ||
-        (@ctx.tys.kind_of(recv_t) == TypeKind.TkApp && @vec_op_carried(recv_t, VEC_INDEX_RANGE_OP))
+        (@is_vec_inst(recv_t) && @vec_op_carried(recv_t, VEC_INDEX_RANGE_OP))
     if !carried {
         @report_first_leaf_of(kids, no_shell_method_msg("${VEC_INDEX_METHOD}(Range)", ty_source_name(@ctx, recv_t)))
         return no_ty()
@@ -37,11 +37,13 @@ fn Checker mut @type_slice(kids []Node, recv_t TyId, sh SliceShape) -> TyId {
         // Carried or made: the bounds decide.
     }
     if sh.hi_open {
-        if !@ctx.interop.has(c_method_symbol(@ctx, recv_t, END_INDEX_METHOD)) {
+        ro end_carried = @ctx.interop.has(c_method_symbol(@ctx, recv_t, END_INDEX_METHOD)) ||
+            (@is_vec_inst(recv_t) && @vec_op_carried(recv_t, END_INDEX_METHOD))
+        if !end_carried {
             @report_first_leaf_of(kids, no_shell_method_msg(END_INDEX_METHOD, ty_source_name(@ctx, recv_t)))
             return no_ty()
         } else {
-            // Carried: printed by the emitter.
+            // Carried or specialized from the std body.
         }
     } else {
         // A written upper bound: typed below.

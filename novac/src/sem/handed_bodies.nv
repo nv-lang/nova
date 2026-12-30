@@ -19,7 +19,7 @@ module novac.sem
 import ../tree.{Node, NodeKind}
 import ../types.{TyId, is_ty, no_ty, Interner, raw_ty}
 import ../names.{NameTable, NamespaceId, raw_decl}
-import ../builtins.{SLICE_HEAD, EMPTY_CTOR, VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_INDEX_RANGE_OP, RANGE_TYPE}
+import ../builtins.{SLICE_HEAD, EMPTY_CTOR, VEC_INDEX_METHOD, VEC_INDEX_SET_OP, VEC_INDEX_RANGE_OP, RANGE_TYPE, END_INDEX_METHOD}
 import ../builtins.{HOST_OS_MODULE, HOST_OS_FN, HOST_OS_C_FN, HOST_BOOTSTRAP_MODULE}
 
 /// The bodies of the handed callables, by row.
@@ -269,6 +269,8 @@ export fn Ctx @is_vec_op_shape(row FnRow, name str) -> bool {
     if !is_ty(on) || !@tys.names_a_decl(on) || decl_of_ty(@, on).name != SLICE_HEAD { return false }
     if name == EMPTY_CTOR {
         return is_ty(fd.owner) && fd.param_cnt == 1 && @fns.params[fd.param_off].type_id == @prims.int_id
+    } else if name == END_INDEX_METHOD {
+        return fd.has_recv && fd.param_cnt == 1 && fd.ret_id == @prims.int_id
     } else if name == VEC_INDEX_RANGE_OP {
         // The SLICE: `@index(r Range) -> Self` (registry 1557).
         if !fd.has_recv || fd.param_cnt != 2 { return false }
