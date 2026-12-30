@@ -321,7 +321,7 @@ impl CEmitter {
         // first act — same protocol and rationale as emit_spawn's identical
         // call (a late cancel that finds no fail-frame retires THIS orphan
         // fiber instead of ending the process).
-        self.emit_fiber_anchor_arm();
+        self.emit_fiber_anchor_arm("_c->");
 
         // Worker preamble (M:N path): alloc home scope slot + adopt init_snapshot.
         // Single-thread path: parent_scope == NULL → skip; orphan fiber's
@@ -395,7 +395,7 @@ impl CEmitter {
         self.line("}");
         // [221.1 №431 остаток] Close the anchor region + disarm before the
         // shared epilogue — identical protocol to emit_spawn.
-        self.emit_fiber_anchor_close();
+        self.emit_fiber_anchor_close("_c->");
 
         // Plan 83.4.5.8 (2026-05-24): orphan epilogue — dec pending_remote
         // + signal_main + free uncollectable slot (если был). Под armed
