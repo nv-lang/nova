@@ -77,7 +77,7 @@ fn Lowerer mut @lower_disj_bind(pat Node, ty TyId, base Local, pre []str) -> () 
         @lower_pattern_bind_in(alt, ty, base, all)
         @ir.end_arm(c)
     }
-    @ir.end_switch(c)
+    @ir.end_switch(c, false)
 }
 
 /// A disjunction whose alternatives TEST below their heads (registry 1568):
@@ -125,7 +125,7 @@ fn Lowerer mut @lower_disj_tests(pat Node, ty TyId, base Local, pre []str, mut o
         }
         @ir.end_arm(c)
     }
-    @ir.end_switch(c)
+    @ir.end_switch(c, false)
     opened.push(@ir.begin_if(Cond.Flag(held), ElseShape.NoElse))
 }
 

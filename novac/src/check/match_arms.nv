@@ -160,7 +160,7 @@ fn Checker mut @type_match_stmt(m Node) -> () {
         @type_arm_stmt(c, scr_t)
     }
     if @out.len() > before_arms { return }
-    @report_if_not_exhaustive(kids, scr_t)
+    @report_if_not_exhaustive(m, kids, scr_t)
 }
 
 /// One statement-position arm: the value path minus the value -- binders and
@@ -273,7 +273,7 @@ fn Checker mut @type_match(m Node) -> () {
     // body whose binders are gone.
     if Some(t) = first_t { @record(m, t) } else { // No arm yields a value: nothing to record.
     }
-    @report_if_not_exhaustive(kids, scr_t)
+    @report_if_not_exhaustive(m, kids, scr_t)
 }
 
 /// (rule lives in @type_match now) Every arm of a match must produce the SAME type -- and until 2026-08-17

@@ -24,7 +24,7 @@
 
 module novac.sem
 
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, NodeId, raw_node}
 import ../diag.{ice_at}
 import ../lex.{TokenKind}
 import ../builtins.{is_bool_literal}
@@ -284,3 +284,12 @@ export fn patfield_name_node(f Node) -> Node {
         "novac/src/sem/pattern.nv:283",
         "sem: a shorthand pattern field without a Name node -- the parser wraps every binder")
 }
+
+/// Mark a match whose unguarded patterns cover the scrutinee.
+export fn CheckOut mut @record_exhaustive_match(id NodeId) -> () {
+    @exhaustive_matches[raw_node(id)] = true
+}
+
+/// Read the coverage fact for a source match.
+export fn CheckOut @match_is_exhaustive(id NodeId) -> bool =>
+    @exhaustive_matches[raw_node(id)]

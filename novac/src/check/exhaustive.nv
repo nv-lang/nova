@@ -1,186 +1,287 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Donor: rustc's match checking (`check_match`: usefulness over the
-// scrutinee's constructors -- a sum's variants, bool's two values, and an
-// "open" constructor set for integers and strings that only a wildcard
-// covers); OCaml's exhaustiveness warning, made an error as the language
-// makes it (04-effects.md amendment 2026-08-16).
-// Role: the EXHAUSTIVENESS rule of `match` (split from match_arms.nv at its
-//   1000-line cap, 2026-09-30): a sum covered as a SET of its variants, bool
-//   by `true` and `false`, an open scalar only by a catch-all; a guard never
-//   covers. Both match doors call it after their arms are typed.
-// Used by: match_arms.nv (`@type_match_stmt`, `@type_match`).
-// Guarded by: nova test novac/src/check/check_test.nv (the exhaustiveness
-//   tests) and check-novac-differential.sh (the outcome against the oracle).
+// Check coverage by specializing a pattern matrix on one column at a time.
+// A row is an unguarded arm. Constructor fields become columns in the
+// specialized matrix, so correlations between fields survive specialization.
 
 module novac.check
 
 import ../tree.{Node, NodeKind}
 import ../builtins.{TypeKind, is_bool_literal, is_true_literal}
-import ../sem.{decl_of_ty, branch_children, leaf_text}
+import ../sem.{decl_of_ty, branch_children, leaf_text, is_dotdot}
 import ../sem.{PatShape, pattern_shape, pattern_head_text, pattern_subpatterns, pattern_lit_leaf}
-import ../sem.{variant_range_of, variant_in_sum, VariantRow, raw_vrow, no_vrow}
+import ../sem.{pattern_fields, patfield_name, patfield_sub, pattern_rest}
+import ../sem.{variant_range_of, variant_in_sum, raw_vrow, VariantRow, payload_as_seen, no_vrow}
 import ../types.{TyId, is_ty}
 
-/// A match on a sum must cover every variant -- the rule novac did not have
-/// AT ALL until 2026-08-17, which made it WIDER than the language in the one
-/// direction a subset must never be wide. [INV-GUARD: check-novac-differential]
-/// -- the corpus judges the OUTCOME against the oracle on every file, so a
-/// subset that accepts what the language refuses reddens there, not here.
-///
-/// Measured: `match c { Red(x) => x + 1  Green(x) => x + 2 }` on a three-variant
-/// sum is refused by the oracle (E_MATCH_NON_EXHAUSTIVE, registry #703) and
-/// was accepted by novac with rc=0. The emitted C declares the result
-/// temporary UNINITIALISED, walks the arm chain, and returns it: a program the
-/// oracle refuses to compile became, through novac, a read of uninitialised
-/// automatic storage. Two defects in one -- a divergence from the language and
-/// a silent miscompilation (class K-C).
-///
-/// A wildcard or a plain binder arm covers everything by construction, so the
-/// scan stops there; a guard does NOT count as coverage, because a guard can
-/// be false (the oracle judges it the same way).
-fn Checker mut @report_if_not_exhaustive(kids []Node, scr_t TyId) -> () {
-    // The KIND comes from the interner, and the bound with it. Until wave B8
-    // this line read `raw_ty(scr_t) >= @ctx.types.len()` -- a bound against the
-    // DECLARATION table, which stopped meaning anything the moment a type id
-    // became an interner row: interner ids run past the declaration count, so
-    // the guard started returning early and this rule stopped judging. That is
-    // how a check gets QUIETER without anyone touching it.
+type CoverageCell value {
+    pat Option[Node] /// None is an unconstrained column.
+}
+
+type CoverageRow value {
+    cells []CoverageCell
+}
+
+type CoverageField value {
+    name str
+    ty TyId
+}
+
+type CoverageHead enum
+    | Other
+    | BoolCase(bool)
+    | VariantCase(VariantRow)
+    | TupleCase
+    | ArrayCase(int)
+
+fn Checker mut @report_if_not_exhaustive(m Node, kids []Node, scr_t TyId) -> () {
     if !is_ty(scr_t) { return }
-    // AN OPEN SCALAR (`int`, `str`, ...) is judged by the same scan: its
-    // values cannot all be listed, so only an unguarded `_` or binder arm
-    // covers it (syntax.ru.md:1317, "for `int`, `str` a `_` wildcard is
-    // needed"). E_MATCH_NON_EXHAUSTIVE as on a sum -- the integrator's
-    // reading of the spec 2026-09-30; the oracle answers the same code since
-    // registry 1415 (measured 2026-10-01 on `int`, `str` and `char`), and a
-    // novac value would be the uninitialised temporary above.
-    ro open = @is_open_scalar(scr_t)
-    // `bool` is a CLOSED set of two cases (the spec names it beside sums):
-    // covered by `true` and `false`, or a catch-all. Its heads parse as
-    // payload-less variant heads, and `variant_in_sum` answers None for
-    // them -- which the sum scan reads as a binder, so before this rule a
-    // `match b { true => 1 }` passed as covered (registry 1415, the oracle's
-    // half judges the same since that fix).
-    ro is_bool = scr_t == @ctx.prims.bool_id
-    mut saw_true = false
-    mut saw_false = false
-    if !open && !is_bool && !@is_sum_scrutinee(scr_t) { return }
-    // The count comes from the arm that HOLDS a variant range: a sum with no
-    // variants is a shape check does not judge here, and so is anything whose
-    // rows are not variants at all.
-    ro closed_sum = !open && !is_bool
-    ro range = if closed_sum { variant_range_of(decl_of_ty(@ctx, scr_t)) ?? (no_vrow(), 0) } else { (no_vrow(), 0) }
-    ro vcnt = range.1
-    if !open && !is_bool && vcnt < 1 { return }
-    // COVERAGE IS A SET of the sum's variants, not a count of heads (check x K4
-    // hunt 2026-09-30): `A => 1  A => 2` on {A, B} counted two and passed.
-    mut hit = []bool.new()
-    for _ in 0..vcnt {
-        hit.push(false)
-    }
-    for c in kids {
-        if c.kind_of() != NodeKind.MatchArm { continue }
-        ro ak = branch_children(c)
-        if ak.len() < 1 { continue }
-        mut has_guard = false
-        for g in ak {
-            has_guard = has_guard || g.kind_of() == NodeKind.Guard
+    mut rows = []CoverageRow.new()
+    for arm in kids {
+        if arm.kind_of() != NodeKind.MatchArm { continue }
+        ro ak = branch_children(arm)
+        if ak.len() == 0 || ak[0].kind_of() != NodeKind.Pattern { continue }
+        mut guarded = false
+        for c in ak {
+            guarded = guarded || c.kind_of() == NodeKind.Guard
         }
-        if has_guard { continue }
-        if ak[0].kind_of() != NodeKind.Pattern { continue }
-        // EVERY head the arm accepts counts -- a disjunction's alternatives
-        // as much as the first one (the pattern-alternatives wave). Heads are
-        // asked of the MATCHED SUM (wave B6, #964): a head that is no variant
-        // of it is a binder (covers everything -- done) or a variant of
-        // another sum, which `@bind_arm_pattern(ak, scr_t)` refused already;
-        // this rule says nothing on top (one cause, one diagnostic).
-        match pattern_shape(ak[0]) {
-            Lit => {
-                // `true` / `false` are LITERALS (the one shape door,
-                // sem/pattern.nv): on a bool they mark a case; any other
-                // literal covers nothing.
-                if is_bool {
-                    if is_true_literal(lit_text(ak[0])) { saw_true = true } else { saw_false = true }
-                } else {
-                    // An int / str / char literal lists one value of many.
-                }
-            }
-            Tuple | Array => {}
-            Wild => return
-            // A headed RECORD pattern (`Branch { .. }`) marks its variant like
-            // `Branch(..)` does; a head-less one -- or the record's own name --
-            // is no variant of a sum, and covers its record whole.
-            Bind | Variant | Record => {
-                match variant_in_sum(@ctx, scr_t, pattern_head_text(ak[0])) {
-                    None => return
-                    Some(r) => mark_variant(hit, range.0, r)
-                }
-            }
-            Disj => {
-                for sub in pattern_subpatterns(ak[0]) {
-                    if is_bool && pattern_shape(sub) == PatShape.Lit {
-                        if is_true_literal(lit_text(sub)) { saw_true = true } else { saw_false = true }
-                        continue
-                    }
-                    // Literal alternatives of an open scalar list some values,
-                    // never all of them.
-                    if open { continue }
-                    match variant_in_sum(@ctx, scr_t, pattern_head_text(sub)) {
-                        None => return
-                        Some(r) => mark_variant(hit, range.0, r)
-                    }
-                }
-            }
+        if !guarded {
+            rows.push(CoverageRow { cells: []CoverageCell.of(CoverageCell { pat: Some(ak[0]) }) })
         }
     }
-    // An open scalar reaching here met no catch-all: a binder or `_` returned
-    // above (on a non-sum, `variant_in_sum` answers None for every head).
-    if open {
-        @reject_first_leaf_of(kids, OPEN_NOT_EXHAUSTIVE_MSG)
+    if @covers_rows(rows, []TyId.of(scr_t)) {
+        @chan.record_exhaustive_match(m.id_of())
         return
     }
-    if is_bool {
-        if saw_true && saw_false { return }
+    if scr_t == @ctx.prims.bool_id {
         @reject_first_leaf_of(kids, BOOL_NOT_EXHAUSTIVE_MSG)
+    } else if @ctx.tys.kind_of(scr_t) == TypeKind.TkPrim && scr_t != @ctx.prims.unit_id {
+        @reject_first_leaf_of(kids, OPEN_NOT_EXHAUSTIVE_MSG)
+    } else if @sum_range(scr_t).1 > 0 {
+        @reject_first_leaf_of(kids, NOT_EXHAUSTIVE_MSG)
+    } else {
+        @reject_first_leaf_of(kids, "match is not exhaustive: some values are uncovered (E_MATCH_NON_EXHAUSTIVE)")
+    }
+}
+
+fn Checker @sum_range(t TyId) -> (VariantRow, int) {
+    ro k = @ctx.tys.kind_of(t)
+    if k == TypeKind.TkSum || (k == TypeKind.TkApp && decl_of_ty(@ctx, t).kind == TypeKind.TkSum) {
+        return variant_range_of(decl_of_ty(@ctx, t)) ?? (no_vrow(), 0)
+    }
+    (no_vrow(), 0)
+}
+
+fn cover_tail(tys []TyId) -> []TyId {
+    mut rest = []TyId.new()
+    for i in 1..tys.len() { rest.push(tys[i]) }
+    rest
+}
+
+/// Expand only the first column. Later alternatives are expanded after their
+/// predecessors are consumed, avoiding the eager Cartesian product.
+fn expand_cover_head(row CoverageRow, pat Node, mut out []CoverageRow) -> () {
+    if pattern_shape(pat) == PatShape.Disj {
+        for sub in pattern_subpatterns(pat) { expand_cover_head(row, sub, out) }
         return
     }
-    mut covered = 0
-    for h in hit {
-        if h {
-            covered += 1
-        } else {
-            // A variant no arm names: not covered.
+    mut cells = []CoverageCell.of(CoverageCell { pat: Some(pat) })
+    for i in 1..row.cells.len() { cells.push(row.cells[i]) }
+    out.push(CoverageRow { cells })
+}
+
+fn Checker @covers_rows(rows []CoverageRow, tys []TyId) -> bool {
+    if rows.len() == 0 { return false }
+    if tys.len() == 0 { return true }
+    ro t = tys[0]
+    ro tail = cover_tail(tys)
+    mut expanded = []CoverageRow.new()
+    for row in rows {
+        match row.cells[0].pat {
+            None => expanded.push(row)
+            Some(p) => expand_cover_head(row, p, expanded)
         }
     }
-    if covered >= vcnt { return }
-    @reject_first_leaf_of(kids, NOT_EXHAUSTIVE_MSG)
+    // Wildcard rows cover every head when their remaining columns cover.
+    // On an open type they are also the only rows matching a fresh value.
+    ro defaults = @cover_rows_for(expanded, t, CoverageHead.Other, 0)
+    if @covers_rows(defaults, tail) { return true }
+    if defaults.len() == expanded.len() || !is_ty(t) { return false }
+    if t == @ctx.prims.bool_id {
+        return @cover_case(expanded, t, CoverageHead.BoolCase(false), []TyId.new(), tail) &&
+               @cover_case(expanded, t, CoverageHead.BoolCase(true), []TyId.new(), tail)
+    }
+    ro range = @sum_range(t)
+    if range.1 > 0 {
+        ro first = raw_vrow(range.0)
+        for i in first..first + range.1 {
+            ro row = @ctx.variant_rows[i]
+            mut fields = []TyId.new()
+            for j in 0..row.payload_cnt {
+                fields.push(payload_as_seen(@ctx, t, @ctx.payload_types[row.payload_off + j]))
+            }
+            if !@cover_case(expanded, t, CoverageHead.VariantCase(VariantRow(i)), fields, tail) { return false }
+        }
+        return true
+    }
+    if @ctx.tys.kind_of(t) == TypeKind.TkTuple {
+        mut fields = []TyId.new()
+        for i in 0..@ctx.tys.arg_count(t) { fields.push(@ctx.tys.arg(t, i)) }
+        return @cover_case(expanded, t, CoverageHead.TupleCase, fields, tail)
+    }
+    @covers_product_or_array(expanded, t, tail)
 }
 
-/// Mark the variant `r` covered: its index inside the sum's range from `first`.
-fn mark_variant(mut hit []bool, first VariantRow, r VariantRow) -> () {
-    ro i = raw_vrow(r) - raw_vrow(first)
-    assert(i >= 0 && i < hit.len(), "check: a variant of the matched sum outside its own range")
-    hit[i] = true
+fn Checker @covers_product_or_array(rows []CoverageRow, t TyId, tail []TyId) -> bool {
+    mut named = []CoverageField.new()
+    mut prefix = 0
+    mut suffix = 0
+    mut saw_array = false
+    mut saw_record = false
+    for row in rows {
+        if Some(p) = row.cells[0].pat {
+            if pattern_shape(p) == PatShape.Record {
+                saw_record = true
+                for field in pattern_fields(p) {
+                    if patfield_sub(field).is_none() { continue }
+                    ro name = patfield_name(field)
+                    mut seen = false
+                    for f in named { seen = seen || f.name == name }
+                    if !seen { named.push(CoverageField { name, ty: @chan.type_if_known(field.id_of()) }) }
+                }
+            } else if pattern_shape(p) == PatShape.Array {
+                saw_array = true
+                ro front = array_prefix(p)
+                ro back = pattern_subpatterns(p).len() - front
+                if front > prefix { prefix = front }
+                if back > suffix { suffix = back }
+            } else {
+                // A binder contributes no fields.
+            }
+        }
+    }
+    if saw_array {
+        // At this length and beyond, all prefixes and suffixes are disjoint
+        // and no exact-length pattern can match. One representative suffices.
+        for n in 0..prefix + suffix + 2 {
+            mut fields = []TyId.new()
+            for _ in 0..n { fields.push(@ctx.tys.arg(t, 0)) }
+            if !@cover_case(rows, t, CoverageHead.ArrayCase(n), fields, tail) { return false }
+        }
+        return true
+    }
+    if !saw_record { return false }
+    mut fields = []TyId.new()
+    for f in named { fields.push(f.ty) }
+    mut specialized = []CoverageRow.new()
+    for row in rows {
+        if Some(p) = row.cells[0].pat {
+            ro shape = pattern_shape(p)
+            if shape != PatShape.Record && shape != PatShape.Bind && shape != PatShape.Wild { continue }
+        }
+        mut cells = []CoverageCell.new()
+        for f in named {
+            ro sub = match row.cells[0].pat {
+                Some(p) => record_cover_field(p, f.name)
+                None => None
+            }
+            cells.push(CoverageCell { pat: sub })
+        }
+        append_cover_row(cells, row, specialized)
+    }
+    @cover_fields(specialized, fields, tail)
 }
 
-/// The text of a literal pattern's one leaf (`3`, `true`).
-fn lit_text(p Node) -> str => leaf_text(pattern_lit_leaf(p))
-
-/// A scrutinee whose cases are a SUM'S VARIANTS: a plain sum, or an APPLIED
-/// one (`Option[int]`), whose variants are its declaration's -- the range below
-/// is read off `decl_of_ty`, which answers the head for an application.
-///
-/// Until 2026-10-01 only `TkSum` was asked, and an applied sum returned before
-/// any judgment: harmless while every `match` on one was refused at the head,
-/// a K7 the day `Option`/`Result` passed -- `match o { Some(v) => v }` was
-/// accepted where the oracle says E_MATCH_NON_EXHAUSTIVE (measured on the
-/// first build of that wave, before this line).
-fn Checker @is_sum_scrutinee(t TyId) -> bool {
-    ro k = @ctx.tys.kind_of(t)
-    if k == TypeKind.TkSum { return true }
-    k == TypeKind.TkApp && decl_of_ty(@ctx, t).kind == TypeKind.TkSum
+fn array_prefix(p Node) -> int {
+    mut n = 0
+    for c in branch_children(p) {
+        if c.kind_of() == NodeKind.LeafNode && is_dotdot(c) { return n }
+        if c.kind_of() == NodeKind.Pattern { n += 1 }
+    }
+    n
 }
 
-/// A scalar with no closed set of values -- every primitive but `bool` and
-/// `()`: its cases cannot all be listed, so only a catch-all covers it.
-fn Checker @is_open_scalar(t TyId) -> bool =>
-    @ctx.tys.kind_of(t) == TypeKind.TkPrim && t != @ctx.prims.bool_id && t != @ctx.prims.unit_id
+fn record_cover_field(p Node, name str) -> Option[Node] {
+    for f in pattern_fields(p) {
+        if patfield_name(f) == name { return patfield_sub(f) }
+    }
+    None
+}
+
+fn append_cover_row(mut cells []CoverageCell, row CoverageRow, mut out []CoverageRow) -> () {
+    for i in 1..row.cells.len() { cells.push(row.cells[i]) }
+    out.push(CoverageRow { cells })
+}
+
+fn Checker @cover_fields(rows []CoverageRow, fields []TyId, tail []TyId) -> bool {
+    mut tys = []TyId.new()
+    for ty in fields { tys.push(ty) }
+    for ty in tail { tys.push(ty) }
+    @covers_rows(rows, tys)
+}
+
+fn Checker @cover_case(rows []CoverageRow, t TyId, head CoverageHead, fields []TyId, tail []TyId) -> bool =>
+    @cover_fields(@cover_rows_for(rows, t, head, fields.len()), fields, tail)
+
+fn Checker @cover_rows_for(rows []CoverageRow, t TyId, head CoverageHead, arity int) -> []CoverageRow {
+    mut specialized = []CoverageRow.new()
+    for row in rows {
+        mut cells = []CoverageCell.new()
+        match row.cells[0].pat {
+            None => {}
+            Some(p) => {
+                if !@specialize_cover_pattern(p, t, head, arity, cells) { continue }
+            }
+        }
+        for _ in cells.len()..arity { cells.push(CoverageCell { pat: None }) }
+        append_cover_row(cells, row, specialized)
+    }
+    specialized
+}
+
+fn Checker @specialize_cover_pattern(p Node, t TyId, head CoverageHead, n int, mut cells []CoverageCell) -> bool {
+    ro shape = pattern_shape(p)
+    if shape == PatShape.Wild { return true }
+    if shape == PatShape.Bind && (!is_ty(t) || variant_in_sum(@ctx, t, pattern_head_text(p)).is_none()) { return true }
+    match head {
+        Other => false
+        BoolCase(b) => {
+            if shape != PatShape.Lit { return false }
+            ro text = leaf_text(pattern_lit_leaf(p))
+            return is_bool_literal(text) && is_true_literal(text) == b
+        }
+        VariantCase(v) => {
+            if shape != PatShape.Variant && shape != PatShape.Bind && shape != PatShape.Record { return false }
+            if (variant_in_sum(@ctx, t, pattern_head_text(p)) ?? no_vrow()) != v { return false }
+            if shape == PatShape.Record {
+                ro off = @ctx.variant_rows[raw_vrow(v)].payload_off
+                for i in 0..n { cells.push(CoverageCell { pat: record_cover_field(p, @ctx.payload_names[off + i]) }) }
+            } else {
+                for sub in pattern_subpatterns(p) { cells.push(CoverageCell { pat: Some(sub) }) }
+            }
+            return true
+        }
+        TupleCase => {
+            if shape != PatShape.Tuple { return false }
+            for sub in pattern_subpatterns(p) { cells.push(CoverageCell { pat: Some(sub) }) }
+            return true
+        }
+        ArrayCase(len) => {
+            if shape != PatShape.Array { return false }
+            ro subs = pattern_subpatterns(p)
+            ro rest = pattern_rest(p)
+            if len < subs.len() || (!rest && len != subs.len()) { return false }
+            ro front = array_prefix(p)
+            ro back = subs.len() - front
+            for i in 0..len {
+                if i < front {
+                    cells.push(CoverageCell { pat: Some(subs[i]) })
+                } else if i >= len - back {
+                    cells.push(CoverageCell { pat: Some(subs[i - (len - subs.len())]) })
+                } else {
+                    cells.push(CoverageCell { pat: None })
+                }
+            }
+            return true
+        }
+    }
+}

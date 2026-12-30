@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+module novac.check
+
+fn nested_coverage_controls() -> () {
+    ro head = "type Entry enum | Pair(bool, bool) | Empty\nfn score(x Entry) -> int {\n"
+    ro missing = "match x { Pair(true, _) => 1\n Pair(_, true) => 2\n Empty => 3 }\n}\n"
+    ro complete = "match x { Pair(true, _) => 1\n Pair(_, true) => 2\n Pair(false, false) => 3\n Empty => 4 }\n}\n"
+    assert(diagnose_first_msg("${head}${missing}").contains("variant uncovered"), "Pair(false, false) is uncovered")
+    assert(diagnose("${head}${complete}") == 0, "combined rows cover the payload product")
+}
+
+fn guarded_coverage_control() -> () {
+    ro src = "type Entry enum | Hit(int) | Miss\nfn score(x Entry, b bool) -> int {\n match x { Hit(1) => 1\n Hit(_) if b => 2\n Miss => 3 }\n}\n"
+    assert(diagnose_first_msg(src).contains("variant uncovered"), "a guard does not cover Hit(2)")
+}
+
+fn alternative_and_array_controls() -> () {
+    ro head = "type Entry enum | Pair(bool, bool) | Empty\nfn score(x Entry) -> int {\n"
+    ro complete = "match x { Pair(true, _) | Pair(false, _) => 1\n Empty => 2 }\n}\n"
+    ro incomplete = "match x { Pair(true, _) | Pair(_, true) => 1\n Empty => 2 }\n}\n"
+    assert(diagnose("${head}${complete}") == 0, "alternatives may cover one variant together")
+    assert(diagnose_first_msg("${head}${incomplete}").contains("variant uncovered"), "alternatives can leave a payload gap")
+
+    ro array_head = "type Vec[T] { n int }\nfn score(x []bool) -> int {\n"
+    ro all_lengths = "match x { [] => 1\n [true, ..] => 2\n [false, ..] => 3 }\n}\n"
+    ro missing_empty = "match x { [true, ..] => 2\n [false, ..] => 3 }\n}\n"
+    assert(diagnose("${array_head}${all_lengths}") == 0, "the empty and nonempty length classes are covered")
+    assert(diagnose_first_msg("${array_head}${missing_empty}").contains("uncovered"), "the empty length class is uncovered")
+}
+
+test "match exhaustiveness: a later match is still checked after an earlier one's own refusal (registry #1242)" {
+    // @type_match/@type_match_stmt compared `@out.len()` against a LITERAL
+    // 0 (absolute -- "has anything at all been refused in this file since
+    // check() started") instead of a mark taken right before the call
+    // being judged, unlike every sibling gate in check/ (exprs.nv,
+    // typing.nv, binds.nv, calls.nv, casts.nv, destructure.nv, rules.nv,
+    // variant_rules.nv all mark-and-compare). `Checker.out` accumulates
+    // for the WHOLE file, so the moment `first`'s own non-exhaustive
+    // match pushed its one diagnostic, `second`'s match returned at that
+    // same absolute check before ever reaching its own exhaustiveness
+    // door -- silently WIDENING the subset (the oracle refuses `second`
+    // too; novac's old behaviour let it through with rc=0 and read
+    // uninitialised storage, the exact K-C class `@report_if_not_exhaustive`'s
+    // own header warns about). Two non-exhaustive matches, in two
+    // different functions, must both be named.
+    ro src = "module m\n\ntype St enum A | B\n\nfn first(s St) -> int {\n    match s {\n        A => 1\n    }\n}\n\nfn second(s St) -> int {\n    match s {\n        A => 1\n    }\n}\n"
+    assert(diagnose(src) == 2, "each function's own non-exhaustive match must be named, not just the first")
+    nested_coverage_controls()
+    guarded_coverage_control()
+    alternative_and_array_controls()
+}

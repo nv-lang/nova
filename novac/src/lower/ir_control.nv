@@ -167,7 +167,7 @@ export fn FnBuilder mut @end_arm(c SwitchCtx) -> () {
 
 /// Closes a `match`: the header is sealed with the `Switch` over the arms
 /// collected, and what is placed next belongs to the join.
-export fn FnBuilder mut @end_switch(c SwitchCtx) -> () {
+export fn FnBuilder mut @end_switch(c SwitchCtx, exhaustive bool) -> () {
     if @arm_start.len() == 0 {
         ice_at("novac/src/lower/ir_control.nv:172", "lower: end_switch without an open match")
     }
@@ -187,7 +187,7 @@ export fn FnBuilder mut @end_switch(c SwitchCtx) -> () {
     while @open_arms.len() > start {
         ro _ = @open_arms.pop()
     }
-    @seal(c.head, Terminator.Switch(SwitchTerm { scrutinee: c.scr, arms, join: c.join,
+    @seal(c.head, Terminator.Switch(SwitchTerm { scrutinee: c.scr, arms, exhaustive, join: c.join,
                                                  uniq: c.uniq }))
     @cur_id = c.join
 }

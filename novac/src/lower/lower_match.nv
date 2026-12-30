@@ -96,7 +96,7 @@ fn Lowerer mut @lower_match(m Node, dest Local) -> () {
         if a.kind_of() != NodeKind.MatchArm { continue }
         @lower_arm(a, scr_t, ls, c, dest)
     }
-    @ir.end_switch(c)
+    @ir.end_switch(c, @out.match_is_exhaustive(m.id_of()))
 }
 
 /// The guard of an arm, if the source wrote one -- found by walking the arm's

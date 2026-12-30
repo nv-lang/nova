@@ -388,9 +388,30 @@ fn Emitter mut @print_block_stmts(f Fn, b BlockId, mut printed []bool) -> () {
         @print_stmt(s)
     }
 }
-/// Prints a switch terminator as the C `switch` with its arms.
+/// Follow the continuation of each structured statement. A return or raise
+/// on that path is enough to prove the arm cannot leave by the switch join.
+fn arm_returns(f Fn, first BlockId, join BlockId) -> bool {
+    mut at = first
+    // Also bounds a malformed back edge. A loop's exit is its continuation.
+    for _ in 0..f.blocks.len() {
+        if at == join { return false }
+        ro i = raw_block(at)
+        if i < 0 || i >= f.blocks.len() { return false }
+        match f.blocks[i].term {
+            Return | Raise(_) => { return true }
+            Goto(next) => { at = next }
+            If(t) => { at = t.join }
+            Loop(t) => { at = t.exit }
+            Switch(t) => { at = t.join }
+            Break | Continue | Unreached => { return false }
+        }
+    }
+    false
+}
+
+/// Prints a switch terminator as a chain of first-match arm tests.
 fn Emitter mut @print_switch(f Fn, t SwitchTerm, mut printed []bool) -> () {
-    ro sd = @lo.ir.decl_of(t.scrutinee)
+    mut returns = t.exhaustive
     @body.append("    int _novac_matched_t${t.uniq} = 0;\n")
     for a in t.arms {
         // THE LOCAL, NOT ITS TYPE (M2c): the door asks the record itself, for both the name
@@ -420,6 +441,7 @@ fn Emitter mut @print_switch(f Fn, t SwitchTerm, mut printed []bool) -> () {
         // walk below descends `checks` (+1 for a guard) such `If`s -- statements, head,
         // then-branch -- and the flag goes into the innermost then-branch, the only place
         // where the whole pattern AND the guard have held.
+        returns = returns && a.heads.len() == 0 && arm_returns(f, a.body, t.join)
         if a.heads.len() == 0 {
             @print_chain(f, a.body, t.join, false, printed)
             @body.append("    _novac_matched_t${t.uniq} = 1;\n")
@@ -427,6 +449,13 @@ fn Emitter mut @print_switch(f Fn, t SwitchTerm, mut printed []bool) -> () {
             @print_tested_arm(f, a.body, a.heads, t.uniq, printed)
         }
         @body.append("    }\n")
+    }
+    if returns {
+        // Every source value selects a returning arm. An invalid runtime
+        // tag must still fail explicitly if no arm accepts it.
+        @body.append("    abort();\n")
+    } else {
+        // A successful arm can continue at the join.
     }
 }
 /// An arm whose body runs inside nested `If`s -- the nested tests and the guard,

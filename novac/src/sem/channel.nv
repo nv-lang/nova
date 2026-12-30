@@ -279,6 +279,7 @@ export type CheckOut {
     binding_defs []BindingDef /// source binding metadata, indexed by stable binding identity
     binding_aliases []BindingAlias /// (function owner, scope row) -> stable binding identity
     inferred []SafetyContract /// checked summaries for callable exports
+    exhaustive_matches []bool /// NodeId -> checked exhaustive match.
     field_calls []TyId /// field call signatures requiring a single-evaluation C helper
     field_bans []SafetyMarks /// resolved field access by NodeId
     binding_at []int /// read NodeId -> binding identity, -1 when no source binding is read
@@ -328,6 +329,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
     mut res = []Resolution.new()
     mut implicit = []Resolution.new()
     mut cap_at = []int.new()
+    mut exhaustive_matches = []bool.new()
     mut field_bans = []SafetyMarks.new()
     mut binding_at = []int.new()
     mut binding_site_index = []int.new()
@@ -340,6 +342,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
         res.push(Resolution.Unresolved)
         implicit.push(Resolution.Unresolved)
         cap_at.push(0 - 1)
+        exhaustive_matches.push(false)
         field_bans.push(no_marks())
         binding_at.push(0 - 1)
         binding_site_index.push(0 - 1)
@@ -354,7 +357,7 @@ export fn CheckOut.new(node_count int) -> CheckOut {
                arg_slots: []SlotBind.new(), contract_notes: []ContractNote.new(), mv_order: []int.new(),
                captures: []CaptureRow.new(), cap_at, coerce_at, cleanups: []CleanupRow.new(), cleanup_at, gone_at,
                binding_defs: []BindingDef.new(), binding_aliases: []BindingAlias.new(), binding_at,
-               field_bans, field_calls: []TyId.new(), inferred: []SafetyContract.new(),
+               exhaustive_matches, field_bans, field_calls: []TyId.new(), inferred: []SafetyContract.new(),
                capture_binding_ids: []int.new(),
                binding_names: NameTable.new(NamespaceId.NsLocals), binding_name_cnt: 0,
                binding_name_texts: []str.new(),
