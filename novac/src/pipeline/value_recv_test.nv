@@ -19,7 +19,7 @@ module novac.pipeline
 
 import ../parse.{parse}
 import ../emit_c.{shell_surface}
-import ../sem.{InteropTable, ParamMode, FnRow, value_recv_by_pointer, recv_by_pointer_of, ty_of_decl}
+import ../sem.{c_type, InteropTable, ParamMode, FnRow, value_recv_by_pointer, recv_by_pointer_of, ty_of_decl}
 import ../types.{TyId, no_ty}
 
 /// A handed module with small `value` records -- eight bytes each, below the
@@ -141,4 +141,57 @@ test "linked shell receiver ABI is read from the actual prototype" {
     assert(!recv_by_pointer_of(ctx, row, pl, ParamMode.ModeRo))
     ctx.interop.add_receiver_abi("Nova_Pl_method_get", true)
     assert(recv_by_pointer_of(ctx, row, pl, ParamMode.ModeRo))
+}
+
+test "D326 mut value parameters write through the caller's place (hunt H4)" {
+    ro std = std_decls()
+    ro prog = "type Pt value { n int }\n\
+fn bump(mut p Pt) -> () {\n\
+ p.n = p.n + 1\n\
+}\n\
+fn main() {\n\
+ mut a = Pt { n: 1 }\n\
+ bump(a)\n\
+ println(a.n)\n\
+}"
+    ro (d, c) = compile_to_c(prog, std)
+    assert(d.len() == 0)
+    ro ctx = context(parse(tokens_of(prog)), parse_decls(std), InteropTable.new())
+    ro pt = c_type(ctx, ty_named(ctx, "Pt"))
+    assert(c.contains("${pt}* p)"), c)
+    assert(c.contains("((*p).n) ="), c)
+    assert(c.contains("__m_Pt__to_nova_unit((&(a)))"), c)
+
+    // The same root and its field overlap even when one slot is read-only.
+    ro (overlap, _) = compile_to_c("type Pt value { n int }\n\
+fn assign(mut p Pt, n int) -> () { p.n = n }\n\
+fn main() {\n\
+ mut a = Pt { n: 1 }\n\
+ assign(a, a.n)\n\
+}", std)
+    assert(overlap.len() == 1)
+    assert(overlap[0].message.contains("E_REF_ALIAS_OVERLAP"))
+
+    // The heap record keeps the pointer path: the same program without
+    // `value` is the control the hunt shipped (ctl_gcrec_mut_param).
+    ro (d2, _) = compile_to_c("type Pt { n int }\n\
+fn bump(mut p Pt) -> () {\n\
+ p.n = p.n + 1\n\
+}\n\
+fn main() {\n\
+ mut a = Pt { n: 1 }\n\
+ bump(a)\n\
+ println(a.n)\n\
+}", std)
+    assert(d2.len() == 0)
+
+    // `ro` reads the copy legally -- refusing it would shrink the subset
+    // around no defect.
+    ro (d3, _) = compile_to_c("type Pt value { n int }\n\
+fn peek(p Pt) -> int => p.n\n\
+fn main() {\n\
+ mut a = Pt { n: 1 }\n\
+ println(peek(a))\n\
+}", std)
+    assert(d3.len() == 0)
 }
