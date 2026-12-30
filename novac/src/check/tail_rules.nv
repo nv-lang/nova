@@ -22,11 +22,10 @@ module novac.check
 
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind, NodeId, no_node}
-import ../sem.{is_never_ty}
 import ../sem.{branch_children, leaf_kind, ret_is_unit, is_value_tail_kind, expr_leaf_name}
 import ../sem.{returns_receiver, is_never_ty}
 import ../types.{TyId, no_ty, is_ty}
-import ../sem.{iflet_body_at, iflet_else_at, loop_ctl_is_break}
+import ../sem.{iflet_body_at, iflet_else_at, loop_ctl_is_break, arm_body_at}
 import ../sem.{call_callee_text}
 import ../builtins.{is_true_literal, is_print_fn}
 
@@ -45,7 +44,15 @@ fn Checker @stmt_terminates(st Node, checked bool = false) -> bool {
     ro k = st.kind_of()
     // `break`/`continue` leave the block too (274.7 B10): control never reaches the
     // next statement -- where it goes is the LOOP's question, asked below.
-    if k == NodeKind.ThrowStmt || k == NodeKind.RetStmt || k == NodeKind.LoopCtl { return true }
+    if k == NodeKind.ThrowStmt || k == NodeKind.InterruptStmt ||
+        k == NodeKind.RetStmt || k == NodeKind.LoopCtl { return true }
+    if checked && k == NodeKind.Block { return @block_terminates(st, checked: true) }
+    if checked && k == NodeKind.MatchExpr { return @match_terminates(st) }
+    // A call's type may live on its resolved callee rather than on the node.
+    // The with statement's channel entry describes its interrupt, not its result.
+    if checked && (k == NodeKind.Call || k == NodeKind.MethodCall) && !tail_is_stmt_only(st) {
+        return is_never_ty(@ctx.tys, @tail_type_of(st, TypeRead.Tail))
+    }
     // AN INFINITE `while true { ... }` NEVER FALLS THROUGH (hunt novac/
     // check x K6, registry #1253): the terminator was enumerated by FORM
     // (`RetStmt`/`IfLet`/`IfStmt`) rather than by the PROPERTY "control
@@ -58,6 +65,10 @@ fn Checker @stmt_terminates(st Node, checked bool = false) -> bool {
     // non-literal condition (`while n > 0 { ... }`) is NOT covered: the
     // loop can exit through the condition falling false, which is
     // exactly the fall-through an `if` without `else` already refuses.
+    if checked && k == NodeKind.LoopStmt {
+        ro children = branch_children(st)
+        return children.len() > 1 && !breaks_out(children[1])
+    }
     if k == NodeKind.WhileStmt {
         ro wk = branch_children(st)
         if wk.len() < 2 { return false }
@@ -115,6 +126,25 @@ fn Checker @block_terminates(b Node, checked bool = false) -> bool {
     false
 }
 
+/// All arms of an already checked, exhaustive statement match must exit.
+fn Checker @match_terminates(st Node) -> bool {
+    mut found = false
+    for arm in branch_children(st) {
+        if arm.kind_of() != NodeKind.MatchArm { continue }
+        ro kids = branch_children(arm)
+        ro at = arm_body_at(kids) ?? -1
+        if at < 0 || !@body_terminates(kids[at]) { return false }
+        found = true
+    }
+    found
+}
+
+/// A single arm and a brace-delimited arm share the termination rule.
+fn Checker @body_terminates(body Node) -> bool {
+    if body.kind_of() == NodeKind.Block { return @block_terminates(body, checked: true) }
+    @stmt_terminates(body, checked: true)
+}
+
 /// Whether `n` holds a `break` aimed at the loop AROUND it (274.7 B10): nested loops
 /// take their own `break`s, and a handler op's or closure-light's body is another
 /// function (D22: a `break` inside a closure aims at a loop inside it, not this one).
@@ -123,7 +153,7 @@ fn breaks_out(n Node) -> bool {
         Leaf(_) => false
         Branch { kind, children, .. } => {
             if kind == NodeKind.LoopCtl { return loop_ctl_is_break(n) }
-            if kind == NodeKind.ForStmt || kind == NodeKind.WhileStmt ||
+            if kind == NodeKind.ForStmt || kind == NodeKind.WhileStmt || kind == NodeKind.LoopStmt ||
                 kind == NodeKind.HandlerOp || kind == NodeKind.ClosureLit {
                 return false
             }

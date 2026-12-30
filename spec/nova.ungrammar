@@ -222,6 +222,10 @@ ForStmt =
 ThrowStmt =
   'throw' Lit?
 
+// D61: an explicit exit from a handler body.
+InterruptStmt =
+  'interrupt' Expr
+
 // D432, #672: a standalone statement in a consuming method of the type's module.
 // Ownership and field obligations are checked separately from the token shape.
 ConsumeReceiver =
@@ -323,7 +327,7 @@ MatchExpr =
   'match' scrutinee:Expr '{' MatchArm* '}'
 
 MatchArm =
-  Pattern Guard? '=>' (Block | Expr) ','?
+  Pattern Guard? '=>' (Block | Expr | InterruptStmt) ','?
 
 Pattern =
   ( 'int'
@@ -420,7 +424,7 @@ Unsafe =
 ClosureLit =
   ( '|' ('ident' | '_')* '|'
   | '||'
-  ) (Block | Expr)
+  ) (Block | Expr | InterruptStmt)
 
 // A HANDLER LITERAL (D61), измерен на оракуле 2026-09-22: `effect Fs {
 // read(p str) -> []u8 => []u8.new() }`. Контекстное `effect` + имя + `{`
@@ -439,7 +443,7 @@ HandlerLit =
 // этой волной не читается. Отсутствующий RetType — ВИДИМО: чекер называет
 // его сам (E_INCOMPLETE_HANDLER_OP_DECL), а не угадывает тип.
 HandlerOp =
-  'ident' '(' Param* ')' RetType? ('=>' (Expr | Block) | Block)
+  'ident' '(' Param* ')' RetType? ('=>' (Expr | Block | InterruptStmt) | Block)
 
 //==========================================================================
 // Узлы ошибок -- часть формы, а не её отсутствие

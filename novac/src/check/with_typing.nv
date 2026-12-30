@@ -335,6 +335,8 @@ fn Checker mut @type_spawn_body(skids []Node, st Node, sbody Node) -> () {
     ro saved_split = @sup_split_depth
     @sup_split_depth = 0
     ro saved_depth = @sup_depth
+    ro saved_irt = @handler_irt
+    @handler_irt = no_ty()
     @sup_depth = if orphan { 0 } else { saved_depth }
     if parallel_child(st) {
         @type_iteration(st, sbody)
@@ -342,6 +344,7 @@ fn Checker mut @type_spawn_body(skids []Node, st Node, sbody Node) -> () {
         @type_block(sbody)
     }
     @sup_depth = saved_depth
+    @handler_irt = saved_irt
     @sup_split_depth = saved_split
     @scope.fail_base = saved_fail
     ro _ = @cap_marks.pop()

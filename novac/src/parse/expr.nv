@@ -23,6 +23,7 @@ const MAX_NESTING_DEPTH = 512
 
 import ../lex.{Token, TokenKind, brace_delta, paren_delta}
 import ../tree.{Node, NodeKind, BinOp, is_binop, bin_op_of, is_unop}
+import ../builtins.{INTERRUPT_WORD}
 import ../builtins.{EFFECT_MARKER, PARALLEL_WORD, SUPERVISED_WORD}
 
 
@@ -409,7 +410,7 @@ fn Cursor mut @match_expr() -> Node {
             // `None => continue` (274.7 wave B10): a statement as the arm body,
             // through the one statement door, exactly as `return` below.
             ak.push(@stmt())
-        } else if @peek() == TokenKind.KwReturn {
+        } else if @peek() == TokenKind.KwReturn || @peek_ident(INTERRUPT_WORD) {
             // A BARE `return` AS THE ARM BODY: `None => return no_ty()`.
             // An arm body is an expression here, and `return` is a
             // STATEMENT -- so the expression door met a keyword it does not

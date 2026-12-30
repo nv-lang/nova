@@ -37,14 +37,14 @@ import ../tree.{Node, NodeKind}
 import ../diag.{ice_at}
 import ../sem.{branch_children, leaf_text, vec_op_c}
 // The walk prints a unit return from the type of the return place (2026-09-09).
-import ../sem.{is_unit_ty}
+import ../sem.{is_unit_ty, handled_effect_name, is_never_ty}
 import ../types.{is_ty}
 import ../lower.{WithScope}
 import ../lower.{IfCtx, LoopHead, Cond, Fn, Stmt, BlockId, SwitchTerm, no_block, raw_block}
 import ../lower.{HandlerSwap, CleanupCall, raw_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
-import ../sem.{c_type, effect_slot_c, is_any_ty}
+import ../sem.{c_type, effect_slot_c, is_any_ty, effect_vtable_c, effect_op_dispatcher_c}
 import ../sem.{c_ident, c_name_of_program_type}
 import ../builtins.{VEC_LEN_METHOD, RECV_C_NAME, SCOPE_OUTCOME_TYPE, SCOPE_OUTCOME_SUCCESS}
 import ../builtins.{SCOPE_OUTCOME_FAILURE, TypeKind}
@@ -605,8 +605,30 @@ fn Emitter mut @emit_set_handler(s HandlerSwap) -> () {
     ro h = @lo.ir.decl_of(s.handler)
     ro slot = effect_slot_c(s.eff)
     @body.append("    ${c_type(@ctx, p.ty)} ${p.name} = ${slot};\n")
-    @body.append("    ${slot} = ${h.name};\n")
-    @emit_handler_owner(s)
+    ro interrupts = handled_effect_name(@ctx, h.ty) != "" && !is_never_ty(@ctx.tys, @ctx.tys.arg(h.ty, 1))
+    if interrupts && @uses_local_dispatch(s.eff) {
+        // An installation owns its frame even when the same value is installed again.
+        @body.append("    ${effect_vtable_c(s.eff)} ${h.name}_installed = *${h.name};\n")
+        @body.append("    ${h.name}_installed._novac_owner_iframe = _nova_interrupt_top;\n")
+        @body.append("    ${slot} = &${h.name}_installed;\n")
+    } else {
+        @body.append("    ${slot} = ${h.name};\n")
+        @emit_handler_owner(s)
+    }
+}
+
+/// The local dispatcher has Carina's own owner slot; handed vtables keep their ABI.
+fn Emitter @uses_local_dispatch(eff str) -> bool {
+    if eff == FAIL_EFFECT { return false }
+    ro schema = @ctx.effects.def_of(eff)
+    match schema {
+        Some(row) => {
+            if row.op_cnt == 0 { return false }
+            ro op = @ctx.effects.ops[row.op_off]
+            !@ctx.interop.carries(effect_op_dispatcher_c(eff, op.name))
+        }
+        None => false
+    }
 }
 
 /// `slot = prev` -- a `with` exit.

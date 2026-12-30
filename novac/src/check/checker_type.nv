@@ -100,6 +100,7 @@ type Checker {
     /// return door at every tail and every `return`. One slot, like
     /// `tail_value_body`, for the same reason: there are no nested fns.
     ret_expect TyId
+    handler_irt TyId /// no type outside handler bodies; never until an interrupt type is checked
     /// The type the value being typed RIGHT NOW is expected to have, or
     /// `no_ty()`: set by the return door around a tail or `return` operand
     /// (to `ret_expect`), cleared by a call around its arguments. Read by the

@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none — D61 defines handler exits and never operations.
+// Role: type interruption operands and prohibit normal handler completion.
+// Used by: handler.nv and typing_stmt.nv.
+// Guarded by: check-novac-branch-complete.py and the handler conformance probes.
+module novac.check
+
+import ../tree.{Node, NodeKind, no_node}
+import ../sem.{branch_children, is_never_ty}
+import ../types.{TyId, is_ty}
+
+const NEVER_HANDLER_RETURN_MSG = "a handler for an operation returning never cannot complete normally (D61)"
+
+/// Type an explicit interruption in Carina's statement with form.
+fn Checker mut @type_interrupt(st Node) -> () {
+    ro kids = branch_children(st)
+    if !is_ty(@handler_irt) {
+        @reject_first_leaf_of(kids, "interrupt is only valid inside a handler")
+        return
+    }
+    ro payload = kids[1]
+    ro mark = @out.len()
+    ro saved = @ret_expect
+    @ret_expect = @ctx.prims.unit_id
+    @type_tail_value(payload)
+    if @out.len() == mark {
+        @judge_return(payload, @tail_type_of(payload, TypeRead.Tail))
+    } else {
+        // The payload already has a diagnostic.
+    }
+    @ret_expect = saved
+    // SILENT-OK: the operand already has its diagnostic.
+    if @out.len() != mark { return }
+    @handler_irt = @ctx.prims.unit_id
+    @record(st, @handler_irt)
+}
+
+/// Check one handler operation with its schema result and interrupt context
+/// already installed. An arrow never body may diverge directly.
+fn Checker mut @type_handler_body(body Node, ret TyId, unit_statement bool) -> () {
+    ro never = is_never_ty(@ctx.tys, ret)
+    ro mark = @out.len()
+    if body.kind_of() == NodeKind.Block {
+        @tail_value_body = if @ret_unit || never { no_node() } else { body.id_of() }
+        @type_block(body)
+        if never && @out.len() == mark && !@block_terminates(body, checked: true) {
+            @reject_first_leaf_of([]Node.of(body), NEVER_HANDLER_RETURN_MSG)
+        } else {
+            // The body exits on every path, or a more specific diagnostic owns it.
+        }
+        return
+    }
+    if body.kind_of() == NodeKind.InterruptStmt {
+        @type_interrupt(body)
+        // SILENT-OK: the interrupt door recorded or rejected its operand.
+        return
+    }
+    @type_tail_value(body)
+    // SILENT-OK: the operand already has its diagnostic.
+    if @out.len() != mark { return }
+    ro ty = @tail_type_of(body, TypeRead.Tail)
+    if never {
+        // SILENT-OK: the expression cannot complete normally.
+        if is_never_ty(@ctx.tys, ty) { return }
+        @reject_first_leaf_of([]Node.of(body), NEVER_HANDLER_RETURN_MSG)
+        return
+    }
+    // SILENT-OK: the ordinary unit lambda evaluates the expression for effect.
+    if unit_statement { return }
+    @judge_return(body, ty)
+}

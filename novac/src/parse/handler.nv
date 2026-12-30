@@ -30,6 +30,7 @@
 module novac.parse
 
 import ../lex.{TokenKind}
+import ../builtins.{INTERRUPT_WORD}
 import ../tree.{Node, NodeKind}
 
 /// A HANDLER LITERAL, one node keeping every token (the reserialize
@@ -125,6 +126,8 @@ fn Cursor mut @handler_op() -> Node {
         @no_ctor = false
         if @peek() == TokenKind.LBrace {
             kids.push(@block())
+        } else if @peek_ident(INTERRUPT_WORD) {
+            kids.push(@interrupt_stmt())
         } else {
             kids.push(@expr())
         }

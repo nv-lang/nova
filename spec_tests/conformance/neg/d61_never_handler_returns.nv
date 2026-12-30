@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR
+module neg.d61_never_handler_returns
+
+type ErrorD61 value { code int }
+type StopD61 effect { fn stop(code int) -> never }
+type ReadD61 effect { fn read() -> int }
+
+fn empty() -> () {
+    with Fail[ErrorD61] = |_e| {} {
+        throw ErrorD61 { code: 1 }
+    }
+}
+
+fn last_expression() -> () {
+    with Fail[ErrorD61] = |_e| { 42 } {
+        throw ErrorD61 { code: 1 }
+    }
+}
+
+fn expression_body() -> () {
+    with Fail[ErrorD61] = |_e| 42 {
+        throw ErrorD61 { code: 1 }
+    }
+}
+
+fn returns() -> () {
+    with Fail[ErrorD61] = |_e| { return 42 } {
+        throw ErrorD61 { code: 1 }
+    }
+}
+
+fn incomplete_branch() -> () {
+    with Fail[ErrorD61] = |e| {
+        if e.code == 1 { interrupt () }
+    } {
+        throw ErrorD61 { code: 2 }
+    }
+}
+
+fn incomplete_match() -> () {
+    with Fail[ErrorD61] = |e| {
+        match e.code {
+            1 => interrupt ()
+            _ => { println("normal completion") }
+        }
+    } {
+        throw ErrorD61 { code: 2 }
+    }
+}
+
+fn local_lambda() -> () {
+    with StopD61 = |_code| {} {
+        StopD61.stop(1)
+    }
+}
+
+fn local_literal() -> () {
+    with StopD61 = effect StopD61 {
+        stop(_code int) -> never {}
+    } {
+        StopD61.stop(1)
+    }
+}
+
+fn nested_scope_can_finish() -> () {
+    with StopD61 = |_code| {
+        with ReadD61 = || 8 {
+            assert(ReadD61.read() == 8)
+        }
+    } {
+        StopD61.stop(1)
+    }
+}

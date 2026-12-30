@@ -604,6 +604,7 @@ fn Checker @native_effect(name str) -> bool {
             if !is_ty(ty) || !is_int_prim(@ctx.tys, ty) { return false }
         }
         if op.ret_id != @ctx.prims.unit_id && op.ret_id != @ctx.prims.bool_id &&
+            op.ret_id != @ctx.prims.never_id &&
             !is_int_prim(@ctx.tys, op.ret_id) { return false }
         if op.name == "ctx" || c_ident(op.name) != op.name { return false }
         if @ctx.interop.carries(effect_op_dispatcher_c(name, op.name)) { return false }

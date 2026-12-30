@@ -130,6 +130,8 @@ fn Checker mut @type_closure_core(e Node, cps []TyId, ret_expect TyId, infer boo
         }
     }
     ro saved_ret = @ret_expect
+    ro saved_irt = @handler_irt
+    @handler_irt = no_ty()
     ro saved_tail = @tail_value_body
     ro saved_unit = @ret_unit
     ro saved_ro = @ret_ro
@@ -209,6 +211,7 @@ fn Checker mut @type_closure_core(e Node, cps []TyId, ret_expect TyId, infer boo
         }
     }
     @ret_expect = saved_ret
+    @handler_irt = saved_irt
     @tail_value_body = saved_tail
     @ret_unit = saved_unit
     @ret_ro = saved_ro

@@ -35,7 +35,7 @@ test "handler-lambda: the body is typed against the ONE operation, E fixed by th
     // body reads a FIELD of `e` -- a read that exists only when the
     // parameter was replaced by MyErr (`@type_field` refuses an unresolved receiver).
     ro (d, _) = compile_to_c_with(
-        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
+        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg)\n  interrupt () } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
         parse_decls(fail_decl()), interop_surface())
     assert(d.len() == 0, messages(d))
 }
@@ -51,7 +51,7 @@ test "handler-lambda: the value is the effect's TABLE with one synthesized op (E
     // own (`(void*, E*) -> never`) reached that slot with the message where
     // the payload was asked for, and the body read a stranger's bytes.
     ro (d, c) = compile_to_c_with(
-        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
+        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg)\n  interrupt () } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
         parse_decls(fail_decl()), interop_surface())
     assert(d.len() == 0, messages(d))
     assert(c.contains("${effect_vtable_c("Fail")}*"), c)
@@ -79,7 +79,7 @@ test "with Fail: the C holds the fail frame, the owner links and BOTH exits of t
     // handler (`prev`), and the body stands under both setjmps -- the fail
     // frame's outermost.
     ro (d, c) = compile_to_c_with(
-        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
+        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg)\n  interrupt () } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
         parse_decls(fail_decl()), interop_surface())
     assert(d.len() == 0, messages(d))
     ro pushed = at(c, "nova_fail_push(&_novac_wff0);")
@@ -124,7 +124,7 @@ test "with Fail: the frames are declared BEFORE the handlers that name them (reg
     // frame is not a C program. No error can slip between the two: nothing
     // is called there.
     ro (d, c) = compile_to_c_with(
-        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
+        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg)\n  interrupt () } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
         parse_decls(fail_decl()), interop_surface())
     assert(d.len() == 0, messages(d))
     ro fail_decl_at = at(c, "NovaFailFrame _novac_wff0;")

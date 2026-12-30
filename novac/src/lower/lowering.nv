@@ -385,6 +385,12 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
     } else if k == NodeKind.ConsumeReceiver {
         // The ownership transition has no runtime operation (D432).
         return
+    } else if k == NodeKind.InterruptStmt {
+        @ir.eval(branch_children(st)[1])
+        @lower_cleanups(st.id_of(), ExitOutcome.NormalExit)
+        @ir.leave_all_scopes()
+        ro next = @ir.reserve()
+        @ir.close(Terminator.InterruptUnit, next)
     } else if k == NodeKind.ThrowStmt {
         ro payload = branch_children(st)[1]
         ro value = @ir.temp(@out.type_of(payload.id_of()))
@@ -486,7 +492,7 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
         // subset".
         @lower_block_stmts_fn(st, false)
     } else {
-        ice_at("novac/src/lower/lowering.nv:489", "emit: statement kind outside the subset")
+        ice_at("novac/src/lower/lowering.nv:495", "emit: statement kind outside the subset")
     }
 }
 
@@ -635,7 +641,7 @@ fn Lowerer mut @lower_else_tail(c IfCtx, tail Node) -> () {
         // the IR already had that block -- the outer else.
         @lower_if_let(tail, Some(c))
     } else {
-        ice_at("novac/src/lower/lowering.nv:638", "emit: the else branch is neither a block nor a chained if / if-let")
+        ice_at("novac/src/lower/lowering.nv:644", "emit: the else branch is neither a block nor a chained if / if-let")
     }
 }
 
