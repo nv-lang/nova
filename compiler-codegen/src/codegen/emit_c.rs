@@ -22,6 +22,7 @@ mod detach_eager; // №2058: a detach-captured mut local boxed at its declarati
 // child module (same ratchet rule; see its doc). Field + two consult sites stay.
 mod variant_ctor_channel;
 mod proven_const;
+mod condition;
 mod variant_ctor_disarm; // #666, see its doc
 mod literal_contains;
 mod sum_placement;
@@ -12112,6 +12113,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             "int8_t" | "int16_t" | "int32_t" => {
                 format!("(({}){})", ty_c, n as i32)
             }
+            _ if n == i64::MIN => format!("(({})INT64_MIN)", ty_c),
             // nova_int (= int64_t), int64_t — default LL-suffix.
             _ => format!("(({}){}LL)", ty_c, n),
         }
@@ -12266,7 +12268,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     pub(super) fn emit_const_expr(&mut self, expr: &Expr) -> Result<String, String> {
         match &expr.kind {
-            ExprKind::IntLit(n) => Ok(format!("((nova_int){}LL)", n)),
+            ExprKind::IntLit(n) => Ok(Self::emit_typed_int_literal(*n, "nova_int")),
             ExprKind::CharLit(cp) => Ok(format!("((nova_int){}LL)", cp)),
             ExprKind::BoolLit(b) => Ok(if *b { "1".into() } else { "0".into() }),
             ExprKind::StrLit(s) => {
@@ -38149,10 +38151,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // context-typed literal does not collapse to `nova_int` (named-priority:
             // uint≠int, u8≠i16). `channel_int_c_type` returns `None` for un-annotated /
             // `nova_int`-seeded literals → byte-identical legacy `((nova_int)NLL)`.
-            ExprKind::IntLit(n) => Ok(self
-                .channel_int_c_type(expr.id)
-                .map(|ty_c| Self::emit_typed_int_literal(*n, &ty_c))
-                .unwrap_or_else(|| format!("((nova_int){}LL)", n))),
+            ExprKind::IntLit(n) => {
+                let ty_c = self.channel_int_c_type(expr.id);
+                Ok(Self::emit_typed_int_literal(*n, ty_c.as_deref().unwrap_or("nova_int")))
+            }
             // Plan 70.3/152.8: char literal cast к distinct `nova_char` typedef (uint32_t).
             ExprKind::CharLit(cp) => Ok(format!("((nova_char){}U)", cp)),
             ExprKind::FloatLit(f) => {
@@ -42305,7 +42307,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 //   if (pattern_cond) { bind_vars; if (guard) { then_body; goto _done_LABEL; } }
                 //   else_body;  _done_LABEL:;
                 let cond = self.pattern_cond(pattern, &scr_tmp)?;
-                self.line(&format!("if ({}) {{", cond));
+                self.line(&format!("if {} {{", condition::condition(&cond)));
                 self.indent += 1;
                 // Bind pattern vars BEFORE inferring the guard type so member accesses resolve.
                 self.pattern_bind_typed(pattern, &scr_tmp, None)?;
@@ -42314,7 +42316,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     let guard_ty = self.infer_expr_c_type(guard_expr);
                     self.check_bool_condition_at(&guard_ty, "if-let guard", guard_expr.span)?;
                     let guard_c = self.emit_expr(guard_expr)?;
-                    self.line(&format!("if ({}) {{", guard_c));
+                    self.line(&format!("if {} {{", condition::condition(&guard_c)));
                     self.indent += 1;
                     self.emit_block_into(&result_tmp, &result_ty, then)?;
                     self.line(&format!("goto {};", done_label));
@@ -51653,7 +51655,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let tmp = self.fresh_tmp_named("if");
         self.line(&format!("{} {};", if_ty, tmp));
         self.var_types.insert(tmp.clone(), if_ty.clone());
-        self.line(&format!("if ({}) {{", cond_val));
+        self.line(&format!("if {} {{", condition::condition(&cond_val)));
         self.indent += 1;
         let narrow_saved: Option<(String, Option<String>)> =
             if let Some((name, tc)) = &narrow {
@@ -54090,7 +54092,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
             if let Some(g) = &arm.guard {
                 let gv = self.emit_expr(g)?;
-                self.line(&format!("if ({}) {{", gv));
+                self.line(&format!("if {} {{", condition::condition(&gv)));
                 self.indent += 1;
                 self.emit_match_arm_body(&arm.body, &result_tmp)?;
                 self.line(&format!("{} = 1;", matched_tmp));
@@ -54538,13 +54540,13 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             /* A `None` arm owes no value: a close with the
                              * guard true is the arm firing, as in any
                              * other select. */
-                            self.line(&format!("if ({}) {{ {} = 1; break; }}", gv, done));
+                            self.line(&format!("if {} {{ {} = 1; break; }}", condition::condition(&gv), done));
                         }
                         /* D94 rule 7: nothing can ever unblock this arm. */
                         self.line("NOVA_THROW(\"select: all channels closed\");");
                         self.indent -= 1;
                         self.line("}");
-                        self.line(&format!("if ({}) {{ break; }}", gv));
+                        self.line(&format!("if {} {{ break; }}", condition::condition(&gv)));
                         self.indent -= 1;
                         self.line("}");
                         self.line(&format!("if (!{}) {{", done));
@@ -54645,10 +54647,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.line("NOVA_THROW(\"select: all channels closed\");");
                         self.indent -= 1;
                         self.line("}");
-                        self.line(&format!("if ({}) {{ break; }}", gv));
+                        self.line(&format!("if {} {{ break; }}", condition::condition(&gv)));
                         self.indent -= 1;
                         self.line("}");
-                        self.line(&format!("if ({}) {{", gv));
+                        self.line(&format!("if {} {{", condition::condition(&gv)));
                         self.indent += 1;
                         let v = self.emit_expr(value)?;
                         self.line(&format!("{} = nova_chan_writer_send({}, {});", sent, ch_tmp, v));
@@ -57909,7 +57911,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                             if sub != "true" { conds.push(sub); }
                         }
                     }
-                    Ok(format!("({})", conds.join(" && ")))
+                    if conds.len() == 1 {
+                        Ok(conds.remove(0))
+                    } else {
+                        Ok(format!("({})", conds.join(" && ")))
+                    }
                 } else {
                     Ok("true".into())
                 }
@@ -71441,5 +71447,30 @@ mod spawn_entry_regression {
             let enqueue = c.find(", _nova_spawn_0,").expect("enqueue the callback's child");
             assert!(c.find(decl).unwrap() < enqueue);
         });
+    }
+}
+
+#[cfg(test)]
+mod oracle_condition_regression {
+    use super::CEmitter;
+
+    fn emit(source: &str) -> String {
+        crate::testing::on_compiler_stack(|| {
+            let module = crate::parser::parse(source).expect("parse the emission control");
+            CEmitter::new().emit_module(&module).expect("emit C").0
+        })
+    }
+
+    #[test]
+    fn equality_uses_the_c_condition_delimiters() {
+        let c = emit("fn main() {\n ro x = 1\n if x == 0 { }\n}\n");
+        assert!(c.contains("if (x == ((nova_int)0LL)) {"));
+    }
+
+    #[test]
+    fn signed_minimum_is_emitted_as_a_signed_constant() {
+        let c = emit("fn main() {\n ro x = 0x8000000000000000\n}\n");
+        assert!(c.contains("((nova_int)INT64_MIN)"));
+        assert!(!c.contains("-9223372036854775808LL"));
     }
 }
