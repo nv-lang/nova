@@ -1012,12 +1012,28 @@ impl<'a> TypeCheckCtx<'a> {
 
 
 
+    /// Retain the checked IRT alongside the literal's effect identity.
+    fn publish_handler_irt(&self, handler: &Expr, irt: &TypeRef, gs: &GenericScope) {
+        let irt = Self::mark_type_params(
+            ResolvedType::from_type_ref(&self.spell_through_aliases(irt)), gs);
+        if absorbs(&irt) {
+            return;
+        }
+        if let Some(ResolvedType::Named { args, .. }) =
+            self.resolved_types_buf.borrow_mut().get_mut(&handler.id)
+        {
+            args.truncate(1);
+            args.push(irt);
+        }
+    }
+
     /// A handler literal in the return position of a factory: the declared
     /// `Effect[E]` / `Effect[E, IRT]` must cover what the literal interrupts with.
     pub(super) fn check_handler_factory(
         &self,
         value: &Expr,
         ret: &TypeRef,
+        gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
@@ -1046,6 +1062,7 @@ impl<'a> TypeCheckCtx<'a> {
         // The factory names the interrupt type: every `with` over this handler yields it.
         let [_, irt_ref] = generics.as_slice() else { return };
         self.check_interrupt_with_type(&sites, irt_ref, FACTORY, errors);
+        self.publish_handler_irt(value, irt_ref, gs);
     }
 
     /// From the `HandlerLit` arm: a literal's interrupt sites, by its id.
@@ -1088,6 +1105,7 @@ impl<'a> TypeCheckCtx<'a> {
     pub(super) fn note_handler_binding(
         &self,
         decl: &crate::ast::LetDecl,
+        gs: &GenericScope,
         scope: &HashMap<String, TypeRef>,
         errors: &mut Vec<Diagnostic>,
     ) {
@@ -1129,6 +1147,7 @@ impl<'a> TypeCheckCtx<'a> {
                     .filter(|(t, _)| !absorbs(t))
                     .collect();
                 self.check_interrupt_with_type(&sites, irt_ref, BINDING, errors);
+                self.publish_handler_irt(&decl.value, irt_ref, gs);
             }
         }
         if decl.value.id.is_set() {

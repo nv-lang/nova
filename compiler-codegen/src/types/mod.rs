@@ -12284,7 +12284,7 @@ impl<'a> TypeCheckCtx<'a> {
                 self.f4_check_value(&d.value, scope, errors);
                 // №2357 (D87): the name a handler literal is bound to.
                 let before_handler = errors.len();
-                self.note_handler_binding(d, scope, errors);
+                self.note_handler_binding(d, gs, scope, errors);
                 let handler_rejected = errors.len() != before_handler;
                 // Registry 221.1 #2057 (D489): no annotation -- the binding and
                 // each element of a bare `[...]` take the default `int` (D44).
@@ -28451,7 +28451,7 @@ impl<'a> TypeCheckCtx<'a> {
         self.check_light_closure_result(value, ret, gs, &GenericScope::new(), scope, errors);
         // №2357 (D87): a handler literal returned as `Effect[E]` / `Effect[E, IRT]`.
         let before_handler = errors.len();
-        self.check_handler_factory(value, ret, scope, errors);
+        self.check_handler_factory(value, ret, gs, scope, errors);
         if errors.len() != before_handler {
             return;
         }
