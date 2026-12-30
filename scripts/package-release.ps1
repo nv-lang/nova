@@ -21,7 +21,8 @@
 #
 # Usage:
 #   powershell -File scripts/package-release.ps1 [-SkipBuild] [-ProductName nova-oracle]
-#     [-Version 0.1.0] [-Architecture x86_64] [-OutDir dist] [-SmokeTest]
+#     [-Version <version>] [-Architecture x86_64] [-OutDir dist] [-SmokeTest]
+#   Oracle defaults to the version in nova-cli/Cargo.toml.
 #
 #   -SkipBuild   не собирать cargo — взять уже собранные
 #                nova-cli/target/release/nova.exe и
@@ -33,8 +34,8 @@
 param(
     [switch]$SkipBuild,
     [ValidatePattern("^[a-zA-Z0-9][a-zA-Z0-9._-]*$")]
-    [string]$ProductName = "nova",
-    [string]$Version = "0.1.0",
+    [string]$ProductName = "nova-oracle",
+    [string]$Version,
     [ValidateSet("x86_64")]
     [string]$Architecture = "x86_64",
     [string]$OutDir = "dist",
@@ -53,6 +54,16 @@ $ErrorActionPreference = "Stop"
 # Корень репо — родитель scripts/.
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Write-Host "RepoRoot: $RepoRoot"
+
+if ($ProductName -ieq "nova-oracle") {
+    $VersionArgs = @{}
+    if ($PSBoundParameters.ContainsKey('Version')) {
+        $VersionArgs.RequestedVersion = $Version
+    }
+    $Version = & (Join-Path $PSScriptRoot "release/oracle-version.ps1") @VersionArgs
+} elseif (-not $PSBoundParameters.ContainsKey('Version')) {
+    $Version = "0.1.0"
+}
 
 $ZipName = "$ProductName-$Version-windows-$Architecture"
 $OutDirFull = $OutDir
