@@ -13,7 +13,7 @@
 // `with` header gives its parameter the type.
 module standalone.d61_handler_lit_generic_payload_pos
 
-fn run(h Effect[Fail[int]]) -> int {
+fn run(h Effect[Fail[int], int]) -> int {
     with Fail[int] = h { throw 7; 0 }
 }
 
@@ -28,7 +28,7 @@ fn main() Io {
     ro c = with Fail[int] = shifted { throw 7; 0 }
     println("local: ${a} | ${b} | ${c}")
 
-    // the same two literals installed by a callee, over an `Effect[Fail[int]]` parameter
+    // the same two literals installed by a callee, over an `Effect[Fail[int], int]` parameter
     ro callee_e = effect Fail[int] { fail(e) -> never { interrupt e } }
     ro callee_sum = effect Fail[int] { fail(e) -> never { interrupt e + 1 } }
     println("callee: ${run(callee_e)} | ${run(callee_sum)}")

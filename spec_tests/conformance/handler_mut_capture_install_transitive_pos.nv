@@ -1,4 +1,4 @@
-// D441 §5 №168 with D523: a handler is passed to a function as an `Effect[Fail[int]]`
+// D441 §5 №168 with D523: a handler is passed to a function as an `Effect[Fail[int], int]`
 // parameter, and that function installs it. The install is judged at every call with
 // the row of the actual (D493 §4), so the cases the direct install legalizes
 // (`handler_mut_capture_precomputed_pos.nv`) stay legal here: an `Atomic*` capture,
@@ -8,7 +8,7 @@ module spec_tests.conformance
 
 import std.runtime.sync.{AtomicInt}
 
-fn run_children(h Effect[Fail[int]], n int) -> int {
+fn run_children(h Effect[Fail[int], int], n int) -> int {
     supervised {
         with Fail[int] = h {
             for _ in 0..n {
@@ -22,7 +22,7 @@ fn run_children(h Effect[Fail[int]], n int) -> int {
     }
 }
 
-fn run_plain(h Effect[Fail[int]]) -> int {
+fn run_plain(h Effect[Fail[int], int]) -> int {
     with Fail[int] = h {
         throw 5
         0

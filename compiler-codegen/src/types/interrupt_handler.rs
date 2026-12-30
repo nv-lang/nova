@@ -21,7 +21,7 @@ fn sites(
 ) {
     match &e.kind {
         ExprKind::Interrupt(Some(v)) => {
-            let ty = env.infer_expr_type(v, scope)
+            let ty = site_value_type(env, v, scope)
                 .or_else(|| matches!(v.kind, ExprKind::UnitLit).then_some(TypeRef::Unit(v.span)))
                 .map(|tr| ResolvedType::from_type_ref(&env.spell_through_aliases(&tr)))
                 .unwrap_or(ResolvedType::Any);
@@ -71,6 +71,17 @@ fn sites(
     }
 }
 
+/// The operation scope knows the receiver's type. Use the ordinary method
+/// result channel for calls that expression inference cannot type.
+fn site_value_type(
+    env: &TypeCheckCtx,
+    value: &Expr,
+    scope: &HashMap<String, TypeRef>,
+) -> Option<TypeRef> {
+    env.infer_expr_type(value, scope)
+        .or_else(|| env.infer_method_call_channel_type(value, scope, &GenericScope::new()))
+}
+
 fn sites_block(
     env: &TypeCheckCtx,
     b: &Block,
@@ -84,7 +95,14 @@ fn sites_block(
             Stmt::Throw { value, .. } => sites(env, value, &hidden, out),
             Stmt::Let(d) => {
                 sites(env, &d.value, &hidden, out);
-                env.infer_block_local(d, &mut hidden);
+                let local = pattern_simple_name(&d.pattern).zip(
+                    d.ty.clone().or_else(|| site_value_type(env, &d.value, &hidden)),
+                );
+                if let Some((name, ty)) = local {
+                    hidden.insert(name, ty);
+                } else {
+                    env.infer_block_local(d, &mut hidden);
+                }
             }
             Stmt::Assign { target, value, .. } => {
                 sites(env, target, &hidden, out);

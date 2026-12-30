@@ -26,8 +26,8 @@ fn literal_of_instantiation() -> () {
     }
 }
 
-fn value_of_instantiation(h Effect[Fail[str]]) -> int {
-    // nova:expect E_HANDLER_EFFECT_MISMATCH -- a value typed `Effect[Fail[str]]`, and nothing names a payload
+fn value_of_instantiation(h Effect[Fail[str], int]) -> int {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- a value typed `Effect[Fail[str], int]`, and nothing names a payload
     with Fail = h { risky_cleanup(); 0 }
 }
 
@@ -49,8 +49,8 @@ fn literal_another_type() -> int {
     a
 }
 
-fn value_another_type(h Effect[Fail[str]]) -> int {
-    // nova:expect E_HANDLER_EFFECT_MISMATCH -- the block's `throw` named `int`; the value is `Effect[Fail[str]]`
+fn value_another_type(h Effect[Fail[str], int]) -> int {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- the block's `throw` named `int`; the value is `Effect[Fail[str], int]`
     ro a = with Fail = h { throw 7; 0 }
     a
 }

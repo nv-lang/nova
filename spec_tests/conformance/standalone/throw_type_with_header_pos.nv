@@ -23,12 +23,12 @@ fn row_then_header(threw int) Fail[int] -> int {
     a
 }
 
-fn passes_through(h Effect[Fail[str]]) Fail[int] -> int {
+fn passes_through(h Effect[Fail[str], int]) Fail[int] -> int {
     // the row's `int` is not the header's `str`: it travels on to the row's handler
     with Fail[str] = h { throw 7; 0 }
 }
 
-fn any_row(h Effect[Fail[str]]) Fail -> int {
+fn any_row(h Effect[Fail[str], int]) Fail -> int {
     // a bare `Fail` row takes any payload
     with Fail[str] = h { throw 7; 0 }
 }
@@ -62,7 +62,8 @@ fn main() Io {
     println("nested: ${nested}")
 
     // the row's own throw passes the `str` header; a bare `Fail` row takes the `int` too
-    ro own = with Fail[int] = |e| { interrupt e } { passes_through(h) }
-    ro any = with Fail = |e| { interrupt 0 } { any_row(h) }
+    ro skip = effect Fail[str] { fail(_e) -> never { interrupt -1 } }
+    ro own = with Fail[int] = |e| { interrupt e } { passes_through(skip) }
+    ro any = with Fail = |e| { interrupt 0 } { any_row(skip) }
     println("row's own throw: ${own} | any row: ${any}")
 }

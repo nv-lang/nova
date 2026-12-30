@@ -43,7 +43,8 @@ fn main() Net -> () {
                 interrupt ()
             } {
                 supervised(timeout: 200.to_millis()) {
-                    consume c = TcpStream.connect(SocketAddr.loopback(port))!!
+                    // A connection failure invalidates the setup, independently of the scope timeout.
+                    consume c = TcpStream.connect(SocketAddr.loopback(port)) ?? panic("loopback connect failed")
                     mut total = 0
                     while total < body.len() {
                         match c.write(body[total..total + 65536]) {
