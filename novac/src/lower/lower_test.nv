@@ -616,7 +616,7 @@ test "a for over a collection: the header carries vec/idx/elem locals, the body 
                 Bool(_) => assert(false)
                 NoneOf => assert(false)
                 ErrOf(_) => assert(false)
-                InterruptResult(_) | CallNext(_) => assert(false)
+                InterruptResult(_) | BoxWithValue(_) | CallNext(_) => assert(false)
             }
         }
         Eval(_) => assert(false)
@@ -678,7 +678,7 @@ test "an if-let: the Option lands in a binding, the If tests IsSome of it, the b
                 Bool(_) => assert(false)
                 NoneOf => assert(false)
                 ErrOf(_) => assert(false)
-                InterruptResult(_) | CallNext(_) => assert(false)
+                InterruptResult(_) | BoxWithValue(_) | CallNext(_) => assert(false)
             }
         }
         Eval(_) => assert(false)

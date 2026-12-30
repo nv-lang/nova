@@ -45,13 +45,14 @@ export type WithScope {
 export type WithCtx value {
     cond Option[IfCtx] /// the interrupt landing, when the handler can interrupt
     result Local /// destination for an interrupted value scope
+    carrier Local /// typed interrupt temporary before boxing
     scope int /// the scope's depth, checked at close
     landed Option[IfCtx] /// the failure landing of a `with Fail`
 }
 
 /// Open a statement scope without a destination.
 export fn FnBuilder mut @begin_with(swaps []HandlerSwap, no_interrupt bool = false) -> WithCtx =>
-    @begin_with_result(swaps, no_interrupt, no_local())
+    @begin_with_result(swaps, no_interrupt, no_local(), no_local())
 
 /// Opens a `with` (E.9 step 2): each handler is installed into its effect's
 /// slot, the interrupt frame is pushed, and the body is placed under the
@@ -61,7 +62,7 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap, no_interrupt bool = fal
 /// stack, not in the caller's memory. Donor: Koka's evidence passing -- the
 /// handler is a record installed for a dynamic extent and removed on ANY exit
 /// of it; Go's `defer` placement for the "every exit" rule.
-fn FnBuilder mut @begin_with_result(swaps []HandlerSwap, no_interrupt bool, result Local) -> WithCtx {
+fn FnBuilder mut @begin_with_result(swaps []HandlerSwap, no_interrupt bool, result Local, carrier Local) -> WithCtx {
     // A binding of `Fail` makes the `with` an owner (registry 221.1 No.2052): its
     // handler's dispatch ends in a longjmp, which needs a frame of its own to land
     // in -- the oracle's fail frame under the interrupt one. The frames are
@@ -92,7 +93,12 @@ fn FnBuilder mut @begin_with_result(swaps []HandlerSwap, no_interrupt bool, resu
     ro alt = if result == no_local() { ElseShape.NoElse } else { ElseShape.Braced }
     ro cond = if checked_never { None } else { Some(@begin_if(Cond.FrameEntered(f), alt)) }
     @scopes.push(scope)
-    WithCtx { cond, result, scope: @scopes.len() - 1, landed }
+    WithCtx { cond, result, carrier, scope: @scopes.len() - 1, landed }
+}
+
+/// Box a typed value on the selected with edge.
+fn FnBuilder mut @box_with_value(dest Local, value Local) -> () {
+    @cur.push(Stmt.Assign(AssignStmt { dest, src: Rvalue.BoxWithValue(value) }))
 }
 
 /// Seal an arrow handler's interrupt after lowering its operand.
@@ -109,7 +115,13 @@ fn FnBuilder mut @end_with(c WithCtx) -> () {
             if c.result != no_local() {
                 @begin_else(cond)
                 ro frame = @scopes[c.scope].frame
-                @cur.push(Stmt.Assign(AssignStmt { dest: c.result, src: Rvalue.InterruptResult(frame) }))
+                ro placed = if c.carrier == no_local() { c.result } else { c.carrier }
+                @cur.push(Stmt.Assign(AssignStmt { dest: placed, src: Rvalue.InterruptResult(frame) }))
+                if c.carrier != no_local() {
+                    @box_with_value(c.result, c.carrier)
+                } else {
+                    // The slot already supplied the result type.
+                }
             } else {
                 // Both paths of a statement with restore without a value.
             }

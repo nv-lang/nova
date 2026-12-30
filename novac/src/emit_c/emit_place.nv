@@ -120,7 +120,7 @@ fn Emitter @expr_of(rv Rvalue) -> Node {
         IndexFromEnd(_) => ice_at(
             "novac/src/emit_c/emit_place.nv:120",
             "emit_c: a from-the-end element read reached expr_of -- only an assignment prints it")
-        InterruptResult(_) | CallNext(_) => ice_at(
+        InterruptResult(_) | BoxWithValue(_) | CallNext(_) => ice_at(
             "novac/src/emit_c/emit_place.nv:123",
             "emit_c: an iterator's `next` reached expr_of -- only an assignment prints it")
         VariantField(_) => ice_at(
@@ -185,6 +185,11 @@ fn Emitter mut @emit_assign(a AssignStmt) -> () {
         SomePayload(opt) => {
             @emit_assign_head(d)
             @body.append("${@lo.ir.decl_of(opt).name}.value;\n")
+        }
+        BoxWithValue(value) => {
+            ro payload = @lo.ir.decl_of(value)
+            @emit_assign_head(d)
+            @body.append("${@any_box_of(payload.ty, payload.name)};\n")
         }
         InterruptResult(frame) => {
             @emit_assign_head(d)

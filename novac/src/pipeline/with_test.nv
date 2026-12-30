@@ -545,6 +545,11 @@ test "D441: a local effect reached through relay registers one TLS slot for both
     assert(factory_diags.len() == 0, messages(factory_diags))
     assert(factory_c.contains("nova_interrupt(_novac_l"), factory_c)
     assert(factory_c.contains("_novac_f0.value;"), factory_c)
+    ro joined = "${factory}fn fatal() -> Effect[Logger, int] => effect Logger { log(k int) -> int => interrupt k }\nfn main() {\n ro v any = with Logger = fatal() {\n  Logger.log(42)\n  \"normal\"\n }\n if v is int { println(v) }\n}"
+    ro (join_diags, joined_c) = compile_to_c(joined, std_decls())
+    assert(join_diags.len() == 0, messages(join_diags))
+    assert(joined_c.contains("nova_any_box(&NOVA_TYPEINFO_nova_int"), joined_c)
+    assert(joined_c.contains("nova_any_box(&NOVA_TYPEINFO_nova_str"), joined_c)
     for noninterrupting in []str.of("Effect[Logger]", "Effect[Logger, never]") {
         ro plain = "${factory}fn plain() -> ${noninterrupting} => effect Logger { log(k int) -> int => k }\nfn main() {\n with Logger = plain() {\n  println(Logger.log(1))\n }\n}"
         ro (plain_diags, plain_c) = compile_to_c(plain, std_decls())

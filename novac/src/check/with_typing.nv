@@ -17,7 +17,7 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{FAIL_EFFECT, TypeKind, TIMEOUT_ERROR_TYPE, CANCEL_TOKEN_TYPE, OUTCOME_TYPE}
 import ../names.{raw_decl, no_decl, DeclId}
-import ../sem.{is_never_ty, handled_effect_name}
+import ../sem.{is_never_ty, handled_effect_name, is_any_ty}
 import ../sem.{branch_children, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name}
 import ../sem.{ParamMode}
@@ -293,7 +293,12 @@ fn Checker mut @type_with_body(st Node, body Node, irt TyId, as_value bool) -> (
     } else {
         @ctx.prims.unit_id
     }
-    ro result = @join_with_types(st, irt, normal)
+    ro result = if is_any_ty(@ctx.tys, @value_expect) {
+        @record(body, normal)
+        @value_expect
+    } else {
+        @join_with_types(st, irt, normal)
+    }
     if @out.len() == mark {
         @record(st, result)
     } else {

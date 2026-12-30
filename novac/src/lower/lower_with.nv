@@ -16,7 +16,7 @@
 module novac.lower
 import ../tree.{Node, NodeKind}
 import ../diag.{ice_at}
-import ../sem.{branch_children, leaf_text, first_ident_of, applied_args, is_never_ty, handled_effect_name, is_unit_ty}
+import ../sem.{branch_children, leaf_text, first_ident_of, applied_args, is_never_ty, handled_effect_name, is_unit_ty, is_any_ty}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{FAIL_EFFECT, TypeKind}
 
@@ -40,7 +40,7 @@ fn Lowerer @fail_e_of(hexpr Node) -> TyId {
 fn Lowerer mut @lower_with(st Node, dest Local) -> () {
     ro kids = branch_children(st)
     mut swaps = []HandlerSwap.new()
-    mut never_interrupts = true
+    mut interrupt_ty = @ctx.prims.never_id
     mut bi = 1
     while bi + 2 < kids.len() {
         ro nm = kids[bi]
@@ -67,8 +67,12 @@ fn Lowerer mut @lower_with(st Node, dest Local) -> () {
         // stack local is the GC root the thread slot is not (the runtime does
         // not scan thread-local storage).
         ro hty = @out.type_of(hexpr.id_of())
-        ro can_interrupt = handled_effect_name(@ctx, hty) == "" || !is_never_ty(@ctx.tys, @ctx.tys.arg(hty, 1))
-        never_interrupts = never_interrupts && !can_interrupt
+        ro irt = if handled_effect_name(@ctx, hty) == "" { @ctx.prims.unit_id } else { @ctx.tys.arg(hty, 1) }
+        if !is_never_ty(@ctx.tys, irt) {
+            interrupt_ty = irt
+        } else {
+            // This handler contributes no landing value.
+        }
         ro h = @ir.temp(hty)
         @lower_place(hexpr, h)
         // A `Fail` binding is an OWNER (registry 221.1 No.2052): its handler names
@@ -100,17 +104,45 @@ fn Lowerer mut @lower_with(st Node, dest Local) -> () {
             "novac/src/lower/lower_with.nv:99",
             "lower: a with statement without its body block reached the lowering")
     }
+    ro never_interrupts = is_never_ty(@ctx.tys, interrupt_ty)
+    ro boxes = dest != no_local() && is_any_ty(@ctx.tys, @ir.decl_of(dest).ty)
+    ro carrier = if boxes && !never_interrupts && !is_any_ty(@ctx.tys, interrupt_ty) {
+        @ir.temp(interrupt_ty)
+    } else {
+        no_local()
+    }
     ro c = if dest == no_local() {
         @ir.begin_with(swaps, no_interrupt: never_interrupts)
     } else {
-        @ir.begin_with_result(swaps, never_interrupts, dest)
+        @ir.begin_with_result(swaps, never_interrupts, dest, carrier)
     }
-    if dest != no_local() && !is_unit_ty(@ctx, @ir.decl_of(dest).ty) {
+    if boxes {
+        @lower_boxed_with_body(body, dest)
+    } else if dest != no_local() && !is_unit_ty(@ctx, @ir.decl_of(dest).ty) {
         @lower_block_stmts_value(body, dest)
     } else {
         @lower_block_stmts_fn(body, false)
     }
     @ir.end_with(c)
+}
+
+/// Lower the ordinary edge in its own type, then box its result.
+fn Lowerer mut @lower_boxed_with_body(body Node, dest Local) -> () {
+    ro t = @out.type_if_known(body.id_of())
+    if !is_ty(t) || is_any_ty(@ctx.tys, t) {
+        @lower_block_stmts_value(body, dest)
+    } else if is_never_ty(@ctx.tys, t) {
+        @lower_block_stmts_fn(body, false)
+    } else {
+        ro value = @ir.temp(t)
+        if is_unit_ty(@ctx, t) {
+            @ir.declare_zeroed(value)
+            @lower_block_stmts_fn(body, false)
+        } else {
+            @lower_block_stmts_value(body, value)
+        }
+        @ir.box_with_value(dest, value)
+    }
 }
 
 /// `supervised { body }` (E.9 step 4): the scope opened, the body lowered, the

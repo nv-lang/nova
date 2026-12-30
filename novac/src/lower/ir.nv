@@ -179,9 +179,9 @@ export type Rvalue enum
     // the `Err` of the destination's own Result type over a local (the early return of
     // `x?` over a `Result`, D85)
     | ErrOf(ErrBuild)
-    | InterruptResult(int) // the value carried by a with frame at its nonzero landing
+    | InterruptResult(int)
+    | BoxWithValue(Local)
     | CallNext(NextRead) // `next` of the iterator a local holds -- a `for` over an iterator (D58)
-
 /// ONE STEP OF A PLACE (wave M3c): a named field, or a positional component.
 ///
 /// The step carries the NAME the author wrote, not the field's registry row, and that is
