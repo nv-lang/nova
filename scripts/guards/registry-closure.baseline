@@ -220,3 +220,5 @@
 
 # Oracle 0.1.20 integration checks and native regressions.
 2846 2847 2876 2877 2878 2881
+# D304 phase timeout acceptance.
+2830

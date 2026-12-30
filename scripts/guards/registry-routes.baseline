@@ -1801,7 +1801,8 @@ no_caveat=0
 # и Карине, №2869 — владелец interrupt. Все ждут общего прогона.
 # 2026-12-30: count #2874 (method result lost in handler IRT) as a tag blocker pending full acceptance, 233 -> 234.
 # Oracle 0.1.20: measured after D326, D470, string privacy and tuple acceptance.
-blockers=232
+# D304 phase timeout acceptance, #2830.
+blockers=231
 # 2026-09-23, integrator: 92 -> 85, measured, not derived. The value sat at
 # 92 for two days although the chronicle below already records 92 -> 91:
 # the comment was written and the key was not moved, so the ratchet allowed
