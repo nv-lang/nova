@@ -144,6 +144,11 @@ export const RESULT_ERR_VARIANT = "Err"
 /// asked for the first time.
 export const RESULT_FAMILY_C = "NovaRes_"
 
+/// D26 private field holding the string byte count.
+export const STR_LEN_FIELD = "len"
+/// D26 private field holding the read-only byte pointer.
+export const STR_PTR_FIELD = "ptr"
+
 /// The vector length method the for-over-a-call emission walks with (B16
 /// wave, P5: std names live here, the emitter must not spell them itself).
 export const VEC_LEN_METHOD = "len"

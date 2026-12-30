@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT paths restored
+module standalone.d87_with_return_paths
+
+type MeterD87Paths effect { fn read() -> int }
+type ErrorD87Paths value { message str }
+
+fn branches(ordinary bool, stop bool) -> int {
+    if ordinary {
+        with MeterD87Paths = || 42 {
+            return MeterD87Paths.read()
+        }
+    } else {
+        with Fail[ErrorD87Paths] = |_e| interrupt () {
+            if stop {
+                throw ErrorD87Paths { message: "interrupt path" }
+            }
+            return 13
+        }
+        return 7
+    }
+    with MeterD87Paths = || 99 {
+        return MeterD87Paths.read()
+    }
+}
+
+fn sequence(stop bool) -> int {
+    with MeterD87Paths = || 42 {
+        assert(MeterD87Paths.read() == 42)
+    }
+    with Fail[ErrorD87Paths] = |_e| interrupt () {
+        if stop {
+            throw ErrorD87Paths { message: "interrupt path" }
+        }
+        return 13
+    }
+    return 7
+}
+
+fn from_match(code int) -> int {
+    with MeterD87Paths = || 42 {
+        assert(MeterD87Paths.read() == 42)
+    }
+    match code {
+        0 => { return 11 }
+        _ => { return 22 }
+    }
+}
+
+fn invoke(read fn() -> int) -> int => read()
+
+fn nested_sites() -> () {
+    ro from_closure = invoke(|| {
+        with MeterD87Paths = || 6 {
+            return MeterD87Paths.read()
+        }
+    })
+    assert(from_closure == 6)
+    with MeterD87Paths = || {
+        with MeterD87Paths = || 8 {
+            return MeterD87Paths.read()
+        }
+    } {
+        assert(MeterD87Paths.read() == 8)
+    }
+    supervised {
+        spawn {
+            with MeterD87Paths = || 9 {
+                assert(MeterD87Paths.read() == 9)
+            }
+        }
+    }
+}
+
+fn main() Io -> () {
+    assert(branches(true, false) == 42)
+    assert(branches(false, false) == 13)
+    assert(branches(false, true) == 7)
+    assert(sequence(false) == 13)
+    assert(sequence(true) == 7)
+    assert(from_match(0) == 11)
+    assert(from_match(1) == 22)
+    nested_sites()
+    println("paths restored")
+}

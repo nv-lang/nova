@@ -17,7 +17,7 @@
 module novac.check
 
 import ../builtins.{TypeKind}
-import ../sem.{ArgSpec, ArgClass, CallForm, is_heap_record_type}
+import ../sem.{ArgSpec, ArgClass, CallForm, is_heap_record}
 import ../resolve.{FnLookup}
 import ../types.{TyId, is_ty}
 
@@ -33,7 +33,7 @@ fn Checker @is_value_type(t TyId) -> bool {
         k == TypeKind.TkFn {
         return false
     }
-    !is_heap_record_type(@ctx, t)
+    !is_heap_record(@ctx, t)
 }
 
 /// Does any argument of this key stand as an owned temporary of a heap type?
@@ -46,7 +46,7 @@ fn Checker @has_heap_temp(key []ArgSpec) -> bool {
 
 /// Is this argument an owned temporary of a heap type?
 fn Checker @is_heap_temp(a ArgSpec) -> bool => match a.cls {
-    ArgOwnedTemp => is_heap_record_type(@ctx, a.type_id)
+    ArgOwnedTemp => is_heap_record(@ctx, a.type_id)
     ArgRo | ArgMut | ArgConsume => false
     // A temporary RECEIVER is already a place for its own call (`mode_admits`
     // admits it into `mut @`, registry 1630); the second, heap-only pass is

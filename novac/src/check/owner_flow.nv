@@ -791,7 +791,7 @@ fn Checker mut @owner_expr(n Node, mut fl OwnerFlow, base int, worker bool) -> O
         fl.complete = fl.complete && err.target < 0
         return ordinary_value()
     }
-    if k == NodeKind.WithStmt {
+    if (k == NodeKind.WithStmt || k == NodeKind.WithExpr) {
         if owner_fail_arm(kids, fl, base) {
             return @owner_expr(kids[4], fl, base, worker)
         }

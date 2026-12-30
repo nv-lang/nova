@@ -411,7 +411,10 @@ fn Checker mut @report_if_decl_types_undeclared(kids []Node) -> () {
                     if @report_if_type_ref_undeclared(ck, at, tps) { continue }
                 } else if kind == NodeKind.RetType {
                     // `->` is index zero; the type starts at one.
-                    if @report_if_type_ref_undeclared(ck, 1, tps) { continue }
+                    ro parts = handler_irt_effect(ck)
+                    if parts.len() > 0 {
+                        if @report_if_type_ref_undeclared(parts, 0, tps) { continue }
+                    } else if @report_if_type_ref_undeclared(ck, 1, tps) { continue }
                 } else {
                     // The name, the body, the generics: no type reference here.
                 }

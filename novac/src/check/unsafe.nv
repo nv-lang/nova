@@ -19,21 +19,29 @@ import ../builtins.{PTR_WRITE_AT, PTR_WRITE_CONSUME_AT, PTR_OFFSET, PTR_DIST, PT
 import ../builtins.{PTR_COPY_FROM, PTR_COPY_TO, PTR_ZERO_ELEMENTS, PTR_FILL_BYTES, PTR_COMPARE_BYTES}
 import ../builtins.{is_bulk_ptr_method, bulk_ptr_writes, bulk_ptr_is_bytes, BYTE_C_NAME, BYTE_TYPE, RECV_BINDING}
 import ../sem.{branch_children, leaf_text, is_expr_kind, c_type, is_int_prim}
+import ../builtins.{STR_LEN_FIELD, STR_PTR_FIELD}
 import ../types.{TyId, is_ty}
 
 /// D26: the str lang-item's backing fields are visible only to methods of str.
 fn Checker mut @type_string_backing_field(e Node, owner TyId, name str) -> bool {
-    if owner != @ctx.prims.str_id || !@scope.is_bound(RECV_BINDING) ||
-       @scope.type_of_name(RECV_BINDING) != owner { return false }
-    if name == "len" {
-        @record(e, @ctx.prims.int_id)
-        return true
+    if owner == @ctx.prims.str_id && @scope.is_bound(RECV_BINDING) &&
+       @scope.type_of_name(RECV_BINDING) == owner {
+        if name == STR_LEN_FIELD {
+            @record(e, @ctx.prims.int_id)
+            true
+        } else if name == STR_PTR_FIELD {
+            ro byte_ty = @ctx.ty_of_name_or_ice(BYTE_TYPE)
+            ro ptr_ty = @ctx.tys.ptr(byte_ty, false)
+            @record(e, ptr_ty)
+            true
+        } else {
+            // Ordinary field lookup will report an unknown name.
+            false
+        }
+    } else {
+        // The caller handles fields outside a str method through normal lookup.
+        false
     }
-    if name != "ptr" { return false }
-    ro byte_ty = @ctx.ty_of_name_or_ice(BYTE_TYPE)
-    ro ptr_ty = @ctx.tys.ptr(byte_ty, false)
-    @record(e, ptr_ty)
-    true
 }
 
 /// `unsafe { ... }`: the block typed inside an unsafe context; its value, when

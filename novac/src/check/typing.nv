@@ -308,7 +308,11 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
     // paren run through and promises "an unreadable spelling is named at the
     // point of use" -- and the point of use, a call, met a row with no return
     // type and iced. One refusal where the spelling is, and the call is silent.
-    @report_if_return_unread(kids, @ctx.fns.rows[raw_row(row)].ret_id)
+    if !inferred_result(kids) {
+        @report_if_return_unread(kids, @ctx.fns.rows[raw_row(row)].ret_id)
+    } else {
+        // Arrow-result inference publishes the row after checking its body.
+    }
     @ret_unit = @returns_unit(@ctx.fns.rows[raw_row(row)].ret_id)
     @ret_self = returns_receiver(kids)
     // The body of an `unsafe fn` IS an unsafe context (D216): its raw-pointer
@@ -406,6 +410,10 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
         } else if ck == NodeKind.Block {
             ro before = @out.len()
             @type_block(c)
+            if @out.len() == before && promises_tail_value(kids) &&
+                @block_terminates(c) && !@block_terminates(c, checked: true) {
+                @report_if_block_tail_has_no_value(c, TAIL_NO_VALUE_MSG, checked: true)
+            }
             if @out.len() == before && !written_result(kids) && !@ctx.fns.is_entry_row(row) {
                 ro bk = branch_children(c)
                 ro at = last_branch_of(bk)
@@ -440,6 +448,7 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
             // subset walk let the form through and this arm typed NOTHING --
             // check passed, the emitter iced (found by the W4 carrier).
             ro if_body = e.kind_of() == NodeKind.IfExpr
+            ro value_body = is_value_tail_kind(e.kind_of()) || e.kind_of() == NodeKind.HandlerLit
             if e.kind_of() == NodeKind.MatchExpr {
                 // The declared return flows into the arms (E2-b3), as it
                 // does into a tail `if`'s branches just below.
@@ -450,8 +459,13 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
                 @value_expect = @ret_expect
                 @type_if_value(e)
                 @value_expect = no_ty()
-            } else if is_value_tail_kind(e.kind_of()) {
+            } else if value_body {
                 @type_tail_value(e)
+                if e.kind_of() == NodeKind.HandlerLit && @out.len() == rmark {
+                    ro _ = @check_held_handler_captures(e)
+                } else {
+                    // Only a checked handler literal can capture this frame.
+                }
             } else {
                 // Not an expression tail: the subset walk already refused the
                 // form, so there is no answer for the channel to carry.
@@ -461,11 +475,15 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
             if @out.len() == rmark && inferred_result(kids) {
                 ro result = @tail_type_of(e, TypeRead.Tail)
                 if is_ty(result) {
-                    @ctx.fns.resolve_result(row, result)
+                    if @judge_inferred_handler_result(e, result, handler_irt_parts(kids)) {
+                        @ctx.fns.resolve_result(row, result)
+                    } else {
+                        // The fixed effect argument did not match.
+                    }
                 } else {
                     @reject_first_leaf_of(ek, "cannot infer this expression result; write its type (D45)")
                 }
-            } else if @out.len() == rmark && (is_value_tail_kind(e.kind_of()) || if_body) {
+            } else if @out.len() == rmark && (value_body || if_body) {
                 @judge_return(e, @tail_type_of(e, TypeRead.Tail))
             } else {
                 // A refused or non-expression tail: the walk already spoke.
@@ -615,7 +633,7 @@ fn Checker mut @type_block(b Node) -> () {
                     continue
                 }
                 if i == tail_at && c.kind_of() == NodeKind.IfLet &&
-                   !stmt_terminates(c) {
+                   !@stmt_terminates(c) {
                     // THE TAIL `if let` IS A VALUE TOO (registry 1189). It was
                     // refused here as "a body ending without a value" while the
                     // same shape written `if c { a } else { b }` was accepted --
@@ -885,7 +903,7 @@ fn written_result(kids []Node) -> bool {
 
 /// Only expression bodies can infer an omitted result type.
 fn inferred_result(kids []Node) -> bool {
-    if written_result(kids) { return false }
+    if written_result(kids) && handler_irt_parts(kids).len() == 0 { return false }
     for k in kids {
         if k.kind_of() == NodeKind.FnExprBody { return true }
     }

@@ -25,7 +25,7 @@ import ../tree.{Node, NodeKind, NodeId, no_node}
 import ../sem.{branch_children, leaf_kind, ret_is_unit, is_value_tail_kind, expr_leaf_name}
 import ../sem.{returns_receiver, is_never_ty}
 import ../types.{TyId, no_ty, is_ty}
-import ../sem.{iflet_body_at, iflet_else_at, loop_ctl_is_break}
+import ../sem.{iflet_body_at, iflet_else_at, loop_ctl_is_break, arm_body_at}
 import ../sem.{call_callee_text}
 import ../builtins.{is_true_literal, is_print_fn}
 
@@ -40,11 +40,19 @@ import ../builtins.{is_true_literal, is_print_fn}
 ///
 /// An `if` WITHOUT an else never terminates: the false path falls through,
 /// and that is exactly the shape the oracle refuses too.
-fn stmt_terminates(st Node) -> bool {
+fn Checker @stmt_terminates(st Node, checked bool = false) -> bool {
     ro k = st.kind_of()
     // `break`/`continue` leave the block too (274.7 B10): control never reaches the
     // next statement -- where it goes is the LOOP's question, asked below.
-    if k == NodeKind.ThrowStmt || k == NodeKind.RetStmt || k == NodeKind.LoopCtl { return true }
+    if k == NodeKind.ThrowStmt || k == NodeKind.InterruptStmt ||
+        k == NodeKind.RetStmt || k == NodeKind.LoopCtl { return true }
+    if checked && k == NodeKind.Block { return @block_terminates(st, checked: true) }
+    if checked && k == NodeKind.MatchExpr { return @match_terminates(st) }
+    // A call's type may live on its resolved callee rather than on the node.
+    // The with statement's channel entry describes its interrupt, not its result.
+    if checked && (k == NodeKind.Call || k == NodeKind.MethodCall) && !tail_is_stmt_only(st) {
+        return is_never_ty(@ctx.tys, @tail_type_of(st, TypeRead.Tail))
+    }
     // AN INFINITE `while true { ... }` NEVER FALLS THROUGH (hunt novac/
     // check x K6, registry #1253): the terminator was enumerated by FORM
     // (`RetStmt`/`IfLet`/`IfStmt`) rather than by the PROPERTY "control
@@ -57,6 +65,10 @@ fn stmt_terminates(st Node) -> bool {
     // non-literal condition (`while n > 0 { ... }`) is NOT covered: the
     // loop can exit through the condition falling false, which is
     // exactly the fall-through an `if` without `else` already refuses.
+    if checked && k == NodeKind.LoopStmt {
+        ro children = branch_children(st)
+        return children.len() > 1 && !breaks_out(children[1])
+    }
     if k == NodeKind.WhileStmt {
         ro wk = branch_children(st)
         if wk.len() < 2 { return false }
@@ -71,7 +83,8 @@ fn stmt_terminates(st Node) -> bool {
     if k == NodeKind.IfLet {
         ro lk = branch_children(st)
         if lk.len() <= iflet_else_at(lk) { return false }
-        return block_terminates(lk[iflet_body_at(lk)]) && block_terminates(lk[iflet_else_at(lk)])
+        return @block_terminates(lk[iflet_body_at(lk)], checked: checked) &&
+               @block_terminates(lk[iflet_else_at(lk)], checked: checked)
     }
     // A `with` ends the function when its BODY does (E4 wave, 274.11 -- the
     // form-6 carrier measurement): the body is an ordinary block from
@@ -87,29 +100,49 @@ fn stmt_terminates(st Node) -> bool {
     // it terminates the enclosing fn would need a semantics proof this
     // task does not have -- only what the carrier needs, per the wave.
     if k == NodeKind.WithStmt {
+        if checked && !is_never_ty(@ctx.tys, @tail_type_of(st, TypeRead.Recorded)) { return false }
         ro wk = branch_children(st)
         if wk.len() < 2 { return false }
-        return block_terminates(wk[wk.len() - 1])
+        return @block_terminates(wk[wk.len() - 1], checked: checked)
     }
     if k != NodeKind.IfStmt { return false }
     ro kids = branch_children(st)
     if kids.len() <= 4 { return false }
     ro then_b = kids[2]
     ro else_b = kids[4]
-    block_terminates(then_b) && block_terminates(else_b)
+    @block_terminates(then_b, checked: checked) && @block_terminates(else_b, checked: checked)
 }
 
 /// Does this block end the function on every path? An `else if` chain
 /// arrives here as a nested IfStmt rather than a Block, and it answers
 /// through the same door.
-fn block_terminates(b Node) -> bool {
+fn Checker @block_terminates(b Node, checked bool = false) -> bool {
     ro k = b.kind_of()
-    if k == NodeKind.IfStmt || k == NodeKind.IfLet { return stmt_terminates(b) }
+    if k == NodeKind.IfStmt || k == NodeKind.IfLet { return @stmt_terminates(b, checked: checked) }
     if k != NodeKind.Block { return false }
     for s in branch_children(b) {
-        if stmt_terminates(s) { return true }
+        if @stmt_terminates(s, checked: checked) { return true }
     }
     false
+}
+
+/// All arms of an already checked, exhaustive statement match must exit.
+fn Checker @match_terminates(st Node) -> bool {
+    mut found = false
+    for arm in branch_children(st) {
+        if arm.kind_of() != NodeKind.MatchArm { continue }
+        ro kids = branch_children(arm)
+        ro at = arm_body_at(kids) ?? -1
+        if at < 0 || !@body_terminates(kids[at]) { return false }
+        found = true
+    }
+    found
+}
+
+/// A single arm and a brace-delimited arm share the termination rule.
+fn Checker @body_terminates(body Node) -> bool {
+    if body.kind_of() == NodeKind.Block { return @block_terminates(body, checked: true) }
+    @stmt_terminates(body, checked: true)
 }
 
 /// Whether `n` holds a `break` aimed at the loop AROUND it (274.7 B10): nested loops
@@ -120,7 +153,7 @@ fn breaks_out(n Node) -> bool {
         Leaf(_) => false
         Branch { kind, children, .. } => {
             if kind == NodeKind.LoopCtl { return loop_ctl_is_break(n) }
-            if kind == NodeKind.ForStmt || kind == NodeKind.WhileStmt ||
+            if kind == NodeKind.ForStmt || kind == NodeKind.WhileStmt || kind == NodeKind.LoopStmt ||
                 kind == NodeKind.HandlerOp || kind == NodeKind.ClosureLit {
                 return false
             }
@@ -161,8 +194,8 @@ fn Checker mut @type_if_value(n Node) -> () {
         // Both branches present: typed below.
     }
     @type_expr(kids[1])
-    ro then_terminates = block_terminates(kids[2])
-    ro else_terminates = block_terminates(kids[4])
+    ro then_terminates = @block_terminates(kids[2])
+    ro else_terminates = @block_terminates(kids[4])
     // A TERMINATING BRANCH IS STILL TYPED -- as statements, through the doors an
     // `if` statement's branches take (`@type_stmt`): it asks for no value, but
     // every expression in it is the program's. Until 2026-10-06 such a branch was
@@ -510,13 +543,13 @@ fn tail_is_stmt_only(c Node) -> bool =>
 /// caller is check/closure.nv: an EMPTY non-unit block was accepted there and
 /// emitted a numeric C function with no `return` (remark 4 of the
 /// supervised-value acceptance return; the oracle refuses it).
-fn Checker mut @report_if_block_tail_has_no_value(c Node, msg str) -> () {
+fn Checker mut @report_if_block_tail_has_no_value(c Node, msg str, checked bool = false) -> () {
     ro bk = branch_children(c)
     mut last_stmt = -1
     mut i = 0
     mut terminates = false
     for b in bk {
-        terminates = terminates || stmt_terminates(b)
+        terminates = terminates || @stmt_terminates(b, checked: checked)
         last_stmt = if b.kind_of() == NodeKind.LeafNode { last_stmt } else { i }
         i += 1
     }
@@ -529,6 +562,13 @@ fn Checker mut @report_if_block_tail_has_no_value(c Node, msg str) -> () {
     }
     ro tail_node = bk[last_stmt]
     ro k = tail_node.kind_of()
+    // A structural return chain loses its result when an interrupting with
+    // can skip a return. It was checked as control flow, so it has no value
+    // tail to fall back to (including tail if/if-let).
+    if checked && @stmt_terminates(tail_node) {
+        @report_first_leaf_of([]Node.of(tail_node), msg)
+        return
+    }
     // A STATEMENT-ONLY CALL IS A STATEMENT, whatever its KIND says: `println`
     // and `print` are the subset's builtin printers and live in no registry
     // (typing.nv `@type_call_stmt`), so `is_value_tail_kind(Call)` -- an

@@ -35,7 +35,7 @@ test "handler-lambda: the body is typed against the ONE operation, E fixed by th
     // body reads a FIELD of `e` -- a read that exists only when the
     // parameter was replaced by MyErr (`@type_field` refuses an unresolved receiver).
     ro (d, _) = compile_to_c_with(
-        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
+        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg)\n  interrupt () } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
         parse_decls(fail_decl()), interop_surface())
     assert(d.len() == 0, messages(d))
 }
@@ -51,7 +51,7 @@ test "handler-lambda: the value is the effect's TABLE with one synthesized op (E
     // own (`(void*, E*) -> never`) reached that slot with the message where
     // the payload was asked for, and the body read a stranger's bytes.
     ro (d, c) = compile_to_c_with(
-        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
+        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg)\n  interrupt () } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
         parse_decls(fail_decl()), interop_surface())
     assert(d.len() == 0, messages(d))
     assert(c.contains("${effect_vtable_c("Fail")}*"), c)
@@ -79,7 +79,7 @@ test "with Fail: the C holds the fail frame, the owner links and BOTH exits of t
     // handler (`prev`), and the body stands under both setjmps -- the fail
     // frame's outermost.
     ro (d, c) = compile_to_c_with(
-        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
+        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg)\n  interrupt () } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
         parse_decls(fail_decl()), interop_surface())
     assert(d.len() == 0, messages(d))
     ro pushed = at(c, "nova_fail_push(&_novac_wff0);")
@@ -124,7 +124,7 @@ test "with Fail: the frames are declared BEFORE the handlers that name them (reg
     // frame is not a C program. No error can slip between the two: nothing
     // is called there.
     ro (d, c) = compile_to_c_with(
-        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg) } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
+        "type MyErr value { msg str }\nfn g() -> int {\n with Fail[MyErr] = |e| { println(e.msg)\n  interrupt () } {\n  println(\"body\")\n }\n 3\n}\nfn main() {\n println(g())\n}",
         parse_decls(fail_decl()), interop_surface())
     assert(d.len() == 0, messages(d))
     ro fail_decl_at = at(c, "NovaFailFrame _novac_wff0;")
@@ -190,4 +190,21 @@ test "D31: a tail interrupt in a statement handler requires a unit operand" {
     ro d = compile_with("type MyErr value { msg str }\nfn note() -> int { 1 }\nfn main() {\n with Fail[MyErr] = |_e| interrupt note() {\n  println(\"body\")\n }\n}", parse_decls(fail_decl()), interop_surface())
     assert(d.len() == 1, messages(d))
     assert(d[0].message.contains("E7301"), d[0].message)
+    ro header = "type MyErr value { msg str }\nfn main() {\n"
+    ro scope = " ro answer = with Fail[MyErr] = |e| { println(e.msg)\n interrupt 42 } {\n"
+    ro body = " throw MyErr { msg: \"caught\" }\n }\n println(answer)\n}"
+    ro decls = parse_decls(fail_decl())
+    ro (value_diags, value_c) = compile_to_c_with("${header}${scope}${body}", decls, interop_surface())
+    assert(value_diags.len() == 0, messages(value_diags))
+    assert(value_c.contains("_novac_f0.value;"), value_c)
+    assert(value_c.contains("nova_scope_exit(&_novac_wff0, NOVA_SCOPE_EXIT_TRANSPARENT);"), value_c)
+    ro literal = "${header} ro answer = with Fail[MyErr] = effect Fail[MyErr] { fail(e) => interrupt 42 } {\n throw MyErr { msg: \"caught\" }\n }\n println(answer)\n}"
+    ro (literal_diags, literal_c) = compile_to_c_with(literal, parse_decls(fail_decl()), interop_surface())
+    assert(literal_diags.len() == 0, messages(literal_diags))
+    assert(literal_c.contains("_novac_f0.value;"), literal_c)
+    ro bad = "${header}${scope} \"normal\"\n }\n println(answer)\n}"
+    ro (mismatch, _) = compile_to_c_with(bad, decls, interop_surface())
+    assert(mismatch.len() == 1, messages(mismatch))
+    assert(messages(mismatch).contains("cannot unify with-block body and interrupt types"), messages(mismatch))
+
 }

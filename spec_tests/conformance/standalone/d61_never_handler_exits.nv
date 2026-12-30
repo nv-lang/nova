@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT never handlers exited
+module standalone.d61_never_handler_exits
+
+type ErrorD61 value { code int }
+type StopD61 effect { fn stop(code int) -> never }
+type ReadD61 effect { fn read() -> int }
+
+fn impossible() -> never => panic("unexpected handler branch")
+
+fn fail_paths(code int) -> int {
+    mut observed = 0
+    with Fail[ErrorD61] = |e| {
+        if e.code == 1 {
+            observed = 11
+            interrupt ()
+        }
+        match e.code {
+            2 => { observed = 22; interrupt () }
+            3 => { observed = 33; interrupt () }
+            _ => impossible()
+        }
+    } {
+        throw ErrorD61 { code }
+    }
+    observed
+}
+
+fn lambda_path() -> int {
+    mut observed = 0
+    with StopD61 = |code| {
+        observed = code
+        interrupt ()
+    } {
+        with ReadD61 = || 8 {
+            assert(ReadD61.read() == 8)
+            StopD61.stop(7)
+        }
+        observed = 99
+    }
+    observed
+}
+
+fn literal_handler() -> Effect[StopD61, ()] {
+    ro h = effect StopD61 { stop(_code int) -> never => interrupt () }
+    return h
+}
+
+fn literal_path() -> int {
+    with StopD61 = literal_handler() {
+        StopD61.stop(1)
+    }
+    42
+}
+
+fn ordinary() -> int {
+    with ReadD61 = || { return 48 } {
+        return ReadD61.read()
+    }
+}
+
+fn main() Io -> () {
+    assert(fail_paths(1) == 11)
+    assert(fail_paths(2) == 22)
+    assert(fail_paths(3) == 33)
+    assert(lambda_path() == 7)
+    assert(literal_path() == 42)
+    assert(ordinary() == 48)
+    println("never handlers exited")
+}

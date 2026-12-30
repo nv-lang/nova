@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: none — the interrupt frame ABI defines the restoration protocol.
+// Role: emit C callbacks that restore handler slots when a with frame is skipped.
+// Used by: emit_c.nv and emit_flow.nv when rendering checked with scopes.
+// Guarded by: d87_interrupt_unit_restore.nv and check-novac-one-branch-head.py.
+module novac.emit_c
+
+import ../builtins.{FAIL_EFFECT}
+import ../lower.{WithScope, LocalDecl}
+import ../tree.{Node, NodeKind}
+import ../types.{TyId, is_ty}
+import ../sem.{CheckOut, CNames, Ctx, is_unit_ty, prim_row_of, c_type, c_ident}
+import ../sem.{effect_slot_c, effect_vtable_c, branch_children, first_ident_of}
+
+/// Form the C symbol from the ordered effect slots of a with scope.
+fn with_restorer_name(tag str, effects []str) -> str {
+    consume name = StringBuilder.new()
+    name.append("novac_restore_with_${tag}")
+    for eff in effects {
+        ro id = c_ident(eff)
+        name.append("_${id.byte_len()}_${id}")
+    }
+    name.into_str()
+}
+
+/// A jump to an outer interrupt owner runs this frame's restorer before
+/// discarding the stack frame. Re-read TLS slots on the executing worker.
+fn Emitter mut @emit_frame_restore(setup WithScope) -> () {
+    ro frame = setup.frame
+    mut slots = []str.new()
+    for swap in setup.swaps { slots.push(swap.eff) }
+    ro name = with_restorer_name(@tag, slots)
+    @body.append("    void *_novac_prev${frame}[] = {")
+    for eff in slots {
+        @body.append(" (void*)${effect_slot_c(eff)},")
+    }
+    if setup.fail >= 0 {
+        @body.append(" (void*)_novac_wff${frame}.prev, (void*)_novac_wsq${frame},")
+    } else {
+        // This scope owns no Fail state.
+    }
+    @body.append(" };\n")
+    @body.append("    _novac_f${frame}.restore = ${name};\n")
+    @body.append("    _novac_f${frame}.restore_prevs = _novac_prev${frame};\n")
+}
+
+/// Emit one restorer per ordered slot sequence in this translation unit.
+fn Emitter mut @emit_with_restorers(file Node, out CheckOut, insts []Instantiation, ours []bool) -> () {
+    mut scopes = []Node.new()
+    collect_checked_scopes(file, out, scopes)
+    for i in 0..insts.len() {
+        if !ours[i] { continue }
+        collect_checked_scopes(insts[i].decl, insts[i].chan, scopes)
+    }
+    mut emitted = CNames.new()
+    for scope in scopes {
+        mut slots = []str.new()
+        for item in branch_children(scope) {
+            if item.kind_of() != NodeKind.EffectItem { continue }
+            slots.push(first_ident_of(item))
+        }
+        ro name = with_restorer_name(@tag, slots)
+        if !emitted.add(name) { continue }
+        @emit_scope_restorer(slots, name)
+    }
+}
+
+/// A checked with node records its interrupt type in the normal type channel.
+fn collect_checked_scopes(n Node, out CheckOut, mut scopes []Node) -> () {
+    if n.kind_of() == NodeKind.LeafNode { return }
+    if (n.kind_of() == NodeKind.WithStmt || n.kind_of() == NodeKind.WithExpr) && is_ty(out.type_if_known(n.id_of())) {
+        scopes.push(n)
+    } else {
+        // Other nodes may enclose scopes, but introduce no callback themselves.
+    }
+    for child in branch_children(n) { collect_checked_scopes(child, out, scopes) }
+}
+
+/// Restore the captured slots in reverse order when a jump skips this frame.
+fn Emitter mut @emit_scope_restorer(slots []str, name str) -> () {
+    @body.append("void ${name}(void **prevs) {\n")
+    mut owner = false
+    mut i = slots.len() - 1
+    while i >= 0 {
+        ro eff = slots[i]
+        @body.append("    ${effect_slot_c(eff)} = (${effect_vtable_c(eff)}*)prevs[${i}];\n")
+        owner = owner || eff == FAIL_EFFECT
+        i -= 1
+    }
+    if owner {
+        @body.append("    _nova_fail_top = (NovaFailFrame*)prevs[${slots.len()}];\n")
+        @body.append("    _nova_active_scope = (NovaFiberQueue*)prevs[${slots.len() + 1}];\n")
+    } else {
+        // Only Fail adds the two dynamic frame slots.
+    }
+    @body.append("}\n")
+}
+
+/// Transfer the operand using the matching interrupt-frame ABI slot.
+fn Emitter mut @emit_interrupt_value(payload LocalDecl) -> () {
+    if is_unit_ty(@ctx, payload.ty) {
+        @body.append("    nova_interrupt(0);\n")
+    } else if uses_inline_interrupt(@ctx, payload.ty) {
+        @body.append("    nova_interrupt(${payload.name});\n")
+    } else {
+        ro ty = c_type(@ctx, payload.ty)
+        @body.append("    { ${ty} *_novac_interrupt_payload = nova_alloc(sizeof(${ty}));\n")
+        @body.append("    *_novac_interrupt_payload = ${payload.name};\n")
+        @body.append("    nova_interrupt_ptr(_novac_interrupt_payload); }\n")
+    }
+    @body.append("    abort();\n")
+}
+
+/// Read the slot that the interrupted handler wrote.
+fn interrupt_result_c(ctx Ctx, ty TyId, frame int) -> str {
+    if is_unit_ty(ctx, ty) { return "NOVA_UNIT" }
+    if uses_inline_interrupt(ctx, ty) { return "_novac_f${frame}.value" }
+    "*(${c_type(ctx, ty)} *)_novac_f${frame}.value_ptr"
+}
+
+/// The integer frame slot stores signed values; unsigned types use the pointer slot.
+fn uses_inline_interrupt(ctx Ctx, ty TyId) -> bool {
+    match prim_row_of(ctx.tys, ty) {
+        Some(row) => row.signed
+        None => false
+    }
+}

@@ -15,7 +15,6 @@ arg_expect.nv	@type_arg_expecting	1	type_if_known	K	channel read: absence is an 
 assert_call.nv	@type_assert	1	type_of	M	refusal mark compared above in this function on the dominating path
 assert_call.nv	@type_assert	2	type_of	M	refusal mark compared above in this function on the dominating path
 assert_call.nv	@type_panic_call	1	type_of	M	refusal mark compared above in this function on the dominating path
-assign_rules.nv	@is_string_pointer_target	1	type_if_known	K	An unknown owner cannot identify the private str pointer. Ordinary assignment rules still apply.
 assign_rules.nv	@hands_ro_view	1	type_if_known	K	channel read: absence is an answer and the consumer branches on it; a field view of an untyped owner reads as not a view
 assign_rules.nv	@assigned_operand_type	1	type_of	C	the caller returns on a refusal before calling: the assignment arm of type_stmt_in_scope (typing_stmt.nv)
 assign_rules.nv	@assigned_operand_type	2	type_of	C	the caller returns on a refusal before calling: the assignment arm of type_stmt_in_scope (typing_stmt.nv)
@@ -108,6 +107,7 @@ tail_rules.nv	@type_block_value_tail	3	type_of	M	refusal mark compared above in 
 tail_rules.nv	@branch_literal_tail	1	type_of	S	the asked node is a literal whose type the node itself gives
 tail_rules.nv	@walk_constant_first	1	type_if_known	K	channel read: absence is an answer and the consumer branches on it; a literal or an already recorded node needs no first walk
 try_rules.nv	@type_try	1	type_of	M	refusal mark compared above in this function on the dominating path
+type_of.nv	typed_arg_class	1	type_if_known	K	Only a known owner can resolve a read-only field. The checked base still limits the projected view.
 type_of.nv	typed_args	1	type_of	C	the caller returns on a refusal before calling: the call, constructor and static-call doors walk the arguments and return on a refusal before building the key
 type_of.nv	owned_field_of_owned_recv	1	type_if_known	K	channel read: absence is an answer and the consumer branches on it; an unrecorded owner reads as no type and the field as not owned
 type_of.nv	type_of	1	type_if_known	K	channel read: absence is an answer and the consumer branches on it; a recorded literal wins over its token

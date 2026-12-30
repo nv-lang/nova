@@ -28,7 +28,7 @@ module novac.sem
 
 import ../diag.{ice_at}
 import ../builtins.{TypeKind, RESULT_SUM, ASSERT_FN, SUM_MARKER, INT_TYPE_NAME, BOOL_TYPE_NAME, CHAR_TYPE_NAME}
-import ../builtins.{prim_c_name}
+import ../builtins.{prim_c_name, prim_name}
 import ../builtins.{bool_c_literal}
 import ../atomics.{c_tls_keyword}
 import ../types.{TyId, is_ty}
@@ -226,6 +226,8 @@ fn fn_tag(ctx Ctx, t TyId, subst []TyId) -> str {
 fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
     requires is_ty(t), "mangle: type_tag of `no type`"
 {
+    // The ABI spells never like int, but their callable identities differ.
+    if t == ctx.prims.never_id { return prim_name(ctx.tys.prim_ordinal_of(t)) }
     match ctx.tys.kind_of(t) {
         TkPrim => prim_c_name(ctx.tys.prim_ordinal_of(t))
         // A record and a sum are named the same way: one case.
@@ -255,7 +257,7 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
         // what `T` stands for.
         TkParam => type_tag(ctx, subst_type(ctx, t, subst), subst)
         TkInfer => ice_at(
-            "novac/src/sem/mangle_spelling.nv:257",
+            "novac/src/sem/mangle_spelling.nv:259",
             "mangle: type_tag of an inference variable — inference arrives at E2-b3")
         // TkEffect: unreachable while the with-doors refuse non-handler values;
         // ice, not a fallback (E4 wave). A callable named BY an effect type is a
@@ -268,7 +270,7 @@ fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
         // tag -- pieces, never a name, exactly as `_of_` and `_ptr_` are.
         TkFn => fn_tag(ctx, t, subst)
         TkEffect => ice_at(
-            "novac/src/sem/mangle_spelling.nv:270",
+            "novac/src/sem/mangle_spelling.nv:272",
             "mangle: type_tag of an EFFECT type — an effect value reaches a callable name only through a with-door bug (E4 wave)")
     }
 }

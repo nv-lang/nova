@@ -147,7 +147,7 @@ export fn row_returns_recv_ref(ctx Ctx, row FnRow) -> bool {
 }
 
 /// A heap record's handle refers to a shared object, including for generic records.
-export fn is_heap_record_type(ctx Ctx, t TyId) -> bool {
+export fn is_heap_record(ctx Ctx, t TyId) -> bool {
     if !is_ty(t) { return false }
     ro k = ctx.tys.kind_of(t)
     if k != TypeKind.TkRecord && k != TypeKind.TkApp { return false }
@@ -164,7 +164,7 @@ export fn is_fluent_place(ctx Ctx, out CheckOut, e Node, projected bool = false)
     if k != NodeKind.MethodCall || !out.has_callee(e.id_of()) { return false }
     match out.callee_of(e.id_of()).target {
         CalleeFn(r) => row_returns_recv_ref(ctx, r) ||
-            (projected && ctx.fns.rows[raw_row(r)].ret_self && is_heap_record_type(ctx, out.type_if_known(e.id_of())))
+            (projected && ctx.fns.rows[raw_row(r)].ret_self && is_heap_record(ctx, out.type_if_known(e.id_of())))
         CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => false
     }
 }

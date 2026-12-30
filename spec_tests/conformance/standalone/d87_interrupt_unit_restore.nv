@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT inner
+// EXPECT_STDOUT outer
+// EXPECT_STDOUT returned
+module standalone.d87_interrupt_unit_restore
+
+type ErrorD87 value { message str }
+
+type MeterD87Restore effect {
+    fn read() -> int
+}
+
+fn exercise() -> int {
+    with Fail[ErrorD87] = |_e| {
+        println("outer")
+        interrupt ()
+    } {
+        with Fail[ErrorD87] = |_e| {
+            println("inner")
+            interrupt ()
+        } {
+            throw ErrorD87 { message: "first" }
+        }
+        throw ErrorD87 { message: "second" }
+    }
+    with MeterD87Restore = || 42 {
+        with Fail[ErrorD87] = |_e| interrupt () {
+            with MeterD87Restore = || 7 {
+                assert(MeterD87Restore.read() == 7)
+                throw ErrorD87 { message: "skip the inner meter scope" }
+            }
+        }
+        return MeterD87Restore.read()
+    }
+}
+
+fn main() Io -> () {
+    assert(exercise() == 42)
+    println("returned")
+}

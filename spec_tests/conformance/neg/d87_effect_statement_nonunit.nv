@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR
+module neg.d87_effect_statement_nonunit
+
+type MeterD87 effect {
+    fn read() -> int
+}
+
+fn run(h Effect[MeterD87, int]) -> () {
+    with MeterD87 = h {
+        println(MeterD87.read())
+    }
+}

@@ -36,11 +36,11 @@ module novac.check
 import ../tree.{Node, NodeKind, no_node}
 import ../lex.{TokenKind}
 import ../diag.{ice_at}
-import ../builtins.{TypeKind, HANDLER_CTOR, FAIL_EFFECT, INTERRUPT_WORD}
+import ../builtins.{TypeKind, HANDLER_CTOR, FAIL_EFFECT}
 import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
 import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of}
-import ../sem.{applied_args, subst_type, is_never_ty}
+import ../sem.{applied_args, subst_type, is_never_ty, handled_effect_name}
 import ../types.{TyId, no_ty, is_ty}
 
 /// ONE handler literal: resolve the effect name, judge every op against
@@ -94,7 +94,17 @@ fn Checker mut @type_handler_lit(e Node) -> () {
                     Branch { .. } => {}
                 }
             } else {
-                @type_handler_resolved(e, kids, name, d)
+                ro applied = kids[2].kind_of() == NodeKind.Generics
+                ro eff_ty = if applied {
+                    @effect_term(kids[1..3])
+                } else {
+                    @ctx.types[raw_decl(d)].ty_id
+                }
+                if !is_ty(eff_ty) || (applied && name != FAIL_EFFECT) {
+                    @reject_first_leaf_of(kids, "outside the subset: unreadable or unsupported handler effect application")
+                } else {
+                    @type_handler_resolved(e, kids, name, eff_ty)
+                }
             }
         }
     }
@@ -103,9 +113,9 @@ fn Checker mut @type_handler_lit(e Node) -> () {
 /// THE LITERAL, RESOLVED: the effect declaration is a TkEffect row, so the
 /// schema is asked and every op is judged against it. Split from the
 /// resolving door so that door stays the with-arm's statement-match shape.
-fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclId) -> () {
+fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, eff_ty TyId) -> () {
     ro schema = @ctx.effects.def_of(name) ?? ice_at(
-        "novac/src/check/handler.nv:107",
+        "novac/src/check/handler.nv:117",
         "check: an effect declaration with no op schema reached the handler-literal typist")
     ro before = @out.len()
     // THE CAPTURE MARK (E.9 step 3): every binding that exists now is
@@ -119,9 +129,11 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     // This body can install local Fail keys but cannot borrow its creator's.
     ro saved_fail = @scope.fail_base
     @scope.fail_base = @scope.fail_keys.len()
+    ro saved_irt = @handler_irt
+    @handler_irt = @ctx.prims.never_id
     for c in kids {
         if c.kind_of() != NodeKind.HandlerOp { continue }
-        @type_handler_op(c, name, schema)
+        @type_handler_op(c, name, schema, applied_args(@ctx, eff_ty))
         // ONE OP, ONE DIAGNOSTIC SET: a refused op's body is not typed --
         // the schema has nothing to type it against, and cascading
         // "unknown name" about the op's own parameters would be the second
@@ -130,6 +142,8 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     @scope.fail_base = saved_fail
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
+    ro irt = @handler_irt
+    @handler_irt = saved_irt
     if @out.len() > before { return }
     // THE LITERAL'S OWN TYPE is the handler-type application `Effect[Fs]`,
     // interned through the one door (the Effect seed's row, the effect's
@@ -146,9 +160,9 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     // declared `Effect[Fs]` with that malformed name in the sentence. The
     // with slot never noticed: its rule admits every application kind.
     ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-        "novac/src/check/handler.nv:148",
+        "novac/src/check/handler.nv:162",
         "check: the Effect seed is not registered (sem/sem.nv `seed_effect_ctor`)")
-    @record(e, @ctx.tys.app(seed, []TyId.of(@ctx.types[raw_decl(edecl)].ty_id)))
+    @record(e, @ctx.tys.app(seed, []TyId.of(eff_ty, irt)))
 }
 
 /// Name the first undeclared type name in a handler op's `-> T`, through the door
@@ -168,15 +182,15 @@ fn Checker mut @report_if_ret_ref_undeclared(okids []Node) -> bool {
 /// (`@ret_expect` / `@tail_value_body` / `@judge_return`), so `return` and
 /// the tail-value rule behave EXACTLY as in a fn body -- one return
 /// discipline, not a handler-flavoured copy.
-fn Checker mut @type_handler_op(op Node, eff_name str, schema EffectDef) -> () {
+fn Checker mut @type_handler_op(op Node, eff_name str, schema EffectDef, args []TyId) -> () {
     ro lexical = @scope.lexical
     @scope.lexical = binding_scope_of(op)
-    @type_handler_op_in_scope(op, eff_name, schema)
+    @type_handler_op_in_scope(op, eff_name, schema, args)
     @scope.lexical = lexical
 }
 
 /// Judge one operation with its lexical binding scope already installed.
-fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef) -> () {
+fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef, args []TyId) -> () {
     ro okids = branch_children(op)
     // SILENT-OK: an op with no children at all is the parser's recovery
     // marker in a shape the walk already reported -- a nameless op has no
@@ -218,7 +232,7 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
     for c in okids {
         has_ret = has_ret || c.kind_of() == NodeKind.RetType
     }
-    if !has_ret {
+    if !has_ret && eff_name != FAIL_EFFECT {
         ro advice = if is_ty(sig.ret_id) {
             ty_source_name(@ctx, sig.ret_id)
         } else {
@@ -230,7 +244,11 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
         }
         return
     }
-    ro lit_ret = effect_op_ret_type_of(okids, []str.new(), []TyId.new(), @ctx.types, @ctx.defs, @ctx.tys)
+    ro lit_ret = if has_ret {
+        effect_op_ret_type_of(okids, []str.new(), []TyId.new(), @ctx.types, @ctx.defs, @ctx.tys)
+    } else {
+        sig.ret_id
+    }
     if !is_ty(lit_ret) {
         // TWO CAUSES, AND THEY ARE DIFFERENT SENTENCES (measured 2026-09-23 at
         // the nova-kim acceptance). In an ORDINARY run -- `@substs` empty, and a
@@ -295,7 +313,8 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
             }
             return
         }
-        @bind_source(c.id_of(), pname, @ctx.effects.op_params[sig.param_off + pcnt], param_mode_at(pk))
+        ro param_ty = subst_type(@ctx, @ctx.effects.op_params[sig.param_off + pcnt], args)
+        @bind_source(c.id_of(), pname, param_ty, param_mode_at(pk))
         pcnt += 1
     }
     if pcnt < sig.param_cnt {
@@ -337,42 +356,7 @@ fn Checker mut @type_handler_op_in_scope(op Node, eff_name str, schema EffectDef
     @ret_ro = false
     @ret_expect = sig.ret_id
     @ret_unit = @returns_unit(sig.ret_id)
-    // THE BODY against the schema's return, through the fn body's own
-    // doors: `@ret_expect` is set so `return` operands and the tail value
-    // are judged by `@judge_return` (check/return_rules.nv:126) exactly as
-    // a fn body judges them, and `@tail_value_body` marks a BLOCK body so
-    // its tail expression is the returned value. BOTH are saved and
-    // restored: the literal is typed
-    // INSIDE some enclosing fn body whose return expectation must survive
-    // -- the same save/restore `@value_expect` keeps around calls. A call
-    // inside the body is link-checked like any other (E.9 step 1). The
-    // two shapes are a statement sequence, the
-    // `@type_body` precedent -- no `else` after the variant test (P21).
-    if body.kind_of() == NodeKind.Block {
-        // The tail is a VALUE only when the op declares one -- the fn body's
-        // own door (`value_body_of`): an op `-> ()` whose block ends in a
-        // `println(...)` was typed as returning that call (E.9 step 3).
-        @tail_value_body = value_body_of(okids)
-        @type_block(body)
-        @ret_expect = saved_ret
-        @tail_value_body = saved_tail
-        @ret_unit = saved_unit
-        @ret_ro = saved_ro
-        @sup_split_depth = saved_split
-        @scope.release(pmark)
-        // SILENT-OK: the block body was typed and its tail judged inside
-        // `@type_block` through the very doors a fn body uses -- the
-        // decision this door exists for is made, and returning only hands
-        // the next op its turn.
-        return
-    }
-    ro bmark = @out.len()
-    @type_tail_value(body)
-    if @out.len() == bmark {
-        @judge_return(body, @tail_type_of(body, TypeRead.Tail))
-    } else {
-        // Refused while typing: the walk already spoke.
-    }
+    @type_handler_body(body, sig.ret_id, false)
     @ret_expect = saved_ret
     @tail_value_body = saved_tail
     @ret_unit = saved_unit
@@ -424,7 +408,7 @@ fn Checker mut @type_with_handler_lambda(lit Node, eff_name str, applied TyId) -
 /// Type the single-operation handler lambda inside its installed lexical scope.
 fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applied TyId) -> () {
     ro schema = @ctx.effects.def_of(eff_name) ?? ice_at(
-        "novac/src/check/handler.nv:426",
+        "novac/src/check/handler.nv:410",
         "check: an effect declaration with no op schema reached the handler-lambda typist")
     if schema.op_cnt != 1 {
         @report_first_leaf_of(branch_children(lit), HANDLER_LAMBDA_MULTI_OP_MSG)
@@ -445,6 +429,8 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     @cap_marks.push(@scope.row_count())
     @cap_owners.push(lit.id_of())
     ro pmark = @scope.mark()
+    ro saved_irt = @handler_irt
+    @handler_irt = @ctx.prims.never_id
     // Params ride between the pipes as Ident leaves; `_` binds nothing.
     mut pi = 0
     mut bad_arity = false
@@ -482,42 +468,9 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
         // The operation's return IN THIS APPLICATION: a generic effect's
         // `-> E` means the argument written on the left.
         ro ret = subst_type(@ctx, sig.ret_id, args)
-        ro prefix = kids[kids.len() - 2]
-        ro explicit_exit = eff_name == FAIL_EFFECT && prefix.kind_of() == NodeKind.LeafNode &&
-            leaf_kind(prefix) == TokenKind.Ident && leaf_text(prefix) == INTERRUPT_WORD
-        @ret_expect = if explicit_exit { @ctx.prims.unit_id } else { ret }
-        // A `-> never` operation (D31's own `fail(value E) -> never`) has no
-        // normal completion: like a unit result, a block body is not asked
-        // for a tail value. The dispatch exits the with after cleanup.
-        ro unitish = @returns_unit(ret) || is_never_ty(@ctx.tys, ret)
-        @ret_unit = unitish
-        match body.kind_of() {
-            NodeKind.Block => {
-                if unitish {
-                    @tail_value_body = no_node()
-                } else {
-                    @tail_value_body = body.id_of()
-                }
-                @type_block(body)
-            }
-            other => {
-                // THE TAIL IS JUDGED ONLY WHEN IT REFUSED NOTHING (registry
-                // 984, the mark rule): `@tail_type_of` asks the lattice when
-                // the channel is silent, and a refused tail leaves it silent.
-                ro emark = @out.len()
-                @type_tail_value(body)
-                if @out.len() > emark {
-                    // SILENT-OK: the tail refused itself; the walk spoke.
-                } else if explicit_exit {
-                    @judge_return(body, @tail_type_of(body, TypeRead.Tail))
-                } else if unitish {
-                    // Legacy implicit handler exits still run for effect only.
-                    // Oracle 0.1.17 rejects normal completion of Fail (#2332).
-                } else {
-                    @judge_return(body, @tail_type_of(body, TypeRead.Tail))
-                }
-            }
-        }
+        @ret_expect = ret
+        @ret_unit = @returns_unit(ret)
+        @type_handler_body(body, ret, @ret_unit)
         @ret_expect = saved_ret
         @tail_value_body = saved_tail
         @ret_unit = saved_unit
@@ -527,6 +480,8 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     @scope.release(pmark)
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
+    ro irt = @handler_irt
+    @handler_irt = saved_irt
     if @out.len() > before { return }
     // THE HANDLER VALUE'S TYPE: the handler-type application `Effect[E]`,
     // the same term the handler literal records (one concept, one term) --
@@ -535,13 +490,59 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     match @ctx.defs.type_decl(eff_name) {
         Some(edecl) => {
             ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
-                "novac/src/check/handler.nv:537",
+                "novac/src/check/handler.nv:492",
                 "check: the Effect seed is not registered")
             ro eff_ty = if is_ty(applied) { applied } else { @ctx.types[raw_decl(edecl)].ty_id }
-            @record(lit, @ctx.tys.app(seed, []TyId.of(eff_ty)))
+            @record(lit, @ctx.tys.app(seed, []TyId.of(eff_ty, irt)))
         }
         None => {
             // SILENT-OK: the with-arm already refused the unknown name.
         }
     }
+}
+
+/// A held handler cannot retain an address into its creator's stack frame.
+fn Checker mut @check_held_handler_captures(lit Node) -> bool {
+    for c in @chan.captures_of(lit.id_of()) {
+        if c.by_ref {
+            @report_first_leaf_of([]Node.of(lit), HANDLER_LIT_POSITION_MSG)
+            return false
+        } else {
+            // A copied value lives in the handler context.
+        }
+    }
+    true
+}
+/// Recognize a hole only in the IRT argument of a factory return.
+fn handler_irt_effect(rk []Node) -> []Node {
+    if rk.len() != 3 || !rk[1].is_ident() || leaf_text(rk[1]) != HANDLER_CTOR ||
+        rk[2].kind_of() != NodeKind.Generics {
+        return []Node.new()
+    }
+    ro args = branch_children(rk[2])
+    if args.len() < 5 { return []Node.new() }
+    ro end = args.len() - 3
+    if leaf_kind(args[end]) != TokenKind.Comma || leaf_text(args[end + 1]) != "_" {
+        return []Node.new()
+    }
+    args[1..end]
+}
+
+/// Read the fixed effect argument from the factory's return annotation.
+fn handler_irt_parts(kids []Node) -> []Node {
+    for c in kids {
+        if c.kind_of() == NodeKind.RetType { return handler_irt_effect(branch_children(c)) }
+    }
+    []Node.new()
+}
+
+/// Check the fixed effect argument before publishing the inferred handler type.
+fn Checker mut @judge_inferred_handler_result(body Node, result TyId, parts []Node) -> bool {
+    if parts.len() == 0 { return true }
+    ro expected = @effect_term(parts)
+    if is_ty(expected) && handled_effect_name(@ctx, result) != "" && @ctx.tys.arg(result, 0) == expected {
+        return true
+    }
+    @reject_first_leaf_of([]Node.of(body), "cannot infer interrupt result for the declared effect (D87)")
+    false
 }

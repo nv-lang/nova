@@ -222,6 +222,10 @@ ForStmt =
 ThrowStmt =
   'throw' Lit?
 
+// D61: an explicit exit from a handler body.
+InterruptStmt =
+  'interrupt' Expr
+
 // D432, #672: a standalone statement in a consuming method of the type's module.
 // Ownership and field obligations are checked separately from the token shape.
 ConsumeReceiver =
@@ -250,6 +254,10 @@ AssignStmt =
 // неделе, строка его и закрывает. Контекстное слово, не лексема (D61): дверь
 // — spelling + форма (`with` Ident `=` на местах 0..2), см. parse.nv:842.
 WithStmt =
+  'with' 'ident' '=' handler:Expr (',' 'ident' '=' handler:Expr)* (Block | Err)
+
+// D61: the same scope in a value position.
+WithExpr =
   'with' 'ident' '=' handler:Expr (',' 'ident' '=' handler:Expr)* (Block | Err)
 
 // поправка 2026-09-23 (волна Э.7 п.4, план 274.11): две statement-формы
@@ -323,7 +331,7 @@ MatchExpr =
   'match' scrutinee:Expr '{' MatchArm* '}'
 
 MatchArm =
-  Pattern Guard? '=>' (Block | Expr) ','?
+  Pattern Guard? '=>' (Block | Expr | InterruptStmt) ','?
 
 Pattern =
   ( 'int'
@@ -420,7 +428,7 @@ Unsafe =
 ClosureLit =
   ( '|' ('ident' | '_')* '|'
   | '||'
-  ) (Block | Expr)
+  ) (Block | Expr | InterruptStmt)
 
 // A HANDLER LITERAL (D61), измерен на оракуле 2026-09-22: `effect Fs {
 // read(p str) -> []u8 => []u8.new() }`. Контекстное `effect` + имя + `{`
@@ -439,7 +447,7 @@ HandlerLit =
 // этой волной не читается. Отсутствующий RetType — ВИДИМО: чекер называет
 // его сам (E_INCOMPLETE_HANDLER_OP_DECL), а не угадывает тип.
 HandlerOp =
-  'ident' '(' Param* ')' RetType? ('=>' (Expr | Block) | Block)
+  'ident' '(' Param* ')' RetType? ('=>' (Expr | Block | InterruptStmt) | Block)
 
 //==========================================================================
 // Узлы ошибок -- часть формы, а не её отсутствие

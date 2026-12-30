@@ -359,7 +359,7 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
         @lower_while_let(st)
     } else if k == NodeKind.WithStmt {
         // E.9 step 2: install, run the body, restore on every exit (lower_with.nv).
-        @lower_with(st)
+        @lower_with(st, no_local())
     } else if k == NodeKind.SupervisedStmt {
         // E.9 step 4: a fiber scope around the body, joined on every exit.
         @lower_supervised(st)
@@ -385,6 +385,12 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
     } else if k == NodeKind.ConsumeReceiver {
         // The ownership transition has no runtime operation (D432).
         return
+    } else if k == NodeKind.InterruptStmt {
+        ro value = @lower_interrupt_operand(st)
+        @lower_cleanups(st.id_of(), ExitOutcome.NormalExit)
+        @ir.leave_all_scopes()
+        ro next = @ir.reserve()
+        @ir.close(Terminator.Interrupt(value), next)
     } else if k == NodeKind.ThrowStmt {
         ro payload = branch_children(st)[1]
         ro value = @ir.temp(@out.type_of(payload.id_of()))
@@ -486,7 +492,7 @@ fn Lowerer mut @lower_stmt(st Node) -> () {
         // subset".
         @lower_block_stmts_fn(st, false)
     } else {
-        ice_at("novac/src/lower/lowering.nv:489", "emit: statement kind outside the subset")
+        ice_at("novac/src/lower/lowering.nv:495", "emit: statement kind outside the subset")
     }
 }
 
@@ -635,7 +641,7 @@ fn Lowerer mut @lower_else_tail(c IfCtx, tail Node) -> () {
         // the IR already had that block -- the outer else.
         @lower_if_let(tail, Some(c))
     } else {
-        ice_at("novac/src/lower/lowering.nv:638", "emit: the else branch is neither a block nor a chained if / if-let")
+        ice_at("novac/src/lower/lowering.nv:644", "emit: the else branch is neither a block nor a chained if / if-let")
     }
 }
 
@@ -828,6 +834,10 @@ fn Lowerer mut @lower_place_value(e Node, dest Local) -> () {
 /// observable, so it becomes a SEQUENCE of statements rather than one expression the
 /// printer takes apart.
 fn Lowerer mut @lower_eval(e Node) -> () {
+    if e.kind_of() == NodeKind.WithExpr {
+        @lower_with(e, no_local())
+        return
+    }
     if is_println_call(e) {
         @lower_println(e)
         return
@@ -886,6 +896,12 @@ fn Lowerer mut @lower_value_source(e Node, ty TyId) -> Option[Local] {
         }
         ro result = @ir.temp(ty)
         @ir.place(e, result)
+        return Some(result)
+    }
+    if k == NodeKind.WithExpr {
+        ro result = @ir.temp(ty)
+        @ir.declare_zeroed(result)
+        @lower_with(e, result)
         return Some(result)
     }
     // `a && b` / `a || b` whose right side holds one: a branch (lower_hoist.nv, 1619).

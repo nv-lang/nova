@@ -170,8 +170,9 @@ export type Rvalue enum
     // the `Err` of the destination's own Result type over a local (the early return of
     // `x?` over a `Result`, D85)
     | ErrOf(ErrBuild)
+    | InterruptResult(int)
+    | BoxWithValue(Local)
     | CallNext(NextRead) // `next` of the iterator a local holds -- a `for` over an iterator (D58)
-
 /// ONE STEP OF A PLACE (wave M3c): a named field, or a positional component.
 ///
 /// The step carries the NAME the author wrote, not the field's registry row, and that is
@@ -281,12 +282,12 @@ export type Stmt enum
     | OutputEnd(bool) // the end of a print statement, once: true for `println`'s newline; both flush (1703)
     | SetHandler(HandlerSwap) // `prev = slot; slot = handler` -- a `with` binding installs
     | RestoreHandler(HandlerSwap) // `slot = prev` -- on EVERY exit of the `with` (E.9 step 2)
-    | PushFrame(int) // the `with`'s interrupt frame N, declared and pushed
+    | PushFrame(WithScope) // the `with`'s interrupt frame N, declared and pushed
     | PopFrame // the innermost interrupt frame popped -- paired with a PushFrame on every exit
     // the `with Fail`'s fail frame N: pushed, taken off on every exit, and the landing in it (registry 221.1 No.2052)
     | PushFailFrame(int)
     | PopFailFrame(int)
-    | Caught(int)
+    | Caught(int, bool)
     | ScopeOpen(int) // `supervised` scope N opened: its fiber queue, the early deadline armed (E.9 step 4)
     | ScopeJoin(int) // scope N joined -- its children run to the end; on EVERY exit of the body
     | Spawn(SpawnSite) // one `spawn`: its context filled, its fiber handed to the scope's queue
@@ -455,6 +456,7 @@ export type SwitchTerm value {
 /// but not yet sealed; `finish` refuses a body that still carries one.
 export type Terminator enum
     | Raise(Local) // D65 dispatch with live handlers and a materialized payload
+    | Interrupt(Local) // D61 payload after the handler body's cleanup
     | Return // control leaves the body; the value is in local 0
     | Goto(BlockId) // control continues in the named block
     | If(IfTerm) // two-way branch with a named join (M2b-1)
@@ -651,7 +653,7 @@ export fn FnBuilder mut @temp(ty TyId, address bool = false) -> Local {
 export fn FnBuilder mut @named(ty TyId, name str, scope int = -1) -> Local {
     if name == "" {
         ice_at(
-            "novac/src/lower/ir.nv:653",
+            "novac/src/lower/ir.nv:655",
             "lower: a named local needs a non-empty name -- temporaries go through temp()")
     }
     mut c_name = if name == "_" { "_novac_discard${@locals.len()}" } else { c_ident(name) }
@@ -694,7 +696,7 @@ fn FnBuilder mut @local(ty TyId, kind LocalKind, name str) -> Local {
 export fn FnBuilder mut @declare_zeroed(l Local) -> () {
     ro i = raw_local(l)
     if i < 0 || i >= @locals.len() {
-        ice_at("novac/src/lower/ir.nv:697", "lower: declaring a local the body never created")
+        ice_at("novac/src/lower/ir.nv:699", "lower: declaring a local the body never created")
     }
     ro d = @locals[i]
     @locals[i] = LocalDecl { ty: d.ty, kind: d.kind, name: d.name, decl_at: DeclAt.Zeroed }
@@ -707,7 +709,7 @@ export fn FnBuilder mut @declare_zeroed(l Local) -> () {
 export fn FnBuilder @decl_of(l Local) -> LocalDecl {
     ro i = raw_local(l)
     if i < 0 || i >= @locals.len() {
-        ice_at("novac/src/lower/ir.nv:710", "lower: asking the declaration of a local the body never created")
+        ice_at("novac/src/lower/ir.nv:712", "lower: asking the declaration of a local the body never created")
     }
     @locals[i]
 }
@@ -750,7 +752,7 @@ export fn Fn @binding_c_name(identity int) -> str {
         if b.identity == identity {
             ro i = raw_local(b.local)
             if i < 0 || i >= @locals.len() {
-                ice_at("novac/src/lower/ir.nv:753", "lower: a source binding names a local outside the finished body")
+                ice_at("novac/src/lower/ir.nv:755", "lower: a source binding names a local outside the finished body")
             }
             return @locals[i].name
         }
@@ -758,7 +760,7 @@ export fn Fn @binding_c_name(identity int) -> str {
     for p in @source_parameters {
         if p.identity == identity { return p.c_name }
     }
-    ice_at("novac/src/lower/ir.nv:761", "lower: finished body has no C name for the source binding identity")
+    ice_at("novac/src/lower/ir.nv:763", "lower: finished body has no C name for the source binding identity")
 }
 
 /// The statement recorded last -- the streaming bridge of waves M1/M2a: the
@@ -766,7 +768,7 @@ export fn Fn @binding_c_name(identity int) -> str {
 /// blocks. Asking with nothing recorded is a bug.
 export fn FnBuilder @last_stmt() -> Stmt {
     if @cur.len() == 0 {
-        ice_at("novac/src/lower/ir.nv:769", "lower: last_stmt asked before any statement was recorded")
+        ice_at("novac/src/lower/ir.nv:771", "lower: last_stmt asked before any statement was recorded")
     }
     @cur[@cur.len() - 1]
 }
@@ -866,17 +868,18 @@ export fn FnBuilder mut @store(target Node, op AssignOp, src Node) -> () {
 export fn FnBuilder mut @seal(b BlockId, term Terminator) -> () {
     ro i = raw_block(b)
     if i < 0 || i >= @blocks.len() {
-        ice_at("novac/src/lower/ir.nv:869", "lower: sealing a block that was never reserved")
+        ice_at("novac/src/lower/ir.nv:871", "lower: sealing a block that was never reserved")
     }
     match @blocks[i].term {
         Unreached => { } // the only legal state to seal from
-        Raise(_) | Return => ice_at("novac/src/lower/ir.nv:873", "lower: a block sealed twice (it already returns)")
-        Goto(_) => ice_at("novac/src/lower/ir.nv:874", "lower: a block sealed twice (it already jumps)")
-        If(_) => ice_at("novac/src/lower/ir.nv:875", "lower: a block sealed twice (it already branches)")
-        Loop(_) => ice_at("novac/src/lower/ir.nv:876", "lower: a block sealed twice (it already loops)")
-        Switch(_) => ice_at("novac/src/lower/ir.nv:877", "lower: a block sealed twice (it already switches)")
-        Break => ice_at("novac/src/lower/ir.nv:878", "lower: a block sealed twice (it already breaks)")
-        Continue => ice_at("novac/src/lower/ir.nv:879", "lower: a block sealed twice (it already continues)")
+        Raise(_) | Interrupt(_) | Return => ice_at(
+            "novac/src/lower/ir.nv:875", "lower: a block sealed twice (it already returns)")
+        Goto(_) => ice_at("novac/src/lower/ir.nv:877", "lower: a block sealed twice (it already jumps)")
+        If(_) => ice_at("novac/src/lower/ir.nv:878", "lower: a block sealed twice (it already branches)")
+        Loop(_) => ice_at("novac/src/lower/ir.nv:879", "lower: a block sealed twice (it already loops)")
+        Switch(_) => ice_at("novac/src/lower/ir.nv:880", "lower: a block sealed twice (it already switches)")
+        Break => ice_at("novac/src/lower/ir.nv:881", "lower: a block sealed twice (it already breaks)")
+        Continue => ice_at("novac/src/lower/ir.nv:882", "lower: a block sealed twice (it already continues)")
     }
     @blocks[i] = Block { stmts: @cur, term }
     @cur = []Stmt.new()
@@ -962,7 +965,7 @@ export fn FnBuilder mut @continue_loop() -> () {
 /// The end of the body: the current block returns. After this `finish` holds.
 export fn FnBuilder mut @end_body() -> () {
     if @scopes.len() > 0 {
-        ice_at("novac/src/lower/ir.nv:965", "lower: a function body ended inside an open with scope")
+        ice_at("novac/src/lower/ir.nv:968", "lower: a function body ended inside an open with scope")
     }
     @seal(@cur_id, Terminator.Return)
 }
@@ -971,12 +974,12 @@ export fn FnBuilder mut @end_body() -> () {
 /// was reserved and never sealed, are compiler bugs, named as such.
 export fn FnBuilder @finish() -> Fn {
     if @cur.len() > 0 {
-        ice_at("novac/src/lower/ir.nv:974", "lower: statements were placed after the last sealed block")
+        ice_at("novac/src/lower/ir.nv:977", "lower: statements were placed after the last sealed block")
     }
     for i in 0..@blocks.len() {
         match @blocks[i].term {
-            Unreached => ice_at("novac/src/lower/ir.nv:978", "lower: a reserved block was never sealed")
-            Raise(_) | Return => { } // sealed
+            Unreached => ice_at("novac/src/lower/ir.nv:981", "lower: a reserved block was never sealed")
+            Raise(_) | Interrupt(_) | Return => { } // sealed
             Goto(_) => { } // sealed
             If(_) => { } // sealed
             Loop(_) => { } // sealed

@@ -131,8 +131,14 @@ fn Checker mut @type_stmt_in_scope(st Node) -> () {
         @record(st, @ctx.prims.unit_id)
     } else if k == NodeKind.ThrowStmt {
         @type_throw(st)
+    } else if k == NodeKind.InterruptStmt {
+        @type_interrupt(st)
     } else if k == NodeKind.RetStmt {
         ro kids = branch_children(st)
+        if is_ty(@handler_irt) && is_never_ty(@ctx.tys, @ret_expect) {
+            @reject_first_leaf_of(kids, NEVER_HANDLER_RETURN_MSG)
+            return
+        }
         // A `return` inside a SPLIT supervised-value body cannot leave the
         // enclosing fn: the body is emitted as its own chain, so the jump
         // would print past the queue's cleanup with names the split never

@@ -72,12 +72,12 @@ import ../resolve.{FnIndex, FieldIndex}
 /// form and the fn-parameter rules — a declared type, no variadic — do
 /// not apply. The literal's own typist binds these positionally against
 /// the effect's schema, the same division WithStmt keeps for its pieces.
-/// handler_pos: a handler literal standing here is JUDGED -- the `with`
-/// binding's handler slot and a local binding's initializer, the only two
-/// doors that call `@type_handler_lit` (registry 1312). Not init_pos: that
-/// flag is also open in a `=>` body and an op body, where no door types the
-/// literal, and a position flag that says "judged" where nothing judges is
-/// the class this flag closes.
+/// handler_pos: a with binding, local initializer, or direct arrow function
+/// result where the literal is checked. An op body does not inherit it.
+/// The flag is computed at the position that calls the literal's checker.
+/// A child of a result expression has its own position.
+/// This keeps untyped literal positions from reaching emission (registry 1312).
+/// D87 places a factory's literal at the arrow function's result.
 /// if_branch / if_tail: a Block that is a branch of an `if` VALUE, and the
 /// value-placing tail of such a Block (registry 221.1 #1457). Read by the
 /// array literal's gate ONLY: `@lower_if_value` places each branch's tail
@@ -542,7 +542,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                         // A legal position: the walk descends into the block.
                     }
                 }
-                WithStmt => {
+                WithStmt | WithExpr => {
                     // READ and TYPED (E4 wave, 274.11): the statement's own
                     // doors -- binding resolution and the handler-value rule
                     // -- live in `@type_stmt`; the walk's only job here is
@@ -738,8 +738,8 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     }
                     // The initializer is also a JUDGED handler position:
                     // `@type_bind` routes a HandlerLit to its typist
-                    // (check/binds.nv), which is why only this loop -- not
-                    // LetDecl's or FnExprBody's -- opens handler_pos.
+                    // (check/binds.nv). A module binding has its own walk.
+                    // Arrow function results open the position below.
                     mut i = 0
                     for c in children {
                         @walk(c, init_pos: i == children.len() - 1,
@@ -749,18 +749,18 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                     return
                 }
                 FnExprBody => {
-                    // The LAST child is the initializer, and only there are a
-                    // record constructor and a match legal -- that is what
-                    // `init_pos` carries.
+                    // The final child supplies the function result. D87 allows
+                    // a handler literal as that result.
                     mut i = 0
                     for c in children {
-                        @walk(c, closure_pos: i == children.len() - 1, init_pos: i == children.len() - 1)
+                        ro result = i == children.len() - 1
+                        @walk(c, closure_pos: result, init_pos: result, handler_pos: result)
                         i += 1
                     }
                     return
                 }
                 ConsumeReceiver => { return }
-                ThrowStmt => {
+                ThrowStmt | InterruptStmt => {
                     // The statement parser requires one payload. Type it in
                     // the enclosing Fail context, including its lexical names.
                     @walk(children[1], init_pos: true)
@@ -887,7 +887,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
             // leave through `return` on every path: a terminating block's tail
             // is dead code, and a value position there would be a promise
             // nothing keeps.
-            ro tail_at = if kind == NodeKind.Block && !block_terminates(n) &&
+            ro tail_at = if kind == NodeKind.Block && !@block_terminates(n) &&
                             (arm_pos || n.id_of() == @tail_value_body) {
                 last_branch_of(children)
             } else {
@@ -895,7 +895,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
             }
             // THE TAIL OF AN `if`-VALUE BRANCH (registry 221.1 #1457): the
             // same slot, for the array literal's gate only (`if_tail`).
-            ro if_tail_at = if kind == NodeKind.Block && if_branch && !block_terminates(n) {
+            ro if_tail_at = if kind == NodeKind.Block && if_branch && !@block_terminates(n) {
                 last_branch_of(children)
             } else {
                 0 - 1
@@ -934,13 +934,15 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // agreed.
                       arg_pos: kind == NodeKind.Call || kind == NodeKind.MethodCall ||
                                kind == NodeKind.CtorField || kind == NodeKind.NamedArg ||
+                               kind == NodeKind.InterruptStmt ||
                                (kind == NodeKind.ArrayLit &&
                                 (of_lparen_at < 0 || at > of_lparen_at)),
                       index_pos: kind == NodeKind.Index && at == 2,
                       // ARM-BODY POSITION (2026-09-20): a `match` or an `if`
                       // standing as the body of an arm is a VALUE there, and
                       // the lowering has been able to place one since M2b-1d.
-                      arm_pos: at == body_at || at == tail_at,
+                      arm_pos: at == body_at || at == tail_at ||
+                               (kind == NodeKind.WithExpr && c.kind_of() == NodeKind.Block),
                       // A PARAMETER OF A HANDLER-LITERAL OP: bare names are
                       // the measured form there, and the fn-param rules do
                       // not apply (the flag's doc says why; the literal's
@@ -952,7 +954,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // (`with`, `=`, `,`), the effect's `EffectItem` (E.13)
                       // or the body Block, so a literal standing directly
                       // under it IS in the slot `@type_with_stmt` types.
-                      handler_pos: kind == NodeKind.WithStmt,
+                      handler_pos: kind == NodeKind.WithStmt || kind == NodeKind.WithExpr,
                       if_branch: value_if && c.kind_of() == NodeKind.Block,
                       if_tail: at == if_tail_at,
                       scrut_pos: kind == NodeKind.MatchExpr && at == 1,

@@ -61,6 +61,7 @@ fn closure_pos_of(kind NodeKind, c Node, at int, children []Node, inherited bool
     (kind == NodeKind.Block && c.kind_of() == NodeKind.ClosureLit && at == last_branch_of(children)) ||
     (kind == NodeKind.SupervisedStmt && named_arg_is(c, "on_timeout")) ||
     (kind == NodeKind.NamedArg && inherited && at == 2) ||
-    (kind == NodeKind.WithStmt && at > 0 && children[at - 1].kind_of() == NodeKind.LeafNode &&
+    ((kind == NodeKind.WithStmt || kind == NodeKind.WithExpr) && at > 0 &&
+        children[at - 1].kind_of() == NodeKind.LeafNode &&
         leaf_kind(children[at - 1]) == TokenKind.Assign) ||
     is_closure_arg_slot(kind, c)

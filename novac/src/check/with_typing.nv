@@ -16,7 +16,8 @@ module novac.check
 import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{FAIL_EFFECT, TypeKind, TIMEOUT_ERROR_TYPE, CANCEL_TOKEN_TYPE, OUTCOME_TYPE}
-import ../names.{raw_decl}
+import ../names.{raw_decl, no_decl, DeclId}
+import ../sem.{is_never_ty, handled_effect_name, is_any_ty}
 import ../sem.{branch_children, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name}
 import ../sem.{ParamMode}
@@ -60,6 +61,8 @@ fn Checker mut @type_with_stmt(st Node) -> () {
     // `,` at bi+3. The body is the LAST child; a missing body is an
     // error node the walk reported, and typing leaves it alone.
     ro wmark = @out.len()
+    ro as_value = st.kind_of() == NodeKind.WithExpr
+    mut interrupt_ty = @ctx.prims.never_id
     mut bi = 1
     while bi + 2 < kids.len() {
         ro nm = kids[bi]
@@ -87,6 +90,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         // declaration's own term; `Fail[MyErr]` answers the application --
         // and an application novac cannot read answers no type, which the
         // handler-lambda door below names.
+        mut bound_effect = no_decl()
         mut eff_applied = no_ty()
         mut eff_tparams = 0
         match @ctx.defs.type_decl(name) {
@@ -120,6 +124,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
                     // target, and the handler expression is typed below
                     // regardless of which arm of this match ran.
                     ro row = @ctx.types[raw_decl(d)]
+                    bound_effect = d
                     eff_tparams = row.tparam_cnt
                     if name == FAIL_EFFECT && nk.len() == 1 && eff_tparams == 1 &&
                             bare_fail_exit(kids[bi + 2]) {
@@ -171,6 +176,22 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         }
         if @out.len() == hmark {
             ro hty = @tail_type_of(kids[hexpr_at], TypeRead.Tail)
+            ro irt = if handled_effect_name(@ctx, hty) != "" { @ctx.tys.arg(hty, 1) } else { no_ty() }
+            @judge_with_interrupt(kids[hexpr_at], name, bound_effect, hty, irt, as_value)
+            if name == FAIL_EFFECT && is_ty(irt) && is_ty(eff_applied) &&
+                @ctx.tys.kind_of(eff_applied) == TypeKind.TkApp &&
+                @ctx.tys.arg(hty, 0) != eff_applied {
+                @reject_first_leaf_of([]Node.of(kids[hexpr_at]), "Fail handler payload type differs from the binding")
+            } else {
+                // A compatible or unparameterized binding.
+            }
+            if as_value {
+                interrupt_ty = @join_with_types(kids[hexpr_at], interrupt_ty, irt)
+            } else if name == FAIL_EFFECT || !is_never_ty(@ctx.tys, irt) {
+                interrupt_ty = @ctx.prims.unit_id
+            } else {
+                // A never handler has no interruption to add to this statement.
+            }
             if is_ty(hty) {
                 ro hk = @ctx.tys.kind_of(hty)
                 // A VALUE-TYPE kind is refused. The condition names the kinds
@@ -227,7 +248,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         // Handler arms see the outer key. Only the body sees this binding.
         ro mark = @scope.fail_keys.len()
         @push_throw_keys(kids)
-        @type_block(body)
+        @type_with_body(st, body, interrupt_ty, as_value)
         while @scope.fail_keys.len() > mark {
             ro _ = @scope.fail_keys.pop()
         }
@@ -235,6 +256,60 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         // A missing body is the parser's error node, reported by the
         // shape walk's generic Err arm, `@report_err_branch`
         // (check/rules.nv:791, called from check/check.nv:185).
+    }
+}
+
+/// Judge the handler against an already resolved binding.
+fn Checker mut @judge_with_interrupt(site Node, name str, bound DeclId,
+                                     handler TyId, irt TyId, as_value bool) -> () {
+    if bound == no_decl() || !is_ty(irt) { return }
+    ro implemented = @ctx.tys.decl_head_of(@ctx.tys.arg(handler, 0))
+    if implemented != bound {
+        @reject_first_leaf_of([]Node.of(site), "the handler does not implement `${name}`")
+        return
+    }
+    if as_value { return }
+    if is_never_ty(@ctx.tys, irt) || @returns_unit(irt) { return }
+    @reject_first_leaf_of([]Node.of(site), "a with statement requires an interrupt result of type () (E7301)")
+}
+
+/// Join the known handler and normal result types for a scalar with value.
+fn Checker mut @join_with_types(site Node, first TyId, second TyId) -> TyId {
+    if !is_ty(second) || is_never_ty(@ctx.tys, second) { return first }
+    if is_never_ty(@ctx.tys, first) || first == second { return second }
+    @reject_first_leaf_of([]Node.of(site), "cannot unify with-block body and interrupt types (D87)")
+    first
+}
+
+/// The body's ordinary completion contributes its value, or never on an exit.
+fn Checker mut @type_with_body(st Node, body Node, irt TyId, as_value bool) -> () {
+    if !as_value {
+        @record(st, irt)
+        @type_block(body)
+        // SILENT-OK: the statement interrupt type was already recorded.
+        return
+    }
+    ro mark = @out.len()
+    ro tail = @type_block_value(body, false)
+    // SILENT-OK: the body's own diagnostic already rejects the with.
+    if @out.len() != mark { return }
+    ro normal = if @block_terminates(body, checked: true) {
+        @ctx.prims.never_id
+    } else if is_ty(tail) {
+        tail
+    } else {
+        @ctx.prims.unit_id
+    }
+    ro result = if is_any_ty(@ctx.tys, @value_expect) {
+        @record(body, normal)
+        @value_expect
+    } else {
+        @join_with_types(st, irt, normal)
+    }
+    if @out.len() == mark {
+        @record(st, result)
+    } else {
+        // The join already reported incompatible types.
     }
 }
 
@@ -314,6 +389,8 @@ fn Checker mut @type_spawn_body(skids []Node, st Node, sbody Node) -> () {
     ro saved_split = @sup_split_depth
     @sup_split_depth = 0
     ro saved_depth = @sup_depth
+    ro saved_irt = @handler_irt
+    @handler_irt = no_ty()
     @sup_depth = if orphan { 0 } else { saved_depth }
     if parallel_child(st) {
         @type_iteration(st, sbody)
@@ -321,6 +398,7 @@ fn Checker mut @type_spawn_body(skids []Node, st Node, sbody Node) -> () {
         @type_block(sbody)
     }
     @sup_depth = saved_depth
+    @handler_irt = saved_irt
     @sup_split_depth = saved_split
     @scope.fail_base = saved_fail
     ro _ = @cap_marks.pop()

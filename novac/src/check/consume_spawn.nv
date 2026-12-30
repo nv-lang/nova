@@ -23,7 +23,7 @@ import ../types.{TyId, no_ty, is_ty}
 /// The kinds walked with the depth raised: a body that runs elsewhere or under a
 /// handler, and an assignment (branches, loops and blocks have their own paths).
 export fn is_compound_kind(k NodeKind) -> bool =>
-    k == NodeKind.WithStmt || k == NodeKind.SupervisedStmt || k == NodeKind.SpawnStmt ||
+    (k == NodeKind.WithStmt || k == NodeKind.WithExpr) || k == NodeKind.SupervisedStmt || k == NodeKind.SpawnStmt ||
     k == NodeKind.AssignStmt || k == NodeKind.HandlerLit || k == NodeKind.HandlerOp || k == NodeKind.ClosureLit
 
 /// The kinds that NAME a value where it lives rather than produce one: a name, `@`,
