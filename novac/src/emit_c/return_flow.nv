@@ -30,7 +30,7 @@ fn block_may_fall_through(body Fn, id BlockId, mut seen []bool) -> bool {
     }
     match block.term {
         Return | Unreached => true
-        Raise(_) | InterruptUnit => false
+        Raise(_) | Interrupt(_) => false
         Goto(next) => block_may_fall_through(body, next, seen)
         If(branch) => block_may_fall_through(body, branch.then, seen) || block_may_fall_through(body, branch.els, seen)
         Loop(turn) => block_may_fall_through(body, turn.exit, seen) || block_may_fall_through(body, turn.body, seen)

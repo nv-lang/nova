@@ -16,7 +16,7 @@
 module novac.lower
 import ../tree.{Node, NodeKind}
 import ../diag.{ice_at}
-import ../sem.{branch_children, leaf_text, first_ident_of, applied_args, is_never_ty}
+import ../sem.{branch_children, leaf_text, first_ident_of, applied_args, is_never_ty, handled_effect_name, is_unit_ty}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{FAIL_EFFECT, TypeKind}
 
@@ -37,9 +37,10 @@ fn Lowerer @fail_e_of(hexpr Node) -> TyId {
 /// checker reads it (`check/with_typing.nv`): `with`, then per binding the
 /// effect's name, `=`, the handler expression and an optional `,`; the body
 /// Block last. The checker accepted every piece before lowering is asked.
-fn Lowerer mut @lower_with(st Node) -> () {
+fn Lowerer mut @lower_with(st Node, dest Local) -> () {
     ro kids = branch_children(st)
     mut swaps = []HandlerSwap.new()
+    mut never_interrupts = true
     mut bi = 1
     while bi + 2 < kids.len() {
         ro nm = kids[bi]
@@ -49,16 +50,16 @@ fn Lowerer mut @lower_with(st Node) -> () {
         // schema's frame, not part of the effect's identity here.
         if nm.kind_of() != NodeKind.EffectItem {
             ice_at(
-                "novac/src/lower/lower_with.nv:51",
+                "novac/src/lower/lower_with.nv:52",
                 "lower: a with binding without its effect item reached the lowering")
         }
         ro hj = bi + 1
         if hj + 1 >= kids.len() {
-            ice_at("novac/src/lower/lower_with.nv:57", "lower: a with binding has no handler value")
+            ice_at("novac/src/lower/lower_with.nv:58", "lower: a with binding has no handler value")
             return
         }
         if kids[hj].kind_of() != NodeKind.LeafNode || leaf_text(kids[hj]) != "=" {
-            ice_at("novac/src/lower/lower_with.nv:61", "lower: a with binding has no assignment token")
+            ice_at("novac/src/lower/lower_with.nv:62", "lower: a with binding has no assignment token")
             return
         }
         ro hexpr = kids[hj + 1]
@@ -66,6 +67,8 @@ fn Lowerer mut @lower_with(st Node) -> () {
         // stack local is the GC root the thread slot is not (the runtime does
         // not scan thread-local storage).
         ro hty = @out.type_of(hexpr.id_of())
+        ro can_interrupt = handled_effect_name(@ctx, hty) == "" || !is_never_ty(@ctx.tys, @ctx.tys.arg(hty, 1))
+        never_interrupts = never_interrupts && !can_interrupt
         ro h = @ir.temp(hty)
         @lower_place(hexpr, h)
         // A `Fail` binding is an OWNER (registry 221.1 No.2052): its handler names
@@ -94,12 +97,19 @@ fn Lowerer mut @lower_with(st Node) -> () {
     ro body = kids[kids.len() - 1]
     if body.kind_of() != NodeKind.Block {
         ice_at(
-            "novac/src/lower/lower_with.nv:96",
+            "novac/src/lower/lower_with.nv:99",
             "lower: a with statement without its body block reached the lowering")
     }
-    ro irt = @out.type_if_known(st.id_of())
-    ro c = @ir.begin_with(swaps, no_interrupt: is_never_ty(@ctx.tys, irt))
-    @lower_block_stmts_fn(body, false)
+    ro c = if dest == no_local() {
+        @ir.begin_with(swaps, no_interrupt: never_interrupts)
+    } else {
+        @ir.begin_with_result(swaps, never_interrupts, dest)
+    }
+    if dest != no_local() && !is_unit_ty(@ctx, @ir.decl_of(dest).ty) {
+        @lower_block_stmts_value(body, dest)
+    } else {
+        @lower_block_stmts_fn(body, false)
+    }
     @ir.end_with(c)
 }
 
@@ -182,4 +192,23 @@ export fn Lowerer mut @lower_sup_body_eager(body Node, q int) -> () {
     ro at = @ir.push_sup_scope(q)
     @lower_block_stmts_fn(body, false)
     @ir.pop_sup_scope(at)
+}
+
+/// Lower an arrow operation with an explicit interruption.
+export fn Lowerer mut @lower_interrupt_body(st Node) -> () {
+    ro payload = @lower_interrupt_operand(st)
+    @ir.end_interrupt_body(payload)
+}
+
+/// Evaluate the operand while its handler scopes are still installed.
+fn Lowerer mut @lower_interrupt_operand(st Node) -> Local {
+    ro operand = branch_children(st)[1]
+    ro ty = @out.type_of(st.id_of())
+    if is_never_ty(@ctx.tys, ty) {
+        @lower_eval(operand)
+        return no_local()
+    }
+    ro value = @ir.temp(ty)
+    @lower_place(operand, value)
+    value
 }

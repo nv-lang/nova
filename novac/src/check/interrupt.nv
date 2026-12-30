@@ -7,11 +7,11 @@ module novac.check
 
 import ../tree.{Node, NodeKind, no_node}
 import ../sem.{branch_children, is_never_ty}
-import ../types.{TyId, is_ty}
+import ../types.{TyId, is_ty, no_ty}
 
 const NEVER_HANDLER_RETURN_MSG = "a handler for an operation returning never cannot complete normally (D61)"
 
-/// Type an explicit interruption in Carina's statement with form.
+/// Type the interrupt operand without changing the enclosing operation's return.
 fn Checker mut @type_interrupt(st Node) -> () {
     ro kids = branch_children(st)
     if !is_ty(@handler_irt) {
@@ -20,19 +20,27 @@ fn Checker mut @type_interrupt(st Node) -> () {
     }
     ro payload = kids[1]
     ro mark = @out.len()
-    ro saved = @ret_expect
-    @ret_expect = @ctx.prims.unit_id
-    @type_tail_value(payload)
-    if @out.len() == mark {
-        @judge_return(payload, @tail_type_of(payload, TypeRead.Tail))
-    } else {
-        // The payload already has a diagnostic.
-    }
-    @ret_expect = saved
+    ro saved = @value_expect
+    @value_expect = no_ty()
+    @type_expr(payload)
+    @value_expect = saved
     // SILENT-OK: the operand already has its diagnostic.
     if @out.len() != mark { return }
-    @handler_irt = @ctx.prims.unit_id
-    @record(st, @handler_irt)
+    ro ty = @tail_type_of(payload, TypeRead.Tail)
+    if !is_ty(ty) {
+        @reject_first_leaf_of(kids, "outside the subset: an interrupt operand needs a checked type")
+        return
+    }
+    if is_never_ty(@ctx.tys, ty) {
+        @record(st, @ctx.prims.never_id)
+        return
+    }
+    if !is_never_ty(@ctx.tys, @handler_irt) && ty != @handler_irt {
+        @reject_first_leaf_of(kids, "handler has incompatible interrupt types (D87)")
+        return
+    }
+    @handler_irt = ty
+    @record(st, ty)
 }
 
 /// Check one handler operation with its schema result and interrupt context

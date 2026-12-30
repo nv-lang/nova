@@ -542,7 +542,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                         // A legal position: the walk descends into the block.
                     }
                 }
-                WithStmt => {
+                WithStmt | WithExpr => {
                     // READ and TYPED (E4 wave, 274.11): the statement's own
                     // doors -- binding resolution and the handler-value rule
                     // -- live in `@type_stmt`; the walk's only job here is
@@ -934,13 +934,15 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // agreed.
                       arg_pos: kind == NodeKind.Call || kind == NodeKind.MethodCall ||
                                kind == NodeKind.CtorField || kind == NodeKind.NamedArg ||
+                               kind == NodeKind.InterruptStmt ||
                                (kind == NodeKind.ArrayLit &&
                                 (of_lparen_at < 0 || at > of_lparen_at)),
                       index_pos: kind == NodeKind.Index && at == 2,
                       // ARM-BODY POSITION (2026-09-20): a `match` or an `if`
                       // standing as the body of an arm is a VALUE there, and
                       // the lowering has been able to place one since M2b-1d.
-                      arm_pos: at == body_at || at == tail_at,
+                      arm_pos: at == body_at || at == tail_at ||
+                               (kind == NodeKind.WithExpr && c.kind_of() == NodeKind.Block),
                       // A PARAMETER OF A HANDLER-LITERAL OP: bare names are
                       // the measured form there, and the fn-param rules do
                       // not apply (the flag's doc says why; the literal's
@@ -952,7 +954,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
                       // (`with`, `=`, `,`), the effect's `EffectItem` (E.13)
                       // or the body Block, so a literal standing directly
                       // under it IS in the slot `@type_with_stmt` types.
-                      handler_pos: kind == NodeKind.WithStmt,
+                      handler_pos: kind == NodeKind.WithStmt || kind == NodeKind.WithExpr,
                       if_branch: value_if && c.kind_of() == NodeKind.Block,
                       if_tail: at == if_tail_at,
                       scrut_pos: kind == NodeKind.MatchExpr && at == 1,

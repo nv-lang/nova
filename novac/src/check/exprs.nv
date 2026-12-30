@@ -916,6 +916,8 @@ fn Checker mut @type_expr(e Node) -> () {
         // values; where the language will want one, its door will call
         // this typist, the match precedent).
         @type_handler_lit(e)
+    } else if k == NodeKind.WithExpr {
+        @type_with_stmt(e)
     } else if k == NodeKind.ClosureLit {
         // A written function type constrains the literal. Without one only
         // a nullary closure has all parameter types available here.
@@ -932,7 +934,6 @@ fn Checker mut @type_expr(e Node) -> () {
         // a fn's expression body -- call @type_match themselves.
     }
 }
-
 // The operator judges -- which operand types an operator is compiled for, the
 // literal-adaptation step and the printer set -- live in `operators.nv`, the
 // co-equal file of this module that owns operators (moved 2026-09-04 when this

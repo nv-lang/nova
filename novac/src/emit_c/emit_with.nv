@@ -6,10 +6,11 @@
 module novac.emit_c
 
 import ../builtins.{FAIL_EFFECT}
-import ../lower.{WithScope}
+import ../lower.{WithScope, LocalDecl}
 import ../tree.{Node, NodeKind}
-import ../types.{is_ty}
-import ../sem.{CheckOut, CNames, c_ident, effect_slot_c, effect_vtable_c, branch_children, first_ident_of}
+import ../types.{TyId, is_ty}
+import ../sem.{CheckOut, CNames, Ctx, is_unit_ty, prim_row_of, c_type, c_ident}
+import ../sem.{effect_slot_c, effect_vtable_c, branch_children, first_ident_of}
 
 /// Form the C symbol from the ordered effect slots of a with scope.
 fn with_restorer_name(tag str, effects []str) -> str {
@@ -67,7 +68,7 @@ fn Emitter mut @emit_with_restorers(file Node, out CheckOut, insts []Instantiati
 /// A checked with node records its interrupt type in the normal type channel.
 fn collect_checked_scopes(n Node, out CheckOut, mut scopes []Node) -> () {
     if n.kind_of() == NodeKind.LeafNode { return }
-    if n.kind_of() == NodeKind.WithStmt && is_ty(out.type_if_known(n.id_of())) {
+    if (n.kind_of() == NodeKind.WithStmt || n.kind_of() == NodeKind.WithExpr) && is_ty(out.type_if_known(n.id_of())) {
         scopes.push(n)
     } else {
         // Other nodes may enclose scopes, but introduce no callback themselves.
@@ -93,4 +94,34 @@ fn Emitter mut @emit_scope_restorer(slots []str, name str) -> () {
         // Only Fail adds the two dynamic frame slots.
     }
     @body.append("}\n")
+}
+
+/// Transfer the operand using the matching interrupt-frame ABI slot.
+fn Emitter mut @emit_interrupt_value(payload LocalDecl) -> () {
+    if is_unit_ty(@ctx, payload.ty) {
+        @body.append("    nova_interrupt(0);\n")
+    } else if uses_inline_interrupt(@ctx, payload.ty) {
+        @body.append("    nova_interrupt(${payload.name});\n")
+    } else {
+        ro ty = c_type(@ctx, payload.ty)
+        @body.append("    { ${ty} *_novac_interrupt_payload = nova_alloc(sizeof(${ty}));\n")
+        @body.append("    *_novac_interrupt_payload = ${payload.name};\n")
+        @body.append("    nova_interrupt_ptr(_novac_interrupt_payload); }\n")
+    }
+    @body.append("    abort();\n")
+}
+
+/// Read the slot that the interrupted handler wrote.
+fn interrupt_result_c(ctx Ctx, ty TyId, frame int) -> str {
+    if is_unit_ty(ctx, ty) { return "NOVA_UNIT" }
+    if uses_inline_interrupt(ctx, ty) { return "_novac_f${frame}.value" }
+    "*(${c_type(ctx, ty)} *)_novac_f${frame}.value_ptr"
+}
+
+/// The integer frame slot stores signed values; unsigned types use the pointer slot.
+fn uses_inline_interrupt(ctx Ctx, ty TyId) -> bool {
+    match prim_row_of(ctx.tys, ty) {
+        Some(row) => row.signed
+        None => false
+    }
 }

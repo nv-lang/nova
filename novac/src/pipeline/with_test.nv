@@ -539,4 +539,30 @@ test "D441: a local effect reached through relay registers one TLS slot for both
     assert(c.contains("return h->sample(h->ctx);"))
     assert(c.contains("return h->fallback(h->ctx);"))
     assert(c.contains("nova_os_thread_call("))
+
+    // D87/D88: a local handler transfers its typed value to the with join.
+    ro typed = "type Signal effect {\n fn run(n int) -> int\n}\n\nfn run_all(do_interrupt bool) -> int {\n    ro outer Effect[Signal, int] = effect Signal {\n        run(n int) -> int {\n            if do_interrupt { interrupt n }\n            7\n        }\n    }\n    ro a = with Signal = outer {\n        ro b = with Signal = |n| interrupt n {\n            Signal.run(11)\n            0\n        }\n        Signal.run(42) + b\n    }\n    a\n}\n\nfn return_first() -> int {\n    ro regular Effect[Signal, never] = effect Signal { run(n int) -> int => n }\n    ro outer Effect[Signal] = effect Signal {\n        run(n int) -> int {\n            interrupt with Signal = regular { return n }\n        }\n    }\n    ro r = with Signal = outer {\n        Signal.run(7)\n    }\n    r\n}\n\nfn main() {\n    println(run_all(true))\n    println(run_all(false))\n    println(return_first())\n}\n"
+    ro (typed_diags, typed_c) = compile_to_c(typed, std_decls())
+    assert(typed_diags.len() == 0, messages(typed_diags))
+    assert(typed_c.contains("_novac_f0.value;"), typed_c)
+    assert(typed_c.contains("_novac_f1.value;"), typed_c)
+    assert(typed_c.contains("nova_interrupt(_novac_l"), typed_c)
+
+    ro declarations = "type Signal effect {\n fn run() -> int\n}\nfn main() {\n"
+    ro incompatible = " ro h = effect Signal { run() -> int { if true { interrupt 42 }\n interrupt \"oops\" } }\n"
+    ro (conflict, _) = compile_to_c("${declarations}${incompatible}}\n", std_decls())
+    assert(conflict.len() == 1, messages(conflict))
+    assert(messages(conflict).contains("handler has incompatible interrupt types"), messages(conflict))
+
+    ro mismatch = " ro h = effect Signal { run() -> int => interrupt 42 }\n ro r = with Signal = h { \"oops\" }\n"
+    ro (join_diags, _) = compile_to_c("${declarations}${mismatch}}\n", std_decls())
+    assert(join_diags.len() == 1, messages(join_diags))
+    assert(messages(join_diags).contains("cannot unify with-block body and interrupt types"), messages(join_diags))
+
+    for signature in []str.of("Effect[Signal]", "Effect[Signal, never]") {
+        ro invalid = " ro h ${signature} = effect Signal { run() -> int => interrupt 42 }\n"
+        ro (never_diags, _) = compile_to_c("${declarations}${invalid}}\n", std_decls())
+        assert(never_diags.len() == 1, messages(never_diags))
+        assert(messages(never_diags).contains("only an initializer of exactly the written type"), messages(never_diags))
+    }
 }

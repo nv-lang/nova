@@ -430,7 +430,7 @@ fn Checker mut @check_stack_closures(n Node, fl RowFlow, local_only bool) -> () 
     for c in kids {
         // A direct handler literal is installed only for the dynamic extent of with (D31).
         // The body is a Block, so this permission never reaches its closures.
-        ro scoped = bound || k == NodeKind.WithStmt
+        ro scoped = bound || (k == NodeKind.WithStmt || k == NodeKind.WithExpr)
         @check_stack_closures(c, fl, scoped && c.kind_of() == NodeKind.ClosureLit)
     }
 }
@@ -904,7 +904,8 @@ fn Checker mut @row_walk(n Node, mut fl RowFlow, remote bool, r int) -> RowTerm 
     }
     for child in kids {
         fl.detach_allowed = allowed ||
-            (k == NodeKind.WithStmt && child.kind_of() == NodeKind.Block && admits_detach(kids))
+            ((k == NodeKind.WithStmt || k == NodeKind.WithExpr) &&
+             child.kind_of() == NodeKind.Block && admits_detach(kids))
         // A consume initializer runs in the launching frame.
         ro launch = k == NodeKind.SpawnStmt && child.kind_of() == NodeKind.Block
         ro marks = @row_walk(child, fl, remote || launch, r)

@@ -319,10 +319,11 @@ fn Emitter mut @emit_op_fn(n int, op Node, sig_at int, has_caps bool) -> () {
 /// A block lowers its explicit statements. An arrow interruption has no
 /// statement list, so its operand and terminator are placed here.
 fn Emitter mut @finish_op_body(body Node, ret TyId) -> () {
-    ro interrupts = body.kind_of() == NodeKind.InterruptStmt
-    if interrupts {
-        @lo.ir.eval(branch_children(body)[1])
-    } else if body.kind_of() == NodeKind.Block {
+    if body.kind_of() == NodeKind.InterruptStmt {
+        @lo.lower_interrupt_body(body)
+        return
+    }
+    if body.kind_of() == NodeKind.Block {
         ro wants_value = !is_unit_ty(@ctx, ret) && !is_never_ty(@ctx.tys, ret)
         @lo.lower_block_stmts_fn(body, wants_value)
     } else if is_never_ty(@ctx.tys, ret) {
@@ -330,7 +331,7 @@ fn Emitter mut @finish_op_body(body Node, ret TyId) -> () {
     } else {
         @lo.lower_place(body, @lo.ir.ret_place())
     }
-    @lo.ir.end_body(interrupt_unit: interrupts)
+    @lo.ir.end_body()
 }
 
 /// A never operation has no ABI result even when a C branch looks open.

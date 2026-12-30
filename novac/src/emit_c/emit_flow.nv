@@ -41,7 +41,7 @@ import ../sem.{is_unit_ty, handled_effect_name, is_never_ty}
 import ../types.{is_ty}
 import ../lower.{WithScope}
 import ../lower.{IfCtx, LoopHead, Cond, Fn, Stmt, BlockId, SwitchTerm, no_block, raw_block}
-import ../lower.{HandlerSwap, CleanupCall, raw_local}
+import ../lower.{HandlerSwap, CleanupCall, raw_local, no_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
 import ../types.{TyId, no_ty}
 import ../sem.{c_type, effect_slot_c, is_any_ty, effect_vtable_c, effect_op_dispatcher_c}
@@ -247,8 +247,12 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
                 @emit_throw(payload.name, payload.ty)
                 return
             }
-            InterruptUnit => {
-                @body.append("    nova_interrupt(0);\n    abort();\n")
+            Interrupt(payload) => {
+                if payload == no_local() {
+                    @body.append("    abort();\n")
+                } else {
+                    @emit_interrupt_value(@lo.ir.decl_of(payload))
+                }
                 return
             }
             Return => {
@@ -450,7 +454,7 @@ fn Emitter mut @print_tested_arm(f Fn, first BlockId, heads []BlockId, uniq int,
                 last_join = gt.join
                 b = gt.then
             }
-            Raise(_) | InterruptUnit | Return => ice_at(
+            Raise(_) | Interrupt(_) | Return => ice_at(
                 "novac/src/emit_c/emit_flow.nv:458",
                 "emit: a tested arm whose block returns instead of branching")
             Goto(_) => ice_at(
