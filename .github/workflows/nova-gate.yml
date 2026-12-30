@@ -274,6 +274,7 @@ jobs:
       - name: Verify native bootstrap and module runner controls
         run: |
           python3 scripts/guards/selftest/test-carina-linux-bootstrap.py
+          python3 scripts/guards/selftest/test-check-carina-p30.py
           python3 scripts/tools/carina-module-tests.py --repo "$GITHUB_WORKSPACE" --b2 "$NOVAC" \
             --std "$GITHUB_WORKSPACE/std/src" --runtime "$GITHUB_WORKSPACE/compiler-codegen/nova_rt" \
             --libuv "$CARINA_BOOTSTRAP_DIR/libuv/libuv.a" --work-dir "$CARINA_BOOTSTRAP_DIR/controls" --self-test
@@ -291,6 +292,7 @@ jobs:
           path: |
             ${{ env.CARINA_BOOTSTRAP_DIR }}/build.log
             ${{ env.CARINA_BOOTSTRAP_DIR }}/prototypes.log
+            ${{ env.CARINA_BOOTSTRAP_DIR }}/p30-*.log
             ${{ env.CARINA_BOOTSTRAP_DIR }}/receipt.json
           if-no-files-found: error
 

@@ -528,6 +528,10 @@ if ! source "$ROOT/scripts/tools/carina-verify-b2.sh" "$ROOT"; then
     exit 1
 fi
 
+step "Carina P30 (Clang diagnostics by stage)"
+python3 "$ROOT/scripts/guards/check-carina-p30.py" \
+    --built "$CARINA_BOOTSTRAP_DIR" --logs "$CARINA_BOOTSTRAP_DIR" || fail "Carina P30 diagnostics failed"
+
 step "novac-guards (Э1-набор: файл/атомики/ключи/глобалы/форма/фикстуры + бинарь-четвёрка)"
 par_reset
 par_add "$ROOT/scripts/guards/check-novac-file-size.py" "файл novac длиннее 1000 строк (решение 12)"

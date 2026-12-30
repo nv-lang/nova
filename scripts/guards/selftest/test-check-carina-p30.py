@@ -35,9 +35,9 @@ class TestP30(unittest.TestCase):
             artifacts[name] = self.artifact(name, b"int a;\n")
         self.c1_hash = artifacts["C1.c"]
         self.receipt = {"schema": 1, "seed": dict(seed), "artifacts": artifacts}
-        self.write_receipt()
         for name in P30.LOGS:
-            (self.root / name).touch()
+            artifacts[name] = self.artifact(name, b"")
+        self.write_receipt()
 
     def artifact(self, name, data):
         (self.root / name).write_bytes(data)
@@ -50,6 +50,16 @@ class TestP30(unittest.TestCase):
         row = f"{P30.LOGS[name]}:1:{column}: warning: {message}\n"
         (self.root / name).write_text(row * count + f"{count} warning{'s' if count > 1 else ''} generated.\n",
                                       encoding="utf-8")
+
+        self.receipt["artifacts"][name] = P30.sha256(self.root / name)
+        self.write_receipt()
+
+    def test_truncated_capture(self):
+        for name in P30.LOGS:
+            with self.subTest(name=name):
+                self.warning(name)
+                (self.root / name).write_bytes(b"")
+                self.assertIn(f"{name}: diagnostic log does not match the bootstrap receipt", self.check())
 
     def entry(self, **changes):
         return {

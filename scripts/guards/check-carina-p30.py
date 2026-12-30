@@ -71,7 +71,7 @@ def verify_artifacts(built):
     for source in dict.fromkeys(LOGS.values()):
         if sha256(built / source) != hashes[source]:
             raise ValueError(f"{source} does not match the bootstrap receipt")
-    return hashes["C1.c"]
+    return hashes
 
 
 def read_exceptions(path, c1_hash, today):
@@ -143,13 +143,15 @@ def read_warnings(log, source):
 
 
 def check(built, logs, exceptions_path, today):
-    c1_hash = verify_artifacts(built)
-    approved = read_exceptions(exceptions_path, c1_hash, today)
+    hashes = verify_artifacts(built)
+    approved = read_exceptions(exceptions_path, hashes["C1.c"], today)
     problems = []
     observed = set()
     for name, source in LOGS.items():
         try:
             warnings = read_warnings(logs / name, built / source)
+            if sha256(logs / name) != hashes.get(name):
+                raise ValueError("diagnostic log does not match the bootstrap receipt")
         except (OSError, ValueError) as exc:
             problems.append(f"{name}: {exc}")
             continue

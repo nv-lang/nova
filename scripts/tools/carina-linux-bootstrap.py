@@ -39,6 +39,8 @@ SOURCE_PATHS = (
 )
 ARTIFACTS = (
     "seed", "b1", "b2", "C1.c", "C2.c", "C3.c", "build.log", "prototypes.log",
+    "p30-C1.c.log", "p30-C2.c.log", "p30-C3.c.log", "p30-smoke.c.log",
+    "p30-link-b1.log", "p30-link-b2.log", "p30-link-smoke.log",
     "smoke.c", "smoke", "smoke.stdout", "libuv/libuv.a", "gc/libgc.a",
 )
 
@@ -239,18 +241,20 @@ def build_stages(repo, revision, archive, out, log, prototypes):
             effect_count, "-I", rt.parent, "-I", rt / "libuv/include", "-I", rt / "gc/include",
         ]
         checks = diagnostic_flags(legacy_seed)
-        run(f"check prototypes {source.name}", [
+        audit = run(f"check prototypes {source.name}", [
             "clang", *flags, *checks,
             "-fsyntax-only", source,
         ], diagnostics=prototypes)
+        (out / f"p30-{source.name}.log").write_bytes(audit.stderr)
         if exe is not None:
             units = (*NATIVE["RT_SOURCES"], *NATIVE["RT_LIBUV_SOURCES"], "eventloop.c")
-            run(f"link {exe.name}", [
+            linked = run(f"link {exe.name}", [
                 "clang", *flags, *checks, "-ffunction-sections", "-fdata-sections",
                 "-Wl,--gc-sections", source, *(rt / unit for unit in units),
                 out / "libuv/libuv.a", out / "gc/libgc.a", "-pthread", "-ldl", "-lrt", "-lm",
                 "-o", exe,
             ])
+            (out / f"p30-link-{exe.name}.log").write_bytes(linked.stderr)
 
     entry = repo / "novac/src/main.nv"
     c1, c2, c3 = (out / f"C{i}.c" for i in range(1, 4))
