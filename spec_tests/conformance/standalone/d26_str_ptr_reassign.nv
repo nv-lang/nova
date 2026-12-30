@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT str ptr reassignment ok
+module standalone.d26_str_ptr_reassign
+
+fn str mut @retarget_ptr(next str) -> () {
+    (@ptr) = next.ptr
+}
+
+fn str mut @retarget_text(next str) -> () {
+    assert(@byte_len() == 6)
+    @ptr = next.ptr
+    @len = next.byte_len()
+    assert(@byte_len() == 12)
+}
+
+fn str @retarget_local(next str) -> str {
+    mut local = @
+    ((local).ptr) = next.ptr
+    local
+}
+
+fn main() Io -> () {
+    ro previous = "кот"
+    ro next = "дом"
+    mut word = previous
+    word.retarget_ptr(next)
+    assert(word == "дом")
+    assert(previous == "кот")
+    assert(previous.retarget_local(next) == "дом")
+    assert(previous == "кот")
+    word = previous
+    word.retarget_text("машина")
+    assert(word == "машина")
+    assert(word.byte_len() == 12)
+    assert(previous == "кот")
+    println("str ptr reassignment ok")
+}

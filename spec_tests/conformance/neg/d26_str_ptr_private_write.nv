@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_PRIV_FIELD_WRITE
+module neg.d26_str_ptr_private_write
+
+fn replace_backing() -> () {
+    mut word = "кот"
+    word.ptr = "дом".ptr() // nova:expect E_PRIV_FIELD_WRITE
+}
+
+fn main() -> () {
+    replace_backing()
+}

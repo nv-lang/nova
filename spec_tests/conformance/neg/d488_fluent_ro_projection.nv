@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_RECEIVER_BINDING_NOT_MUT
+module neg.d488_fluent_ro_projection
+
+type Counter value { n int }
+type Holder value { counter Counter }
+
+fn Holder @peek() -> @ {}
+
+fn Counter mut @set_count(n int) -> () {
+    @n = n
+}
+
+fn main() -> () {
+    mut holder = Holder { counter: Counter { n: 1 } }
+    (holder.peek().counter).set_count(2) // nova:expect E_RECEIVER_BINDING_NOT_MUT
+}

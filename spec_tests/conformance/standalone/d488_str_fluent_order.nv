@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT string chain ok
+module standalone.d488_str_fluent_order
+
+type Holder { word str }
+
+type Trace { step int }
+
+fn Trace mut @advance(expected int) -> () {
+    assert(@step == expected)
+    @step += 1
+}
+
+fn str mut @mark_string(label str, mut trace Trace, expected int) Io -> @ {
+    trace.advance(expected)
+    println(label)
+}
+
+fn str mut @set_text(other str) -> () {
+    @ptr = other.ptr
+    @len = other.byte_len()
+}
+
+fn Holder mut @pick(mut trace Trace) Io -> @ {
+    trace.advance(3)
+    println("heap receiver")
+}
+
+fn replacement(mut trace Trace, expected int) Io -> str {
+    trace.advance(expected)
+    println("string argument")
+    "машина"
+}
+
+fn main() Io -> () {
+    mut trace = Trace { step: 0 }
+    ro previous = "кот"
+    mut word = previous
+    word.mark_string("string literal receiver", trace, 0).set_text("дом")
+    assert(word == "дом")
+    ((word.mark_string("string call receiver", trace, 1))).set_text(replacement(trace, 2))
+    assert(word == "машина")
+    assert(previous == "кот")
+    mut holder = Holder { word: previous }
+    (holder.pick(trace).word).set_text(replacement(trace, 4))
+    assert(holder.word == "машина")
+    assert(previous == "кот")
+    assert(trace.step == 5)
+    println("string chain ok")
+}

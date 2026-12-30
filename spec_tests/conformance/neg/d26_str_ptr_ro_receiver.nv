@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_READONLY_FIELD
+module neg.d26_str_ptr_ro_receiver
+
+fn str @retarget_ro(next str) -> () {
+    (@ptr) = next.ptr // nova:expect E_READONLY_FIELD
+}
+
+fn main() -> () {
+    "кот".retarget_ro("дом")
+}

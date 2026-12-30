@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_POINTER_RO_ASSIGN
+module neg.d26_str_ptr_pointee_write
+
+fn str mut @overwrite_byte(b u8) -> () {
+    unsafe {
+        @ptr.write_at(0, b) // nova:expect E_POINTER_RO_ASSIGN
+    }
+}
+
+fn main() -> () {
+    mut word = "кот"
+    word.overwrite_byte(0)
+}
