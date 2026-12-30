@@ -1,0 +1,13 @@
+// EXPECT_STDOUT 42
+module standalone.spawn_context_field_names
+
+fn main() Io -> () {
+    ro base = 30
+    ro ctx_base = 10
+    ro nv__ctx_base = 2
+    supervised {
+        spawn {
+            println("${base + ctx_base + nv__ctx_base}")
+        }
+    }
+}
