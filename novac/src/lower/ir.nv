@@ -443,6 +443,7 @@ export type EndRead value {
 export type SwitchTerm value {
     scrutinee Local /// the local the match tests
     arms []SwitchArm /// in source order
+    exhaustive bool /// the checker proved coverage of this source match
     join BlockId /// where every arm continues
     uniq int /// the number the printer's names are built from -- see the note below
 }
