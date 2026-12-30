@@ -94,15 +94,15 @@ fn Checker mut @type_handler_lit(e Node) -> () {
                     Branch { .. } => {}
                 }
             } else {
-                ro effect = if kids[2].kind_of() == NodeKind.Generics {
+                ro eff_ty = if kids[2].kind_of() == NodeKind.Generics {
                     @effect_term(kids[1..3])
                 } else {
                     @ctx.types[raw_decl(d)].ty_id
                 }
-                if !is_ty(effect) || (kids[2].kind_of() == NodeKind.Generics && name != FAIL_EFFECT) {
+                if !is_ty(eff_ty) || (kids[2].kind_of() == NodeKind.Generics && name != FAIL_EFFECT) {
                     @reject_first_leaf_of(kids, "outside the subset: unreadable or unsupported handler effect application")
                 } else {
-                    @type_handler_resolved(e, kids, name, effect)
+                    @type_handler_resolved(e, kids, name, eff_ty)
                 }
             }
         }
@@ -112,7 +112,7 @@ fn Checker mut @type_handler_lit(e Node) -> () {
 /// THE LITERAL, RESOLVED: the effect declaration is a TkEffect row, so the
 /// schema is asked and every op is judged against it. Split from the
 /// resolving door so that door stays the with-arm's statement-match shape.
-fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, effect TyId) -> () {
+fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, eff_ty TyId) -> () {
     ro schema = @ctx.effects.def_of(name) ?? ice_at(
         "novac/src/check/handler.nv:116",
         "check: an effect declaration with no op schema reached the handler-literal typist")
@@ -132,7 +132,7 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, effect TyId
     @handler_irt = @ctx.prims.never_id
     for c in kids {
         if c.kind_of() != NodeKind.HandlerOp { continue }
-        @type_handler_op(c, name, schema, applied_args(@ctx, effect))
+        @type_handler_op(c, name, schema, applied_args(@ctx, eff_ty))
         // ONE OP, ONE DIAGNOSTIC SET: a refused op's body is not typed --
         // the schema has nothing to type it against, and cascading
         // "unknown name" about the op's own parameters would be the second
@@ -161,7 +161,7 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, effect TyId
     ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
         "novac/src/check/handler.nv:161",
         "check: the Effect seed is not registered (sem/sem.nv `seed_effect_ctor`)")
-    @record(e, @ctx.tys.app(seed, []TyId.of(effect, irt)))
+    @record(e, @ctx.tys.app(seed, []TyId.of(eff_ty, irt)))
 }
 
 /// Name the first undeclared type name in a handler op's `-> T`, through the door
