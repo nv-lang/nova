@@ -44,6 +44,13 @@ jobs:
           }
           "NOVA_SOURCE_SHA=$actual" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
+      - name: Resolve Oracle version and verify tag before building
+        shell: pwsh
+        run: |
+          $version = ./scripts/release/oracle-version.ps1
+          ./scripts/guards/selftest/test-oracle-windows-version.ps1
+          "NOVA_ORACLE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -75,11 +82,6 @@ jobs:
       - name: Build Nova CLI and LSP from dispatched source
         shell: pwsh
         run: |
-          $manifest = Get-Content nova-cli/Cargo.toml -Raw
-          if ($manifest -notmatch '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') {
-            throw "Oracle package version missing from nova-cli/Cargo.toml"
-          }
-          "NOVA_ORACLE_VERSION=$($Matches[1])" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           cargo build --release --manifest-path nova-cli/Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw "nova-cli release build failed: exit=$LASTEXITCODE" }
           Push-Location nova-lsp
