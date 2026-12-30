@@ -157,6 +157,14 @@ fn Emitter mut @emit_assign(a AssignStmt) -> () {
             // The value this line DEFINES is printed from the tree even when its
             // node is the hoisted one (registry 1619); its children read theirs.
             @hoist_root = e.id_of()
+            if d.kind == LocalKind.Address {
+                @emit_assign_head(d)
+                @body.append("&(")
+                @emit_expr(e)
+                @body.append(");\n")
+                @hoist_root = no_node()
+                return
+            }
             // Built FIRST: a construction lays its statements down before the
             // line that reads the temporary.
             ro built = @build_value(e, d.ty)
@@ -314,7 +322,7 @@ fn Emitter @operand_name(op Operand) -> str {
     match op {
         Place(src) => @lo.ir.decl_of(src).name
         Tree(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:316",
+            "novac/src/emit_c/emit_place.nv:324",
             "emit_c: an operand of the tree reached emit_assign -- the bridge is Rvalue.Expr")
     }
 }
@@ -330,6 +338,7 @@ fn Emitter mut @emit_assign_head(d LocalDecl) -> () {
     // level, eight for an assignment standing inside a branch.
     match d.kind {
         Return => @body.append("    return ")
+        Address => @body.append("    ${c_type(@ctx, d.ty)}* ${d.name} = ")
         Binding | Temp => {
             match d.decl_at {
                 FirstAssign => @body.append("    ${c_type(@ctx, d.ty)} ${d.name} = ")
@@ -456,7 +465,7 @@ fn Emitter mut @emit_element_store(st StoreStmt, built Option[str], base Node) -
     ro rt = @out.type_if_known(kids[0].id_of())
     if !is_ty(rt) {
         ice_at(
-            "novac/src/emit_c/emit_place.nv:458",
+            "novac/src/emit_c/emit_place.nv:467",
             "emit: an element store whose receiver type the checker did not record")
     } else {
         // Decided: the receiver's temporary is typed from it.

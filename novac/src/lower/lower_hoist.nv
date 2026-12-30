@@ -28,7 +28,7 @@ import ../tree.{Node, NodeKind, bin_op_of}
 import ../types.{is_ty}
 import ../sem.{branch_children, contains_call, is_expr_kind, is_printer_build_kind}
 import ../sem.{leaf_kind, option_eq_symbol, slice_shape_of}
-import ../sem.{is_place_expr, row_recv_by_pointer, raw_row, no_row, call_returns_recv_ref}
+import ../sem.{is_place_expr, row_recv_by_pointer, raw_row, no_row, is_fluent_place}
 
 /// A form whose value is laid down by blocks of the lowering and so cannot be
 /// printed inline from the tree.
@@ -336,8 +336,8 @@ fn Lowerer mut @hoist_ordered_args(call Node) -> () {
     // left to right and each hoist is a statement placed before the call's
     // own, so the order of effects is the order of the source by
     // construction rather than by anyone's care.
-    for k in kids {
-        ro c = carried_expr(k)
+    for i in 0..kids.len() {
+        ro c = carried_expr(kids[i])
         if !is_expr_kind(c.kind_of()) { continue }
         if !contains_call(c) { continue }
         // Laid down already (an enclosing door got here first): once is the rule.
@@ -352,7 +352,11 @@ fn Lowerer mut @hoist_ordered_args(call Node) -> () {
         } else {
             // A typed effectful argument: it gets its own local.
         }
-        ro l = @ir.temp(t)
+        // Ordering a fluent receiver must save its address while the full
+        // expression still owns the original place (D326 R6/R8, D484).
+        ro address = i == 0 && call.kind_of() == NodeKind.MethodCall &&
+            is_fluent_place(@ctx, @out, c)
+        ro l = @ir.temp(t, address: address)
         @lower_place(c, l)
         @ir.remember_hoist(c.id_of(), l)
     }
@@ -382,7 +386,7 @@ fn Lowerer mut @spill_value_receiver(call Node) -> () {
     ro recv = branch_children(call)[0]
     // A `-> @` by reference is a PLACE too: the receiver's own storage, which a
     // spill would copy away (R6/R8: `c.set(5).set(6)` writes `c` twice).
-    if is_place_expr(recv) || call_returns_recv_ref(@ctx, @out, recv) { return }
+    if is_place_expr(recv) || is_fluent_place(@ctx, @out, recv) { return }
     if @ir.local_of_node(recv.id_of()) != no_local() { return }
     ro t = @out.type_if_known(recv.id_of())
     if !is_ty(t) {

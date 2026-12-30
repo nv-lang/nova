@@ -58,21 +58,12 @@ export type BlockId int
 /// The index behind a `BlockId` -- for the printer and for tests.
 export fn raw_block(b BlockId) -> int => b as int
 
-/// WHAT A LOCAL IS FOR -- and ONLY that, since 2026-09-09. The one printing decision
-/// still taken from the ROLE is the return place: `Return` prints `return <v>;`. Where a
-/// local's DECLARATION goes is NOT decided here -- that is `DeclAt`, and a paragraph
-/// claiming otherwise stood at the top of this doc until 2026-09-13, six lines above the
-/// sentence that had retired it, and it read as a finished paragraph -- so a reader could
-/// leave with the retired model and never reach the correction. Until 2026-09-09 this
-/// field also
-/// decided WHERE the local is declared, and the two questions were welded: a compiler
-/// temporary declared BY ITS OWN VALUE was inexpressible, so the `match` scrutinee had to
-/// live in `named` although the compiler, not the author, invented its name. Moving it to
-/// `temp` lost the declaration outright and the C stopped compiling (measured in slice
-/// M2c). The declaration point now lives in `DeclAt`.
+/// The role of a local; declaration placement is independent (see DeclAt).
+#impl(Equal)
 export type LocalKind enum
     | Return // local 0, the value the body returns (rustc `_0`)
     | Binding // a source binding: its name is the author's
+    | Address // a temporary holding the address of a receiver place
     | Temp // a temporary of the lowering: its name comes from its own index (M2c)
 
 /// WHERE A LOCAL'S DECLARATION IS PRINTED. Two shapes, and they are the two the C needs:
@@ -651,16 +642,16 @@ export fn FnBuilder @ret_place() -> Local => Local(0)
 /// name depended on the order of printing, which wave M2b-2 had just stopped treating as
 /// significant. Two names could also collide: the same label handed to two locals printed
 /// one C variable for both (measured in `examples_basics_coalesce.nv`).
-export fn FnBuilder mut @temp(ty TyId) -> Local {
+export fn FnBuilder mut @temp(ty TyId, address bool = false) -> Local {
     ro name = "_novac_l${@locals.len()}"
-    @local(ty, LocalKind.Temp, @available_temp_name(name))
+    @local(ty, if address { LocalKind.Address } else { LocalKind.Temp }, @available_temp_name(name))
 }
 
 /// A local for the source binding `name` of type `ty`; each discard `_` gets its own C name (registry 1816).
 export fn FnBuilder mut @named(ty TyId, name str, scope int = -1) -> Local {
     if name == "" {
         ice_at(
-            "novac/src/lower/ir.nv:662",
+            "novac/src/lower/ir.nv:653",
             "lower: a named local needs a non-empty name -- temporaries go through temp()")
     }
     mut c_name = if name == "_" { "_novac_discard${@locals.len()}" } else { c_ident(name) }
@@ -703,7 +694,7 @@ fn FnBuilder mut @local(ty TyId, kind LocalKind, name str) -> Local {
 export fn FnBuilder mut @declare_zeroed(l Local) -> () {
     ro i = raw_local(l)
     if i < 0 || i >= @locals.len() {
-        ice_at("novac/src/lower/ir.nv:706", "lower: declaring a local the body never created")
+        ice_at("novac/src/lower/ir.nv:697", "lower: declaring a local the body never created")
     }
     ro d = @locals[i]
     @locals[i] = LocalDecl { ty: d.ty, kind: d.kind, name: d.name, decl_at: DeclAt.Zeroed }
@@ -716,7 +707,7 @@ export fn FnBuilder mut @declare_zeroed(l Local) -> () {
 export fn FnBuilder @decl_of(l Local) -> LocalDecl {
     ro i = raw_local(l)
     if i < 0 || i >= @locals.len() {
-        ice_at("novac/src/lower/ir.nv:719", "lower: asking the declaration of a local the body never created")
+        ice_at("novac/src/lower/ir.nv:710", "lower: asking the declaration of a local the body never created")
     }
     @locals[i]
 }
@@ -759,7 +750,7 @@ export fn Fn @binding_c_name(identity int) -> str {
         if b.identity == identity {
             ro i = raw_local(b.local)
             if i < 0 || i >= @locals.len() {
-                ice_at("novac/src/lower/ir.nv:762", "lower: a source binding names a local outside the finished body")
+                ice_at("novac/src/lower/ir.nv:753", "lower: a source binding names a local outside the finished body")
             }
             return @locals[i].name
         }
@@ -767,7 +758,7 @@ export fn Fn @binding_c_name(identity int) -> str {
     for p in @source_parameters {
         if p.identity == identity { return p.c_name }
     }
-    ice_at("novac/src/lower/ir.nv:770", "lower: finished body has no C name for the source binding identity")
+    ice_at("novac/src/lower/ir.nv:761", "lower: finished body has no C name for the source binding identity")
 }
 
 /// The statement recorded last -- the streaming bridge of waves M1/M2a: the
@@ -775,7 +766,7 @@ export fn Fn @binding_c_name(identity int) -> str {
 /// blocks. Asking with nothing recorded is a bug.
 export fn FnBuilder @last_stmt() -> Stmt {
     if @cur.len() == 0 {
-        ice_at("novac/src/lower/ir.nv:778", "lower: last_stmt asked before any statement was recorded")
+        ice_at("novac/src/lower/ir.nv:769", "lower: last_stmt asked before any statement was recorded")
     }
     @cur[@cur.len() - 1]
 }
@@ -875,17 +866,17 @@ export fn FnBuilder mut @store(target Node, op AssignOp, src Node) -> () {
 export fn FnBuilder mut @seal(b BlockId, term Terminator) -> () {
     ro i = raw_block(b)
     if i < 0 || i >= @blocks.len() {
-        ice_at("novac/src/lower/ir.nv:878", "lower: sealing a block that was never reserved")
+        ice_at("novac/src/lower/ir.nv:869", "lower: sealing a block that was never reserved")
     }
     match @blocks[i].term {
         Unreached => { } // the only legal state to seal from
-        Raise(_) | Return => ice_at("novac/src/lower/ir.nv:882", "lower: a block sealed twice (it already returns)")
-        Goto(_) => ice_at("novac/src/lower/ir.nv:883", "lower: a block sealed twice (it already jumps)")
-        If(_) => ice_at("novac/src/lower/ir.nv:884", "lower: a block sealed twice (it already branches)")
-        Loop(_) => ice_at("novac/src/lower/ir.nv:885", "lower: a block sealed twice (it already loops)")
-        Switch(_) => ice_at("novac/src/lower/ir.nv:886", "lower: a block sealed twice (it already switches)")
-        Break => ice_at("novac/src/lower/ir.nv:887", "lower: a block sealed twice (it already breaks)")
-        Continue => ice_at("novac/src/lower/ir.nv:888", "lower: a block sealed twice (it already continues)")
+        Raise(_) | Return => ice_at("novac/src/lower/ir.nv:873", "lower: a block sealed twice (it already returns)")
+        Goto(_) => ice_at("novac/src/lower/ir.nv:874", "lower: a block sealed twice (it already jumps)")
+        If(_) => ice_at("novac/src/lower/ir.nv:875", "lower: a block sealed twice (it already branches)")
+        Loop(_) => ice_at("novac/src/lower/ir.nv:876", "lower: a block sealed twice (it already loops)")
+        Switch(_) => ice_at("novac/src/lower/ir.nv:877", "lower: a block sealed twice (it already switches)")
+        Break => ice_at("novac/src/lower/ir.nv:878", "lower: a block sealed twice (it already breaks)")
+        Continue => ice_at("novac/src/lower/ir.nv:879", "lower: a block sealed twice (it already continues)")
     }
     @blocks[i] = Block { stmts: @cur, term }
     @cur = []Stmt.new()
@@ -971,7 +962,7 @@ export fn FnBuilder mut @continue_loop() -> () {
 /// The end of the body: the current block returns. After this `finish` holds.
 export fn FnBuilder mut @end_body() -> () {
     if @scopes.len() > 0 {
-        ice_at("novac/src/lower/ir.nv:974", "lower: a function body ended inside an open with scope")
+        ice_at("novac/src/lower/ir.nv:965", "lower: a function body ended inside an open with scope")
     }
     @seal(@cur_id, Terminator.Return)
 }
@@ -980,11 +971,11 @@ export fn FnBuilder mut @end_body() -> () {
 /// was reserved and never sealed, are compiler bugs, named as such.
 export fn FnBuilder @finish() -> Fn {
     if @cur.len() > 0 {
-        ice_at("novac/src/lower/ir.nv:983", "lower: statements were placed after the last sealed block")
+        ice_at("novac/src/lower/ir.nv:974", "lower: statements were placed after the last sealed block")
     }
     for i in 0..@blocks.len() {
         match @blocks[i].term {
-            Unreached => ice_at("novac/src/lower/ir.nv:987", "lower: a reserved block was never sealed")
+            Unreached => ice_at("novac/src/lower/ir.nv:978", "lower: a reserved block was never sealed")
             Raise(_) | Return => { } // sealed
             Goto(_) => { } // sealed
             If(_) => { } // sealed

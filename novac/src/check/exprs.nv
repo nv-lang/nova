@@ -603,7 +603,7 @@ fn Checker mut @type_expr(e Node) -> () {
                 Leaf(t) => {
                     ro owner = @scope.type_of_name(RECV_BINDING)
                     ro base = @field_owner(owner)
-                    if @type_string_pointer_field(e, owner, t.text) {
+                    if @type_string_backing_field(e, owner, t.text) {
                         // The primitive's private backing field was typed.
                     } else if @fres.has_field(@ctx.fields, base, t.text) {
                         @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, t.text)
@@ -713,7 +713,7 @@ fn Checker mut @type_expr(e Node) -> () {
         }
         match kids[2] {
             Leaf(t) => {
-                if @type_string_pointer_field(e, owner, t.text) {
+                if @type_string_backing_field(e, owner, t.text) {
                     // The primitive's private backing field was typed.
                 } else if !@fres.has_field(@ctx.fields, @field_owner(owner), t.text) || !@field_visible(owner, t.text) {
                     @refuse(t, "unknown field: this type has no field with this name")

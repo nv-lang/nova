@@ -17,7 +17,7 @@ module novac.emit_c
 import ../sem.{c_free_symbol, is_shell_outcome}
 import ../sem.{effect_op_dispatcher_c}
 // The absent local (F65): a node that was not hoisted.
-import ../lower.{no_local}
+import ../lower.{no_local, LocalKind}
 
 import ../lex.{TokenKind}
 import ../sem.{option_eq_symbol}
@@ -240,7 +240,8 @@ fn Emitter mut @emit_expr(e Node, condition bool = false) -> () {
     // the value of the assignment that defines it, which would read `x = x`.
     ro hl = if e.id_of() != @hoist_root { @lo.ir.local_of_node(e.id_of()) } else { no_local() }
     if hl != no_local() {
-        ro name = @lo.ir.decl_of(hl).name
+        ro d = @lo.ir.decl_of(hl)
+        ro name = if d.kind == LocalKind.Address { "(*${d.name})" } else { d.name }
         @body.append(if condition { "(${name})" } else { name })
         return
     } else {
@@ -333,7 +334,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
                 // hoist walks every statement -- a miss here is a hole, not
                 // a shape to print from the pool.
                 ice_at(
-                    "novac/src/emit_c/emit_expr.nv:335",
+                    "novac/src/emit_c/emit_expr.nv:336",
                     "emit_c: an interpolated literal the hoist never built (I1)")
             } else {
                 // A plain literal: the pool owns it, below.
@@ -344,7 +345,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
             ro idx = @pool.slot(leaf_text(t))
             @body.append("_novac_strlit_${@tag}${idx}")
         } else {
-            ice_at("novac/src/emit_c/emit_expr.nv:347", "emit_c: literal kind outside the subset")
+            ice_at("novac/src/emit_c/emit_expr.nv:348", "emit_c: literal kind outside the subset")
         }
     } else if k == NodeKind.ArrayLit {
         // Printed as the TEMPORARY its hoist built (wave B8): the literal is
@@ -354,7 +355,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         ro tmp = @lit_tmp[raw_node(e.id_of())]
         if tmp == "" {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:356",
+                "novac/src/emit_c/emit_expr.nv:357",
                 "emit: an array literal in expression position was never hoisted (wave B8)")
         } else {
             // Hoisted: the temporary carries the built vector.
@@ -367,7 +368,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         ro ttmp = @lit_tmp[raw_node(e.id_of())]
         if ttmp == "" {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:369",
+                "novac/src/emit_c/emit_expr.nv:370",
                 "emit: a tuple literal in expression position was never hoisted (B15 step 4a)")
         } else {
             // Hoisted: the temporary carries the built pair.
@@ -380,7 +381,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         ro rtmp = @lit_tmp[raw_node(e.id_of())]
         if rtmp == "" {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:382",
+                "novac/src/emit_c/emit_expr.nv:383",
                 "emit: a record constructor in expression position was never hoisted (wave B13)")
         } else {
             // Hoisted: the temporary carries the built record.
@@ -393,7 +394,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
     } else if k == NodeKind.InterpStr {
         ro itmp2 = @lit_tmp[raw_node(e.id_of())]
         if itmp2 == "" {
-            ice_at("novac/src/emit_c/emit_expr.nv:396", "emit_c: an interpolated string the hoist never built (I2)")
+            ice_at("novac/src/emit_c/emit_expr.nv:397", "emit_c: an interpolated string the hoist never built (I2)")
         }
         @body.append(itmp2)
     } else if k == NodeKind.Coalesce || k == NodeKind.Try {
@@ -402,7 +403,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         // IS that name.
         ro qtmp = @lit_tmp[raw_node(e.id_of())]
         if qtmp == "" {
-            ice_at("novac/src/emit_c/emit_expr.nv:405", "emit_c: a `??` the hoist never built (coalesce wave)")
+            ice_at("novac/src/emit_c/emit_expr.nv:406", "emit_c: a `??` the hoist never built (coalesce wave)")
         }
         @body.append(qtmp)
     } else if k == NodeKind.SelfExpr {
@@ -454,7 +455,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
                     return
                 }
                 CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) =>
-                    ice_at("novac/src/emit_c/emit_expr.nv:457", "emit: a field access resolved to a non-variant callee")
+                    ice_at("novac/src/emit_c/emit_expr.nv:458", "emit: a field access resolved to a non-variant callee")
             }
         } else {
             // An ordinary field access: the shapes below own it.
@@ -535,7 +536,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
                 // An ordinary method call: the row below is the decision.
             }
             CalleeSynthDisplay(_) => ice_at(
-                "novac/src/emit_c/emit_expr.nv:537",
+                "novac/src/emit_c/emit_expr.nv:538",
                 "emit: a method call resolved to a synthesized display -- the synthesis is recorded on an INTERPOLATION SLOT, and a written call has a row")
             CalleeLocal(t) => {
                 @emit_field_call(e, kids, t)
@@ -648,10 +649,10 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
             // its C 2026-09-03), never a call to a C function that exists
             // nowhere. One expression, so nothing is hoisted (274.6 V2b).
             CalleeSynthDisplay(_) => ice_at(
-                "novac/src/emit_c/emit_expr.nv:650",
+                "novac/src/emit_c/emit_expr.nv:651",
                 "emit: a call hoist for a synthesized display -- the synthesis is a slot, not a written call")
             CalleeEffectOp(_) => ice_at(
-                "novac/src/emit_c/emit_expr.nv:653",
+                "novac/src/emit_c/emit_expr.nv:654",
                 "emit: a call hoist for an effect operation -- an operation call is a method-call form, printed by its own arm")
             CalleeFn(row) => {
                 ro rt = @ctx.fns.rows[raw_row(row)].ret_id
@@ -742,7 +743,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         ro kids = branch_children(e)
         if kids.len() < 3 {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:744",
+                "novac/src/emit_c/emit_expr.nv:745",
                 "emit: an index with fewer than a receiver, `[` and an operand reached emission")
         } else {
             // The three children the checker judged.
@@ -754,7 +755,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
             ro rt = @out.type_if_known(kids[0].id_of())
             if !is_ty(rt) {
                 ice_at(
-                    "novac/src/emit_c/emit_expr.nv:756",
+                    "novac/src/emit_c/emit_expr.nv:757",
                     "emit: an index whose receiver type the checker did not record reached emission")
             } else {
                 // The receiver's type decides the symbol, below.
@@ -807,7 +808,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
         }
         if neg_int && !@arith_row(carrier).signed {
             ice_at(
-                "novac/src/emit_c/emit_expr.nv:809",
+                "novac/src/emit_c/emit_expr.nv:810",
                 "emit_c: unary minus on an unsigned operand passed the checker -- spec/conversions.md defines it for signed types only")
         }
         if neg_int {
@@ -944,7 +945,7 @@ fn Emitter mut @emit_expr_kind(e Node, k NodeKind) -> () {
             @body.append(")")
         }
     } else {
-        ice_at("novac/src/emit_c/emit_expr.nv:947", "emit: expression kind outside the subset")
+        ice_at("novac/src/emit_c/emit_expr.nv:948", "emit: expression kind outside the subset")
     }
 }
 
@@ -963,7 +964,7 @@ fn Emitter mut @emit_call_stmt(call Node) -> () {
         // of step 3b. A dead printer that restores retired behaviour is worse than none -- it
         // turns a hole into a silent divergence.
         ice_at(
-            "novac/src/emit_c/emit_expr.nv:965",
+            "novac/src/emit_c/emit_expr.nv:966",
             "emit_c: a println reached the call-statement door -- it is lowered, not printed (M3a)")
     } else {
         // An ordinary call: the lines below own it.

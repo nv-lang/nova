@@ -21,18 +21,19 @@ import ../builtins.{is_bulk_ptr_method, bulk_ptr_writes, bulk_ptr_is_bytes, BYTE
 import ../sem.{branch_children, leaf_text, is_expr_kind, c_type, is_int_prim}
 import ../types.{TyId, is_ty}
 
-/// D26: the str lang-item's pointer is visible only to methods of str.
-fn Checker mut @type_string_pointer_field(e Node, owner TyId, name str) -> bool {
-    if name == "ptr" && owner == @ctx.prims.str_id && @scope.is_bound(RECV_BINDING) &&
-       @scope.type_of_name(RECV_BINDING) == owner {
-        ro byte_ty = @ctx.ty_of_name_or_ice(BYTE_TYPE)
-        ro ptr_ty = @ctx.tys.ptr(byte_ty, false)
-        @record(e, ptr_ty)
-        true
-    } else {
-        // The caller resolves ordinary fields and diagnoses inaccessible ones.
-        false
+/// D26: the str lang-item's backing fields are visible only to methods of str.
+fn Checker mut @type_string_backing_field(e Node, owner TyId, name str) -> bool {
+    if owner != @ctx.prims.str_id || !@scope.is_bound(RECV_BINDING) ||
+       @scope.type_of_name(RECV_BINDING) != owner { return false }
+    if name == "len" {
+        @record(e, @ctx.prims.int_id)
+        return true
     }
+    if name != "ptr" { return false }
+    ro byte_ty = @ctx.ty_of_name_or_ice(BYTE_TYPE)
+    ro ptr_ty = @ctx.tys.ptr(byte_ty, false)
+    @record(e, ptr_ty)
+    true
 }
 
 /// `unsafe { ... }`: the block typed inside an unsafe context; its value, when

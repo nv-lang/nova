@@ -29,6 +29,8 @@ import ../sem.{branch_children, leaf_text, ParamMode}
 fn assign_target_root(e Node) -> Option[str] {
     ro k = e.kind_of()
     if k == NodeKind.Name { return Some(expr_leaf_name(e)) }
+    if k == NodeKind.SelfExpr || k == NodeKind.SelfField { return Some(RECV_BINDING) }
+    if k == NodeKind.Paren { return assign_target_root(branch_children(e)[1]) }
     if k == NodeKind.FieldAccess || k == NodeKind.Index {
         return assign_target_root(branch_children(e)[0])
     }
@@ -49,22 +51,18 @@ fn assign_target_root(e Node) -> Option[str] {
 /// an owned temporary's own field) is not this door's question and passes.
 fn Checker mut @report_if_assign_target_not_writable(kids []Node) -> bool {
     if @report_if_write_through_ro_view(kids) { return true }
-    if @is_string_pointer_target(kids[0]) {
-        @report_first_leaf_of(kids, "outside the subset: the string backing pointer is available for reads only")
-        return true
-    }
     if Some(name) = assign_target_root(kids[0]) {
         if !@scope.is_bound(name) { return false }
         match @scope.mode_of_name(name) {
             ModeMut => false
             ModeRo | ModeConsume => {
-                ro msg = if kids[0].kind_of() == NodeKind.Name {
+                ro msg = if unparen_assignment_target(kids[0]).kind_of() == NodeKind.Name {
                     "cannot assign to `${name}` -- it is bound `ro`, and only a `mut` binding may be reassigned; declare it `mut ${name}` if it needs to change (D184, E_LOCAL_NOT_MUT)"
                 } else {
                     "cannot mutate through `${name}` -- it is bound `ro`, and the binding governs every field or index reached through it; declare it `mut ${name}` if it needs to change (D175, E_READONLY_FIELD)"
                 }
                 match kids[1] {
-                    Leaf(tk) => @refuse(tk, msg)
+                    Leaf(tk) => @reject(tk, msg)
                     Branch { .. } => {}
                 }
                 true
@@ -73,22 +71,6 @@ fn Checker mut @report_if_assign_target_not_writable(kids []Node) -> bool {
     } else {
         false
     }
-}
-
-/// The D26 backing field is exposed only as a read in the subset.
-fn Checker @is_string_pointer_target(e Node) -> bool {
-    ro k = e.kind_of()
-    if k == NodeKind.Paren { return @is_string_pointer_target(branch_children(e)[1]) }
-    if k == NodeKind.SelfField {
-        return leaf_text(branch_children(e)[1]) == "ptr" && @scope.is_bound(RECV_BINDING) &&
-            @scope.type_of_name(RECV_BINDING) == @ctx.prims.str_id
-    }
-    if k == NodeKind.FieldAccess {
-        ro kids = branch_children(e)
-        return kids.len() >= 3 && leaf_text(kids[2]) == "ptr" &&
-            @chan.type_if_known(kids[0].id_of()) == @ctx.prims.str_id
-    }
-    false
 }
 
 /// Does this expression READ THROUGH a `ro` VIEW (D176, registry 1458)? A call
@@ -127,6 +109,12 @@ fn Checker @field_is_ro_view(owner TyId, name_leaf Node) -> bool {
     }
 }
 
+/// Parentheses preserve a place, including the view it is reached through.
+fn unparen_assignment_target(e Node) -> ro Node {
+    if e.kind_of() == NodeKind.Paren { return unparen_assignment_target(branch_children(e)[1]) }
+    e
+}
+
 /// A WRITE THROUGH A `ro` VIEW (D176, registry 1458): `view[i] = x` and
 /// `view.f = x`, where the indexed or accessed operand is a `ro` view, are
 /// refused with the oracle's code for the index form, `E_READONLY_CONTENT`
@@ -136,7 +124,7 @@ fn Checker @field_is_ro_view(owner TyId, name_leaf Node) -> bool {
 /// Reassigning a `ro` FIELD itself (`w.f = other`) is not a write through the
 /// view and passes (measured: the oracle accepts it, D176 freezes content).
 fn Checker mut @report_if_write_through_ro_view(kids []Node) -> bool {
-    ro t = kids[0]
+    ro t = unparen_assignment_target(kids[0])
     ro tk = t.kind_of()
     if tk != NodeKind.Index && tk != NodeKind.FieldAccess { return false }
     if !@hands_ro_view(branch_children(t)[0]) { return false }

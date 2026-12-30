@@ -74,7 +74,7 @@ import ../sem.{interp_slices, ctor_field_name}
 import ../sem.{c_ident}
 import ../sem.{c_struct, c_tag, c_tag_enum, c_maker, is_value_sum, VariantRow, raw_vrow, no_vrow}
 import ../sem.{field_range_of, variant_range_of, raw_frow, no_frow, file_decls, is_value_record, literal_elems}
-import ../sem.{recv_by_pointer_of}
+import ../sem.{receiver_uses_address}
 import ../sem.{vec_op_c}
 import ../sem.{decl_index_of_ty}
 import ../builtins.{bool_c_literal, RECV_C_NAME, LITERAL_PUSH, EMPTY_CTOR}
@@ -567,8 +567,8 @@ fn Emitter mut @emit_instance_protos(insts []Instantiation, ours []bool) -> () {
 /// which reads the value back through it.
 fn Emitter @returns_recv_pointer(row FnRow, ptypes []ParamDef) -> bool {
     ro fd = @ctx.fns.rows[raw_row(row)]
-    fd.ret_self && fd.has_recv && ptypes.len() > 0 && is_value_record(@ctx, ptypes[0].type_id) &&
-        recv_by_pointer_of(@ctx, row, ptypes[0].type_id, ptypes[0].mode)
+    fd.ret_self && fd.has_recv && ptypes.len() > 0 &&
+        receiver_uses_address(@ctx, row, ptypes[0].type_id, ptypes[0].mode)
 }
 
 /// The signature of a callable, up to but not including its body: `static`, the
@@ -611,8 +611,7 @@ fn Emitter mut @emit_signature(f Node, name str, row FnRow, subst []TyId, ptypes
         @body.append(c_type(@ctx, ptypes[0].type_id))
         // A `value` record's receiver by POINTER where D488 says so (R3 `mut @`,
         // R5 a `ro @` above three words): `NovaValue_X*`, the oracle's shape.
-        ro recv_t = ptypes[0].type_id
-        if is_value_record(@ctx, recv_t) && recv_by_pointer_of(@ctx, row, recv_t, ptypes[0].mode) {
+        if receiver_uses_address(@ctx, row, ptypes[0].type_id, ptypes[0].mode) {
             @body.append("*")
         } else {
             // A plain record is a pointer already; a small `ro` value record is a copy.
@@ -629,7 +628,7 @@ fn Emitter mut @emit_signature(f Node, name str, row FnRow, subst []TyId, ptypes
         // The name by its DOOR, not by index zero: `mut v int` puts the mode
         // there, and the emitter used to print the mode as the parameter name.
         ro pname = leaf_text(pk[param_name_at(pk) ?? ice_at(
-            "novac/src/emit_c/emit_c.nv:631",
+            "novac/src/emit_c/emit_c.nv:630",
             "emit: a parameter without a name reached the emitter")])
         // Position is the whole mapping: plan 273 §4.4 fixes a parameter's
         // slot, and the count is asserted after the loop rather than assumed.
@@ -682,10 +681,11 @@ fn Emitter mut @emit_callable(f Node, name str, row FnRow, subst []TyId, ptypes 
     // decides how `@` and `@field` are spelled in this body.
     ro has_value_recv = @ctx.fns.rows[raw_row(row)].has_recv && ptypes.len() > 0 &&
                         is_value_record(@ctx, ptypes[0].type_id)
-    ro by_ptr = has_value_recv && recv_by_pointer_of(@ctx, row, ptypes[0].type_id, ptypes[0].mode)
+    ro by_ptr = @ctx.fns.rows[raw_row(row)].has_recv && ptypes.len() > 0 &&
+        receiver_uses_address(@ctx, row, ptypes[0].type_id, ptypes[0].mode)
     ro has_str_recv = @ctx.fns.rows[raw_row(row)].has_recv && ptypes.len() > 0 &&
                       ptypes[0].type_id == @ctx.prims.str_id
-    @recv_copy = has_str_recv || (has_value_recv && !by_ptr)
+    @recv_copy = (has_str_recv || has_value_recv) && !by_ptr
     @recv_ptr_value = by_ptr
     @emit_requires_prologue(kids, name)
     mut has_expr_body = false

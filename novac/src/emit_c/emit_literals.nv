@@ -25,7 +25,6 @@ import ../sem.{interp_slices, ctor_field_name}
 import ../sem.{c_ident}
 import ../sem.{c_struct, c_tag, c_tag_enum, c_maker, is_value_sum, VariantRow, raw_vrow, no_vrow}
 import ../sem.{field_range_of, variant_range_of, raw_frow, no_frow, file_decls, is_value_record, literal_elems}
-import ../sem.{recv_by_pointer_of}
 import ../sem.{vec_op_c}
 import ../sem.{decl_index_of_ty}
 import ../builtins.{bool_c_literal, RECV_C_NAME, LITERAL_PUSH, EMPTY_CTOR, VEC_LEN_METHOD, VEC_INDEX_METHOD}
