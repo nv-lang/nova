@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: recursive
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -30,6 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/guards/selftest/test-runtime-sources.py
           bash scripts/release/check-oracle-packages.sh packages
           cat packages/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - name: Exercise Linux shutdown and child input outside the checkout

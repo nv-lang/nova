@@ -39,12 +39,14 @@ for platform in linux-x86_64 windows-x86_64 macos-arm64 macos-x86_64 src; do
         diff -ru std "$root/std"
     fi
     if [[ $platform = src ]]; then
+        python3 scripts/release/check-runtime-sources.py "$platform" "$root/compiler-codegen/nova_rt"
         test "$(gzip -dc "$out/$archive" | (git get-tar-commit-id; cat >/dev/null))" = "$(git rev-parse HEAD)"
         for module in gc libatomic_ops libuv; do
             test -s "$root/compiler-codegen/nova_rt/$module/README.md"
         done
         continue
     fi
+    python3 scripts/release/check-runtime-sources.py "$platform" "$root/nova_rt"
     file "$root/$cli" | grep -E "$arch"
     for path in $required gc/include/gc.h nova_rt/libuv/include/uv.h nova_rt/eventloop.c \
         nova_rt/runq.h nova_rt/vela_runq.h LICENSE-MIT LICENSE-APACHE THIRD_PARTY/go-LICENSE; do
