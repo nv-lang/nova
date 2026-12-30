@@ -200,11 +200,7 @@ jobs:
           # a commit that never touched novac (2026-08-16, first CI run of the split).
           fetch-depth: 0
 
-      # Baseline-only guard: report new Oracle paths, but do not block merges
-      # while REQUIRED F1/fixture checks still have fingerprinted legacy debt.
-      # Promote to a required check only after the pinned-B1 driver replaces F1.
-      - name: Carina anti-Oracle guard (baseline advisory)
-        continue-on-error: true
+      - name: Reject new Oracle build paths in Carina
         run: python scripts/guards/check-carina-no-oracle-build.py "$(pwd)"
 
       - name: Setup Rust toolchain (rustup, pinned to MSRV 1.85)
@@ -227,7 +223,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-novac-gate-cargo-
 
-      - name: Build nova-cli (release — the oracle that compiles novac)
+      - name: Build nova-cli for compatibility checks
         run: cargo build --release --manifest-path nova-cli/Cargo.toml
 
       # THE ORACLE'S FIXTURE BINARIES OUTLIVE THE RUN (registry 221.1 #1717).
@@ -270,10 +266,30 @@ jobs:
       - name: Interrupted pool diagnostic selftest (no compiler)
         run: python scripts/guards/selftest/test-gate-novac-par-partial.py "$RUNNER_TEMP"
 
+      - name: Bootstrap and verify Carina b2 from the pinned release seed
+        run: bash scripts/tools/ci-carina-bootstrap.sh
+      - name: Verify native bootstrap and module runner controls
+        run: |
+          python3 scripts/guards/selftest/test-carina-linux-bootstrap.py
+          python3 scripts/tools/carina-module-tests.py --repo "$GITHUB_WORKSPACE" --b2 "$NOVAC" \
+            --std "$GITHUB_WORKSPACE/std/src" --runtime "$GITHUB_WORKSPACE/compiler-codegen/nova_rt" \
+            --libuv "$CARINA_BOOTSTRAP_DIR/libuv/libuv.a" --work-dir "$CARINA_BOOTSTRAP_DIR/controls" --self-test
+
       - name: novac conventions gate (scripts/gate-novac.sh)
         env:
           NOVAC_TIER: ${{ (github.event_name == 'schedule' || inputs.tier == 'full') && 'full' || 'push' }}
         run: NOVAC_SMOKE_EXE_CACHE="$HOME/.cache/novac-oracle-exe" bash scripts/gate-novac.sh "$(pwd)"
+
+      - name: Preserve independent bootstrap evidence
+        if: always() && env.CARINA_BOOTSTRAP_DIR != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: carina-bootstrap-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.CARINA_BOOTSTRAP_DIR }}/build.log
+            ${{ env.CARINA_BOOTSTRAP_DIR }}/prototypes.log
+            ${{ env.CARINA_BOOTSTRAP_DIR }}/receipt.json
+          if-no-files-found: error
 
       - name: Save interrupted novac pool diagnostics (not a verdict)
         if: always()
@@ -309,12 +325,6 @@ jobs:
         with:
           path: ~/.cache/novac-oracle-exe
           key: ${{ runner.os }}-novac-oracle-exe-${{ steps.oracle-exe.outputs.save }}
-
-      - name: Build novac (the self-hosted compiler itself)
-        run: |
-          set -uo pipefail
-          mkdir -p novac/target
-          ./nova-cli/target/release/nova build novac/src/main.nv -o novac/target/novac
 
       # The workflow step "novac module tests" that stood here was removed on
       # 2026-10-01 (integrator, #1442 cloud measurement): it re-ran the same 33

@@ -51,10 +51,18 @@ else
     echo "  ok: лог старше исходников -> не судится"
 fi
 
-if sh "$G" "$ROOT" "$T/no-such-file.log" >/dev/null 2>&1; then
-    echo "  note: лога нет -> страж собрал сам и получил зелено"
-else
-    echo "  note: лога нет -> страж собрал сам/отказал (это законный красный)"
+test -s "$T/tree/build.log" || { echo "  FAIL: stale evidence removed" >&2; fails=$((fails+1)); }
+: > "$T/empty.log"
+for log in "$T/no-such-file.log" "$T/empty.log"; do
+    if sh "$G" "$T/tree" "$log" >/dev/null 2>&1; then
+        echo "  FAIL: accepted absent or empty log $log" >&2
+        fails=$((fails+1))
+    fi
+done
+printf 'linked b2\n' > "$T/b2.log"
+if ! CARINA_BUILD_LOG="$T/b2.log" sh "$G" "$T/tree" >/dev/null 2>&1; then
+    echo "  FAIL: did not use independent bootstrap log" >&2
+    fails=$((fails+1))
 fi
 
 

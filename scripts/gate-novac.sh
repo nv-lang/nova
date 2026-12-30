@@ -63,7 +63,7 @@ ROOT="${1:-$(pwd)}"
 . "$ROOT/scripts/guards/lib/novac.sh"
 
 # BOEHM GC ГЛАВНОЙ КОПИИ ДЛЯ ДЕРЕВА ЗАДАЧИ (реестр 221.1 №1750, 2026-10-06). Шаг
-# novac-build зовёт оракул, а тому нужен gc.lib с заголовками. Свежее дерево задачи
+# сравнения с Oracle требует gc.lib с заголовками. Свежее дерево задачи
 # не несёт ни `vcpkg_installed` (вне git), ни выкачанных подмодулей GC — и сборка
 # падала «Boehm GC (gc.lib) not found» в каждом дереве задачи. Оракул сам умеет
 # брать vcpkg главного дерева (№650), но главная копия этой машины собирает GC из
@@ -518,66 +518,14 @@ par_add "$ROOT/scripts/guards/check-novac-time-ledger.py" "коммит в novac
 par_add "$ROOT/scripts/guards/check-novac-deps.py" "импорт в novac/src вне таблицы рёбер (архитектура §3, класс К4)"
 par_run
 
-# СВЕЖЕСТЬ ОРАКУЛА — ПЕРЕД РУБЕЖОМ, потому что оракулом судится всё, что за
-# ним: им строится novac, его эмиссией считается оболочка, с ним сверяются
-# мэнгл и корпус. Замер 2026-08-23: бинарь отстал на трое суток, локальный
-# гейт зеленел, CI краснел четырьмя отказами — и объяснить их было нечем.
+# Oracle remains the comparison compiler for the compatibility checks.
 guard "$ROOT/scripts/guards/check-novac-oracle-fresh.sh" "$ROOT" || fail "бинарь оракула старше своих исходников: гейт судит вчерашним компилятором (274 §9.1д К4)"
 
-# ── РУБЕЖ F1: дальше идут бинарь-зависимые. Бинарь строит ГЕЙТ. ──
-step "novac-build (274.3/F1: бинарь novac строится ГЕЙТОМ — иначе «судить нечего» неотличимо от «зелено»)"
-# Ревью трёх линз 2026-08-15 (274.3, класс К-A): все бинарь-зависимые стражи novac
-# начинались с «нет бинаря — ok, судить нечего», а гейт бинарь не строил; сутки
-# блокера std serde прошли для гейта зелёными. Теперь: если novac/src/main.nv
-# существует, гейт ОБЯЗАН собрать novac; провал сборки — красный (это регресс
-# оракула по подмножеству novac либо регресс novac — оба требуют глаз, не тишины).
-if [ -f "$ROOT/novac/src/main.nv" ]; then
-    # ОРАКУЛ — ДВЕРЬЮ novac_find_oracle (реестр 221.1 №1750, 2026-10-06). Дерево
-    # задачи своего `nova-cli/target` не несёт (сборка одна на все деревья, №650),
-    # и шаг краснел «оракул не собран» в КАЖДОМ дереве задачи — гейт novac там не
-    # бывал зелёным, исполнители видели красное окружения и переставали ему верить.
-    # Дверь берёт свой бинарь, а при его отсутствии — бинарь главной копии.
-    NOVA_BIN="$(novac_find_oracle "$ROOT" 2>/dev/null || true)"
-    [ -n "$NOVA_BIN" ] || NOVA_BIN="$ROOT/nova-cli/target/release/nova"
-    if [ -f "$NOVA_BIN" ]; then
-        mkdir -p "$ROOT/target" "$ROOT/novac/target"
-        # ПЕРЕСБОРКА ТОЛЬКО ПО НУЖДЕ (П14). Пять секунд на каждой правке текста
-        # — а правок текста в цикле большинство. Условие консервативное:
-        # пропускаем, только если бинарь есть, ни один .nv не новее его и оракул
-        # не новее его. Ошибиться тут дороже, чем пересобрать: свежий на вид, но
-        # протухший бинарь — ровно класс 274.3/F1, из-за которого сборку завели.
-        NOVAC_OUT="$(novac_bin_out "$ROOT")"   # #1607: the door, not a file name
-        NOVAC_FRESH=0
-        if [ -f "$NOVAC_OUT" ] && [ ! "$NOVA_BIN" -nt "$NOVAC_OUT" ] \
-           && [ -z "$(find "$ROOT/novac/src" -name '*.nv' -newer "$NOVAC_OUT" 2>/dev/null | head -n 1)" ]; then
-            NOVAC_FRESH=1
-        fi
-        BUILD_T0=$(date +%s)
-        if [ "$NOVAC_FRESH" -eq 1 ]; then
-            echo "novac-build ok: бинарь новее всех .nv и оракула — пересборка не нужна"
-        elif ! bash "$ROOT/scripts/tools/with-deadline.sh" 300 "$NOVA_BIN" build "$ROOT/novac/src/main.nv" -o "$NOVAC_OUT" >"$ROOT/target/novac-build.log" 2>&1; then
-            BUILD_OUT="$(cat "$ROOT/target/novac-build.log" 2>/dev/null || true)"
-            if is_desync "$BUILD_OUT"; then
-                desync "novac-build: оракул эмитит вызов рантайма, которого нет в заголовках этого дерева — см. target/novac-build.log"
-            else
-                fail "novac не собирается текущим оракулом (274.3/F1) - см. target/novac-build.log; регресс оракула по подмножеству novac или регресс novac"
-            fi
-        fi
-        # ЦЕНА СБОРКИ ВЫЧИТАЕТСЯ ИЗ БЮДЖЕТА ЯРУСА (2026-08-23). Бюджет судит
-        # ПРОВЕРКИ: сколько стоит прогнать стражей. Пересборка novac — не
-        # проверка, а условие, при котором есть что проверять, и её тридцать
-        # секунд появляются ровно тогда, когда сдвинулся оракул. Замер того же
-        # дня: ярус loop идёт 15с на свежем бинаре и 26с сразу после слияния,
-        # которое пересобрало оракула, — и второй прогон краснел на ЗДОРОВОМ
-        # дереве при калибровке 1. Ложный отказ дороже пропущенной проверки: он
-        # учит перезапускать гейт вместо того, чтобы ему верить (тот же довод,
-        # ради которого заведена сама калибровка).
-        GATE_BUILD_SEC=$(( $(date +%s) - BUILD_T0 ))
-    else
-        fail "оракул nova-cli/target/release/nova не собран — novac нечем строить (274.3/F1)"
-    fi
-else
-    fail "novac/src/main.nv не найден: гейт novac запущен не из корня дерева novac (274.3/F1)"
+# F1 must fail before dispatching any checks that assume a working compiler.
+step "novac-build (274.3/F1: verify independent Carina b2)"
+if ! source "$ROOT/scripts/tools/carina-verify-b2.sh" "$ROOT"; then
+    fail "Carina b2 verification failed, cannot run compiler checks"
+    exit 1
 fi
 
 step "novac-guards (Э1-набор: файл/атомики/ключи/глобалы/форма/фикстуры + бинарь-четвёрка)"

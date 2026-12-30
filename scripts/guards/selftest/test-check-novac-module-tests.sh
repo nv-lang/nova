@@ -26,7 +26,7 @@ bad() { echo "  FAIL: $1" >&2; fails=$((fails+1)); }
 ORACLE="$(novac_find_oracle "$ROOT" || true)"
 
 # ── 1. живое дерево — зелёный СО СТРОКОЙ ok: ───────────────────────────────
-if [ -f "$ORACLE" ]; then
+if [ -n "${CARINA_BOOTSTRAP_DIR:-}" ]; then
     if sh "$G" "$ROOT" > "$T/out" 2> "$T/err"; then
         if grep -q "^check-novac-module-tests ok:" "$T/out"; then
             ok "живое дерево — зелёный со строкой ok:"
@@ -37,7 +37,7 @@ if [ -f "$ORACLE" ]; then
         bad "живое дерево красное: [$(head -n 2 "$T/err")]"
     fi
 else
-    ok "оракула нет — случай живого дерева пропущен осознанно"
+    ok "вне нативного задания проверяется только обвязка"
 fi
 
 # ── 2. ПАДАЮЩИЙ тест — обязан быть красный ────────────────────────────────

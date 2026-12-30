@@ -12,15 +12,8 @@
 # Тот же класс, что О-2 в реестре расхождений («правило объявлено, механизма
 # нет»), только с обратной стороны: механизм говорил, а слушателя не было.
 #
-# ЧТО СУДИТ. Лог сборки novac (`target/novac-build.log`, который пишет шаг
-# `novac-build` гейта). Если лога нет — страж СОБИРАЕТ сам, а не отвечает
-# «судить нечего»: молчание, выходящее нулём, — ровно та дыра, из-за которой
-# сутки блокера прошли для гейта зелёными (274.3/F1).
-#
-# ЧЕГО НЕ СУДИТ. Предупреждения оракула о ЧУЖОМ коде (std, рантайм): в логе
-# они отличаются путём — строка обязана указывать в novac/src, иначе это не
-# наша земля и не наш красный.
-#
+# Проверяется журнал независимой сборки b2. Отсутствие свежего журнала
+# прерывает проверку. Сборку выполняет только bootstrap-драйвер.
 # $1 — корень репозитория; $2 — override пути лога (шов самотеста).
 # Проверялся: Windows (Git Bash), 2026-08-17.
 export LC_ALL=C
@@ -32,30 +25,16 @@ export LC_ALL=C
 # корень файловой системы, а это хуже исходной болезни.
 ROOT="${1:-$(dirname "$0")/../..}"
 ROOT="$(cd "$ROOT" 2>/dev/null && pwd || printf '%s' "$ROOT")"
-LOG="${2:-$ROOT/target/novac-build.log}"
+LOG="${2:-${CARINA_BUILD_LOG:-$ROOT/target/novac-build.log}}"
 NAME=check-novac-build-clean
 
-# СВЕЖЕСТЬ ЛОГА — не украшение. Первый же прогон этого стража покраснел на
-# логе, которому было пять часов: восемь предупреждений в нём давно починены,
-# а девять исходников новее его. Страж, судящий вчерашний артефакт, — тот же
-# класс, что 274.3/F1 и F2: механизм есть, но проверяет не то, что думает.
-# Поэтому лог старше любого исходника считается ОТСУТСТВУЮЩИМ.
-if [ -f "$LOG" ] && [ -d "$ROOT/novac/src" ]; then
-    if [ -n "$(find "$ROOT/novac/src" -name '*.nv' -newer "$LOG" 2>/dev/null | head -n 1)" ]; then
-        echo "$NAME: лог сборки старше исходников — пересобираю, судить историю нельзя"
-        rm -f "$LOG"
-    fi
+if [ ! -s "$LOG" ] || [ ! -r "$LOG" ]; then
+    echo "$NAME: FAIL — missing or empty Carina build log: $LOG" >&2
+    exit 1
 fi
-
-if [ ! -f "$LOG" ]; then
-    NOVA_BIN="$ROOT/nova-cli/target/release/nova.exe"
-    [ -f "$NOVA_BIN" ] || NOVA_BIN="$ROOT/nova-cli/target/release/nova"
-    if [ ! -f "$NOVA_BIN" ] || [ ! -f "$ROOT/novac/src/main.nv" ]; then
-        echo "$NAME: FAIL — нет ни лога сборки ($LOG), ни оракула, чтобы собрать: судить нечем, а нечем != зелено (274.3/F1)" >&2
-        exit 1
-    fi
-    mkdir -p "$ROOT/target" "$ROOT/novac/target"
-    "$NOVA_BIN" build "$ROOT/novac/src/main.nv" -o "$(novac_bin_out "$ROOT")" > "$LOG" 2>&1
+if [ -d "$ROOT/novac/src" ] && [ -n "$(find "$ROOT/novac/src" -name '*.nv' -newer "$LOG" -print -quit)" ]; then
+    echo "$NAME: FAIL — stale Carina build log: $LOG" >&2
+    exit 1
 fi
 
 # Предупреждение НАШЕ, если оно не указывает в чужую землю. Прежний фильтр
