@@ -8,13 +8,13 @@
 // Positive side: standalone/exclusive_full_forbid_pos.nv.
 //
 // EXPECT_COMPILE_ERROR E_FIBER_UNSAFE_ARG
-
 module neg.exclusive_full_forbid_neg
 
 fn excl_contract(g fn() forbid Exclusive -> ()) {}
 
 fn excl_via_db[E forbid Db](f fn() E -> ()) E -> () {
-    // The Rust test full_forbid_reports_both_errors_at_the_argument pins both diagnostics here.
+    // nova:expect E_FIBER_UNSAFE_ARG -- the capability bound does not prohibit Exclusive
+    // nova:expect E_FN_EFFECT_ROW_MISSING -- the closed target excludes the source effect row
     excl_contract(f)
 }
 
