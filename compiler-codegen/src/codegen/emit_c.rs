@@ -14460,20 +14460,18 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         let _ = writeln!(self.deferred_impls, "}}\n");
         self.line(&format!("nova_interrupt_push_with(&{0}, {1}, {0}_prevs);", iframe, restore_fn));
 
-        // Plan 61 followup #1: attach owner_iframe для Fail-shaped handlers,
-        // чтобы handler-arm `interrupt v` resolve'тся в OUR with-block, не в
-        // _nova_interrupt_top (который может быть inner nested with-block при
-        // cross-effect throw). См. nova_interrupt() в effects.c — он сначала
-        // смотрит _nova_current_handler_iframe set'нутый dispatcher'ом.
-        //
-        // Plan 61 followup #4: same для per-E vtables (`Fail_<E_mangled>`
-        // entries — dual-install per Fail[E] binding).
+        // A handler's interrupt targets the frame of its install, even when
+        // a different effect has put another with-block on top (D61).
         for (effect_name, _prev_var, handler_val) in &saves {
-            if effect_name == "Fail" || effect_name.starts_with("Fail_") {
+            let user_effect = self.effect_source_names.contains_key(effect_name);
+            let fail = !user_effect && (effect_name == "Fail" || effect_name.starts_with("Fail_"));
+            if fail || user_effect {
                 self.line(&format!(
                     "{hv}->owner_iframe = &{iframe};",
                     hv = handler_val, iframe = iframe
                 ));
+            }
+            if fail {
                 // #680: publish the frame so the dispatcher can shield it.
                 self.line(&format!("{handler_val}->owner_fframe = &{fframe};"));
             }
@@ -14772,9 +14770,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// handler. The checker refuses every value but a lambda, a handler
     /// literal and a value of type `Effect[..]`, before code generation. So
     /// the two arms below are the only ones left: a literal is a fresh
-    /// object per evaluation; a vtable value of a Fail-shaped effect gets a
-    /// private copy, because the link fields are state of THAT install and
-    /// one value can be installed by two fibers at once. Anything else that
+    /// object per evaluation. Fail and user effects copy a reusable value
+    /// because its owner is local to the install, even across fibers. Anything else that
     /// reaches this point is a checker gap: refused here too, never written
     /// through.
     fn emit_handler_value(
@@ -14792,16 +14789,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                  `Effect[..]` value; the checker refuses the rest with `E_HANDLER_VALUE_TYPE`)"
             ));
         }
-        Ok(if eff == "Fail" {
+        Ok(if eff == "Fail" || self.effect_source_names.contains_key(eff) {
             Some(self.emit_handler_value_copy(handler, eff)?)
         } else {
             None
         })
     }
 
-    /// A private vtable for one install of an `Effect[Fail]` VALUE: the
-    /// operation slot and `ctx` are the handler's own, the link fields belong
-    /// to this `with` (see `emit_handler_value`).
+    /// Keep a handler value reusable: the owner frame belongs to the install,
+    /// while the operation implementations and captured context belong to the value.
     fn emit_handler_value_copy(&mut self, handler: &Expr, eff: &str) -> Result<String, String> {
         let value = self.emit_expr(handler)?;
         let val = self.fresh_tmp();
@@ -14813,8 +14809,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             eff = eff,
             vt = vt
         ));
-        self.line(&format!("{vt}->ctx = {val}->ctx;", vt = vt, val = val));
-        self.line(&format!("{vt}->fail = {val}->fail;", vt = vt, val = val));
+        if eff == "Fail" {
+            self.line(&format!("{vt}->ctx = {val}->ctx;"));
+            self.line(&format!("{vt}->fail = {val}->fail;"));
+        } else {
+            self.line(&format!("*{vt} = *{val};"));
+        }
         Ok(vt)
     }
 
@@ -15152,15 +15152,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // Будет перезаписан в `with X = h { ... }` codegen перед install'ом
         // (см. emit_with: `h->prev = _nova_handler_X; _nova_handler_X = h;`).
         // Для эффектов БЕЗ `prev` поля (не Fail-shaped) это noop — мы
-        // эмитим `prev = NULL` только для встроенных Fail-like vtables.
-        // Bootstrap-stage: hardcoded на эффект "Fail" — единственный с
-        // prev в runtime.
         if eff == "Fail" {
-            self.line(&format!("{vt}->prev = NULL;", vt = vtable_var));
-            // Plan 61 followup #1: owner_iframe initialized в NULL; emit_with
-            // перезапишет (`{hv}->owner_iframe = &iframe`) после iframe
-            // allocation. handler-arm `interrupt v` использует этот frame.
-            self.line(&format!("{vt}->owner_iframe = NULL;", vt = vtable_var));
+            self.line(&format!("{vtable_var}->prev = NULL;"));
+        }
+        if eff == "Fail" || self.effect_source_names.contains_key(&eff) {
+            self.line(&format!("{vtable_var}->owner_iframe = NULL;"));
         }
 
         // ---- Emit forward declarations into deferred_impls (file scope) ----
@@ -20650,6 +20646,9 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             schema.insert(mangled.clone(), (param_c_types.clone(), ret));
         }
         if emit_struct_and_slot {
+            if lowered {
+                self.line("NovaInterruptFrame* owner_iframe;");
+            }
             self.indent -= 1;
             self.line(&format!("}} NovaVtable_{};", name));
             self.line("");
@@ -20852,10 +20851,21 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 ));
                 // A partial literal can leave this operation unset even when the
                 // effect has a handler. Never call a null slot (D62, #2601).
-                self.line(&format!(
-                    "if (!_nv_h || !_nv_h->{field}) {{ nv_panic(nova_str_from_cstr(\"unhandled effect `{display}.{op}`: no active handler (missing `with {spelling} = …` around this call)\")); return ({ret}){{0}}; }} return _nv_h->{field}({args});",
-                    op = m.name, ret = ret, field = Self::mangle_field_name(&mangled), args = call_args_str
-                ));
+                let field = Self::mangle_field_name(&mangled);
+                let missing = format!(
+                    "if (!_nv_h || !_nv_h->{field}) {{ nv_panic(nova_str_from_cstr(\"unhandled effect `{display}.{op}`: no active handler (missing `with {spelling} = …` around this call)\")); return ({ret}){{0}}; }}",
+                    op = m.name
+                );
+                if lowered {
+                    self.line(&missing);
+                    self.line("NovaInterruptFrame* _nv_prev_owner = _nova_current_handler_iframe;");
+                    self.line("_nova_current_handler_iframe = _nv_h->owner_iframe;");
+                    self.line(&format!("{ret} _nv_result = _nv_h->{field}({call_args_str});"));
+                    self.line("_nova_current_handler_iframe = _nv_prev_owner;");
+                    self.line("return _nv_result;");
+                } else {
+                    self.line(&format!("{missing} return _nv_h->{field}({call_args_str});"));
+                }
             }
             self.indent -= 1;
             self.line("}");
@@ -51191,13 +51201,15 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if binding.local_handler_cannot_interrupt {
                         return true;
                     }
-                    // A literal's resolved Effect[E] records the handled
-                    // effect even when the literal itself can interrupt.
-                    if matches!(&binding.handler.kind, ExprKind::HandlerLit { .. }) {
+                    // Inline lambdas are handler literals in this position (D31).
+                    // Inspect the operation before using the declared IRT of a value.
+                    if matches!(&binding.handler.kind,
+                        ExprKind::ClosureLight { .. } | ExprKind::ClosureFull(_) | ExprKind::HandlerLit { .. })
+                    {
                         return !crate::number_exprs::contains_interrupt(&binding.handler);
                     }
                     let Some(ResolvedType::Named { name, args, .. }) =
-                        self.resolved_types.get(&binding.handler.id)
+                        self.resolved_types.get(&binding.handler.id).map(ResolvedType::peel_view)
                     else { return false };
                     name == "Effect" && (matches!(args.as_slice(), [_, ResolvedType::Never])
                         || matches!(args.as_slice(), [_])
