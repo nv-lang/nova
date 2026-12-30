@@ -11,12 +11,12 @@
 // structured control flow (`if`/`loop`/`block` with named exits), because
 // the printer targets structural C and must not rediscover the structure
 // from a flat graph (plan 274.8 section 2a).
-// Role: layer emit_c -- the PRINTING of control flow, and nothing else. All eight
-//   functions here are `print_*` on Emitter; the lowering that used to share this
+// Role: layer emit_c -- the PRINTING of control flow and its conditions. The
+//   lowering that used to share this
 //   file left for lower/lowering.nv with the M3 move, and the file became a pure
 //   printer by SUBTRACTION rather than by rewriting -- which is the clearest
 //   evidence the move cut where the seam actually was.
-// Used by: emit_c.nv (`@print_body`, from `emit_callable`), nothing else. The
+// Used by: emit_c.nv (`@print_body`) and emit_expr.nv (`@emit_condition`). The
 //   lowering does NOT call in here: it raises builder events (`@ir.begin_if`),
 //   and the printer walks the finished body afterwards. lowering.nv names
 //   `@print_if_head` in a comment only -- an edge would break the M3 criterion
@@ -35,7 +35,7 @@ module novac.emit_c
 
 import ../tree.{Node, NodeKind}
 import ../diag.{ice_at}
-import ../sem.{branch_children, leaf_text, vec_op_c}
+import ../sem.{branch_children, leaf_text, vec_op_c, sole_expr_of_unsafe}
 // The walk prints a unit return from the type of the return place (2026-09-09).
 import ../sem.{is_unit_ty}
 import ../types.{is_ty}
@@ -704,3 +704,25 @@ fn Emitter mut @emit_pop_frame() -> () {
     @body.append("    nova_interrupt_pop();\n")
 }
 
+
+/// The C head supplies the outer group. Keep grouping in operands,
+/// and reuse a tag test's own group when it is the entire condition.
+fn Emitter mut @emit_condition(e Node, k NodeKind) -> () {
+    if k == NodeKind.Paren {
+        @emit_expr(branch_children(e)[1], condition: true)
+        return
+    }
+    if k == NodeKind.Unsafe {
+        if Some(value) = sole_expr_of_unsafe(e) {
+            @emit_expr(value, condition: true)
+            return
+        }
+    }
+    if k == NodeKind.IsTest {
+        @emit_is_test(e, condition: true)
+    } else {
+        @body.append("(")
+        @emit_expr_kind(e, k)
+        @body.append(")")
+    }
+}

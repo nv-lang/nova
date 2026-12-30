@@ -26,18 +26,20 @@ fn Emitter mut @emit_is_test(e Node, condition bool = false) -> () {
     ro kids = branch_children(e)
     ro lt = @out.type_of(kids[0].id_of())
     if is_any_ty(@ctx.tys, lt) {
-        if condition { @body.append("(") }
         ro tid = any_tid_c(@ctx, is_target_of(e, @ctx)) ?? ice_at(
             "novac/src/emit_c/emit_is.nv:29",
             "emit: an is-test on an any whose target has no fixed type id reached the emitter")
-        @body.append("nova_any_is(")
-        @emit_expr(kids[0])
-        @body.append(", ${tid})")
-        if condition { @body.append(")") }
+        if condition {
+            @body.append("(")
+            @emit_any_is(kids[0], tid)
+            @body.append(")")
+        } else {
+            @emit_any_is(kids[0], tid)
+        }
         return
     }
     ro vrow = variant_in_sum(@ctx, lt, type_ref_last_ident(kids[2])) ?? ice_at(
-        "novac/src/emit_c/emit_is.nv:37",
+        "novac/src/emit_c/emit_is.nv:41",
         "emit: an is-test naming no variant of its sum reached the emitter")
     if is_shell_applied_sum(@ctx, lt) {
         @body.append("((")
@@ -49,4 +51,12 @@ fn Emitter mut @emit_is_test(e Node, condition bool = false) -> () {
     @body.append("((")
     @emit_expr(kids[0])
     @body.append(")${arrow}tag == ${c_tag(@ctx, vrow)})")
+}
+
+
+/// Emit the runtime type test without a surrounding condition group.
+fn Emitter mut @emit_any_is(value Node, tid str) -> () {
+    @body.append("nova_any_is(")
+    @emit_expr(value)
+    @body.append(", ${tid})")
 }
