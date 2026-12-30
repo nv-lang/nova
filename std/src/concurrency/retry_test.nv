@@ -35,7 +35,7 @@ fn observed_delay(policy RetryPolicy, retry_number int) Random Fail[str] -> Dura
 
 test "execute: первая попытка успешна" {
     ro policy = RetryPolicy.exponential(3)
-    with Time = th.fixed_ms(0), Random = th.seeded(0) {
+    with Time = th.fixed_ms(0), Random = th.seeded(0), Fail[str] = |e| panic(e) {
         ro result = policy.execute(|| 42)
         assert(result == 42)
     }
@@ -44,7 +44,7 @@ test "execute: первая попытка успешна" {
 test "execute: retry до успеха" {
     ro policy = RetryPolicy.fixed(5, 10.to_millis())
     mut attempts = 0
-    with Time = th.fixed_ms(0), Random = th.seeded(0) {
+    with Time = th.fixed_ms(0), Random = th.seeded(0), Fail[str] = |e| panic(e) {
         ro result = policy.execute(|| {
             attempts += 1
             if attempts < 3 { throw "transient" }
@@ -82,7 +82,7 @@ test "exponential backoff: правильные delay'и" {
         NoJitter,
     )
     // attempt 1: 100ms, 2: 200ms, 3: 400ms, 4: 800ms
-    with Random = th.seeded(0) {
+    with Random = th.seeded(0), Fail[str] = |e| panic(e) {
         assert(observed_delay(policy, 1) == 100.to_millis())
         assert(observed_delay(policy, 2) == 200.to_millis())
         assert(observed_delay(policy, 3) == 400.to_millis())
@@ -100,7 +100,7 @@ test "max_delay ограничивает exponential" {
         },
         NoJitter,
     )
-    with Random = th.seeded(0) {
+    with Random = th.seeded(0), Fail[str] = |e| panic(e) {
         // attempt 5: 1*10^4 = 10000s ≫ 30s, должен capped
         assert(observed_delay(policy, 5) == 30.to_seconds())
     }
@@ -108,8 +108,8 @@ test "max_delay ограничивает exponential" {
 
 test "jitter детерминистичен через seeded Random" {
     ro policy = RetryPolicy.custom(3, Fixed { delay: 1.to_seconds() }, FullJitter)
-    ro d1 = with Random = th.seeded(42) { observed_delay(policy, 1) }
-    ro d2 = with Random = th.seeded(42) { observed_delay(policy, 1) }
+    ro d1 = with Random = th.seeded(42), Fail[str] = |e| panic(e) { observed_delay(policy, 1) }
+    ro d2 = with Random = th.seeded(42), Fail[str] = |e| panic(e) { observed_delay(policy, 1) }
     assert(d1 == d2)                               // тот же seed → тот же jitter
 }
 
@@ -137,4 +137,19 @@ test "AI-first: тесты retry полностью детерминирован
     }
     // Тест воспроизводимый при любом запуске
     assert(got == "ok" || got == "fail")
+}
+
+test "execute forwards the last typed failure after three attempts" {
+    ro policy = RetryPolicy.fixed(3, 10.to_millis())
+    mut attempts = 0
+    mut caught = 0
+    with Time = th.fixed_ms(0), Random = th.seeded(0),
+         Fail[int] = |e| { caught = e; interrupt () } {
+        ro _ = policy.execute(|| {
+            attempts += 1
+            throw attempts
+            0
+        })
+    }
+    assert(caught == 3)
 }
