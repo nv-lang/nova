@@ -296,7 +296,7 @@ export type Stmt enum
     // the `with Fail`'s fail frame N: pushed, taken off on every exit, and the landing in it (registry 221.1 No.2052)
     | PushFailFrame(int)
     | PopFailFrame(int)
-    | Caught(int)
+    | Caught(int, bool)
     | ScopeOpen(int) // `supervised` scope N opened: its fiber queue, the early deadline armed (E.9 step 4)
     | ScopeJoin(int) // scope N joined -- its children run to the end; on EVERY exit of the body
     | Spawn(SpawnSite) // one `spawn`: its context filled, its fiber handed to the scope's queue

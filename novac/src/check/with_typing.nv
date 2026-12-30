@@ -261,14 +261,7 @@ fn Checker mut @judge_with_interrupt(site Node, name str, bound DeclId,
         @reject_first_leaf_of([]Node.of(site), "the handler does not implement `${name}`")
         return
     }
-    if as_value {
-        if name == FAIL_EFFECT {
-            @reject_first_leaf_of([]Node.of(site), "outside the subset: value-producing with Fail")
-        } else {
-            // A local dispatcher carries its interrupt owner frame.
-        }
-        return
-    }
+    if as_value { return }
     if is_never_ty(@ctx.tys, irt) || @returns_unit(irt) { return }
     @reject_first_leaf_of([]Node.of(site), "a with statement requires an interrupt result of type () (E7301)")
 }

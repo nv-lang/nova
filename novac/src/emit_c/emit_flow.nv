@@ -513,7 +513,7 @@ fn Emitter mut @print_stmt(s Stmt) -> () {
         PopFrame => @emit_pop_frame()
         PushFailFrame(f) => @emit_push_fail_frame(f)
         PopFailFrame(f) => @emit_pop_fail_frame(f)
-        Caught(f) => @emit_caught(f)
+        Caught(f, transparent) => @emit_caught(f, transparent)
         ScopeOpen(q) => @emit_scope_open(q)
         ScopeJoin(q) => @emit_scope_join(q)
         Spawn(s) => @emit_spawn_worker(s)
@@ -719,8 +719,9 @@ fn Emitter mut @emit_pop_fail_frame(f int) -> () {
 /// The landing in the fail frame: the error this `with` caught is closed -- a user
 /// throw is recovered here (the continuation runs), a panic or a cancellation is
 /// re-thrown outward by the runtime, as by the oracle's `with Fail`.
-fn Emitter mut @emit_caught(f int) -> () {
-    @body.append("    nova_scope_exit(&_novac_wff${f}, NOVA_SCOPE_EXIT_CATCH);\n")
+fn Emitter mut @emit_caught(f int, transparent bool) -> () {
+    ro policy = if transparent { "NOVA_SCOPE_EXIT_TRANSPARENT" } else { "NOVA_SCOPE_EXIT_CATCH" }
+    @body.append("    nova_scope_exit(&_novac_wff${f}, ${policy});\n")
 }
 
 /// The `with`'s interrupt frame, declared and pushed (the runtime's frame

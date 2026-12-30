@@ -127,7 +127,15 @@ fn FnBuilder mut @end_with(c WithCtx) -> () {
     if Some(landed) = c.landed {
         @begin_else(landed)
         @leave_scope(c.scope)
-        @cur.push(Stmt.Caught(@scopes[c.scope].fail))
+        ro transparent = c.result != no_local()
+        @cur.push(Stmt.Caught(@scopes[c.scope].fail, transparent))
+        if transparent {
+            // Only interrupt may produce a value. A failure landing propagates.
+            ro next = @reserve()
+            @close(Terminator.Interrupt(no_local()), next)
+        } else {
+            // A statement scope retains its catch policy.
+        }
         @end_if(landed)
     } else {
         // No fail frame: the fall-through above was the only exit left to close.
