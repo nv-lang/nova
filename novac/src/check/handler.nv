@@ -40,7 +40,7 @@ import ../builtins.{TypeKind, HANDLER_CTOR}
 import ../names.{raw_decl}
 import ../sem.{branch_children, leaf_text, leaf_kind, param_name_at, param_mode_at, ty_source_name, ParamMode}
 import ../sem.{EffectDef, EffectTable, effect_op_ret_type_of}
-import ../sem.{applied_args, subst_type, is_never_ty}
+import ../sem.{applied_args, subst_type, is_never_ty, handled_effect_name}
 import ../types.{TyId, no_ty, is_ty}
 
 /// ONE handler literal: resolve the effect name, judge every op against
@@ -497,4 +497,35 @@ fn Checker mut @check_held_handler_captures(lit Node) -> bool {
         }
     }
     true
+}
+/// Recognize a hole only in the IRT argument of a factory return.
+fn handler_irt_effect(rk []Node) -> []Node {
+    if rk.len() != 3 || leaf_text(rk[1]) != HANDLER_CTOR || rk[2].kind_of() != NodeKind.Generics {
+        return []Node.new()
+    }
+    ro args = branch_children(rk[2])
+    if args.len() < 5 { return []Node.new() }
+    ro end = args.len() - 3
+    if leaf_kind(args[end]) != TokenKind.Comma || leaf_text(args[end + 1]) != "_" {
+        return []Node.new()
+    }
+    args[1..end]
+}
+
+fn handler_irt_parts(kids []Node) -> []Node {
+    for c in kids {
+        if c.kind_of() == NodeKind.RetType { return handler_irt_effect(branch_children(c)) }
+    }
+    []Node.new()
+}
+
+/// Check the fixed effect argument before publishing the inferred handler type.
+fn Checker mut @judge_inferred_handler_result(body Node, result TyId, parts []Node) -> bool {
+    if parts.len() == 0 { return true }
+    ro expected = @effect_term(parts)
+    if is_ty(expected) && handled_effect_name(@ctx, result) != "" && @ctx.tys.arg(result, 0) == expected {
+        return true
+    }
+    @reject_first_leaf_of([]Node.of(body), "cannot infer interrupt result for the declared effect (D87)")
+    false
 }

@@ -308,7 +308,11 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
     // paren run through and promises "an unreadable spelling is named at the
     // point of use" -- and the point of use, a call, met a row with no return
     // type and iced. One refusal where the spelling is, and the call is silent.
-    @report_if_return_unread(kids, @ctx.fns.rows[raw_row(row)].ret_id)
+    if !inferred_result(kids) {
+        @report_if_return_unread(kids, @ctx.fns.rows[raw_row(row)].ret_id)
+    } else {
+        // Arrow-result inference publishes the row after checking its body.
+    }
     @ret_unit = @returns_unit(@ctx.fns.rows[raw_row(row)].ret_id)
     @ret_self = returns_receiver(kids)
     // The body of an `unsafe fn` IS an unsafe context (D216): its raw-pointer
@@ -471,7 +475,11 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
             if @out.len() == rmark && inferred_result(kids) {
                 ro result = @tail_type_of(e, TypeRead.Tail)
                 if is_ty(result) {
-                    @ctx.fns.resolve_result(row, result)
+                    if @judge_inferred_handler_result(e, result, handler_irt_parts(kids)) {
+                        @ctx.fns.resolve_result(row, result)
+                    } else {
+                        // The fixed effect argument did not match.
+                    }
                 } else {
                     @reject_first_leaf_of(ek, "cannot infer this expression result; write its type (D45)")
                 }
@@ -895,7 +903,7 @@ fn written_result(kids []Node) -> bool {
 
 /// Only expression bodies can infer an omitted result type.
 fn inferred_result(kids []Node) -> bool {
-    if written_result(kids) { return false }
+    if written_result(kids) && handler_irt_parts(kids).len() == 0 { return false }
     for k in kids {
         if k.kind_of() == NodeKind.FnExprBody { return true }
     }
