@@ -1,0 +1,19 @@
+// no-marker: Imported by the entry fixture, which asserts the results.
+module row_typedef_reverse.a_other
+
+export type SharedCallback[E forbid Exclusive] fn(i8) E -> int
+
+export fn narrow_call(h SharedCallback[()], n i8) -> int => h(n)
+
+export fn narrow_callback() -> SharedCallback[()] => fn(n i8) -> int { n as int + 3 }
+
+export type MixedCallback[T] enum
+    | Held(T)
+    | Empty
+
+export fn mixed_value() -> MixedCallback[str] => Held("generic")
+
+export fn mixed_length(value MixedCallback[str]) -> int => match value {
+    Held(s) => s.byte_len()
+    Empty => 0
+}

@@ -1,0 +1,11 @@
+// no-marker: Imported by the entry fixture, which asserts the results.
+module viewer_codegen_identity.record
+
+export type ViewerSlot { number int }
+
+export fn make_record(n int) -> ViewerSlot {
+    ro slot = ViewerSlot { number: n }
+    slot
+}
+
+export fn read_record(slot ViewerSlot) -> int => slot.number

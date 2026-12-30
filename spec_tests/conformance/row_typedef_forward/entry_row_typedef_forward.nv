@@ -1,0 +1,17 @@
+// TEST_STRICT_EFFECTS
+// no-marker: The test blocks assert the callable results and the payload values.
+// a_callable.nv sorts before b_other.nv and is imported first.
+module row_typedef_forward.entry_row_typedef_forward
+
+import a_callable.{wide_call, wide_callback, mixed_call, mixed_callback}
+import b_other.{narrow_call, narrow_callback, mixed_value, mixed_length}
+
+test "Same-name callable templates keep their own parameter ABI" {
+    assert(wide_call(wide_callback(), 300) == 301)
+    assert(narrow_call(narrow_callback(), 100 as i8) == 103)
+}
+
+test "A row-only callable and a same-name generic sum keep their own ABI" {
+    assert(mixed_call(mixed_callback(), 300) == 302)
+    assert(mixed_length(mixed_value()) == 7)
+}
