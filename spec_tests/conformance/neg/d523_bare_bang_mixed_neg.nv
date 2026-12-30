@@ -1,0 +1,44 @@
+// EXPECT_COMPILE_ERROR E_THROW_TYPE_MISMATCH
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d523_bare_bang_mixed_neg
+
+fn throw_then_bang(flag bool, x Result[int, int]) -> int {
+    with Fail = |_e| interrupt 0 {
+        if flag { throw "first" }
+        // nova:expect E_THROW_TYPE_MISMATCH -- the preceding throw bound str.
+        x!!
+    }
+}
+
+fn bang_then_throw(flag bool, x Result[int, int]) -> int {
+    with Fail = |_e| interrupt 0 {
+        if flag { ro _ = x!! }
+        // nova:expect E_THROW_TYPE_MISMATCH -- the preceding postfix bang bound int.
+        throw "second"
+    }
+}
+
+fn option_then_result(flag bool, opt Option[int], res Result[int, int]) -> int {
+    with Fail = |_e| interrupt 0 {
+        if flag { ro _ = opt!! }
+        // nova:expect E_THROW_TYPE_MISMATCH -- the option names RuntimeNoneError.
+        res!!
+    }
+}
+
+fn textual_order(x Result[str, int]) -> int {
+    with Fail = |_e| interrupt 0 {
+        throw (
+            // nova:expect E_THROW_TYPE_MISMATCH -- the throw keyword precedes the postfix bang.
+            x!!
+        )
+    }
+}
+
+fn unnamed_then_named(flag bool, x Result[int, (int, int)]) -> int {
+    with Fail = |_e| interrupt 0 {
+        if flag { ro _ = x!! }
+        // nova:expect E_THROW_TYPE_MISMATCH -- the tuple is a distinct concrete payload even without a type name.
+        throw 42
+    }
+}

@@ -696,7 +696,7 @@ impl<'a> TypeCheckCtx<'a> {
         errors.push(Diagnostic::new(
             format!(
                 "[E_HANDLER_EFFECT_MISMATCH] {what} is written for `{want}[{arg}]`, but this `with` \
-                 names `{want}` with no payload type and no `throw` of its block names one. Write \
+                 names `{want}` with no payload type and no direct failure in its block names one. Write \
                  the argument in the `with` (`with {want}[{arg}] = ..`), or write the handler for \
                  bare `{want}` and leave the payload unread (D523).",
                 arg = typeref_display(arg),
@@ -739,7 +739,7 @@ impl<'a> TypeCheckCtx<'a> {
         // written in the block itself. One that comes from a called function
         // is not read here: its type is the callee's row, which this step
         // does not infer from.
-        let unnamed_throw = self.header_took_unnamed_throw();
+        let unnamed_failure = self.header_has_unnamed_direct_failure();
         let args: Vec<TypeRef> = named.iter().cloned().collect();
         // A literal written here, or a name bound to one: the literal's own effect.
         let literal = match &h.kind {
@@ -763,7 +763,7 @@ impl<'a> TypeCheckCtx<'a> {
                 }
                 // A literal without an argument, written here: its parameter takes
                 // the header's payload in code generation -- when one was named.
-                (true, None, None) if unnamed_throw => {
+                (true, None, None) if unnamed_failure => {
                     let ExprKind::HandlerLit { methods, .. } = &h.kind else { return };
                     if let Some(param) = literal_reads(methods) {
                         self.refuse_payload_untyped("handler literal", &param, None, h.span, errors);
@@ -787,7 +787,7 @@ impl<'a> TypeCheckCtx<'a> {
                     Some(p) => self.refuse_instantiated_handler(
                         &format!("the lambda's parameter `{}`", p.name), want,
                         p.ty.as_ref().unwrap(), p.span, errors),
-                    None => match untyped.filter(|_| unnamed_throw) {
+                    None => match untyped.filter(|_| unnamed_failure) {
                         Some(param) => self.refuse_payload_untyped(
                             "lambda", &param, None, h.span, errors),
                         None => self.check_handler_lambda(

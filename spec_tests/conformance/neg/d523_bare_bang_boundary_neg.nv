@@ -1,0 +1,23 @@
+// EXPECT_COMPILE_ERROR E_HANDLER_EFFECT_MISMATCH
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d523_bare_bang_boundary_neg
+
+fn callee(arg Result[int, int]) Fail[int] -> int => arg!!
+
+fn call_only(arg Result[int, int]) -> int {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- a call's effect row does not name this payload.
+    with Fail = fn(e int) -> never { interrupt e } { callee(arg) }
+}
+
+fn closure_body(arg Result[int, int]) -> int {
+    // nova:expect E_HANDLER_EFFECT_MISMATCH -- the closure has its own function body.
+    with Fail = fn(e int) -> never { interrupt e } {
+        ro f = fn(x Result[int, int]) Fail[int] -> int => x!!
+        f(arg)
+    }
+}
+
+fn unnamed(arg Result[int, (int, int)]) -> int {
+    // nova:expect E_HANDLER_PAYLOAD_UNTYPED -- the direct bang cannot name a declared payload type.
+    with Fail = |e| interrupt e.0 { arg!! }
+}
