@@ -1,0 +1,5 @@
+module d289_match_binding_support.side
+
+import ./ui
+
+export fn side_fallback() -> int => ui.fallback()

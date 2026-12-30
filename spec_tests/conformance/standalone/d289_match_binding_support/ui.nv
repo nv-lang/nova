@@ -1,0 +1,3 @@
+module d289_match_binding_support.ui
+
+export fn fallback() -> int => 0
