@@ -1,4 +1,5 @@
 // EXPECT_STDOUT left right done
+module standalone.carina_d363_option_equality
 fn mark(label str, value bool) Io -> Option[bool] {
     print(label)
     Some(value)

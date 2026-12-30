@@ -1,4 +1,5 @@
 // EXPECT_STDOUT receiver bound done
+module standalone.carina_d26_d470_string_search
 fn slice_source() Io -> str {
     print("receiver ")
     "aб:c"
