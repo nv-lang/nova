@@ -252,6 +252,19 @@ test "an INSTANCE is spelled the oracle's way -- interop named, measured off the
     assert(c_struct(ctx, of_p) == "Nova_Vec____Nova_P_p")
     ro of_of = ctx.tys.app(vec, []TyId.of(of_int))
     assert(c_struct(ctx, of_of) == "Nova_Vec____Nova_Vec____nova_int_p")
+
+    // D216 qualifies only the immediate pointee. Cover both an explicit
+    // pointer layer and the implicit C pointer used for a heap record.
+    ro int_ptr = ctx.tys.ptr(ctx.prims.int_id, true)
+    ro const_int_ptr = ctx.tys.ptr(ctx.prims.int_id, false)
+    ro const_slot = ctx.tys.ptr(int_ptr, false)
+    ro writable_slot = ctx.tys.ptr(const_int_ptr, true)
+    assert(c_type(ctx, int_ptr) == "nova_int*")
+    assert(c_type(ctx, const_int_ptr) == "const nova_int*")
+    assert(c_type(ctx, const_slot) == "nova_int* const*", c_type(ctx, const_slot))
+    assert(c_type(ctx, writable_slot) == "const nova_int**")
+    assert(c_type(ctx, ctx.tys.ptr(writable_slot, false)) == "const nova_int** const*")
+    assert(c_type(ctx, ctx.tys.ptr(ctx.tys.record(p_id), false)) == "Nova_P* const*")
 }
 
 test "a literal's line continuation eats the break AND the next line's indentation (D467 section 3, registry 1324)" {
