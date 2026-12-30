@@ -2,6 +2,9 @@
 module d355_protocol_alias_conflict.right_first
 
 import ./right
-import ./left
+import ./common.{Source as LeftSource}
+
+// nova:expect E_BLANKET_CONFLICT -- the two aliases resolve to the same protocol declaration
+export fn gen[LeftSource] @p_d355_alias() -> int => @payload()
 
 fn main() {}

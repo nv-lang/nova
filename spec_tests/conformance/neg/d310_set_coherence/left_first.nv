@@ -2,6 +2,11 @@
 module d310_set_coherence.left_first
 
 import ./left
-import ./right
+import ./common.{SharedSet as RightAlias}
+
+// nova:expect E_METHOD_REDEFINITION -- the two aliases resolve to the same SharedSet declaration
+export fn gen[R RightAlias].p_d267_shared(n R) -> ro R => n
+// nova:expect E_METHOD_REDEFINITION -- both receivers resolve to the implicit prelude SignedInts declaration
+export fn gen[SignedInts].p_d267_signed(n int) -> int => n
 
 fn main() {}
