@@ -3562,8 +3562,10 @@ static inline int64_t _nova_thread_cpu_ns(void) {
 #if defined(_WIN32)
     FILETIME c, e, k, u;
     if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return -1;
-    return ((int64_t)((u.dwHighDateTime << 32) | u.dwLowDateTime)
-          + (int64_t)((k.dwHighDateTime << 32) | k.dwLowDateTime)) * 100;
+    /* FILETIME halves are DWORDs. Widen before shifting, even on Win64. */
+    const uint64_t user = ((uint64_t)u.dwHighDateTime << 32) | u.dwLowDateTime;
+    const uint64_t kernel = ((uint64_t)k.dwHighDateTime << 32) | k.dwLowDateTime;
+    return (int64_t)((user + kernel) * 100);
 #elif defined(CLOCK_THREAD_CPUTIME_ID)
     struct timespec t;
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
