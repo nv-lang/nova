@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT p30 oracle semantics ok
+
+module standalone.p30_oracle_c_condition_and_int_min
+
+fn sign_bit(bits int) -> bool => (bits & int.MIN) != 0
+
+fn grouped(a bool, b bool, c bool) -> int {
+    if (a || b) && c { 1 } else { 0 }
+}
+
+fn choose(value Option[int], expected int) -> int {
+    match value {
+        Some(n) if n == expected => 1
+        Some(_) => 2
+        None => 3
+    }
+}
+
+fn main() Io -> () {
+    assert(sign_bit(int.MIN))
+    assert(sign_bit(-1))
+    assert(!sign_bit(int.MAX))
+    assert(!sign_bit(0))
+    assert(int.MIN + 1 == -9223372036854775807)
+    assert(grouped(true, false, false) == 0)
+    assert(grouped(false, true, true) == 1)
+    assert(choose(Some(7), 7) == 1)
+    assert(choose(Some(7), 8) == 2)
+    assert(choose(None, 7) == 3)
+    print("p30 oracle semantics ok")
+}
