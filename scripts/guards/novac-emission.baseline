@@ -1,3 +1,8 @@
+# Oracle 0.1.20, c15259188, measured independently on Linux and Windows.
+# Shared shell 29218 -> 29327. D239/D498 signed zero and NaN min/max
+# +116, NaN normalization +24, D183 ordering and hashing +18, D179
+# StringBuilder +16, remaining shell changes -65 (including spawn layout).
+# Arithmetic alone loses two unreachable returns in factorial and fib.
 # Oracle 0.1.19, spec queue 330, CI job 156187869992 on bb325685a.
 # Refreshing the common shell (including concrete JsonObject IndexMap
 # receivers) added 319 lines, 28893 -> 29212. The four example bodies
@@ -263,7 +268,7 @@
 # add two lines, removing the unused _nv_lvt_265 typedef saves one. No changes outside the shell.
 # Oracle 0.1.19, bc8dc0b92: common shell adds four lines for the guarded Vec pair
 # and two for thread and pool slot shutdown. All four outputs measured in job 156782436485.
-match_demo 29342
+match_demo 29451
 # merge of p274-carina-k1 (#1703, integrator 2026-10-03): +1 C line per print statement -- the runtime flush that now ends each one, as the oracle's (#1655). Measured.
 # 2026-11-03 (task #139): +1 on every fixture, shell-only (the v0.1.2 forward typedef, bd5349b93) -- see the dated entry above. Measured.
 # Oracle 0.1.12 acceptance (2026-12-05): +192 on all four fixtures, measured with the Oracle of
@@ -272,7 +277,7 @@ match_demo 29342
 # nova_scope_drain_driver_jobs). The other +4 lines were not attributed one by one.
 # Select for Oracle 0.1.12 (plan 244 F.2) on the acceptance line: +2 on all four fixtures, shell-only
 #   (shell.tpl.c 27213 -> 27215: the select lowering of emit_c reaches the shell probe).
-records 29265
+records 29374
 # strings 6082 -> 6073 (2026-08-18, Э2-б2): заработал коллектор достижимого.
 # Девять строк -- это ровно те функции фикстуры, до которых из `main` нет
 # пути. Храповик двусторонний, и опускать базу СНИЖЕНИЕМ обязательно: иначе
@@ -308,7 +313,7 @@ records 29265
 # nova_scope_drain_driver_jobs). The other +4 lines were not attributed one by one.
 # Select for Oracle 0.1.12 (plan 244 F.2) on the acceptance line: +2 on all four fixtures, shell-only
 #   (shell.tpl.c 27213 -> 27215: the select lowering of emit_c reaches the shell probe).
-arithmetic 29262
+arithmetic 29369
 # 2026-09-30 (Carina window, batch 5): +5465 lines on EVERY fixture, all of it
 #   the shell, novac's own emission unchanged. +5446 came with E.9 step 1
 #   (75b205fe0): the shell probe imports std.fs/std.os and exercises args, an
@@ -335,7 +340,7 @@ arithmetic 29262
 # nova_scope_drain_driver_jobs). The other +4 lines were not attributed one by one.
 # Select for Oracle 0.1.12 (plan 244 F.2) on the acceptance line: +2 on all four fixtures, shell-only
 #   (shell.tpl.c 27213 -> 27215: the select lowering of emit_c reaches the shell probe).
-hello 29224
+hello 29333
 # match_demo 6197 -> 6373, records 6127 -> 6303, arithmetic 6117 -> 6293, hello 6088 -> 6264 (2026-09-05, волна 274.7 В7): реген shell.tpl.c — проба оболочки получила
 # `Vec[f64]` (`reals = [1.5, 2.5]`, ради `Vec[Meters]` -> `Nova_Vec____nova_f64`, №940), и в
 # шаблон въехали инстанс Vec[f64] с его методами плюс всё, что оракул сам добавил в прелюдию с
