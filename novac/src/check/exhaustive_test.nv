@@ -20,13 +20,27 @@ fn alternative_and_array_controls() -> () {
     ro complete = "match x { Pair(true, _) | Pair(false, _) => 1\n Empty => 2 }\n}\n"
     ro incomplete = "match x { Pair(true, _) | Pair(_, true) => 1\n Empty => 2 }\n}\n"
     assert(diagnose("${head}${complete}") == 0, "alternatives may cover one variant together")
-    assert(diagnose_first_msg("${head}${incomplete}").contains("variant uncovered"), "alternatives can leave a payload gap")
+    ro alternative_gap = diagnose_first_msg("${head}${incomplete}")
+    assert(alternative_gap.contains("variant uncovered"), "alternatives can leave a payload gap")
 
     ro array_head = "type Vec[T] { n int }\nfn score(x []bool) -> int {\n"
     ro all_lengths = "match x { [] => 1\n [true, ..] => 2\n [false, ..] => 3 }\n}\n"
     ro missing_empty = "match x { [true, ..] => 2\n [false, ..] => 3 }\n}\n"
     assert(diagnose("${array_head}${all_lengths}") == 0, "the empty and nonempty length classes are covered")
-    assert(diagnose_first_msg("${array_head}${missing_empty}").contains("uncovered"), "the empty length class is uncovered")
+    ro array_gap = diagnose_first_msg("${array_head}${missing_empty}")
+    assert(array_gap.contains("uncovered"), "the empty length class is uncovered")
+}
+
+fn diagonal_coverage_controls() -> () {
+    ro head = "type Entry enum | Pair(bool, bool)\nfn score(x Entry) -> int {\n match x {\n"
+    ro diag = "Pair(true, true) => 1\n Pair(false, false) => 2\n"
+    ro upper = "Pair(true, false) => 3\n"
+    ro lower = "Pair(false, true) => 4\n"
+    ro end = "}\n}\n"
+    assert(diagnose("${head}${diag}${end}") == 1, "the diagonal does not cover the product")
+    assert(diagnose("${head}${diag}${upper}${end}") == 1, "Pair(false, true) is still missing")
+    assert(diagnose("${head}${diag}${lower}${end}") == 1, "Pair(true, false) is still missing")
+    assert(diagnose("${head}${diag}${upper}${lower}${end}") == 0, "both cross terms complete the product")
 }
 
 test "match exhaustiveness: a later match is still checked after an earlier one's own refusal (registry #1242)" {
@@ -49,4 +63,5 @@ test "match exhaustiveness: a later match is still checked after an earlier one'
     nested_coverage_controls()
     guarded_coverage_control()
     alternative_and_array_controls()
+    diagonal_coverage_controls()
 }

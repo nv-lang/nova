@@ -28,7 +28,7 @@ import ../sem.{PatShape, pattern_shape, pattern_head_text, pattern_subpatterns}
 import ../sem.{pattern_fields, patfield_name, patfield_sub, pattern_rest}
 import ../sem.{pattern_name_node, patfield_name_node}
 import ../sem.{is_dotdot}
-import ../tree.{NodeKind}
+import ../tree.{NodeKind, raw_node}
 
 // `is_ty` (registry #TBD, the block-tail-arm wave): `@lower_arm_body` reads
 // whether the checker recorded a type for a Block arm's body through the
@@ -96,7 +96,7 @@ fn Lowerer mut @lower_match(m Node, dest Local) -> () {
         if a.kind_of() != NodeKind.MatchArm { continue }
         @lower_arm(a, scr_t, ls, c, dest)
     }
-    @ir.end_switch(c, @out.match_is_exhaustive(m.id_of()))
+    @ir.end_switch(c, @out.exhaustive_matches[raw_node(m.id_of())])
 }
 
 /// The guard of an arm, if the source wrote one -- found by walking the arm's

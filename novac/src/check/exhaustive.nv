@@ -1,38 +1,47 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// Donor: Maranget's pattern matrix specialization, with typed constructor columns.
+// Role: checker proof of source match coverage.
+// Used by: match_arms.nv after pattern typing and guard checks.
+// Guarded by: exhaustive_test.nv and check-novac-match-exhaustive.py.
 // Check coverage by specializing a pattern matrix on one column at a time.
-// A row is an unguarded arm. Constructor fields become columns in the
-// specialized matrix, so correlations between fields survive specialization.
+// A row is an unguarded arm. Constructor columns become columns in the
+// specialized matrix, so correlations between columns survive specialization.
 
 module novac.check
 
-import ../tree.{Node, NodeKind}
+import ../tree.{Node, NodeKind, raw_node}
 import ../builtins.{TypeKind, is_bool_literal, is_true_literal}
-import ../sem.{decl_of_ty, branch_children, leaf_text, is_dotdot}
+import ../sem.{decl_of_ty, branch_children, leaf_text, is_dotdot, shape_of, RecordShape}
 import ../sem.{PatShape, pattern_shape, pattern_head_text, pattern_subpatterns, pattern_lit_leaf}
 import ../sem.{pattern_fields, patfield_name, patfield_sub, pattern_rest}
 import ../sem.{variant_range_of, variant_in_sum, raw_vrow, VariantRow, payload_as_seen, no_vrow}
 import ../types.{TyId, is_ty}
 
+/// A pattern constraint on one column of the matrix.
 type CoverageCell value {
     pat Option[Node] /// None is an unconstrained column.
 }
 
+/// The remaining constraints of one unguarded arm.
 type CoverageRow value {
-    cells []CoverageCell
+    cells []CoverageCell /// Constraints in the same order as the column types.
 }
 
+/// A record field tested by at least one row.
 type CoverageField value {
-    name str
-    ty TyId
+    name str /// Field spelling in a record pattern.
+    ty TyId /// Field type seen through the scrutinee.
 }
 
+/// One constructor class of values for the active column.
 type CoverageHead enum
     | Other
     | BoolCase(bool)
     | VariantCase(VariantRow)
-    | TupleCase
+    | Positional
     | ArrayCase(int)
 
+/// Record coverage or report the uncovered source match.
 fn Checker mut @report_if_not_exhaustive(m Node, kids []Node, scr_t TyId) -> () {
     if !is_ty(scr_t) { return }
     mut rows = []CoverageRow.new()
@@ -44,12 +53,11 @@ fn Checker mut @report_if_not_exhaustive(m Node, kids []Node, scr_t TyId) -> () 
         for c in ak {
             guarded = guarded || c.kind_of() == NodeKind.Guard
         }
-        if !guarded {
-            rows.push(CoverageRow { cells: []CoverageCell.of(CoverageCell { pat: Some(ak[0]) }) })
-        }
+        if guarded { continue }
+        rows.push(CoverageRow { cells: []CoverageCell.of(CoverageCell { pat: Some(ak[0]) }) })
     }
     if @covers_rows(rows, []TyId.of(scr_t)) {
-        @chan.record_exhaustive_match(m.id_of())
+        @chan.exhaustive_matches[raw_node(m.id_of())] = true
         return
     }
     if scr_t == @ctx.prims.bool_id {
@@ -63,6 +71,7 @@ fn Checker mut @report_if_not_exhaustive(m Node, kids []Node, scr_t TyId) -> () 
     }
 }
 
+/// Return the constructor rows belonging to the scrutinee.
 fn Checker @sum_range(t TyId) -> (VariantRow, int) {
     ro k = @ctx.tys.kind_of(t)
     if k == TypeKind.TkSum || (k == TypeKind.TkApp && decl_of_ty(@ctx, t).kind == TypeKind.TkSum) {
@@ -71,6 +80,7 @@ fn Checker @sum_range(t TyId) -> (VariantRow, int) {
     (no_vrow(), 0)
 }
 
+/// Copy the column types after the active column.
 fn cover_tail(tys []TyId) -> []TyId {
     mut rest = []TyId.new()
     for i in 1..tys.len() { rest.push(tys[i]) }
@@ -89,6 +99,7 @@ fn expand_cover_head(row CoverageRow, pat Node, mut out []CoverageRow) -> () {
     out.push(CoverageRow { cells })
 }
 
+/// Test whether the remaining rows cover the product of the column types.
 fn Checker @covers_rows(rows []CoverageRow, tys []TyId) -> bool {
     if rows.len() == 0 { return false }
     if tys.len() == 0 { return true }
@@ -115,22 +126,23 @@ fn Checker @covers_rows(rows []CoverageRow, tys []TyId) -> bool {
         ro first = raw_vrow(range.0)
         for i in first..first + range.1 {
             ro row = @ctx.variant_rows[i]
-            mut fields = []TyId.new()
+            mut columns = []TyId.new()
             for j in 0..row.payload_cnt {
-                fields.push(payload_as_seen(@ctx, t, @ctx.payload_types[row.payload_off + j]))
+                columns.push(payload_as_seen(@ctx, t, @ctx.payload_types[row.payload_off + j]))
             }
-            if !@cover_case(expanded, t, CoverageHead.VariantCase(VariantRow(i)), fields, tail) { return false }
+            if !@cover_case(expanded, t, CoverageHead.VariantCase(VariantRow(i)), columns, tail) { return false }
         }
         return true
     }
-    if @ctx.tys.kind_of(t) == TypeKind.TkTuple {
-        mut fields = []TyId.new()
-        for i in 0..@ctx.tys.arg_count(t) { fields.push(@ctx.tys.arg(t, i)) }
-        return @cover_case(expanded, t, CoverageHead.TupleCase, fields, tail)
+    if shape_of(@ctx, t) == RecordShape.AnonPositionalTuple {
+        mut columns = []TyId.new()
+        for i in 0..@ctx.tys.arg_count(t) { columns.push(@ctx.tys.arg(t, i)) }
+        return @cover_case(expanded, t, CoverageHead.Positional, columns, tail)
     }
     @covers_product_or_array(expanded, t, tail)
 }
 
+/// Partition named records by tested columns and arrays by length.
 fn Checker @covers_product_or_array(rows []CoverageRow, t TyId, tail []TyId) -> bool {
     mut named = []CoverageField.new()
     mut prefix = 0
@@ -146,37 +158,42 @@ fn Checker @covers_product_or_array(rows []CoverageRow, t TyId, tail []TyId) -> 
                     ro name = patfield_name(field)
                     mut seen = false
                     for f in named { seen = seen || f.name == name }
-                    if !seen { named.push(CoverageField { name, ty: @chan.type_if_known(field.id_of()) }) }
+                    if seen { continue }
+                    named.push(CoverageField { name, ty: @chan.type_if_known(field.id_of()) })
                 }
             } else if pattern_shape(p) == PatShape.Array {
                 saw_array = true
                 ro front = array_prefix(p)
                 ro back = pattern_subpatterns(p).len() - front
-                if front > prefix { prefix = front }
-                if back > suffix { suffix = back }
+                prefix = if front > prefix { front } else { prefix }
+                suffix = if back > suffix { back } else { suffix }
             } else {
-                // A binder contributes no fields.
+                // A binder contributes no columns.
             }
+        } else {
+            // An unconstrained cell contributes no column.
         }
     }
     if saw_array {
         // At this length and beyond, all prefixes and suffixes are disjoint
         // and no exact-length pattern can match. One representative suffices.
         for n in 0..prefix + suffix + 2 {
-            mut fields = []TyId.new()
-            for _ in 0..n { fields.push(@ctx.tys.arg(t, 0)) }
-            if !@cover_case(rows, t, CoverageHead.ArrayCase(n), fields, tail) { return false }
+            mut columns = []TyId.new()
+            for _ in 0..n { columns.push(@ctx.tys.arg(t, 0)) }
+            if !@cover_case(rows, t, CoverageHead.ArrayCase(n), columns, tail) { return false }
         }
         return true
     }
     if !saw_record { return false }
-    mut fields = []TyId.new()
-    for f in named { fields.push(f.ty) }
+    mut columns = []TyId.new()
+    for f in named { columns.push(f.ty) }
     mut specialized = []CoverageRow.new()
     for row in rows {
         if Some(p) = row.cells[0].pat {
             ro shape = pattern_shape(p)
             if shape != PatShape.Record && shape != PatShape.Bind && shape != PatShape.Wild { continue }
+        } else {
+            // An unconstrained cell matches this record.
         }
         mut cells = []CoverageCell.new()
         for f in named {
@@ -188,18 +205,21 @@ fn Checker @covers_product_or_array(rows []CoverageRow, t TyId, tail []TyId) -> 
         }
         append_cover_row(cells, row, specialized)
     }
-    @cover_fields(specialized, fields, tail)
+    @cover_fields(specialized, columns, tail)
 }
 
+/// Count explicitly matched array elements before the rest.
 fn array_prefix(p Node) -> int {
     mut n = 0
     for c in branch_children(p) {
         if c.kind_of() == NodeKind.LeafNode && is_dotdot(c) { return n }
-        if c.kind_of() == NodeKind.Pattern { n += 1 }
+        if c.kind_of() != NodeKind.Pattern { continue }
+        n += 1
     }
     n
 }
 
+/// Find the constraint on a named field, if any.
 fn record_cover_field(p Node, name str) -> Option[Node] {
     for f in pattern_fields(p) {
         if patfield_name(f) == name { return patfield_sub(f) }
@@ -207,21 +227,25 @@ fn record_cover_field(p Node, name str) -> Option[Node] {
     None
 }
 
+/// Append the untouched suffix of the row and store the specialized row.
 fn append_cover_row(mut cells []CoverageCell, row CoverageRow, mut out []CoverageRow) -> () {
     for i in 1..row.cells.len() { cells.push(row.cells[i]) }
     out.push(CoverageRow { cells })
 }
 
-fn Checker @cover_fields(rows []CoverageRow, fields []TyId, tail []TyId) -> bool {
+/// Check the constructor columns followed by the remaining original columns.
+fn Checker @cover_fields(rows []CoverageRow, columns []TyId, tail []TyId) -> bool {
     mut tys = []TyId.new()
-    for ty in fields { tys.push(ty) }
-    for ty in tail { tys.push(ty) }
+    tys.append(columns)
+    tys.append(tail)
     @covers_rows(rows, tys)
 }
 
-fn Checker @cover_case(rows []CoverageRow, t TyId, head CoverageHead, fields []TyId, tail []TyId) -> bool =>
-    @cover_fields(@cover_rows_for(rows, t, head, fields.len()), fields, tail)
+/// Check one constructor class independently of the others.
+fn Checker @cover_case(rows []CoverageRow, t TyId, head CoverageHead, columns []TyId, tail []TyId) -> bool =>
+    @cover_fields(@cover_rows_for(rows, t, head, columns.len()), columns, tail)
 
+/// Project the rows that can match this constructor.
 fn Checker @cover_rows_for(rows []CoverageRow, t TyId, head CoverageHead, arity int) -> []CoverageRow {
     mut specialized = []CoverageRow.new()
     for row in rows {
@@ -238,6 +262,7 @@ fn Checker @cover_rows_for(rows []CoverageRow, t TyId, head CoverageHead, arity 
     specialized
 }
 
+/// Project a pattern to its subpatterns for this constructor.
 fn Checker @specialize_cover_pattern(p Node, t TyId, head CoverageHead, n int, mut cells []CoverageCell) -> bool {
     ro shape = pattern_shape(p)
     if shape == PatShape.Wild { return true }
@@ -260,7 +285,7 @@ fn Checker @specialize_cover_pattern(p Node, t TyId, head CoverageHead, n int, m
             }
             return true
         }
-        TupleCase => {
+        Positional => {
             if shape != PatShape.Tuple { return false }
             for sub in pattern_subpatterns(p) { cells.push(CoverageCell { pat: Some(sub) }) }
             return true
