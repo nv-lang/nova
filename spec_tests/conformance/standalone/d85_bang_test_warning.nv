@@ -1,0 +1,7 @@
+// EXPECT_COMPILE_WARNING E_UNDECLARED_TRANSITIVE_EFFECT
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module standalone.d85_bang_test_warning
+
+test "a direct bang warns in an ordinary test with no handler" {
+    assert(Some(1)!! == 1)
+}

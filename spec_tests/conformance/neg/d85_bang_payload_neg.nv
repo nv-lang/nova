@@ -1,0 +1,32 @@
+// EXPECT_COMPILE_ERROR E_THROW_TYPE_MISMATCH
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module neg.d85_bang_payload_neg
+
+type D85Error alias int
+
+export fn wrong_row(x Option[int]) Fail[str] -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH -- Option throws RuntimeNoneError.
+    x!!
+}
+
+export fn wrong_handler(x Result[int, D85Error]) -> int {
+    with Fail[str] = |_e| interrupt 7 {
+        // nova:expect E_THROW_TYPE_MISMATCH -- the Result error resolves to int.
+        x!!
+    }
+}
+
+fn propagate(x Result[int, int]) -> int => x!!
+fn forward(x Result[int, int]) -> int => propagate(x)
+
+export fn wrong_transitive_row(x Result[int, int]) Fail[str] -> int {
+    // nova:expect E_THROW_TYPE_MISMATCH -- the resolved calls propagate the same int failure.
+    forward(x)
+}
+
+export fn wrong_transitive_handler(x Result[int, int]) -> int {
+    with Fail[str] = |_e| interrupt 7 {
+        // nova:expect E_THROW_TYPE_MISMATCH -- this header cannot discharge a callee's int failure.
+        forward(x)
+    }
+}

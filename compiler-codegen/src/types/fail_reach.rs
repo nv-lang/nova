@@ -101,19 +101,20 @@
 //   safe stance as the rest of this file's family of checks;
 //   `--strict-effects`' sibling `E_UNDECLARED_TRANSITIVE_EFFECT` has the
 //   identical limitation for non-`Fail` effects.
-// - Diagnostics only ever fire for `fd.is_export` (D62 scope split
+// - Missing declarations are enforced on `fd.is_export` (D62 scope split
 //   unchanged — policy, not touched by this fix). The `requires`/fixed-
 //   point SET is computed over every LOCAL fn regardless of export-ness
 //   (needed internally to answer "does calling INTO this fn matter"), but
 //   nothing is ever emitted for a private fn's own un-declared `Fail` —
-//   that stays silent D28 auto-inference, exactly as before.
+//   that stays silent D28 auto-inference. At a test root, report an
+//   unhandled Fail as a warning or strictly as an error (D414 §2).
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::ast::{
     ArrayElem, Block, ClosureBody, ElseBranch, Expr, ExprId, ExprKind, FnBody, FnDecl,
-    HandlerMethodBody, Item, MatchArmBody, Module, SelectOp, Stmt, TypeRef,
+    HandlerMethodBody, InterpStrPart, Item, MapElem, MatchArmBody, Module, SelectOp, Stmt, TypeRef,
 };
 use crate::diag::{Diagnostic, Span};
 
@@ -144,17 +145,56 @@ fn has_fail_effect(effects: &[TypeRef]) -> bool {
 struct Sink<'a> {
     errors: Option<&'a mut Vec<Diagnostic>>,
     found: bool,
+    test_root: bool,
+    escaping: Vec<TypeRef>,
+    headers: Vec<Option<TypeRef>>,
+    row: Vec<Option<TypeRef>>,
 }
 
 impl<'a> Sink<'a> {
     fn silent() -> Sink<'static> {
-        Sink { errors: None, found: false }
+        Sink { errors: None, found: false, test_root: false,
+            escaping: Vec::new(), headers: Vec::new(), row: Vec::new() }
     }
-    fn collecting(errors: &'a mut Vec<Diagnostic>) -> Sink<'a> {
-        Sink { errors: Some(errors), found: false }
+    fn collecting(errors: &'a mut Vec<Diagnostic>, test_root: bool) -> Sink<'a> {
+        Sink { errors: Some(errors), found: false, test_root,
+            escaping: Vec::new(), headers: Vec::new(), row: Vec::new() }
     }
+    fn record_payload(&mut self, payload: &TypeRef) {
+        if self.errors.is_none() && !handles(&self.headers, payload) {
+            insert_payload(&mut self.escaping, payload);
+        }
+    }
+
+    fn check_call_payload(&mut self, span: Span, name: &str, payload: &TypeRef) -> bool {
+        if handles(&self.headers, payload) || handles(&self.row, payload) {
+            return false;
+        }
+        // The name-only check already diagnoses a wholly absent capability.
+        if self.headers.is_empty() && self.row.is_empty() {
+            return false;
+        }
+        let Some(errors) = self.errors.as_deref_mut() else { return false };
+        let needed = format!("Fail[{}]", super::typeref_display(payload));
+        if self.test_root {
+            report_test_effect(span, &format!("call to `{name}`"), &needed, errors);
+        } else {
+            errors.push(Diagnostic::new(format!(
+                "[E_THROW_TYPE_MISMATCH] call to `{name}` can propagate `!!` through \
+                 `{needed}`, which the surrounding Fail handlers and effect row do not cover (D85)."
+            ), span));
+        }
+        true
+    }
+
     fn hit_bang(&mut self, span: Span) {
         self.found = true;
+        if self.test_root {
+            if let Some(errors) = self.errors.as_deref_mut() {
+                report_test_effect(span, "`!!`", "Fail", errors);
+            }
+            return;
+        }
         if let Some(errs) = self.errors.as_deref_mut() {
             errs.push(Diagnostic::new(
                 "[E_BANG_REQUIRES_FAIL] `!!` бросает через эффект `Fail[…]` — добавь `Fail[E]` \
@@ -168,6 +208,12 @@ impl<'a> Sink<'a> {
     }
     fn hit_call(&mut self, span: Span, callee_label: &str) {
         self.found = true;
+        if self.test_root {
+            if let Some(errors) = self.errors.as_deref_mut() {
+                report_test_effect(span, &format!("call to `{callee_label}`"), "Fail", errors);
+            }
+            return;
+        }
         if let Some(errs) = self.errors.as_deref_mut() {
             errs.push(Diagnostic::new(
                 format!(
@@ -187,6 +233,19 @@ impl<'a> Sink<'a> {
     }
 }
 
+pub(super) fn report_test_effect(span: Span, source: &str, required: &str, errors: &mut Vec<Diagnostic>) {
+    let diag = Diagnostic::new(format!(
+        "[E_UNDECLARED_TRANSITIVE_EFFECT] {source} inside a test block requires effect \
+         `{required}`, and no compatible handler is installed around it (D414 §2). \
+         Under --strict-effects this is an error."
+    ), span);
+    if crate::strict_effects::strict_effects_enabled() {
+        errors.push(diag);
+    } else {
+        crate::strict_effects::record_transitive_effect_warning("test-unhandled-effect", diag);
+    }
+}
+
 /// Generic over the call-resolution KEY `K` — see module doc's "The walker
 /// is generic" section. `resolve` maps a `Call` expr to its callee's key
 /// (`None` = unresolved, walk continues without a hit); `index`/`requires`
@@ -199,11 +258,47 @@ struct Ctx<'a, K: Eq + Hash + Clone> {
     /// during iteration, corrected by the next round. Final/closed for the
     /// export-boundary and defer-body consumer passes.
     requires: &'a HashSet<K>,
+    bang_caught: &'a HashMap<ExprId, bool>,
+    bang_payloads: &'a HashMap<ExprId, TypeRef>,
+    escaping: &'a HashMap<K, Vec<TypeRef>>,
+    normalize: &'a dyn Fn(&TypeRef) -> TypeRef,
+}
+
+fn insert_payload(payloads: &mut Vec<TypeRef>, payload: &TypeRef) -> bool {
+    if payloads.iter().any(|other| super::payload_equal(other, payload)) {
+        return false;
+    }
+    payloads.push(payload.clone());
+    true
+}
+
+fn handles(targets: &[Option<TypeRef>], payload: &TypeRef) -> bool {
+    targets.iter().any(|target| target.as_ref().is_none_or(|ty| {
+        matches!(ty, TypeRef::Named { path, .. } if path.as_slice() == ["any"])
+            || super::payload_equal(ty, payload)
+    }))
+}
+
+fn fail_targets<'a>(
+    effects: impl Iterator<Item = &'a TypeRef>,
+    normalize: &dyn Fn(&TypeRef) -> TypeRef,
+) -> Vec<Option<TypeRef>> {
+    effects.filter_map(move |effect| match effect {
+        TypeRef::Named { path, generics, .. } if path.as_slice() == ["Fail"] =>
+            Some(generics.first().map(normalize)),
+        _ => None,
+    }).collect()
+}
+
+fn declares_fail(fd: &FnDecl) -> bool {
+    // Inference inserts a placeholder at the entire declaration span.
+    // The body walk can prove that its actual failures are all handled.
+    fd.effects.iter().any(|effect| effect.span() != fd.span
+        && has_fail_effect(std::slice::from_ref(effect)))
 }
 
 fn callee_requires_fail<K: Eq + Hash + Clone>(ctx: &Ctx<K>, key: &K) -> bool {
-    ctx.index.get(key).map(|fd| has_fail_effect(&fd.effects)).unwrap_or(false)
-        || ctx.requires.contains(key)
+    ctx.index.get(key).is_some_and(|fd| declares_fail(fd)) || ctx.requires.contains(key)
 }
 
 fn callee_label<K: Eq + Hash + Clone>(ctx: &Ctx<K>, key: &K) -> String {
@@ -249,7 +344,10 @@ fn walk_stmt<K: Eq + Hash + Clone>(s: &Stmt, ctx: &Ctx<K>, fail_ok: bool, sink: 
                 walk_expr(v, ctx, fail_ok, sink);
             }
         }
-        Stmt::Throw { value, .. } => walk_expr(value, ctx, fail_ok, sink),
+        Stmt::Throw { value, .. } => {
+            if !fail_ok && sink.errors.is_none() { sink.found = true; }
+            walk_expr(value, ctx, fail_ok, sink);
+        }
         Stmt::AssertStatic { expr, .. } | Stmt::Assume { expr, .. } => {
             walk_expr(expr, ctx, fail_ok, sink)
         }
@@ -278,12 +376,20 @@ fn walk_stmt<K: Eq + Hash + Clone>(s: &Stmt, ctx: &Ctx<K>, fail_ok: bool, sink: 
 fn walk_expr<K: Eq + Hash + Clone>(e: &Expr, ctx: &Ctx<K>, fail_ok: bool, sink: &mut Sink) {
     match &e.kind {
         ExprKind::Bang(inner) => {
-            if !fail_ok {
+            let caught = ctx.bang_caught.get(&e.id).copied();
+            if caught != Some(true) && (!fail_ok || (sink.errors.is_none() && caught == Some(false))) {
                 sink.hit_bang(e.span);
+            }
+            if let Some(payload) = ctx.bang_payloads.get(&e.id) {
+                sink.record_payload(payload);
             }
             walk_expr(inner, ctx, fail_ok, sink);
         }
-        ExprKind::Try(inner) | ExprKind::RefArg(inner) | ExprKind::Throw(inner) => {
+        ExprKind::Throw(inner) => {
+            if !fail_ok && sink.errors.is_none() { sink.found = true; }
+            walk_expr(inner, ctx, fail_ok, sink);
+        }
+        ExprKind::Try(inner) | ExprKind::RefArg(inner) => {
             walk_expr(inner, ctx, fail_ok, sink);
         }
         ExprKind::Block(b) => walk_block(b, ctx, fail_ok, sink),
@@ -297,8 +403,9 @@ fn walk_expr<K: Eq + Hash + Clone>(e: &Expr, ctx: &Ctx<K>, fail_ok: bool, sink: 
                 walk_expr(e2, ctx, fail_ok, sink);
             }
         }
-        ExprKind::IfLet { scrutinee, then, else_, .. } => {
+        ExprKind::IfLet { scrutinee, guard, then, else_, .. } => {
             walk_expr(scrutinee, ctx, fail_ok, sink);
+            if let Some(guard) = guard { walk_expr(guard, ctx, fail_ok, sink); }
             walk_block(then, ctx, fail_ok, sink);
             if let Some(ElseBranch::Block(b)) = else_ {
                 walk_block(b, ctx, fail_ok, sink);
@@ -327,8 +434,9 @@ fn walk_expr<K: Eq + Hash + Clone>(e: &Expr, ctx: &Ctx<K>, fail_ok: bool, sink: 
             walk_expr(cond, ctx, fail_ok, sink);
             walk_block(body, ctx, fail_ok, sink);
         }
-        ExprKind::WhileLet { scrutinee, body, .. } => {
+        ExprKind::WhileLet { scrutinee, guard, body, .. } => {
             walk_expr(scrutinee, ctx, fail_ok, sink);
+            if let Some(guard) = guard { walk_expr(guard, ctx, fail_ok, sink); }
             walk_block(body, ctx, fail_ok, sink);
         }
         ExprKind::Loop { body, .. } => walk_block(body, ctx, fail_ok, sink),
@@ -361,9 +469,12 @@ fn walk_expr<K: Eq + Hash + Clone>(e: &Expr, ctx: &Ctx<K>, fail_ok: bool, sink: 
                 matches!(&wb.effect, TypeRef::Named { path, .. } if path.last().map(|s| s.as_str()) == Some("Fail"))
             });
             for wb in bindings {
-                walk_handler_expr(&wb.handler, ctx, fail_ok, sink);
+                walk_expr(&wb.handler, ctx, fail_ok, sink);
             }
+            let previous = sink.headers.len();
+            sink.headers.extend(fail_targets(bindings.iter().map(|b| &b.effect), ctx.normalize));
             walk_block(body, ctx, fail_ok || has_fail_binding, sink);
+            sink.headers.truncate(previous);
         }
         ExprKind::Forbid { body, .. }
         | ExprKind::Realtime { body, .. }
@@ -384,9 +495,26 @@ fn walk_expr<K: Eq + Hash + Clone>(e: &Expr, ctx: &Ctx<K>, fail_ok: bool, sink: 
             walk_block(body, ctx, fail_ok, sink);
         }
         ExprKind::Call { func, args, trailing } => {
+            if !fail_ok && sink.errors.is_none()
+                && super::raw_effect_op_head(func).as_deref() == Some("Fail")
+            {
+                sink.found = true;
+            }
             if let Some(key) = (ctx.resolve)(e) {
                 if callee_requires_fail(ctx, &key) && !fail_ok {
                     sink.hit_call(e.span, &callee_label(ctx, &key));
+                }
+                if let Some(payloads) = ctx.escaping.get(&key) {
+                    if sink.errors.is_none() {
+                        for payload in payloads {
+                            sink.record_payload(payload);
+                        }
+                    } else {
+                        let label = callee_label(ctx, &key);
+                        for payload in payloads {
+                            if sink.check_call_payload(e.span, &label, payload) { break; }
+                        }
+                    }
                 }
             }
             walk_expr(func, ctx, fail_ok, sink);
@@ -414,9 +542,34 @@ fn walk_expr<K: Eq + Hash + Clone>(e: &Expr, ctx: &Ctx<K>, fail_ok: bool, sink: 
             walk_expr(b, ctx, fail_ok, sink);
         }
         ExprKind::As(e2, _) | ExprKind::Is(e2, _) => walk_expr(e2, ctx, fail_ok, sink),
-        ExprKind::Member { obj, .. } | ExprKind::Index { obj, .. } => {
+        ExprKind::Member { obj, .. } | ExprKind::PtrDeref { obj, .. } => {
             walk_expr(obj, ctx, fail_ok, sink)
         }
+        ExprKind::Index { obj, index } => {
+            walk_expr(obj, ctx, fail_ok, sink);
+            walk_expr(index, ctx, fail_ok, sink);
+        }
+        ExprKind::InterpolatedStr { parts } => {
+            for part in parts {
+                if let InterpStrPart::Expr { expr, .. } = part {
+                    walk_expr(expr, ctx, fail_ok, sink);
+                }
+            }
+        }
+        ExprKind::MapLit { elems, .. } => {
+            for elem in elems {
+                match elem {
+                    MapElem::Pair(key, value) => {
+                        walk_expr(key, ctx, fail_ok, sink);
+                        walk_expr(value, ctx, fail_ok, sink);
+                    }
+                    MapElem::Spread(value) => walk_expr(value, ctx, fail_ok, sink),
+                }
+            }
+        }
+        ExprKind::CoalesceReturnFallback(Some(value)) => walk_expr(value, ctx, fail_ok, sink),
+        ExprKind::HandlerLit { .. } | ExprKind::ProtocolLit { .. } =>
+            walk_handler_expr(e, ctx, fail_ok, sink),
         ExprKind::TurboFish { base, .. } => walk_expr(base, ctx, fail_ok, sink),
         ExprKind::Interrupt(Some(inner)) => walk_expr(inner, ctx, fail_ok, sink),
         ExprKind::Range { start, end, .. } => {
@@ -469,11 +622,14 @@ fn walk_closure_sig_body<K: Eq + Hash + Clone>(
     // A TYPED closure (`fn(x) Fail[E] -> R { … }`) can declare its OWN
     // effect row — discharges its own body, same as a named fn would.
     let inner_ok = fail_ok || has_fail_effect(&sb.effects);
+    let previous = sink.headers.len();
+    sink.headers.extend(fail_targets(sb.effects.iter(), ctx.normalize));
     match &sb.body {
         FnBody::Block(b) => walk_block(b, ctx, inner_ok, sink),
         FnBody::Expr(e) => walk_expr(e, ctx, inner_ok, sink),
         FnBody::External => {}
     }
+    sink.headers.truncate(previous);
 }
 
 /// Handler-literal op bodies (`effect X { op(p) => … }` bound in a `with X
@@ -495,50 +651,65 @@ fn walk_handler_expr<K: Eq + Hash + Clone>(handler: &Expr, ctx: &Ctx<K>, fail_ok
     }
 }
 
-fn fn_leaks_fail<K: Eq + Hash + Clone>(fd: &FnDecl, ctx: &Ctx<K>) -> bool {
+fn fn_fail_summary<K: Eq + Hash + Clone>(fd: &FnDecl, ctx: &Ctx<K>) -> (bool, Vec<TypeRef>) {
     let mut sink = Sink::silent();
     match &fd.body {
         FnBody::Block(b) => walk_block(b, ctx, false, &mut sink),
         FnBody::Expr(e) => walk_expr(e, ctx, false, &mut sink),
         FnBody::External => {}
     }
-    sink.found
+    (sink.found, sink.escaping)
 }
 
 /// Least fixed point over `index`: `requires_fail(F)` per the module doc's
-/// (a)/(b)/(c). Bounded — at most `index.len()` rounds ever add a member
-/// (monotone growth, `HashSet` insert-only).
+/// (a)/(b)/(c), plus the concrete D85 payloads escaping each function.
+/// Both sets grow monotonically over a finite set of declarations and
+/// types originating at the checked operators.
 fn compute_requires_fail<K: Eq + Hash + Clone>(
+    bang_caught: &HashMap<ExprId, bool>,
+    bang_payloads: &HashMap<ExprId, TypeRef>,
+    normalize: &dyn Fn(&TypeRef) -> TypeRef,
     index: &HashMap<K, &FnDecl>,
     resolve: &dyn Fn(&Expr) -> Option<K>,
-) -> HashSet<K> {
+) -> (HashSet<K>, HashMap<K, Vec<TypeRef>>) {
     let mut requires: HashSet<K> = HashSet::new();
+    let mut escaping = HashMap::new();
     // Seed with every fn whose OWN signature already declares `Fail` —
     // case (a), independent of body content (covers `external`/no-body
     // declared-Fail signatures too, though D216 §20 already forbids that
     // combination — harmless to seed unconditionally).
     for (key, fd) in index.iter() {
-        if has_fail_effect(&fd.effects) {
+        if declares_fail(fd) {
             requires.insert(key.clone());
         }
     }
     loop {
         let mut changed = false;
         for (key, fd) in index.iter() {
-            if requires.contains(key) {
+            if requires.contains(key) && bang_payloads.is_empty() {
                 continue;
             }
-            let ctx = Ctx { index, resolve, requires: &requires };
-            if fn_leaks_fail(fd, &ctx) {
-                requires.insert(key.clone());
-                changed = true;
+            let ctx = Ctx { index, resolve, requires: &requires, bang_caught, bang_payloads,
+                escaping: &escaping, normalize };
+            let (needed, outgoing) = fn_fail_summary(fd, &ctx);
+            if needed || !outgoing.is_empty() {
+                changed |= requires.insert(key.clone());
+            }
+            if !outgoing.is_empty() {
+                let payloads = escaping.entry(key.clone()).or_insert_with(Vec::new);
+                for payload in outgoing {
+                    changed |= insert_payload(payloads, &payload);
+                }
             }
         }
         if !changed {
             break;
         }
     }
-    requires
+    for payloads in escaping.values_mut() {
+        payloads.sort_by_cached_key(super::typeref_display);
+    }
+    (requires, escaping)
 }
 
 /// Entry point — called once per `check_module_impl`, right after
@@ -548,22 +719,33 @@ fn compute_requires_fail<K: Eq + Hash + Clone>(
 /// `Fail` and does not declare it / discharge it via a local `with Fail =
 /// …`. REPLACES the old in-`check_fn` call to `check_bang_requires_fail_
 /// block`/`_expr` (removed — see `mod.rs`'s `check_fn`).
-pub fn run(module: &Module, resolved_callees: &HashMap<ExprId, Span>, errors: &mut Vec<Diagnostic>) {
+pub fn run(
+    module: &Module, resolved_callees: &HashMap<ExprId, Span>,
+    bang_caught: &HashMap<ExprId, bool>, bang_payloads: &HashMap<ExprId, TypeRef>,
+    normalize: &dyn Fn(&TypeRef) -> TypeRef, errors: &mut Vec<Diagnostic>,
+) {
     let index = build_fn_index(module);
     let resolve = |e: &Expr| -> Option<Span> { resolved_callees.get(&e.id).copied() };
-    let requires = compute_requires_fail(&index, &resolve);
+    let (requires, escaping) = compute_requires_fail(bang_caught, bang_payloads, normalize, &index, &resolve);
+    let ctx = Ctx { index: &index, resolve: &resolve, requires: &requires, bang_caught, bang_payloads,
+        escaping: &escaping, normalize };
     for item in &module.items {
-        let Item::Fn(fd) = item else { continue };
-        if !fd.is_export {
-            continue;
-        }
-        let fail_ok = has_fail_effect(&fd.effects);
-        let ctx = Ctx { index: &index, resolve: &resolve, requires: &requires };
-        let mut sink = Sink::collecting(errors);
-        match &fd.body {
-            FnBody::Block(b) => walk_block(b, &ctx, fail_ok, &mut sink),
-            FnBody::Expr(e) => walk_expr(e, &ctx, fail_ok, &mut sink),
-            FnBody::External => {}
+        match item {
+            Item::Fn(fd) if fd.is_export || declares_fail(fd) => {
+                let fail_ok = has_fail_effect(&fd.effects);
+                let mut sink = Sink::collecting(errors, false);
+                sink.row = fail_targets(fd.effects.iter(), normalize);
+                match &fd.body {
+                    FnBody::Block(b) => walk_block(b, &ctx, fail_ok, &mut sink),
+                    FnBody::Expr(e) => walk_expr(e, &ctx, fail_ok, &mut sink),
+                    FnBody::External => {}
+                }
+            }
+            Item::Test(t) => {
+                let mut sink = Sink::collecting(errors, true);
+                walk_block(&t.body, &ctx, false, &mut sink);
+            }
+            _ => {}
         }
     }
 }
@@ -620,5 +802,5 @@ pub fn requires_fail_by_name(module: &Module) -> HashSet<String> {
             _ => None,
         }
     };
-    compute_requires_fail(&index, &resolve)
+    compute_requires_fail(&HashMap::new(), &HashMap::new(), &TypeRef::clone, &index, &resolve).0
 }

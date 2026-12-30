@@ -2568,7 +2568,11 @@ fn check_module_impl(
     // requirement `fiber_safety`/`check_unsafe_context_in_module` already
     // have). See `fail_reach.rs`'s own module doc for the full design.
     crate::callnorm::check_default_cycles(module, &type_check_ctx.resolved_callees.borrow(), &mut errors);
-    fail_reach::run(module, &type_check_ctx.resolved_callees.borrow(), &mut errors);
+    fail_reach::run(
+        module, &type_check_ctx.resolved_callees.borrow(),
+        &type_check_ctx.bang_caught.borrow(), &type_check_ctx.bang_payloads.borrow(),
+        &|ty| type_check_ctx.spell_through_aliases_in(ty, Some(ty.span().file_id)), &mut errors,
+    );
     perf.mark("fail_reach::run (№428)");
 
     // Plan 238 Ф.1 (D446 "Ф.8-НОВАЯ"): total per-fn/method M:N-safety tag,
@@ -4535,6 +4539,7 @@ impl<'c, 'a> Drop for FileScope<'c, 'a> {
 struct FailPayloadScope<'c, 'a> {
     ctx: &'c TypeCheckCtx<'a>,
     prev: Option<TypeRef>,
+    prev_bang_row: Vec<Option<TypeRef>>,
     /// Registry 221.1 №2562: whether the row being put back names `Fail` without
     /// a declared payload, and so takes any thrown value.
     prev_permissive: bool,
@@ -4544,6 +4549,7 @@ impl<'c, 'a> Drop for FailPayloadScope<'c, 'a> {
     fn drop(&mut self) {
         *self.ctx.current_fail_payload.borrow_mut() = self.prev.take();
         self.ctx.fail_row_permissive.set(self.prev_permissive);
+        self.ctx.bang_fail_row.replace(std::mem::take(&mut self.prev_bang_row));
     }
 }
 
@@ -4562,7 +4568,7 @@ enum PayloadOf {
 #[derive(Clone)]
 enum HeaderPayload {
     /// `with Fail[E]`: the argument is the payload.
-    Typed(TypeRef),
+    Typed { payload: TypeRef, throw_payload: Option<TypeRef> },
     /// `with Fail`: no argument is written. A bare header is `Fail[any]` at run
     /// time -- it takes every value that reaches it -- so the block names its
     /// payload: the first `throw` that reaches the header binds it (D523 §2a,
@@ -4984,6 +4990,11 @@ struct TypeCheckCtx<'a> {
     /// проверяется сейчас. `None` означает «не судим» — см.
     /// `declared_fail_payload`, там перечислены все случаи воздержания.
     current_fail_payload: std::cell::RefCell<Option<TypeRef>>,
+    /// D85: all members of the current function or typed closure Fail row.
+    bang_fail_row: std::cell::RefCell<Vec<Option<TypeRef>>>,
+    /// Whether a typed D85 failure is caught at its source.
+    bang_caught: std::cell::RefCell<HashMap<ExprId, bool>>,
+    bang_payloads: std::cell::RefCell<HashMap<ExprId, TypeRef>>,
     /// Registry 221.1 №2562 (D65): the row in force names `Fail` without a declared
     /// payload (`Fail`, or an `E` that is no declared type); it takes any thrown value.
     fail_row_permissive: std::cell::Cell<bool>,
@@ -6474,6 +6485,9 @@ impl<'a> TypeCheckCtx<'a> {
             current_file: std::cell::Cell::new(None),
             bound_walk_depth: std::cell::Cell::new(0),
             current_fail_payload: std::cell::RefCell::new(None),
+            bang_fail_row: std::cell::RefCell::new(Vec::new()),
+            bang_caught: Default::default(),
+            bang_payloads: Default::default(),
             fail_row_permissive: std::cell::Cell::new(false),
             header_fail_payloads: std::cell::RefCell::new(Vec::new()),
             header_payloads_buf: std::cell::RefCell::new(HashMap::new()),
@@ -6704,7 +6718,81 @@ impl<'a> TypeCheckCtx<'a> {
             TypeRef::Named { path, .. } if path.len() == 1 && path[0] == "Fail"));
         let prev = self.current_fail_payload.replace(next);
         let prev_permissive = self.fail_row_permissive.replace(permissive);
-        FailPayloadScope { ctx: self, prev, prev_permissive }
+        let row = effects.iter().filter_map(|effect| match effect {
+            TypeRef::Named { path, generics, .. } if path.len() == 1 && path[0] == "Fail" =>
+                Some(generics.first().cloned()),
+            _ => None,
+        }).collect();
+        let prev_bang_row = self.bang_fail_row.replace(row);
+        FailPayloadScope { ctx: self, prev, prev_permissive, prev_bang_row }
+    }
+
+    /// D85: the error from a carrier is already typed before it is thrown.
+    fn check_bang_payload(
+        &self, site: &Expr, inner: &Expr, gs: &GenericScope, scope: &HashMap<String, TypeRef>,
+        errors: &mut Vec<Diagnostic>,
+    ) {
+        let carrier = self.infer_expr_type(inner, scope).or_else(|| {
+            self.resolved_types_buf.borrow().get(&inner.id)
+                .and_then(|ty| Self::resolved_to_typeref(ty, inner.span))
+        });
+        let Some(carrier) = carrier else { return };
+        let carrier = self.spell_through_aliases_in(&carrier, Some(inner.span.file_id));
+        let Some((base, args)) = generic_args(&carrier) else { return };
+        let payload = match (base.as_str(), args.as_slice()) {
+            ("Result", [_, err]) => (**err).clone(),
+            ("Option", [_]) => prim_ref("RuntimeNoneError", site.span),
+            _ => return,
+        };
+        let payload = self.spell_through_aliases_in(&payload, Some(inner.span.file_id));
+        if is_unknown_type(&payload) { return; }
+        let accepts = |expected: &TypeRef| {
+            let expected = self.spell_through_aliases_in(expected, Some(expected.span().file_id));
+            Self::typeref_named_base(&expected) == Some("any") || payload_equal(&expected, &payload)
+        };
+        let headers = self.header_fail_payloads.borrow();
+        let mut expected = Vec::new();
+        for header in headers.iter().rev() {
+            match header {
+                HeaderPayload::Typed { payload, .. } if accepts(payload) => {
+                    self.bang_caught.borrow_mut().insert(site.id, true);
+                    return;
+                }
+                HeaderPayload::Typed { payload, .. } => expected.push(payload),
+                HeaderPayload::Bare { .. } => {
+                    self.bang_caught.borrow_mut().insert(site.id, true);
+                    return;
+                }
+            }
+        }
+        if !headers.is_empty() {
+            self.bang_caught.borrow_mut().insert(site.id, false);
+        }
+        if !typeref_mentions_any(&payload, gs) {
+            self.bang_payloads.borrow_mut().insert(site.id, payload.clone());
+        }
+        let row = self.bang_fail_row.borrow();
+        for member in row.iter() {
+            match member {
+                Some(ty) if !accepts(ty) => expected.push(ty),
+                _ => return,
+            }
+        }
+        // The reachability pass diagnoses a missing declaration. Here there
+        // is a declared capability, but none can carry this particular type.
+        if expected.is_empty() { return; }
+        if self.in_test_block.get() && row.is_empty() {
+            fail_reach::report_test_effect(
+                site.span, "`!!`", &format!("Fail[{}]", typeref_display(&payload)), errors,
+            );
+            return;
+        }
+        let choices = expected.iter().map(|ty| format!("`Fail[{}]`", typeref_display(ty)))
+            .collect::<Vec<_>>().join(", ");
+        errors.push(Diagnostic::new(format!(
+            "[E_THROW_TYPE_MISMATCH] `!!` can throw `{}`, which none of {choices} can handle. \
+             Declare or handle `Fail[{}]` (D85).", typeref_display(&payload), typeref_display(&payload)
+        ), site.span));
     }
 
     /// Registry 221.1 №2562 (D65 rule 2): a `with Fail[E]` header names a payload
@@ -6722,19 +6810,17 @@ impl<'a> TypeCheckCtx<'a> {
                 if path.len() == 1 && path[0] == "Fail" && generics.len() <= 1 => Some(&b.effect),
             _ => None,
         })?;
-        let TypeRef::Named { span, .. } = effect else { return None };
-        if let TypeRef::Named { generics, .. } = effect {
-            if generics.is_empty() {
-                self.header_fail_payloads.borrow_mut()
-                    .push(HeaderPayload::Bare { bound: None, unnamed: false });
-                return Some(HeaderPayloadScope { ctx: self });
-            }
-        }
-        let next = {
+        let TypeRef::Named { span, generics, .. } = effect else { return None };
+        let header = if let Some(payload) = generics.first() {
             let _fs = self.enter_file(span.file_id);
-            self.declared_fail_payload(std::slice::from_ref(effect))
-        }?;
-        self.header_fail_payloads.borrow_mut().push(HeaderPayload::Typed(next));
+            HeaderPayload::Typed {
+                payload: payload.clone(),
+                throw_payload: self.declared_fail_payload(std::slice::from_ref(effect)),
+            }
+        } else {
+            HeaderPayload::Bare { bound: None, unnamed: false }
+        };
+        self.header_fail_payloads.borrow_mut().push(header);
         Some(HeaderPayloadScope { ctx: self })
     }
 
@@ -6749,7 +6835,7 @@ impl<'a> TypeCheckCtx<'a> {
     /// is the innermost one on the stack: the block's own headers are off it.
     fn bound_header_payload(&self) -> Option<TypeRef> {
         match self.header_fail_payloads.borrow().last()? {
-            HeaderPayload::Typed(t) => Some(t.clone()),
+            HeaderPayload::Typed { throw_payload, .. } => throw_payload.clone(),
             HeaderPayload::Bare { bound, .. } => bound.clone(),
         }
     }
@@ -6795,7 +6881,8 @@ impl<'a> TypeCheckCtx<'a> {
         let mut probe = Vec::new();
         for (idx, header) in headers.iter().enumerate().rev() {
             let expected = match header {
-                HeaderPayload::Typed(t) => t.clone(),
+                HeaderPayload::Typed { throw_payload: Some(t), .. } => t.clone(),
+                HeaderPayload::Typed { throw_payload: None, .. } => continue,
                 HeaderPayload::Bare { bound: None, .. } => {
                     self.bind_bare_header(idx, self.thrown_payload_type(value, scope));
                     return;
@@ -15994,6 +16081,8 @@ impl<'a> TypeCheckCtx<'a> {
                 // с return-carrier.
                 if matches!(e.kind, ExprKind::Try(_)) {
                     self.check_try_carrier_match(e, inner, gs, scope, errors);
+                } else {
+                    self.check_bang_payload(e, inner, gs, scope, errors);
                 }
                 // Plan 172.1 §0a (Try/Bang): materialize the unwrapped type into the channel.
                 // `infer_expr_type` now has Try/Bang arms: Result[T,E]→T, Option[T]→T.
