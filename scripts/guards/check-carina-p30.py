@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check raw, English, uncolored Clang stderr from one invocation per P30 log.
 
+Plan: docs/plans/274-novac-self-hosted-compiler.md (P30), release plan 295.
 Pass the bootstrap artifacts directory and the directory containing the seven
 LOGS below. An existing empty stderr file represents a quiet invocation.
 The caller supplies complete, unsuppressed captures of successful invocations.
@@ -182,7 +183,7 @@ def main():
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
-    print("Carina P30 diagnostic check passed")
+    print("check-carina-p30 ok: seven Clang logs verified against the bootstrap receipt and warning policy")
     return 0
 
 
