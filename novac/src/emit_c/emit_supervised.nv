@@ -270,7 +270,7 @@ fn Emitter mut @emit_sup_end_ok(u int, has_cancel bool = false, has_outer bool =
     } else {
         // The outer landing restores them (`_novac_sotfail`).
     }
-    @body.append("        nova_rethrow_scope(_novac_sg${u}.error_msg.ptr, _novac_sg${u}.error_kind, _novac_sg${u}.error_user_payload, _novac_sg${u}.error_user_type_id, _novac_sg${u}.error_suppressed);\n")
+    @body.append("        nova_rethrow_scope_str(_novac_sg${u}.error_msg, _novac_sg${u}.error_kind, _novac_sg${u}.error_user_payload, _novac_sg${u}.error_user_type_id, _novac_sg${u}.error_suppressed);\n")
     if has_outer {
         @body.append("        _novac_sotfail${u}: ;\n")
         @body.append("        nova_fail_pop();\n")
@@ -335,10 +335,10 @@ fn Emitter mut @emit_sup_outer_fail(u int, ot_at int, res str, ot_ret str, has_o
             @body.append("            ${res} = ((${ot_ret}(*)(void*, Nova_TimeoutError*))(((NovaClosBase*)(_novac_sot${u}))->fn))(((NovaClosBase*)(_novac_sot${u}))->env, (Nova_TimeoutError*)(_novac_sotf${u}.error_user_payload));\n")
         }
         @body.append("        } else {\n")
-        @body.append("            nova_rethrow_scope(_novac_sotf${u}.error_msg.ptr, _novac_sotf${u}.error_kind, _novac_sotf${u}.error_user_payload, _novac_sotf${u}.error_user_type_id, _novac_sotf${u}.error_suppressed);\n")
+        @body.append("            nova_rethrow_scope_str(_novac_sotf${u}.error_msg, _novac_sotf${u}.error_kind, _novac_sotf${u}.error_user_payload, _novac_sotf${u}.error_user_type_id, _novac_sotf${u}.error_suppressed);\n")
         @body.append("        }\n")
     } else {
-        @body.append("        nova_rethrow_scope(_novac_sotf${u}.error_msg.ptr, _novac_sotf${u}.error_kind, _novac_sotf${u}.error_user_payload, _novac_sotf${u}.error_user_type_id, _novac_sotf${u}.error_suppressed);\n")
+        @body.append("        nova_rethrow_scope_str(_novac_sotf${u}.error_msg, _novac_sotf${u}.error_kind, _novac_sotf${u}.error_user_payload, _novac_sotf${u}.error_user_type_id, _novac_sotf${u}.error_suppressed);\n")
     }
     @body.append("        _novac_supdone${u}: ;\n")
 }
@@ -347,7 +347,7 @@ fn Emitter mut @emit_sup_outer_fail(u int, ot_at int, res str, ot_ret str, has_o
 /// queue with the deadline combined in, the two guards, the body's non-tail
 /// statements, the join, the body's tail value POST-JOIN, and -- a timeout
 /// that is not the deadline's -- the `on_timeout:` closure called with the
-/// `TimeoutError` payload, or `nova_rethrow_scope` of `Fail[TimeoutError]`
+/// `TimeoutError` payload, or `nova_rethrow_scope_str` of `Fail[TimeoutError]`
 /// when there is no handler. A UNIT-valued construct has no value to read
 /// after the join, so its body runs EAGERLY, before the join (the statement
 /// form's own shape); it answers `NOVA_UNIT`, a value of the unit type.

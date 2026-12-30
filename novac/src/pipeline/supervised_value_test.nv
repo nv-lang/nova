@@ -276,7 +276,7 @@ test "supervised value: the handler runs ONLY for a TimeoutError -- a foreign fa
     assert(d.len() == 0, messages(d))
     ro q = at(c, "NovaFiberQueue _novac_q")
     ro guard = at(c, "error_user_type_id == NOVA_TID_USER_TimeoutError")
-    ro rethrow = at(c, "nova_rethrow_scope(_novac_sotf")
+    ro rethrow = at(c, "nova_rethrow_scope_str(_novac_sotf")
     assert(q >= 0 && guard > q && rethrow > guard, c)
 }
 
@@ -321,7 +321,7 @@ test "supervised: without `on_timeout:` a plain scope stands on NO outer frame (
     ro guard = at(c, "if (setjmp(_novac_sg")
     ro label = at(c, "_novac_sgfail")
     ro restore = at(c, "_nova_active_scope = _novac_sqprev")
-    ro rethrow = at(c, "nova_rethrow_scope(_novac_sg")
+    ro rethrow = at(c, "nova_rethrow_scope_str(_novac_sg")
     for i in []int.of(guard, label, restore, rethrow) {
         assert(i >= 0, c)
     }
@@ -432,7 +432,7 @@ test "supervised value: a failing body cancels and joins its children BEFORE the
     // (which stands before the fail label) cannot answer for it.
     ro past = c.after("_novac_sgjoin")
     ro restore = at(past, "_nova_active_scope = _novac_sqprev")
-    ro rethrow = at(past, "nova_rethrow_scope(_novac_sg")
+    ro rethrow = at(past, "nova_rethrow_scope_str(_novac_sg")
     assert(restore >= 0 && rethrow > restore, c)
     // The drain's own join runs on the fail path as well as on the success one
     // -- and a third time when the body ended with the CANCEL of its own

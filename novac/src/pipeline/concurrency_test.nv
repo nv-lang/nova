@@ -133,4 +133,6 @@ test "supervised: the scope is joined on EVERY exit -- the fall-through and a `r
     // The child's context starts with the runtime's base, and `k` is copied in.
     assert(c.matches("NovaSpawnCtxBase _nova_base;").len() == c0.matches("NovaSpawnCtxBase _nova_base;").len() + 1, c)
     assert(c.contains("->k = k;"), c)
+    assert(c.contains("nova_fiber_report_child_str(&_c->_nova_base, _ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);"), c)
+    assert(c.contains("nova_fiber_report_error_payload_str(_ff.error_msg, _ff.error_kind, _ff.error_reason_ptr, _ff.error_user_payload, _ff.error_user_type_id, _ff.error_suppressed);"), c)
 }
