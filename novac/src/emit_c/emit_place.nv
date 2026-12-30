@@ -324,7 +324,7 @@ fn Emitter @operand_name(op Operand) -> str {
     match op {
         Place(src) => @lo.ir.decl_of(src).name
         Tree(_) => ice_at(
-            "novac/src/emit_c/emit_place.nv:321",
+            "novac/src/emit_c/emit_place.nv:326",
             "emit_c: an operand of the tree reached emit_assign -- the bridge is Rvalue.Expr")
     }
 }
@@ -466,7 +466,7 @@ fn Emitter mut @emit_element_store(st StoreStmt, built Option[str], base Node) -
     ro rt = @out.type_if_known(kids[0].id_of())
     if !is_ty(rt) {
         ice_at(
-            "novac/src/emit_c/emit_place.nv:463",
+            "novac/src/emit_c/emit_place.nv:468",
             "emit: an element store whose receiver type the checker did not record")
     } else {
         // Decided: the receiver's temporary is typed from it.

@@ -130,7 +130,7 @@ fn FnBuilder mut @end_with(c WithCtx) -> () {
         None => {} // A proved noninterrupting frame has no returning alternate edge.
     }
     if @scopes.len() - 1 != c.scope {
-        ice_at("novac/src/lower/ir_with.nv:121", "lower: a with scope closed out of order")
+        ice_at("novac/src/lower/ir_with.nv:133", "lower: a with scope closed out of order")
     }
     @leave_scope(c.scope)
     // The fail frame's other branch is the LANDING (registry 221.1 No.2052): the

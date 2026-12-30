@@ -196,6 +196,10 @@ test "D31: a tail interrupt in a statement handler requires a unit operand" {
     assert(value_diags.len() == 0, messages(value_diags))
     assert(value_c.contains("_novac_f0.value;"), value_c)
     assert(value_c.contains("nova_scope_exit(&_novac_wff0, NOVA_SCOPE_EXIT_TRANSPARENT);"), value_c)
+    ro literal = "${header} ro answer = with Fail[MyErr] = effect Fail[MyErr] { fail(e) => interrupt 42 } {\n throw MyErr { msg: \"caught\" }\n }\n println(answer)\n}"
+    ro (literal_diags, literal_c) = compile_to_c_with(literal, parse_decls(fail_decl()), interop_surface())
+    assert(literal_diags.len() == 0, messages(literal_diags))
+    assert(literal_c.contains("_novac_f0.value;"), literal_c)
     ro (mismatch, _) = compile_to_c_with("${header}${scope} \"normal\"\n }\n println(answer)\n}", parse_decls(fail_decl()), interop_surface())
     assert(mismatch.len() == 1, messages(mismatch))
     assert(messages(mismatch).contains("cannot unify with-block body and interrupt types"), messages(mismatch))

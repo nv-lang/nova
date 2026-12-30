@@ -554,7 +554,8 @@ fn Cursor mut @atom() -> Node {
         uk.push(@block())
         return @node(NodeKind.Unsafe, uk)
     }
-    if @peek_ident(EFFECT_MARKER) && @peek(skip: 1) == TokenKind.Ident && @peek(skip: 2) == TokenKind.LBrace {
+    if @peek_ident(EFFECT_MARKER) && @peek(skip: 1) == TokenKind.Ident &&
+        (@peek(skip: 2) == TokenKind.LBrace || @peek(skip: 2) == TokenKind.LBracket) {
         // A HANDLER LITERAL (D61): `effect Fs { read(p) -> []u8 => ... }`,
         // the value a `with` binding installs, spelled inline. The door is
         // the with-statement's own class — a CONTEXTUAL word plus shape, not

@@ -50,8 +50,10 @@ import ../tree.{Node, NodeKind}
 /// `@call_args` applies to arguments.
 fn Cursor mut @handler_lit() -> Node {
     mut kids = []Node.of(@take()) // `effect`
-    kids.push(@take())            // the effect's name
-    kids.push(@take())            // `{`
+    kids.append(@type_ref())
+    ro brace = @peek() == TokenKind.LBrace
+    @push_expected(kids, TokenKind.LBrace)
+    if !brace { return @node(NodeKind.HandlerLit, kids) }
     while !@at_eof() && @peek() != TokenKind.RBrace {
         ro before = @i
         if @peek() == TokenKind.Ident {

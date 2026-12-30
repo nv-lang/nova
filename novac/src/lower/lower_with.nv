@@ -16,7 +16,8 @@
 module novac.lower
 import ../tree.{Node, NodeKind}
 import ../diag.{ice_at}
-import ../sem.{branch_children, leaf_text, first_ident_of, applied_args, is_never_ty, handled_effect_name, is_unit_ty, is_any_ty}
+import ../sem.{branch_children, leaf_text, first_ident_of, applied_args, is_never_ty}
+import ../sem.{handled_effect_name, is_unit_ty, is_any_ty}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{FAIL_EFFECT, TypeKind}
 
@@ -50,16 +51,16 @@ fn Lowerer mut @lower_with(st Node, dest Local) -> () {
         // schema's frame, not part of the effect's identity here.
         if nm.kind_of() != NodeKind.EffectItem {
             ice_at(
-                "novac/src/lower/lower_with.nv:52",
+                "novac/src/lower/lower_with.nv:53",
                 "lower: a with binding without its effect item reached the lowering")
         }
         ro hj = bi + 1
         if hj + 1 >= kids.len() {
-            ice_at("novac/src/lower/lower_with.nv:58", "lower: a with binding has no handler value")
+            ice_at("novac/src/lower/lower_with.nv:59", "lower: a with binding has no handler value")
             return
         }
         if kids[hj].kind_of() != NodeKind.LeafNode || leaf_text(kids[hj]) != "=" {
-            ice_at("novac/src/lower/lower_with.nv:62", "lower: a with binding has no assignment token")
+            ice_at("novac/src/lower/lower_with.nv:63", "lower: a with binding has no assignment token")
             return
         }
         ro hexpr = kids[hj + 1]
@@ -101,7 +102,7 @@ fn Lowerer mut @lower_with(st Node, dest Local) -> () {
     ro body = kids[kids.len() - 1]
     if body.kind_of() != NodeKind.Block {
         ice_at(
-            "novac/src/lower/lower_with.nv:99",
+            "novac/src/lower/lower_with.nv:104",
             "lower: a with statement without its body block reached the lowering")
     }
     ro never_interrupts = is_never_ty(@ctx.tys, interrupt_ty)
