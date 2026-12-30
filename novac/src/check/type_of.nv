@@ -21,6 +21,7 @@ import ../builtins.{is_bool_literal, RECV_BINDING, SELF_TYPE}
 import ../names.{NameTable, NamespaceId}
 import ../sem.{variants_named, ctor_head_variant, VariantRow, variant_sum_count}
 import ../sem.{ArgClass, ArgSpec, CallForm, Ctx, CheckOut, raw_row, ParamMode, carrier_of, arm_body_at, branch_children}
+import ../sem.{FnRow, is_fluent_place, no_row}
 import ../sem.{LitArg, is_const_int_expr}
 // M3a: the literal token -> primitive table lives in `sem`, asked by both consumers.
 import ../sem.{literal_prim_of}
@@ -119,11 +120,6 @@ fn arg_class(e Node, scope Scope) -> ArgClass {
 /// of a field is a different question, and `mut` is what the root lends. Any
 /// other root -- `ro`, or a value that is no binding (`f().x`) -- answers `ro`.
 ///
-/// Until 2026-10-01 every field answered `ro` "conservatively", on the claim
-/// that `ro` is the class every mode accepts. It is not: a `mut` parameter or
-/// receiver refuses it (P14), so `@ir.temp(t)` inside a `mut` method and
-/// `o.c.bump()` on a `mut` local were refused -- 89 times over novac's own
-/// `lower/` (registry 1560), forms the oracle compiles.
 #realtime nogc
 fn field_class(e Node, scope Scope) -> ArgClass {
     ro root = if e.kind_of() == NodeKind.SelfField {
@@ -172,15 +168,22 @@ fn recv_class(c ArgClass) -> ArgClass => match c {
 /// Every other shape answers what `arg_class` answers.
 fn typed_arg_class(e Node, ctx Ctx, scope Scope, chan CheckOut, fres FieldIndex) -> ArgClass {
     if call_hands_ro_view(e, ctx, chan) { return ArgClass.ArgRo }
-    // A FLUENT CALL hands out its RECEIVER (`-> @`, D409; the `mut` chain of
-    // D181): `c.reset().set_pos(4)` calls `set_pos` on the place `c` is, so
-    // the call answers its receiver's class -- a `mut` place stays one. Until
-    // registry 1540 every call result was an owned temporary here, and the
-    // second `mut` link was refused under P14 where the oracle compiles it.
-    if Some(recv) = fluent_receiver(e, ctx, chan) {
-        return typed_arg_class(recv, ctx, scope, chan, fres)
-    } else {
-        // Not a call that returns its receiver: the shape decides below.
+    // A fluent result borrows its receiver until the full expression ends.
+    if e.kind_of() == NodeKind.Paren {
+        return typed_arg_class(branch_children(e)[1], ctx, scope, chan, fres)
+    }
+    if e.kind_of() == NodeKind.FieldAccess && is_fluent_place(ctx, chan, e) {
+        ro kids = branch_children(e)
+        ro owner = chan.type_if_known(kids[0].id_of())
+        if is_ty(owner) && fres.field_is_ro(ctx.fields, owner, leaf_text(kids[2])) { return ArgClass.ArgRo }
+        ro base = typed_arg_class(kids[0], ctx, scope, chan, fres)
+        return if base == ArgClass.ArgMut { ArgClass.ArgMut } else { ArgClass.ArgRo }
+    }
+    ro fluent = fluent_row(e, ctx, chan)
+    if raw_row(fluent) >= 0 {
+        ro fd = ctx.fns.rows[raw_row(fluent)]
+        if ctx.fns.params[fd.param_off].mode == ParamMode.ModeRo { return ArgClass.ArgRo }
+        return typed_arg_class(branch_children(e)[0], ctx, scope, chan, fres)
     }
     // AN OWNED FIELD OF AN OWNED RECEIVER (D133, "Field-aware flow"): inside a
     // `consume` method, `@body` of a field declared `consume body T` is the
@@ -215,28 +218,12 @@ fn owned_field_of_owned_recv(e Node, ctx Ctx, scope Scope, chan CheckOut, fres F
     is_ty(owner) && fres.field_is_owned(ctx.fields, owner, leaf_text(kids[2]))
 }
 
-/// The RECEIVER expression of a method call whose decided callee returns its
-/// receiver (`-> @`) -- or None. Read from the channel's decision, never
-/// re-resolved; parens are looked through, as `arg_class` does.
-fn fluent_receiver(e Node, ctx Ctx, chan CheckOut) -> Option[Node] {
-    ro k = e.kind_of()
-    if k == NodeKind.Paren { return fluent_receiver(branch_children(e)[1], ctx, chan) }
-    if k != NodeKind.MethodCall { return None }
-    if !chan.has_callee(e.id_of()) { return None }
+/// The decided row of a fluent method (`-> @`), if any.
+fn fluent_row(e Node, ctx Ctx, chan CheckOut) -> FnRow {
+    if e.kind_of() != NodeKind.MethodCall || !chan.has_callee(e.id_of()) { return no_row() }
     match chan.callee_of(e.id_of()).target {
-        CalleeFn(row) => {
-            if ctx.fns.rows[raw_row(row)].ret_self {
-                return Some(branch_children(e)[0])
-            } else {
-                // A method with any other return: its value is a fresh one.
-                return None
-            }
-        }
-        // A variant, a construction, a synthesized display and an effect
-        // operation hand out a fresh value, never the receiver. A LOCAL fn
-        // callee (door A) is recorded on free calls only, never a method --
-        // and a value it returns is fresh, never the receiver.
-        CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => None
+        CalleeFn(row) => if ctx.fns.rows[raw_row(row)].ret_self { row } else { no_row() }
+        CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => no_row()
     }
 }
 

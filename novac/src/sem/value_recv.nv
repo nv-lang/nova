@@ -146,15 +146,25 @@ export fn row_returns_recv_ref(ctx Ctx, row FnRow) -> bool {
     raw_row(row) >= 0 && row_returns_recv_pointer(ctx, row)
 }
 
-/// Is `e` a method call whose callee returns its receiver by reference
-/// (`row_returns_recv_ref`)? Such a call is a PLACE: the lowering does not
-/// spill it as a receiver, and the printer reads through the pointer.
-export fn call_returns_recv_ref(ctx Ctx, out CheckOut, e Node) -> bool {
-    if e.kind_of() != NodeKind.MethodCall || !out.has_callee(e.id_of()) { return false }
+/// A heap record's handle refers to a shared object, including for generic records.
+export fn is_heap_record_type(ctx Ctx, t TyId) -> bool {
+    if !is_ty(t) { return false }
+    ro k = ctx.tys.kind_of(t)
+    if k != TypeKind.TkRecord && k != TypeKind.TkApp { return false }
+    ro d = decl_of_ty(ctx, t)
+    d.kind == TypeKind.TkRecord && d.shape == RecordShape.Record
+}
+
+/// A fluent result can denote a place directly, or provide the heap handle
+/// from which a field place is projected (D326 R6–R8).
+export fn is_fluent_place(ctx Ctx, out CheckOut, e Node, projected bool = false) -> bool {
+    ro k = e.kind_of()
+    if k == NodeKind.Paren { return is_fluent_place(ctx, out, branch_children(e)[1], projected: projected) }
+    if k == NodeKind.FieldAccess { return is_fluent_place(ctx, out, branch_children(e)[0], projected: true) }
+    if k != NodeKind.MethodCall || !out.has_callee(e.id_of()) { return false }
     match out.callee_of(e.id_of()).target {
-        CalleeFn(r) => row_returns_recv_ref(ctx, r)
-        // A local fn callee (door A) is recorded on free calls only; a type
-        // carries no receiver-return fact.
+        CalleeFn(r) => row_returns_recv_ref(ctx, r) ||
+            (projected && ctx.fns.rows[raw_row(r)].ret_self && is_heap_record_type(ctx, out.type_if_known(e.id_of())))
         CalleeVariant(_) | CalleeCtor(_) | CalleeSynthDisplay(_) | CalleeEffectOp(_) | CalleeLocal(_) => false
     }
 }

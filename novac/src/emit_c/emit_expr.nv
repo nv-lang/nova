@@ -17,7 +17,7 @@ module novac.emit_c
 import ../sem.{c_free_symbol, is_shell_outcome}
 import ../sem.{effect_op_dispatcher_c}
 // The absent local (F65): a node that was not hoisted.
-import ../lower.{no_local}
+import ../lower.{no_local, LocalKind}
 
 import ../lex.{TokenKind}
 import ../sem.{option_eq_symbol}
@@ -240,7 +240,8 @@ fn Emitter mut @emit_expr(e Node, condition bool = false) -> () {
     // the value of the assignment that defines it, which would read `x = x`.
     ro hl = if e.id_of() != @hoist_root { @lo.ir.local_of_node(e.id_of()) } else { no_local() }
     if hl != no_local() {
-        ro name = @lo.ir.decl_of(hl).name
+        ro d = @lo.ir.decl_of(hl)
+        ro name = if d.kind == LocalKind.Address { "(*${d.name})" } else { d.name }
         @body.append(if condition { "(${name})" } else { name })
         return
     } else {

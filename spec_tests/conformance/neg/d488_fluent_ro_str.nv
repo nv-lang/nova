@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR
+
+fn str @peek_text() -> @ {}
+
+fn str mut @replace_text(next str) -> () {
+    @ptr = next.ptr
+    @len = next.byte_len()
+}
+
+fn main() -> () {
+    mut word = "кот"
+    word.peek_text().replace_text("машина")
+}

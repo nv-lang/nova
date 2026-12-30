@@ -785,6 +785,12 @@ export fn Lowerer mut @lower_place(e Node, dest Local) -> () {
     if cs.len() == 0 {
         @lower_place_value(e, dest)
         return
+    } else if @ir.decl_of(dest).kind == LocalKind.Address {
+        // This local already holds the ordered receiver's address. Copying its
+        // value through another temporary would sever the reference.
+        @lower_place_value(e, dest)
+        @d476_cleanups(cs)
+        return
     } else {
         // D476 temporaries: the value waits in a temporary.
     }

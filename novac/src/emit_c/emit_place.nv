@@ -157,6 +157,14 @@ fn Emitter mut @emit_assign(a AssignStmt) -> () {
             // The value this line DEFINES is printed from the tree even when its
             // node is the hoisted one (registry 1619); its children read theirs.
             @hoist_root = e.id_of()
+            if d.kind == LocalKind.Address {
+                @emit_assign_head(d)
+                @body.append("&(")
+                @emit_expr(e)
+                @body.append(");\n")
+                @hoist_root = no_node()
+                return
+            }
             // Built FIRST: a construction lays its statements down before the
             // line that reads the temporary.
             ro built = @build_value(e, d.ty)
@@ -330,6 +338,7 @@ fn Emitter mut @emit_assign_head(d LocalDecl) -> () {
     // level, eight for an assignment standing inside a branch.
     match d.kind {
         Return => @body.append("    return ")
+        Address => @body.append("    ${c_type(@ctx, d.ty)}* ${d.name} = ")
         Binding | Temp => {
             match d.decl_at {
                 FirstAssign => @body.append("    ${c_type(@ctx, d.ty)} ${d.name} = ")

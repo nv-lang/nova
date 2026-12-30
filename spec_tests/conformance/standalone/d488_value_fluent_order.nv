@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT record chain ok
+
+type Counter value { n int }
+type Holder value { counter Counter }
+
+type Trace { step int }
+
+fn Trace mut @advance(expected int) -> () {
+    assert(@step == expected)
+    @step += 1
+}
+
+fn Counter mut @mark_counter(label str, mut trace Trace, expected int) Io -> @ {
+    trace.advance(expected)
+    println(label)
+}
+
+fn Counter mut @set_count(n int) -> () {
+    @n = n
+}
+
+fn Holder mut @pick(mut trace Trace) Io -> @ {
+    trace.advance(3)
+    println("projected receiver")
+}
+
+fn next_count(label str, n int, mut trace Trace, expected int) Io -> int {
+    trace.advance(expected)
+    println(label)
+    n
+}
+
+fn main() Io -> () {
+    mut trace = Trace { step: 0 }
+    mut counter = Counter { n: 1 }
+    counter.mark_counter("record literal receiver", trace, 0).set_count(2)
+    assert(counter.n == 2)
+    counter.mark_counter("record call receiver", trace, 1).set_count(next_count("record argument", 3, trace, 2))
+    assert(counter.n == 3)
+    mut holder = Holder { counter: counter }
+    (holder.pick(trace).counter).set_count(next_count("projected argument", 4, trace, 4))
+    assert(holder.counter.n == 4)
+    assert(counter.n == 3)
+    assert(trace.step == 5)
+    println("record chain ok")
+}

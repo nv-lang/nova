@@ -58,21 +58,12 @@ export type BlockId int
 /// The index behind a `BlockId` -- for the printer and for tests.
 export fn raw_block(b BlockId) -> int => b as int
 
-/// WHAT A LOCAL IS FOR -- and ONLY that, since 2026-09-09. The one printing decision
-/// still taken from the ROLE is the return place: `Return` prints `return <v>;`. Where a
-/// local's DECLARATION goes is NOT decided here -- that is `DeclAt`, and a paragraph
-/// claiming otherwise stood at the top of this doc until 2026-09-13, six lines above the
-/// sentence that had retired it, and it read as a finished paragraph -- so a reader could
-/// leave with the retired model and never reach the correction. Until 2026-09-09 this
-/// field also
-/// decided WHERE the local is declared, and the two questions were welded: a compiler
-/// temporary declared BY ITS OWN VALUE was inexpressible, so the `match` scrutinee had to
-/// live in `named` although the compiler, not the author, invented its name. Moving it to
-/// `temp` lost the declaration outright and the C stopped compiling (measured in slice
-/// M2c). The declaration point now lives in `DeclAt`.
+/// The role of a local; declaration placement is independent (see DeclAt).
+#impl(Equal)
 export type LocalKind enum
     | Return // local 0, the value the body returns (rustc `_0`)
     | Binding // a source binding: its name is the author's
+    | Address // a temporary holding the address of a receiver place
     | Temp // a temporary of the lowering: its name comes from its own index (M2c)
 
 /// WHERE A LOCAL'S DECLARATION IS PRINTED. Two shapes, and they are the two the C needs:
@@ -651,9 +642,9 @@ export fn FnBuilder @ret_place() -> Local => Local(0)
 /// name depended on the order of printing, which wave M2b-2 had just stopped treating as
 /// significant. Two names could also collide: the same label handed to two locals printed
 /// one C variable for both (measured in `examples_basics_coalesce.nv`).
-export fn FnBuilder mut @temp(ty TyId) -> Local {
+export fn FnBuilder mut @temp(ty TyId, address bool = false) -> Local {
     ro name = "_novac_l${@locals.len()}"
-    @local(ty, LocalKind.Temp, @available_temp_name(name))
+    @local(ty, if address { LocalKind.Address } else { LocalKind.Temp }, @available_temp_name(name))
 }
 
 /// A local for the source binding `name` of type `ty`; each discard `_` gets its own C name (registry 1816).
