@@ -22098,6 +22098,12 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Без этого спец-кейса `format!("Nova_{}*", "Option")` =
             // `Nova_Option*` (incomplete type) — корень Plan 93 Ф.0 CC-fail'а.
             "Option" | "Result" => self.builtin_sum_receiver_c_type(type_name),
+            // D75/D214: a read-only cancellation receiver carries the same
+            // single opaque handle as a parameter. A pointer to the receiver
+            // slot would pass the slot to the runtime as if it were the token.
+            "CancelToken" if !recv_mutable && !forced_ptr => self
+                .resolved_named_to_c(type_name, &[], &[])
+                .expect("CancelToken has a canonical handle ABI"),
             other => {
                 // Plan 248 (wave 3, D447 #no_copy): the 11 value-inside
                 // atomics — hardcoded, order-independent (mirrors the
