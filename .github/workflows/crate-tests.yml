@@ -109,7 +109,7 @@ jobs:
       # тест — иначе он замолчит снова». Вот этот шаг. Близнец ему — четвёртая
       # запись `SUITES` в `scripts/guards/check-crate-tests.sh`: расхождение охвата
       # между ними шапка этого файла сама называет дефектом.
-      - name: compiler-codegen — D325 public-signature guard (registry 852)
+      - name: compiler-codegen — D325 std API and production postfix-bang guards
         env:
           RUST_MIN_STACK: "134217728"
         run: cargo test --release --test d325_result_everywhere_guard --manifest-path compiler-codegen/Cargo.toml --no-fail-fast

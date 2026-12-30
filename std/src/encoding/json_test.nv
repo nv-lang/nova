@@ -343,7 +343,12 @@ test "Баг 2: round-trip \\b\\f" {
 // ── #1638 "read exactly, write by I-JSON": the round trip build -> print ->
 // parse -> compare keeps the number and its variant ────────────────────────
 
-fn rt(v JsonValue) -> bool => Json.parse(v.to_str())!! == v
+fn rt(v JsonValue) -> bool {
+    match Json.parse(v.to_str()) {
+        Ok(parsed) => parsed == v
+        Err(_) => false
+    }
+}
 
 test "#1638: integers round-trip exactly -- int.MAX, u64 max, 2^53+1" {
     assert(rt(JsonValue.Int(int.MAX)))

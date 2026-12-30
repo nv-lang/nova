@@ -13,8 +13,10 @@ import std.math.complex
 // в C-кодогене. Прямая проверка одного значения этот путь не задевает.
 fn assert_round_trip(z Complex) -> () {
     ro s = z.to_str()
-    ro parsed Complex = s.to_complex()!!
-    assert(parsed.approx_eq(z, 1e-12))
+    match s.to_complex() {
+        Ok(parsed) => assert(parsed.approx_eq(z, 1e-12))
+        Err(_) => assert(false, "complex round trip rejected its formatted input")
+    }
 }
 
 test "constructors: прямой record-литерал / re: / im: / from_polar" {

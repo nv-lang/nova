@@ -154,10 +154,10 @@ test "range_292y: to_timestamp Err вне окна + граница" {
 
 fn synthetic_ny() -> TimeZone {
     // transition instants (unix sec): 2026-03-08T07:00Z, 2026-11-01T06:00Z
-    ro spring = Date.new(2026, Mar, 8)!!.at(TimeOfDay.new(7, 0)!!)
-    ro fall = Date.new(2026, Nov, 1)!!.at(TimeOfDay.new(6, 0)!!)
-    ro t1 = spring.date().epoch_day() * 86_400 + 7 * 3600
-    ro t2 = fall.date().epoch_day() * 86_400 + 6 * 3600
+    ro spring = Date.new(2026, Mar, 8) ?? panic("invalid synthetic spring transition date")
+    ro fall = Date.new(2026, Nov, 1) ?? panic("invalid synthetic fall transition date")
+    ro t1 = spring.epoch_day() * 86_400 + 7 * 3600
+    ro t2 = fall.epoch_day() * 86_400 + 6 * 3600
     ro rules ZoneRules = { transitions: [t1, t2], offsets: [-18_000, -14_400, -18_000] }
     ro z IanaZone = { id: "America/New_York", rules }
     Iana(z)

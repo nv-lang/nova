@@ -30,8 +30,10 @@ test "encode: leading zeros сохраняются" {
 // Проверяем round-trip по одному значению за раз (без обёртывающего Vec).
 fn decode_round_trips(data []u8) -> bool {
     ro encoded = Hex.encode(data)
-    ro decoded = Hex.decode(encoded)!!
-    decoded == data
+    match Hex.decode(encoded) {
+        Ok(decoded) => decoded == data
+        Err(_) => false
+    }
 }
 
 test "decode: round-trip" {
