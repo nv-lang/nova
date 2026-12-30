@@ -209,7 +209,11 @@ jobs:
           toolchain: "1.85"
 
       - name: Install system deps (docs/guide/linux-build.md recipe)
-        run: bash scripts/tools/ci-apt-install.sh clang cmake make libgc-dev build-essential
+        run: |
+          # Match bootstrap_env so hosted tools outside the build PATH cannot satisfy preflight.
+          export PATH="$(python3 -c 'import os; print(os.defpath)')"
+          bash scripts/tools/ci-apt-install.sh clang cmake make libgc-dev build-essential
+          for tool in clang cmake make ld ar; do command -v "$tool" || exit 1; done
         timeout-minutes: 15
 
       - name: Cache cargo registry + nova-cli target
