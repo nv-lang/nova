@@ -27,6 +27,15 @@ fi
 FIXTURES_DIR="spec_tests/strict_effects"
 fail_count=0
 pass_count=0
+finish_smoke() {
+    local expected="$1"
+    echo "===== strict_effects_smoke: $pass_count passed, $fail_count failed ====="
+    if [ "$fail_count" -ne 0 ] || [ "$pass_count" -eq 0 ] || [ "$pass_count" -ne "$expected" ]; then
+        echo "strict_effects_smoke: expected $expected passing checks and no failures" >&2
+        return 1
+    fi
+    echo "strict_effects_smoke ok: $pass_count checks passed"
+}
 output=$(mktemp "${TMPDIR:-/tmp}/nova-strict-effects.XXXXXXXX")
 trap 'rm -f -- "$output"' EXIT
 
@@ -190,8 +199,7 @@ if [ "${2:-}" = --focused ]; then
     file="$FIXTURES_DIR/pos_erasure_slot_minimum.nv"
     check_pass "$file" "$file (no flag)"
     check_pass "$file" "$file (--strict-effects)" --strict-effects
-    echo "===== strict_effects_smoke: $pass_count passed, $fail_count failed ====="
-    [ "$fail_count" -eq 0 ]
+    finish_smoke 19
     exit
 fi
 
@@ -240,6 +248,9 @@ effect_code=E_UNDECLARED_TRANSITIVE_EFFECT
 warning_2670="$FIXTURES_DIR/warn_2670_test_unhandled_effect.nv"
 check_exact "$warning_2670" ordinary warning 18:12=Db "$effect_code"
 check_exact "$warning_2670" strict error 18:12=Db "$effect_code"
+clock_fixture="$FIXTURES_DIR/neg_d414_real_time_unhandled.nv"
+check_exact "$clock_fixture" ordinary warning 15:12=Time "$effect_code"
+check_exact "$clock_fixture" strict error 15:12=Time "$effect_code"
 
 # Compile-only boundary probes. The ordinary check must succeed cleanly.
 membership="$FIXTURES_DIR/neg_d519_membership.nv"
@@ -286,5 +297,6 @@ for f in "$FIXTURES_DIR"/neg_2657_*.nv; do
 done
 
 echo
-echo "===== strict_effects_smoke: $pass_count passed, $fail_count failed ====="
-[ "$fail_count" -eq 0 ]
+# Both modes per fixture, plus three external carrier checks (No. 2687).
+fixture_count=$(find "$FIXTURES_DIR" -type f -name '*.nv' -print | wc -l)
+finish_smoke "$((2 * fixture_count + 3))"

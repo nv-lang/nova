@@ -26,6 +26,7 @@ MODES = (ORDINARY, STRICT)
 # absent from the runner lanes have compile-only contracts, or are import peers.
 # Changing the inventory requires choosing how the new file will be verified.
 POSITIVE = (
+    "pos_d414_real_time.nv",
     "alias_carrier_2692/positive/control.nv",
     "pos_1917_declared.nv",
     "pos_2654_bare_slot_boundary.nv",
@@ -52,6 +53,7 @@ POSITIVE = (
 )
 
 STRICT_NEGATIVE = (
+    "neg_d414_real_time_unhandled.nv",
     "neg_2654_closure_factory.nv",
     "neg_2654_factory_result.nv",
     "neg_2654_field_chain.nv",
@@ -154,6 +156,7 @@ def check_inventory():
 def run_smoke(binary, bash, files, env):
     print("=== full strict-effects smoke ===", flush=True)
     actual = []
+    receipts = []
     with subprocess.Popen(
         [bash, SMOKE, binary.as_posix()], cwd=ROOT,
         env={**env, "NOVA_STRICT_SMOKE_REPORT": "1"},
@@ -161,6 +164,8 @@ def run_smoke(binary, bash, files, env):
     ) as process:
         for line in process.stdout:
             print(line, end="", flush=True)
+            if line.startswith("strict_effects_smoke ok:"):
+                receipts.append(line.rstrip())
             if line.startswith("CHECKED\t"):
                 actual.append(tuple(line.rstrip("\r\n").split("\t")[1:]))
         status = process.wait()
@@ -170,6 +175,7 @@ def run_smoke(binary, bash, files, env):
     require_exact("smoke checks", expected, actual)
     if status:
         raise ValueError(f"smoke exited {status}")
+    require_exact("smoke receipt", [f"strict_effects_smoke ok: {len(expected)} checks passed"], receipts)
 
 
 def run_lane(binary, profile, mode, toolchain, jobs, timeout, env):
