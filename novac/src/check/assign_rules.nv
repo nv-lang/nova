@@ -18,7 +18,7 @@ import ../tree.{Node, NodeKind, assign_op_of}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{TypeKind, RECV_BINDING}
 import ../lex.{TokenKind}
-import ../sem.{leaf_kind, carrier_of, is_numeric_prim, ty_source_name, expr_leaf_name, branch_children, ParamMode}
+import ../sem.{leaf_kind, carrier_of, is_numeric_prim, ty_source_name, expr_leaf_name, branch_children, leaf_text, ParamMode}
 
 /// The root NAME of an assignment TARGET -- the identifier at the bottom of
 /// any field/index chain (`b.n`, `arr[0].n`), or the target itself when it
@@ -48,6 +48,10 @@ fn assign_target_root(e Node) -> Option[str] {
 /// an owned temporary's own field) is not this door's question and passes.
 fn Checker mut @report_if_assign_target_not_writable(kids []Node) -> bool {
     if @report_if_write_through_ro_view(kids) { return true }
+    if @is_string_pointer_target(kids[0]) {
+        @report_first_leaf_of(kids, "outside the subset: the string backing pointer is available for reads only")
+        return true
+    }
     if Some(name) = assign_target_root(kids[0]) {
         if !@scope.is_bound(name) { return false }
         match @scope.mode_of_name(name) {
@@ -68,6 +72,22 @@ fn Checker mut @report_if_assign_target_not_writable(kids []Node) -> bool {
     } else {
         false
     }
+}
+
+/// The D26 backing field is exposed only as a read in the subset.
+fn Checker @is_string_pointer_target(e Node) -> bool {
+    ro k = e.kind_of()
+    if k == NodeKind.Paren { return @is_string_pointer_target(branch_children(e)[1]) }
+    if k == NodeKind.SelfField {
+        return leaf_text(branch_children(e)[1]) == "ptr" && @scope.is_bound(RECV_BINDING) &&
+            @scope.type_of_name(RECV_BINDING) == @ctx.prims.str_id
+    }
+    if k == NodeKind.FieldAccess {
+        ro kids = branch_children(e)
+        return kids.len() >= 3 && leaf_text(kids[2]) == "ptr" &&
+            @chan.type_if_known(kids[0].id_of()) == @ctx.prims.str_id
+    }
+    false
 }
 
 /// Does this expression READ THROUGH a `ro` VIEW (D176, registry 1458)? A call

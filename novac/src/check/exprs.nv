@@ -603,7 +603,9 @@ fn Checker mut @type_expr(e Node) -> () {
                 Leaf(t) => {
                     ro owner = @scope.type_of_name(RECV_BINDING)
                     ro base = @field_owner(owner)
-                    if @fres.has_field(@ctx.fields, base, t.text) {
+                    if @type_string_pointer_field(e, owner, t.text) {
+                        // The primitive's private backing field was typed.
+                    } else if @fres.has_field(@ctx.fields, base, t.text) {
                         @chan.field_bans[raw_node(e.id_of())] = @fres.field_ban(@ctx.fields, base, t.text)
                         @record(e, @field_under(owner, @fres.field_type(@ctx.fields, base, t.text)))
                     } else {
@@ -711,7 +713,9 @@ fn Checker mut @type_expr(e Node) -> () {
         }
         match kids[2] {
             Leaf(t) => {
-                if !@fres.has_field(@ctx.fields, @field_owner(owner), t.text) || !@field_visible(owner, t.text) {
+                if @type_string_pointer_field(e, owner, t.text) {
+                    // The primitive's private backing field was typed.
+                } else if !@fres.has_field(@ctx.fields, @field_owner(owner), t.text) || !@field_visible(owner, t.text) {
                     @refuse(t, "unknown field: this type has no field with this name")
                 } else {
                     // The field exists -- and ITS TYPE IS A DECISION (274.4
@@ -807,8 +811,12 @@ fn Checker mut @type_expr(e Node) -> () {
         // a refusal in an EARLIER declaration must not stop this walk
         // (probe 2026-08-20) -- the question is about THIS expression.
         ro before = @out.len()
-        @type_expr(kids[0])
-        @type_expr(kids[2])
+        if is_equality(bin_op_of(leaf_kind(kids[1]))) {
+            @type_equality_operands(kids)
+        } else {
+            @type_expr(kids[0])
+            @type_expr(kids[2])
+        }
         if @out.len() > before { return }
         if @report_if_operator_needs_protocol(kids) { return }
         // The OPERANDS' types are recorded too: equality on `str` is a method

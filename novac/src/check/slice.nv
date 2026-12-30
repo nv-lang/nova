@@ -17,7 +17,7 @@
 
 module novac.check
 
-import ../tree.{Node, NodeKind}
+import ../tree.{Node}
 import ../builtins.{END_INDEX_METHOD, VEC_INDEX_METHOD, VEC_INDEX_RANGE_OP, TypeKind}
 import ../sem.{SliceShape, range_index_symbol, c_method_symbol, branch_children, ty_source_name}
 import ../types.{TyId, no_ty, is_ty}
@@ -37,16 +37,6 @@ fn Checker mut @type_slice(kids []Node, recv_t TyId, sh SliceShape) -> TyId {
         // Carried or made: the bounds decide.
     }
     if sh.hi_open {
-        // The upper bound is `recv.end_index()`, and the emitter prints the
-        // receiver a SECOND time to ask it. A name reads the same value twice;
-        // a computed receiver would be computed twice, which the oracle does
-        // not do (it spills to a temporary) -- so only a name is compiled.
-        if kids[0].kind_of() != NodeKind.Name {
-            @report_first_leaf_of(kids, SLICE_OPEN_END_MSG)
-            return no_ty()
-        } else {
-            // A name: two reads of one binding.
-        }
         if !@ctx.interop.has(c_method_symbol(@ctx, recv_t, END_INDEX_METHOD)) {
             @report_first_leaf_of(kids, no_shell_method_msg(END_INDEX_METHOD, ty_source_name(@ctx, recv_t)))
             return no_ty()
@@ -75,9 +65,6 @@ fn Checker mut @type_slice(kids []Node, recv_t TyId, sh SliceShape) -> TyId {
     recv_t
 }
 
-/// An open slice end over a receiver that is not a name.
-const SLICE_OPEN_END_MSG = "outside the subset: an open slice end `x[lo..]` is compiled over a name only -- bind the receiver first (E2-b)"
-
 /// Types one slice bound and says whether it is an `int`; anything else is
 /// refused by the index's own text -- measured 2026-09-25, the oracle accepts a
 /// `u8` bound, so the language is wider and the refusal says SUBSET.
@@ -98,6 +85,7 @@ fn Checker mut @slice_bound_is_int(b Node) -> bool {
     } else {
         // An `int` bound.
     }
+    @record(b, t)
     true
 }
 

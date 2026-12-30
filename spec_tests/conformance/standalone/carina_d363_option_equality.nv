@@ -1,0 +1,33 @@
+// EXPECT_STDOUT left right done
+module standalone.carina_d363_option_equality
+fn mark(label str, value bool) Io -> Option[bool] {
+    print(label)
+    Some(value)
+}
+
+fn absent() -> Option[bool] => None
+fn present() -> Option[bool] => Some(true)
+fn number() -> Option[int] => Some(42)
+fn word() -> Option[str] => Some("equal")
+
+fn main() Io -> () {
+    assert(present() == Some(true))
+    assert(Some(false) != present())
+    assert(Some(false) != None)
+    assert(None != Some(false))
+    assert(present() != None)
+    assert(None != present())
+    assert(absent() == None)
+    assert((None) == absent())
+    assert(absent() == absent())
+    assert(number() == Some(42))
+    assert(word() == Some("equal"))
+    assert(mark("left ", true) != mark("right ", false))
+    assert(!(false && (mark("skipped ", true) == present())))
+    if false {
+        assert(false)
+    } else if present() == Some(false) {
+        assert(false)
+    }
+    println("done")
+}

@@ -679,9 +679,15 @@ test "a `str` slice is compiled in every bound shape the shell carries; the rest
     assert(diagnose_in(open_hi, shell) == "", diagnose_in(open_hi, shell))
     ro open_lo = "module m\n\nfn f(s str) -> str => s[..3]\n"
     assert(diagnose_in(open_lo, shell) == "", diagnose_in(open_lo, shell))
-    // An open END over a COMPUTED receiver would print the receiver twice.
+    // The old name-only restriction avoided evaluating a computed receiver
+    // twice. Lowering now captures it once for both D470 calls.
     ro computed = "module m\n\nfn g() -> str => \"ab\"\n\nfn f() -> str => g()[1..]\n"
-    assert(diagnose_in(computed, shell).contains("over a name only"), diagnose_in(computed, shell))
+    ro accepted = diagnose_in(computed, shell)
+    assert(accepted == "", accepted)
+    ro missing_index = diagnose_in(computed, []str.of("Nova_str_method_end_index"))
+    assert(missing_index.contains("carries no `index(Range)` for str"), missing_index)
+    ro missing_end = diagnose_in(computed, []str.of("Nova_str_method_index"))
+    assert(missing_end.contains("carries no `end_index` for str"), missing_end)
     // CONTROL: no shell symbol, no slice -- by the shell's name, not accepted.
     assert(diagnose_in(ok, []str.new()).contains("carries no `index(Range)` for str"), diagnose_in(ok, []str.new()))
     ro no_end = []str.of("Nova_str_method_index")

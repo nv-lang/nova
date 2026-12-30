@@ -80,6 +80,21 @@ export fn option_payload(ctx Ctx, t TyId) -> TyId {
     arg
 }
 
+/// Runtime equality is available for these tagged scalar Options. Pointer,
+/// aggregate and nested payloads need their own equality dispatch.
+export fn option_eq_symbol(ctx Ctx, t TyId) -> str {
+    ro payload = option_payload(ctx, t)
+    if !is_ty(payload) || ctx.tys.kind_of(payload) != TypeKind.TkPrim { return "" }
+    ro c = c_type(ctx, payload)
+    if c == "nova_int" || c == "nova_char" || c == "nova_str" || c == "nova_bool" ||
+       c == "nova_byte" || c == "nova_f64" || c == "nova_f32" ||
+       c == "int32_t" || c == "int16_t" || c == "int8_t" ||
+       c == "uint32_t" || c == "uint16_t" || c == "uint64_t" {
+        return "nova_opt_eq_${c}"
+    }
+    ""
+}
+
 /// Is this pattern `Some(..)` over an Option -- the one test the Option door
 /// keeps its own spelling for (`if Some(x) = ..`, lower's `Cond.IsSome`).
 export fn is_option_some_pattern(ctx Ctx, pat Node, t TyId) -> bool =>

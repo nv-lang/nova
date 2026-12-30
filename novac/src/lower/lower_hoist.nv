@@ -26,7 +26,7 @@ module novac.lower
 
 import ../tree.{Node, NodeKind, bin_op_of}
 import ../types.{is_ty}
-import ../sem.{branch_children, contains_call, is_expr_kind, is_printer_build_kind, leaf_kind}
+import ../sem.{branch_children, contains_call, is_expr_kind, is_printer_build_kind, leaf_kind, option_eq_symbol, slice_shape_of}
 import ../sem.{is_place_expr, row_recv_by_pointer, raw_row, no_row, call_returns_recv_ref}
 
 /// A form whose value is laid down by blocks of the lowering and so cannot be
@@ -52,23 +52,51 @@ fn is_short_circuit(e Node) -> bool {
     }
 }
 
+/// The runtime takes two C arguments with unspecified evaluation order.
+fn Lowerer @is_option_equality(e Node) -> bool {
+    if e.kind_of() != NodeKind.Bin || !is_ty(@out.type_if_known(e.id_of())) { return false }
+    ro kids = branch_children(e)
+    ro op = bin_op_of(leaf_kind(kids[1]))
+    match op {
+        Equal | NotEqual => option_eq_symbol(@ctx, @out.type_if_known(kids[0].id_of())) != ""
+        Add | Sub | Mul | Div | Modulo | Range | Less | LessEq | Greater | GreaterEq |
+        AndAlso | OrElse | BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => false
+    }
+}
+
+/// A D470 open end calls end_index on the same evaluated receiver as index.
+fn Lowerer @is_open_slice(e Node) -> bool {
+    if e.kind_of() != NodeKind.Index || !is_ty(@out.type_if_known(e.id_of())) { return false }
+    match slice_shape_of(branch_children(e)[2]) {
+        Some(shape) => shape.hi_open
+        None => false
+    }
+}
+
+fn Lowerer mut @place_operand_once(operand Node) -> () {
+    if @ir.local_of_node(operand.id_of()) != no_local() { return }
+    ro value = @ir.temp(@out.type_of(operand.id_of()))
+    @lower_place(operand, value)
+    @ir.remember_hoist(operand.id_of(), value)
+}
+
 /// Does this expression hold a block form that `@hoist_block_forms` must lay down?
 /// The forms that lower their own insides -- an `if` value, a `match`, `unsafe`, a
 /// handler literal, a closure, a supervised value -- stop the search: their branches
 /// go through `@lower_place` (the closure and supervised bodies through their own
 /// emission, into a builder of their own, never this one).
-fn contains_block_form(e Node) -> bool {
+fn Lowerer @contains_block_form(e Node) -> bool {
     match e {
         Leaf(_) => false
         Branch { kind, children, .. } => {
-            if is_block_form(kind) { return true }
+            if is_block_form(kind) || @is_option_equality(e) || @is_open_slice(e) { return true }
             if kind == NodeKind.IfExpr || kind == NodeKind.MatchExpr || kind == NodeKind.Unsafe ||
                kind == NodeKind.HandlerLit || kind == NodeKind.Block ||
                kind == NodeKind.ClosureLit || kind == NodeKind.SupervisedStmt {
                 return false
             }
             for c in children {
-                if contains_block_form(c) { return true }
+                if @contains_block_form(c) { return true }
             }
             false
         }
@@ -105,13 +133,13 @@ fn contains_construction(e Node) -> bool {
 
 /// Does a CONDITION need a place to stand before its test -- a block form the lowering
 /// lays down, or a construction the printer builds (`contains_construction`)?
-fn cond_needs_place(e Node) -> bool => contains_block_form(e) || contains_construction(e)
+fn Lowerer @cond_needs_place(e Node) -> bool => @contains_block_form(e) || contains_construction(e)
 
 /// Does this NODE itself need the lowering (rather than a walk of its insides)?
 /// A block form, or a short-circuit whose right side holds one.
-fn needs_own_lowering(e Node) -> bool {
-    if is_block_form(e.kind_of()) { return true }
-    is_short_circuit(e) && contains_block_form(branch_children(e)[2])
+fn Lowerer @needs_own_lowering(e Node) -> bool {
+    if is_block_form(e.kind_of()) || @is_option_equality(e) || @is_open_slice(e) { return true }
+    is_short_circuit(e) && @contains_block_form(branch_children(e)[2])
 }
 
 /// The expression a wrapper carries: a named argument's value, a constructor
@@ -136,7 +164,7 @@ fn carried_expr(c Node) -> ro Node {
 /// An earlier operand that calls something goes first, into its own temporary, so
 /// the effects keep the source's order (F65). Already-hoisted nodes are skipped.
 fn Lowerer mut @hoist_block_forms(e Node) -> () {
-    if !contains_block_form_inside(e) || lowers_itself(e) { return }
+    if !@contains_block_form_inside(e) || @lowers_itself(e) { return }
     if is_short_circuit(e) {
         // Only the LEFT side runs unconditionally; a right side holding a block
         // form makes the whole `&&`/`||` its parent's to lower as a branch.
@@ -147,14 +175,14 @@ fn Lowerer mut @hoist_block_forms(e Node) -> () {
     mut next = 0
     for i in 0..kids.len() {
         ro c = carried_expr(kids[i])
-        if !is_expr_kind(c.kind_of()) || !contains_block_form(c) { continue }
+        if !is_expr_kind(c.kind_of()) || !@contains_block_form(c) { continue }
         // Every earlier operand that calls something runs first (F65).
         for j in next..i {
             @hoist_called(carried_expr(kids[j]))
         }
         next = i + 1
         if @ir.local_of_node(c.id_of()) != no_local() { continue }
-        if needs_own_lowering(c) {
+        if @needs_own_lowering(c) {
             ro t = @out.type_if_known(c.id_of())
             if !is_ty(t) {
                 // SILENT-OK: an untyped operand was refused where it was typed.
@@ -176,9 +204,9 @@ fn Lowerer mut @hoist_block_forms(e Node) -> () {
 /// branching short-circuit (`@lower_value_source`), an `if` value, a `match`,
 /// `unsafe`, a handler literal: a walk into it would hoist a part that runs only
 /// on one of its branches.
-fn lowers_itself(e Node) -> bool {
+fn Lowerer @lowers_itself(e Node) -> bool {
     ro k = e.kind_of()
-    needs_own_lowering(e) || k == NodeKind.IfExpr || k == NodeKind.MatchExpr ||
+    @needs_own_lowering(e) || k == NodeKind.IfExpr || k == NodeKind.MatchExpr ||
         k == NodeKind.Unsafe || k == NodeKind.HandlerLit ||
         k == NodeKind.ClosureLit || k == NodeKind.SupervisedStmt
 }
@@ -187,7 +215,7 @@ fn lowers_itself(e Node) -> bool {
 /// index: lowered into a temporary when it IS a block form, walked when it
 /// holds one. The printer reads the temporary either way.
 fn Lowerer mut @hoist_operand(e Node) -> () {
-    if needs_own_lowering(e) && @ir.local_of_node(e.id_of()) == no_local() {
+    if @needs_own_lowering(e) && @ir.local_of_node(e.id_of()) == no_local() {
         ro t = @out.type_if_known(e.id_of())
         if !is_ty(t) {
             // SILENT-OK: an untyped operand was refused where it was typed.
@@ -205,12 +233,12 @@ fn Lowerer mut @hoist_operand(e Node) -> () {
 }
 
 /// Does `e` hold a block form strictly below its own node?
-fn contains_block_form_inside(e Node) -> bool {
+fn Lowerer @contains_block_form_inside(e Node) -> bool {
     match e {
         Leaf(_) => false
         Branch { children, .. } => {
             for c in children {
-                if contains_block_form(c) { return true }
+                if @contains_block_form(c) { return true }
             }
             false
         }
@@ -281,7 +309,7 @@ fn Lowerer mut @hoist_ordered_args(call Node) -> () {
     // A `match` / `if` / block form LOWERS ITS OWN INSIDES (its scrutinee or
     // condition once, its arms only on their branch): its children are not
     // arguments, and laying them down here ran the scrutinee twice (registry 1680).
-    if lowers_itself(call) || !holds_arguments(call.kind_of()) { return }
+    if @lowers_itself(call) || !holds_arguments(call.kind_of()) { return }
     ro kids = branch_children(call)
     mut effectful = 0
     for k in kids {
@@ -382,7 +410,7 @@ fn Lowerer mut @hoist_sealed_args(call Node) -> () {
     // Not into a form that lowers its own insides: a `match`'s scrutinee is laid
     // down by `@lower_match` itself, and taking it for an argument here ran it
     // twice (registry 1680, `match match f() {..} {..}`).
-    if lowers_itself(call) || !holds_arguments(call.kind_of()) { return }
+    if @lowers_itself(call) || !holds_arguments(call.kind_of()) { return }
     @spill_value_receiver(call)
     ro kids = branch_children(call)
     for k in kids {

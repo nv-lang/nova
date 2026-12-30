@@ -31,7 +31,7 @@ fn Lowerer mut @lower_condition_binding(cond Node) -> () {
 /// One `while`: the header block carries the loop, the body jumps back.
 fn Lowerer mut @lower_while(st Node) -> () {
     ro kids = branch_children(st)
-    if cond_needs_place(kids[1]) {
+    if @cond_needs_place(kids[1]) {
         // A condition with a block form -- or a construction the printer builds
         // (task #23) -- is re-evaluated each turn, so it cannot be laid down before
         // the loop: `loop { <blocks>; if (c) {} else { break; } ... }` (registry 1619).
