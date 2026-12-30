@@ -21,9 +21,41 @@ bad() { echo "  FAIL: $1" >&2; fails=$((fails+1)); }
 # Оракул — той же дверью, что у стража (№1750): в дереве задачи своего бинаря нет,
 # и самотест молча пропускался там, где страж уже находил бинарь главной копии.
 . "$GD/lib/novac.sh"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/novac-lint.XXXXXXXX") || exit 1
+tmp=$(cd "$tmp" && pwd) || exit 1
+trap 'rm -f "$tmp/lint"; rmdir "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# Самотест проверяет вызов стража даже в независимой сборке Карины.
+# Отсутствие бинаря обязано давать именно отказ стража.
+missing=$(sh "$G" "$ROOT" "$tmp/missing" 2>&1); rc=$?
+case "$rc:$missing" in
+    1:*"бинарь nova не найден: $tmp/missing"*) ok "нет бинаря — страж отказал" ;;
+    *) bad "нет ожидаемого отказа при отсутствии бинаря ($rc): $missing" ;;
+esac
+
+# Контроль пути не зависит от установленного Oracle. Настоящий lint
+# по-прежнему проверяется отдельно при наличии компилятора.
+cat >"$tmp/lint" <<'EOF'
+#!/bin/sh
+[ "$#" -eq 2 ] && [ "$1" = lint ] && [ "$2" = "$EXPECTED_SRC" ] || exit 1
+echo "path probe: 0 findings"
+EOF
+chmod +x "$tmp/lint" || exit 1
+export EXPECTED_SRC="$ROOT/novac/src"
+for base in "$ROOT" "$ROOT/novac"; do
+    rel=.
+    [ "$base" = "$ROOT" ] || rel=..
+    out=$(cd "$base" && sh "$G" "$rel" "$tmp/lint" 2>&1); rc=$?
+    case "$rc:$out" in
+        0:*"path probe: 0 findings"*) ok "проверен путь из $rel" ;;
+        *) bad "неверный вызов из $rel ($rc): $out" ;;
+    esac
+done
+
 if ! novac_find_oracle "$ROOT" >/dev/null 2>&1; then
-    echo "test-check-novac-lint: пропуск — оракул не собран (судить нечем)"
-    exit 0
+    echo "test-check-novac-lint: Oracle отсутствует, проверяем отказ на реальном пути"
+    sh "$G" "$ROOT" >/dev/null 2>&1 && bad "страж принял дерево без Oracle"
 fi
 
 abs_out=$(sh "$G" "$ROOT" 2>&1); abs_rc=$?
