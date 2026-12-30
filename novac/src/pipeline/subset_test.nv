@@ -324,15 +324,9 @@ fn main() { println(A) }", std)
     assert(d3.len() == 0)
 }
 
-test "a `mut` parameter of a value record is refused by name (hunt H4)" {
-    // The fixed point lowers `mut x V` to `V*` (plan 184, P10 ABI); novac
-    // passes a value record BY VALUE, so the callee wrote to a copy and the
-    // caller never saw it: the oracle prints 2, novac printed 1 in silence
-    // (hunt emit_c x K1, H4). A form accepted and then mis-compiled is the
-    // class a named refusal exists to prevent -- the receiver case one floor
-    // up said it first.
+test "D326 mut value parameters write through the caller's place (hunt H4)" {
     ro std = std_decls()
-    ro (d, _) = compile_to_c("type Pt value { n int }\n\
+    ro (d, c) = compile_to_c("type Pt value { n int }\n\
 fn bump(mut p Pt) -> () {\n\
  p.n = p.n + 1\n\
 }\n\
@@ -341,12 +335,20 @@ fn main() {\n\
  bump(a)\n\
  println(a.n)\n\
 }", std)
-    assert(d.len() >= 1)
-    for g in d {
-        // Named as ITSELF: the message must say it is the parameter's mode,
-        // not the receiver rule it shares a floor with.
-        assert(g.message.contains("`mut` parameter"))
-    }
+    assert(d.len() == 0)
+    assert(c.contains("NovaValue_Pt* p)"), c)
+    assert(c.contains("((*p).n) ="), c)
+    assert(c.contains("__m_Pt__to_nova_unit((&(a)))"), c)
+
+    // The same root and its field overlap even when one slot is read-only.
+    ro (overlap, _) = compile_to_c("type Pt value { n int }\n\
+fn assign(mut p Pt, n int) -> () { p.n = n }\n\
+fn main() {\n\
+ mut a = Pt { n: 1 }\n\
+ assign(a, a.n)\n\
+}", std)
+    assert(overlap.len() == 1)
+    assert(overlap[0].message.contains("E_REF_ALIAS_OVERLAP"))
 
     // The heap record keeps the pointer path: the same program without
     // `value` is the control the hunt shipped (ctl_gcrec_mut_param).
