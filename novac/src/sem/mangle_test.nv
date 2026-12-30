@@ -267,6 +267,19 @@ test "a literal's line continuation eats the break AND the next line's indentati
     // continuation, and a literal without one comes back byte for byte.
     assert(literal_as_c_text("\"a\\\\nb\"") == "\"a\\\\nb\"", literal_as_c_text("\"a\\\\nb\""))
     assert(literal_as_c_text("\"plain\"") == "\"plain\"", "a literal with no continuation must pass through")
+
+    // Build the input from bytes so the compiler running the test cannot
+    // consume the very escape the spelling routine is meant to see.
+    ro slash = "\\"
+    ro dollar = "$"
+    ro slot = "${dollar}{value}"
+    ro quote = "\""
+    assert(literal_as_c_text("${quote}${slash}${dollar}${quote}") == "${quote}${dollar}${quote}",
+        "the C spelling of an escaped dollar is one dollar byte")
+    assert(literal_as_c_text("${quote}${slash}${slot}${quote}") == "${quote}${slot}${quote}")
+    assert(quoted_fragment_c_text("${slash}${slash}${slot}") == "${slash}${slash}${slot}")
+    assert(quoted_fragment_c_text("${slash}${slash}${slash}${slot}") == "${slash}${slash}${slot}")
+    assert(quoted_fragment_c_text("${slash}${dollar}x${slash}${dollar}") == "${dollar}x${dollar}")
 }
 
 test "function instance arguments distinguish parameters and result despite a shared layout (#2504)" {

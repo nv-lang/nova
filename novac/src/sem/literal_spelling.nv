@@ -114,7 +114,7 @@ export fn literal_as_c_text(s str) -> str {
 /// A double-quoted interpolation fragment has no delimiters. Its first byte
 /// may itself be a backtick: only a whole token can select D467's raw alphabet.
 export fn quoted_fragment_c_text(s str) -> str =>
-    unescape_dollar(spell_unicode_escapes(splice_continuations(s)))
+    spell_c_escapes(splice_continuations(s))
 
 /// THE `\u{H…}` ESCAPE (D467 section 2) as the judge asks it: `at` is the
 /// index of the `u` in the literal's bytes; the answer is the index of the
@@ -173,7 +173,7 @@ fn hex_digit_value(c u8) -> int {
     -1
 }
 
-/// The `\u{H…}` third of the door: each escape becomes the C escapes of its
+/// D467: an escaped dollar loses its backslash. Each Unicode escape becomes the C escapes of its
 /// UTF-8 bytes, `\u{43f}` -> `\320\277` -- the `str` holds the codepoint
 /// encoded, not the letters of its spelling. OCTAL and not `\x`: C's hex
 /// escape swallows EVERY hex digit after it, so `\u{43f}a` spelled
@@ -182,8 +182,8 @@ fn hex_digit_value(c u8) -> int {
 /// `escaped_byte_len`; every other escape is stepped over whole, so `\\u{41}`
 /// stays a backslash and four letters. The judge refused every malformed or
 /// out-of-range escape, so one reaching here is an ice.
-fn spell_unicode_escapes(s str) -> str {
-    if !s.contains("\\u{") { return s }
+fn spell_c_escapes(s str) -> str {
+    if !s.contains("$") && !s.contains("\\u{") { return s }
     ro b = s.bytes()
     ro n = b.len()
     consume out = StringBuilder.new(cap: n)
@@ -192,6 +192,12 @@ fn spell_unicode_escapes(s str) -> str {
     while i < n {
         if b[i] != BACKSLASH_BYTE || i + 1 >= n {
             i += 1
+            continue
+        }
+        if b[i + 1] == DOLLAR_BYTE {
+            out.append(s[from..i])
+            i += 2
+            from = i - 1
             continue
         }
         if b[i + 1] != UESC_LOWER_U {
@@ -255,13 +261,3 @@ fn splice_continuations(s str) -> str {
     }
     t.replace("\\\n", "")
 }
-
-/// The `\$` half of the door above. Kept apart so the continuation rule and
-/// the dollar rule each read as one sentence.
-fn unescape_dollar(s str) -> str =>
-    // ONE CALL, not a cursor. The first version walked the bytes through a
-    // reusable one-byte buffer, and the owner asked the obvious question
-    // (2026-09-04): std already answers this. `@replace` takes every
-    // occurrence -- `@replacen` is the one that counts -- which is exactly
-    // the contract here: no `\$` may reach clang, not merely the first.
-    s.replace("\$", "$")
