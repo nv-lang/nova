@@ -188,7 +188,7 @@ type InheritedBinding value {
 export fn FnBuilder mut @inherit_source_bindings(from FnBuilder) -> () {
     @inherit_drop_flags(from)
     for p in from.source_parameters {
-        @inherit_source_binding(p.identity, p.c_name)
+        @inherit_source_binding(p.identity, p.place)
     }
     for b in from.source_bindings {
         @inherit_source_binding(b.identity, from.decl_of(b.local).name)
@@ -213,7 +213,7 @@ export fn FnBuilder @binding_c_name(identity int) -> str {
         if b.identity == identity { return @decl_of(b.local).name }
     }
     for p in @source_parameters {
-        if p.identity == identity { return p.c_name }
+        if p.identity == identity { return p.place }
     }
     ro h = @inherited_rows.find(identity)
     if h >= 0 { return @inherited_bindings[h].name }
@@ -313,6 +313,7 @@ export fn Lowerer mut @seed_source_bindings(fn_node Node) -> () {
     for i in 0..@out.binding_defs.len() {
         ro b = @out.binding_defs[i]
         mut parameter = false
+        mut parameter_slot = -1
         if fn_node.kind_of() == NodeKind.ClosureLit && b.site == fn_node.id_of() {
             parameter = true
         } else {
@@ -323,16 +324,19 @@ export fn Lowerer mut @seed_source_bindings(fn_node Node) -> () {
         } else {
             // Not this function's receiver; keep the classification already found.
         }
+        mut slot = 0
         for c in branch_children(fn_node) {
-            if c.kind_of() == NodeKind.Param && b.site == c.id_of() {
+            if c.kind_of() != NodeKind.Param { continue }
+            if b.site == c.id_of() {
                 parameter = true
-            } else {
-                // This child is not the binding's parameter site; keep prior matches.
+                parameter_slot = slot
+                break
             }
+            slot += 1
         }
         if parameter {
             ro name = if b.name == RECV_BINDING { RECV_C_NAME } else { c_ident(b.name) }
-            @ir.reserve_source_parameter(i, raw_node(b.scope), b.name, name)
+            @ir.reserve_source_parameter(i, raw_node(b.scope), b.name, name, slot: parameter_slot)
         } else {
             // A body binding gets its local when lowered, not a reserved formal name.
         }

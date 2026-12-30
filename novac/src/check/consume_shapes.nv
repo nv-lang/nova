@@ -460,17 +460,18 @@ fn field_slot_of(e Node, fl ConsumeFlow) -> int {
 }
 
 /// The path a field place of `@` spells -- `@.body`, `@.inner.body` -- or "" when
-/// `e` is not one.
-fn field_path_of(e Node) -> str {
+/// the expression is not one. D326 also asks for ordinary local roots.
+fn field_path_of(e Node, locals bool = false) -> str {
     ro k = e.kind_of()
+    if locals && (k == NodeKind.Name || k == NodeKind.SelfExpr) { return binding_name_of(e) }
     ro kids = branch_children(e)
     if k == NodeKind.SelfField && kids.len() >= 2 && kids[1].kind_of() == NodeKind.LeafNode {
         return "@.${leaf_text(kids[1])}"
     } else if k == NodeKind.FieldAccess && kids.len() >= 3 && kids[2].kind_of() == NodeKind.LeafNode {
-        ro base = field_path_of(kids[0])
+        ro base = field_path_of(kids[0], locals: locals)
         return if base == "" { "" } else { "${base}.${leaf_text(kids[2])}" }
     } else if k == NodeKind.Paren && kids.len() >= 2 {
-        return field_path_of(kids[1])
+        return field_path_of(kids[1], locals: locals)
     } else {
         return ""
     }
