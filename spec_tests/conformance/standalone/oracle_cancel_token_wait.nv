@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT cancel token wait ok
+module standalone.oracle_cancel_token_wait
+
+import std.time.duration
+
+fn main() Time Io -> () {
+    ro token = CancelToken.new()
+    ro unrelated = CancelToken.new()
+    assert(!token.is_cancelled())
+    supervised {
+        spawn {
+            1.to_millis().sleep()
+            token.cancel("requested")
+        }
+        token.wait()
+        assert(token.is_cancelled())
+        assert(!unrelated.is_cancelled())
+    }
+    token.wait()
+    match token.reason() {
+        Some(reason) => assert(reason == "requested")
+        None => panic("missing cancellation reason")
+    }
+    println("cancel token wait ok")
+}
