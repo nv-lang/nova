@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+type Stop effect { fn stop() -> never }
+
+fn handler() -> Effect[Stop, int] => effect Stop {
+    stop() -> never => interrupt 42
+}
+
+fn evaluate(active bool) -> int {
+    ro result int = with Stop = handler() {
+        if active { Stop.stop() }
+        7
+    }
+    return result
+}
+
+fn main() Io -> () {
+    println("interrupt=${evaluate(true)}")
+    println("body=${evaluate(false)}")
+}

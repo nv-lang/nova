@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+type Stop effect { fn stop() -> never }
+
+fn outer_handler() -> Effect[Stop, int] => effect Stop {
+    stop() -> never => interrupt 42
+}
+
+fn inner_handler() -> Effect[Stop, str] => effect Stop {
+    stop() -> never => interrupt "inner"
+}
+
+fn main() Io -> () {
+    ro outer int = with Stop = outer_handler() {
+        ro inner str = with Stop = inner_handler() { Stop.stop() }
+        println("inner=${inner}")
+        Stop.stop()
+    }
+    println("outer=${outer}")
+}

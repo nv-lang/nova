@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+type Problem value { n int }
+
+fn handler() -> Effect[Fail[Problem], Option[int]] => effect Fail[Problem] {
+    fail(e) -> never {
+        if e.n == 7 { interrupt None }
+        interrupt Some(e.n)
+    }
+}
+
+fn evaluate(n int) -> Option[int] {
+    ro result Option[int] = with Fail[Problem] = handler() {
+        throw Problem { n }
+    }
+    return result
+}
+
+fn main() Io -> () {
+    println("none=${evaluate(7).is_none()}")
+    ro value = match evaluate(13) { Some(n) => n, None => 0 }
+    println("some=${value}")
+}

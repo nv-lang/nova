@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+type Meter effect { fn read() -> int }
+
+fn implicit_handler() -> Effect[Meter] => effect Meter {
+    read() -> int => 5
+}
+
+fn explicit_handler() -> Effect[Meter, never] => effect Meter {
+    read() -> int => 7
+}
+
+fn use_default(h Effect[Meter]) -> str {
+    ro result str = with Meter = h { "reading=${Meter.read()}" }
+    return result
+}
+
+fn use_explicit(h Effect[Meter, never]) -> str {
+    ro result str = with Meter = h { "reading=${Meter.read()}" }
+    return result
+}
+
+fn main() Io -> () {
+    println(use_explicit(implicit_handler()))
+    println(use_default(explicit_handler()))
+}
