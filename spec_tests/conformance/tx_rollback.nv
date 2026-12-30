@@ -35,13 +35,14 @@ fn process(db Db4, should_fail bool) Fail[OrderErr2] -> int {
 test "Transaction6_3 rollback on error path" {
     ro db = Db4 { id: 1 }
     // Success path
-    process(db, false)
+    assert(process(db, false) == 0)
 }
 
 test "Transaction6_3 rollback explicit on error path" {
     ro db2 = Db4 { id: 2 }
     // Error path — rollback fires, no leak
-    with Fail[OrderErr2] = effect Fail { fail(_e) -> never { interrupt () } } {
+    ro outcome = with Fail[OrderErr2] = effect Fail { fail(_e) -> never { interrupt (-1) } } {
         process(db2, true)
     }
+    assert(outcome == -1)
 }

@@ -144,13 +144,14 @@ fn run_typed_catch() -> int {
 // receives the same primary, and the cleanup failure composed during the
 // final unwind is still visible in the pocket.
 fn run_catch_rethrow() -> int {
-    with Fail = effect Fail { fail(_m) -> never { interrupt () } } {
+    ro caught = with Fail = effect Fail { fail(_m) -> never { interrupt 1 } } {
         with Fail[SupA] = |e| throw e {
             body_a_defer_b()
             0
         }
     }
     ro sup = suppressed()
+    assert(caught == 1)
     mut ok = 0
     if sup.len() == 1 {
         if sup.get(0)!! is SupB { ok = 1 }
