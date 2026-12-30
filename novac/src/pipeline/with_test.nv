@@ -187,15 +187,14 @@ test "handler literal: the literal names a record, named at the name (E4)" {
 }
 
 test "handler literal: in every OTHER value position it is refused BY NAME -- never silent, never an ICE (registry 1312)" {
-    // NEGATIVE, six positions from the hunt (docs/dev/hunts/novac/
-    // 2026-09-23-check-k7.md, family A). Only the with slot and a local
-    // binding's initializer call the literal's typist; before the walk gate
-    // the first form below (an op the effect does not declare, as a `=>`
-    // body) passed in SILENCE, `return` and the match arm died in an ICE,
-    // and the argument, block tail and if branch got somebody else's cause.
-    // Each form must now carry the ONE named refusal and no ICE.
+    // The D87 arrow factory calls the literal's own checker. Keep the
+    // unknown-operation probe that originally motivated the position gate.
+    ro bad = compile_with("fn mk() -> Effect[Fs] => effect Fs { write(p str) -> str => p }\nfn main() {\n println(1)\n}", parse_decls(handler_fx()), interop_surface())
+    assert(bad.len() == 1, messages(bad))
+    assert(messages(bad).contains("is not an operation of effect"), messages(bad))
+
+    // The five other positions still receive the position diagnostic.
     mut srcs = []str.new()
-    srcs.push("fn mk() -> Effect[Fs] => effect Fs { write(p str) -> str => p }\nfn main() {\n println(1)\n}")
     srcs.push("fn mk() -> Effect[Fs] {\n return effect Fs { read(p str) -> str => p }\n}\nfn main() {\n println(1)\n}")
     srcs.push("fn g(k int) -> int {\n ro h = match k {\n  0 => effect Fs { read(p str) -> str => p }\n  _ => effect Fs { read(p str) -> str => p }\n }\n 0\n}\nfn main() {\n println(g(0))\n}")
     srcs.push("fn use_h(h Effect[Fs]) -> int => 1\nfn main() {\n println(use_h(effect Fs { read(p str) -> str => p }))\n}")
@@ -539,6 +538,25 @@ test "D441: a local effect reached through relay registers one TLS slot for both
     assert(c.contains("return h->sample(h->ctx);"))
     assert(c.contains("return h->fallback(h->ctx);"))
     assert(c.contains("nova_os_thread_call("))
+
+    ro factory = "type Logger effect {\n fn log(n int) -> int\n}\n"
+    ro direct = "${factory}fn fatal(n int) -> Effect[Logger, int] => effect Logger { log(k int) -> int => interrupt n + k }\nfn main() {\n ro v = with Logger = fatal(40) {\n  Logger.log(2)\n  0\n }\n println(v)\n}"
+    ro (factory_diags, factory_c) = compile_to_c(direct, std_decls())
+    assert(factory_diags.len() == 0, messages(factory_diags))
+    assert(factory_c.contains("nova_interrupt(_novac_l"), factory_c)
+    assert(factory_c.contains("_novac_f0.value;"), factory_c)
+    for noninterrupting in []str.of("Effect[Logger]", "Effect[Logger, never]") {
+        ro plain = "${factory}fn plain() -> ${noninterrupting} => effect Logger { log(k int) -> int => k }\nfn main() {\n with Logger = plain() {\n  println(Logger.log(1))\n }\n}"
+        ro (plain_diags, plain_c) = compile_to_c(plain, std_decls())
+        assert(plain_diags.len() == 0, messages(plain_diags))
+        assert(plain_c.contains("setjmp(_novac_f0.jmp) == 0) {} else abort();"), plain_c)
+    }
+    for result in []str.of("Effect[Logger]", "Effect[Logger, never]", "Effect[Logger, str]") {
+        ro bad_factory = "${factory}fn fatal() -> ${result} => effect Logger { log(k int) -> int => interrupt k }\nfn main() { println(0) }"
+        ro (bad_diags, _) = compile_to_c(bad_factory, std_decls())
+        assert(bad_diags.len() == 1, messages(bad_diags))
+        assert(messages(bad_diags).contains("cannot return value of type `Effect[Logger, int]`"), messages(bad_diags))
+    }
 
     // D87/D88: a local handler transfers its typed value to the with join.
     ro typed = "type Signal effect {\n fn run(n int) -> int\n}\n\nfn run_all(do_interrupt bool) -> int {\n    ro outer Effect[Signal, int] = effect Signal {\n        run(n int) -> int {\n            if do_interrupt { interrupt n }\n            7\n        }\n    }\n    ro a = with Signal = outer {\n        ro b = with Signal = |n| interrupt n {\n            Signal.run(11)\n            0\n        }\n        Signal.run(42) + b\n    }\n    a\n}\n\nfn return_first() -> int {\n    ro regular Effect[Signal, never] = effect Signal { run(n int) -> int => n }\n    ro outer Effect[Signal] = effect Signal {\n        run(n int) -> int {\n            interrupt with Signal = regular { return n }\n        }\n    }\n    ro r = with Signal = outer {\n        Signal.run(7)\n    }\n    r\n}\n\nfn main() {\n    println(run_all(true))\n    println(run_all(false))\n    println(return_first())\n}\n"

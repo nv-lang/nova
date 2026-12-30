@@ -485,3 +485,16 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
         }
     }
 }
+
+/// A held handler cannot retain an address into its creator's stack frame.
+fn Checker mut @check_held_handler_captures(lit Node) -> bool {
+    for c in @chan.captures_of(lit.id_of()) {
+        if c.by_ref {
+            @report_first_leaf_of([]Node.of(lit), HANDLER_LIT_POSITION_MSG)
+            return false
+        } else {
+            // A copied value lives in the handler context.
+        }
+    }
+    true
+}

@@ -444,6 +444,7 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
             // subset walk let the form through and this arm typed NOTHING --
             // check passed, the emitter iced (found by the W4 carrier).
             ro if_body = e.kind_of() == NodeKind.IfExpr
+            ro value_body = is_value_tail_kind(e.kind_of()) || e.kind_of() == NodeKind.HandlerLit
             if e.kind_of() == NodeKind.MatchExpr {
                 // The declared return flows into the arms (E2-b3), as it
                 // does into a tail `if`'s branches just below.
@@ -454,8 +455,13 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
                 @value_expect = @ret_expect
                 @type_if_value(e)
                 @value_expect = no_ty()
-            } else if is_value_tail_kind(e.kind_of()) {
+            } else if value_body {
                 @type_tail_value(e)
+                if e.kind_of() == NodeKind.HandlerLit && @out.len() == rmark {
+                    ro _ = @check_held_handler_captures(e)
+                } else {
+                    // Only a checked handler literal can capture this frame.
+                }
             } else {
                 // Not an expression tail: the subset walk already refused the
                 // form, so there is no answer for the channel to carry.
@@ -469,7 +475,7 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
                 } else {
                     @reject_first_leaf_of(ek, "cannot infer this expression result; write its type (D45)")
                 }
-            } else if @out.len() == rmark && (is_value_tail_kind(e.kind_of()) || if_body) {
+            } else if @out.len() == rmark && (value_body || if_body) {
                 @judge_return(e, @tail_type_of(e, TypeRead.Tail))
             } else {
                 // A refused or non-expression tail: the walk already spoke.
