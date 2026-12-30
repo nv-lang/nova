@@ -11,6 +11,15 @@ import subprocess
 import sys
 
 
+PROBES = (
+    "contextual-option",
+    "contextual-record",
+    "default-never",
+    "nested-handler",
+    "typed-int",
+)
+
+
 def run(argv, label, work, env, repo, stdout=None):
     argv = [str(arg) for arg in argv]
     with (work / f"{label}.command").open("w") as command:
@@ -27,6 +36,16 @@ def main():
     built, out = (Path(arg).resolve() for arg in sys.argv[1:])
     repo = Path.cwd()
     probes = Path(__file__).resolve().parent
+    observed = {path.parent.name for path in probes.glob("*/p.nv") if path.is_file()}
+    expected = set(PROBES)
+    if observed != expected:
+        missing = ", ".join(sorted(expected - observed)) or "-"
+        extra = ", ".join(sorted(observed - expected)) or "-"
+        raise SystemExit(f"Unexpected probe set: missing={missing}; extra={extra}")
+    for name in PROBES:
+        stdout = probes / name / "expected.stdout"
+        if not stdout.is_file():
+            raise SystemExit(f"Missing expected stdout: {name}")
     receipt = json.loads((built / "receipt.json").read_text())
     if receipt["source"]["revision"] != "69973e8acb3d35f48263d1ea4363cb50af1b3e95":
         raise SystemExit("Unexpected bootstrap source revision")
@@ -49,8 +68,8 @@ def main():
     rt = repo / "compiler-codegen/nova_rt"
     units = (*native["RT_SOURCES"], *native["RT_LIBUV_SOURCES"], "eventloop.c")
     results = []
-    for source in sorted(probes.glob("*/p.nv")):
-        name = source.parent.name
+    for name in PROBES:
+        source = probes / name / "p.nv"
         work = out / name
         work.mkdir()
         c_file, exe = work / "probe.c", work / "probe"
