@@ -480,10 +480,12 @@ fn struct_scheme(ctx Ctx, t TyId) -> str {
 /// harvested), so nothing carrying one is ever emitted.
 /// The EFFECT a handler type `Effect[E]` handles, or "" for any other type.
 export fn handled_effect_name(ctx Ctx, t TyId) -> str {
-    if ctx.tys.kind_of(t) != TypeKind.TkApp { return "" }
-    if decl_of_ty(ctx, t).name != HANDLER_CTOR { return "" }
-    if ctx.tys.arg_count(t) != 1 { return "" }
-    decl_of_ty(ctx, ctx.tys.arg(t, 0)).name
+    if !is_ty(handler_interrupt_type(ctx, t)) { return "" }
+    ro eff = ctx.tys.arg(t, 0)
+    if !ctx.tys.names_a_decl(eff) { return "" }
+    ro decl = decl_of_ty(ctx, eff)
+    if decl.kind != TypeKind.TkEffect { return "" }
+    decl.name
 }
 
 /// THE C NAMES OF AN EFFECT'S RUNTIME PIECES -- all three are the shell's

@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR
+module neg.d87_effect_interrupt_is_not_never
+
+type PulseD87 effect {
+    fn pulse() -> ()
+}
+
+fn erase(h Effect[PulseD87, ()]) -> ro Effect[PulseD87] => h

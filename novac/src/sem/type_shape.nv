@@ -34,7 +34,7 @@ module novac.sem
 import ../tree.{Node}
 import ../types.{TyId, no_ty, is_ty, Interner}
 import ../builtins.{TypeKind, OPTION_SUM, OPTION_SOME_VARIANT, RESULT_SUM, RESULT_OK_VARIANT, RESULT_ERR_VARIANT}
-import ../builtins.{OUTCOME_TYPE}
+import ../builtins.{OUTCOME_TYPE, HANDLER_CTOR}
 import ../builtins.{BuiltinType, prim_row}
 
 /// The ONE type argument of an arity-one instance, or no type: the question
@@ -328,4 +328,12 @@ export fn is_never_ty(tys Interner, t TyId) -> bool {
         PfNever => true
         PfInt | PfFloat | PfStr | PfBool | PfChar | PfUnit | PfAny => false
     }
+}
+
+/// The checked interrupt result of a handler. An unknown handler gives no
+/// proof about control flow, while a known `never` rules out an interrupt.
+export fn handler_interrupt_type(ctx Ctx, t TyId) -> TyId {
+    if !is_ty(t) || ctx.tys.kind_of(t) != TypeKind.TkApp { return no_ty() }
+    if ctx.tys.arg_count(t) != 2 || decl_of_ty(ctx, t).name != HANDLER_CTOR { return no_ty() }
+    ctx.tys.arg(t, 1)
 }

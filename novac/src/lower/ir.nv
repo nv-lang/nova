@@ -290,7 +290,7 @@ export type Stmt enum
     | OutputEnd(bool) // the end of a print statement, once: true for `println`'s newline; both flush (1703)
     | SetHandler(HandlerSwap) // `prev = slot; slot = handler` -- a `with` binding installs
     | RestoreHandler(HandlerSwap) // `slot = prev` -- on EVERY exit of the `with` (E.9 step 2)
-    | PushFrame(int) // the `with`'s interrupt frame N, declared and pushed
+    | PushFrame(FrameSetup) // the `with`'s interrupt frame N, declared and pushed
     | PopFrame // the innermost interrupt frame popped -- paired with a PushFrame on every exit
     // the `with Fail`'s fail frame N: pushed, taken off on every exit, and the landing in it (registry 221.1 No.2052)
     | PushFailFrame(int)
@@ -463,6 +463,7 @@ export type SwitchTerm value {
 /// but not yet sealed; `finish` refuses a body that still carries one.
 export type Terminator enum
     | Raise(Local) // D65 dispatch with live handlers and a materialized payload
+    | InterruptUnit // explicit D61 interrupt () after the handler body's cleanup
     | Return // control leaves the body; the value is in local 0
     | Goto(BlockId) // control continues in the named block
     | If(IfTerm) // two-way branch with a named join (M2b-1)
@@ -878,7 +879,7 @@ export fn FnBuilder mut @seal(b BlockId, term Terminator) -> () {
     }
     match @blocks[i].term {
         Unreached => { } // the only legal state to seal from
-        Raise(_) | Return => ice_at("novac/src/lower/ir.nv:881", "lower: a block sealed twice (it already returns)")
+        Raise(_) | InterruptUnit | Return => ice_at("novac/src/lower/ir.nv:881", "lower: a block sealed twice (it already returns)")
         Goto(_) => ice_at("novac/src/lower/ir.nv:882", "lower: a block sealed twice (it already jumps)")
         If(_) => ice_at("novac/src/lower/ir.nv:883", "lower: a block sealed twice (it already branches)")
         Loop(_) => ice_at("novac/src/lower/ir.nv:884", "lower: a block sealed twice (it already loops)")
@@ -968,11 +969,11 @@ export fn FnBuilder mut @continue_loop() -> () {
 }
 
 /// The end of the body: the current block returns. After this `finish` holds.
-export fn FnBuilder mut @end_body() -> () {
+export fn FnBuilder mut @end_body(interrupt_unit bool = false) -> () {
     if @scopes.len() > 0 {
         ice_at("novac/src/lower/ir.nv:973", "lower: a function body ended inside an open with scope")
     }
-    @seal(@cur_id, Terminator.Return)
+    @seal(@cur_id, if interrupt_unit { Terminator.InterruptUnit } else { Terminator.Return })
 }
 
 /// The finished body. Statements placed after the last seal, or a block that
@@ -984,7 +985,7 @@ export fn FnBuilder @finish() -> Fn {
     for i in 0..@blocks.len() {
         match @blocks[i].term {
             Unreached => ice_at("novac/src/lower/ir.nv:986", "lower: a reserved block was never sealed")
-            Raise(_) | Return => { } // sealed
+            Raise(_) | InterruptUnit | Return => { } // sealed
             Goto(_) => { } // sealed
             If(_) => { } // sealed
             Loop(_) => { } // sealed

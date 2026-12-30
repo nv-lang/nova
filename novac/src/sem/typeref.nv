@@ -24,7 +24,7 @@ module novac.sem
 
 import ../tree.{Node, NodeKind}
 import ../lex.{TokenKind}
-import ../builtins.{SLICE_HEAD, SELF_TYPE, UNIT_TYPE_NAME, EFFECTS_WORD, FORBID}
+import ../builtins.{SLICE_HEAD, SELF_TYPE, UNIT_TYPE_NAME, EFFECTS_WORD, FORBID, HANDLER_CTOR}
 import ../names.{DeclId, raw_decl}
 import ../types.{TyId, no_ty, is_ty, Interner}
 
@@ -402,12 +402,17 @@ fn app_term_of(head_name str, args []TyId, types []TypeDef, defs DefTable,
                mut tys Interner) -> TyId {
     if Some(d) = defs.type_decl(head_name) {
         if raw_decl(d) >= types.len() { return no_ty() }
-        if types[raw_decl(d)].tparam_cnt != args.len() { return no_ty() }
-        if types[raw_decl(d)].tparam_cnt == 0 { return no_ty() }
-        for a in args {
+        mut actual = args
+        if head_name == HANDLER_CTOR && args.len() == 1 {
+            ro never_ty = ty_of_type_name("never", []str.new(), []TyId.new(), types, defs)
+            actual = []TyId.of(args[0], never_ty)
+        }
+        if types[raw_decl(d)].tparam_cnt != actual.len() { return no_ty() }
+        if actual.len() == 0 { return no_ty() }
+        for a in actual {
             if !is_ty(a) { return no_ty() }
         }
-        tys.app(d, args)
+        tys.app(d, actual)
     } else {
         no_ty()
     }

@@ -40,11 +40,19 @@ export type WithScope {
     fail int /// a `with Fail`'s fail frame number (registry 221.1 No.2052), -1 for any other `with`
 }
 
+/// How a with scope establishes its interrupt frame.
+export type FrameSetup value {
+    frame int
+    no_interrupt bool
+    effects []str
+    owns_fail bool
+}
+
 /// What `begin_with` hands back and `end_with` takes.
 export type WithCtx value {
-    cond IfCtx /// the `setjmp` test around the body
+    cond Option[IfCtx] /// the interrupt landing, when the handler can interrupt
     scope int /// the scope's depth, checked at close
-    landed IfCtx /// the fail frame's own test around the interrupt one, for a `with Fail` (registry 221.1 No.2052); `cond` itself for any other `with`
+    landed Option[IfCtx] /// the failure landing of a `with Fail`
 }
 
 /// Opens a `with` (E.9 step 2): each handler is installed into its effect's
@@ -55,13 +63,15 @@ export type WithCtx value {
 /// stack, not in the caller's memory. Donor: Koka's evidence passing -- the
 /// handler is a record installed for a dynamic extent and removed on ANY exit
 /// of it; Go's `defer` placement for the "every exit" rule.
-export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
+export fn FnBuilder mut @begin_with(swaps []HandlerSwap, no_interrupt bool = false) -> WithCtx {
     // A binding of `Fail` makes the `with` an owner (registry 221.1 No.2052): its
     // handler's dispatch ends in a longjmp, which needs a frame of its own to land
     // in -- the oracle's fail frame under the interrupt one. The frames are
     // declared before the handlers that name them.
     mut owns = false
+    mut effects = []str.new()
     for s in swaps {
+        effects.push(s.eff)
         if s.owner >= 0 {
             owns = true
         } else {
@@ -75,34 +85,29 @@ export fn FnBuilder mut @begin_with(swaps []HandlerSwap) -> WithCtx {
     } else {
         // Any other `with` has no fail frame to push.
     }
-    @cur.push(Stmt.PushFrame(f))
+    ro checked_never = no_interrupt && !owns
+    @cur.push(Stmt.PushFrame(FrameSetup { frame: f, no_interrupt: checked_never, effects, owns_fail: owns }))
     for s in swaps {
         @cur.push(Stmt.SetHandler(s))
     }
-    // The fail frame's test is the landed branch of a `with Fail` and the body's
-    // own test otherwise: one tail below, both shapes through it.
-    // The test is the fail frame's for a `with Fail` (with an else of its own --
-    // the landing), the body's for any other `with`.
-    ro outer_cond = if owns { Cond.FailFrameEntered(f) } else { Cond.FrameEntered(f) }
-    ro outer_else = if owns { ElseShape.Braced } else { ElseShape.NoElse }
-    mut landed = @begin_if(outer_cond, outer_else)
-    mut c = landed
+    mut landed Option[IfCtx] = None
     if owns {
-        // Under the fail frame: the interrupt frame's own test, as for every `with`.
-        c = @begin_if(Cond.FrameEntered(f), ElseShape.NoElse)
-    } else {
-        // The body's test is the landed one: nothing opens under it.
+        landed = Some(@begin_if(Cond.FailFrameEntered(f), ElseShape.Braced))
+    }
+    mut cond Option[IfCtx] = None
+    if !checked_never {
+        cond = Some(@begin_if(Cond.FrameEntered(f), ElseShape.NoElse))
     }
     ro fail = if owns { f } else { 0 - 1 }
     @scopes.push(WithScope { swaps, frame: f, @loops, sup: 0 - 1, fail })
-    WithCtx { cond: c, scope: @scopes.len() - 1, landed }
+    WithCtx { cond, scope: @scopes.len() - 1, landed }
 }
 
 /// Closes a `with`: the body falls through to the join, where the handlers
 /// are restored in reverse and the frame is popped -- also the path an
 /// interrupt (a longjmp into the frame) takes.
 export fn FnBuilder mut @end_with(c WithCtx) -> () {
-    @end_if(c.cond)
+    if Some(cond) = c.cond { @end_if(cond) }
     if @scopes.len() - 1 != c.scope {
         ice_at("novac/src/lower/ir_with.nv:107", "lower: a with scope closed out of order")
     }
@@ -110,11 +115,11 @@ export fn FnBuilder mut @end_with(c WithCtx) -> () {
     // The fail frame's other branch is the LANDING (registry 221.1 No.2052): the
     // error longjmp'd here, so the `with` is left exactly as on the fall-through --
     // the same door, the same statements -- and the error is closed after it.
-    if c.landed.els != c.landed.join {
-        @begin_else(c.landed)
+    if Some(landed) = c.landed {
+        @begin_else(landed)
         @leave_scope(c.scope)
         @cur.push(Stmt.Caught(@scopes[c.scope].fail))
-        @end_if(c.landed)
+        @end_if(landed)
     } else {
         // No fail frame: the fall-through above was the only exit left to close.
     }

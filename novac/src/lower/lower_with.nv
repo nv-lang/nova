@@ -16,7 +16,7 @@
 module novac.lower
 import ../tree.{Node, NodeKind}
 import ../diag.{ice_at}
-import ../sem.{branch_children, leaf_text, first_ident_of, applied_args}
+import ../sem.{branch_children, leaf_text, first_ident_of, applied_args, is_never_ty}
 import ../types.{TyId, no_ty, is_ty}
 import ../builtins.{FAIL_EFFECT, TypeKind}
 
@@ -97,7 +97,8 @@ fn Lowerer mut @lower_with(st Node) -> () {
             "novac/src/lower/lower_with.nv:96",
             "lower: a with statement without its body block reached the lowering")
     }
-    ro c = @ir.begin_with(swaps)
+    ro irt = @out.type_if_known(st.id_of())
+    ro c = @ir.begin_with(swaps, no_interrupt: is_never_ty(@ctx.tys, irt))
     @lower_block_stmts_fn(body, false)
     @ir.end_with(c)
 }

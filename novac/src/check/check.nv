@@ -887,7 +887,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
             // leave through `return` on every path: a terminating block's tail
             // is dead code, and a value position there would be a promise
             // nothing keeps.
-            ro tail_at = if kind == NodeKind.Block && !block_terminates(n) &&
+            ro tail_at = if kind == NodeKind.Block && !@block_terminates(n) &&
                             (arm_pos || n.id_of() == @tail_value_body) {
                 last_branch_of(children)
             } else {
@@ -895,7 +895,7 @@ fn Checker mut @walk(n Node, init_pos bool = false, stmt_pos bool = false,
             }
             // THE TAIL OF AN `if`-VALUE BRANCH (registry 221.1 #1457): the
             // same slot, for the array literal's gate only (`if_tail`).
-            ro if_tail_at = if kind == NodeKind.Block && if_branch && !block_terminates(n) {
+            ro if_tail_at = if kind == NodeKind.Block && if_branch && !@block_terminates(n) {
                 last_branch_of(children)
             } else {
                 0 - 1

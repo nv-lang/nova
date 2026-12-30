@@ -39,6 +39,7 @@ import ../sem.{branch_children, leaf_text, vec_op_c}
 // The walk prints a unit return from the type of the return place (2026-09-09).
 import ../sem.{is_unit_ty}
 import ../types.{is_ty}
+import ../lower.{FrameSetup}
 import ../lower.{IfCtx, LoopHead, Cond, Fn, Stmt, BlockId, SwitchTerm, no_block, raw_block}
 import ../lower.{HandlerSwap, CleanupCall, raw_local}
 import ../sem.{c_callable, c_maker, variant_named_in, raw_vrow, any_tid_c, ty_source_name, Ctx}
@@ -246,6 +247,10 @@ fn Emitter mut @print_chain(f Fn, at BlockId, stop BlockId, head_continues bool,
                 @emit_throw(payload.name, payload.ty)
                 return
             }
+            InterruptUnit => {
+                @body.append("    nova_interrupt(0);\n    abort();\n")
+                return
+            }
             Return => {
                 // A VALUE return is printed by the statement door: the value already sits
                 // in local 0 and its assignment was printed as `return <expr>;`
@@ -445,7 +450,7 @@ fn Emitter mut @print_tested_arm(f Fn, first BlockId, heads []BlockId, uniq int,
                 last_join = gt.join
                 b = gt.then
             }
-            Raise(_) | Return => ice_at(
+            Raise(_) | InterruptUnit | Return => ice_at(
                 "novac/src/emit_c/emit_flow.nv:458",
                 "emit: a tested arm whose block returns instead of branching")
             Goto(_) => ice_at(
@@ -500,7 +505,7 @@ fn Emitter mut @print_stmt(s Stmt) -> () {
         OutputEnd(newline) => @emit_output_end(newline)
         SetHandler(s) => @emit_set_handler(s)
         RestoreHandler(s) => @emit_restore_handler(s)
-        PushFrame(f) => @emit_push_frame(f)
+        PushFrame(setup) => @emit_push_frame(setup)
         PopFrame => @emit_pop_frame()
         PushFailFrame(f) => @emit_push_fail_frame(f)
         PopFailFrame(f) => @emit_pop_fail_frame(f)
@@ -694,9 +699,15 @@ fn Emitter mut @emit_caught(f int) -> () {
 
 /// The `with`'s interrupt frame, declared and pushed (the runtime's frame
 /// type and stack -- interop, as the oracle installs one on every `with`).
-fn Emitter mut @emit_push_frame(f int) -> () {
+fn Emitter mut @emit_push_frame(setup FrameSetup) -> () {
+    ro f = setup.frame
     @body.append("    NovaInterruptFrame _novac_f${f};\n")
     @body.append("    nova_interrupt_push(&_novac_f${f});\n")
+    @emit_frame_restore(setup)
+    if setup.no_interrupt {
+        // A nonzero landing would violate the checked handler contract.
+        @body.append("    if (setjmp(_novac_f${f}.jmp) == 0) {} else abort();\n")
+    }
 }
 
 /// The innermost interrupt frame popped -- a `with` exit.

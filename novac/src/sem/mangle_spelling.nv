@@ -226,6 +226,8 @@ fn fn_tag(ctx Ctx, t TyId, subst []TyId) -> str {
 fn type_tag(ctx Ctx, t TyId, subst []TyId) -> str
     requires is_ty(t), "mangle: type_tag of `no type`"
 {
+    // The ABI spells never like int, but their callable identities differ.
+    if t == ctx.prims.never_id { return "never" }
     match ctx.tys.kind_of(t) {
         TkPrim => prim_c_name(ctx.tys.prim_ordinal_of(t))
         // A record and a sum are named the same way: one case.

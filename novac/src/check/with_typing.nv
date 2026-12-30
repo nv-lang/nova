@@ -17,6 +17,7 @@ import ../lex.{TokenKind}
 import ../tree.{Node, NodeKind}
 import ../builtins.{FAIL_EFFECT, TypeKind, TIMEOUT_ERROR_TYPE, CANCEL_TOKEN_TYPE, OUTCOME_TYPE}
 import ../names.{raw_decl}
+import ../sem.{handler_interrupt_type, is_never_ty, handled_effect_name, WithEffects}
 import ../sem.{branch_children, leaf_text}
 import ../sem.{leaf_kind, expr_leaf_name}
 import ../sem.{ParamMode}
@@ -60,6 +61,8 @@ fn Checker mut @type_with_stmt(st Node) -> () {
     // `,` at bi+3. The body is the LAST child; a missing body is an
     // error node the walk reported, and typing leaves it alone.
     ro wmark = @out.len()
+    mut no_interrupt = true
+    mut installed = []str.new()
     mut bi = 1
     while bi + 2 < kids.len() {
         ro nm = kids[bi]
@@ -73,6 +76,7 @@ fn Checker mut @type_with_stmt(st Node) -> () {
             break
         }
         ro name = first_ident_of(nm)
+        installed.push(name)
         if name == "" {
             // An effect item with no name: the walk's Err child spoke.
             break
@@ -171,6 +175,13 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         }
         if @out.len() == hmark {
             ro hty = @tail_type_of(kids[hexpr_at], TypeRead.Tail)
+            ro irt = handler_interrupt_type(@ctx, hty)
+            no_interrupt = no_interrupt && name != FAIL_EFFECT && is_never_ty(@ctx.tys, irt)
+            if is_ty(irt) && handled_effect_name(@ctx, hty) != name {
+                @reject_first_leaf_of([]Node.of(kids[hexpr_at]), "the handler does not implement `${name}`")
+            } else if is_ty(irt) && !is_never_ty(@ctx.tys, irt) && !@returns_unit(irt) {
+                @reject_first_leaf_of([]Node.of(kids[hexpr_at]), "a with statement requires an interrupt result of type ()")
+            }
             if is_ty(hty) {
                 ro hk = @ctx.tys.kind_of(hty)
                 // A VALUE-TYPE kind is refused. The condition names the kinds
@@ -214,7 +225,12 @@ fn Checker mut @type_with_stmt(st Node) -> () {
         }
     }
     ro body = kids[kids.len() - 1]
+    if @out.len() == wmark && no_interrupt {
+        // This is the statement's interrupt type, independent of body exits.
+        @record(st, @ctx.prims.never_id)
+    }
     if @out.len() == wmark && body.kind_of() == NodeKind.Block {
+        @chan.with_effects.push(WithEffects { slots: installed })
         // D493 §4, entry (c): the handler of a `with` around a body holding a
         // fiber boundary runs in the fiber of the failing operation, so its
         // captures are judged by the closure table BEFORE the body is typed

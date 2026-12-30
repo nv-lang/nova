@@ -248,6 +248,7 @@ export fn emit_unit(file Node, ctx Ctx, out CheckOut, reach Reach, insts []Insta
     e.emit_spawn_fns()
     e.emit_closure_fns()
     e.emit_module_value_inits()
+    e.emit_with_restorers(out, insts, ours)
     ro init = e.module_value_init_calls()
     // The blobs `embed` named (D412), before every function that reads them.
     ro blobs = blob_defs(e.ctx.embeds, e.blobs, tag)
@@ -743,7 +744,7 @@ fn Emitter mut @emit_callable(f Node, name str, row FnRow, subst []TyId, ptypes 
         // Trailing safety return only for block bodies of int fns (the E1
         // shape); an expression body IS the return, and non-int returns
         // never fall through in the subset.
-        if !has_expr_body && ret == @ctx.prims.int_id {
+        if !has_expr_body && ret == @ctx.prims.int_id && !has_noninterrupting_with(lowered) {
             @body.append("    return (nova_int)0LL;\n")
         } else {
             // An expression body already emitted its return, and a non-int

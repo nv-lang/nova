@@ -176,7 +176,7 @@ fn Checker mut @type_closure_core(e Node, cps []TyId, ret_expect TyId, infer boo
                     // emit a numeric C function that falls off its end (remark 4).
                     // The fn body's own rule, with the closure's own text (D22: the
                     // result is the context's, there is no written declaration).
-                    @report_if_block_tail_has_no_value(body, CLOSURE_NO_VALUE_MSG)
+                    @report_if_block_tail_has_no_value(body, CLOSURE_NO_VALUE_MSG, checked: true)
                 } else {
                     // A unit result demands none; or the block refused itself, and a
                     // second cause would be the second death.

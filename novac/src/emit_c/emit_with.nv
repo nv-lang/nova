@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Render Carina's with-scope exits against the runtime's interrupt frame ABI.
+module novac.emit_c
+
+import ../builtins.{FAIL_EFFECT}
+import ../lower.{Fn, FrameSetup}
+import ../sem.{CheckOut, c_ident, effect_slot_c, effect_vtable_c}
+
+/// The frame proof comes from lowering. An int function using these frames
+/// does not need the legacy catch-all result after the checked body.
+fn has_noninterrupting_with(body Fn) -> bool {
+    for block in body.blocks {
+        for stmt in block.stmts {
+            match stmt {
+                PushFrame(setup) => { if setup.no_interrupt { return true } }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+fn with_restorer_name(tag str, effects []str) -> str {
+    consume name = StringBuilder.new()
+    name.append("novac_restore_with_${tag}")
+    for eff in effects {
+        ro id = c_ident(eff)
+        name.append("_${id.byte_len()}_${id}")
+    }
+    name.into_str()
+}
+
+/// A jump to an outer interrupt owner runs this frame's restorer before
+/// discarding the stack frame. Re-read TLS slots on the executing worker.
+fn Emitter mut @emit_frame_restore(setup FrameSetup) -> () {
+    ro frame = setup.frame
+    ro name = with_restorer_name(@tag, setup.effects)
+    @body.append("    extern void ${name}(void **);\n")
+    @body.append("    void *_novac_prev${frame}[] = {")
+    for eff in setup.effects {
+        @body.append(" (void*)${effect_slot_c(eff)},")
+    }
+    if setup.owns_fail {
+        @body.append(" (void*)_novac_wff${frame}.prev, (void*)_novac_wsq${frame},")
+    }
+    @body.append(" };\n")
+    @body.append("    _novac_f${frame}.restore = ${name};\n")
+    @body.append("    _novac_f${frame}.restore_prevs = _novac_prev${frame};\n")
+}
+
+fn Emitter mut @emit_with_restorers(out CheckOut, insts []Instantiation, ours []bool) -> () {
+    mut emitted = []str.new()
+    @emit_scope_restorers(out, emitted)
+    for i in 0..insts.len() {
+        if ours[i] { @emit_scope_restorers(insts[i].chan, emitted) }
+    }
+}
+
+fn Emitter mut @emit_scope_restorers(out CheckOut, mut emitted []str) -> () {
+    for row in out.with_effects {
+        ro effects = row.slots
+        ro name = with_restorer_name(@tag, effects)
+        mut seen = false
+        for earlier in emitted { seen = seen || earlier == name }
+        if seen { continue }
+        emitted.push(name)
+        @body.append("void ${name}(void **prevs) {\n")
+        mut owner = false
+        mut i = effects.len() - 1
+        while i >= 0 {
+            ro eff = effects[i]
+            @body.append("    ${effect_slot_c(eff)} = (${effect_vtable_c(eff)}*)prevs[${i}];\n")
+            owner = owner || eff == FAIL_EFFECT
+            i -= 1
+        }
+        if owner {
+            @body.append("    _nova_fail_top = (NovaFailFrame*)prevs[${effects.len()}];\n")
+            @body.append("    _nova_active_scope = (NovaFiberQueue*)prevs[${effects.len() + 1}];\n")
+        }
+        @body.append("}\n")
+    }
+}

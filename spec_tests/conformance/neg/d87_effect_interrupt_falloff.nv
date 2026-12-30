@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR
+module neg.d87_effect_interrupt_falloff
+
+type ErrorD87 value { message str }
+
+fn incomplete() -> int {
+    with Fail[ErrorD87] = |_e| interrupt () {
+        return 42
+    }
+}
+
+fn nested(choice Option[int]) -> int {
+    if Some(value) = choice {
+        with Fail[ErrorD87] = |_e| interrupt () {
+            return value
+        }
+    } else {
+        return 2
+    }
+}

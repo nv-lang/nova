@@ -406,6 +406,10 @@ fn Checker mut @type_fn(f Node, exported bool) -> () {
         } else if ck == NodeKind.Block {
             ro before = @out.len()
             @type_block(c)
+            if @out.len() == before && promises_tail_value(kids) &&
+                @block_terminates(c) && !@block_terminates(c, checked: true) {
+                @report_if_block_tail_has_no_value(c, TAIL_NO_VALUE_MSG, checked: true)
+            }
             if @out.len() == before && !written_result(kids) && !@ctx.fns.is_entry_row(row) {
                 ro bk = branch_children(c)
                 ro at = last_branch_of(bk)
@@ -615,7 +619,7 @@ fn Checker mut @type_block(b Node) -> () {
                     continue
                 }
                 if i == tail_at && c.kind_of() == NodeKind.IfLet &&
-                   !stmt_terminates(c) {
+                   !@stmt_terminates(c) {
                     // THE TAIL `if let` IS A VALUE TOO (registry 1189). It was
                     // refused here as "a body ending without a value" while the
                     // same shape written `if c { a } else { b }` was accepted --

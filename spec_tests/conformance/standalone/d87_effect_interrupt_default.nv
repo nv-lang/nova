@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT restored
+module standalone.d87_effect_interrupt_default
+
+type MeterD87 effect {
+    fn read() -> int
+}
+
+fn meter(base int) -> Effect[MeterD87] {
+    ro h = effect MeterD87 { read() -> int => base }
+    return h
+}
+
+fn explicit_meter(base int) -> Effect[MeterD87, never] => meter(base)
+
+fn keep_type[T](h Effect[MeterD87, T]) -> ro Effect[MeterD87, T] => h
+
+// Instantiate the same generic for two interrupt result types. This branch
+// is never run; it keeps both specializations in the emitted translation unit.
+fn interrupting_type_only() -> Effect[MeterD87, int] => panic("unreachable handler")
+
+
+fn measure() -> int {
+    ro outer = keep_type(explicit_meter(42))
+    with MeterD87 = outer {
+        with MeterD87 = meter(7) {
+            assert(MeterD87.read() == 7)
+        }
+        return MeterD87.read()
+    }
+}
+
+fn main() Io -> () {
+    assert(measure() == 42)
+    if false {
+        ro _ = keep_type(interrupting_type_only())
+    }
+    println("restored")
+}

@@ -148,7 +148,7 @@ fn Checker mut @type_handler_resolved(e Node, kids []Node, name str, edecl DeclI
     ro seed = @ctx.defs.type_decl(HANDLER_CTOR) ?? ice_at(
         "novac/src/check/handler.nv:148",
         "check: the Effect seed is not registered (sem/sem.nv `seed_effect_ctor`)")
-    @record(e, @ctx.tys.app(seed, []TyId.of(@ctx.types[raw_decl(edecl)].ty_id)))
+    @record(e, @ctx.tys.app(seed, []TyId.of(@ctx.types[raw_decl(edecl)].ty_id, @ctx.prims.never_id)))
 }
 
 /// Name the first undeclared type name in a handler op's `-> T`, through the door
@@ -445,6 +445,9 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     @cap_marks.push(@scope.row_count())
     @cap_owners.push(lit.id_of())
     ro pmark = @scope.mark()
+    ro prefix = kids[kids.len() - 2]
+    ro explicit_exit = eff_name == FAIL_EFFECT && prefix.kind_of() == NodeKind.LeafNode &&
+        leaf_kind(prefix) == TokenKind.Ident && leaf_text(prefix) == INTERRUPT_WORD
     // Params ride between the pipes as Ident leaves; `_` binds nothing.
     mut pi = 0
     mut bad_arity = false
@@ -482,9 +485,6 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
         // The operation's return IN THIS APPLICATION: a generic effect's
         // `-> E` means the argument written on the left.
         ro ret = subst_type(@ctx, sig.ret_id, args)
-        ro prefix = kids[kids.len() - 2]
-        ro explicit_exit = eff_name == FAIL_EFFECT && prefix.kind_of() == NodeKind.LeafNode &&
-            leaf_kind(prefix) == TokenKind.Ident && leaf_text(prefix) == INTERRUPT_WORD
         @ret_expect = if explicit_exit { @ctx.prims.unit_id } else { ret }
         // A `-> never` operation (D31's own `fail(value E) -> never`) has no
         // normal completion: like a unit result, a block body is not asked
@@ -528,6 +528,10 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
     ro _ = @cap_marks.pop()
     ro _ = @cap_owners.pop()
     if @out.len() > before { return }
+    if explicit_exit || (eff_name == FAIL_EFFECT && body.kind_of() == NodeKind.Block &&
+        fail_interrupt_at(branch_children(body)) >= 0) {
+        @chan.unit_interrupt_handlers.push(lit.id_of())
+    }
     // THE HANDLER VALUE'S TYPE: the handler-type application `Effect[E]`,
     // the same term the handler literal records (one concept, one term) --
     // with the effect's OWN term, the application on the left when written,
@@ -538,7 +542,9 @@ fn Checker mut @type_with_handler_lambda_in_scope(lit Node, eff_name str, applie
                 "novac/src/check/handler.nv:537",
                 "check: the Effect seed is not registered")
             ro eff_ty = if is_ty(applied) { applied } else { @ctx.types[raw_decl(edecl)].ty_id }
-            @record(lit, @ctx.tys.app(seed, []TyId.of(eff_ty)))
+            // Fail's dispatcher exits the statement after running this handler.
+            ro irt = if eff_name == FAIL_EFFECT { @ctx.prims.unit_id } else { @ctx.prims.never_id }
+            @record(lit, @ctx.tys.app(seed, []TyId.of(eff_ty, irt)))
         }
         None => {
             // SILENT-OK: the with-arm already refused the unknown name.

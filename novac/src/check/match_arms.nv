@@ -827,7 +827,7 @@ fn Checker mut @type_arm_in_scope(arm Node, scr_t TyId) -> Option[TyId] {
         // Not a return: the block and expression routes below answer.
     }
     if body.kind_of() == NodeKind.Block {
-        if block_terminates(body) {
+        if @block_terminates(body) {
             @type_block(body)
             @scope.release(mark)
             // SILENT-OK: the block WAS judged just above -- every statement
