@@ -96,6 +96,13 @@ impl ContractAttrs {
     }
 }
 
+/// Source locations of postfix D85 operators, separated by the actual test grammar.
+#[derive(Default)]
+pub struct PostfixBangs {
+    pub production: Vec<Span>,
+    pub tests: Vec<Span>,
+}
+
 pub struct Parser {
     // D520: the applications of declared attributes read before the item being
     // parsed, and the `#attr(…)` declaration, if any. They go with that item.
@@ -129,6 +136,7 @@ pub struct Parser {
     no_trailing_block: bool,
     static_pack_name: Option<String>,
     method_edits: Option<Vec<(usize, usize, &'static str)>>,
+    postfix_bangs: Option<PostfixBangs>,
     /// Оригинальный текст для обратной выборки (используется в
     /// `.n.m`-positional-tuple-access, где Float-токен нужно
     /// расщепить обратно в две части).
@@ -456,6 +464,7 @@ impl Parser {
             attr_equals: Vec::new(),
             attr_decl: None,
             method_edits: None,
+            postfix_bangs: None,
             src,
             src_base: 0,
             first_indent: None,
@@ -8525,7 +8534,11 @@ impl Parser {
         } else {
             None
         };
+        let before = self.postfix_bangs.as_ref().map(|bangs| bangs.production.len());
         let body = self.parse_block()?;
+        if let (Some(before), Some(bangs)) = (before, &mut self.postfix_bangs) {
+            bangs.tests.extend(bangs.production.drain(before..));
+        }
         let body_span = body.span;
         Ok(TestDecl {
             name,
@@ -11549,6 +11562,10 @@ impl Parser {
                 TokenKind::Bang
                     if matches!(self.peek_at(1).kind, TokenKind::Bang) =>
                 {
+                    let operator = self.peek().span.merge(self.peek_at(1).span);
+                    if let Some(bangs) = &mut self.postfix_bangs {
+                        bangs.production.push(operator);
+                    }
                     self.bump(); // first '!'
                     self.bump(); // second '!'
                     let span = expr.span;
@@ -15628,12 +15645,21 @@ impl Parser {
                 if self.method_edits.is_some() {
                     sub.method_edits = Some(Vec::new());
                 }
+                if self.postfix_bangs.is_some() {
+                    sub.postfix_bangs = Some(PostfixBangs::default());
+                }
                 let inner = sub.parse_expr().map_err(|e| {
                     Diagnostic::new(
                         format!("invalid expression in `${{...}}`: {}", e.message),
                         span,
                     )
                 })?;
+                if let (Some(parent), Some(nested)) = (&mut self.postfix_bangs, sub.postfix_bangs.take()) {
+                    // When decoded offsets cannot be mapped, diagnose the surrounding literal.
+                    parent.production.extend(nested.production.into_iter().map(|at| {
+                        if offset.is_some() { at } else { span }
+                    }));
+                }
                 self.type_uses.append(&mut sub.type_uses);
                 if let (Some(parent), Some(edits)) = (&mut self.method_edits, sub.method_edits.take()) {
                     // Tokens already carry absolute spans. Never apply decoded-string
@@ -15771,6 +15797,20 @@ pub fn parse_with_file_id(src: &str, file_id: crate::diag::FileId) -> Result<Mod
     // удалён.
     let mut p = Parser::with_src(tokens, src.to_string());
     p.parse_module()
+}
+
+/// Parse with the same lexer and grammar while recording postfix bangs at their tokens.
+/// Collection precedes cfg filtering and follows expression parsing inside interpolation.
+pub fn parse_with_postfix_bangs(src: &str) -> Result<(Module, PostfixBangs), Diagnostic> {
+    let mut parser = Parser::with_src(crate::lexer::lex(src)?, src.to_owned());
+    parser.postfix_bangs = Some(PostfixBangs::default());
+    let module = parser.parse_module()?;
+    let mut bangs = parser.postfix_bangs.take().expect("postfix collection is enabled");
+    for spans in [&mut bangs.production, &mut bangs.tests] {
+        spans.sort_by_key(|span| (span.file_id, span.start, span.end));
+        spans.dedup();
+    }
+    Ok((module, bangs))
 }
 
 /// D43 migration. Move trailing functions into calls and shorten single method closures.

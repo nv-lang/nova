@@ -516,3 +516,6 @@ fn net_family_has_zero_fail() {
         offenders.join("\n  ")
     );
 }
+
+#[path = "d325/production_bang.rs"]
+mod production_bang;

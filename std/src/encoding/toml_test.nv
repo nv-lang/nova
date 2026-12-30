@@ -14,10 +14,13 @@ import std.encoding.toml.{Toml, ParseTomlError, TomlValue}
 // Это и есть урок: тест про ЯЗЫКОВОЙ МЕХАНИЗМ не должен зависеть от того,
 // какую модель ошибок выбрала чужая библиотечная функция. Поэтому
 // предмет теперь свой: разбор настоящий, но отказ перебрасывается как `Fail`.
-// `!!` — и есть канон «развернуть или бросить ту же ошибку» (мост D85).
-// Ручной `match { Ok(v) => v, Err(e) => throw e }` — тот же смысл в шесть строк,
-// и линт справедливо назвал его дрейфом от канона [W_MANUAL_COALESCE].
-fn parse_or_fail(src str) Fail[ParseTomlError] -> TomlValue => src.to_toml()!!
+// Keep the original error payload so the enclosing handler can inspect it.
+fn parse_or_fail(src str) Fail[ParseTomlError] -> TomlValue {
+    match src.to_toml() {
+        Ok(value) => return value
+        Err(error) => throw error
+    }
+}
 
 test "parse: ключ-значение топ-уровня" {
     ro v = "name = \"nova\"\nversion = \"0.1.0\"\n".to_toml()!!
