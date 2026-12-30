@@ -8,7 +8,7 @@ The caller supplies complete, unsuppressed captures of successful invocations.
 With no --exceptions file, every invocation must be quiet. The optional JSON
 object has c1_sha256 and entries. Each entry has log, line, column, message
 (the complete text after "warning: ", including the Clang option), reason,
-owner, registry (an HTTPS link with a fragment), and expires (YYYY-MM-DD,
+owner, registry (a pinned Nova registry line), and expires (YYYY-MM-DD,
 first invalid day in UTC). Each entry applies to one warning in one C1 log.
 """
 
@@ -19,7 +19,6 @@ import json
 from pathlib import Path
 import re
 import sys
-from urllib.parse import urlsplit
 
 
 SEED = {
@@ -96,9 +95,11 @@ def read_exceptions(path, c1_hash, today):
                 raise ValueError(f"invalid exception {field}")
         if LOGS.get(entry["log"]) != "C1.c":
             raise ValueError("exceptions are limited to C1 logs")
-        registry = urlsplit(entry["registry"])
-        if registry.scheme != "https" or not registry.hostname or not registry.fragment:
-            raise ValueError("registry must be an HTTPS link to a registry entry")
+        if not re.fullmatch(
+            r"https://github\.com/nv-lang/nova/blob/[0-9a-f]{40}/docs/plans/"
+            r"221\.1-bug-sweep\.md#L[1-9][0-9]*", entry["registry"]
+        ):
+            raise ValueError("registry must identify a pinned Nova registry line")
         expiry = date.fromisoformat(entry["expires"])
         if expiry.isoformat() != entry["expires"] or expiry <= today:
             raise ValueError(f"expired or invalid exception date: {entry['expires']}")

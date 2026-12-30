@@ -5,6 +5,7 @@ from datetime import date
 import hashlib
 import importlib.util
 import json
+import runpy
 from pathlib import Path
 import tempfile
 import unittest
@@ -18,6 +19,14 @@ SPEC.loader.exec_module(P30)
 
 TODAY = date(2026, 12, 30)
 MESSAGE = "synthetic warning [-Wtest]"
+
+
+class TestDriverContract(unittest.TestCase):
+    def test_driver_captures(self):
+        driver = runpy.run_path(str(SCRIPT.parents[1] / "tools/carina-linux-bootstrap.py"))
+        self.assertEqual(driver["seed_identity"](), P30.SEED)
+        captures = {name for name in driver["ARTIFACTS"] if name.startswith("p30-")}
+        self.assertEqual(captures, set(P30.LOGS))
 
 
 class TestP30(unittest.TestCase):
@@ -69,7 +78,7 @@ class TestP30(unittest.TestCase):
             "message": MESSAGE,
             "reason": "Synthetic inherited emission",
             "owner": "Test owner",
-            "registry": "https://example.invalid/registry#123",
+            "registry": "https://github.com/nv-lang/nova/blob/" + "a" * 40 + "/docs/plans/221.1-bug-sweep.md#L123",
             "expires": "2026-12-31",
             **changes,
         }
@@ -109,7 +118,7 @@ class TestP30(unittest.TestCase):
 
     def test_expired_and_invalid_metadata(self):
         for changes in ({"expires": TODAY.isoformat()}, {"reason": ""}, {"owner": " "},
-                        {"registry": "https://example.invalid/registry"}, {"line": True}):
+                        {"registry": "https://example.invalid/registry#123"}, {"line": True}):
             with self.subTest(changes=changes):
                 self.exceptions(self.entry(**changes))
                 with self.assertRaises(ValueError):
