@@ -1,0 +1,5 @@
+// no-marker: imported by the order fixtures.
+module d355_protocol_alias_conflict.left
+import ./common.{Source as LeftSource}
+
+export fn gen[LeftSource] @p_d355_alias() -> int => @payload()

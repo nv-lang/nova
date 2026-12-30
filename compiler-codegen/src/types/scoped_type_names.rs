@@ -92,6 +92,23 @@ impl<'a> ScopedTypeNames<'a> {
         })
     }
 
+    pub(super) fn type_set(&self, bound: &TypeRef) -> Option<&'a TypeDecl> {
+        if let Some(decl) = self.bound(bound) {
+            return matches!(decl.kind, TypeDeclKind::TypeSet(_)).then_some(decl);
+        }
+        let TypeRef::Named { path, span, .. } = bound else { return None };
+        let [name] = path.as_slice() else { return None };
+        // Prelude sets such as SignedInts are implicit bounds even when
+        // their declaration is not exported by the prelude module.
+        self.prelude_matching(name, &[], *span, |decl| matches!(decl.kind, TypeDeclKind::TypeSet(_)))
+    }
+
+    pub(super) fn set_receiver(&self, method: &FnDecl) -> Option<&'a TypeDecl> {
+        let receiver = method.receiver.as_ref()?;
+        let generic = method.generics.iter().find(|g| g.name == receiver.type_name)?;
+        generic.bounds.iter().find_map(|bound| self.type_set(bound))
+    }
+
     /// The prelude's exported declarations are available to language-level
     /// consumers even when the rolling facade does not re-export their names.
     pub(super) fn prelude_type(
@@ -99,6 +116,13 @@ impl<'a> ScopedTypeNames<'a> {
         name: &str,
         qualifier: &[String],
         at: Span,
+    ) -> Option<&'a TypeDecl> {
+        self.prelude_matching(name, qualifier, at, |decl| decl.is_export)
+    }
+
+    fn prelude_matching(
+        &self, name: &str, qualifier: &[String], at: Span,
+        accepts: impl Fn(&TypeDecl) -> bool,
     ) -> Option<&'a TypeDecl> {
         if qualifier.is_empty()
             && self.imports(at.file_id).iter().any(|import| {
@@ -126,7 +150,7 @@ impl<'a> ScopedTypeNames<'a> {
                             || peer.module_name.as_slice() == &qualifier[1..])
                 };
                 let decl = *self.declarations.get(file)?.get(name)?;
-                (matches && decl.is_export && !decl.file_private).then_some(decl)
+                (matches && !decl.file_private && accepts(decl)).then_some(decl)
             });
         unique_decl(candidates)
     }

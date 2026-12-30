@@ -1,0 +1,6 @@
+// no-marker: imported by the order fixtures.
+module d310_set_coherence.right
+import ./common.{SharedSet as RightAlias}
+
+export fn gen[R RightAlias].p_d267_shared(n R) -> ro R => n
+export fn gen[SignedInts].p_d267_signed(n int) -> int => n
