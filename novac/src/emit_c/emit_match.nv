@@ -47,33 +47,32 @@ import ../lower.{Local, Pattern, Cond}
 fn Emitter mut @emit_tag_test(scr Local, vrow VariantRow) -> () {
     ro sd = @lo.ir.decl_of(scr)
     if is_shell_applied_sum(@ctx, sd.ty) {
-        @body.append("(${@applied_sum_tag_test(sd.ty, sd.name, vrow)})")
+        @body.append(@applied_sum_tag_test(sd.ty, sd.name, vrow))
         return
     }
     ro arrow = if is_value_sum(@ctx, sd.ty) { "." } else { "->" }
-    @body.append("(${sd.name}${arrow}tag == ${c_tag(@ctx, vrow)})")
+    @body.append("${sd.name}${arrow}tag == ${c_tag(@ctx, vrow)}")
 }
 
-/// The C of the arm's test, spelled FROM the pattern: an int compare, the tag
-/// test(s), or `true` for a binder and the wildcard.
+/// Emit one complete group for the pattern test, whether it is the entire
+/// branch condition or the right operand of the match arm's `&&`.
 fn Emitter mut @emit_pattern_test(pattern Pattern, scr Local) -> () {
+    @body.append("(")
     match pattern {
         Lit(n) => {
             if leaf_kind(n) == TokenKind.StrLit || leaf_kind(n) == TokenKind.CharLit {
                 @emit_text_lit_test(n, scr)
-                return
+            } else {
+                @body.append("${@lo.ir.decl_of(scr).name} == ")
+                if is_bool_literal(leaf_text(n)) {
+                    @body.append(bool_c_literal(is_true_literal(leaf_text(n))))
+                } else {
+                    @body.append("${int_literal_c_text(leaf_text(n))}LL")
+                }
             }
-            @body.append("(${@lo.ir.decl_of(scr).name} == ")
-            if is_bool_literal(leaf_text(n)) {
-                // A bool literal (sem/pattern.nv): the C keyword, no suffix.
-                @body.append(bool_c_literal(is_true_literal(leaf_text(n))))
-                @body.append(")")
-                return
-            }
-            @body.append(int_literal_c_text(leaf_text(n)))
-            @body.append("LL)")
         }
         Variant(vm) => {
+            // Equality binds more tightly than the alternatives' `||`.
             @emit_tag_test(scr, vm.head)
             for hrow in vm.also {
                 @body.append(" || ")
@@ -91,12 +90,13 @@ fn Emitter mut @emit_pattern_test(pattern Pattern, scr Local) -> () {
             ro vd = @lo.ir.decl_of(scr)
             ro len_c = vec_op_c(@ctx, vd.ty, VEC_LEN_METHOD, @out.vec_op_row(VEC_LEN_METHOD))
             if am.exact >= 0 {
-                @body.append("(${len_c}(${vd.name}) == ${am.exact})")
+                @body.append("${len_c}(${vd.name}) == ${am.exact}")
             } else {
-                @body.append("(${len_c}(${vd.name}) >= ${am.at_least})")
+                @body.append("${len_c}(${vd.name}) >= ${am.at_least}")
             }
         }
     }
+    @body.append(")")
 }
 
 /// The test of a STRING or CHAR literal arm (the string family, E2-b). A
@@ -113,7 +113,7 @@ fn Emitter mut @emit_text_lit_test(n Node, scr Local) -> () {
             ro idx = @pool.slot(leaf_text(n))
             @body.append("nova_str_eq(${scr_c}, _novac_strlit_${@tag}${idx})")
         }
-        CharLit => @body.append("(${scr_c} == ((nova_char)${char_literal_code(leaf_text(n))}U))")
+        CharLit => @body.append("${scr_c} == ((nova_char)${char_literal_code(leaf_text(n))}U)")
         _ => ice_at(
             "novac/src/emit_c/emit_match.nv:117",
             "emit_c: a text literal arm whose token is neither a string nor a char")
@@ -125,8 +125,8 @@ fn Emitter mut @emit_text_lit_test(n Node, scr Local) -> () {
 /// emulates it (see `SwitchTerm` in lower/ir.nv). The test is spelled from the `Pattern`
 /// the lowering recorded, never from the tree.
 fn Emitter mut @print_arm_head(uniq int, pattern Pattern, scr Local) -> () {
-    @body.append("    if (!_novac_matched_t${uniq} && (")
+    @body.append("    if (!_novac_matched_t${uniq} && ")
     @emit_pattern_test(pattern, scr)
-    @body.append(")) {\n")
+    @body.append(") {\n")
 }
 
