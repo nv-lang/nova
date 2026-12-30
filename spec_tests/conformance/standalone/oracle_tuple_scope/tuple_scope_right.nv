@@ -1,0 +1,20 @@
+module oracle_tuple_scope.tuple_scope_right
+
+export fn vector_field() -> str {
+    ro right_pair = ("unused", ["right"])
+    right_pair.1[0]
+}
+
+export fn string_field() -> str {
+    ro names = [("unused", "left loop")]
+    for left_pair in names { return "${left_pair.1}" }
+    ""
+}
+
+export fn shadow() -> str {
+    ro pair = ("unused", ["outer"])
+    ro names = [("unused", "inner")]
+    mut inner = ""
+    for pair in names { inner = "${pair.1}" }
+    "${inner} ${pair.1[0]}"
+}

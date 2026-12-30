@@ -1,0 +1,12 @@
+module oracle_tuple_scope.tuple_scope_left
+
+export fn vector_field() -> str {
+    ro left_pair = ("unused", ["left"])
+    left_pair.1[0]
+}
+
+export fn string_field() -> str {
+    ro names = [("unused", "right loop")]
+    for right_pair in names { return "${right_pair.1}" }
+    ""
+}
