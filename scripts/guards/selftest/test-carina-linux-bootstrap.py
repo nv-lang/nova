@@ -17,6 +17,14 @@ VERIFY = runpy.run_path(str(DRIVER))["verify"]
 BOOTSTRAP = VERIFY.__globals__
 
 
+class BootstrapDiagnosticsTests(unittest.TestCase):
+    def test_seed_conversion_stays_visible_and_does_not_propagate(self):
+        flags = BOOTSTRAP["diagnostic_flags"]
+        required = ["-Werror=implicit-function-declaration"]
+        self.assertEqual(flags(True), required + ["-Wno-error=int-conversion"])
+        self.assertEqual(flags(False), required)
+
+
 class BootstrapReceiptTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory(prefix="carina-bootstrap-test-")

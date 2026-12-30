@@ -98,6 +98,15 @@ def extract_seed(archive: Path, out: Path) -> Path:
     return seed
 
 
+def diagnostic_flags(legacy_seed: bool) -> list[str]:
+    # C1 alone contains the old seed's unused integer-encoded argv_probe
+    # pointer. Keep the warning visible in both Clang invocations.
+    flags = ["-Werror=implicit-function-declaration"]
+    if legacy_seed:
+        flags.append("-Wno-error=int-conversion")
+    return flags
+
+
 def artifact_hashes(out: Path) -> dict:
     for name in ("b1", "b2", "smoke"):
         if not (out / name).is_file() or not os.access(out / name, os.X_OK):
@@ -229,17 +238,15 @@ def build_stages(repo, revision, archive, out, log, prototypes):
             "-O0", "-D_GNU_SOURCE", "-DNOVA_USE_LIBUV=1", "-DNOVA_GC_BOEHM", "-DGC_THREADS",
             effect_count, "-I", rt.parent, "-I", rt / "libuv/include", "-I", rt / "gc/include",
         ]
-        # The released seed's unused argv_probe has an integer-encoded pointer.
-        # Only C1 gets this allowance. All stages reject undeclared functions.
-        seed_flags = ["-Wno-int-conversion"] if legacy_seed else []
+        checks = diagnostic_flags(legacy_seed)
         run(f"check prototypes {source.name}", [
-            "clang", *flags, "-Werror=implicit-function-declaration", *seed_flags,
+            "clang", *flags, *checks,
             "-fsyntax-only", source,
         ], diagnostics=prototypes)
         if exe is not None:
             units = (*NATIVE["RT_SOURCES"], *NATIVE["RT_LIBUV_SOURCES"], "eventloop.c")
             run(f"link {exe.name}", [
-                "clang", *flags, "-Wno-everything", "-ffunction-sections", "-fdata-sections",
+                "clang", *flags, *checks, "-ffunction-sections", "-fdata-sections",
                 "-Wl,--gc-sections", source, *(rt / unit for unit in units),
                 out / "libuv/libuv.a", out / "gc/libgc.a", "-pthread", "-ldl", "-lrt", "-lm",
                 "-o", exe,
