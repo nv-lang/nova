@@ -5,7 +5,7 @@ module with_loop.pos_1
 // popped -- on the way out, and a `with` around the loop stays open. Behaviour
 // byte-for-byte with the oracle (novac-e1-smoke).
 
-import std.os.{real_os}
+import std.os.{Os, real_os}
 
 fn main() {
     mut i = 0

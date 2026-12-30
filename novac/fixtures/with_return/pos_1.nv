@@ -7,7 +7,7 @@ module with_return.pos_1
 // `with`. Behaviour byte-for-byte with the oracle; the oracle itself leaves the
 // handler installed on this path (registry #1402), which stdout cannot see.
 
-import std.os.{args, real_os}
+import std.os.{Os, args, real_os}
 
 fn argv() -> []str {
     with Os = real_os() {

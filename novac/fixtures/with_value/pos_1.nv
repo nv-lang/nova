@@ -7,7 +7,7 @@ module with_value.pos_1
 // the oracle (novac-e1-smoke).
 
 import std.fs.{real_fs}
-import std.os.{args, real_os}
+import std.os.{Os, args, real_os}
 
 fn main() {
     with Os = real_os() {

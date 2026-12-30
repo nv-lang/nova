@@ -5,7 +5,7 @@ module op_call.pos_1
 // handler is never looked up at the call site. Called with no `with` in sight
 // and inside one. Behaviour byte-for-byte with the oracle (novac-e1-smoke).
 
-import std.os.{real_os}
+import std.os.{Os, real_os}
 
 fn main() {
     println(Os.arg_count())
