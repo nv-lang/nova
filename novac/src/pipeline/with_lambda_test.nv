@@ -192,7 +192,9 @@ test "D31: a tail interrupt in a statement handler requires a unit operand" {
     assert(d[0].message.contains("E7301"), d[0].message)
     ro header = "type MyErr value { msg str }\nfn main() {\n"
     ro scope = " ro answer = with Fail[MyErr] = |e| { println(e.msg)\n interrupt 42 } {\n"
-    ro (value_diags, value_c) = compile_to_c_with("${header}${scope} throw MyErr { msg: \"caught\" }\n }\n println(answer)\n}", parse_decls(fail_decl()), interop_surface())
+    ro body = " throw MyErr { msg: \"caught\" }\n }\n println(answer)\n}"
+    ro decls = parse_decls(fail_decl())
+    ro (value_diags, value_c) = compile_to_c_with("${header}${scope}${body}", decls, interop_surface())
     assert(value_diags.len() == 0, messages(value_diags))
     assert(value_c.contains("_novac_f0.value;"), value_c)
     assert(value_c.contains("nova_scope_exit(&_novac_wff0, NOVA_SCOPE_EXIT_TRANSPARENT);"), value_c)
@@ -200,7 +202,8 @@ test "D31: a tail interrupt in a statement handler requires a unit operand" {
     ro (literal_diags, literal_c) = compile_to_c_with(literal, parse_decls(fail_decl()), interop_surface())
     assert(literal_diags.len() == 0, messages(literal_diags))
     assert(literal_c.contains("_novac_f0.value;"), literal_c)
-    ro (mismatch, _) = compile_to_c_with("${header}${scope} \"normal\"\n }\n println(answer)\n}", parse_decls(fail_decl()), interop_surface())
+    ro bad = "${header}${scope} \"normal\"\n }\n println(answer)\n}"
+    ro (mismatch, _) = compile_to_c_with(bad, decls, interop_surface())
     assert(mismatch.len() == 1, messages(mismatch))
     assert(messages(mismatch).contains("cannot unify with-block body and interrupt types"), messages(mismatch))
 
