@@ -1586,6 +1586,8 @@ pub struct CEmitter {
     /// устанавливается при эмите function body, когда нужно использовать
     /// declared return type как target для anonymous record (D55).
     expected_record_type: Option<String>,
+    /// Result type of an interrupt in the active handler operation (D87).
+    current_handler_irt: Option<String>,
     /// [M-178-variant-ctor-target-sum] (D381 gap-close): bare NOVA-level sum-type
     /// name the current expr subtree is expected to construct — set from a
     /// FIELD's declared C type (unwrapping one level of `Option[Sum]`) while
@@ -3276,6 +3278,7 @@ impl CEmitter {
             current_receiver_is_static: false,
             fluent_ret_spans: HashSet::new(),
             expected_record_type: None,
+            current_handler_irt: None,
             expected_sum_hint: None,
             expected_option_elem_hint: None,
             expected_into_target: None,
@@ -14070,10 +14073,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     /// A divergent `with` body supplies no value for the result slot. Use
     /// the interrupt type published by the checker for this expression.
-    fn checked_with_interrupt_type(&self, id: ExprId, body: &Block) -> Option<String> {
-        if !crate::types::with_body_exits(body) {
-            return None;
-        }
+    fn checked_with_interrupt_type(&self, id: ExprId) -> Option<String> {
         self.resolved_types.get(&id).and_then(|ty| self.resolved_type_to_c(ty).ok())
     }
 
@@ -14369,7 +14369,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         // handler interrupt-VAL type — это semantically тип W (D61 §10).
         // Probe handler-лямбды на interrupt VAL — fallback тип W (D61 §10)
         // когда trailing отсутствует ИЛИ divergent (см. ниже).
-        let checked_interrupt_type = self.checked_with_interrupt_type(id, body);
+        let checked_interrupt_type = self.checked_with_interrupt_type(id);
         let trail_ty = checked_interrupt_type.clone().unwrap_or_else(|| match &body.trailing {
             // A divergent trailing (`throw` / `interrupt` / panic) infers as
             // `Nova_never*` — which is NOT a real C type. The with-block's value
@@ -14820,10 +14820,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
     fn emit_handler_lit(
         &mut self,
+        id: ExprId,
         effect_name: &[String],
         generics: &[TypeRef],
         methods: &[HandlerMethod],
     ) -> Result<String, String> {
+        let handler_irt = match self.resolved_types.get(&id) {
+            Some(crate::types::ResolvedType::Named { args, .. }) =>
+                args.get(1).and_then(|ty| self.resolved_type_to_c(ty).ok()),
+            _ => None,
+        };
         let eff = effect_name.join("_");
         // D61 §11: the literal's own type arguments instantiate the effect for
         // the operation parameters. `effect Fail[int] { fail(e) -> never { .. } }`
@@ -15363,6 +15369,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let saved_op_expected = std::mem::replace(
                 &mut self.expected_record_type,
                 Self::debt_struct_name_from_c_type(&ret_ty));
+            let saved_handler_irt = std::mem::replace(&mut self.current_handler_irt, handler_irt.clone());
             let saved_op_post_label = self.contracts_post_label.take();
             let saved_op_exits = self.swap_exit_scopes(Default::default());
             let op_scope = self.enter_capture_body(&m.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), !all_captures.is_empty(), |bd, fr| match &m.body { HandlerMethodBody::Expr(e) => crate::free_idents::collect_truly_free_idents(e, bd, fr), HandlerMethodBody::Block(b) => crate::free_idents::collect_truly_free_idents_block(b, bd, fr) }); // #1441
@@ -15447,6 +15454,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // Plan 175 handler-annot: restore enclosing-fn type context.
             self.current_fn_return_ty = saved_op_ret_ty;
             self.expected_record_type = saved_op_expected;
+            self.current_handler_irt = saved_handler_irt;
             self.contracts_post_label = saved_op_post_label;
             self.swap_exit_scopes(saved_op_exits);
 
@@ -41371,7 +41379,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 self.emit_with(expr.id, bindings, body)
             }
             ExprKind::HandlerLit { effect_name, generics, methods } => {
-                self.emit_handler_lit(effect_name, generics, methods)
+                self.emit_handler_lit(expr.id, effect_name, generics, methods)
             }
             // Plan 97.1 Ф.2 (D142): protocol-литерал
             // (`protocol Name { method-impl* }` в expression-position).
@@ -41393,9 +41401,16 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                         self.line("nova_interrupt(((nova_int)0LL));");
                     }
                     Some((_, v)) => {
-                        let v_ty = self.infer_expr_c_type(v);
+                        let (v_ty, vstr) = if let Some(irt) = self.current_handler_irt.clone() {
+                            let saved_expected = std::mem::replace(
+                                &mut self.expected_record_type, Self::debt_struct_name_from_c_type(&irt));
+                            let emitted = self.emit_expr_with_target_type(v, &irt);
+                            self.expected_record_type = saved_expected;
+                            (irt, emitted?)
+                        } else {
+                            (self.infer_expr_c_type(v), self.emit_expr(v)?)
+                        };
                         let category = with_result_category(&v_ty);
-                        let vstr = self.emit_expr(v)?;
                         match category {
                             WithResultCategory::IntLike => {
                                 self.line(&format!("nova_interrupt((nova_int)({}));", vstr));
@@ -68654,7 +68669,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 // Inline handler-лямбда (D31) — body содержит `interrupt VAL` —
                 // ищем рекурсивно.
                 ExprKind::With { bindings, body } => {
-                    if let Some(ty) = self.checked_with_interrupt_type(expr.id, body) {
+                    if let Some(ty) = self.checked_with_interrupt_type(expr.id) {
                         return ty;
                     }
                     if let Some(trailing) = &body.trailing {

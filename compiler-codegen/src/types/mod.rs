@@ -12288,7 +12288,7 @@ impl<'a> TypeCheckCtx<'a> {
                 self.f4_check_value(&d.value, scope, errors);
                 // №2357 (D87): the name a handler literal is bound to.
                 let before_handler = errors.len();
-                self.note_handler_binding(d, scope, errors);
+                self.note_handler_binding(d, gs, scope, errors);
                 let handler_rejected = errors.len() != before_handler;
                 // Registry 221.1 #2057 (D489): no annotation -- the binding and
                 // each element of a bare `[...]` take the default `int` (D44).
@@ -17540,7 +17540,9 @@ impl<'a> TypeCheckCtx<'a> {
                 if bindings.iter().any(Self::bare_fail_header) {
                     self.bind_bare_header(errors);
                 }
-                let body_diverges = with_body_exits(body);
+                let body_diverges = body_type.as_ref().is_some_and(|ty| {
+                    type_ref_is_never(&self.spell_through_aliases(ty))
+                });
                 let result = self.check_with_result(bindings, body_type, scope, errors);
                 if let Some(result) = result.filter(|_| e.id.is_set()) {
                     // The emitter needs the checker-selected interrupt slot
@@ -28457,7 +28459,7 @@ impl<'a> TypeCheckCtx<'a> {
         self.check_light_closure_result(value, ret, gs, &GenericScope::new(), scope, errors);
         // №2357 (D87): a handler literal returned as `Effect[E]` / `Effect[E, IRT]`.
         let before_handler = errors.len();
-        self.check_handler_factory(value, ret, scope, errors);
+        self.check_handler_factory(value, ret, gs, scope, errors);
         if errors.len() != before_handler {
             return;
         }
@@ -54581,7 +54583,7 @@ enum ExitProof { Any, Return, WithBody }
 /// The ordinary path of a `with` cannot supply a value. A throw caught
 /// here lands in the fail/interrupt frame, outside the ordinary path.
 /// In particular, a nested `with` can recover and a call can return.
-pub(crate) fn with_body_exits(body: &Block) -> bool {
+fn with_body_exits(body: &Block) -> bool {
     block_exits(body, ExitProof::WithBody)
 }
 
