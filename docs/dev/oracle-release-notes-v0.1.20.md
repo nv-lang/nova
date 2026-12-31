@@ -6,9 +6,6 @@ and sum types, and static function packs. Upgrading from 0.1.19 requires
 changes to named attribute arguments, native pointer access, some effect
 signatures, built-in unwrap calls and folds with mutable accumulators.
 
-<!-- PLACEHOLDER LINKS: the zero SHA 0000000000000000000000000000000000000000
-     is replaced with the verified source commit for oracle-v0.1.20. -->
-
 ## Upgrading
 
 - Update the compiler, standard library and native runtime together.
@@ -25,7 +22,7 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   Resolve dependencies from the published tags and repeat the build
   from a clean checkout with the resulting lockfile, an empty package
   cache and local overrides disabled.
-- Under [D524](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d524), change named attribute arguments from
+- Under [D524](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/03-syntax.md#current-d524), change named attribute arguments from
   `name = value` to `name: value`. Start with diagnostics reporting
   `E_ATTR_ARGUMENT_EQUALS`. Review built-in directives and user-defined
   attributes alike.
@@ -38,15 +35,22 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
 
   Keep flags such as `hidden` and `#serde(default)`, positional
   directives such as `#since("1.0")`, comparison operators, strings,
-  declaration defaults and assignments as written. Review the resolved
+  declaration defaults, assignments and `#cfg` predicates as written.
+  Review the resolved
   revisions in `nova.lock.toml` and use dependencies whose sources pass
   the new checker. Local overrides can hide failures in the lockfile.
-- Under [D483](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d483), use `p*.field` or `p*.method()` when the field
-  or method belongs to the pointee. Check native bindings and pointer
+- Under [D483](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/02-types.md#current-d483), use `p*.field` or `p*.method()` when the field
+  or method belongs to the pointee. Pointer methods such as `p.read()`
+  keep their spelling. Check native bindings and pointer
   wrappers for former implicit dereferences.
-- Under [D526](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d526), call `.source()` on a `js!` value where your
+- Under [D526](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/03-syntax.md#current-d526), call `.source()` on a `js!` value where your
   code expects `str`. Use the literal form for typed source and adapt
   APIs that should accept `JsCode`, `CssCode` or `HtmlCode`.
+- Where a record type is visible, `Name {}` constructs that record.
+  Write `Name() {}` to call the function explicitly. Omitted record field
+  defaults run at construction and can require effects there. See
+  [D521](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/02-types.md#current-d521)
+  and [D512](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/03-syntax.md#current-d512).
 - Remove repeated field declarations from record types, sum variants
   and named tuples. In a record literal, keep one explicit initializer
   per field. For example, replace `{ ...src, x: 2, x: 3 }` with
@@ -64,7 +68,7 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   `acc`. For example, `values.fold_into(out, push_double)` updates
   the existing `out` binding. A read-only binding or a temporary cannot serve as that
   mutable place. Each element updates the same accumulator in order.
-  Empty input leaves it untouched. See [D38](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d38).
+  Empty input leaves it untouched. See [D38](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/03-syntax.md#current-d38).
 - Audit effect signatures on callbacks, wrapper types and factory
   results. A closed callback slot gives an upper bound on ordinary
   effects. A pure callback fits an effectful slot, and a slot with an
@@ -92,9 +96,15 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   denotes `Input[()]`, so a binding or parameter with that annotation
   requires a pure callback.
 
+  When an unhandled effect is inferred through a private call, an
+  exported caller must declare or handle it. Private callers and
+  `main` get a warning in the default mode. Strict mode reports an
+  error in each case. See
+  [D62](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/04-effects.md#current-d62).
+
   Run `nova --strict-effects check path/to/src` with your source path
-  and build natively to check the effect contracts and generated code. See [D448](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d448)
-  and [D530](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d530).
+  and build natively to check the effect contracts and generated code. See [D448](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/04-effects.md#current-d448)
+  and [D530](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/04-effects.md#current-d530).
 - A row bound such as `[E forbid Db]` rejects a callback with a
   statically known `Db` effect with `E_EFFECT_ROW_FORBID_BOUND`, both
   when the row is inferred and when it is supplied explicitly. For `run[E forbid Db](f fn() E -> ())`,
@@ -104,15 +114,15 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   bounded callback and pass the result in. A surrounding handler
   cannot remove the restriction on the callback's row. Use a lexical
   `forbid Db { ... }` block to guard operation execution in its scope.
-  See [D493](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d493)
-  and [D63](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d63).
+  See [D493](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/04-effects.md#current-d493)
+  and [D63](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/04-effects.md#current-d63).
 - Bring effect names into scope in signatures and `with` headers.
   For example, use `import std.os.{Proc, real_proc}` for
   `with Proc = real_proc()`. Importing the factory alone leaves
   `Proc` out of scope. With a module import such as `import std.os`,
   write `os.Proc`. If you rename an imported effect, use the written
-  alias in that file. See [D289](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/07-modules.md#current-d289).
-- For `E_HANDLER_VALUE_TYPE` under [D523](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d523), put the
+  alias in that file. See [D289](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/07-modules.md#current-d289).
+- For `E_HANDLER_VALUE_TYPE` under [D523](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/04-effects.md#current-d523), put the
   lambda directly in the `with` header or build an `effect` literal.
   If a binding, parameter or factory carries a reusable handler, give
   it type `Effect[E]` or `Effect[E, IRT]` for the handled effect and
@@ -121,7 +131,7 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   that interrupts with an integer, and install it with
   `with Fail[int] = make_handler() { ... }`.
 - Replace built-in `Option.unwrap()` and `Result.unwrap()` calls
-  reported as `E7320`. Under [D85](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d85), use `match`
+  reported as `E7320`. Under [D85](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/04-effects.md#current-d85), use `match`
   to handle absence or failure locally, or `?` to return the wrapper
   early from a compatible function. Use `!!` to propagate through
   `Fail[E]` for `Result[T, E]` or `Fail[RuntimeNoneError]` for
@@ -134,12 +144,12 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   for an operation declared to return `never`. Use `interrupt value`
   to leave the handling scope with a result, or end the path with
   another non-returning operation. Check conditional paths that fall
-  through or execute `return`. See [D61](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d61).
+  through or execute `return`. See [D61](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/04-effects.md#current-d61).
 - In strict tests that need a real clock, import
   `std.time.duration.{Time, real_time}` and wrap the clock-dependent
   code in `with Time = real_time() { ... }`. A missing handler is
   reported at the call as `E_UNDECLARED_TRANSITIVE_EFFECT`.
-  See [D414](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/06-concurrency.md#current-d414).
+  See [D414](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/06-concurrency.md#current-d414).
 - Match the effect, its type arguments and its operation signatures in
   `with`. A bare `with Fail` header can bind a payload type from throws
   in its block that reach the header. If the typed payload comes from
@@ -154,6 +164,11 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   and carry the permission through its callers. For code that must work
   under `forbid Detach`, choose an operation whose implementation does
   not detach.
+  A `test` root supplies permission for direct and transitive detaches.
+  `forbid Detach` still applies there. Remove `with Detach` and
+  `effect Detach` forms. For handlers, permission is checked when the
+  selected operation is called. See
+  [D414](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/06-concurrency.md#current-d414).
 - If a test relied on `EXPECT_TIMEOUT_MS` to set the native build
   limit, set `nova test --timeout SECONDS` for each compiler and linker
   invocation, including split builds. Use `// EXPECT_TIMEOUT_MS N` to
@@ -164,8 +179,9 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   `I8` through `I128` for fixed-width signed integers. If an `Int` arm
   previously classified all signed integers, use
   `Int | I8 | I16 | I32 | I64 | I128` for that arm. Give unsigned
-  integers (`Uint`, `U8` through `U128`) and floats (`F32`, `F64`)
-  arms as appropriate. For code that only needs the bit width, use
+  integers (`Uint`, `U8` through `U128`) their own arms. Replace the
+  removed `Float` arm with `F32 | F64` to keep one branch for floats.
+  For code that only needs the bit width, use
   `shape.bits()`, which returns `Some(128)` for `I128` or `U128`
   and `None` for nonnumeric shapes.
 - Recheck sorting and ordered keys that use float `Compare`. It
@@ -188,6 +204,17 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
 - Pass a writable binding to a `mut Option[T]` parameter. If the
   argument is a temporary such as `Some(write)`, bind it to a local
   `mut` variable first so the caller can observe the updated value.
+- If a handler can interrupt with unit, declare its type as
+  `Effect[E, ()]`. The shorthand `Effect[E]` means `Effect[E, never]`.
+  Keep the interrupt result compatible with the result of the `with` block.
+- If a chained method returns a read-only receiver, call the mutating
+  method on the original mutable binding or its writable field.
+
+## Removed
+
+- **Breaking:** Oracle rejects the built-in `Option.unwrap()` and
+  `Result.unwrap()` methods, including calls through transparent aliases.
+  See Upgrading for alternatives and the effects required by `!!`.
 
 ## Changed
 
@@ -196,6 +223,11 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   For example, with `--timeout 60` and `EXPECT_TIMEOUT_MS 5000`, a
   14-second compilation leaves the full five seconds for execution.
   Without the marker, the executable also uses `--timeout`.
+- Split native test builds use one LTO mode for compilation and linking.
+  Release defaults to full LTO with GCC and ThinLTO with Clang.
+  Use `NOVA_MULTI_TU_LTO=full` to keep full LTO for split release tests,
+  or set it to `none` to disable LTO. Split Dev builds disable LTO.
+  [Native build options](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/compiler-codegen/src/test_runner.rs#L421-L447)
 
 - **Breaking:** Named attribute arguments and pointee access require
   the explicit spellings in Upgrading.
@@ -221,22 +253,62 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   declared primitive types. Float `Compare` uses IEEE total ordering,
   including signed zeros and NaNs. Arithmetic `Equal` retains IEEE
   equality and equal signed zeros hash alike. Float min and max have
-  deterministic NaN and signed-zero behavior. See [D438](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d438)
-  and [D239](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d239).
+  deterministic NaN and signed-zero behavior. See [D438](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/02-types.md#current-d438)
+  and [D239](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/02-types.md#current-d239).
 - Bit-preserving float operations retain NaN payload and quiet/signaling
   bits, with sign changes where required by the operation.
   `normalize_nan()` on `f32` and `f64` returns the canonical positive
   quiet NaN and preserves every non-NaN bit pattern, including negative
-  zero. See [D498](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d498).
+  zero. See [D498](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/02-types.md#current-d498).
 - Finalizing a `StringBuilder` can compact its backing storage. On
   Windows, native process groups assign a child to its group before
-  execution. See [D179](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/08-runtime.md#current-d179) and [D492](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d492).
+  execution. See [D179](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/08-runtime.md#current-d179) and [D492](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/04-effects.md#current-d492).
 
 ## Fixed
 
+- If `meta` has type `fn() -> int` and `take` expects an `int`, Oracle now
+  rejects `take(meta)` with `E7301`. Use `take(meta())` to pass the
+  result. To pass the function itself, declare the parameter as
+  `fn() -> int`.
+  [Function argument examples](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec_tests/conformance/neg/neg_2659_fn_into_scalar_param.nv)
+- A unit interrupt now restores the enclosing handler when control
+  leaves a nested `with` block. Oracle also checks the interrupt result
+  when the ordinary path returns unit.
+  [Nested handler example](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec_tests/conformance/standalone/d87_interrupt_unit_restore.nv)
+- Chained calls on mutable values and their fields update the original
+  storage. Oracle evaluates the receiver before the method arguments
+  and rejects writes through fields of a read-only result.
+  [Evaluation order example](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec_tests/conformance/standalone/d488_value_fluent_order.nv)
+- A local binding introduced by a pattern takes precedence over an
+  imported module of the same name. Member calls resolve on the local
+  value, including inside nested matches.
+  [Name resolution example](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec_tests/conformance/standalone/d289_match_binding_shadows_module.nv)
+- The lint for redundant `consume` bindings in match arms now suggests
+  binding directly in the pattern only when ownership transfers
+  immediately. This preserves cleanup on early exits.
+- Test timeout reports in `--results-file` include separate
+  `compile_ms` and `run_ms` values so you can identify the phase
+  that used the time budget.
+- On Windows, the event-loop driver can use a high-resolution poll
+  timer when available. The loop still checks deadlines before it
+  runs callbacks. Failed native process launches close their initialized
+  loop handles.
+  [Windows poll timer](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/compiler-codegen/nova_rt/driver_win_timer.h)
+  [Process launch regression](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec_tests/conformance/standalone/process_spawn_fail_handle_leaves_loop.nv)
+- Fiber error messages retain their byte length when forwarded, including
+  embedded NUL bytes in Nova strings.
+  [Fiber error storage](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/compiler-codegen/nova_rt/fibers.h#L3183-L3203)
+- Strict-effect checks use the selected declaration for same-named
+  functions. The language server shows source effect names in diagnostics,
+  hover, method completion and signature help. Type inlays use `[]T`
+  for standard vectors and preserve user-defined `Vec` spellings.
+  [CLI regression](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/nova-cli/tests/strict_callee.rs)
+  [LSP diagnostics and hover](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/nova-lsp/tests/diagnostic_pipeline.rs)
+  [LSP type inlays](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/nova-lsp/src/inlay_hints.rs)
+
 - `RetryPolicy.execute` panics before calling the body if the
   attempt limit is nonpositive. Exhausting a positive limit still
-  propagates the last typed failure. See the transparent failure forwarding rule in [D325](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d325).
+  propagates the last typed failure. See the transparent failure forwarding rule in [D325](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/04-effects.md#current-d325).
 - The native event-loop driver releases its acknowledgement mutex
   before parking a fiber and keeps cancellation synchronized with
   acknowledgement. Worker-slot cancellation keeps ownership until
@@ -275,29 +347,52 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
 
 ## Added
 
+- Set `NOVA_DEBUG_RUN_DUMP=1` to inspect a failed runtime expectation
+  in `nova test`. The runner prints the attempt number, process status,
+  elapsed time and captured standard error for that run.
+  [Test runner](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/compiler-codegen/src/test_runner.rs#L2708-L2725)
+- Put `// TEST_STRICT_EFFECTS` on its own line in the first 30 lines of
+  a test entry file to enable strict effects for that compilation.
+  [Test marker](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/compiler-codegen/src/test_runner.rs#L173-L180)
+- `std.time.duration` exports `real_time()` for explicit `Time`
+  handlers. `TypeShape.is_integer()` recognizes signed and unsigned
+  integer shapes.
+  [Clock handler](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/std/src/time/duration/time_effect.nv#L136-L139)
+  [Numeric reflection](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/std/src/reflect.nv#L61-L100)
+
 - String iterators support `join(separator)` in one pass without an
   intermediate collection. Import `std.collections.vec_iter` for
   `items.iter().join(", ")` or `std.collections.vec_lazy` for
   `items.lazy().map(fn(n int) -> str => "${n}").join("/")`. The operation consumes the
   remaining elements in order and returns an empty string for empty input.
 
+- `key in collection` and `key !in collection` evaluate the key first,
+  then the collection, once each, and invoke its `contains` method.
+  The method must return `bool` and its effects apply at the call. See
+  [D519](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/03-syntax.md#current-d519).
+- Captures of value-type `mut` parameters preserve the caller's storage
+  when its lifetime and stability can be proved. The checker rejects
+  captures of explicit references and unstable projections such as
+  elements in a buffer that can move. See
+  [D326](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/02-types.md#current-d326).
+
 - Typed attributes carry compile-time values. Record fields can declare
   defaults, and record families can project fields from another record
   at compile time. Doc comments can appear among attributes. See
-  [D520](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d520), [D521](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d521) and [D525](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d525).
+  [D520](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/03-syntax.md#current-d520), [D521](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/02-types.md#current-d521) and [D525](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/02-types.md#current-d525).
 - `css!` and `html!` produce separate prelude types. Along with
   `js!`, they preserve literal source text for `.source()` and leave
   validation and execution to the consumer.
 - Braced closures can follow positional arguments where the selected slot
   accepts a callable. Static packs specialize each position in argument
   order. Named function declarations expose compile-time names and
-  attributes. `require_unique` checks library-defined static keys
-  before native code generation, including duplicate route-style keys.
-  See [D527](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d527), [D528](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d528) and [D529](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d529).
+  attributes. `require_unique` checks static keys for duplicates before native code generation. Use
+  it with packs and with sum variants.
+  See [D527](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/03-syntax.md#current-d527), [D528](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/03-syntax.md#current-d528) and [D529](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/03-syntax.md#current-d529).
 - Function bodies can statically traverse record fields and sum
   variants, including typed reads of instance fields and variant payload
-  traversal. These operations apply visibility rules. See [D531](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d531)
-  and [D532](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/02-types.md#current-d532).
+  traversal. These operations apply visibility rules. See [D531](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/02-types.md#current-d531)
+  and [D532](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/02-types.md#current-d532).
 - `Independent` is a compiler-proved structural bound. Scalars, immutable
   strings and unit qualify, as do tuples, fixed arrays and value records
   whose components qualify. The compiler checks aliases, newtypes and
@@ -315,36 +410,48 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   Closures, opaque wrappers, factory results and runtime-selected
   functions can still be called through their function types. Pass a
   visible named declaration when a static computation needs metadata.
-  [Function metadata rules](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/03-syntax.md#current-d528)
+  [Function metadata rules](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec/decisions/03-syntax.md#current-d528)
 - Static numeric type properties and the full Nova implementation of
   reflection and serialization are deferred. Runtime `T.reflect()`
   and the current derivation mechanism are available. For JSON sum
   payload fields, `rename` and `as_string` still do not alter the
   encoding. Use an explicit serializer if you need that wire format.
-  [Reflection and serialization scope](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md)
-- Named tuple defaults that call functions have known linking and
-  effect-checking defects. Evaluate the call at the construction site
-  and pass the field explicitly. [Default expression tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3115-L3116)
-- Some call paths can accept a function value where a non-function
-  argument is expected. Call the function explicitly to pass its result,
-  or declare a callable parameter. When checking strict effects, run
-  `nova --strict-effects check` directly on the source as well as running
-  its tests.
-  [Function argument tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L2699)
-  [Strict checking tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3108)
+  [Reflection and serialization scope](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/wip/oracle-0.1.20-status.ru.md)
+- A function called only from a named tuple field default can be
+  missing at link time. Strict effect checking can also miss an `Io`
+  requirement in a default. Using `[]int.new()` as a default passes
+  `nova check` but can fail during C compilation because Oracle omits
+  the `cap` argument. Evaluate the call before constructing the tuple
+  and pass the field value explicitly.
+  [Default expression tracking](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L3115-L3117)
+- The `E7301` check for function values passed to non-function
+  parameters has yet to be verified across all call forms.
+  [Function argument tracking](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L2699)
+- A passing test can miss a strict effect error. Run
+  `nova --strict-effects check` directly on the source as well.
+  [Strict checking tracking](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L3108)
 - A standalone `// EXPECT_TIMEOUT` selects the timeout test category,
   but an executable that reaches its deadline is still reported as a
   failure. `EXPECT_TIMEOUT_MS` keeps the fixture's existing category.
-  [Timeout verdict tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/dev/hunts/spec/2026-12-29-d89-timeout.md)
+  [Timeout verdict tracking](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/dev/hunts/spec/2026-12-29-d89-timeout.md)
+- For mutable protocol parameters, pass the function directly. Storing
+  it in a local variable can hide the required parameter mode.
+  For [numeric loop bindings](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L2843), keep the array element type
+  and check the range before narrowing it.
+- [Idle diagnostics](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L2631) can miss a join whose children remain
+  parked. A silent watchdog does not prove that the program is advancing.
+- The [NovaUI crash report](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L3093) remains unconfirmed. The
+  [ORM iterator report](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L2935) remains open, although the updated
+  ORM example passed native checks on Linux and Windows.
 - Previously documented runtime limitations still warrant care,
   including Linux timing flakes, manual registration with
   `NOVA_AUTOARM=0`, and historical scheduler or collector failures.
   Keep incremental collection at the Linux default.
-  [Prior limitations](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/dev/oracle-release-notes-v0.1.19.md#known-issues)
+  [Prior limitations](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/dev/oracle-release-notes-v0.1.19.md#known-issues)
 
 ## Artifacts
 
-| Planned target | Archive |
+| Target | Archive |
 |---|---|
 | Linux x86_64 | `nova-oracle-0.1.20-linux-x86_64.tar.gz` |
 | Windows x86_64 | `nova-oracle-0.1.20-windows-x86_64.zip` |
@@ -352,7 +459,14 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
 | macOS Intel x86_64 | `nova-oracle-0.1.20-macos-x86_64.tar.gz` |
 | Source with pinned submodules | `nova-oracle-0.1.20-src.tar.gz` |
 
-When the archives and `SHA256SUMS` are available, place them in one
-directory and run `sha256sum -c SHA256SUMS`.
+The Windows package version comes from the Oracle Cargo manifest.
+Packaging rejects a conflicting requested version or Git tag. Release
+verification compares shipped std and runtime sources with the tagged
+checkout for each target.
+[Windows version check](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/scripts/release/oracle-version.ps1)
+[Archive verification](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/scripts/release/check-oracle-packages.sh)
+
+Place the five archives and `SHA256SUMS` in one directory and run
+`sha256sum -c SHA256SUMS`.
 
 [Full changelog](https://github.com/nv-lang/nova/compare/oracle-v0.1.19...oracle-v0.1.20)
