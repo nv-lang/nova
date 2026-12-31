@@ -75,6 +75,7 @@ def structure_errors(body, tag):
 def violations(body, repo, tag):
     problems = structure_errors(body, tag)
     comparison = f"https://github.com/{repo}/compare/"
+    first_seed = tag == "carina-seed-v0.2.4.1"
     product = re.sub(r"v\d.*$", "", tag)
     previous_tag = re.compile(re.escape(product) + r"v\d+\.\d+\.\d+(?:-[\w.-]+)?")
     initial = tag in {"oracle-v0.1.0", "carina-v0.2.0"}
@@ -83,7 +84,9 @@ def violations(body, repo, tag):
         for label, url in LINK.findall(line):
             if label.casefold() != "full changelog":
                 continue
-            if initial:
+            if first_seed:
+                has_history |= url == f"{comparison}carina-v0.2.4...{tag}"
+            elif initial:
                 has_history |= url == f"https://github.com/{repo}/tree/{tag}"
             elif url.startswith(comparison):
                 previous, separator, current = url[len(comparison):].partition("...")
@@ -96,7 +99,9 @@ def violations(body, repo, tag):
         )
         for reference in REFERENCE.finditer(unlinked):
             problems.append(f"line {number}: link {reference[0]} to a public source")
-    if initial and not has_history:
+    if first_seed and not has_history:
+        problems.append(f"missing Full changelog link comparing carina-v0.2.4 to {tag}")
+    elif initial and not has_history:
         problems.append(f"missing Full changelog link to the initial tag {tag}")
     elif not has_history:
         problems.append(f"missing Full changelog link comparing the previous tag to {tag}")
@@ -121,6 +126,22 @@ def self_test():
     assert len(violations(f"[D442](spec.md)\n{compare}", repo, tag)) == 1
     assert violations(linked, repo, tag)
     assert violations(compare.replace("0.1.13", "0.1.14"), repo, tag)
+    seed = "carina-seed-v0.2.4.1"
+    seed_history = f"[Full changelog](https://github.com/{repo}/compare/carina-v0.2.4...{seed})"
+    assert not violations(seed_history, repo, seed)
+    assert violations(f"D442\n{seed_history}", repo, seed)
+    for bad_history in (
+        "",
+        seed_history.replace("Full changelog", "Build base"),
+        seed_history.replace("carina-v0.2.4...", "carina-v0.2.3..."),
+        seed_history.replace("carina-v0.2.4...", "carina-seed-v0.2.4..."),
+        seed_history.replace(f"carina-v0.2.4...{seed}", f"{seed}...carina-v0.2.4"),
+        seed_history.replace("nv-lang/nova", "other/nova"),
+        f"[Full changelog](https://github.com/{repo}/tree/{seed})",
+    ):
+        assert violations(bad_history, repo, seed), bad_history
+    assert violations(seed_history.replace(seed, "carina-seed-v0.2.4.2"),
+                      repo, "carina-seed-v0.2.4.2")
     sample = ("Alpha.\n## Upgrading\nMigrate.\n## Changed\n- **Breaking:** New rule.\n"
               "## Added\n- Feature.\n## Artifacts\n`sha256sum -c SHA256SUMS`")
     # Pin both sides of the cutoff independently of structure_errors.
@@ -130,6 +151,15 @@ def self_test():
         assert not structure_errors("Historical summary.", previous)
         assert structure_errors("Summary only.", current)
         assert not structure_errors(sample, current)
+        assert not violations(
+            f"{sample}\n[Full changelog](https://github.com/{repo}/compare/{previous}...{current})",
+            repo, current,
+        )
+        cross_product = "oracle-v0.1.19" if product == "carina" else "carina-v0.2.4"
+        assert violations(
+            f"{sample}\n[Full changelog](https://github.com/{repo}/compare/{cross_product}...{current})",
+            repo, current,
+        )
         for bad in (sample[6:], sample.replace("## Upgrading", "Migration"),
                     sample.replace("## Changed", "## Added"),
                     sample.replace("## Added", "## Removed"),
