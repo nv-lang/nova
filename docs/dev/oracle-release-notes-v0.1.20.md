@@ -324,14 +324,14 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   [Reflection and serialization scope](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md)
 - Named tuple defaults that call functions have known linking and
   effect-checking defects. Evaluate the call at the construction site
-  and pass the field explicitly. [Default expression tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3113)
+  and pass the field explicitly. [Default expression tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3115-L3116)
 - Some call paths can accept a function value where a non-function
   argument is expected. Call the function explicitly to pass its result,
   or declare a callable parameter. When checking strict effects, run
   `nova --strict-effects check` directly on the source as well as running
   its tests.
-  [Function argument tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L2698)
-  [Strict checking tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3106)
+  [Function argument tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L2699)
+  [Strict checking tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3108)
 - A standalone `// EXPECT_TIMEOUT` selects the timeout test category,
   but an executable that reaches its deadline is still reported as a
   failure. `EXPECT_TIMEOUT_MS` keeps the fixture's existing category.
