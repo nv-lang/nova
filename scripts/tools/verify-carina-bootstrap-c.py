@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the published Windows Carina B1 emits the pinned stage-A C bytes."""
+"""Verify the published Windows Carina seed emits the pinned fixed-point C bytes."""
 
 from __future__ import annotations
 
@@ -186,11 +186,11 @@ def verify(source: Path, asset: Path, work_dir: Path) -> None:
             raise VerificationError("RED: B1 emit stderr is not empty")
         validate_c_observation(result.stdout, baseline)
         (scratch_dir / "emitted.c").write_bytes(result.stdout)
-    print(f"PASS: Windows B1 emit exit=0; expected C: {baseline['expected_c_bytes']} bytes SHA-256 {baseline['expected_c_sha256']}; stderr empty")
-    print(f"PASS: source content {baseline['source_revision']}; input asset SHA-256 {asset_sha}; B1 SHA-256 {baseline['b1_exe_sha256']}")
+    print(f"PASS: Windows seed emit exit=0; expected C: {baseline['expected_c_bytes']} bytes SHA-256 {baseline['expected_c_sha256']}; stderr empty")
+    print(f"PASS: source content {baseline['source_revision']}; input asset SHA-256 {asset_sha}; seed executable SHA-256 {baseline['b1_exe_sha256']}")
     print("PROVENANCE: " + " ".join(baseline["provenance"].values()))
-    print("SCOPE: Windows Carina 0.2.1 C-level bootstrap proof; no native EXE/PDB/LIB equality or Linux claim")
-    print(f"verify-carina-bootstrap-c ok: pinned B1 emitted the managed C baseline ({baseline['expected_c_bytes']} bytes)")
+    print("SCOPE: Windows Carina seed C-level bootstrap proof; no native EXE/PDB/LIB equality or Linux claim")
+    print(f"verify-carina-bootstrap-c ok: pinned seed emitted the managed C baseline ({baseline['expected_c_bytes']} bytes)")
 
 
 def select_b1_through_door(source: Path, executable: Path) -> Path:

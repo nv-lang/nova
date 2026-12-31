@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "platform": "windows-x86_64",
-  "asset_name": "nova-carina-0.2.1-windows-x86_64.zip",
-  "asset_url": "https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/nova-carina-0.2.1-windows-x86_64.zip",
-  "asset_sha256": "7e8264fd7b72d4005ca9bde585a6a732d3e7d6c248b65fd5787cd4a766e69cdb",
-  "executable_member": "nova-carina-0.2.1-windows-x86_64/novac.exe",
-  "b1_exe_sha256": "824bf597f8f073c68961df8b824ef5d4e72c4b463c47b727a4e121716f6996f4",
-  "source_revision": "3729abcce42ec2d94efc898ec6eafe91ff6210d5",
+  "asset_name": "carina-4eb1e1bcc-windows-x86_64-b2.zip",
+  "asset_url": "https://github.com/nv-lang/nova/releases/download/carina-seed-v0.2.4.1/carina-4eb1e1bcc-windows-x86_64-b2.zip",
+  "asset_sha256": "9a01b74ba92ce26ec1a15145520f910e6180cb3344e42eda11961e141b8ceaaa",
+  "executable_member": "novac.exe",
+  "b1_exe_sha256": "3f46d6ed218fa03898034f2b4b28b2770760b3de9affef60938b197e55bb17fd",
+  "source_revision": "4eb1e1bcc40d76ddd2937cd7146360de795f4993",
   "source_paths": [
     "novac/src",
     "std/src",
@@ -16,13 +16,11 @@
   "nested_novac_manifest": "novac/nova.toml",
   "self_path": "novac/src",
   "std_path": "std/src",
-  "expected_c_bytes": 13250302,
-  "expected_c_sha256": "25c5404f1e8e175652f19c9ca6cb03d29de82cee70a7cd9f4258c6724115c8a0",
+  "expected_c_bytes": 16163082,
+  "expected_c_sha256": "9466b58b608b8679e15d7b4b729f9839dfb66c9598007e504f7607ca2e73e0e2",
   "provenance": {
-    "stage_a": "Published Oracle 0.1.0 built the initial Carina A; Oracle is not executed by this verifier.",
-    "b1": "Stage A emitted B1.c; Clang built the published B1 executable from that C.",
-    "gc_headers": "Oracle 0.1.0 GC headers.",
-    "runtime_libraries": "Saved run2 libraries/source3729."
+    "seed": "Published Windows Carina B2 from carina-seed-v0.2.4.1.",
+    "fixed_point": "Windows final archive replay produced identical C1, C2 and C3."
   },
-  "update_reason": "Initial managed baseline from independent post-release Windows B1.c/B2raw.c equality; any future digest/source/asset change requires an explicit reviewed edit and a recorded reason here."
+  "update_reason": "Re-pin to the published Windows seed using the final archive fixed-point evidence recorded in the Oracle 0.1.20 status report and Windows C1 acceptance receipt."
 }

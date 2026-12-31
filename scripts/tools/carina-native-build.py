@@ -48,8 +48,8 @@ import urllib.request
 import zipfile
 
 # --- Seed pins: mirror nova-driver/src/carina_build.rs exactly. ---
-SEED_SOURCE = "3729abcce42ec2d94efc898ec6eafe91ff6210d5"
-SEED_EXE_SHA256 = "824bf597f8f073c68961df8b824ef5d4e72c4b463c47b727a4e121716f6996f4"
+SEED_SOURCE = "4eb1e1bcc40d76ddd2937cd7146360de795f4993"
+SEED_EXE_SHA256 = "3f46d6ed218fa03898034f2b4b28b2770760b3de9affef60938b197e55bb17fd"
 SEED_DESCRIPTOR = "docs/dev/carina-seeds/windows-x86_64.json"
 
 # nova_rt translation units of the pre-218 loose-sources path
@@ -306,8 +306,8 @@ def cmd_fetch_seed(args) -> None:
         cwd=repo,
         what="verify-seed",
     )
-    unpacked = cache / "unpacked"
-    exe = unpacked / pathlib.PurePosixPath(meta["asset_name"].removesuffix(".zip")) / "novac.exe"  # novac-bin: not a selection -- the seed archive's inner layout is the release's contract
+    unpacked = cache / "unpacked" / meta["asset_name"].removesuffix(".zip")
+    exe = unpacked / "novac.exe"  # novac-bin: not a selection -- the seed archive's inner layout is the release's contract
     if not exe.is_file():
         if unpacked.exists():
             shutil.rmtree(unpacked)
@@ -562,7 +562,7 @@ def link_c_exe(repo: pathlib.Path, cache: pathlib.Path, c_file: pathlib.Path,
         # Mode::Dev flags (native_build.rs build_command).
         "-O0",
         "-g",
-        "-Wno-everything",
+        "-Werror",
         "-ffunction-sections",
         "-fdata-sections",
         # Plan 198 belt-and-suspenders stack reserve (16 MiB).

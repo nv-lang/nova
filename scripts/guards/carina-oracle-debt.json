@@ -40,14 +40,6 @@
     "due": "Retain historical provenance; before claiming Linux Carina gate Oracle-free, replace any stage-A execution by the separately proven Carina B/C path."
   },
   {
-    "path": "docs/dev/carina-seeds/windows-x86_64.json",
-    "pattern": "oracle-provenance",
-    "count": 1,
-    "lines_sha256": "2e6d43cbbc190ea13773673d553ebb1b0a9dc4206417363b371ab46dba97d68b",
-    "reason": "Published Oracle A/GC provenance or declared temporary Linux stage-A caveat; preserve the factual release record, not a behavior judge.",
-    "due": "Retain historical provenance; before claiming Linux Carina gate Oracle-free, replace any stage-A execution by the separately proven Carina B/C path."
-  },
-  {
     "path": "docs/dev/novac-bootstrap.md",
     "pattern": "oracle-stage-a",
     "count": 3,

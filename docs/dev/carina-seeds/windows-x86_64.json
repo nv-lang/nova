@@ -1,9 +1,9 @@
 {
-  "asset_name": "nova-carina-0.2.1-windows-x86_64.zip",
-  "asset_url": "https://github.com/nv-lang/nova/releases/download/carina-v0.2.1/nova-carina-0.2.1-windows-x86_64.zip",
-  "sha256": "7e8264fd7b72d4005ca9bde585a6a732d3e7d6c248b65fd5787cd4a766e69cdb",
+  "asset_name": "carina-4eb1e1bcc-windows-x86_64-b2.zip",
+  "asset_url": "https://github.com/nv-lang/nova/releases/download/carina-seed-v0.2.4.1/carina-4eb1e1bcc-windows-x86_64-b2.zip",
+  "sha256": "9a01b74ba92ce26ec1a15145520f910e6180cb3344e42eda11961e141b8ceaaa",
   "platform": "windows-x86_64",
-  "source_revision": "3729abcce42ec2d94efc898ec6eafe91ff6210d5",
-  "compiler_provenance": "carina:3729abcce42ec2d94efc898ec6eafe91ff6210d5; A built by published Oracle 0.1.0",
+  "source_revision": "4eb1e1bcc40d76ddd2937cd7146360de795f4993",
+  "compiler_provenance": "carina:60f15fba1c724fd7b00cb654f3ac9883ea3ebe00; Windows x86-64 Clang O0 fixed-point B2",
   "stage": "carina-b"
 }

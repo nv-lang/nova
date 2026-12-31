@@ -3,15 +3,14 @@
 
 These platform-specific JSON descriptors are metadata only and match the
 caller-supplied schema for `scripts/tools/carina-gate.py verify-seed`. The
-Windows descriptor pins the Carina 0.2.1 alpha candidate archive and source
-revision `3729abcce42ec2d94efc898ec6eafe91ff6210d5`. Its ZIP SHA-256 is
-`7e8264fd7b72d4005ca9bde585a6a732d3e7d6c248b65fd5787cd4a766e69cdb`; the
-archive contains `novac.exe` (3,663,360 bytes, SHA-256
-`824bf597f8f073c68961df8b824ef5d4e72c4b463c47b727a4e121716f6996f4`). This
-B1 smoke artifact does not prove B/C fixed-point equality. Stage A was built by
-published Oracle 0.1.0. The release URL is reserved for the immutable asset to
-be published after the owner tags the accepted commit. The executable and
-private/local receipts are deliberately not stored here.
+Windows descriptor pins the `carina-seed-v0.2.4.1` archive and source
+revision `4eb1e1bcc40d76ddd2937cd7146360de795f4993`. The archive contains root-level
+`novac.exe`, `SOURCE-SHA`, `SHA256SUMS` and `PROVENANCE.json`. Its ZIP SHA-256
+is `9a01b74ba92ce26ec1a15145520f910e6180cb3344e42eda11961e141b8ceaaa`. The
+Windows acceptance replay from the final archive produced identical C1, C2
+and C3 and passed smoke. The managed Windows C verifier pins the observed
+size and digest. The executable and local receipts are stored outside this
+directory.
 
 The Linux descriptor pins only the published Oracle 0.1.0 Linux archive as a
 temporary stage A. GitHub's release API reports the pinned SHA-256. The archive
