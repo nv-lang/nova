@@ -8,7 +8,8 @@
 
 ## Запуск
 
-Нужны чистая ветка от тега выпуска, Python 3, Git, Clang,
+Хост написан на Nova. Нужны чистая ветка от тега выпуска, Git, Clang,
+Python 3 для существующих проверок репозитория,
 `nova-heavy-slot`, Алула (проверена версия 0.39.0, формат 0.38) и
 Nova Oracle со стандартной библиотекой и рантаймом того же выпуска.
 Выполняйте команды из корня Nova. Укажите пути к двум исполняемым файлам
@@ -17,10 +18,13 @@ Nova Oracle со стандартной библиотекой и рантайм
 
 ```sh
 tool=scripts/tools/spec_refresh
+host="$SCRATCH/spec-refresh"
+export NOVA_MULTI_TU=1 NOVA_JOBS=2 NOVA_MULTI_TU_JOBS=2 NOVA_MAXPROCS=2 RAYON_NUM_THREADS=2
 out="$SCRATCH/spec-020"
 export NOVA_STD_PATH="$PWD/std" NOVA_CG_INCLUDE="$PWD/compiler-codegen"
 export NOVA_RT_DIR="$PWD/compiler-codegen/nova_rt"
-python3 -B "$tool/run.py" --alula "$ALULA" --out "$out" start \
+nova-heavy-slot --targeted "$NOVA" build "$tool/host.nv" --toolchain clang -o "$host"
+"$host" --alula "$ALULA" --out "$out" start \
   --base oracle-v0.1.19 --version 0.1.20 --nova "$NOVA" \
   --sha256 4512ee51a95898ec06583aac149b4bb491d8a0d726fec785b91af735a7e613cf
 ```
@@ -59,9 +63,9 @@ python3 -B "$tool/run.py" --alula "$ALULA" --out "$out" start \
    принимающий. Нулевой код команды запуска означает ожидание вычитки.
 
 ```sh
-python3 -B "$tool/run.py" --alula "$ALULA" --out "$out" review NormReview passed \
+"$host" --alula "$ALULA" --out "$out" review NormReview passed \
   --by "$NORM_REVIEWER" --notes "$SCRATCH/norm.md"
-python3 -B "$tool/run.py" --alula "$ALULA" --out "$out" review EvidenceReview passed \
+"$host" --alula "$ALULA" --out "$out" review EvidenceReview passed \
   --by "$PROOF_REVIEWER" --notes "$SCRATCH/proof.md"
 ```
 
@@ -71,5 +75,5 @@ python3 -B "$tool/run.py" --alula "$ALULA" --out "$out" review EvidenceReview pa
 прогона. Для самопроверки переходов выполните следующую команду.
 
 ```sh
-python3 -B "$tool/test_machine.py" --alula "$ALULA" --scratch "$SCRATCH"
+"$host" --alula "$ALULA" --out "$SCRATCH/spec-transition-test" test
 ```

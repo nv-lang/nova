@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module spec_refresh.host
+
+import std.os.{Os, Proc, args, exit_process, Command}
+import std.fs.{Fs, read_text, write_atomic, create_dir}
+import std.encoding.json.{Json, JsonObject, JsonValue}
+import std.runtime.string_builder.{StringBuilder}
+import std.crypto.sha256.{Sha256}
+
+const MACHINE = "scripts/tools/spec_refresh/refresh.alula.md"
+
+fn load(path str) Fs -> str => read_text(path.to_path()) ?? panic("cannot read ${path}")
+
+fn save(path str, body str) Fs {
+    write_atomic(path.to_path(), body.bytes()) ?? panic("cannot write ${path}")
+}
+
+fn parse_json(body str) -> JsonValue => Json.parse(body) ?? panic("invalid JSON")
+
+fn field(doc JsonValue, key str) -> JsonValue {
+    ro obj = doc.object() ?? panic("expected object")
+    obj.get(key) ?? panic("missing key ${key}")
+}
+
+fn text(doc JsonValue, key str) -> str => field(doc, key).str() ?? panic(key)
+
+fn execute(program str, argv []str, log str) Proc Fs -> (int, str) {
+    ro result = Command.new(program).args(argv).output() ?? panic("cannot run ${program}")
+    ro stdout = result.stdout.to_str() ?? panic("invalid stdout")
+    ro stderr = result.stderr.to_str() ?? panic("invalid stderr")
+    if log != "" { save(log, stdout.concat(stderr)) }
+    (result.status.code, stdout.trim_ascii())
+}
+
+fn capture(program str, argv []str) Proc Fs -> str {
+    ro pair = execute(program, argv, "")
+    if pair.0 != 0 { panic("command failed ${program}") }
+    pair.1
+}
+
+fn obj(doc JsonValue) -> JsonObject => doc.object() ?? panic("expected object")
+fn items(doc JsonValue) -> []JsonValue => doc.array() ?? panic("expected array")
+fn word(value str) -> JsonValue => JsonValue.str(value)
+fn digest(path str) Fs -> str => Sha256.hash_str(load(path).bytes())
+fn option(argv []str, key str) -> str {
+    for i in 1..argv.len() {
+        if argv[i] == key && i + 1 < argv.len() { return argv[i + 1] }
+    }
+    ""
+}
+
+type Session { dir str, cli str, commit str }
+
+fn initial(s Session) Fs -> JsonValue {
+    mut record = JsonObject.new()
+    record.insert("commit", word(s.commit))
+    record.insert("machine", word(digest(MACHINE)))
+    record.insert("history", JsonValue.array([]JsonValue.new()))
+    record.insert("snapshot", parse_json("{\"state\":\"Release\",\"started\":false,\"input\":null,\"data\":null}"))
+    JsonValue.object(record)
+}
+
+fn phase(record JsonValue) -> str => text(field(record, "snapshot"), "state")
+
+fn step(s Session, record JsonValue, signal str) Proc Fs Io -> JsonValue {
+    ro before = "${s.dir}/before.json"
+    ro event_file = "${s.dir}/event.json"
+    ro snap = field(record, "snapshot")
+    mut event = JsonObject.new()
+    event.insert("kind", word("input"))
+    event.insert("name", word(signal))
+    save(before, snap.to_str())
+    save(event_file, JsonValue.object(event).to_str())
+    ro change = parse_json(capture(s.cli, ["inspect", MACHINE, before, event_file, "--json"]))
+    if text(change, "machine") != "NovaSpecRefresh" || field(change, "before").to_str() != snap.to_str() {
+        panic("Alula snapshot mismatch")
+    }
+    mut count = 0
+    for row in items(field(change, "matched_rows")) {
+        ro key = row.str() ?? panic("expected row name")
+        if !key.starts_with("end:") { count += 1 }
+    }
+    if signal != "start" && count != 1 { panic("expected one Alula transition") }
+    mut entry = JsonObject.new()
+    entry.insert("event", JsonValue.object(event))
+    entry.insert("result", change)
+    mut history = items(field(record, "history"))
+    history.push(JsonValue.object(entry))
+    mut updated = obj(record)
+    updated.insert("history", JsonValue.array(history))
+    updated.insert("snapshot", field(change, "after"))
+    ro next = JsonValue.object(updated)
+    save("${s.dir}/run.json", next.to_str_pretty())
+    println("${signal} -> ${phase(next)}")
+    next
+}
+
+fn clean(s Session) Proc Fs -> bool {
+    capture("git", ["rev-parse", "HEAD"]) == s.commit &&
+        capture("git", ["status", "--porcelain"]) == ""
+}
+
+fn guards() -> []str => ["spec-current.py", "spec-pair-dnums.py", "spec-code-home.py",
+    "spec-retired-names.sh", "doc-language-pairs.sh", "doc-conventions.sh", "no-escaping-links.py"]
+
+fn verify_guards(s Session, release str) Proc Fs Io -> bool {
+    for name in guards() {
+        println(name)
+        ro path = "scripts/guards/check-${name}"
+        ro py = name.ends_with(".py")
+        ro tool = if py { "python3" } else { "bash" }
+        mut params = []str.new()
+        if py { params.push("-B") }
+        params.push(path)
+        if name == "spec-current.py" {
+            params.push("--base")
+            params.push(release)
+        } else {
+            params.push(".")
+            if name == "doc-conventions.sh" { params.push(release) }
+        }
+        if execute(tool, params, "${s.dir}/${name}.log").0 != 0 { return false }
+    }
+    clean(s)
+}
+
+fn proof(s Session) Fs -> JsonValue {
+    mut result = JsonObject.new()
+    for path in ["decisions.diff", "chapters.diff", "text/report.json", "live/report.json", "text.log", "examples.log"] {
+        result.insert(path, word(digest("${s.dir}/${path}")))
+    }
+    for name in guards() {
+        result.insert("${name}.log", word(digest("${s.dir}/${name}.log")))
+    }
+    ro report = parse_json(load("${s.dir}/live/report.json"))
+    for (path, trial) in obj(field(report, "cases")) {
+        ro log = text(trial, "log")
+        ro content = load("${s.dir}/live/${log}")
+        if content == "" { panic("missing evidence for ${path}") }
+        result.insert("live/${log}", word(Sha256.hash_str(content.bytes())))
+    }
+    JsonValue.object(result)
+}
+
+fn checklist(s Session, report JsonValue) Fs -> bool {
+    ro chapters = obj(field(report, "chapters"))
+    ro gaps = obj(field(report, "headings_without_direct_example"))
+    consume list = StringBuilder.new()
+    list.append("# Сверка глав Nova\n\n${s.commit}\n\n")
+    list.append("Сверьте поправки в decisions.diff, обзор и внешние ссылки. Для каждого ограничения проверьте исходную пробу и контроль.\n")
+    for name in ["syntax", "types", "functions", "ownership", "protocols", "contracts", "modules", "conversions", "effects", "concurrency", "runtime"] {
+        if !chapters.contains(name) { list.into_str(); return false }
+    }
+    for (name, pair) in chapters {
+        list.append("\n## ${name}\n")
+        for lang in ["ru", "en"] {
+            if items(field(pair, lang)).len() == 0 { list.into_str(); return false }
+            ro suffix = if lang == "ru" { ".ru.md" } else { ".md" }
+            ro path = "spec/${name}${suffix}"
+            list.append("- [ ] ${path}\n")
+            mut line_no = 0
+            for line in load(path).lines() {
+                line_no += 1
+                if line.contains("Ограничение Nova Oracle") || line.contains("Nova Oracle limitation") {
+                    list.append("  - [ ] ${path}:${line_no} ${line}\n")
+                }
+            }
+            if gaps.contains(path) {
+                for title in items(field(field(report, "headings_without_direct_example"), path)) {
+                    list.append("  - [ ] Проверить пример для раздела ${title.to_str()}\n")
+                }
+            }
+        }
+    }
+    save("${s.dir}/review.md", list.into_str())
+    true
+}
+
+fn check_cases(report JsonValue, expected JsonValue) -> bool {
+    ro cases = obj(field(report, "cases"))
+    if cases.len() != obj(expected).len() || cases.is_empty() { return false }
+    for (path, trial) in cases {
+        if !obj(expected).contains(path) || text(trial, "sha256") != text(field(expected, path), "sha256") {
+            return false
+        }
+        if text(trial, "status") != "pass" || field(trial, "exit").int() != Some(0) { return false }
+    }
+    true
+}
+
+fn audit(s Session, argv []str, live bool) Proc Fs -> bool {
+    ro previous = option(argv, "--previous")
+    ro stage = if live { "live" } else { "text" }
+    ro tool = if live { "nova-heavy-slot" } else { "python3" }
+    ro log = if live { "examples.log" } else { "text.log" }
+    mut params = []str.new()
+    if live {
+        params.push("--targeted")
+        params.push("python3")
+    }
+    params.push("-B")
+    params.push("scripts/tools/spec-recheck.py")
+    params.push("--out")
+    params.push("${s.dir}/${stage}")
+    if live {
+        params.push("--nova")
+        params.push(option(argv, "--nova"))
+    }
+    if previous != "" {
+        params.push("--previous")
+        params.push(previous)
+    }
+    if execute(tool, params, "${s.dir}/${log}").0 != 0 { return false }
+    ro report = parse_json(load("${s.dir}/${stage}/report.json"))
+    if text(report, "commit") != s.commit || field(report, "dirty").bool() != Some(false) { return false }
+    if !obj(field(report, "finding_mentions_without_named_case")).is_empty() { return false }
+    if !live { return checklist(s, report) && !obj(field(report, "cases")).is_empty() }
+    ro oracle = field(report, "oracle")
+    ro version = option(argv, "--version")
+    ro initial_report = parse_json(load("${s.dir}/text/report.json"))
+    text(oracle, "version") == "nova ${version}" && text(oracle, "sha256") == option(argv, "--sha256") &&
+        check_cases(report, field(initial_report, "cases"))
+}
+
+fn release_info(s Session, argv []str, mut record JsonObject) Proc Fs -> bool {
+    ro version = option(argv, "--version")
+    ro nova = option(argv, "--nova")
+    ro base = option(argv, "--base")
+    ro hash = option(argv, "--sha256")
+    if version == "" || nova == "" || base == "" || hash.byte_len() != 64 { return false }
+    ro release = capture("git", ["rev-parse", "--verify", "oracle-v${version}^{commit}"])
+    ro prev = capture("git", ["rev-parse", "--verify", "--end-of-options", "${base}^{commit}"])
+    if prev == release || execute("git", ["merge-base", "--is-ancestor", release, "HEAD"], "").0 != 0 { return false }
+    if !capture("sha256sum", ["--", nova]).starts_with("${hash}  ") { return false }
+    if capture(nova, ["--version"]) != "nova ${version}" { return false }
+    record.insert("release", word(release))
+    record.insert("base", word(prev))
+    mut oracle = JsonObject.new()
+    oracle.insert("version", word("nova ${version}"))
+    oracle.insert("sha256", word(hash))
+    record.insert("oracle", JsonValue.object(oracle))
+    execute("git", ["diff", prev, "HEAD", "--", "spec/decisions"], "${s.dir}/decisions.diff").0 == 0 &&
+        execute("git", ["diff", prev, "HEAD", "--", ":(glob)spec/*.md"], "${s.dir}/chapters.diff").0 == 0
+}
+
+fn start_run(s Session, argv []str) Proc Fs Io -> bool {
+    match create_dir(s.dir.to_path()) {
+        Err(_) => { println("Provide a new output directory"); return false }
+        Ok(_) => ()
+    }
+    mut record = step(s, initial(s), "start")
+    for round in 0..4 {
+        ro name = phase(record)
+        println("Running ${name}")
+        mut updated = obj(record)
+        mut ok = clean(s)
+        if ok {
+            match name {
+                "Release" => { ok = release_info(s, argv, updated) }
+                "Text" => { ok = audit(s, argv, false) }
+                "Examples" => {
+                    ok = audit(s, argv, true)
+                    if ok {
+                        ro report = parse_json(load("${s.dir}/live/report.json"))
+                        updated.insert("cases", JsonValue.int(obj(field(report, "cases")).len()))
+                    }
+                }
+                "Guards" => {
+                    ok = verify_guards(s, text(record, "release"))
+                    if ok { updated.insert("proof", proof(s)) }
+                }
+                _ => panic("unexpected state")
+            }
+        }
+        if !ok {
+            updated.insert("error", word("Check failed at ${name}"))
+            step(s, JsonValue.object(updated), "failed")
+            return false
+        }
+        record = step(s, JsonValue.object(updated), "passed")
+    }
+    println("Review pending: ${s.dir}/review.md")
+    phase(record) == "NormReview"
+}
+
+fn review(s Session, argv []str) Proc Fs Io -> bool {
+    ro record = parse_json(load("${s.dir}/run.json"))
+    ro stage = argv[6]
+    ro decision = argv[7]
+    ro author = option(argv, "--by").trim_ascii()
+    ro notes = load(option(argv, "--notes")).trim_ascii()
+    if stage != "NormReview" && stage != "EvidenceReview" { return false }
+    if stage != phase(record) || text(record, "machine") != digest(MACHINE) { return false }
+    if author == "" || !notes.contains(text(record, "commit")) { return false }
+    if decision == "passed" {
+        if s.commit != text(record, "commit") || !clean(s) { return false }
+        if field(record, "proof").to_str() != proof(s).to_str() { return false }
+        if stage == "EvidenceReview" {
+            ro prior = field(record, "NormReview")
+            if text(prior, "by").to_ascii_lower() == author.to_ascii_lower() || text(prior, "notes") == notes {
+                return false
+            }
+        }
+    } else if decision != "stop" && decision != "failed" { return false }
+    mut result = JsonObject.new()
+    result.insert("by", word(author))
+    result.insert("notes", word(notes))
+    mut updated = obj(record)
+    updated.insert(stage, JsonValue.object(result))
+    step(s, JsonValue.object(updated), decision)
+    true
+}
+
+fn test_machine(s Session) Proc Fs Io -> bool {
+    create_dir(s.dir.to_path()) ?? panic("use a new scratch directory")
+    mut record = step(s, initial(s), "start")
+    for state in ["Release", "Text", "Examples", "Guards", "NormReview", "EvidenceReview"] {
+        if phase(record) != state { return false }
+        if phase(step(s, parse_json(record.to_str()), "failed")) != "Repair" { return false }
+        if phase(step(s, parse_json(record.to_str()), "stop")) != "Stopped" { return false }
+        record = step(s, record, "passed")
+    }
+    phase(record) == "Accepted"
+}
+
+fn main() Os Proc Fs Io {
+    ro argv = args()
+    if argv.len() < 6 || argv[1] != "--alula" || argv[3] != "--out" {
+        println("Usage: spec-refresh --alula CLI --out DIR start|review|test")
+        exit_process(2)
+        return
+    }
+    ro session = Session { dir: argv[4], cli: argv[2], commit: capture("git", ["rev-parse", "HEAD"]) }
+    ro ok = match argv[5] {
+        "start" => start_run(session, argv)
+        "review" => argv.len() >= 12 && review(session, argv)
+        "test" => test_machine(session)
+        _ => false
+    }
+    if !ok {
+        println("Refused. Check the stage, input, working tree and evidence.")
+        exit_process(1)
+    }
+}
