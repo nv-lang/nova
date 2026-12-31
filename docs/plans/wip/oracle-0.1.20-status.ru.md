@@ -1902,3 +1902,9 @@ E_HANDLER_EFFECT_MISMATCH на попытке установить Fail[Problem]
 #### Технический тег сборочной Карины
 
 По поручению владельца поставлен [carina-seed-v0.2.4.1](https://github.com/nv-lang/nova/tree/carina-seed-v0.2.4.1). GitHub подтвердил исходный коммит 4eb1e1bcc40d76ddd2937cd7146360de795f4993. SHA256 повторно проверенных архивов Linux и Windows записаны в аннотации тега. Интегратор Карины уведомлён. Публикация архивов ожидает приёмки проверки ссылок в main. Пины без изменений.
+
+#### Повтор на 5d7aee297 и синхронизация main
+
+По поручению владельца проверка ссылок №2887 принята в 2367136ac. На GitHub в main внесена только правка scripts/guards/check-release-note-links.py. GitVerse и SourceCraft получили также 787 ранее отсутствовавших коммитов без переписывания истории. Все три main проверены через git ls-remote на f5c75857b1672a69fd0f9420574bdbc13e58f087. Самотест и проект заметок первого технического seed прошли. Публикация архивов и смена пинов остаются отдельными этапами.
+
+В [nova-gate](https://github.com/nv-lang/nova/actions/runs/52849485481) прошли семь заданий, включая rest, conformance и mega. У novac-gate истекли 55 минут. Старый seed дал 444 предупреждения в каждом из двух журналов первого этапа, сравнение компиляторов превысило 1800 с. В [preview](https://github.com/nv-lang/nova/actions/runs/52849485428) повторно запрошена сборка macOS ARM64, которую не взял исполнитель. В [TSan](https://github.com/nv-lang/nova/actions/jobs/163603217813) разбираются сообщения о driver_ack_mu и доступе к driver_ack_wait в oncecell_waiter_cancelled. Выпуск остаётся заблокирован.
