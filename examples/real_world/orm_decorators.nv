@@ -22,6 +22,7 @@ module real_world.orm_decorators
 
 import std.data.sql.{Sql, Db, DbRow, DbError}
 import std.collections.vec_seq.{filter}
+import std.unicode
 
 // ──────────────────────────────────────────────────────────────────────────
 // 1. Soft-delete decorator
@@ -38,7 +39,8 @@ import std.collections.vec_seq.{filter}
 // - `query` — добавляет `AND deleted_at IS NULL` ко всем SELECT'ам
 //   через `Sql.with_filter` (см. stdlib_sql.nv).
 // - `exec` — DELETE превращается в UPDATE deleted_at = NOW().
-//   UPDATE/INSERT проходят как есть.
+//   UPDATE/INSERT проходят как есть. Неподдержанные шаблоны DELETE
+//   отклоняются до вызова внутреннего обработчика.
 //
 // Транзакций здесь НЕТ, и это не упущение примера: операция
 // `in_transaction` была УДАЛЕНА из эффекта `Db` (решение владельца,
@@ -46,7 +48,7 @@ import std.collections.vec_seq.{filter}
 // полиморфизма через один слот vtable, чего слот не даёт. Замена —
 // `consume`-типизированный `Tx` с `@cleanup`, её проектирует план 268;
 // пока её нет, декоратор транзакции написать не на чем.
-export fn with_soft_delete(real Effect[Db]) -> Effect[Db] => effect Db {
+export fn with_soft_delete(real Effect[Db]) Fail[DbError] -> Effect[Db] => effect Db {
     query(q) -> []DbRow {
         // SELECT: добавляем фильтр. Простая реализация — `with_filter`
         // конкатенирует AND. Реальная stdlib-версия делала бы parsing,
@@ -54,25 +56,25 @@ export fn with_soft_delete(real Effect[Db]) -> Effect[Db] => effect Db {
         ro filtered = q.with_filter(sql`deleted_at IS NULL`)
         real.query(filtered)
     }
-    exec(q) -> int {
-        // DELETE → UPDATE deleted_at. Распознаём по template-префиксу.
-        if q.template.starts_with("DELETE FROM") {
-            // Простой rewrite: "DELETE FROM <t> WHERE ..."
-            //              → "UPDATE <t> SET deleted_at = NOW() WHERE ..."
-            // strip_prefix возвращает Option[str]; на None — Constraint-ошибка.
-            ro rest = match q.template.strip_prefix("DELETE FROM ") {
-                Some(r) => r
-                None    => throw DbError.Other("expected DELETE FROM prefix")
-            }
+    exec(q) -> int => real.exec(soft_delete_sql(q))
+}
+
+fn soft_delete_sql(q Sql) Fail[DbError] -> Sql {
+    // This example rewrites only the documented DELETE template.
+    match q.template.strip_prefix("DELETE FROM ") {
+        Some(rest) => {
             ro table_part = rest.until(" WHERE ")
             ro where_part = rest.after(" WHERE ")
-            ro rewritten Sql = {
-                template: "UPDATE ${table_part} SET deleted_at = NOW() WHERE ${where_part}",
-                args: q.args,
+            if table_part.trim_ascii() == "" || where_part.trim_ascii() == "" {
+                throw DbError.Other("expected DELETE FROM <table> WHERE <condition>")
             }
-            real.exec(rewritten)
-        } else {
-            real.exec(q)
+            { template: "UPDATE ${table_part} SET deleted_at = NOW() WHERE ${where_part}", args: q.args }
+        }
+        None => {
+            if q.template.trim_ascii().to_upper().starts_with("DELETE") {
+                throw DbError.Other("expected DELETE FROM prefix")
+            }
+            q
         }
     }
 }
@@ -153,7 +155,7 @@ export fn with_read_replica(primary Effect[Db], replica Effect[Db]) -> Effect[Db
 // - `with_read_replica` — на самом верху, маршрутизирует по типу
 //   операции **до** того, как остальные декораторы что-то делают
 //   с запросом.
-export fn build_db(primary Effect[Db], replica Effect[Db], current_user_id u64) -> Effect[Db] {
+export fn build_db(primary Effect[Db], replica Effect[Db], current_user_id u64) Fail[DbError] -> Effect[Db] {
     ro with_sd_primary = with_soft_delete(primary)
     ro with_sd_replica = with_soft_delete(replica)
     ro with_audited    = with_audit(with_sd_primary, current_user_id)
@@ -169,7 +171,7 @@ export fn build_db(primary Effect[Db], replica Effect[Db], current_user_id u64) 
 // был написан на снятом `let` (D184). Поэтому здесь настоящий `main` —
 // он гоняет ту же композицию декораторов поверх capturing-handler'а из
 // этого же файла, без внешней БД.
-fn main() Io -> () {
+fn main() Io Fail[DbError] -> () {
     mut primary_log []CapturedQuery = []
     mut replica_log []CapturedQuery = []
 
@@ -190,7 +192,7 @@ fn main() Io -> () {
 // Как это выглядит с настоящим драйвером (иллюстрация, не код файла):
 //
 // ```nova
-// fn main() Net Io -> () {
+// fn main() Net Io Fail[DbError] -> () {
 //     ro primary = postgres_handler("primary.db.local")
 //     ro replica = postgres_handler("replica.db.local")
 //
@@ -234,24 +236,72 @@ fn capturing_handler(mut log []CapturedQuery) -> Effect[Db] => effect Db {
 test "soft-delete: SELECT augmented with deleted_at IS NULL" {
     mut log []CapturedQuery = []
 
-    with Db = with_soft_delete(capturing_handler(log)) {
-        Db.query(sql`SELECT * FROM users WHERE id = ${I64(1)}`)
+    with Fail[DbError] = |_error| interrupt panic("Unexpected database error") {
+        with Db = with_soft_delete(capturing_handler(log)) {
+            Db.query(sql`SELECT * FROM users WHERE id = ${I64(1)}`)
+        }
     }
 
     assert(log.len() == 1)
     assert(log[0].template.contains("deleted_at IS NULL"))
 }
 
+test "soft-delete: malformed DELETE does not reach the inner handler" {
+    mut log []CapturedQuery = []
+    for template in ["DELETE FROM", "DELETE FROM users", " delete from users WHERE id = ?"] {
+        ro rejected = with Fail[DbError] = |error| interrupt (match error {
+            Other(_) => true
+            _ => false
+        }) {
+            with Db = with_soft_delete(capturing_handler(log)) {
+                Db.exec(Sql { template, args: [] })
+            }
+            false
+        }
+        assert(log.len() == 0)
+        assert(rejected)
+    }
+}
+
 test "soft-delete: DELETE rewritten as UPDATE deleted_at" {
     mut log []CapturedQuery = []
 
-    with Db = with_soft_delete(capturing_handler(log)) {
-        Db.exec(sql`DELETE FROM users WHERE id = ${I64(1)}`)
+    with Fail[DbError] = |_error| interrupt panic("Unexpected database error") {
+        with Db = with_soft_delete(capturing_handler(log)) {
+            Db.exec(sql`DELETE FROM users WHERE id = ${I64(7)} AND name = ${Text("alice")}`)
+        }
     }
 
     assert(log.len() == 1)
-    assert(log[0].template.starts_with("UPDATE"))
-    assert(log[0].template.contains("SET deleted_at = NOW()"))
+    assert(log[0].template == "UPDATE users SET deleted_at = NOW() WHERE id = ? AND name = ?")
+    assert(log[0].args.len() == 2)
+    assert(match log[0].args[0] {
+        I64(n) => n == 7
+        _ => false
+    })
+    assert(match log[0].args[1] {
+        Text(name) => name == "alice"
+        _ => false
+    })
+}
+
+test "soft-delete: ordinary UPDATE passed through unchanged" {
+    mut log []CapturedQuery = []
+    ro query = sql`UPDATE users SET name = ${Text("bob")}`
+
+    with Fail[DbError] = |_error| interrupt panic("Unexpected database error") {
+        with Db = with_soft_delete(capturing_handler(log)) {
+            Db.exec(query)
+        }
+    }
+
+    assert(log.len() == 1)
+    assert(log[0].template == query.template)
+    assert(log[0].args.len() == 1)
+    assert(match log[0].args[0] {
+        Text(name) => name == "bob"
+        _ => false
+    })
 }
 
 test "read-replica: SELECT идёт на replica, exec — на primary" {
@@ -326,15 +376,17 @@ test "compose: soft-delete + audit + read-replica" {
 
     // Обёртки `with Detach = SyncDetach` здесь больше нет — см. причину
     // в тесте про audit выше (такого handler'а не существует).
-    ro composed = with_read_replica(
-        with_audit(with_soft_delete(capturing_handler(primary_log)), 42),
-        with_soft_delete(capturing_handler(replica_log)),
-    )
+    with Fail[DbError] = |_error| interrupt panic("Unexpected database error") {
+        ro composed = with_read_replica(
+            with_audit(with_soft_delete(capturing_handler(primary_log)), 42),
+            with_soft_delete(capturing_handler(replica_log)),
+        )
 
-    with Db = composed {
-        Db.query(sql`SELECT * FROM users`)    // replica + soft-delete
-        Db.exec(sql`DELETE FROM users WHERE id = ${I64(1)}`)
-                                               // primary + soft-delete + audit
+        with Db = composed {
+            Db.query(sql`SELECT * FROM users`)    // replica + soft-delete
+            Db.exec(sql`DELETE FROM users WHERE id = ${I64(1)}`)
+                                                   // primary + soft-delete + audit
+        }
     }
 
     assert(replica_log.len() == 1)

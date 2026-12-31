@@ -16,8 +16,10 @@ type M187Point { x int, y int }
 
 test "M-187 serde json_encode на скалярном #impl(Serialize) record не падает E_POINTER_OP" {
     ro p = M187Point{x: 1, y: 2}
-    ro s = json_encode(p)!!
-    assert(s != "")
+    match json_encode(p) {
+        Ok(s) => assert(s != "")
+        Err(_) => panic("Expected JSON encoding to succeed")
+    }
 }
 
 // Прямой корень бага — индексированный массив-литерал + to_str + `+`.

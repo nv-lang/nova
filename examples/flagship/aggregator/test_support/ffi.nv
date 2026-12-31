@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-module test_support
+module aggregator.test_support
 
 // The runtime primitives used by std's default Time handler (D431).
 extern "C" fn time_wall_unix_ms() -> int
