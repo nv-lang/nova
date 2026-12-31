@@ -37,9 +37,6 @@ qualifier (such as `-> ro T`) must match. Effect rows must be compatible.
 Bounds filter overloads without increasing a candidate's rank.
 D176 · [D464](decisions/10-overloading.md#current-d464)
 
-> **Nova Oracle limitation.** The checker can miss a mismatch in the result type or
-> receiver mode. A result type mismatch can still prevent a build.
-
 A method without a body requires an implementation. A body written as
 `=> expr` or `{ … }` provides a default. The type's own implementation
 takes precedence. A parameter `x Measured` or bound `[T Measured]` makes
@@ -78,10 +75,6 @@ a function taking `Measured` and returning `int` fits a
 For results the direction reverses. The returned type must provide
 every required method of the slot's result.
 
-> **Nova Oracle limitation.** The compiler may accept a function returning
-> `Measured` where `Detailed` is required. Returning a record as a protocol can
-> cause a link error or, for a `ro` result, a C compilation error.
-
 If the slot takes a protocol, the function cannot demand a particular
 nominal record or sum type in that position. In the reverse direction
 the concrete type must satisfy the function's protocol.
@@ -106,9 +99,7 @@ not reject the substitution.
 [D497](decisions/02-types.md#current-d497) · [D448](decisions/04-effects.md#current-d448)
 See also [safety at fiber boundaries](effects.md#safety-at-fiber-boundaries).
 
-> **Nova Oracle limitation.** For nested functions the compiler can accept both
-> directions for `Measured` and `Detailed` and overlook mismatched method parameters
-> in `Alpha` and `Bravo`.
+> **Nova Oracle limitation.** For nested function types the compiler can accept both directions of substitution between `Measured` and `Detailed`.
 
 ## Type parameters and bounds
 
@@ -127,9 +118,6 @@ allow the same dependency.
 After required parameters, supply default types with forms such as
 `[T = int]` or `[T Numeric = int]`. A default cannot refer to a later
 parameter.
-
-> **Nova Oracle limitation.** The compiler may accept a reference to a later type
-> parameter in a default.
 
 Explicit type arguments, the binding annotation, the receiver, call
 arguments and uses of the value in the same function must agree.
@@ -162,9 +150,7 @@ In an implementation without inference from use, the check for unresolved
 arguments uses explicit types, call arguments and defaults. [D16](decisions/03-syntax.md#current-d16) · [D72](decisions/02-types.md#current-d72) ·
 [D27](decisions/03-syntax.md#current-d27).
 
-> **Nova Oracle limitation.** The compiler may not infer the type of `Vec.new()`
-> from a later `push` and can reject the annotation `[]int`. Specify `Vec[int]` or
-> call `Vec[int].new()`.
+> **Nova Oracle limitation.** Without a variable type, `Vec.new()` can fail with `E_GENERIC_CTOR_UNTYPED` even if `v.push(42)` follows. Write `Vec[int].new()`.
 
 A generic protocol in a value position is written in full, as `Src[int]`.
 The bare name `Src` and a literal with type arguments,
@@ -178,9 +164,6 @@ candidate, the diagnostic names the failed bound
 a warning. For several survivors apply the result filter and D84
 specificity rules. A narrower bound gives no priority. Without a unique
 winner the call is ambiguous.
-
-> **Nova Oracle limitation.** A call with one applicable overload can fail to build.
-> The same error can also occur when no overload applies or the call is ambiguous.
 
 After mode selection, for otherwise identical forms an ordinary type
 prefers `[T]` and a must-consume type admits only `[T consume]`. A lone

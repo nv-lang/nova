@@ -328,9 +328,7 @@ the shorthand `{ ...p, y }`. Supply all required fields.
 
 One explicit override per field is allowed. A second explicit initializer is an error even when the expected type supplies the record name. Map keys under `#from_fields` follow the map rules. [D60](decisions/03-syntax.md#current-d60)
 
-> **Nova Oracle limitation.** The compiler can accept `{ x: 9, ...c }`. A second
-> spread triggers `E_RECORD_SPREAD_DUPLICATE`. A valid update of a `value` record
-> can fail to build.
+> **Nova Oracle limitation.** The compiler can accept a spread after an explicit field, as in `{ x: 9, ...c }`.
 
 For the tuple `type Point(int, int)`, call `Point(2, 3)`. Positional
 fields start at zero, as in `p.0`. On records and named tuples use
@@ -527,9 +525,7 @@ directly to a read-only `[]T` parameter, see [type conversions](#type-conversion
 (D500). An exact overload match takes precedence. There is no implicit
 conversion from `[]T` to `[N]T`.
 
-> **Nova Oracle limitation.** Repetition is not yet supported. An incorrect element
-> count or spread in a fixed array literal can fail only during code generation. An
-> incompatible array assignment can fail only during C compilation.
+> **Nova Oracle limitation.** A fixed array literal with a spread or the wrong number of elements can pass checking and fail during code generation.
 
 The method `a.len()` returns the `int` constant `N`. The method `a.ptr()`
 returns the address of the first element as `*T` for a `ro` binding or
@@ -543,7 +539,10 @@ For a read-only array `a` of type `[2]int`, `ro p *mut int = a.ptr()` is invalid
 
 ### Static field iteration
 
-[D525](decisions/02-types.md#current-d525) — A named record family specializes on the nominal owner. Two packages importing the same family and owner share one type. Two fields of the same type keep distinct declaration identities even when their projected values have the same type. A name that a projected member shares with another member of the composition is refused; two ordinary fields follow the rules of records. Visibility is checked from the family declaration. The effective wire name and skip flag come from the serializer. The integrator accepted the draft on 2026-12-25. Oracle implementation and release approval are separate steps.
+**Draft.** [D525](decisions/02-types.md#current-d525) describes field traversal in
+a record declaration. D531 covers traversal inside a function.
+
+A named record family specializes on the nominal owner. Two packages importing the same family and owner share one type. Two fields of the same type keep distinct declaration identities even when their projected values have the same type. A name that a projected member shares with another member of the composition is refused; two ordinary fields follow the rules of records. Visibility is checked from the family declaration. The effective wire name and skip flag come from the serializer.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/d525_family_example.nv -->
 
@@ -622,7 +621,14 @@ old
 new
 ```
 
-A descriptor belongs to a concrete type. The same f can read `before[f]` and `after[f]` on two instances of that type. A different owner is rejected during checking. The declaring module of the function determines visibility. Nested descriptors are independent. Reads preserve the exact field type. Writes through descriptors are forbidden. Ordinary indexing and `for f in T` in record declarations are unchanged.
+A descriptor belongs to a concrete type. The same `f` can read `before[f]` and `after[f]` on two instances of that type. A different owner is rejected during checking. The declaring module of the function determines visibility. Nested descriptors are independent. Reads preserve the exact field type. Writes through descriptors are forbidden. Ordinary indexing and `for f in T` in record declarations are unchanged.
+
+The field descriptor `f` is local to the loop body. You cannot store it,
+return it, pass it as an ordinary value or capture it in a closure.
+Even with no accessible fields, the compiler checks syntax and names
+independent of `f`. It checks types, overload resolution and ownership
+separately for each accessible field. The function contract includes the
+effects of every applicable step.
 
 ## Collection literals
 
@@ -638,9 +644,6 @@ In a dynamic array literal, interleave elements and spreads, as in
 the same element type. Elements appear in source order. In an array literal,
 `[...xs]` copies the array. Construction takes linear time in the total
 length of the result.
-
-> **Nova Oracle limitation.** An invalid spread can pass checking and fail during C
-> compilation.
 
 A key inside square brackets is an expression. The default result type
 is `HashMap[K, V]`. Keys must share a type `K` and values a type `V`.
@@ -668,9 +671,6 @@ spread it uses `insert_new` if available. This method may be private.
 Otherwise it uses `insert`. During and after a spread it uses `insert`
 because the key may already exist.
 [D108](decisions/03-syntax.md#current-d108) · [D450](decisions/02-types.md#current-d450)
-
-> **Nova Oracle limitation.** Returning a map literal from a function can cause
-> `E_CODEGEN_TYPE_UNKNOWN` during code generation.
 
 A type marked `#from_items` provides exactly one static constructor
 `new(cap int = d)` and a method `mut @push(x T)` with one positional

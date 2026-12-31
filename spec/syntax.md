@@ -1897,7 +1897,10 @@ a supported escape sequence for a control character under
 
 ### Static field iteration
 
-[D525](decisions/02-types.md#current-d525) — Inside a record declaration, `for field in T` iterates at compile time. Each source field emits at most one member with the same name, and a projected member never shares its name with another member of the composition: both are `E_FIELD_PROJECTION_MULTIPLE`. The binder is local to the loop. A pure static boolean condition can exclude a field. This is the first context for reading field attributes under [D520](decisions/03-syntax.md#current-d520). The integrator accepted the draft on 2026-12-25. Oracle implementation and release approval are separate steps.
+**Draft.** [D525](decisions/02-types.md#current-d525) describes field traversal in
+a record declaration. D531 covers traversal inside a function.
+
+Inside a record declaration, `for field in T` iterates at compile time. Each source field emits at most one member with the same name, and a projected member never shares its name with another member of the composition: both are `E_FIELD_PROJECTION_MULTIPLE`. The binder is local to the loop. A pure static boolean condition can exclude a field. This is the first context for reading field attributes under [D520](decisions/03-syntax.md#current-d520).
 
 <!-- nova-example: ../spec_tests/conformance/standalone/d525_family_example.nv -->
 
@@ -1976,7 +1979,14 @@ Title
 Status
 ```
 
-A descriptor belongs to a concrete type. The same f can read `before[f]` and `after[f]` on two instances of that type. A different owner is rejected during checking. The declaring module of the function determines visibility. Nested descriptors are independent. Reads preserve the exact field type. Writes through descriptors are forbidden. Ordinary indexing and `for f in T` in record declarations are unchanged.
+A descriptor belongs to a concrete type. The same `f` can read `before[f]` and `after[f]` on two instances of that type. A different owner is rejected during checking. The declaring module of the function determines visibility. Nested descriptors are independent. Reads preserve the exact field type. Writes through descriptors are forbidden. Ordinary indexing and `for f in T` in record declarations are unchanged.
+
+The field descriptor `f` is local to the loop body. You cannot store it,
+return it, pass it as an ordinary value or capture it in a closure.
+Even with no accessible fields, the compiler checks syntax and names
+independent of `f`. It checks types, overload resolution and ownership
+separately for each accessible field. The function contract includes the
+effects of every applicable step.
 
 ### Static variant traversal
 
@@ -2016,6 +2026,11 @@ A [static pack](functions.md#static-packs-d529-d530) can retain the declaration
 of a named function passed directly, through a type alias or by static forwarding.
 At each step, `f.name` gives its name and `f.attrs` gives its attributes (D520).
 Use `f.attrs.required[T]` when exactly one explicit attribute of type `T` is required.
+
+For an aliased import, `f.name` gives the original function name.
+Closures, opaque wrappers, factory results and functions selected at
+runtime do not expose this metadata. Conversion to an ordinary function
+value also loses the link to the declaration.
 
 Both functions carry a `RouteTag` attribute. For each function, `describe`
 prints its name and the path from the attribute in argument order.
@@ -2182,11 +2197,6 @@ An empty documentation block or a `///` block without a following item
 warrants a warning. A comment just before a record's closing brace has
 no field to document. A separate `///` line after the last variant of a
 multiline sum documents the next declaration.
-
-> **Nova Oracle limitation.** Adjacent `//!` and `///` lines can cause an error. The
-> last variant can receive the next declaration’s description. At end of file an
-> error can replace a warning. Warnings can be missing for an empty block, a late
-> `//!` or repeated module documentation.
 
 ### Conditional declarations
 
@@ -2514,9 +2524,7 @@ the field `"nova_failure":1`. The `site` field identifies the panic or throw sit
 When `!!` turns an `Err` into a failure, the throw site is the `!!`
 expression. The `Err` value may have been created earlier.
 
-> **Nova Oracle limitation.** A text report can label `!!` as `(?)`. For a failed
-> `assert` the location may appear only in the message, without an `at` line or a
-> `site` field.
+> **Nova Oracle limitation.** A text report can label `!!` as `(?)`.
 
 The `kind` field distinguishes `fail`, `typed`, `panic` and `cancel`.
 For a typed failure, `payload_type` identifies the payload type.

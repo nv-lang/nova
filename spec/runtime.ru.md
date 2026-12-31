@@ -166,9 +166,6 @@ D189 отменил `okdefer`, `errdefer` и `defer |result|`. Использу�
 `supervised` (D159, D191). Для этого запрета D191 задаёт
 `E_CLEANUP_FORBIDDEN_OPERATION`.
 
-> **Ограничение Nova Oracle.** Компилятор может пропустить `supervised` внутри
-> `@cleanup`.
-
 Привязка `Cleanup[Never]` не требует от вызывающей функции эффекта
 `Fail` (D194). Эффекты остальных операций сохраняются.
 

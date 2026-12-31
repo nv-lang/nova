@@ -162,9 +162,6 @@ A `cleanup` method may also suspend, except under `#realtime`. It cannot
 launch children, run parallel work or open a `supervised` scope
 (D159, D191). D191 specifies `E_CLEANUP_FORBIDDEN_OPERATION`.
 
-> **Nova Oracle limitation.** The compiler can accept `supervised` inside
-> `@cleanup`.
-
 A `Cleanup[Never]` binding adds no `Fail` requirement to the caller
 (D194). Other operations in the caller keep their own effects.
 

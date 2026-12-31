@@ -76,9 +76,7 @@ result tuple can supply it. Otherwise the first call fixes the signature.
 In the example below, `inc(41)` fixes the parameter type as `int`.
 Subsequent calls must match. The body must produce the expected result.
 
-> **Nova Oracle limitation.** The compiler can miss a missing type context or an
-> incompatible second call. Calling closures extracted from a returned tuple may
-> fail at link time.
+> **Nova Oracle limitation.** The compiler can accept a closure without the required type context. Calling closures extracted from a returned tuple may fail at link time.
 
 Free names resolve when the closure is created. Parameters of one
 closure are outside the scope of its siblings. Closures capturing the
@@ -320,9 +318,7 @@ Each time a call omits an argument, the default expression is evaluated
 at the call site. It can refer to earlier parameters and module constants.
 A default can call a compile-time function with constant arguments.
 
-> **Nova Oracle limitation.** The compiler can accept `x: 1` for a required
-> parameter and allow `type BadOrder(a int = 7, b int)`. A default referring to a
-> later parameter may fail only when used.
+> **Nova Oracle limitation.** The compiler can accept `type BadOrder(a int = 7, b int)` with a required field after an optional one.
 
 The same tail rule holds for record fields with a default
 ([D521](decisions/02-types.md#current-d521)).
@@ -371,10 +367,6 @@ infers `T` from the elements or the spread array. For an ordinary parameter
 `items []T`, pass the whole array without `...`. Variadic elements cannot
 be supplied by name.
 
-> **Nova Oracle limitation.** A generic call can fail to infer a type from
-> individual elements or reject an array spread. Even with `[int]`, the generated C
-> call can have the wrong argument count.
-
 ### Compile-time function evaluation
 
 In `fn scale(const x int) -> const int { x * 3 }`, all parameters and
@@ -421,11 +413,6 @@ For a generic function that returns a closure, supply one simple named
 type per type parameter at the call site, as in `make_id[int]()`.
 The expected function type does not supply these arguments.
 
-> **Nova Oracle limitation.** Evaluation may be delayed until runtime, even for
-> default arguments. Calls through a constant alias or local variable may fail to
-> build. This also affects ordinary functions stored in variables. The compiler can
-> accept runtime input for a `const` parameter and omit specialization.
-
 The expression `size_of[T]()` gives the size of a type in bytes and
 `align_of[T]()` gives its alignment. An array `[N]T` occupies `N` times
 the element size and has the alignment of the element.
@@ -464,9 +451,6 @@ An instance method cannot use `priv(file)`. A visible method in the receiver typ
 the module defining an extension. Equally applicable imported
 extensions are ambiguous. See the modules chapter for package scope.
 [Modules](modules.md) (D286, D287, D307, D457).
-
-> **Nova Oracle limitation.** The compiler can accept `priv(file)` on an instance
-> method and allow calls from another file of the same module.
 
 A field's own visibility overrides the type's field default. Fields
 are public by default. A `priv` field is accessible throughout the
@@ -925,7 +909,16 @@ carries the pack's row through its result when the argument type fixes
 `E`, or when `E` is written explicitly. This applies to direct calls and
 to names bound to the returned value.
 
-A stand-alone `funcs.require_unique { |f| … }` statement checks one static key per position before code generation. Its parameterized D527 block has no call parentheses. Duplicate keys report both positions, including in release builds. The block does not run at runtime.
+A pack cannot be stored in a variable, record, closure or return value.
+The call `inner(rest...)` forwards the positions in order with their types
+and metadata. A runtime vector cannot expand into a static pack.
+
+Write `funcs.require_unique { |f| f.name }` as a separate statement
+at the top level of the function body. The compiler evaluates one key per
+position before code generation, including in release builds. All keys
+must have the same type after expanding transparent aliases. Keys may be
+integers, `bool`, `char`, strings, enum variants without data or tuples
+of these values. A duplicate identifies both positions.
 
 [D529](decisions/03-syntax.md#current-d529) · [D530](decisions/04-effects.md#current-d530)
 

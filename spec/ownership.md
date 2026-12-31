@@ -62,9 +62,6 @@ A typed pointer is non-null. Use `Option[*T]` for a nullable C pointer.
 pointer binding cannot grant write access to the target. An explicit
 `*ro T` raises `E_REDUNDANT_POINTER_RO`.
 
-> **Nova Oracle limitation.** Reading a `*int` field through `@p.read()` or
-> `v.p.read()` can incorrectly require a `mut` receiver or parameter.
-
 Use `p.read()` for a pointer operation and `p*.read()` for a method
 of the target. Access fields as `p*.x`. Write one star per level,
 as in `pp**.x`, with the stars and dot together. Neither `p*` nor
@@ -211,9 +208,6 @@ remain read-only. At each pointer, the pointer type determines access
 to its target. A frozen pointer field can still point to writable
 storage through `*mut T` (D175, D246).
 [Field rules](runtime.md).
-
-> **Nova Oracle limitation.** The compiler may allow `o.inner.n = 4` even when
-> `inner ro Inner` forbids that write.
 
 ## Value placement and passing
 
