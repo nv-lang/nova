@@ -223,8 +223,13 @@ def build_stages(repo, revision, archive, out, log, prototypes):
         ("gc", ["-DBUILD_SHARED_LIBS=OFF", "-Denable_threads=ON"], "gc"),
     ):
         build_dir = out / name
+        configure = ["cmake"]
+        if name == "gc":
+            # The pinned GC declares 3.5. Use the 3.10 policy floor on CMake 4
+            # and let older CMake ignore the environment variable.
+            configure = ["cmake", "-E", "env", "CMAKE_POLICY_VERSION_MINIMUM=3.10", "cmake"]
         run(f"configure {name}", [
-            "cmake", "-S", rt / name, "-B", build_dir, "-G", "Unix Makefiles",
+            *configure, "-S", rt / name, "-B", build_dir, "-G", "Unix Makefiles",
             "-DCMAKE_C_COMPILER=clang", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF", *options,
         ])
         run(f"build {name}", ["cmake", "--build", build_dir, "--target", target, "-j2"])
