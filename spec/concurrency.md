@@ -215,7 +215,7 @@ contains `X` (for example, `Db`) independently of fiber placement and lexical D6
 
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
-In E6 `#thread(new) fn work(x int) -> int { return x }` declares an
+`#thread(new) fn work(x int) -> int { return x }` declares an
 entry with a Nova body. Each direct call `work(42)` starts a fresh OS
 thread with a distinct owner. A resolved import or alias is valid.
 Taking the function as a value, calling it indirectly or combining it

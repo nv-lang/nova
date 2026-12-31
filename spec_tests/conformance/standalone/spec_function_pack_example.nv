@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT users
+// EXPECT_STDOUT /users
+// EXPECT_STDOUT admins
+// EXPECT_STDOUT /admins
+module standalone.spec_function_pack_example
+
+#attr(fn)
+type RouteTag { ro path str }
+
+#route_tag(path: "/users")
+fn users() -> int => 42
+
+#route_tag(path: "/admins")
+fn admins() -> int => 61
+
+fn describe(funcs ...fn() -> int) Io {
+    for f in funcs {
+        println(f.name)
+        println(f.attrs.required[RouteTag].path)
+    }
+}
+
+fn main() Io {
+    describe(users, admins)
+}

@@ -221,7 +221,7 @@ Bound обычного эффекта `[E forbid X]` отклоняет знач
 
 [D415](decisions/06-concurrency.md#current-d415) → [D446](decisions/06-concurrency.md#current-d446) → [D493](decisions/04-effects.md#current-d493)
 
-В Э6 `#thread(new) fn work(x int) -> int { return x }` объявляет
+`#thread(new) fn work(x int) -> int { return x }` объявляет
 вход с телом Nova. Каждый прямой вызов `work(42)` создаёт отдельный поток
 ОС со своим владельцем. Допустимо разрешённое импортированное имя, включая
 алиас. Запрещены получение значения функции, косвенный вызов и сочетание

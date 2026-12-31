@@ -594,7 +594,9 @@ title nextLabel
 
 ### Traversing fields in a function body
 
-[D531](decisions/02-types.md#current-d531) was accepted for implementation on 2026-12-26. The owner requires it for 0.1.20 (plan 424cd6c52). Release is pending. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
+[D531](decisions/02-types.md#current-d531)
+
+Use `for f in Task.fields` to enumerate metadata without an instance. If `task` has type `Task`, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/d531_types_example.nv -->
 
@@ -613,7 +615,7 @@ fn main() Io -> () {
 }
 ```
 
-Expected output after implementation.
+The program prints the following lines.
 
 ```text
 old
@@ -861,9 +863,11 @@ when any contiguous storage will do.
 
 ### Static variant traversal
 
-[D532](decisions/02-types.md#current-d532) extends D52 and D520. The specification is accepted for implementation and required for 0.1.20 by plan 424cd6c52. Traverse visible declarations in source order regardless of numeric tags. Imports and specializations preserve ownership and access. The descriptor v is scoped to the loop body. Read its name via `v.name`, attributes via `v.attrs`, and nested payload fields via `v.fields`. Only a unit variant supplies `v.value` of the enclosing sum type. Payload traversal describes the schema without constructing an instance. D531 record traversal is unchanged.
+[D532](decisions/02-types.md#current-d532) extends D52 and D520.
 
-Section 4a is approved for Oracle 0.1.20. `Status.variants.require_unique { |v| v.menu.wire }` checks the keys of all accessible variants at compile time before UI filtering. Tuple keys compare component by component. A duplicate identifies both declarations.
+Traverse visible declarations in source order regardless of numeric tags. Imports and specializations preserve ownership and access. The descriptor `v` is scoped to the loop body. Read its name via `v.name`, attributes via `v.attrs`, and nested payload fields via `v.fields`. Only a unit variant supplies `v.value` of the enclosing sum type. Payload traversal describes the schema without constructing an instance. D531 record traversal is unchanged.
+
+`Status.variants.require_unique { |v| v.menu.wire }` checks the keys of all accessible variants at compile time before UI filtering. Tuple keys compare component by component. A duplicate identifies both declarations.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/d532_types_example.nv -->
 
@@ -883,7 +887,7 @@ fn main() Io -> () {
 }
 ```
 
-Expected output after implementation.
+The program prints the following lines.
 
 ```text
 planned

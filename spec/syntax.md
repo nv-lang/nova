@@ -2,8 +2,6 @@
 
 > The English and Russian editions carry equal authority.
 
-Function placement admits `#thread(pool)` and `#thread(new)`. Use `MainThread` or `SameThread` to constrain the caller.
-
 [Specification contents](nova-spec.md)
 
 Read the first program, then follow how expressions, names and control flow fit together.
@@ -58,13 +56,6 @@ console even before you read its instructions. See [Effects](effects.md)
 for other effects and how to handle them.
 
 <a id="names-values-and-arithmetic"></a>
-
-A static pack can retain the identity of a directly supplied named function,
-including through a type alias or static forwarding. In a static iteration,
-`f.name` and `f.attrs` read the original declaration. Attribute reads follow
-D520. `f.attrs.required[T]` requires one explicitly applied attribute.
-
-[D528](decisions/03-syntax.md#current-d528)
 
 ## Variables
 
@@ -634,9 +625,41 @@ alice: 42
 
 ## Typed source blocks
 
-[D526](decisions/03-syntax.md#current-d526) preserves the literal text of [D513](decisions/03-syntax.md#current-d513). The forms `js!`, `css!` and `html!` produce `JsCode`, `CssCode` and `HtmlCode` respectively. Use `.source()` to obtain a string. Casting a string to a code type with `as` reports `E_CODE_LITERAL_CAST`. Version 0.1.19 has only the JavaScript block returning `str`.
+[D526](decisions/03-syntax.md#current-d526) preserves the source text as
+specified by [D513](decisions/03-syntax.md#current-d513). The blocks `js!`,
+`css!` and `html!` produce `JsCode`, `CssCode` and `HtmlCode`, respectively.
+Call `.source()` to get the text as a string.
 
-In 0.1.19 `js!` returns `str`. Under D526 use `ro code = js! { run() }` and pass `code.source()` where a string is required. `JsCode`, `CssCode` and `HtmlCode` are declared in `std.prelude.core` and exported by `std.prelude` (D26, D366, D371). From 0.1.20 the three literals return these types; there is no transition period and no separate release for compatibility (the owner's decision of 2026-12-25). Without the prelude (`#no_prelude`) the three types are not declared: a code literal is refused with `E_UNKNOWN_TYPE` and never resolves to a local type of the same name.
+Casting a string to one of these types with `as` gives `E_CODE_LITERAL_CAST`.
+The types come from `std.prelude.core` through `std.prelude` (D26, D366, D371).
+With `#no_prelude`, a code literal gives `E_UNKNOWN_TYPE` even if a local
+type has the same name.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d526_typed_blocks.nv -->
+
+```nova
+module standalone.d526_typed_blocks
+
+fn main() Io -> () {
+    ro script JsCode = js! {
+        alert(1)
+    }
+    ro style CssCode = css! {
+        a { color: red }
+    }
+    ro markup HtmlCode = html! {
+        <b>Hello</b>
+    }
+    assert(script.source() == "        alert(1)\n")
+    assert(style.source() == "        a { color: red }\n")
+    assert(markup.source() == "        <b>Hello</b>\n")
+    println("typed ok")
+}
+```
+
+```text
+typed ok
+```
 
 Write `js! {` with no space before `!`. After `{`, put only spaces up to the
 end of the line. Start the body on the next line. The compiler does not parse
@@ -1388,10 +1411,6 @@ last
   The value of the body is the builder, or `b.finish()` for `#from_items(B)`,
   exactly once on every normal exit.
 
-In the development branch, Oracle supports D511. Carina supports local
-non-generic records in one unit and slots of local free functions with
-the last parameter `fn() -> T`. Carina rejects ambiguous slots.
-
 ### Builders on protocol method requirements
 
 Under [D516](decisions/03-syntax.md#current-d516), place
@@ -1624,6 +1643,13 @@ export type Ui {
     label str = ""
     hidden bool = false
     order int = 0
+}
+
+test "Ui uses the declared defaults" {
+    ro ui = Ui {}
+    assert(ui.label == "")
+    assert(!ui.hidden)
+    assert(ui.order == 0)
 }
 ```
 
@@ -1922,7 +1948,9 @@ title nextLabel
 
 ### Traversing fields in a function body
 
-[D531](decisions/02-types.md#current-d531) was accepted for implementation on 2026-12-26. The owner requires it for 0.1.20 (plan 424cd6c52). Release is pending. Use `for f in Task.fields` to enumerate metadata without an instance. If task has type Task, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
+[D531](decisions/02-types.md#current-d531)
+
+Use `for f in Task.fields` to enumerate metadata without an instance. If `task` has type `Task`, `for f in task.type.fields` enumerates the same accessible fields in declaration order. Only a variable or parameter name may precede `.type`. Bind a call first, for example `ro task = load()`. The call runs once even if the traversal is empty.
 
 <!-- nova-example: ../spec_tests/conformance/standalone/d531_syntax_example.nv -->
 
@@ -1941,7 +1969,7 @@ fn main() Io -> () {
 }
 ```
 
-Expected output after implementation.
+The program prints the following lines.
 
 ```text
 Title
@@ -1949,6 +1977,83 @@ Status
 ```
 
 A descriptor belongs to a concrete type. The same f can read `before[f]` and `after[f]` on two instances of that type. A different owner is rejected during checking. The declaring module of the function determines visibility. Nested descriptors are independent. Reads preserve the exact field type. Writes through descriptors are forbidden. Ordinary indexing and `for f in T` in record declarations are unchanged.
+
+### Static variant traversal
+
+[D532](decisions/02-types.md#current-d532) extends D52 and D520.
+
+Traverse visible declarations in source order regardless of numeric tags. Imports and specializations preserve ownership and access. The descriptor `v` is scoped to the loop body. Read its name via `v.name`, attributes via `v.attrs`, and nested payload fields via `v.fields`. Only a unit variant supplies `v.value` of the enclosing sum type. Payload traversal describes the schema without constructing an instance. D531 record traversal is unchanged.
+
+`Status.variants.require_unique { |v| v.menu.wire }` checks the keys of all accessible variants at compile time before UI filtering. Tuple keys compare component by component. A duplicate identifies both declarations.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/d532_syntax_example.nv -->
+
+```nova
+module standalone.d532_syntax_example
+
+#attr(variant)
+type Caption { label str }
+
+type Status enum
+    | #caption(label: "Waiting") Planned
+    | #caption(label: "Working") Active
+
+fn main() Io -> () {
+    for v in Status.variants { println(v.caption.label) }
+}
+```
+
+The program prints the following lines.
+
+```text
+Waiting
+Working
+```
+
+### Named functions in a static pack
+
+A [static pack](functions.md#static-packs-d529-d530) can retain the declaration
+of a named function passed directly, through a type alias or by static forwarding.
+At each step, `f.name` gives its name and `f.attrs` gives its attributes (D520).
+Use `f.attrs.required[T]` when exactly one explicit attribute of type `T` is required.
+
+Both functions carry a `RouteTag` attribute. For each function, `describe`
+prints its name and the path from the attribute in argument order.
+
+<!-- nova-example: ../spec_tests/conformance/standalone/spec_function_pack_example.nv -->
+
+```nova
+module standalone.spec_function_pack_example
+
+#attr(fn)
+type RouteTag { ro path str }
+
+#route_tag(path: "/users")
+fn users() -> int => 42
+
+#route_tag(path: "/admins")
+fn admins() -> int => 61
+
+fn describe(funcs ...fn() -> int) Io {
+    for f in funcs {
+        println(f.name)
+        println(f.attrs.required[RouteTag].path)
+    }
+}
+
+fn main() Io {
+    describe(users, admins)
+}
+```
+
+```text
+users
+/users
+admins
+/admins
+```
+
+[D528](decisions/03-syntax.md#current-d528)
 
 ## Visibility and module declarations
 
@@ -1978,6 +2083,8 @@ and initialization of module values.
 See [D184](decisions/03-syntax.md#current-d184) for declaration and binding modes.
 
 Under D518, module-level `mut` requires an initializer and main-thread or thread-local storage.
+
+Function placement admits `#thread(pool)` and `#thread(new)`. Use `MainThread` or `SameThread` to constrain the caller.
 
 A property's read and write methods can share a name.
 A reader `@name()` takes no arguments. A writer
@@ -2344,7 +2451,7 @@ satisfy `panics`. The expectation applies to one test. Check compilation
 errors, timeouts, exit codes and program output separately (D348, D89). For process
 isolation, use a standalone program marked `EXPECT_RUNTIME_PANIC` (D304).
 
-In Oracle 0.1.20, `// EXPECT_TIMEOUT_MS 5000` gives the test program five
+`// EXPECT_TIMEOUT_MS 5000` gives the test program five
 seconds to run. Each compiler and linker invocation keeps its own
 `--timeout` budget. Use `EXPECT_TIMEOUT` to expect a timeout (D304).
 
@@ -2466,33 +2573,3 @@ specified separately. [Report fields and programmatic access](effects.md#failure
   - <a id="type-sets"></a>[Type sets](protocols.md#type-sets)
 - <a id="contracts"></a>[Contracts](contracts.md#preconditions-and-postconditions)
   - <a id="verification"></a>[Verification](contracts.md#verification)
-
-### Static variant traversal
-
-[D532](decisions/02-types.md#current-d532) extends D52 and D520. The specification is accepted for implementation and required for 0.1.20 by plan 424cd6c52. Traverse visible declarations in source order regardless of numeric tags. Imports and specializations preserve ownership and access. The descriptor v is scoped to the loop body. Read its name via `v.name`, attributes via `v.attrs`, and nested payload fields via `v.fields`. Only a unit variant supplies `v.value` of the enclosing sum type. Payload traversal describes the schema without constructing an instance. D531 record traversal is unchanged.
-
-Section 4a is approved for Oracle 0.1.20. `Status.variants.require_unique { |v| v.menu.wire }` checks the keys of all accessible variants at compile time before UI filtering. Tuple keys compare component by component. A duplicate identifies both declarations.
-
-<!-- nova-example: ../spec_tests/conformance/standalone/d532_syntax_example.nv -->
-
-```nova
-module standalone.d532_syntax_example
-
-#attr(variant)
-type Caption { label str }
-
-type Status enum
-    | #caption(label: "Waiting") Planned
-    | #caption(label: "Working") Active
-
-fn main() Io -> () {
-    for v in Status.variants { println(v.caption.label) }
-}
-```
-
-Expected output after implementation.
-
-```text
-Waiting
-Working
-```

@@ -332,7 +332,7 @@ from a fiber boundary, a function slot still accepts any value whose
 row contains the slot's effects, marker or not (D448). To restrict
 ordinary effect operations while a block runs, use a `forbid` block.
 
-**Exclusive resource access (0.1.19, #2548).** The compiler tracks the
+**Exclusive resource access.** The compiler tracks the
 resources used by an `Exclusive` call separately from its effect row.
 A sequential wrapper need not declare the marker. Its calls still carry
 the requirements of the operations it performs, including methods,
@@ -370,7 +370,7 @@ that forbids only `Exclusive` can accept a value carrying only `SameThread`.
 Crossing a boundary without an owner guarantee requires proof that both
 markers are absent, for example `[E forbid Exclusive SameThread]`.
 
-`SameThread` alone does not select the main thread. In 0.1.19 an `extern`
+`SameThread` alone does not select the main thread. An `extern`
 with this marker, no resource and no other proven source requires the main
 thread. The entry point `main` establishes that context.
 
@@ -634,6 +634,10 @@ When the failure can leave an exported function, declare the matching
 `Fail[E]`. A local handler can intercept the failure.
 Omitting the required declaration gives `E_BANG_REQUIRES_FAIL`.
 For a private function the compiler can infer the effect.
+
+The built-in types `Option` and `Result` have no `unwrap()` method. Use
+`match` to handle the cases locally, `?` to return early or `!!` to raise
+a failure. A user-defined type can declare its own `unwrap()` method.
 [D85](decisions/04-effects.md#current-d85) · [D28](decisions/04-effects.md#current-d28)
 
 Use `??` for fallback. The right operand runs only for `None` or
@@ -666,7 +670,7 @@ The examples of the decisions of this chapter write a named argument of an attri
 
 ### Function effect bounds (D448, D493, D497, D530)
 
-In Oracle 0.1.20 a closed function slot bounds the effects of the
+A closed function slot bounds the effects of the
 supplied value from above. A pure value fits a Db slot, and a Db value
 does not fit a pure slot. A fresh row variable in a function type binds
 the remaining effects. Multiple constraints on a shared inferred row

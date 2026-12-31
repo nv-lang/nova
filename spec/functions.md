@@ -220,9 +220,6 @@ last
   The value of the body is the builder, or `b.finish()` for `#from_items(B)`,
   exactly once on every normal exit.
 
-Oracle reads the attribute. The checked Carina does not: the form is
-outside its subset.
-
 ## Function arguments after call parentheses
 
 Under [D43](decisions/03-syntax.md#current-d43), a parameterless

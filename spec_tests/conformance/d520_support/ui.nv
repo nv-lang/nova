@@ -10,3 +10,10 @@ export type Ui {
     hidden bool = false
     order int = 0
 }
+
+test "Ui uses the declared defaults" {
+    ro ui = Ui {}
+    assert(ui.label == "")
+    assert(!ui.hidden)
+    assert(ui.order == 0)
+}

@@ -7,8 +7,6 @@ source_date: 2026-08-03
 >
 > Russian original (normative): [overview.ru.md](overview.ru.md)
 
-[D517](decisions/06-concurrency.md#current-d517) specifies task placement and type affinity. [D518](decisions/08-runtime.md#current-d518) specifies module storage.
-
 # Nova — overview
 
 [Specification contents](nova-spec.md)
@@ -84,6 +82,8 @@ All existing languages were designed before the AI era. Nova is the first
 language explicitly optimized for the pair "LLM writes, human reviews".
 
 ## Supporting decisions
+
+[D517](decisions/06-concurrency.md#current-d517) specifies task placement and type affinity. [D518](decisions/08-runtime.md#current-d518) specifies module storage.
 
 1. **Compiled ONLY through a C backend (AOT), like Go/Rust.** The early
    idea of "one source, three execution modes" (AOT/JIT/interpreter) is
@@ -211,13 +211,12 @@ language explicitly optimized for the pair "LLM writes, human reviews".
    Each `#thread(new)` call creates and joins a fresh OS thread (D441).
 
 A method taking one short closure can be written as `people.filter{|p| p.active}.map{|p| p.name}`. The parameter list inside the braces distinguishes it from a block after `()` ([D43](decisions/03-syntax.md#current-d43)). Pass full closures inside the call parentheses. A block after `)` fills the final parameter in the declaration. It must accept a function. This rule also applies to a trailing `fn` during migration. A function whose only parameter is a parameterless block can also drop the call parentheses: `Column { Text("Hello") }` is `Column() { Text("Hello") }` when the brace stays on the line of the name and the block starts with a child call, `for`, `if`, `match` or a local binding; a record reading such as `Column { x: 1 }` always wins ([D512](decisions/03-syntax.md#current-d512)).
-[D526](decisions/03-syntax.md#current-d526) preserves the literal text of [D513](decisions/03-syntax.md#current-d513). The forms `js!`, `css!` and `html!` produce `JsCode`, `CssCode` and `HtmlCode` respectively. Use `.source()` to obtain a string. Casting a string to a code type with `as` reports `E_CODE_LITERAL_CAST`. Version 0.1.19 has only the JavaScript block returning `str`.
+[D526](decisions/03-syntax.md#current-d526) preserves the source text as
+specified by [D513](decisions/03-syntax.md#current-d513). The blocks `js!`,
+`css!` and `html!` produce `JsCode`, `CssCode` and `HtmlCode`, respectively.
+Call `.source()` to get the text as a string. See [Typed source blocks](syntax.md#typed-source-blocks).
 
-In 0.1.19 `js!` returns `str`. Under D526 use `ro code = js! { run() }` and pass `code.source()` where a string is required. `JsCode`, `CssCode` and `HtmlCode` are declared in `std.prelude.core` and exported by `std.prelude` (D26, D366, D371). From 0.1.20 the three literals return these types; there is no transition period and no separate release for compatibility (the owner's decision of 2026-12-25). Without the prelude (`#no_prelude`) the three types are not declared: a code literal is refused with `E_UNKNOWN_TYPE` and never resolves to a local type of the same name.
-
-For a result type marked with [`#from_items`](decisions/03-syntax.md#current-d511), a block collects items in order. An expression body after `=>` returns a value directly. In the development branch, Oracle supports collected slots. Carina supports local record builders and trailing blocks for local free functions whose last parameter is `fn() -> T`.
-
-For a result type marked with [`#from_items`](decisions/03-syntax.md#current-d511), a block collects items in order. An expression body after `=>` returns a value directly. In the development branch, Oracle supports collected slots. Carina supports local record builders and trailing blocks for local free functions whose last parameter is `fn() -> T`.
+For a result type marked with [`#from_items`](decisions/03-syntax.md#current-d511), a block collects items in order. An expression body after `=>` returns a value directly.
 
 Under [D516](decisions/03-syntax.md#current-d516), a protocol method requirement can specify `#from_items(Builder)`. The implementing block inherits the builder. Its `finish()` yields the concrete result even for an empty block. The protocol itself cannot carry this attribute.
 
@@ -246,7 +245,7 @@ Under [D516](decisions/03-syntax.md#current-d516), a protocol method requirement
   convention rules as `nova lint`)
 - `nova test [filter]` — discovery + parallel run of `.nv` tests
   (C-codegen pipeline; structured errors with EXPECT markers for
-  negative tests, D89). In Oracle 0.1.20, `EXPECT_TIMEOUT_MS` sets the
+  negative tests, D89). `EXPECT_TIMEOUT_MS` sets the
   program's runtime limit. Build commands retain the CLI timeout (D304).
 - `nova lint` — a registry of conventional `W_*` rules (Plan 185),
   info mode by default, `--deny` — a CI gate
