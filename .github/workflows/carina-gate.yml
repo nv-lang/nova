@@ -40,7 +40,6 @@ jobs:
     timeout-minutes: 60
     env:
       SEED_CACHE: seed-cache
-      NATIVE_CACHE: native-cache
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,14 +68,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/tools/carina-native-build.py fetch-seed --cache "$env:SEED_CACHE"
 
-      - name: Verify pinned tree and stage-a output against the seed
+      - name: Verify pinned tree and fixed-point C output against the seed
         shell: bash
         run: |
           mkdir -p pinned-verify
           python scripts/tools/verify-carina-bootstrap-c.py pinned --asset "$SEED_CACHE/${{ steps.pins.outputs.asset }}" --work-dir pinned-verify
 
-      - name: Build native support libraries (libuv, gc)
-        run: python scripts/tools/carina-native-build.py libs --cache "$env:NATIVE_CACHE"
+      - name: Build pinned native support libraries (libuv, gc)
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP ("carina-native-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $cache -ErrorAction Stop | Out-Null
+          python scripts/tools/carina-native-build.py libs --repo pinned --cache "$cache"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "NATIVE_CACHE=$cache" >> $env:GITHUB_ENV
 
       - name: Stage 1 -- pinned seed emits C for the pinned tree
         shell: bash

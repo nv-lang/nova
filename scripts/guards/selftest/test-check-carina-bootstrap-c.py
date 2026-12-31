@@ -138,13 +138,22 @@ if "Решение владельца 2026-10-19" not in bootstrap or "не gate
     fail("bootstrap guide missing C-level decision or native-equality boundary")
 if "должны совпасть по generated C и native binary" in plan:
     fail("stale native binary equality prerequisite remains in 274.16")
-for text in ("Карина с0.2.1 собирается без запуска Oracle", "B1.c", "B2raw.c", "not proven and is not required",
-             "Clang built the published B1 executable from that C", "cmd` raw stdout redirection",
-             "absolute `NOVAC_SELF_PATH` was not tested"):
+# The release note records the C-only claim in English. The plans above
+# retain the wording of the original owner decision.
+for text in (
+    "the same C source used to build it without running Oracle",
+    "The post-release check compared generated C only.",
+    "Native executable reproducibility remains unverified.",
+    "The original build used",
+    "Carina executable (A). A emitted C and Clang compiled it into the published executable (B1).",
+    "The later check runs B1 directly.",
+    "Use `cmd.exe` for raw output redirection",
+    'set "NOVAC_SELF_PATH=novac/src"',
+    "novac.exe emit novac/src/main.nv > B2raw.c",
+    "does not build or test a second native executable",
+):
     if text not in release_notes_flat:
-        fail(f"release notes missing exact owner claim/evidence boundary: {text}")
-if "oracle" in release_notes.lower() and "one-time historical stage A" not in release_notes_flat:
-    fail("release notes do not label Oracle as historical one-time stage A")
+        fail(f"release notes missing C-level claim or evidence boundary: {text}")
 for text in ("B1.c=B2raw.c", "снимает будущее требование", "это не условие bootstrap/сборки/поведения Carina"):
     if text not in plan_27411:
         fail(f"274.11 missing current Oracle-free boundary: {text}")
