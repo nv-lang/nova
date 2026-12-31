@@ -639,8 +639,8 @@ static void driver_ack_lock(void) {
     uv_mutex_lock(&driver_ack_mu);
 }
 
-static void driver_ack_unlock(void* lock) {
-    uv_mutex_unlock(lock);
+static void driver_ack_unlock(void) {
+    uv_mutex_unlock(&driver_ack_mu);
 }
 
 typedef struct NovaDriverAckWait {
@@ -657,12 +657,13 @@ static void driver_ack_complete(NovaFiberQueue* scope, bool rollback) {
     int32_t previous = rollback
         ? __atomic_fetch_sub(&scope->pending_driver_jobs, 1, __ATOMIC_ACQ_REL)
         : __atomic_fetch_sub(&scope->pending_driver_jobs, 1, __ATOMIC_RELEASE);
-    NovaSpawnCtxBase* base = NULL;
-    bool dispatch = previous == 1 && wait.co && !wait.ticket.generation
-                    && _nova_goready_elect(wait.co, &base);
-    driver_ack_unlock(&driver_ack_mu);
+    /* Leave a token even if another wake already made the waiter runnable.
+     * Its next park commit must see the zero published above. */
+    bool dispatch = previous == 1 && wait.base && !wait.ticket.generation
+                    && nova_published_elect(wait.co, wait.base);
+    driver_ack_unlock();
     if (previous != 1) return;
-    if (dispatch) _nova_goready_dispatch(wait.co, base);
+    if (dispatch) _nova_goready_dispatch(wait.co, wait.base);
     /* A local or pinned fiber can be driven by its owner. Validate its
      * ticket before touching the park word, even if it has already run. */
     if (wait.ticket.generation)
@@ -674,23 +675,39 @@ void nova_driver_rollback_ack(NovaFiberQueue* scope) {
     driver_ack_complete(scope, true);
 }
 
+static nova_bool driver_ack_done(void* ctx) {
+    NovaFiberQueue* scope = ctx;
+    if (nova_aint_load(&scope->pending_driver_jobs) == 0) return true;
+    /* A pre-existing wake token may carry no ordering from completion.
+     * Serialize a nonzero read with the publisher before committing to park. */
+    driver_ack_lock();
+    bool done = nova_aint_load(&scope->pending_driver_jobs) == 0;
+    driver_ack_unlock();
+    return done;
+}
+
 void nova_driver_await_ack(NovaFiberQueue* scope) {
     if (!nova_aint_load(&scope->pending_driver_jobs)) return;
     mco_coro* co = mco_running();
     NovaSpawnCtxBase* base = mco_get_user_data(co);
     NovaDriverAckWait wait = {co, base, nova_owner_arm(nova_owner_generation(base))};
+
     driver_ack_lock();
-    while (nova_aint_load(&scope->pending_driver_jobs) > 0) {
-        scope->driver_ack_wait = &wait;
-        /* Unlock only after parking. A completion that races descheduling
-         * either leaves the park token or wins the dispatch. Cancellation
-         * or another wake can only cause a recheck of the same fence. */
-        nova_sched_park_with_unlock(_nova_active_scope, _nova_active_slot,
-                                    driver_ack_unlock, &driver_ack_mu);
-        driver_ack_lock();
-    }
+    scope->driver_ack_wait = &wait;
+    driver_ack_unlock();
+
+    /* Completion either sees the registered waiter or has already published
+     * zero. The park commit rechecks zero before yielding, and a concurrent
+     * wake leaves a token or dispatches the fiber. Cancellation may wake us
+     * early, but the driver still needs the scope until it acknowledges. */
+    nova_sched_park_until(_nova_active_scope, _nova_active_slot,
+                          driver_ack_done, scope);
+
+    /* Pair with completion's snapshot and dispatch election before this
+     * stack record can go away, even if the predicate saw zero inline. */
+    driver_ack_lock();
     scope->driver_ack_wait = NULL;
-    driver_ack_unlock(&driver_ack_mu);
+    driver_ack_unlock();
     nova_owner_disarm(wait.ticket);
 }
 
@@ -699,7 +716,7 @@ bool nova_driver_ack_or_notify(NovaFiberQueue* scope, int owner) {
     driver_ack_lock();
     bool done = nova_aint_load(&scope->pending_driver_jobs) == 0;
     if (!done) scope->driver_ack_owner = owner;
-    driver_ack_unlock(&driver_ack_mu);
+    driver_ack_unlock();
     return done;
 }
 
