@@ -23,11 +23,11 @@ import sys
 
 
 SEED = {
-    "url": "https://github.com/nv-lang/nova/releases/download/carina-v0.2.4/"
-           "nova-carina-0.2.4-linux-x86_64.tar.gz",
-    "revision": "60f15fba1c724fd7b00cb654f3ac9883ea3ebe00",
-    "archive_sha256": "51fa1843a4d4d6ba1fef007fe12192ebc6aa420e89e6545e2188f6c73d750b6f",
-    "exe_sha256": "18e653776f12277e8201c7946750b92db505e349ddca44dff7475acd9df24e36",
+    "url": "https://github.com/nv-lang/nova/releases/download/carina-seed-v0.2.4.1/"
+           "carina-4eb1e1bcc-linux-x86_64-b2.tar.gz",
+    "revision": "4eb1e1bcc40d76ddd2937cd7146360de795f4993",
+    "archive_sha256": "c615d5fd5932e5f7badbadb2f47916b920d5d4c2d0226bc56786960e1e6407c0",
+    "exe_sha256": "0f95d6eeacb548a1133fca7cf83b428bae16601e79e8b06328e9dc61bc6df0a8",
 }
 LOGS = {
     "p30-C1.c.log": "C1.c",
@@ -64,10 +64,10 @@ def sha256(path):
 def verify_artifacts(built):
     receipt = read_json(built / "receipt.json")
     if receipt["schema"] != 1 or receipt["seed"] != SEED:
-        raise ValueError("receipt does not identify the pinned Carina 0.2.4 seed")
+        raise ValueError("receipt does not identify the pinned Carina 0.2.4.1 seed")
     hashes = receipt["artifacts"]
     if hashes["seed"] != SEED["exe_sha256"] or sha256(built / "seed") != SEED["exe_sha256"]:
-        raise ValueError("seed executable does not match the Carina 0.2.4 pin")
+        raise ValueError("seed executable does not match the Carina 0.2.4.1 pin")
     for source in dict.fromkeys(LOGS.values()):
         if sha256(built / source) != hashes[source]:
             raise ValueError(f"{source} does not match the bootstrap receipt")

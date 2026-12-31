@@ -25,11 +25,11 @@ import sys
 import tarfile
 
 NATIVE = runpy.run_path(str(Path(__file__).with_name("carina-native-build.py")))
-SEED_NAME = "nova-carina-0.2.4-linux-x86_64"
-SEED_URL = f"https://github.com/nv-lang/nova/releases/download/carina-v0.2.4/{SEED_NAME}.tar.gz"
-SEED_ARCHIVE_SHA = "51fa1843a4d4d6ba1fef007fe12192ebc6aa420e89e6545e2188f6c73d750b6f"
-SEED_EXE_SHA = "18e653776f12277e8201c7946750b92db505e349ddca44dff7475acd9df24e36"
-SEED_REVISION = "60f15fba1c724fd7b00cb654f3ac9883ea3ebe00"
+SEED_NAME = "carina-4eb1e1bcc-linux-x86_64-b2"
+SEED_URL = f"https://github.com/nv-lang/nova/releases/download/carina-seed-v0.2.4.1/{SEED_NAME}.tar.gz"
+SEED_ARCHIVE_SHA = "c615d5fd5932e5f7badbadb2f47916b920d5d4c2d0226bc56786960e1e6407c0"
+SEED_EXE_SHA = "0f95d6eeacb548a1133fca7cf83b428bae16601e79e8b06328e9dc61bc6df0a8"
+SEED_REVISION = "4eb1e1bcc40d76ddd2937cd7146360de795f4993"
 PROFILE = "linux-x86_64-clang-O0-static-libuv-bdwgc-v1"
 RUNTIME = "compiler-codegen/nova_rt"
 SUBMODULES = ("libuv", "gc", "libatomic_ops")
@@ -88,7 +88,7 @@ def extract_seed(archive: Path, out: Path) -> Path:
     if hashlib.sha256(data).hexdigest() != SEED_ARCHIVE_SHA:
         raise ValueError(f"seed archive SHA256 mismatch: expected {SEED_URL}")
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-        member = tar.getmember(f"{SEED_NAME}/novac")
+        member = tar.getmember("novac")
         if not member.isfile():
             raise ValueError("seed executable is not a regular archive member")
         binary = tar.extractfile(member).read()
