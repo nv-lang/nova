@@ -280,6 +280,11 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
 
 ### Fixed
 
+- If `meta` has type `fn() -> int` and `take` expects an `int`, Oracle now
+  rejects `take(meta)` with `E7301`. Use `take(meta())` to pass the
+  result. To pass the function itself, declare the parameter as
+  `fn() -> int`.
+  [Function argument examples](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/spec_tests/conformance/neg/neg_2659_fn_into_scalar_param.nv)
 - A unit interrupt now restores the enclosing handler when control
   leaves a nested `with` block. Oracle also checks the interrupt result
   when the ordinary path returns unit.
@@ -426,15 +431,18 @@ signatures, built-in unwrap calls and folds with mutable accumulators.
   payload fields, `rename` and `as_string` still do not alter the
   encoding. Use an explicit serializer if you need that wire format.
   [Reflection and serialization scope](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/wip/oracle-0.1.20-status.ru.md)
-- Named tuple defaults that call functions have known linking and
-  effect-checking defects. Evaluate the call at the construction site
-  and pass the field explicitly. [Default expression tracking](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L3115-L3116)
-- Some call paths can accept a function value where a non-function
-  argument is expected. Call the function explicitly to pass its result,
-  or declare a callable parameter. When checking strict effects, run
-  `nova --strict-effects check` directly on the source as well as running
-  its tests.
+- A function called only from a named tuple field default can be
+  missing at link time. Strict effect checking can also miss an `Io`
+  requirement in a default. Using `[]int.new()` as a default passes
+  `nova check` but can fail during C compilation because Oracle omits
+  the `cap` argument. Evaluate the call before constructing the tuple
+  and pass the field value explicitly.
+  [Default expression tracking](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L3115-L3117)
+- The `E7301` check for function values passed to non-function
+  parameters has yet to be verified across all call forms.
   [Function argument tracking](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L2699)
+- A passing test can miss a strict effect error. Run
+  `nova --strict-effects check` directly on the source as well.
   [Strict checking tracking](https://github.com/nv-lang/nova/blob/608f9449c6e9e9de4864773bff0054586df9bc3c/docs/plans/221.1-bug-sweep.md#L3108)
 - A standalone `// EXPECT_TIMEOUT` selects the timeout test category,
   but an executable that reaches its deadline is still reported as a
