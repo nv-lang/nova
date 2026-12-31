@@ -145,7 +145,8 @@ def self_test():
     sample = ("Alpha.\n## Upgrading\nMigrate.\n## Changed\n- **Breaking:** New rule.\n"
               "## Added\n- Feature.\n## Artifacts\n`sha256sum -c SHA256SUMS`")
     # Pin both sides of the cutoff independently of structure_errors.
-    for product, minor, patch in (("carina", 2, 4), ("oracle", 1, 19)):
+    cutoffs = {"carina": (2, 4), "oracle": (1, 19)}
+    for product, (minor, patch) in cutoffs.items():
         previous = f"{product}-v0.{minor}.{patch - 1}"
         current = f"{product}-v0.{minor}.{patch}"
         assert not structure_errors("Historical summary.", previous)
@@ -155,7 +156,9 @@ def self_test():
             f"{sample}\n[Full changelog](https://github.com/{repo}/compare/{previous}...{current})",
             repo, current,
         )
-        cross_product = "oracle-v0.1.19" if product == "carina" else "carina-v0.2.4"
+        other = "oracle" if product == "carina" else "carina"
+        other_minor, other_patch = cutoffs[other]
+        cross_product = f"{other}-v0.{other_minor}.{other_patch}"
         assert violations(
             f"{sample}\n[Full changelog](https://github.com/{repo}/compare/{cross_product}...{current})",
             repo, current,
