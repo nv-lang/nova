@@ -4,7 +4,7 @@
 Oracle 0.1.20 adds typed attributes, compile-time traversal of records
 and sum types, and static function packs. Upgrading from 0.1.19 requires
 changes to named attribute arguments, native pointer access, some effect
-signatures and folds with mutable accumulators.
+signatures, built-in unwrap calls and folds with mutable accumulators.
 
 <!-- PLACEHOLDER LINKS: the zero SHA 0000000000000000000000000000000000000000
      is replaced with the verified source commit for oracle-v0.1.20. -->
@@ -92,8 +92,8 @@ signatures and folds with mutable accumulators.
   denotes `Input[()]`, so a binding or parameter with that annotation
   requires a pure callback.
 
-  Run `nova --strict-effects check` and build natively to check the
-  effect contracts and generated code. See [D448](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d448)
+  Run `nova --strict-effects check path/to/src` with your source path
+  and build natively to check the effect contracts and generated code. See [D448](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d448)
   and [D530](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d530).
 - A row bound such as `[E forbid Db]` rejects a callback with a
   statically known `Db` effect with `E_EFFECT_ROW_FORBID_BOUND`, both
@@ -120,6 +120,26 @@ signatures and folds with mutable accumulators.
   from a factory that produces an `effect Fail[int] { ... }` handler
   that interrupts with an integer, and install it with
   `with Fail[int] = make_handler() { ... }`.
+- Replace built-in `Option.unwrap()` and `Result.unwrap()` calls
+  reported as `E7320`. Under [D85](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d85), use `match`
+  to handle absence or failure locally, or `?` to return the wrapper
+  early from a compatible function. Use `!!` to propagate through
+  `Fail[E]` for `Result[T, E]` or `Fail[RuntimeNoneError]` for
+  `Option[T]`. An exported function must handle that failure locally
+  or declare a compatible effect. For `E_THROW_TYPE_MISMATCH`, check
+  the payload type on both the handler and the function signature.
+  This change applies to the built-in methods, including through
+  transparent aliases. User-defined methods named `unwrap` remain available.
+- For `E_NEVER_HANDLER_RETURN`, examine every path of the handler
+  for an operation declared to return `never`. Use `interrupt value`
+  to leave the handling scope with a result, or end the path with
+  another non-returning operation. Check conditional paths that fall
+  through or execute `return`. See [D61](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d61).
+- In strict tests that need a real clock, import
+  `std.time.duration.{Time, real_time}` and wrap the clock-dependent
+  code in `with Time = real_time() { ... }`. A missing handler is
+  reported at the call as `E_UNDECLARED_TRANSITIVE_EFFECT`.
+  See [D414](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/06-concurrency.md#current-d414).
 - Match the effect, its type arguments and its operation signatures in
   `with`. A bare `with Fail` header can bind a payload type from throws
   in its block that reach the header. If the typed payload comes from
@@ -214,6 +234,14 @@ signatures and folds with mutable accumulators.
 
 ## Fixed
 
+- `RetryPolicy.execute` panics before calling the body if the
+  attempt limit is nonpositive. Exhausting a positive limit still
+  propagates the last typed failure. See the transparent failure forwarding rule in [D325](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/spec/decisions/04-effects.md#current-d325).
+- The native event-loop driver releases its acknowledgement mutex
+  before parking a fiber and keeps cancellation synchronized with
+  acknowledgement. Worker-slot cancellation keeps ownership until
+  outstanding stop callbacks have finished.
+
 - Derived `Clone` checks nested element bounds and follows transparent
   aliases. Records with the same name in different modules use their
   own clone methods. A cloned string shares its immutable byte buffer.
@@ -296,14 +324,14 @@ signatures and folds with mutable accumulators.
   [Reflection and serialization scope](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/wip/oracle-0.1.20-status.ru.md)
 - Named tuple defaults that call functions have known linking and
   effect-checking defects. Evaluate the call at the construction site
-  and pass the field explicitly. [Default expression tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3113)
+  and pass the field explicitly. [Default expression tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3115-L3116)
 - Some call paths can accept a function value where a non-function
   argument is expected. Call the function explicitly to pass its result,
   or declare a callable parameter. When checking strict effects, run
   `nova --strict-effects check` directly on the source as well as running
   its tests.
-  [Function argument tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L2698)
-  [Strict checking tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3106)
+  [Function argument tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L2699)
+  [Strict checking tracking](https://github.com/nv-lang/nova/blob/0000000000000000000000000000000000000000/docs/plans/221.1-bug-sweep.md#L3108)
 - A standalone `// EXPECT_TIMEOUT` selects the timeout test category,
   but an executable that reaches its deadline is still reported as a
   failure. `EXPECT_TIMEOUT_MS` keeps the fixture's existing category.
