@@ -223,6 +223,10 @@ PAR_DEADLINE_DEFAULT=${NOVAC_PAR_DEADLINE:-600}
 
 floor_for() {
     case "$1" in
+        # One deadline covers discovery, native compilation, all cases and the
+        # control. At 600 s CI cut off push after 605 cases and full after 414
+        # (52934841901 and 52941623450). Keep per-process timeouts unchanged.
+        check-novac-module-tests.sh)         echo 1200 ;;
         check-novac-fuzz-zero-panic.sh)      echo 300 ;;
         check-novac-selftest-proves-red.sh)  echo 600 ;;
         check-novac-iteration-cost.sh)       echo 600 ;;

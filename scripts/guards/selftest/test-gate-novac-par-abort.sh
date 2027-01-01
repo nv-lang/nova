@@ -114,6 +114,28 @@ run_case() { # <файл-заглушки> <сообщение-стража> -> 
     ) 2>&1
 }
 
+# Exercise the real parallel launcher. The module guard covers the entire
+# inventory, while the fixture below that deliberately hangs uses a short cap.
+cat > "$TMP/check-novac-module-tests.sh" <<'STUB'
+echo "module-limit=[$NOVAC_STEP_DEADLINE]"
+STUB
+for tier in push full; do
+    budget=$(NOVAC_TIER=$tier NOVAC_PAR_DEADLINE=600 CAL=1 run_case "$TMP/check-novac-module-tests.sh" "$MSG_RED")
+    has "module-limit=[1200]" "$budget" "module inventory has its own finite budget ($tier)"
+done
+small=$(NOVAC_PAR_DEADLINE=1 CAL=1 run_case "$TMP/check-novac-module-tests.sh" "$MSG_RED")
+has "module-limit=[1200]" "$small" "a smaller default cannot cut the module floor"
+large=$(NOVAC_PAR_DEADLINE=700 CAL=2 run_case "$TMP/check-novac-module-tests.sh" "$MSG_RED")
+has "module-limit=[1400]" "$large" "a larger calibrated default remains effective"
+cat > "$TMP/g_hang.sh" <<'STUB'
+sleep 20
+echo unexpected-completion
+STUB
+hung=$(NOVAC_PAR_DEADLINE=1 CAL=1 run_case "$TMP/g_hang.sh" "$MSG_RED")
+has "ОБРЫВ: g_hang.sh" "$hung" "a real timeout still aborts the parallel guard"
+has_no "unexpected-completion" "$hung" "hung guard did not finish"
+has_no "$MSG_RED" "$hung" "timeout is not a test verdict"
+
 echo "== 1-2. подоболочка умерла: файла .rc нет =="
 OUT_ABORT="$(run_case "$TMP/g_abort.sh" "$MSG_ABORT")"
 has    "ОБРЫВ"   "$OUT_ABORT" "сводка называет ОБРЫВ"
