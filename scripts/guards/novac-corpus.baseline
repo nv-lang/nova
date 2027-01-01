@@ -401,7 +401,7 @@
 # Of 119 files, both tools accept 74 and reject 5. Of the 74, 68 match
 # at runtime, 5 lack an entry point and vec_cap is the existing allowance.
 # RATCHET-UP contract-match 75 -> 79, behavior-match 64 -> 68.
-# 2914: On 2c123e1dc both checkers accept examples/flagship/aggregator/test_support/ffi.nv.
+# 2895: On 2c123e1dc both checkers accept examples/flagship/aggregator/test_support/ffi.nv.
 # It has no entry point. The other new file, clock.nv, is Oracle-only.
 # Of 121 files both accept 75 and reject 5. Runtime matches remain at 68.
 # RATCHET-UP contract-match 79 -> 80.
