@@ -87,7 +87,7 @@ doc/tasks/137-poluchit-novyy-build-run-pass-na-realnom/evidence/** -text
 # ОКРУЖЕНИЮ разом на 99 файлах. Сейчас зелено только потому, что файлы
 # легли на диск как LF и checkout их не трогал.
 *.py            text eol=lf
-scripts/tools/carina-test-spans.nv text eol=lf
+scripts/tools/**/*.nv text eol=lf
 
 # ЗАМЕР КЛАССА 2026-09-07 (после починки `*.py`): под `scripts/` и `.claude/`
 # без закрепления оставалось 48 файлов из 591. Ниже — те из них, где CRLF ломает
