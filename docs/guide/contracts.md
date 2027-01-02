@@ -2,19 +2,8 @@
 
 **English** | [Русский](contracts.ru.md)
 
-Nova's contract system lets you state what a function **requires** and
-**ensures**, then verifies those claims at compile time via an SMT solver.
-Nova uses **enforce-with-elision** (D24 / Plan 140), *not* debug-only asserts:
-a **proven** contract is elided (zero runtime cost, even in debug); an
-**unproven** one is enforced at runtime in **both debug and release**
-(fail-fast `nova_contract_violation` abort, never silent UB). You opt out of
-an unproven check only explicitly — per-fn `#unchecked` or build-policy
-`--contracts=off`. The opt-out has three scopes (Plan 140.3): `#unchecked` on
-a **fn**, `#unchecked` on a **module** (`#unchecked` before `module X`), or the
-build flag; and Eiffel-style **per-kind** granularity — `#unchecked(requires)` /
-`#unchecked(ensures)` / `#unchecked(invariant)` (combinable, fn or module) elide
-only the listed kinds. Without the SMT backend the proven set is empty, so every
-contract is checked (safe degrade, slower, not unsafe).
+A contract states what must hold when a function starts (`requires`)
+and what it guarantees on successful return (`ensures`).
 
 A contract violation — like an `assert` failure — is **panic-class**: caught by a
 `consume`/supervised scope it is classified as a `Panic`, not a recoverable
@@ -36,46 +25,47 @@ Spec: [D24](../../spec/decisions/09-tooling.md#d24-стратегия-smt-про
 
 
 ## When contracts are checked: at compile time and at run time
+[D421](../../spec/decisions/09-tooling.md#current-d421) defines two build modes for contracts.
 
-A contract has two independent lines of defence.
+- `--contracts=checked` (the `dev` default) runs both ordinary checks and checks marked `#debug`.
+- `--contracts=optimized` (the `release` default) removes checks marked `#debug`. The compiler can remove an ordinary check only if it proves the check always passes.
 
-**At run time — always.** `requires`, `ensures` and `invariant` are checked while
-the program runs. This needs no flags and cannot be turned off: a violated
-contract stops the program with a diagnostic.
+Put `#debug` before an individual `requires`, `ensures`, `invariant` or `assert(...)` only if the program remains correct without that check. You cannot disable checks for a whole function, module or kind of condition.
 
-**At compile time — on request.** The compiler can PROVE a contract via an SMT
-solver. A proven contract buys exactly one thing: its run-time check can be
-**removed** from the finished program — it is true by construction, so there is
-nothing left to check.
+Save this example as `demo.nv`.
 
-As of 0.1 proving is **off by default** and is enabled by a flag:
+```nova
+module demo
 
-```bash
-nova check --verify   # prove contracts while checking
-nova build --verify   # prove, and drop proven checks from the binary
+fn double(x int) -> int
+    requires x >= 0
+    #debug requires x > 0
+{
+    x * 2
+}
+
+fn main() Io -> () { println(double(0)) }
 ```
 
-### Why it is off by default
+After `nova build demo.nv --contracts=checked`, the program panics before printing a number because zero fails `x > 0`.
 
-Proving is expensive work, and paying for it on every build is pointless: on
-ordinary code without contracts it finds nothing and still costs time. Turn it on
-where it pays off — in release builds where the finished program's speed matters,
-and when you want to confirm a contract is genuinely provable rather than merely
-"has not failed yet".
+After `nova build demo.nv --contracts=optimized`, the program prints
 
-### What this means for safety
+```text
+0
+```
 
-**Nothing.** The flag affects compile speed and the speed of the finished
-program, not its correctness:
+Change `double(0)` to `double(-1)`. Both modes now panic on the ordinary condition `x >= 0`.
 
-- **without `--verify`** — no contract is proven, so **every** check stays in the
-  program and runs at execution time;
-- **with `--verify`** — proven checks are dropped as true by construction,
-  unproven ones remain.
+### Proof at compile time
 
-So omitting the flag makes the program slower, never less safe. The converse does
-not hold either: the flag cannot "miss" a violation — whatever is not proven is
-checked at run time.
+Nova Oracle uses a separate flag, `--verify`, to request proofs from an SMT solver. Selecting `optimized` alone does not guarantee that the solver runs.
+
+```bash
+nova check demo.nv --verify
+nova build demo.nv --contracts=optimized --verify
+```
+
 ## Contents
 
 - [Quickstart](#quickstart)
@@ -279,8 +269,8 @@ fn at(v Vec[int], i int) -> int
 Elision needs the SMT backend (`NOVA_SMT_BACKEND=z3`); without it every access is
 checked (safe degrade). It also needs the vector's **length to be invariant** in
 scope — a length-changing call (`push`/`pop`/…) on the same vector keeps the check
-(soundness). For accesses proven only via a `requires`, the check is kept under
-`--contracts=off` / `#unchecked` (where the `requires` is no longer enforced).
+(soundness). In `optimized` mode, a removed `#debug requires` cannot serve
+as a safety guarantee.
 `@get`/`@first`/`@last` return `Option` and stay `None` on OOB — they carry no
 bounds contract.
 
@@ -343,10 +333,9 @@ and all contracts as an SMT query. If the solver cannot prove the
 contracts — unknown, timeout, or counterexample — compilation
 **fails** with an error (no runtime fallback).
 
-Without `#verify`, contracts are still tried by the SMT solver, but
-a failure only produces a warning `W2401`/`W2402` and a runtime
-check in debug — the build succeeds. `#verify` upgrades that to a
-hard error.
+When verification is enabled without `#verify`, an unsuccessful proof can
+produce a warning (`W2401` or `W2402`). The ordinary runtime check stays
+in both modes.
 
 > **History:** `#verify` was called `#must_verify` before Plan 33.3,
 > when it was renamed. Any old text mentioning `#must_verify`
@@ -393,11 +382,9 @@ fn safe_log(x int) -> int
 
 ### `#unverified`
 
-Opts out of SMT *verification* (not enforcement). The contracts are
-**unproven**, so they are enforced at runtime in **both debug and release**
-(enforce-with-elision — nothing is elided). Use for contracts the solver
-cannot handle (non-linear arithmetic, string predicates, etc.). To drop the
-runtime check too, use `#unchecked` / `--contracts=off`.
+`#unverified` skips proof for this function. Ordinary checks remain in both
+modes. The build mode still controls `#debug` checks. Use this attribute
+when the solver cannot handle a condition such as nonlinear arithmetic.
 
 ```nova
 #unverified
@@ -814,10 +801,10 @@ always-on overflow check (`nova_int_checked_*`). When the Z3 backend proves the 
 stays in the 64-bit range — from loop bounds, literals, or a `requires` — the check is
 **removed** (zero-cost), exactly like an elided bounds check (D272, same enforce-with-
 elision model). A loop-bounded `i + j` or a `requires`-bounded `a + b` emits a plain C
-operator; an unprovable op keeps the check (debug *and* release). Elision is **proof-
-only** — never triggered by `#unchecked` alone: a check proven only via `requires` is
-kept under `--contracts=off` / `#unchecked(requires)`. Needs `NOVA_SMT_BACKEND=z3`;
-without it every op is checked. `*` is non-linear, so Z3 may leave it checked.
+operator. An unproven operation keeps its check in both modes. In `optimized`
+mode the proof must hold independently of removed `#debug` checks.
+This requires `NOVA_SMT_BACKEND=z3`. Without it every operation is checked.
+Multiplication is nonlinear, so Z3 may leave it checked.
 
 Bitwise operators `&`, `|`, `^`, `<<`, `>>` are available in contracts
 on sized-integer operands (they remain unsupported on `int`).
@@ -1004,14 +991,15 @@ result-ref       = 'result'                  // only in ensures
 | Attribute | On | Meaning |
 |---|---|---|
 | `#verify` | fn | **Strict** SMT: compile error if contracts not proven (was `#must_verify` pre-Plan 33.3) |
-| `#unverified` | fn | Skip SMT; contracts enforced at runtime in debug **and** release (unproven) |
+| `#debug` | Clause or `assert` | Run only in `checked` mode |
+| `#unverified` | fn | Skip proof and keep ordinary runtime checks |
 | `#pure` | fn | Explicit pure declaration (no effects); usable in contract expressions. Voluntary — purity is inferred automatically for effect-free bodies; needed only where inference can't reach (`extern` fns) |
 | `#nooverflow` | fn | Add overflow proof obligations for every `+`/`-`/`*` on sized integers |
 | `#trusted` | fn / `with` binding | Accept contracts as axioms without proof |
 | `#opaque` | `#pure` fn | Hide body from SMT; require `reveal` to expose |
 | `#fuel(n)` | `#opaque #pure` fn | N-level recursive unrolling after `reveal` |
 | `#verify_timeout(ms)` | `#verify` fn | Override per-function SMT timeout |
-| *(no attribute)* | fn with contracts | Soft mode: SMT tries, failure → W2401/W2402 warning + runtime check in debug **and** release |
+| *(no attribute)* | fn with contracts | When verification is enabled, an unsuccessful proof can warn and leave the ordinary runtime check in place |
 
 ---
 
