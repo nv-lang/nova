@@ -574,6 +574,13 @@ impl Numberer<'_> {
                         self.expr(value);
                     }
                 }
+                // Contract calls use the same resolved-callee channel as body calls.
+                for contract in &mut f.contracts {
+                    self.expr(&mut contract.expr);
+                    if let Some(message) = &mut contract.message_expr {
+                        self.expr(message);
+                    }
+                }
                 match &mut f.body {
                     FnBody::Expr(e) => self.expr(e),
                     FnBody::Block(b) => self.block(b),
@@ -902,7 +909,8 @@ impl Numberer<'_> {
                     self.block(&mut arm.body);
                 }
             }
-            ExprKind::Forall { body, .. } | ExprKind::Exists { body, .. } => {
+            ExprKind::Forall { range, body, .. } | ExprKind::Exists { range, body, .. } => {
+                self.expr(range);
                 self.expr(body);
             }
             // Leaves — no sub-expressions.

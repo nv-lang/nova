@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+module standalone.p2986_overload_last_read
+
+fn valid(x str) -> bool => true
+
+fn valid(mut x int) -> bool {
+    x += 1
+    x >= 0
+}
+
+fn observe(t str) -> str
+    #debug requires valid(t)
+{ t }
+
+fn main() Io -> () { println(observe("ok")) }

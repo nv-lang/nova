@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT ok
+module standalone.p2986_overload_arity_read
+
+fn valid(mut x int, step int) -> bool {
+    x += step
+    x >= 0
+}
+
+fn valid(x str) -> bool => true
+
+fn observe(t str) -> str
+    #debug requires valid(t)
+{ t }
+
+fn main() Io -> () { println(observe("ok")) }

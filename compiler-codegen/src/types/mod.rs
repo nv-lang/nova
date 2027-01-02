@@ -65838,6 +65838,7 @@ pub(crate) fn call_target_name(e: &Expr) -> Option<String> {
 // Contract expressions are checked before the resolved-call graph is complete.
 // Keep the call sites for the subsequent origin analysis (reg 2986).
 struct PredicateCall<'a> {
+    owner: &'a FnDecl,
     expr: &'a Expr,
     name: &'a str,
     candidates: Vec<&'a FnDecl>,
@@ -65906,11 +65907,29 @@ impl<'a> ContractCtx<'a> {
     }
 
     fn check_writes(&self, ctx: &TypeCheckCtx, writers: &HashSet<Span>, errors: &mut Vec<Diagnostic>) {
-        let resolved = ctx.resolved_callees.borrow();
         for call in &self.predicate_calls {
             let at = call.expr.span;
-            let writes = if let Some(target) = resolved.get(&call.expr.id).filter(|_| call.expr.id.is_set()) {
-                writers.contains(target)
+            // Resolve overloads once for both the write summary and the C calling
+            // convention. The ordinary body walk does not visit contract clauses.
+            let id = call.expr.id;
+            if id.is_set() && self.fn_names.get(call.name).is_some_and(|decls| decls.len() > 1)
+                && !ctx.resolved_callees.borrow().contains_key(&id)
+            {
+                if let ExprKind::Call { func, args, trailing } = &call.expr.kind {
+                    let mut scope: HashMap<_, _> = call.owner.params.iter()
+                        .map(|p| (p.name.clone(), p.ty.clone())).collect();
+                    if let Some(ret) = &call.owner.return_type {
+                        scope.insert("result".into(), ret.clone());
+                    }
+                    ctx.f1_check_call(
+                        func, args, trailing.as_ref().map(|t| (t, None)),
+                        &fn_generic_scope(call.owner), &scope, &mut Vec::new(), id, None,
+                    );
+                }
+            }
+            let resolved = ctx.resolved_callees.borrow().get(&id).copied();
+            let writes = if let Some(target) = resolved.filter(|_| id.is_set()) {
+                writers.contains(&target)
             } else {
                 // Some contract calls have no resolved id. Use the same
                 // module/import visibility as ordinary bare-name calls.
@@ -66196,7 +66215,7 @@ impl<'a> ContractCtx<'a> {
                                 && receiver.as_ref().is_none_or(|ty| fd.receiver.as_ref().is_some_and(|r| &r.type_name == ty))
                                 && crate::argbind::bind_call_args(&fd.params, args).is_ok()
                         }).collect();
-                        self.predicate_calls.push(PredicateCall { expr: e, name, candidates });
+                        self.predicate_calls.push(PredicateCall { owner, expr: e, name, candidates });
                     }
                 }
                 // Detect `old(...)` — special-cased call.
