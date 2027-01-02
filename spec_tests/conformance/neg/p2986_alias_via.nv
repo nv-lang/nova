@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CONTRACT_WRITE
+module neg.p2986_alias_via
+
+type CountBox { mut n int }
+
+fn bump(mut box CountBox) -> bool {
+    box.n += 1
+    box.n > 0
+}
+
+fn through_alias(mut box CountBox) -> bool {
+    mut other = box
+    bump(other)
+}
+
+fn observe(mut t CountBox) -> int
+    // nova:expect E_CONTRACT_WRITE
+    #debug requires through_alias(t)
+{ t.n }

@@ -2202,7 +2202,7 @@ fn check_module_impl(
     // - `old(...)` запрещён в `requires`;
     // - composition (вызов другой fn в контракте) запрещён в 33.1
     //   (будет разрешён для #pure в 33.2).
-    let contract_ctx = ContractCtx::build(module);
+    let mut contract_ctx = ContractCtx::build(module);
     perf.mark("ContractCtx::build");
     contract_ctx.check_module(module, &mut errors);
     perf.mark("ContractCtx::check_module");
@@ -2568,6 +2568,7 @@ fn check_module_impl(
     // check pass populates it, same requirement `check_unsafe_context_in_
     // module` above already has). Prints nothing unless
     // `NOVA_DEBUG_FIBER_SAFETY=1`.
+    let mut writers = HashSet::new();
     lock_isolation::contracts::check_contracts(
         module,
         &type_check_ctx.resolved_callees.borrow(),
@@ -2581,8 +2582,10 @@ fn check_module_impl(
         &type_check_ctx,
         &mut env.lock_transfer_calls,
         &mut env.lock_synchronous_callbacks,
+        (!contract_ctx.predicate_calls.is_empty()).then_some(&mut writers),
         &mut errors,
     );
+    contract_ctx.check_writes(&type_check_ctx, &writers, &mut errors);
     let fiber_safety = fiber_safety::run(module, &type_check_ctx);
     let fiber_safety_tags = &fiber_safety.tags;
     perf.mark("fiber_safety::run (238 Ф.1)");
@@ -65832,13 +65835,22 @@ pub(crate) fn call_target_name(e: &Expr) -> Option<String> {
 //    разрешит для @pure функций).
 // ──────────────────────────────────────────────────────────────────────────
 
+// Contract expressions are checked before the resolved-call graph is complete.
+// Keep the call sites for the subsequent origin analysis (reg 2986).
+struct PredicateCall<'a> {
+    expr: &'a Expr,
+    name: &'a str,
+    candidates: Vec<&'a FnDecl>,
+}
+
 /// Контекст контракт-проверок.
 ///
 /// Plan 33.2 Ф.7: разрешает composition — вызов `#pure` функций
 /// в контрактах. Non-`#pure` функции в контрактах — compile error.
-struct ContractCtx {
+struct ContractCtx<'a> {
+    predicate_calls: Vec<PredicateCall<'a>>,
     /// Рмена всех top-level fn.
-    fn_names: HashSet<String>,
+    fn_names: HashMap<String, Vec<&'a FnDecl>>,
     /// Рмена fn объявленных `#pure` (через атрибут).
     /// Рспользуются для разрешения composition в контрактах (33.2).
     pure_fn_names: HashSet<String>,
@@ -65853,15 +65865,15 @@ struct ContractCtx {
     pure_views: HashMap<String, Vec<(String, usize)>>,
 }
 
-impl ContractCtx {
-    fn build(module: &Module) -> Self {
-        let mut fn_names = HashSet::new();
+impl<'a> ContractCtx<'a> {
+    fn build(module: &'a Module) -> Self {
+        let mut fn_names = HashMap::<_, Vec<_>>::new();
         let mut pure_fn_names = HashSet::new();
         let mut pure_views: HashMap<String, Vec<(String, usize)>> = HashMap::new();
         for item in &module.items {
             match item {
                 Item::Fn(fd) => {
-                    fn_names.insert(fd.name.clone());
+                    fn_names.entry(fd.name.clone()).or_default().push(fd);
                     if matches!(fd.purity, Purity::Pure) {
                         pure_fn_names.insert(fd.name.clone());
                     }
@@ -65890,10 +65902,35 @@ impl ContractCtx {
         for name in inferred {
             pure_fn_names.insert(name);
         }
-        Self { fn_names, pure_fn_names, pure_views }
+        Self { fn_names, pure_fn_names, pure_views, predicate_calls: Vec::new() }
     }
 
-    fn check_module(&self, module: &Module, errors: &mut Vec<Diagnostic>) {
+    fn check_writes(&self, ctx: &TypeCheckCtx, writers: &HashSet<Span>, errors: &mut Vec<Diagnostic>) {
+        let resolved = ctx.resolved_callees.borrow();
+        for call in &self.predicate_calls {
+            let at = call.expr.span;
+            let writes = if let Some(target) = resolved.get(&call.expr.id).filter(|_| call.expr.id.is_set()) {
+                writers.contains(target)
+            } else {
+                // Some contract calls have no resolved id. Use the same
+                // module/import visibility as ordinary bare-name calls.
+                let mut visible = ctx.narrow_by_fn_imports(
+                    at.file_id, call.name, call.candidates.clone(),
+                );
+                if visible.iter().any(|fd| ctx.same_physical_module(at.file_id, fd.span.file_id)) {
+                    visible.retain(|fd| ctx.same_physical_module(at.file_id, fd.span.file_id));
+                }
+                !visible.is_empty() && visible.iter().all(|fd| writers.contains(&fd.span))
+            };
+            if writes {
+                errors.push(Diagnostic::new(format!(
+                    "[E_CONTRACT_WRITE] contract predicate `{}` may modify caller state through an argument or receiver",
+                    call.name), at));
+            }
+        }
+    }
+
+    fn check_module(&mut self, module: &'a Module, errors: &mut Vec<Diagnostic>) {
         for item in &module.items {
             if let Item::Fn(fd) = item {
                 self.check_fn(fd, errors);
@@ -65901,7 +65938,7 @@ impl ContractCtx {
         }
     }
 
-    fn check_fn(&self, fd: &FnDecl, errors: &mut Vec<Diagnostic>) {
+    fn check_fn(&mut self, fd: &'a FnDecl, errors: &mut Vec<Diagnostic>) {
         // Plan 33.2 Ф.5: проверка modifies-frame.
         // Если объявлен `modifies`, все assignment'ы внутри body должны
         // быть покрыты frame-target'ами.
@@ -65937,15 +65974,15 @@ impl ContractCtx {
         for contract in &fd.contracts {
             match contract.kind {
                 ContractKind::Requires => {
-                    self.check_requires_expr(&contract.expr, &fn_effects, &fd.name, errors);
+                    self.check_requires_expr(&contract.expr, &fn_effects, fd, errors);
                 }
                 ContractKind::Ensures => {
-                    self.check_ensures_expr(&contract.expr, &fn_effects, &fd.name, errors);
+                    self.check_ensures_expr(&contract.expr, &fn_effects, fd, errors);
                 }
                 ContractKind::EnsuresFail => {
                     // D.1.5: ensures_fail — проверяем как ensures (V1 bootstrap).
                     // V2: добавить проверку что `result` не используется.
-                    self.check_ensures_expr(&contract.expr, &fn_effects, &fd.name, errors);
+                    self.check_ensures_expr(&contract.expr, &fn_effects, fd, errors);
                 }
             }
             // Plan 140.3 ([M-140.1-message-interpolation]): sub-выражения
@@ -65954,9 +65991,9 @@ impl ContractCtx {
             if let Some(msg_expr) = &contract.message_expr {
                 match contract.kind {
                     ContractKind::Requires =>
-                        self.check_requires_expr(msg_expr, &fn_effects, &fd.name, errors),
+                        self.check_requires_expr(msg_expr, &fn_effects, fd, errors),
                     _ =>
-                        self.check_ensures_expr(msg_expr, &fn_effects, &fd.name, errors),
+                        self.check_ensures_expr(msg_expr, &fn_effects, fd, errors),
                 }
             }
         }
@@ -66101,31 +66138,31 @@ impl ContractCtx {
 
     /// `requires`: запрещены `result` и `old(...)`.
     fn check_requires_expr(
-        &self,
-        e: &Expr,
+        &mut self,
+        e: &'a Expr,
         fn_effects: &HashSet<String>,
-        fn_name: &str,
+        owner: &'a FnDecl,
         errors: &mut Vec<Diagnostic>,
     ) {
-        self.walk_expr(e, fn_effects, fn_name, errors, /*in_ensures*/ false);
+        self.walk_expr(e, fn_effects, owner, errors, /*in_ensures*/ false);
     }
 
     /// `ensures`: `result`/`old(...)` разрешены; composition запрещён в 33.1.
     fn check_ensures_expr(
-        &self,
-        e: &Expr,
+        &mut self,
+        e: &'a Expr,
         fn_effects: &HashSet<String>,
-        fn_name: &str,
+        owner: &'a FnDecl,
         errors: &mut Vec<Diagnostic>,
     ) {
-        self.walk_expr(e, fn_effects, fn_name, errors, /*in_ensures*/ true);
+        self.walk_expr(e, fn_effects, owner, errors, /*in_ensures*/ true);
     }
 
     fn walk_expr(
-        &self,
-        e: &Expr,
+        &mut self,
+        e: &'a Expr,
         fn_effects: &HashSet<String>,
-        fn_name: &str,
+        owner: &'a FnDecl,
         errors: &mut Vec<Diagnostic>,
         in_ensures: bool,
     ) {
@@ -66139,6 +66176,29 @@ impl ContractCtx {
                 }
             }
             ExprKind::Call { func, args, .. } => {
+                let base = match &func.kind {
+                    ExprKind::TurboFish { base, .. } => &base.kind,
+                    other => other,
+                };
+                if let ExprKind::Ident(name) | ExprKind::Member { name, .. } = base {
+                    if let Some(decls) = self.fn_names.get(name) {
+                        let receiver = match base {
+                            ExprKind::Member { obj, .. } => match &obj.kind {
+                                ExprKind::SelfAccess => owner.receiver.as_ref().map(|r| r.type_name.clone()),
+                                ExprKind::Ident(id) => owner.params.iter().find(|p| p.name == *id)
+                                    .and_then(|p| typeref_flat_name(&p.ty)),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        let candidates = decls.iter().copied().filter(|fd| {
+                            fd.receiver.is_some() == matches!(base, ExprKind::Member { .. })
+                                && receiver.as_ref().is_none_or(|ty| fd.receiver.as_ref().is_some_and(|r| &r.type_name == ty))
+                                && crate::argbind::bind_call_args(&fd.params, args).is_ok()
+                        }).collect();
+                        self.predicate_calls.push(PredicateCall { expr: e, name, candidates });
+                    }
+                }
                 // Detect `old(...)` — special-cased call.
                 if let ExprKind::Ident(name) = &func.kind {
                     if name == "old" {
@@ -66151,7 +66211,7 @@ impl ContractCtx {
                         // Walk old() arg ONCE; it's a snapshot of pre-state,
                         // not a composition.
                         for a in args {
-                            self.walk_expr(a.expr(), fn_effects, fn_name, errors, in_ensures);
+                            self.walk_expr(a.expr(), fn_effects, owner, errors, in_ensures);
                         }
                         return;
                     }
@@ -66176,7 +66236,7 @@ impl ContractCtx {
                                     "pure_view `{}.{}` referenced in contract of `{}`, \
                                      but effect `{}` is not in this function's signature \
                                      (add `{}` to effects)",
-                                    effect_name, name, fn_name,
+                                    effect_name, name, owner.name,
                                     effects_hint.join("` or `"),
                                     effects_hint.join("` or `"),
                                 ),
@@ -66196,7 +66256,7 @@ impl ContractCtx {
                         // pure_view-вызов разрешён; walk args, не walk
                         // callee (это identifier-name pure_view, не fn).
                         for a in args {
-                            self.walk_expr(a.expr(), fn_effects, fn_name, errors, in_ensures);
+                            self.walk_expr(a.expr(), fn_effects, owner, errors, in_ensures);
                         }
                         return;
                     }
@@ -66207,7 +66267,7 @@ impl ContractCtx {
                     // (extern), НЕ обязательное условие композиции
                     // (владелец-норматив 2026-07-31: атрибут-костыль нельзя
                     // вымогать там, где чистота выводима).
-                    if self.fn_names.contains(name) && !self.pure_fn_names.contains(name) {
+                    if self.fn_names.contains_key(name) && !self.pure_fn_names.contains(name) {
                         errors.push(Diagnostic::new(
                             format!(
                                 "calling function `{}` in a contract requires it to be pure \
@@ -66238,7 +66298,7 @@ impl ContractCtx {
                 // не гейтуем.
                 if let ExprKind::Member { name, .. } = &func.kind {
                     if !matches!(name.as_str(), "len" | "cap" | "byte_len" | "is_empty")
-                        && self.fn_names.contains(name) && !self.pure_fn_names.contains(name)
+                        && self.fn_names.contains_key(name) && !self.pure_fn_names.contains(name)
                     {
                         errors.push(Diagnostic::new(
                             format!(
@@ -66253,34 +66313,38 @@ impl ContractCtx {
                     }
                 }
                 // Walk callee + args.
-                self.walk_expr(func, fn_effects, fn_name, errors, in_ensures);
+                self.walk_expr(func, fn_effects, owner, errors, in_ensures);
                 for a in args {
-                    self.walk_expr(a.expr(), fn_effects, fn_name, errors, in_ensures);
+                    self.walk_expr(a.expr(), fn_effects, owner, errors, in_ensures);
                 }
             }
             ExprKind::Binary { left, right, .. } => {
-                self.walk_expr(left, fn_effects, fn_name, errors, in_ensures);
-                self.walk_expr(right, fn_effects, fn_name, errors, in_ensures);
+                self.walk_expr(left, fn_effects, owner, errors, in_ensures);
+                self.walk_expr(right, fn_effects, owner, errors, in_ensures);
             }
             ExprKind::Unary { operand, .. } => {
-                self.walk_expr(operand, fn_effects, fn_name, errors, in_ensures);
+                self.walk_expr(operand, fn_effects, owner, errors, in_ensures);
             }
             ExprKind::Member { obj, .. } => {
-                self.walk_expr(obj, fn_effects, fn_name, errors, in_ensures);
+                self.walk_expr(obj, fn_effects, owner, errors, in_ensures);
             }
             ExprKind::Index { obj, index } => {
-                self.walk_expr(obj, fn_effects, fn_name, errors, in_ensures);
-                self.walk_expr(index, fn_effects, fn_name, errors, in_ensures);
+                self.walk_expr(obj, fn_effects, owner, errors, in_ensures);
+                self.walk_expr(index, fn_effects, owner, errors, in_ensures);
             }
             ExprKind::As(inner, _) | ExprKind::Is(inner, _) => {
-                self.walk_expr(inner, fn_effects, fn_name, errors, in_ensures);
+                self.walk_expr(inner, fn_effects, owner, errors, in_ensures);
             }
             ExprKind::Try(inner) | ExprKind::Bang(inner) | ExprKind::RefArg(inner) => {
-                self.walk_expr(inner, fn_effects, fn_name, errors, in_ensures);
+                self.walk_expr(inner, fn_effects, owner, errors, in_ensures);
+            }
+            ExprKind::Forall { range, body, .. } | ExprKind::Exists { range, body, .. } => {
+                self.walk_expr(range, fn_effects, owner, errors, in_ensures);
+                self.walk_expr(body, fn_effects, owner, errors, in_ensures);
             }
             ExprKind::Coalesce(l, r) => {
-                self.walk_expr(l, fn_effects, fn_name, errors, in_ensures);
-                self.walk_expr(r, fn_effects, fn_name, errors, in_ensures);
+                self.walk_expr(l, fn_effects, owner, errors, in_ensures);
+                self.walk_expr(r, fn_effects, owner, errors, in_ensures);
             }
             // Литералы, paths, и прочее — не интересно для базовых правил.
             _ => {}

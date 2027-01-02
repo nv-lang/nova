@@ -39,6 +39,9 @@ impl Place {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Bindings {
+    // Assignment to an in-out slot reaches the caller even when its value
+    // has no aliases (e.g. int). Shadowing creates a new, local slot.
+    input_slots: HashMap<String, usize>,
     values: HashMap<String, Origins>,
     places: HashMap<String, Place>,
     held: HashMap<Place, ExprId>,
@@ -64,6 +67,9 @@ struct ProtectedPlace {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Summary {
+    // Inputs written through the body or a resolved callee. Unlike retention,
+    // a write to an in-out scalar is visible even though reading it is a copy.
+    written: Origins,
     retained: Origins,
     returned: Origins,
     opaque: bool,
@@ -127,10 +133,38 @@ struct Body<'a, 'm, 'p> {
 }
 
 impl Body<'_, '_, '_> {
+    fn write_place(&mut self, target: &Expr, locals: &Bindings) {
+        use ExprKind::*;
+        match &target.kind {
+            Ident(name) => {
+                if let Some(&index) = locals.input_slots.get(name) {
+                    self.summary.written.insert(Origin::Param(index));
+                }
+            }
+            SelfAccess => { self.summary.written.insert(Origin::Receiver); }
+            Member { obj, .. } | Index { obj, .. } => self.write_through(obj, locals),
+            RefArg(inner) => self.write_place(inner, locals),
+            _ => {}
+        }
+    }
+
+    fn write_through(&mut self, object: &Expr, locals: &Bindings) {
+        match &object.kind {
+            ExprKind::Ident(name) => {
+                self.write_place(object, locals);
+                if let Some(origins) = locals.get(name) {
+                    self.summary.written.extend(origins.intersection(&self.inputs));
+                }
+            }
+            _ => self.write_place(object, locals),
+        }
+    }
+
     fn bind(&self, pattern: &Pattern, value: &Origins, locals: &mut Bindings) {
         let mut names = HashSet::new();
         crate::free_idents::collect_pattern_bindings(pattern, &mut names);
         for name in names {
+            locals.input_slots.remove(&name);
             locals.moves.insert(name.clone(), VarState::Live);
             locals.insert(name, value.clone());
         }
@@ -212,6 +246,7 @@ impl Body<'_, '_, '_> {
                 }
                 Stmt::Expr(e) => { self.expr(e, &mut inner); }
                 Stmt::Assign { target, op, value, .. } => {
+                    self.write_place(target, &inner);
                     let origins = self.expr(value, &mut inner);
                     if let ExprKind::Ident(name) = &target.kind {
                         if *op == crate::ast::AssignOp::Assign {
@@ -305,6 +340,7 @@ impl Body<'_, '_, '_> {
                 }
                 Stmt::TupleAssign { lhs, rhs, .. } => {
                     let values: Vec<_> = rhs.iter().map(|value| self.expr(value, &mut inner)).collect();
+                    for target in lhs { self.write_place(target, &inner); }
                     if values.len() == lhs.len() {
                         for (target, origins) in lhs.iter().zip(values) {
                             if let ExprKind::Ident(name) = &target.kind {
@@ -1104,6 +1140,7 @@ impl Body<'_, '_, '_> {
         self.summary.unverified_guard_roots.extend(callback.summary.unverified_guard_roots);
         self.summary.unverified_guard_scope |= callback.summary.unverified_guard_scope;
         self.summary.reacquired_locks.extend(callback.summary.reacquired_locks);
+        self.summary.written.extend(callback.summary.written);
         self.summary.retained.extend(callback.summary.retained);
         self.summary.opaque |= callback.summary.opaque;
         self.transfer_errors.extend(callback.transfer_errors);
@@ -1576,6 +1613,20 @@ impl Body<'_, '_, '_> {
                     }
                     out
                 };
+                for origin in &summary.written {
+                    match origin {
+                        Origin::Receiver => {
+                            if let Some(obj) = obj { self.write_through(obj, locals); }
+                        }
+                        Origin::Param(index) => {
+                            if let Some(ArgBinding::Positional(i) | ArgBinding::Named(i)) = ordered.get(*index) {
+                                self.write_place(args[*i].expr(), locals);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                self.summary.written.extend(instantiate(&summary.written).intersection(&self.inputs));
                 let mut retained = instantiate(&summary.retained);
                 let mut returned = instantiate(&summary.returned);
                 for (origins, into) in [
@@ -1636,6 +1687,7 @@ fn analyze_body<'a, 'm, 'p>(
     let mut locals = Bindings::default();
     for (index, param) in fd.params.iter().enumerate() {
         let root = Origin::Param(index);
+        if param.is_mut { locals.input_slots.insert(param.name.clone(), index); }
         locals.values.insert(param.name.clone(), Origins::from([root]));
         locals.moves.insert(param.name.clone(), VarState::Live);
         locals.places.insert(param.name.clone(), Place { root, path: Vec::new() });
@@ -1761,16 +1813,15 @@ pub(in crate::types) fn check_contracts(
     declarations_by_name: &TypeCheckCtx<'_>,
     transfer_calls: &mut HashMap<ExprId, HashSet<usize>>,
     synchronous_callbacks: &mut HashMap<ExprId, Span>,
+    writers: Option<&mut HashSet<Span>>,
     errors: &mut Vec<Diagnostic>,
 ) {
-    if projections.is_empty() && initializers.is_empty() && slots.is_empty()
+    let skip_isolation = projections.is_empty() && initializers.is_empty() && slots.is_empty()
         && callbacks.is_empty() && !module.items.iter().any(|item| {
             matches!(item, Item::Fn(fd) if fd.return_isolated
                 || fd.params.iter().any(|param| param.isolation != ParamIsolation::Unspecified))
-        })
-    {
-        return;
-    }
+        });
+    if skip_isolation && writers.is_none() { return; }
     let test_bodies: Vec<_> = module.items.iter().filter_map(|item| match item {
         Item::Test(test) => Some(FnDecl {
             span: test.span,
@@ -1849,6 +1900,12 @@ pub(in crate::types) fn check_contracts(
         }).collect(),
     };
     let summaries = infer(&program);
+    if let Some(writers) = writers {
+        writers.extend(summaries.iter().filter_map(|(span, facts)| {
+            (!facts.written.is_empty()).then_some(*span)
+        }));
+    }
+    if skip_isolation { return; }
     let declared_slots = declarations_by_name.lock_slots_requiring_body.borrow();
     let mut declarations: Vec<_> = program.declarations.values().copied().collect();
     declarations.sort_by_key(|fd| (fd.span.file_id, fd.span.start, fd.span.end));
