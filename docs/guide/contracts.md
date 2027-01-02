@@ -32,6 +32,8 @@ Spec: [D24](../../spec/decisions/09-tooling.md#d24-стратегия-smt-про
 
 Put `#debug` before an individual `requires`, `ensures`, `invariant` or `assert(...)` only if the program remains correct without that check. You cannot disable checks for a whole function, module or kind of condition.
 
+D421 retired the former opt-outs `#unchecked` and `--contracts=off`. Use `#debug` for individual checks that should run only during development.
+
 Save this example as `demo.nv`.
 
 ```nova
@@ -80,11 +82,11 @@ nova build demo.nv --contracts=optimized --verify
   - [`#pure`](#pure)
   - [`#must_verify` (removed)](#must_verify-removed--use-verify)
   - [`#trusted`](#trusted)
-- [`#pure` function composition](#pure-function-composition)
+- [`#pure` function composition](#pure-functionmethod-composition)
 - [Proof helpers](#proof-helpers)
   - [`assert_static`](#assert_static)
   - [`assume`](#assume)
-  - [`calc { ... }`](#calc--)
+  - [`calc { ... }`](#calc---)
 - [Loop invariants](#loop-invariants)
 - [Lemmas and `apply`](#lemmas-and-apply)
 - [Opaque functions and `reveal`](#opaque-functions-and-reveal)
@@ -1021,12 +1023,12 @@ result-ref       = 'result'                  // only in ensures
 
 | What does not work / is deferred | Plan |
 |---|---|
-| `#must_verify_module` — strict mode for an entire module | [D113](../../spec/decisions/09-tooling.md#d113) (Plan 33.3, V2) |
-| SMT cache + incremental verification | [D114](../../spec/decisions/09-tooling.md#d114) (V2) |
-| Parallel verification via `rayon` | [D114](../../spec/decisions/09-tooling.md#d114) (V2) |
+| `#must_verify_module` — strict mode for an entire module | [D113](../../spec/decisions/09-tooling.md#d113-must_verify_module--strict-mode-на-модуле) (Plan 33.3, V2) |
+| SMT cache + incremental verification | [D114](../../spec/decisions/09-tooling.md#d114-smt-cache--parallel-verification) (V2) |
+| Parallel verification via `rayon` | [D114](../../spec/decisions/09-tooling.md#d114-smt-cache--parallel-verification) (V2) |
 | Loop invariants with Z3 — full inductive reasoning | Plan 33.x V2 |
 | `forall`/`exists` in loop invariants | Plan 33.x V2 |
-| Effect-aware contracts (`ensures Db.balance(...) == ...`) | [D24](../../spec/decisions/09-tooling.md#d24) / [D120](../../spec/decisions/04-effects.md#d120) (partial in V1) |
+| Effect-aware contracts (`ensures Db.balance(...) == ...`) | [D24](../../spec/decisions/09-tooling.md#current-d24) / [D120](../../spec/decisions/04-effects.md#d120-pure-views--axioms--verifytrusted-handlers) (partial in V1) |
 | Recursive `lemma` bodies (structural induction) | Research / V3 |
 | Non-linear arithmetic in contracts | Z3 can sometimes handle; no static guarantee |
 | Floating-point reasoning | Not planned |
@@ -1045,13 +1047,6 @@ result-ref       = 'result'                  // only in ensures
   `#opaque` / `reveal` / `#fuel(n)` implementation (Plan 33.9)
 - [`docs/plans/33.14-z3-cvc5-crosscheck.md`](../plans/33.14-z3-cvc5-crosscheck.md) —
   Z3 ↔ CVC5 cross-check implementation (Plan 33.14)
-- [`nova_tests/contracts/`](../../nova_tests/contracts/) —
-  ~280 contract verification tests
-- [`nova_tests/doc/f23_contracts_positive.nv`](../nova_tests/doc/f23_contracts_positive.nv) —
-  basic contracts doc-example
-- [`nova_tests/doc/f24_infer_contracts_positive.nv`](../nova_tests/doc/f24_infer_contracts_positive.nv) —
-  inferred contracts doc-example
-- [`nova_tests/doc/f25_mutation_contracts_positive.nv`](../nova_tests/doc/f25_mutation_contracts_positive.nv) —
-  mutation contracts doc-example
-- [`nova_tests/expected_runtime/`](../nova_tests.old/expected_runtime/) —
-  runtime contract violation tests (`contracts_*.nv`)
+- [Basic contract](../../spec_tests/conformance/standalone/spec_contract_example.nv)
+- [Debug check in optimized mode](../../spec_tests/conformance/standalone/t6_debug_prefix_erased_optimized.nv)
+- [Ordinary check in optimized mode](../../spec_tests/conformance/standalone/t6_debug_prefix_optimized_plain_still_enforced.nv)

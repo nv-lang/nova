@@ -513,13 +513,10 @@ enum Cmd {
         /// via env var NOVA_MONO_DEPTH.
         #[arg(long = "mono-depth", value_name = "N")]
         mono_depth: Option<usize>,
-        /// Plan 194 A2.1 (replacing Plan 140 Ph.2 / D24 amend `enforce|off`):
-        /// contract build-policy. `checked` -- nothing is elided except what is
-        /// already proven (default for `--mode dev`). `optimized` (default for
-        /// `--mode release`) is currently behaviourally identical to `checked`;
-        /// the Z3-driven differences are atoms A2.2+. Legacy `off` and `verified`
-        /// are removed -- unproven contracts are ALWAYS checked at runtime under
-        /// both modes (static verification is per-fn `#verify`, not a build mode).
+        /// Choose which contract checks to include. checked (the dev default)
+        /// includes #debug checks. optimized (the release default) omits them.
+        /// Both modes keep ordinary checks unless proven redundant.
+        /// Use --verify to request SMT verification separately.
         #[arg(long = "contracts", value_parser = ["checked", "optimized"])]
         contracts: Option<String>,
     },

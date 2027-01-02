@@ -38,6 +38,8 @@ source_date: 2026-08-02
 
 Ставьте `#debug` перед отдельным условием `requires`, `ensures`, `invariant` или вызовом `assert(...)`, только если программа корректна и без этой проверки. Отключить все проверки функции, модуля или выбранного вида нельзя.
 
+История изменений по D421. Ранее для отключения проверок существовали `#unchecked` и `--contracts=off`. Обе формы отозваны. Для проверок только во время разработки используйте `#debug`.
+
 Сохраните пример в файле `demo.nv`.
 
 ```nova
@@ -86,11 +88,11 @@ nova build demo.nv --contracts=optimized --verify
   - [`#unverified`](#unverified)
   - [`#must_verify` (снят)](#must_verify)
   - [`#trusted`](#trusted)
-- [Композиция `#pure`-функций](#композиция-pure-функций)
+- [Композиция `#pure`-функций](#композиция-чистых-функцийметодов)
 - [Вспомогательные шаги доказательства](#вспомогательные-шаги-доказательства)
   - [`assert_static`](#assert_static)
   - [`assume`](#assume)
-  - [`calc { ... }`](#calc--)
+  - [`calc { ... }`](#calc---)
 - [Loop invariants](#loop-invariants)
 - [Леммы и `apply`](#леммы-и-apply)
 - [Opaque-функции и `reveal`](#opaque-функции-и-reveal)
@@ -1027,12 +1029,12 @@ result-ref       = 'result'                  // only in ensures
 
 | Что не работает / отложено | План |
 |---|---|
-| `#must_verify_module` — строгий режим для всего модуля | [D113](../../spec/decisions/09-tooling.md#d113) (Plan 33.3, V2) |
-| SMT кэш + инкрементальная верификация | [D114](../../spec/decisions/09-tooling.md#d114) (V2) |
-| Параллельная верификация через `rayon` | [D114](../../spec/decisions/09-tooling.md#d114) (V2) |
+| `#must_verify_module` — строгий режим для всего модуля | [D113](../../spec/decisions/09-tooling.md#d113-must_verify_module--strict-mode-на-модуле) (Plan 33.3, V2) |
+| SMT кэш + инкрементальная верификация | [D114](../../spec/decisions/09-tooling.md#d114-smt-cache--parallel-verification) (V2) |
+| Параллельная верификация через `rayon` | [D114](../../spec/decisions/09-tooling.md#d114-smt-cache--parallel-verification) (V2) |
 | Инварианты циклов с Z3 — полное индуктивное рассуждение | Plan 33.x V2 |
 | `forall`/`exists` в инвариантах циклов | Plan 33.x V2 |
-| Контракты с учётом эффектов (`ensures Db.balance(...) == ...`) | [D24](../../spec/decisions/09-tooling.md#d24) / [D120](../../spec/decisions/04-effects.md#d120) (частично в V1) |
+| Контракты с учётом эффектов (`ensures Db.balance(...) == ...`) | [D24](../../spec/decisions/09-tooling.md#current-d24) / [D120](../../spec/decisions/04-effects.md#d120-pure-views--axioms--verifytrusted-handlers) (частично в V1) |
 | Рекурсивные `lemma`-тела (структурная индукция) | Research / V3 |
 | Нелинейная арифметика в контрактах | Z3 иногда справляется; статической гарантии нет |
 | Рассуждения о числах с плавающей точкой | Не планируется |
@@ -1051,13 +1053,6 @@ result-ref       = 'result'                  // only in ensures
   реализация `#opaque` / `reveal` / `#fuel(n)` (Plan 33.9)
 - [`docs/plans/33.14-z3-cvc5-crosscheck.md`](../plans/33.14-z3-cvc5-crosscheck.md) —
   реализация Z3 ↔ CVC5 cross-check (Plan 33.14)
-- [`nova_tests/contracts/`](../../nova_tests/contracts/) —
-  ~280 тестов верификации контрактов
-- [`nova_tests/doc/f23_contracts_positive.nv`](../nova_tests/doc/f23_contracts_positive.nv) —
-  базовый пример контрактов из документации
-- [`nova_tests/doc/f24_infer_contracts_positive.nv`](../nova_tests/doc/f24_infer_contracts_positive.nv) —
-  пример выводимых контрактов из документации
-- [`nova_tests/doc/f25_mutation_contracts_positive.nv`](../nova_tests/doc/f25_mutation_contracts_positive.nv) —
-  пример контрактов с мутацией из документации
-- [`nova_tests/expected_runtime/`](../nova_tests.old/expected_runtime/) —
-  тесты нарушений контракта в рантайме (`contracts_*.nv`)
+- [Простой контракт](../../spec_tests/conformance/standalone/spec_contract_example.nv)
+- [Отладочная проверка в режиме optimized](../../spec_tests/conformance/standalone/t6_debug_prefix_erased_optimized.nv)
+- [Обычная проверка в режиме optimized](../../spec_tests/conformance/standalone/t6_debug_prefix_optimized_plain_still_enforced.nv)
