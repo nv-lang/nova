@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 10
+module standalone.p2986_scope_exists_read
+
+fn valid(i str, mut x int) -> bool {
+    x += 1
+    true
+}
+
+fn valid(i int, mut x int) -> bool => true
+
+fn observe(i str, mut x int) -> int
+    #debug requires exists i in 0..1 : valid(i, x)
+{ x }
+
+fn main() Io -> () {
+    mut x = 10
+    println(observe("outer", x))
+}

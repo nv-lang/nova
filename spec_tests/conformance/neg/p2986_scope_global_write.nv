@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CONTRACT_WRITE
+module neg.p2986_scope_global_write
+
+fn valid(mut x int) -> bool {
+    x += 1
+    true
+}
+
+fn read(x int) -> bool => x == 10
+
+fn observe(other fn(int) -> bool, mut x int) -> int
+    // nova:expect E_CONTRACT_WRITE
+    #debug requires valid(x)
+{ x }

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_COMPILE_ERROR E_CONTRACT_WRITE
+module neg.p2986_scope_argument_write
+
+fn touch(mut x int) -> int {
+    x += 1
+    x
+}
+
+fn observe(valid fn(int) -> bool, mut x int) -> int
+    // nova:expect E_CONTRACT_WRITE
+    #debug requires valid(touch(x))
+{ x }

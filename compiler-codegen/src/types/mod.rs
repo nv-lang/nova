@@ -65839,6 +65839,8 @@ pub(crate) fn call_target_name(e: &Expr) -> Option<String> {
 // Keep the call sites for the subsequent origin analysis (reg 2986).
 struct PredicateCall<'a> {
     owner: &'a FnDecl,
+    in_ensures: bool,
+    binders: Vec<(&'a str, &'a Expr)>,
     expr: &'a Expr,
     name: &'a str,
     candidates: Vec<&'a FnDecl>,
@@ -65850,6 +65852,7 @@ struct PredicateCall<'a> {
 /// в контрактах. Non-`#pure` функции в контрактах — compile error.
 struct ContractCtx<'a> {
     predicate_calls: Vec<PredicateCall<'a>>,
+    binders: Vec<(&'a str, &'a Expr)>,
     /// Рмена всех top-level fn.
     fn_names: HashMap<String, Vec<&'a FnDecl>>,
     /// Рмена fn объявленных `#pure` (через атрибут).
@@ -65903,7 +65906,7 @@ impl<'a> ContractCtx<'a> {
         for name in inferred {
             pure_fn_names.insert(name);
         }
-        Self { fn_names, pure_fn_names, pure_views, predicate_calls: Vec::new() }
+        Self { fn_names, pure_fn_names, pure_views, predicate_calls: Vec::new(), binders: Vec::new() }
     }
 
     fn check_writes(&self, ctx: &TypeCheckCtx, writers: &HashSet<Span>, errors: &mut Vec<Diagnostic>) {
@@ -65918,8 +65921,17 @@ impl<'a> ContractCtx<'a> {
                 if let ExprKind::Call { func, args, trailing } = &call.expr.kind {
                     let mut scope: HashMap<_, _> = call.owner.params.iter()
                         .map(|p| (p.name.clone(), p.ty.clone())).collect();
-                    if let Some(ret) = &call.owner.return_type {
+                    if let Some(ret) = call.owner.return_type.as_ref().filter(|_| call.in_ensures) {
                         scope.insert("result".into(), ret.clone());
+                    }
+                    // Evaluate each domain in its outer scope. Even an unknown
+                    // element type shadows the previous binding of this name.
+                    for &(name, domain) in &call.binders {
+                        let element = ctx.infer_iter_elem_type(domain, &scope);
+                        scope.remove(name);
+                        if let Some(ty) = element {
+                            scope.insert(name.to_owned(), ty);
+                        }
                     }
                     ctx.f1_check_call(
                         func, args, trailing.as_ref().map(|t| (t, None)),
@@ -66199,12 +66211,26 @@ impl<'a> ContractCtx<'a> {
                     ExprKind::TurboFish { base, .. } => &base.kind,
                     other => other,
                 };
+                // A local callable has no global declaration. Its arguments
+                // still need the same recursive contract checks.
+                if let ExprKind::Ident(name) = base {
+                    if owner.params.iter().any(|p| p.name == *name)
+                        || self.binders.iter().any(|(var, _)| *var == name)
+                        || (in_ensures && name == "result")
+                    {
+                        for arg in args {
+                            self.walk_expr(arg.expr(), fn_effects, owner, errors, in_ensures);
+                        }
+                        return;
+                    }
+                }
                 if let ExprKind::Ident(name) | ExprKind::Member { name, .. } = base {
                     if let Some(decls) = self.fn_names.get(name) {
                         let receiver = match base {
                             ExprKind::Member { obj, .. } => match &obj.kind {
                                 ExprKind::SelfAccess => owner.receiver.as_ref().map(|r| r.type_name.clone()),
-                                ExprKind::Ident(id) => owner.params.iter().find(|p| p.name == *id)
+                                ExprKind::Ident(id) if !self.binders.iter().any(|(var, _)| *var == id) =>
+                                    owner.params.iter().find(|p| p.name == *id)
                                     .and_then(|p| typeref_flat_name(&p.ty)),
                                 _ => None,
                             },
@@ -66215,7 +66241,9 @@ impl<'a> ContractCtx<'a> {
                                 && receiver.as_ref().is_none_or(|ty| fd.receiver.as_ref().is_some_and(|r| &r.type_name == ty))
                                 && crate::argbind::bind_call_args(&fd.params, args).is_ok()
                         }).collect();
-                        self.predicate_calls.push(PredicateCall { owner, expr: e, name, candidates });
+                        self.predicate_calls.push(PredicateCall {
+                            owner, expr: e, name, candidates, in_ensures, binders: self.binders.clone(),
+                        });
                     }
                 }
                 // Detect `old(...)` — special-cased call.
@@ -66357,9 +66385,16 @@ impl<'a> ContractCtx<'a> {
             ExprKind::Try(inner) | ExprKind::Bang(inner) | ExprKind::RefArg(inner) => {
                 self.walk_expr(inner, fn_effects, owner, errors, in_ensures);
             }
-            ExprKind::Forall { range, body, .. } | ExprKind::Exists { range, body, .. } => {
+            ExprKind::Range { start, end, .. } => {
+                for bound in start.iter().chain(end) {
+                    self.walk_expr(bound, fn_effects, owner, errors, in_ensures);
+                }
+            }
+            ExprKind::Forall { var, range, body } | ExprKind::Exists { var, range, body } => {
                 self.walk_expr(range, fn_effects, owner, errors, in_ensures);
+                self.binders.push((var, range));
                 self.walk_expr(body, fn_effects, owner, errors, in_ensures);
+                self.binders.pop();
             }
             ExprKind::Coalesce(l, r) => {
                 self.walk_expr(l, fn_effects, owner, errors, in_ensures);
