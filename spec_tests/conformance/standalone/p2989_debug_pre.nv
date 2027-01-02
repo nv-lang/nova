@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// CONTRACTS checked
+// EXPECT_RUNTIME_PANIC requires failed
+module standalone.p2989_debug_pre
+
+fn count(n int) -> int
+    #debug requires exists i in 0..n : i == 0
+{
+    if n > 0 { return n }
+    0
+}
+
+fn main() Io -> () { println(count(0)) }

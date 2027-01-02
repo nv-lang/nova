@@ -12,6 +12,7 @@ use std::fmt::Write as FmtWrite;
 // module's doc comment.
 mod aggregate_types;
 mod contract_checks;
+use contract_checks::ForBody;
 mod scoped_bindings;
 mod cleanup_transfer;
 mod emit_detach; mod direct_cancel; mod supervised_result; // D414 variant B: a resource made by a scope's tail is released when the scope expires // No.2146: direct_cancel delivers the CANCEL in the frame that owns the block, see its doc
@@ -1211,7 +1212,7 @@ pub struct CEmitter {
     // D120: declaration order mirrors the contract checker when two
     // different effects publish the same observation.
     pure_view_ops: Vec<(String, String, String)>,
-    contract_effects: Vec<String>,
+    contract_effects: Option<Vec<String>>,
     /// Maps effect name → method name → (param_types, return_type)
     effect_schemas: HashMap<String, HashMap<String, (Vec<String>, String)>>,
     /// Maps method name → (type_name, is_instance) for user-defined methods.
@@ -3204,7 +3205,7 @@ impl CEmitter {
             same_thread_types: HashSet::new(),
             declared_heap_records: HashSet::new(),
             pure_view_ops: Vec::new(),
-            contract_effects: Vec::new(),
+            contract_effects: None,
             effect_schemas: HashMap::new(),
             method_receivers: HashMap::new(),
             array_ext_static_c_base: HashMap::new(),
@@ -28730,9 +28731,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     if self.proven_contracts.contains(&(fn_decl.name.clone(), c.span.start)) {
                         continue;
                     }
-                    if matches!(c.expr.kind, ExprKind::Forall { .. } | ExprKind::Exists { .. }) {
-                        continue;
-                    }
                     let expr_c = self.emit_contract_expr(&fn_decl.effects, &c.expr)?;
                     let expr_src = Self::expr_to_display(&c.expr);
                     let (file_lit, line) = self.loc_for_span(c.span);
@@ -30334,7 +30332,14 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         for (idx, c) in f.contracts.iter().enumerate() {
             // Plan 194 A2.2 / 33.3 Ф.9.9 / D.1.3 skips — в `ensures_runtime_checked`.
             if self.ensures_runtime_checked(f, idx, c) {
+                // A quantifier can emit statements that read result before
+                // the final boolean expression. Substitute in both places.
+                let start = self.out.len();
                 let expr_c = self.emit_contract_expr(&f.effects, &c.expr)?;
+                if self.out.len() > start {
+                    let prefix = self.out.split_off(start);
+                    self.out.push_str(&Self::substitute_result_var_in_code(&prefix));
+                }
                 // Простая подмена идентификатора `result` на `_nova_result`.
                 // Работает для случаев без collision (что справедливо в 33.1).
                 let expr_c_subst = Self::substitute_result_var(&expr_c);
@@ -30358,8 +30363,8 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
     /// runtime (`emit_ensures_checks`)? plan 33.1 Ф.4 разворачивал `old(e)`
     /// в `e` на ВЫХОДЕ, предполагая, что аргумент не меняется; у `mut`
     /// параметра значение к выходу другое. Снимок нужно брать только для
-    /// контрактов, которые реально эмитятся: proven, стёртый `#debug` и
-    /// квантор не оценивают ничего (нет лишней оценки).
+    /// контрактов, которые реально эмитятся: proven и стёртый `#debug`
+    /// не оценивают ничего (нет лишней оценки).
     fn ensures_runtime_checked_uncached(&self, f: &FnDecl, c: &Contract) -> bool {
         if !matches!(c.kind, ContractKind::Ensures) {
             return false;
@@ -30372,8 +30377,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         if self.proven_contracts.contains(&(f.name.clone(), c.span.start)) {
             return false;
         }
-        // D.1.3: квантор не может быть проверен в runtime.
-        !matches!(c.expr.kind, ExprKind::Forall { .. } | ExprKind::Exists { .. })
+        true
     }
 
     /// То же, но по кэшу `begin_ensures_checks`: `mode_erases_debug` считает
@@ -31366,10 +31370,6 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                     // (true zero-cost). proven_contracts — set от
                     // VerificationPipeline. Key: (fn_name, span.start).
                     if self.proven_contracts.contains(&(f.name.clone(), c.span.start)) {
-                        continue;
-                    }
-                    // D.1.3: квантор не может быть проверен в runtime — пропускаем.
-                    if matches!(c.expr.kind, ExprKind::Forall { .. } | ExprKind::Exists { .. }) {
                         continue;
                     }
                     let expr_c = self.emit_contract_expr(&f.effects, &c.expr)?;
@@ -40200,7 +40200,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
             ExprKind::For { pattern, iter, body, .. } => {
                 let saved = self.enter_local_types();
-                let result = self.emit_for(pattern, iter, body, false);
+                let result = self.emit_for(pattern, iter, ForBody::Block(body), false);
                 self.leave_local_types(saved);
                 result
             }
@@ -42330,6 +42330,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 Ok(loop_tmp)
             }
             // D.1.3: квантор — только в контрактах, не в runtime-коде.
+            ExprKind::Forall { var, range, body } | ExprKind::Exists { var, range, body }
+                if self.contract_effects.is_some() => {
+                self.emit_quantifier(var, range, body, matches!(expr.kind, ExprKind::Forall { .. }))
+            }
             ExprKind::Forall { .. } | ExprKind::Exists { .. } => {
                 Err("forall/exists quantifiers are contract-only and cannot be compiled to C".into())
             }
@@ -53016,7 +53020,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
         &mut self,
         pattern: &Pattern,
         iter: &Expr,
-        body: &Block,
+        body: ForBody<'_>,
         already_called_iter: bool,
     ) -> Result<String, String> {
         // Case 1: `for i in start..end`
@@ -53033,8 +53037,10 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // src[i] }` on Vec[T] → single overlap-safe bulk copy (memmove),
             // dropping the per-element loop entirely. Conservative recognizer;
             // falls through to the normal loop when not a safe copy pattern.
-            if let Some(tmp) = self.try_emit_range_copy_memmove(&binding, start, end, *inclusive, body)? {
-                return Ok(tmp);
+            if let ForBody::Block(block) = body {
+                if let Some(tmp) = self.try_emit_range_copy_memmove(&binding, start, end, *inclusive, block)? {
+                    return Ok(tmp);
+                }
             }
             let s = self.emit_expr(start)?;
             let at = self.out.len();
@@ -53043,7 +53049,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             // for-init, i.e. AFTER a hoisted end (below) and after any statement
             // the end wrote -- so a start with an effect is evaluated first,
             // into a temporary. A place or a literal start is read as before.
-            let s = if self.out.len() > at
+            let s = if matches!(body, ForBody::Quantifier { .. }) || self.out.len() > at
                 || (Self::loop_bound_int_literal(end).is_none()
                     && !eval_order::is_place(start)
                     && !eval_order::is_literal(start))
@@ -53101,7 +53107,11 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
             let was_mut = self.var_mutable.remove(&binding);
             // Plan 20 Ф.4: defer/errdefer внутри loop body должен выполняться
             // на каждой итерации (LIFO, fail-frame throw-path).
-            self.emit_loop_body_inline_ex(body, skip_preempt)?;
+            body.emit(self, skip_preempt)?;
+            if *inclusive && matches!(body, ForBody::Quantifier { .. }) {
+                // Do not increment the largest representable upper bound.
+                self.line(&format!("if ({binding_c} == {e}) break;"));
+            }
             // Restore prior state.
             match prev_ty {
                 Some(t) => { self.var_types.insert(binding.clone(), t); }
@@ -53270,7 +53280,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 }
             }
             // Plan 20 Ф.4/Ф.8: for-in-array body defer/errdefer integration.
-            self.emit_loop_body_inline(body)?;
+            body.emit(self, false)?;
             self.indent -= 1;
             self.line("}");
             self.line(&format!("{} = NOVA_UNIT;", result_tmp));
@@ -53629,7 +53639,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
 
                 // Plan 20 Ф.4/Ф.8: for-in-iter (Iter[T] protocol) body
                 // defer/errdefer integration на каждой итерации.
-                self.emit_loop_body_inline(body)?;
+                body.emit(self, false)?;
                 Self::restore_tuple_pattern_part_types(&mut self.var_types, saved_part_types);
 
                 self.indent -= 1;
@@ -53712,7 +53722,7 @@ static void _nova_throw_scope_timeout_impl(int64_t deadline_ns) {\n\
                 } else {
                     None
                 };
-                self.emit_loop_body_inline(body)?;
+                body.emit(self, false)?;
                 Self::restore_tuple_pattern_part_types(&mut self.var_types, saved_part_types);
                 match prev_ty {
                     Some(t) => { self.var_types.insert(binding.clone(), t); }

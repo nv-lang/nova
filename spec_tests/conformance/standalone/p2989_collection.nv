@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_RUNTIME_PANIC requires failed
+module standalone.p2989_collection
+
+fn accept(xs []int, limit int) -> int
+    requires forall x in xs : x < limit
+{ xs.len() }
+
+fn main() Io -> () { println(accept(Vec[int].of(1, 4), 3)) }

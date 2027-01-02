@@ -1,13 +1,53 @@
 //! Contract failure emission, including caller and check locations.
 use super::*;
 
+// Keep the original predicate node: entry snapshots for old(...) use its
+// subtree identity. Reuse the normal iterator and binding machinery.
+#[derive(Clone, Copy)]
+pub(super) enum ForBody<'a> {
+    Block(&'a Block),
+    Quantifier { predicate: &'a Expr, answer: &'a str, universal: bool },
+}
+
+impl ForBody<'_> {
+    pub(super) fn emit(self, out: &mut CEmitter, skip_preempt: bool) -> Result<(), String> {
+        match self {
+            Self::Block(block) => out.emit_loop_body_inline_ex(block, skip_preempt),
+            Self::Quantifier { predicate, answer, universal } => {
+                if !skip_preempt {
+                    out.line("nova_preempt_check();");
+                }
+                let test = out.emit_expr(predicate)?;
+                let negate = if universal { "!" } else { "" };
+                out.line(&format!("if ({negate}({test})) {{ {answer} = {}; break; }}", !universal));
+                Ok(())
+            }
+        }
+    }
+}
+
 impl CEmitter {
+    pub(super) fn emit_quantifier(
+        &mut self, var: &str, range: &Expr, predicate: &Expr, universal: bool,
+    ) -> Result<String, String> {
+        let answer = self.fresh_tmp();
+        self.line(&format!("nova_bool {answer} = {universal};"));
+        let pattern = Pattern::Ident {
+            name: var.into(), span: range.span, is_mut: false, is_consume: false,
+        };
+        let saved = self.enter_local_types();
+        let body = ForBody::Quantifier { predicate, answer: &answer, universal };
+        let result = self.emit_for(&pattern, range, body, false);
+        self.leave_local_types(saved);
+        result.map(|_| answer)
+    }
+
     pub(super) fn emit_contract_expr(&mut self, effects: &[TypeRef], expr: &Expr) -> Result<String, String> {
         let active = effects.iter().filter_map(|ty| match ty {
             TypeRef::Named { path, .. } => path.last().cloned(),
             _ => None,
         }).collect();
-        let outer = std::mem::replace(&mut self.contract_effects, active);
+        let outer = self.contract_effects.replace(active);
         let result = self.emit_expr(expr);
         self.contract_effects = outer;
         result
@@ -17,12 +57,10 @@ impl CEmitter {
     // row. Type inference and dispatch must agree before D484 sequences
     // the operands. Ordinary calls outside a contract keep their target.
     pub(super) fn contract_view(&self, func: &Expr, args: &[CallArg]) -> Option<(&str, &str, &str)> {
-        if self.contract_effects.is_empty() {
-            return None;
-        }
+        let active = self.contract_effects.as_ref()?;
         let ExprKind::Ident(name) = &func.kind else { return None };
         for (effect, view, op) in &self.pure_view_ops {
-            if view != name || !self.contract_effects.contains(effect) {
+            if view != name || !active.contains(effect) {
                 continue;
             }
             let (params, ret) = self.effect_schemas.get(effect)?.get(op)?;

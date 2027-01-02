@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// CONTRACTS checked
+// EXPECT_RUNTIME_PANIC ensures failed
+module standalone.p2989_empty_post
+
+fn count(n int) -> int
+    ensures exists i in 0..n : i == result
+{
+    if n > 0 { return n }
+    0
+}
+
+fn main() Io -> () { println(count(0)) }

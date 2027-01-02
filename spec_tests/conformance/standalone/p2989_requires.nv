@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// CONTRACTS checked
+// EXPECT_RUNTIME_PANIC requires failed
+module standalone.p2989_requires
+
+fn count(n int) -> int
+    requires forall i in 0..n : i < 2
+{
+    if n > 0 { return n }
+    0
+}
+
+fn main() Io -> () { println(count(3)) }

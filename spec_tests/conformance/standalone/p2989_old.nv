@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// EXPECT_STDOUT 4
+module standalone.p2989_old
+
+fn increment(mut n int) -> int
+    requires forall i in 2..2 : i < 0
+    requires exists i in 0..n : i == n - 1
+    ensures exists i in 0..result : i == old(n)
+    ensures forall i in 0..result : i <= old(n)
+{
+    n += 1
+    n
+}
+
+fn main() Io -> () {
+    mut n = 3
+    println(increment(n))
+}
